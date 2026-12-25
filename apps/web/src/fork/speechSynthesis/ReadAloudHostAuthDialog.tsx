@@ -1,12 +1,14 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { type CloudSpeechSynthesisProvider, READ_ALOUD_LABELS } from "@t3tools/contracts/readAloud";
 import {
+  cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
   cloudSpeechSynthesisHostAuthDescription,
   cloudSpeechSynthesisHostAuthSummary,
 } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
 import { T, useGT, Var } from "gt-react";
 import * as Option from "effect/Option";
+import { ReadAloudKeyDialog } from "../../components/settings/ReadAloudKeyDialog";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { Button } from "../../components/ui/button";
@@ -19,6 +21,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
+import { useSpeechProviderReadiness } from "./speechProviderReadiness";
 
 export function ReadAloudHostAuthDialog({
   environment,
@@ -36,10 +39,39 @@ export function ReadAloudHostAuthDialog({
   const id = environment.environmentId;
   const name = READ_ALOUD_LABELS[provider];
   const company = cloudSpeechSynthesisCompanyName(provider);
+  const apiKeyProvider = cloudSpeechSynthesisApiKeyProvider(provider);
   const gt = useGT();
   const prepared = Option.getOrNull(usePreparedConnection(id));
   const canUse = useEnvironmentScope(id, AuthOrchestrationOperateScope);
   const connected = canUse && prepared !== null;
+  const { readiness, retry } = useSpeechProviderReadiness({
+    prepared,
+    canUse,
+    provider,
+    environmentLabel: environment.label,
+    supportsSettingsKey,
+  });
+
+  if (
+    connected &&
+    supportsSettingsKey &&
+    apiKeyProvider !== null &&
+    readiness?.status === "unavailable"
+  ) {
+    return (
+      <ReadAloudKeyDialog
+        environment={environment}
+        provider={provider}
+        apiKeyProvider={apiKeyProvider}
+        hostAuthAvailable={false}
+        active={false}
+        onEnable={onEnable}
+        close={close}
+      />
+    );
+  }
+
+  const canEnable = connected && readiness?.status === "ready";
 
   return (
     <Dialog
@@ -62,6 +94,17 @@ export function ReadAloudHostAuthDialog({
                 Connect to <Var>{environment.label}</Var> to continue.
               </T>
             </p>
+          ) : readiness?.status === "checking" || readiness === null ? (
+            <p role="status">Checking credentials…</p>
+          ) : readiness.status === "error" || readiness.status === "unavailable" ? (
+            <div className="flex flex-col items-start gap-2">
+              <p role="alert" className="text-sm text-destructive">
+                {readiness.message}
+              </p>
+              <Button type="button" size="sm" variant="outline" onClick={retry}>
+                Retry
+              </Button>
+            </div>
           ) : (
             <p className="text-sm text-muted-foreground">
               {cloudSpeechSynthesisHostAuthSummary(company, environment.label, supportsSettingsKey)}
@@ -72,7 +115,7 @@ export function ReadAloudHostAuthDialog({
           <Button type="button" size="sm" variant="outline" onClick={close}>
             <T>Cancel</T>
           </Button>
-          {connected && (
+          {canEnable && (
             <Button
               type="button"
               size="sm"

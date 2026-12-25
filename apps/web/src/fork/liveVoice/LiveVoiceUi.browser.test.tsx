@@ -1,17 +1,27 @@
 import {
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
+import {
   LiveVoiceSessionController,
   type LiveVoiceSessionDeps,
 } from "@t3tools/client-runtime/fork/live-voice-session";
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import "~/index.css";
 
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+} from "@t3tools/contracts/readAloud";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -29,6 +39,7 @@ import {
 } from "../../hooks/useSettings";
 import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
 import { COMPOSER_VOICE_MODE_STORAGE_KEY } from "./composerVoiceMode";
@@ -594,6 +605,67 @@ describe("Live voice UI", () => {
       }),
     });
     const environmentId = EnvironmentId.make("env-spoken-1");
+    const target = new PrimaryConnectionTarget({
+      environmentId,
+      label: "Mac Studio",
+      httpBaseUrl: window.location.origin,
+      wsBaseUrl: "ws://localhost",
+    });
+    const preparedAtom = Atom.make(
+      Option.some<PreparedConnection>({
+        ...target,
+        target,
+        httpAuthorization: null,
+        socketUrl: "ws://localhost/ws",
+      }),
+    );
+    const sessionAtom = Atom.make(
+      AsyncResult.success({
+        authenticated: true,
+        scopes: [AuthOrchestrationOperateScope],
+      } as unknown as AuthSessionState),
+    );
+    let hostAuth = false;
+    let installedLocal = false;
+    const realFetch = globalThis.fetch;
+    using _prepared = vi
+      .spyOn(environmentSession, "preparedConnectionValueAtom")
+      .mockReturnValue(preparedAtom);
+    using _session = vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(sessionAtom);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const { pathname } = new URL(
+        input instanceof Request ? input.url : String(input),
+        window.location.href,
+      );
+      if (pathname === "/api/voice/synthesis/openai-realtime/models")
+        return Promise.resolve(
+          Response.json({ ...EMPTY_SPEECH_SYNTHESIS_CATALOG, hostAuthAvailable: hostAuth }),
+        );
+      if (pathname === "/api/voice/synthesis/local/models") {
+        const install = (installed: boolean) => ({
+          state: installed ? "installed" : "downloadable",
+          size: 10,
+        });
+        return Promise.resolve(
+          Response.json({
+            ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            defaultModel: "kokoro",
+            models: [
+              { id: "kokoro", name: "Kokoro", voices: ["af"], install: install(false) },
+              {
+                id: "supertonic",
+                name: "Supertonic",
+                voices: ["s1"],
+                install: install(installedLocal),
+              },
+            ],
+          }),
+        );
+      }
+      if (pathname === "/api/voice/cloud/keys")
+        return Promise.resolve(Response.json({ openai: false, xai: false }));
+      return realFetch(input, init);
+    });
     const threadId = ThreadId.make("thread-spoken-1");
     const ownerKey = `${environmentId}:${threadId}`;
     const modelSelection: ModelSelection = {
@@ -667,17 +739,45 @@ describe("Live voice UI", () => {
       await screen.getByRole("button", { name: "Start voice call" }).click();
       await expect.element(screen.getByRole("button", { name: "End voice call" })).toBeVisible();
 
-      // Mid-call settings popover requires confirmation before enabling a cloud engine and notifies once per change.
+      // Mid-call settings popover refuses unusable engines, picks installed non-default local models, and requires confirmation for cloud.
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
-      await expect
-        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
-        .toBeVisible();
-      await screen.getByRole("combobox", { name: "Voice call speech engine" }).click();
+      const engineSelect = screen.getByRole("combobox", { name: "Voice call speech engine" });
+      await expect.element(engineSelect).toBeVisible();
+      await engineSelect.click();
       await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      await expect
+        .element(screen.getByText(/No OpenAI credentials or API key are configured/))
+        .toBeVisible();
+      expect(screen.getByRole("button", { name: "Use OpenAI Realtime" }).query()).toBeNull();
       expect(getClientSettings().readAloud.provider).toBe("off");
-      await screen.getByRole("button", { name: "Use OpenAI Realtime" }).click();
+
+      await engineSelect.click();
+      await screen.getByRole("option", { name: "Local model" }).click();
+      await expect
+        .element(screen.getByText(/Download a local speech model on Mac Studio/))
+        .toBeVisible();
+      expect(getClientSettings().readAloud.provider).toBe("off");
+
+      installedLocal = true;
+      await screen.getByRole("button", { name: "Cancel" }).click();
+      await engineSelect.click();
+      await screen.getByRole("option", { name: "Local model" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(1);
+      });
+      expect(getClientSettings().readAloud).toMatchObject({
+        provider: "local",
+        environmentId,
+        model: "supertonic",
+      });
+
+      hostAuth = true;
+      await engineSelect.click();
+      await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      expect(getClientSettings().readAloud.provider).toBe("local");
+      await screen.getByRole("button", { name: "Use OpenAI Realtime" }).click();
+      await vi.waitFor(() => {
+        expect(settingsChanges).toBe(2);
       });
       expect(getClientSettings().readAloud.provider).toBe("openai-realtime");
 
@@ -687,7 +787,7 @@ describe("Live voice UI", () => {
       await screen.getByRole("combobox", { name: "Voice call speech speed" }).click();
       await screen.getByRole("option", { name: "1.5×" }).click();
       await vi.waitFor(() => {
-        expect(settingsChanges).toBe(2);
+        expect(settingsChanges).toBe(3);
       });
       expect(getClientSettings().readAloud.speed).toBe(1.5);
 
@@ -695,7 +795,7 @@ describe("Live voice UI", () => {
       await expect.element(pauseMicSwitch).toBeVisible();
       await pauseMicSwitch.click();
       await vi.waitFor(() => {
-        expect(settingsChanges).toBe(3);
+        expect(settingsChanges).toBe(4);
       });
       expect(getClientSettings().voiceCallPauseMicWhileSpeaking).toBe(true);
 

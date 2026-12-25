@@ -3,17 +3,17 @@ import {
   resolveSpokenCallSpeechSettings,
 } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  CloudSpeechSynthesisProvider,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
+  type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -28,9 +28,18 @@ import {
 } from "../../components/ui/select";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Switch } from "../../components/ui/switch";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
-import { usePreparedConnection } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  resolveInstalledLocalSpeechModel,
+  selectableSpeechModels,
+  useSpeechProviderReadiness,
+} from "../speechSynthesis/speechProviderReadiness";
 import type { WebLiveVoiceSession } from "./liveVoiceSession";
 
 type ActiveSpeechProvider = Exclude<ReadAloudSettings["provider"], "off">;
@@ -52,8 +61,6 @@ const SPOKEN_CALL_PROVIDERS: ReadonlyArray<ActiveSpeechProvider> = [
 
 const DEFAULT_VOICE_VALUE = "__default__";
 
-const isCloudProvider = Schema.is(CloudSpeechSynthesisProvider);
-
 export function SpokenCallSettingsPopover(props: {
   readonly environmentId: EnvironmentId;
   readonly controller: WebLiveVoiceSession;
@@ -61,8 +68,12 @@ export function SpokenCallSettingsPopover(props: {
   readonly side: "top" | "bottom";
 }) {
   const [open, setOpen] = useState(false);
-  const [pendingCloudProvider, setPendingCloudProvider] =
-    useState<CloudSpeechSynthesisProvider | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    readonly provider: SpeechSynthesisProvider | null;
+    readonly id: number;
+  }>({ provider: null, id: 0 });
+  const clearPendingSwitch = () =>
+    setPendingSwitch((previous) => ({ provider: null, id: previous.id }));
   const readAloud = useClientSettings((value) => value.readAloud);
   const voiceCallPauseMicWhileSpeaking = useClientSettings(
     (value) => value.voiceCallPauseMicWhileSpeaking,
@@ -74,10 +85,12 @@ export function SpokenCallSettingsPopover(props: {
 
   const activeProvider: ActiveSpeechProvider =
     effective.provider === "off" ? "system" : effective.provider;
-  const targetEnvironmentId =
-    activeProvider === "system" ? null : (effective.environmentId ?? props.environmentId);
-  const preparedOption = usePreparedConnection(targetEnvironmentId ?? props.environmentId);
+  const speechEnvironmentId = effective.environmentId ?? props.environmentId;
+  const targetEnvironmentId = activeProvider === "system" ? null : speechEnvironmentId;
+  const preparedOption = usePreparedConnection(speechEnvironmentId);
   const prepared = Option.getOrNull(preparedOption);
+  const canUse = useEnvironmentScope(speechEnvironmentId, AuthOrchestrationOperateScope);
+  const connected = canUse && prepared !== null;
 
   const [catalogState, setCatalogState] = useState<{
     readonly key: string;
@@ -89,7 +102,7 @@ export function SpokenCallSettingsPopover(props: {
   const [systemVoices, setSystemVoices] = useState<ReadonlyArray<SpeechSynthesisVoice>>([]);
 
   const catalogKey =
-    open && activeProvider !== "system" && targetEnvironmentId
+    open && connected && activeProvider !== "system" && targetEnvironmentId
       ? `${targetEnvironmentId}:${activeProvider}`
       : "";
 
@@ -125,10 +138,12 @@ export function SpokenCallSettingsPopover(props: {
 
   const catalog =
     catalogState.key === catalogKey ? catalogState.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG;
-  const selectableModels = catalog.models.filter(
-    (model) => !model.install || model.install.state === "installed",
-  );
-  const activeModel = effective.model || catalog.defaultModel;
+  const selectableModels = selectableSpeechModels(catalog);
+  const activeModel =
+    effective.model ||
+    (activeProvider === "local"
+      ? (resolveInstalledLocalSpeechModel(catalog) ?? catalog.defaultModel)
+      : catalog.defaultModel);
   const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
   const visibleSystemVoices =
     readAloud.provider === "off" ? filterLocalSystemVoices(systemVoices) : systemVoices;
@@ -143,7 +158,7 @@ export function SpokenCallSettingsPopover(props: {
   const updateReadAloud = (patch: Partial<ReadAloudSettings>) => {
     void updateClientSettings({
       readAloud: {
-        ...readAloud,
+        ...getClientSettings().readAloud,
         ...patch,
       },
     }).finally(() => {
@@ -164,13 +179,39 @@ export function SpokenCallSettingsPopover(props: {
       ? (voices.find((entry) => entry.id === effectiveVoice)?.name ?? effectiveVoice)
       : "Default";
   const environmentLabel = prepared?.label ?? "this environment";
+  const pendingProvider = pendingSwitch.provider;
+  const applyProvider = (
+    provider: SpeechSynthesisProvider,
+    result: { readonly model: string; readonly catalog?: SpeechSynthesisCatalog },
+  ) => {
+    if (result.catalog) {
+      setCatalogState({ key: `${speechEnvironmentId}:${provider}`, catalog: result.catalog });
+    }
+    clearPendingSwitch();
+    updateReadAloud({
+      provider,
+      environmentId: speechEnvironmentId,
+      model: result.model,
+      voice: "",
+    });
+  };
+  const { readiness: pendingReadiness, retry: retryPendingReadiness } = useSpeechProviderReadiness({
+    prepared: open ? prepared : null,
+    canUse: open && canUse,
+    provider: open ? pendingProvider : null,
+    environmentLabel,
+    requestId: pendingSwitch.id,
+    onReady: (provider, result) => {
+      if (provider === "local") applyProvider(provider, result);
+    },
+  });
 
   return (
     <Popover
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        if (!nextOpen) setPendingCloudProvider(null);
+        if (!nextOpen) clearPendingSwitch();
       }}
     >
       <SharedTooltipTrigger
@@ -196,31 +237,29 @@ export function SpokenCallSettingsPopover(props: {
           <div className="flex flex-col gap-1">
             <span className="text-xs font-medium text-muted-foreground">Speech engine</span>
             <Select
-              value={pendingCloudProvider ?? activeProvider}
+              value={pendingProvider ?? activeProvider}
               onValueChange={(value) => {
                 if (!value) return;
                 const provider = value as ActiveSpeechProvider;
-                if (isCloudProvider(provider) && provider !== readAloud.provider) {
-                  setPendingCloudProvider(provider);
-                  return;
-                }
-                setPendingCloudProvider(null);
                 if (provider === activeProvider) {
+                  clearPendingSwitch();
                   return;
                 }
-                updateReadAloud({
-                  provider,
-                  environmentId:
-                    provider === "system" ? null : (effective.environmentId ?? props.environmentId),
-                  model: "",
-                  voice: "",
-                });
+                if (provider === "system") {
+                  clearPendingSwitch();
+                  updateReadAloud({
+                    provider: "system",
+                    environmentId: null,
+                    model: "",
+                    voice: "",
+                  });
+                  return;
+                }
+                setPendingSwitch((previous) => ({ provider, id: previous.id + 1 }));
               }}
             >
               <SelectTrigger size="sm" aria-label="Voice call speech engine">
-                <SelectValue>
-                  {READ_ALOUD_LABELS[pendingCloudProvider ?? activeProvider]}
-                </SelectValue>
+                <SelectValue>{READ_ALOUD_LABELS[pendingProvider ?? activeProvider]}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {SPOKEN_CALL_PROVIDERS.map((provider) => (
@@ -232,37 +271,40 @@ export function SpokenCallSettingsPopover(props: {
             </Select>
           </div>
 
-          {pendingCloudProvider ? (
+          {pendingProvider && pendingReadiness ? (
             <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
-              <p className="text-xs text-muted-foreground">
-                Send replies to {READ_ALOUD_LABELS[pendingCloudProvider]} via {environmentLabel}?
-              </p>
+              {pendingReadiness.status === "checking" ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Checking {READ_ALOUD_LABELS[pendingProvider]} on {environmentLabel}…
+                </p>
+              ) : pendingReadiness.status === "ready" ? (
+                <p className="text-xs text-muted-foreground">
+                  Send replies to {READ_ALOUD_LABELS[pendingProvider]} via {environmentLabel}?
+                </p>
+              ) : (
+                <p role="alert" className="text-xs text-destructive">
+                  {pendingReadiness.message}
+                </p>
+              )}
               <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setPendingCloudProvider(null)}
-                >
+                <Button type="button" size="xs" variant="ghost" onClick={clearPendingSwitch}>
                   Cancel
                 </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="default"
-                  onClick={() => {
-                    const provider = pendingCloudProvider;
-                    setPendingCloudProvider(null);
-                    updateReadAloud({
-                      provider,
-                      environmentId: effective.environmentId ?? props.environmentId,
-                      model: "",
-                      voice: "",
-                    });
-                  }}
-                >
-                  Use {READ_ALOUD_LABELS[pendingCloudProvider]}
-                </Button>
+                {pendingReadiness.status === "error" ? (
+                  <Button type="button" size="xs" variant="outline" onClick={retryPendingReadiness}>
+                    Retry
+                  </Button>
+                ) : null}
+                {pendingProvider !== "local" && connected && pendingReadiness.status === "ready" ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    onClick={() => applyProvider(pendingProvider, pendingReadiness)}
+                  >
+                    Use {READ_ALOUD_LABELS[pendingProvider]}
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
