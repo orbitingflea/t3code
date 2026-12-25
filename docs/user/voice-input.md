@@ -50,7 +50,7 @@ When a client sends an M4A recording for local transcription, the host needs FFm
 
 ## Where settings live
 
-To turn off dictation and voice recordings, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio** (if you leave **Raw audio** on, you can still [send recordings](#send-a-recording)). On mobile, turning off **Enable dictation** disables both dictation and raw audio recordings. Read aloud stays available, and [Live voice and Voice call](#talk-hands-free) stay available on web, desktop, and the Nitro app in existing threads whose model supports audio or has a server transcription provider.
+To turn off dictation and voice recordings, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio** (if you leave **Raw audio** on, you can still [send recordings](#send-a-recording)). On mobile, turning off **Enable dictation** disables both dictation and raw audio recordings. Read aloud stays available, and [Live voice and Voice call](#talk-hands-free) stay available wherever supported.
 
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, **Raw audio** (on by default), and **Voice transcription model**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
