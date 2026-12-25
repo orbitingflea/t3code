@@ -245,6 +245,7 @@ export function scopedSettingsAreMixed(
   );
 }
 
+<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
 /**
  * Servers store the idle compaction mode differently by version, so selected
  * environments are compared by the mode each resolves to, and "Never" is offered
@@ -258,6 +259,8 @@ export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget
   };
 }
 
+=======
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
 export function scopedSettingsSource(

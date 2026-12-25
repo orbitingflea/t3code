@@ -18,7 +18,16 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...TREE_CHAT_DIRECT_TOOLS,
 ]);
 
+<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL, "bash"]);
+=======
+// Listed because output requests name it: an agent with its own `tool_search` only finds listed tools.
+const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  ...DIRECT_TOOLS,
+  TOOL_CALL,
+  "t3_submit_output",
+]);
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.

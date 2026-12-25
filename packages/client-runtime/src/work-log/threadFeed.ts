@@ -218,6 +218,7 @@ type RawThreadFeedEntry = (
     }
   | {
       readonly type: "html-render";
+      readonly itemId: TurnItemId;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId | null;
@@ -1501,9 +1502,14 @@ export function threadFeedEntryMatchesSource(
   sourceId: string,
 ): boolean {
   if (entry.type === "message") return entry.id === sourceId;
+<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
   if (entry.type === "sent-message" || entry.type === "spoken-message") {
     return entry.itemId === sourceId;
   }
+=======
+  if (entry.type === "sent-message" || entry.type === "html-render")
+    return entry.itemId === sourceId;
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
   return item?.type === "proposed_plan" && item.id === sourceId;
@@ -3636,6 +3642,7 @@ export function buildThreadFeed(
     if (render) {
       const entry: RawThreadFeedEntry = {
         type: "html-render",
+        itemId: item.id,
         id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         historyEndOrdinal: item.ordinal,
         createdAt,
