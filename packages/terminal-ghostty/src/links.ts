@@ -53,9 +53,10 @@ const PATH_PATTERN = new RegExp(
 // A quote mark that touches one of these is an apostrophe, as in `don't`.
 const QUOTE_NEIGHBOR = String.raw`(?![${CJK_LETTERS}])[${WORD}]`;
 const QUOTED_PATTERN = new RegExp(
-  String.raw`(?<!${QUOTE_NEIGHBOR})(["'\x60])(?!\s)((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?!${QUOTE_NEIGHBOR})`,
+  String.raw`(?<!${QUOTE_NEIGHBOR})(["'\x60])(?!\s)((?:(?!\1).)+)\1(?!${QUOTE_NEIGHBOR})`,
   "gu",
 );
+const QUOTED_PATH = new RegExp(String.raw`[/\\]|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}$`, "u");
 // An unquoted path from a root may hold spaces, up to its file extension.
 const SPACED_PATTERN = new RegExp(
   String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=[\p{L}\p{N}([]))+?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
@@ -91,7 +92,10 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   };
   // `PATH_PATTERN` already finds a quoted `dir/file` without these characters or blanked ones.
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
-    if (/[ ,']/u.test(path) || !/[/\\]/u.test(path) || !prose.startsWith(path, index + 1))
+    if (
+      QUOTED_PATH.test(path) &&
+      (/[ ,']/u.test(path) || !/[/\\]/u.test(path) || !prose.startsWith(path, index + 1))
+    )
       addPath(path, index + 1);
   for (const { 0: path, index } of prose.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
