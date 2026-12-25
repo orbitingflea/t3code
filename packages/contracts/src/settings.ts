@@ -1079,7 +1079,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath", "autoCompactWindow"],
+    order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"],
   },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
@@ -1710,7 +1710,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
+  /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn, or a later one while their background work runs. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
