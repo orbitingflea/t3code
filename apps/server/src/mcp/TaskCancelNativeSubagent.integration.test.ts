@@ -846,6 +846,132 @@ it.live(
           });
           assert.equal((yield* orchestrator.getThreadProjection(childThreadId)).runs.length, 1);
 
+          // Resuming the child and redirecting it via restart_active or plain run.interrupt
+          // (holdQueue: false) must preserve its running background jobs and still deliver their wakes.
+          const resumeRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("resume-child-after-cancel"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:resume-child"),
+            text: "Resume child",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(resumeRunning);
+          const resumedRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+
+          // Redirect the running turn with restart_active (sets queueContinues: true on resumedRun).
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restart-child-turn"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:restart-child"),
+            text: "Also do Y",
+            attachments: [],
+            dispatchMode: { type: "restart_active", targetRunId: resumedRun.id },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const restartedRunning = yield* turnRunning();
+          const resumedTurnEntry = turns.findLast(
+            (entry) => entry.turn.threadId === childThreadId,
+          )!;
+          const resumedProviderTurn = (yield* orchestrator.getThreadProjection(
+            childThreadId,
+          )).providerTurns.find((turn) => turn.runAttemptId === resumedRun.activeAttemptId)!;
+          const interruptedNow = yield* DateTime.now;
+          for (const event of [
+            {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: {
+                ...resumedProviderTurn,
+                status: "interrupted",
+                completedAt: interruptedNow,
+              },
+            },
+            {
+              type: "turn.terminal",
+              driver,
+              providerThreadId: resumedProviderTurn.providerThreadId,
+              providerTurnId: resumedProviderTurn.id,
+              runOrdinal: resumedTurnEntry.turn.runOrdinal,
+              status: "interrupted",
+              failure: null,
+              threadDisposition: "reusable",
+            },
+          ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) {
+            yield* Queue.offer(resumedTurnEntry.events, event);
+          }
+          yield* worker.drain();
+          yield* Fiber.join(restartedRunning);
+
+          const runsBeforeRestartWake = (yield* orchestrator.getThreadProjection(childThreadId))
+            .runs.length;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("background-job:wake:from-restarted-run"),
+            threadId: childThreadId,
+            messageId: MessageId.make("background-job:from-restarted-run"),
+            text: "Background job build completed (exit 0)",
+            notification: {
+              sourceRunId: resumedRun.id,
+              source: { kind: "command", commandCount: 1 },
+              outcome: "completed",
+              summary: 'Command "build" finished (exit 0)',
+              detail: "build",
+            },
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(childThreadId)).runs.length,
+            runsBeforeRestartWake + 1,
+          );
+
+          // Plain run.interrupt (holdQueue: false) on the child must also preserve its job and wake it.
+          const restartedRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+            (run) => run.status === "running",
+          )!;
+          yield* orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("plain-interrupt-child"),
+            threadId: childThreadId,
+            runId: restartedRun.id,
+            holdQueue: false,
+          });
+          const runsBeforePlainInterruptWake = (yield* orchestrator.getThreadProjection(
+            childThreadId,
+          )).runs.length;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("background-job:wake:after-plain-interrupt"),
+            threadId: childThreadId,
+            messageId: MessageId.make("background-job:after-plain-interrupt"),
+            text: "Background job test completed (exit 0)",
+            notification: {
+              sourceRunId: restartedRun.id,
+              source: { kind: "command", commandCount: 1 },
+              outcome: "completed",
+              summary: 'Command "test" finished (exit 0)',
+              detail: "test",
+            },
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(childThreadId)).runs.length,
+            runsBeforePlainInterruptWake + 1,
+          );
+
           // Stopping the top-level parent thread must still preserve its own handed-off job.
           yield* orchestrator.dispatch({
             type: "thread.stop",

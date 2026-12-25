@@ -1,5 +1,4 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
-import { isDelegatedAppThread } from "@t3tools/contracts/orchestrationV2";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -103,12 +102,7 @@ const make = Effect.gen(function* () {
 
     const shell = shellResult.success;
     const nowIso = DateTime.formatIso(yield* DateTime.now);
-    if (
-      shell === null ||
-      shell.archivedAt !== null ||
-      shell.deletedAt !== null ||
-      (isDelegatedAppThread(shell) && shell.latestRunStopRequested)
-    ) {
+    if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
       yield* Effect.logInfo("background-jobs.wake-skipped-inactive-thread", {
         jobId: record.id,
         threadId: record.threadId,

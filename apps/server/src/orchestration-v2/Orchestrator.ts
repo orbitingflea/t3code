@@ -9207,11 +9207,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.notification?.source.kind === "command"
     ) {
       const latestRun = latestExecutedRun(projection.runs);
+      const isHeldStop = (runId: RunId) =>
+        interruptRequest(command.threadId, runId).pipe(
+          mapDispatchError(command),
+          Effect.map((stop) => stop !== null && stop.queueContinues !== true),
+        );
       const stoppedSource =
         command.notification.sourceRunId !== undefined &&
-        (yield* stopReachedRun(command, command.threadId, command.notification.sourceRunId));
-      const stoppedLatest =
-        latestRun !== null && (yield* stopReachedRun(command, command.threadId, latestRun.id));
+        (yield* isHeldStop(command.notification.sourceRunId));
+      const stoppedLatest = latestRun !== null && (yield* isHeldStop(latestRun.id));
       if (stoppedSource || stoppedLatest) {
         yield* emit(
           events,
