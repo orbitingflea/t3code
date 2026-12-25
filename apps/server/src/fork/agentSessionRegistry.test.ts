@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   MessageId,
   NodeId,
   ProviderThreadId,
@@ -19,7 +20,6 @@ import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -29,8 +29,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
 import * as ServerConfig from "../config.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   makeProviderThread,
@@ -427,7 +436,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
   );
 
   it.effect(
-    "serializes concurrent session file writes under the publish lane and tracks quiescence",
+    "serializes concurrent session file writes without blocking publishLane and tracks quiescence",
     () =>
       Effect.gen(function* () {
         const baseFs = yield* FileSystem.FileSystem;
@@ -459,6 +468,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
 
         const threadA = ThreadId.make("thread-race-a");
         const threadB = ThreadId.make("thread-race-b");
+        const threadC = ThreadId.make("thread-race-c");
         const driver = ProviderDriverKind.make("codex");
         const makePt = (id: string, threadId: ThreadId) =>
           makeProviderThread(threadId, ProviderThreadId.make(id), now, {
@@ -486,27 +496,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             ],
           });
 
-          const first = yield* Effect.forkChild(
-            sink.write({
-              events: [providerThreadUpdatedEvent("evt-pt-ra", makePt("pt-ra", threadA), now)],
-            }),
-          );
+          yield* sink.write({
+            events: [providerThreadUpdatedEvent("evt-pt-ra", makePt("pt-ra", threadA), now)],
+          });
           yield* Deferred.await(firstRenameReached);
           assert.isAbove(busyDuringFirstRename, 0);
 
-          const second = yield* Effect.forkChild(
-            sink.write({
-              events: [providerThreadUpdatedEvent("evt-pt-rb", makePt("pt-rb", threadB), now)],
-            }),
-          );
-          for (let i = 0; i < 10; i += 1) {
-            yield* Effect.yieldNow;
-          }
+          // Subsequent commits must not block on the stalled registry file write.
+          yield* sink.write({
+            events: [threadCreatedEvent("evt-rc", makeThread(threadC, now), now)],
+          });
+          yield* sink.write({
+            events: [providerThreadUpdatedEvent("evt-pt-rb", makePt("pt-rb", threadB), now)],
+          });
           assert.strictEqual(renameCount, 1);
 
           yield* Deferred.succeed(releaseFirstRename, undefined);
-          yield* Fiber.join(first);
-          yield* Fiber.join(second);
         }).pipe(Effect.provide(gatedLayer));
 
         assert.strictEqual(renameCount, 2);
@@ -526,6 +531,288 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           threadId: threadB,
           scheduledFresh: false,
         });
+      }),
+  );
+
+  it.effect(
+    "preserves scheduledFresh across follow-up runs and checks outer transaction commit before publishing",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const now = yield* DateTime.now;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-reuse-" });
+        const threadId = ThreadId.make("thread-reuse");
+        const schedRunId = RunId.make("run-sched-1");
+        const followUpRunId = RunId.make("run-followup-2");
+        const schedMsgId = MessageId.make("msg-sched-1");
+        const steerMsgId = MessageId.make("msg-steer-1");
+        const followUpMsgId = MessageId.make("msg-followup-2");
+        const driver = ProviderDriverKind.make("claudeAgent");
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const sql = yield* SqlClient.SqlClient;
+
+          yield* sink.write({
+            events: [
+              threadCreatedEvent("evt-reuse-thread", makeThread(threadId, now), now),
+              runEvent(
+                "evt-reuse-run-1",
+                "run.created",
+                makeRun(threadId, schedRunId, now, {
+                  ordinal: 1,
+                  userMessageId: steerMsgId,
+                  freshContext: true,
+                }),
+                now,
+              ),
+              turnItemUpdatedEvent(
+                "evt-reuse-item-1",
+                makeUserMessageItem(now, {
+                  id: "item-reuse-1",
+                  threadId,
+                  runId: schedRunId,
+                  ordinal: 1,
+                  messageId: schedMsgId,
+                  scheduledTaskId: ScheduledTaskId.make("sched-reuse"),
+                }),
+                now,
+              ),
+              turnItemUpdatedEvent(
+                "evt-reuse-item-steer",
+                {
+                  ...makeUserMessageItem(now, {
+                    id: "item-reuse-steer",
+                    threadId,
+                    runId: schedRunId,
+                    ordinal: 2,
+                    messageId: steerMsgId,
+                  }),
+                  inputIntent: "steer",
+                },
+                now,
+              ),
+              runEvent(
+                "evt-reuse-run-2",
+                "run.created",
+                makeRun(threadId, followUpRunId, now, {
+                  ordinal: 2,
+                  userMessageId: followUpMsgId,
+                  freshContext: false,
+                }),
+                now,
+              ),
+            ],
+          });
+
+          const reusedPt = makeProviderThread(threadId, ProviderThreadId.make("pt-reuse"), now, {
+            driver,
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: "sid-reused-sched", strength: "strong" },
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 2,
+          });
+          yield* sink.write({
+            events: [providerThreadUpdatedEvent("evt-pt-reuse", reusedPt, now)],
+          });
+
+          // Outer transaction rollback outside withProviderBatch must not publish a file.
+          const rolledBackPt = makeProviderThread(
+            threadId,
+            ProviderThreadId.make("pt-outer-rb"),
+            now,
+            {
+              driver,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              ownerNodeId: null,
+              nativeThreadRef: { driver, nativeId: "sid-outer-rollback", strength: "strong" },
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+            },
+          );
+          const rbExit = yield* Effect.exit(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sink.write({
+                  events: [providerThreadUpdatedEvent("evt-pt-outer-rb", rolledBackPt, now)],
+                });
+                return yield* Effect.fail("outer-rollback");
+              }),
+            ),
+          );
+          assert.isTrue(Exit.isFailure(rbExit));
+
+          // Outer transaction commit outside withProviderBatch still publishes after commit.
+          const committedPt = makeProviderThread(
+            threadId,
+            ProviderThreadId.make("pt-outer-ok"),
+            now,
+            {
+              driver,
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              ownerNodeId: null,
+              nativeThreadRef: { driver, nativeId: "sid-outer-commit", strength: "strong" },
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+            },
+          );
+          yield* sql.withTransaction(
+            sink.write({
+              events: [providerThreadUpdatedEvent("evt-pt-outer-ok", committedPt, now)],
+            }),
+          );
+        }).pipe(Effect.provide(makeRegistryTestLayer(baseDir)));
+
+        const sessionsDir = path.join(baseDir, "public", "sessions");
+        const files = yield* fs.readDirectory(sessionsDir);
+        assert.strictEqual(files.length, 2);
+
+        for (const [sessionId, scheduledFresh, runId] of [
+          ["sid-reused-sched", true, schedRunId],
+          ["sid-outer-commit", false, undefined],
+        ] as const) {
+          const hash = Hex.encode(
+            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
+          );
+          const parsed = yield* decodeUnknownJson(
+            yield* fs.readFileString(path.join(sessionsDir, `claude-${hash}.json`)),
+          );
+          assert.deepStrictEqual(parsed, {
+            v: 1,
+            sessionId,
+            threadId,
+            scheduledFresh,
+            ...(runId === undefined ? {} : { runId }),
+          });
+        }
+      }),
+  );
+
+  it.effect(
+    "publishes all batch events before commit hooks and delivers progress-eligible events to commit hooks",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-hook-order");
+        const order: Array<string> = [];
+        const hookEvents: Array<string> = [];
+
+        const observedEventStore = Layer.effect(
+          EventStore.EventStoreV2,
+          Effect.map(EventStore.EventStoreV2, (store) =>
+            EventStore.EventStoreV2.of({
+              ...store,
+              publishCommitted: (events) =>
+                Effect.sync(() => {
+                  for (const stored of events) {
+                    if ("event" in stored) order.push(`pub:${stored.event.id}`);
+                  }
+                }).pipe(Effect.andThen(store.publishCommitted(events))),
+            }),
+          ),
+        ).pipe(Layer.provide(EventStore.layerFromOrchestrationEventStore));
+
+        const rawStores = Layer.mergeAll(
+          OrchestrationEventStore.layer,
+          OrchestrationCommandReceipts.layer,
+          ProjectStore.layer,
+          EffectOutbox.layer,
+          TurnItemPositionStore.layer,
+          ThreadViewers.layer,
+          ProjectionStore.layer,
+        );
+        const derivedStores = Layer.mergeAll(
+          observedEventStore,
+          CommandReceiptStore.layerFromApplicationReceipts,
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(OrchestrationEventStore.layer, OrchestrationCommandReceipts.layer),
+          ),
+        );
+        const allStores = Layer.mergeAll(rawStores, derivedStores);
+        const hookLayer = EventSink.layerFromStoresWithCommitHook(
+          Effect.succeed({
+            prepare: (storedEvents) =>
+              Effect.succeed(
+                Effect.sync(() => {
+                  for (const { event } of storedEvents) {
+                    order.push(`hook:${event.id}`);
+                    hookEvents.push(event.type);
+                  }
+                }),
+              ),
+          }),
+        ).pipe(Layer.provide(allStores), Layer.provide(SqlitePersistence.layerMemory));
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [threadCreatedEvent("evt-ho-thread", makeThread(threadId, now), now)],
+          });
+          order.length = 0;
+          hookEvents.length = 0;
+
+          const driver = ProviderDriverKind.make("codex");
+          const pt1 = makeProviderThread(threadId, ProviderThreadId.make("pt-b1"), now, {
+            driver,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: "sid-b1", strength: "strong" },
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+          });
+          const pt2 = makeProviderThread(threadId, ProviderThreadId.make("pt-b2"), now, {
+            driver,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: "sid-b2", strength: "strong" },
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+          });
+
+          yield* sink.withProviderBatch(
+            Effect.gen(function* () {
+              yield* sink.write({
+                events: [providerThreadUpdatedEvent("evt-b1", pt1, now)],
+              });
+              yield* sink.write({
+                events: [providerThreadUpdatedEvent("evt-b2", pt2, now)],
+              });
+            }),
+          );
+
+          assert.deepStrictEqual(order, ["pub:evt-b1", "pub:evt-b2", "hook:evt-b1", "hook:evt-b2"]);
+
+          // Single progress-eligible message.updated must reach a commit hook that handles it.
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("evt-msg-progress"),
+                type: "message.updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make("msg-progress-1"),
+                  threadId,
+                  runId: null,
+                  nodeId: null,
+                  role: "user",
+                  text: "hello",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "user",
+                  creationSource: "web",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+          assert.include(hookEvents, "message.updated");
+        }).pipe(Effect.provide(hookLayer));
       }),
   );
 
@@ -585,15 +872,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           }
           yield* sql`ANALYZE`;
 
-          const captureSelects = (eventId: string, sessionId: string, lastRunOrdinal: number) => {
+          const captureSelects = (eventId: string, sessionId: string, originRunOrdinal: number) => {
             const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
             const pt = makeProviderThread(threadId, ProviderThreadId.make("pt-long"), now, {
               driver,
               providerInstanceId: ProviderInstanceId.make("claudeAgent"),
               ownerNodeId: null,
               nativeThreadRef: { driver, nativeId: sessionId, strength: "strong" },
-              firstRunOrdinal: 1,
-              lastRunOrdinal,
+              firstRunOrdinal: originRunOrdinal,
+              lastRunOrdinal: originRunOrdinal,
             });
             return sink.write({ events: [providerThreadUpdatedEvent(eventId, pt, now)] }).pipe(
               Effect.provideService(Statement.CurrentTransformer, (statement) => {
@@ -643,11 +930,79 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           const directItemPlan = yield* explain(directItemSelect[0], directItemSelect[1]);
           assert.isTrue(
             directItemPlan.some((detail) =>
-              /USING INDEX orchestration_v2_projection_turn_items_thread_run_idx \(thread_id=\? AND run_id=\?\)/.test(
+              /USING INDEX orchestration_v2_projection_turn_items_message_ordinal_idx \(thread_id=\? AND <expr>=\?\)/.test(
                 detail,
               ),
             ),
-            `Expected indexed run turn-item lookup, got: ${directItemPlan.join(" | ")}`,
+            `Expected indexed message-ordinal lookup, got: ${directItemPlan.join(" | ")}`,
+          );
+
+          // A fresh-context run whose userMessageId was replaced by a steer falls back to a LIMIT 1 run-ordinal lookup.
+          const steeredRunId = RunId.make("run-26");
+          const steeredOrigMsgId = MessageId.make("msg-26-orig");
+          const steeredLatestMsgId = MessageId.make("msg-26-steer");
+          yield* sink.write({
+            events: [
+              runEvent(
+                "evt-run-26",
+                "run.created",
+                makeRun(threadId, steeredRunId, now, {
+                  ordinal: 26,
+                  userMessageId: steeredLatestMsgId,
+                  freshContext: true,
+                }),
+                now,
+              ),
+              turnItemUpdatedEvent(
+                "evt-item-26-orig",
+                makeUserMessageItem(now, {
+                  id: "item-26-orig",
+                  threadId,
+                  runId: steeredRunId,
+                  ordinal: 26,
+                  messageId: steeredOrigMsgId,
+                  scheduledTaskId: ScheduledTaskId.make("sched-26"),
+                }),
+                now,
+              ),
+              ...Array.from({ length: 10 }, (_, idx) =>
+                turnItemUpdatedEvent(
+                  `evt-item-26-steer-${idx}`,
+                  {
+                    ...makeUserMessageItem(now, {
+                      id: `item-26-steer-${idx}`,
+                      threadId,
+                      runId: steeredRunId,
+                      ordinal: 27 + idx,
+                      messageId: idx === 9 ? steeredLatestMsgId : MessageId.make(`msg-26-s-${idx}`),
+                    }),
+                    inputIntent: "steer",
+                  },
+                  now,
+                ),
+              ),
+            ],
+          });
+          yield* sql`ANALYZE`;
+          const steeredStatements = yield* captureSelects("evt-pt-steered", "sid-steered", 26);
+          const steeredRunItemSelect = steeredStatements.find(
+            ([query]) =>
+              query.includes("SELECT payload_json") &&
+              query.includes("orchestration_v2_projection_turn_items_run_ordinal_idx"),
+          );
+          assert.isDefined(steeredRunItemSelect);
+          assert.include(steeredRunItemSelect[0], "LIMIT 1");
+          const steeredRunItemPlan = yield* explain(
+            steeredRunItemSelect[0],
+            steeredRunItemSelect[1],
+          );
+          assert.isTrue(
+            steeredRunItemPlan.some((detail) =>
+              /USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx \(run_id=\?\)/.test(
+                detail,
+              ),
+            ),
+            `Expected indexed run-ordinal LIMIT 1 lookup, got: ${steeredRunItemPlan.join(" | ")}`,
           );
 
           const fallbackStatements = yield* captureSelects("evt-pt-fallback", "sid-fallback", 25);
@@ -672,6 +1027,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           ["sid-routine", false, undefined],
           ["sid-direct", true, RunId.make("run-24")],
           ["sid-fallback", true, RunId.make("run-25")],
+          ["sid-steered", true, RunId.make("run-26")],
         ] as const) {
           const hash = Hex.encode(
             yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
