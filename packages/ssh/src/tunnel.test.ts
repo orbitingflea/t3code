@@ -1697,19 +1697,17 @@ describe("SSH launch during desktop update", () => {
 
   // The claim names a boot and PID namespace, which only Linux exposes.
   const noMachineId = !NodeFS.existsSync("/proc/self/ns/pid");
-  const bothLaunchers = Effect.gen(function* () {
-    return [
-      { archive: false, script: yield* captureLauncher },
-      { archive: true, script: yield* captureLauncherFor({ archiveVersion: "1.2.3" }) },
-    ];
-  });
+  const launcherFor = (archive: boolean) =>
+    archive ? captureLauncherFor({ archiveVersion: "1.2.3" }) : captureLauncher;
 
-  it.effect.skipIf(noMachineId)(
-    "names the other machine whose server holds a shared home instead of waiting",
-    () =>
-      Effect.gen(function* () {
-        for (const { archive, script } of yield* bothLaunchers) {
-          const result = runLauncher(script, {
+  for (const archive of [false, true] as const) {
+    const label = archive ? "archive" : "binary";
+
+    it.effect.skipIf(noMachineId)(
+      `names the other machine whose server holds a shared home instead of waiting (${label})`,
+      () =>
+        Effect.gen(function* () {
+          const result = runLauncher(yield* launcherFor(archive), {
             archive,
             serverOwner: { machine: "another-boot-pid1@host-a.sqlite", held: true },
             allowFailure: true,
@@ -1718,46 +1716,42 @@ describe("SSH launch during desktop update", () => {
           assert.include(result.stderr, "runs on host-a, which shares this home directory");
           assert.equal(result.now, 0);
           assert.isFalse(result.events.some((event) => event.startsWith("start ")));
-        }
-      }),
-  );
+        }),
+    );
 
-  it.effect.skipIf(noMachineId)(
-    "waits for a local server beside the claim a crashed machine left in a shared home",
-    () =>
-      Effect.gen(function* () {
-        for (const { archive, script } of yield* bothLaunchers) {
-          const result = runLauncher(script, {
+    it.effect.skipIf(noMachineId)(
+      `waits for a local server beside the claim a crashed machine left in a shared home (${label})`,
+      () =>
+        Effect.gen(function* () {
+          const result = runLauncher(yield* launcherFor(archive), {
             archive,
             serverOwner: { machine: "another-boot-pid1@host-a.sqlite", held: false },
             readyAt: 3_000,
           });
           assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
           assert.equal(result.now, 3_000);
-        }
-      }),
-  );
+        }),
+    );
 
-  it.effect.skipIf(noMachineId)(
-    "waits for this machine's server when it claimed the home under an earlier hostname",
-    () =>
-      Effect.gen(function* () {
-        const machine =
-          `${NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}-${NodeFS.readlinkSync("/proc/self/ns/pid")}`.replace(
-            /[^a-z0-9-]/gi,
-            "",
-          );
-        for (const { archive, script } of yield* bothLaunchers) {
-          const result = runLauncher(script, {
+    it.effect.skipIf(noMachineId)(
+      `waits for this machine's server when it claimed the home under an earlier hostname (${label})`,
+      () =>
+        Effect.gen(function* () {
+          const machine =
+            `${NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}-${NodeFS.readlinkSync("/proc/self/ns/pid")}`.replace(
+              /[^a-z0-9-]/gi,
+              "",
+            );
+          const result = runLauncher(yield* launcherFor(archive), {
             archive,
             serverOwner: { machine: `${machine}@earlier-name.sqlite`, held: true },
             readyAt: 3_000,
           });
           assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
           assert.equal(result.now, 3_000);
-        }
-      }),
-  );
+        }),
+    );
+  }
 
   it.effect("starts immediately without a marker", () =>
     Effect.gen(function* () {

@@ -130,7 +130,12 @@ function pendingResponsePlugin(): Plugin {
 
 const browserTestProject = {
   extends: true,
-  plugins: [pendingResponsePlugin()],
+  plugins: [
+    pendingResponsePlugin(),
+    tanstackRouter({ autoCodeSplitting: true }),
+    react({ compiler: true }),
+    tailwindPlugins(false),
+  ],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -437,35 +442,41 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     assetsInclude: ["**/*.wasm"],
-    plugins: [
-      bootstrapTitlePlugin(),
-      devCompressionPlugin(),
-      desktopFrontendPlugin(),
-      chunkCycleGuardPlugin(),
-      dropUnreferencedAssetsPlugin(),
-      wholeCjkFontsOnlyPlugin(),
-      builtDev
-        ? undefined
-        : thirdPartyLicensesPlugin({
-            bundleName: "web",
-            configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
-            packageManifests: [
-              { bundle: "web", path: new URL("./package.json", import.meta.url) },
-              { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
-              { bundle: "desktop", path: new URL("../desktop/package.json", import.meta.url) },
-            ],
-          }),
-      tanstackRouter({ autoCodeSplitting: true }),
-      // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
-      command === "build"
-        ? import("@generaltranslation/compiler").then(({ vite }) => vite())
-        : undefined,
-      react({ compiler: true }),
-      tailwindPlugins(bundledDev),
-      warmBundledDevPlugin(),
-      whiteboardBuildPlugin(),
-      bundledDev ? bundledDevStableNamesPlugin() : undefined,
-    ],
+    plugins:
+      mode === "test"
+        ? [desktopFrontendPlugin()]
+        : [
+            bootstrapTitlePlugin(),
+            devCompressionPlugin(),
+            desktopFrontendPlugin(),
+            chunkCycleGuardPlugin(),
+            dropUnreferencedAssetsPlugin(),
+            wholeCjkFontsOnlyPlugin(),
+            builtDev
+              ? undefined
+              : thirdPartyLicensesPlugin({
+                  bundleName: "web",
+                  configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
+                  packageManifests: [
+                    { bundle: "web", path: new URL("./package.json", import.meta.url) },
+                    { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
+                    {
+                      bundle: "desktop",
+                      path: new URL("../desktop/package.json", import.meta.url),
+                    },
+                  ],
+                }),
+            tanstackRouter({ autoCodeSplitting: true }),
+            // Precompute before React Compiler, without loading GT's compiler in dev or tests (generaltranslation/gt#3093).
+            command === "build"
+              ? import("@generaltranslation/compiler").then(({ vite }) => vite())
+              : undefined,
+            react({ compiler: true }),
+            tailwindPlugins(bundledDev),
+            warmBundledDevPlugin(),
+            whiteboardBuildPlugin(),
+            bundledDev ? bundledDevStableNamesPlugin() : undefined,
+          ],
     optimizeDeps: {
       include: [
         "@clerk/clerk-js",
@@ -529,10 +540,15 @@ export default defineConfig(({ command, mode }) => {
         ],
       },
       // Warm the module graph before first request to avoid serial import transforms over tailnet.
-      // Bundled dev ignores this; warmBundledDevPlugin handles it there.
-      warmup: {
-        clientFiles: ["./src/main.tsx"],
-      },
+      // Bundled dev ignores this; warmBundledDevPlugin handles it there. Skip in tests so Vitest
+      // never compiles unrelated routes (such as ChatView) in the background.
+      ...(mode !== "test"
+        ? {
+            warmup: {
+              clientFiles: ["./src/main.tsx"],
+            },
+          }
+        : {}),
       watch: { exclude: rolldownWatchExclude },
       // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
       ...(devProxyTarget && mode !== "test"

@@ -557,6 +557,11 @@ function installShiftGuardClock() {
 }
 
 async function dragBetweenElements(source: Element, target: Element) {
+  await vi.waitFor(() => {
+    expect(source.getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(target.getBoundingClientRect().height).toBeGreaterThan(0);
+  });
+  const list = source.closest("ul");
   const from = source.getBoundingClientRect();
   const initialTo = target.getBoundingClientRect();
   const startX = Math.round(from.left + from.width / 2);
@@ -582,6 +587,11 @@ async function dragBetweenElements(source: Element, target: Element) {
       }),
     );
   });
+  if (list) {
+    await vi.waitFor(() => {
+      expect(list.style.getPropertyValue("--sidebar-drag-reach")).not.toBe("");
+    });
+  }
   const to = target.getBoundingClientRect();
   const endX = Math.round(to.left + to.width / 2);
   const endY = Math.round(to.top + to.height / 2);

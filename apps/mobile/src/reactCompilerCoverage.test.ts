@@ -1,7 +1,9 @@
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeWorkerThreads from "node:worker_threads";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 const mobileRoot = NodePath.resolve(__dirname, "..");
 const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
@@ -83,16 +85,138 @@ function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<
   });
 }
 
-function compilerBailouts(file: string): string[] {
-  const events: CompilerEvent[] = [];
-  compileLikeMetro(file, events, {});
-  return events
-    .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
-    .map(
-      (event) =>
-        `line ${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: ${event.detail?.options?.category ?? event.kind} ${event.detail?.options?.reason ?? ""}`,
-    );
+// Runs Metro's exact GT + React Compiler plugins across worker threads with a cached Babel config.
+const COMPILER_WORKER_SCRIPT = `
+const fs = require("node:fs");
+const path = require("node:path");
+const { createRequire } = require("node:module");
+const { parentPort, workerData } = require("node:worker_threads");
+
+const { mobileRoot } = workerData;
+const req = createRequire(path.join(mobileRoot, "package.json"));
+const babel = req("@babel/core");
+const babelConfig = req("./babel.config.js")({ cache: () => {} });
+const expoReq = createRequire(req.resolve("babel-preset-expo"));
+const reactCompiler = expoReq("babel-plugin-react-compiler");
+
+let activeEvents = null;
+const sharedOptions = babel.loadOptions({
+  babelrc: false,
+  configFile: false,
+  cwd: mobileRoot,
+  filename: path.join(mobileRoot, "src/index.tsx"),
+  plugins: [
+    ...babelConfig.plugins,
+    [
+      reactCompiler,
+      {
+        logger: {
+          logEvent: (_, event) => {
+            if (activeEvents) activeEvents.push(event);
+          },
+        },
+      },
+    ],
+  ],
+  code: false,
+});
+
+parentPort.on("message", ({ id, files }) => {
+  const results = [];
+  for (const file of files) {
+    const events = [];
+    activeEvents = events;
+    const abs = path.join(mobileRoot, file);
+    babel.transformSync(fs.readFileSync(abs, "utf8"), {
+      ...sharedOptions,
+      filename: abs,
+      parserOpts: { plugins: file.endsWith(".tsx") ? ["typescript", "jsx"] : ["typescript"] },
+    });
+    const bailouts = events
+      .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
+      .map(
+        (event) =>
+          \`line \${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: \${event.detail?.options?.category ?? event.kind} \${event.detail?.options?.reason ?? ""}\`,
+      );
+    results.push([file, bailouts]);
+  }
+  parentPort.postMessage({ id, results });
+});
+`;
+
+interface CompilerWorkerPool {
+  readonly runBatch: (
+    files: ReadonlyArray<string>,
+  ) => Promise<ReadonlyMap<string, ReadonlyArray<string>>>;
+  readonly close: () => Promise<void>;
 }
+
+function createCompilerWorkerPool(): CompilerWorkerPool {
+  const workerCount = Math.max(1, Math.min(4, NodeOS.availableParallelism()));
+  const workers = Array.from(
+    { length: workerCount },
+    () =>
+      new NodeWorkerThreads.Worker(COMPILER_WORKER_SCRIPT, {
+        eval: true,
+        workerData: { mobileRoot },
+      }),
+  );
+  let nextId = 1;
+
+  return {
+    runBatch: async (files) => {
+      const slices: Array<Array<string>> = Array.from({ length: workers.length }, () => []);
+      for (let index = 0; index < files.length; index += 1) {
+        slices[index % workers.length]!.push(files[index]!);
+      }
+      const settled = await Promise.all(
+        slices.map((slice, index) => {
+          if (slice.length === 0) return Promise.resolve<Array<[string, Array<string>]>>([]);
+          const worker = workers[index]!;
+          const id = nextId++;
+          return new Promise<Array<[string, Array<string>]>>((resolve, reject) => {
+            const onMessage = (msg: { id: number; results: Array<[string, Array<string>]> }) => {
+              if (msg.id !== id) return;
+              cleanup();
+              resolve(msg.results);
+            };
+            const onError = (error: Error) => {
+              cleanup();
+              reject(error);
+            };
+            const onExit = (code: number) => {
+              cleanup();
+              reject(new Error(`React Compiler worker exited with code ${code}`));
+            };
+            const cleanup = () => {
+              worker.off("message", onMessage);
+              worker.off("error", onError);
+              worker.off("exit", onExit);
+            };
+            worker.on("message", onMessage);
+            worker.once("error", onError);
+            worker.once("exit", onExit);
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node worker_threads Worker.postMessage has no targetOrigin
+            worker.postMessage({ id, files: slice });
+          });
+        }),
+      );
+      return new Map(settled.flat());
+    },
+    close: async () => {
+      await Promise.all(workers.map((worker) => worker.terminate()));
+    },
+  };
+}
+
+const COMPILER_BATCH_COUNT = 8;
+const sourceFileBatches: ReadonlyArray<ReadonlyArray<string>> = (() => {
+  const batches: Array<Array<string>> = Array.from({ length: COMPILER_BATCH_COUNT }, () => []);
+  for (let index = 0; index < sourceFiles.length; index += 1) {
+    batches[index % COMPILER_BATCH_COUNT]!.push(sourceFiles[index]!);
+  }
+  return batches.filter((batch) => batch.length > 0);
+})();
 
 interface AstNode {
   readonly type: string;
@@ -136,6 +260,17 @@ function compilerCachedCalls(file: string, callee: string): boolean[] {
 }
 
 describe("React Compiler coverage", () => {
+  let pool: CompilerWorkerPool | undefined;
+
+  beforeAll(() => {
+    pool = createCompilerWorkerPool();
+  });
+
+  afterAll(async () => {
+    await pool?.close();
+    pool = undefined;
+  });
+
   it("Metro's transformer applies the compiler", async () => {
     const { transformer } = await metroConfig;
     const metroTransformer = requireFromMobile(transformer.babelTransformerPath);
@@ -165,14 +300,27 @@ describe("React Compiler coverage", () => {
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
-  it.each(sourceFiles)("compiles %s", (file) => {
-    const bailouts = compilerBailouts(file);
-    if (file in KNOWN_BAILOUTS) {
-      expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
-    } else {
-      expect(bailouts).toEqual([]);
-    }
-  });
+  it.each(sourceFileBatches.map((files, index) => [index + 1, files] as const))(
+    "compiles mobile source batch %i",
+    async (_batchIndex, files) => {
+      const bailoutsByFile = await pool!.runBatch(files);
+      const unexpectedBailouts: Record<string, ReadonlyArray<string>> = {};
+      const staleKnownBailouts: Array<string> = [];
+      for (const file of files) {
+        const bailouts = bailoutsByFile.get(file) ?? [];
+        if (file in KNOWN_BAILOUTS) {
+          if (bailouts.length === 0) staleKnownBailouts.push(file);
+        } else if (bailouts.length > 0) {
+          unexpectedBailouts[file] = bailouts;
+        }
+      }
+      expect(
+        staleKnownBailouts,
+        "Files in KNOWN_BAILOUTS now compile; remove them from KNOWN_BAILOUTS",
+      ).toEqual([]);
+      expect(unexpectedBailouts).toEqual({});
+    },
+  );
 
   // The compiler once silently dropped this cache, so every
   // ThreadFeed render rebuilt the feed and handed LegendList a new data array.
