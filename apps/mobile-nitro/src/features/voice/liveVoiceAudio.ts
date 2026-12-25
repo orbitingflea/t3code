@@ -42,13 +42,12 @@ export const createSpeechDetector: LiveVoiceSessionDeps["createVadClient"] = asy
     const speechProbability = detector.score(frame.buffer);
     frame = new Float32Array(FRAME_SAMPLES);
     filled = 0;
-    return { pcm, speechProbability };
+    onFrames([{ pcm, speechProbability }]);
   };
-  const report = (score: () => Parameters<typeof onFrames>[0]) => {
+  const report = (score: () => void) => {
     if (disposed) return;
     try {
-      const frames = score();
-      if (frames.length > 0) onFrames(frames);
+      score();
     } catch (error) {
       onError(errorMessage(error));
     }
@@ -57,17 +56,18 @@ export const createSpeechDetector: LiveVoiceSessionDeps["createVadClient"] = asy
   return {
     feedPcm: (pcm) =>
       report(() => {
-        const frames = [];
         for (let offset = 0; offset < pcm.length;) {
           const count = Math.min(FRAME_SAMPLES - filled, pcm.length - offset);
           frame.set(pcm.subarray(offset, offset + count), filled);
           filled += count;
           offset += count;
-          if (filled === FRAME_SAMPLES) frames.push(scoreFrame());
+          if (filled === FRAME_SAMPLES) scoreFrame();
         }
-        return frames;
       }),
-    flush: async () => report(() => (filled > 0 ? [scoreFrame()] : [])),
+    flush: async () =>
+      report(() => {
+        if (filled > 0) scoreFrame();
+      }),
     reset: () => {
       if (disposed) return;
       filled = 0;

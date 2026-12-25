@@ -105,12 +105,16 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     private val thread = Thread({ read() }, "t3-live-audio")
 
     fun start() {
-      recorder.startRecording()
-      if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+      if (!record()) {
         close()
         throw IllegalStateException("Could not start the microphone")
       }
       thread.start()
+    }
+
+    private fun record(): Boolean {
+      recorder.startRecording()
+      return recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
     }
 
     fun cancel() {
@@ -132,14 +136,11 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
           if (paused && !options.call) {
             recorder.stop()
             lock.withLock { while (paused && running) wake.await() }
-            if (running) recorder.startRecording()
+            if (running && !record()) return fail()
             continue
           }
           val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
-          if (count < 0) {
-            main.post { if (capture === this) onFailed() }
-            return
-          }
+          if (count < 0) return fail()
           if (count == 0 || paused) continue
           val bytes = ByteBuffer.allocateDirect(count * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
           bytes.asFloatBuffer().put(samples, 0, count)
@@ -148,6 +149,10 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       } finally {
         close()
       }
+    }
+
+    private fun fail() {
+      main.post { if (capture === this) onFailed() }
     }
 
     private fun close() {
