@@ -874,19 +874,18 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("still publishes a completion when the thread settles during the hold", () =>
+  it.effect.each([
+    ["settled", (now: DateTime.Utc) => ({ settledOverride: "settled" as const, settledAt: now })],
+    ["hidden", (now: DateTime.Utc) => ({ tags: [HIDDEN_THREAD_TAG], lastHiddenAt: now })],
+  ] as const)("still publishes a completion %s during the hold", ([, change]) =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();
       yield* relay.publishThread(THREAD_ID);
-      const completed = shell({ status: "completed" });
+      const now = yield* DateTime.now;
+      const completed = shell({ status: "completed", latestRunCompletedAt: now });
       yield* Ref.set(currentShell, completed);
       yield* relay.publishThread(THREAD_ID);
-      yield* Ref.set(currentShell, {
-        ...completed,
-        settledOverride: "settled",
-        settledAt: yield* DateTime.now,
-        lastVisitedAt: null,
-      });
+      yield* Ref.set(currentShell, { ...completed, ...change(now), lastVisitedAt: null });
       yield* relay.publishThread(THREAD_ID);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;

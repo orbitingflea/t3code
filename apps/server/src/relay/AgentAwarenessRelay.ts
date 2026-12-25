@@ -831,16 +831,20 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         statePhase: snapshot.state?.phase ?? null,
         shell: describeThreadShellForAwareness(thread),
       });
-      // Settled during the hold, not resumed: alert the current completion, then clear the card
-      // on a new window. Only settlement may hide it; queued or silent runs also project to null.
+      // Settled or hidden during the hold, not resumed: alert the current completion, then clear the card
+      // on a new window. Only these may hide it; queued or silent runs also project to null.
       const unsettled =
         snapshot.state === null &&
         heldCompletions.has(threadId) &&
         Option.isSome(thread) &&
-        thread.value.settledOverride === "settled"
+        (thread.value.settledOverride === "settled" || thread.value.lastHiddenAt !== undefined)
           ? resolveAgentAwarenessRelayPublishSnapshot({
               environmentId,
-              thread: Option.some({ ...thread.value, settledOverride: null }),
+              thread: Option.some({
+                ...thread.value,
+                settledOverride: null,
+                lastHiddenAt: undefined,
+              }),
               project,
               pendingSubagentRequest: null,
             })
