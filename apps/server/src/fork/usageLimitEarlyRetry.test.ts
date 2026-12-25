@@ -7,6 +7,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -35,7 +36,6 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import { limitRecoveryCommand } from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -49,6 +49,7 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { earlyLimitRecoveryCommand } from "./usageLimitEarlyRetry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -342,7 +343,7 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
       const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
-      const arm = limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now), false);
+      const arm = earlyLimitRecoveryCommand(shell, true, DateTime.toEpochMillis(now), false);
       assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
       yield* orchestrator.autoArmLimitRecovery({
         commandId: arm.commandId,
@@ -358,7 +359,7 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
           snooze: false,
         });
         const candidate = candidates.find((row) => row.id === threadId)!;
-        return limitRecoveryCommand(candidate, false, DateTime.toEpochMillis(currentNow));
+        return earlyLimitRecoveryCommand(candidate, false, DateTime.toEpochMillis(currentNow));
       });
       yield* TestClock.adjust("1 minute");
       assert.isNull(yield* sweep);
@@ -429,3 +430,46 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
     }),
   );
 });
+
+it.each([
+  ["user-message", 1, null],
+  ["user-message", 2, "limit-retry:0"],
+  ["limit-retry:0:thread:run", 27, null],
+  ["limit-retry:0:thread:run", 28, "limit-retry:1"],
+  ["limit-retry:1:thread:run", 299, null],
+  ["limit-retry:1:thread:run", 300, "limit-resume"],
+  ["limit-resume:thread:run", 2, "limit-retry:0"],
+] as const)(
+  "a run from %s limited at 09:00 retries at +%i minutes: %s",
+  (message, minutes, kind) => {
+    const failedAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
+    const resetAt = "2026-07-01T14:00:00.000Z";
+    const runId = RunId.make("run");
+    const command = earlyLimitRecoveryCommand(
+      {
+        id: ThreadId.make("thread"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: runId,
+        latestRunMessageId: MessageId.make(message),
+        latestRunCompletedAt: failedAt,
+        usageLimitResetAt: resetAt,
+        updatedAt: failedAt,
+        archivedAt: null,
+        settledOverride: null,
+        pendingRuntimeRequest: null,
+        limitRecovery: { runId, resetAt, autoResume: true },
+        snoozedUntil: null,
+      },
+      true,
+      DateTime.toEpochMillis(failedAt) + minutes * 60_000,
+    );
+    if (kind === null) assert.isNull(command);
+    else
+      assert.include(
+        command?.type === "message.dispatch" ? command.messageId : "",
+        `${kind}:thread:`,
+      );
+  },
+);

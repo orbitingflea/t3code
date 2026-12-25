@@ -1,12 +1,14 @@
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
+  OrchestrationV2ServerCommand,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { type Line, type LineEvent, type LineReply, step } from "@t3tools/message-line";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import type * as DateTime from "effect/DateTime";
 
 import { isUnreadSteer } from "./NotificationMailbox.ts";
 
@@ -192,11 +194,12 @@ export function linePlaces(
   return places;
 }
 
-/** The queued runs whose stored place differs from their place in this line, with it applied. */
-export function runsMovedByLine(
+/** Stores this line: updates every queued run whose place differs from its place here. */
+export function queueUpdates(
   rows: Pick<OrchestrationV2ThreadProjection, "runs">,
   line: ThreadLine,
-): ReadonlyArray<OrchestrationV2Run> {
+  occurredAt: DateTime.Utc,
+) {
   const places = linePlaces(rows, line);
   const live = new Set([...line.live.now, ...line.live.later]);
   return queuedRunsInDeliveryOrder(rows).flatMap((run) => {
@@ -213,11 +216,48 @@ export function runsMovedByLine(
     const { deliverNow: _, ...rest } = run;
     return [
       {
-        ...rest,
-        ...(place.deliverNow ? { deliverNow: true as const } : {}),
-        ...(released ? { queueHeld: false } : {}),
-        queuePosition: place.queuePosition,
+        type: "run.updated" as const,
+        threadId: run.threadId,
+        runId: run.id,
+        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt,
+        payload: {
+          ...rest,
+          ...(place.deliverNow ? { deliverNow: true as const } : {}),
+          ...(released ? { queueHeld: false } : {}),
+          queuePosition: place.queuePosition,
+        },
       },
     ];
   });
+}
+
+/** Whether a command can let the thread's next message go. */
+export function changesLine(
+  command: OrchestrationV2ServerCommand,
+): command is Extract<OrchestrationV2ServerCommand, { readonly threadId: ThreadId }> {
+  switch (command.type) {
+    case "message.dispatch":
+    case "queued-message.promote-to-steer":
+    case "queued-run.start":
+    case "queue.resume":
+    case "queued-run.reorder":
+    case "queued-run.cancel":
+    case "queued-run.edit":
+    case "runtime-request.respond":
+    case "thread.user-input.dismiss":
+    case "thread.runtime-mode.set":
+    case "thread.pull-request.watch":
+    case "thread.pull-request.unlink":
+    case "thread.pull-request-watch.sync":
+      return true;
+    case "thread.handoff.update":
+      return (
+        command.expected === "pending" &&
+        (command.handoff === null || command.handoff.state === "failed")
+      );
+    default:
+      return false;
+  }
 }
