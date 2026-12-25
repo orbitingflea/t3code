@@ -8,6 +8,7 @@ import {
   type SpokenCallPlaybackSnapshot,
 } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
+import { WebRtcEchoCancelledAudioSink } from "./webrtcEchoCancelledPlayback";
 
 describe("SpokenCallPlaybackController", () => {
   it("pipelines the next sentence and invalidates prefetch when settings change mid-call", async () => {
@@ -367,5 +368,54 @@ describe("prepareSpokenCallPcmPlayback", () => {
     });
     expect(fetchNotCalled).not.toHaveBeenCalled();
     expect(fallbackMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("WebRtcEchoCancelledAudioSink", () => {
+  it("resumes its AudioContext when suspended during a call and stops resuming after dispose", async () => {
+    let state: AudioContextState = "running";
+    const resume = vi.fn(async () => {
+      state = "running";
+    });
+    const close = vi.fn(async () => {
+      state = "closed";
+    });
+    const destination = { connect: vi.fn(), disconnect: vi.fn() };
+    const fakeContext: {
+      readonly state: AudioContextState;
+      readonly destination: AudioNode;
+      onstatechange: ((event: Event) => void) | null;
+      resume: typeof resume;
+      close: typeof close;
+      createGain: () => typeof destination;
+    } = {
+      get state() {
+        return state;
+      },
+      destination: {} as AudioNode,
+      onstatechange: null,
+      resume,
+      close,
+      createGain: () => destination,
+    };
+
+    vi.stubGlobal("AudioContext", function FakeAudioContext() {
+      return fakeContext;
+    });
+    try {
+      const sink = new WebRtcEchoCancelledAudioSink();
+      await sink.unlock();
+      resume.mockClear();
+
+      state = "suspended";
+      fakeContext.onstatechange?.(new Event("statechange"));
+      expect(resume).toHaveBeenCalledTimes(1);
+
+      sink.dispose();
+      expect(fakeContext.onstatechange).toBeNull();
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
