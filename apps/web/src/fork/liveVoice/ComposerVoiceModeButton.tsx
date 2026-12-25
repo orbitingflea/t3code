@@ -47,7 +47,7 @@ export interface ComposerVoiceLiveProps extends Omit<
 > {
   readonly allowed: boolean;
   readonly acceptsAudio: boolean;
-  readonly pendingNewWorktree?: boolean | undefined;
+  readonly createBlockReason: string | null;
   readonly sendDisabledReason: string | null;
   readonly blockClearsItself: boolean;
   readonly disabled: boolean;

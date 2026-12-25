@@ -15,14 +15,14 @@ export function useComposerVoiceMode() {
 }
 
 export function resolveLiveVoiceDisabledReason(input: {
-  readonly pendingNewWorktree?: boolean | undefined;
+  readonly createBlockReason: string | null;
   readonly acceptsAudio: boolean;
   readonly sendDisabledReason: string | null;
   readonly disabled: boolean;
   readonly threadId: ThreadId | null;
 }): string | null {
-  if (input.pendingNewWorktree) {
-    return "Send a first message to create the worktree first";
+  if (input.createBlockReason !== null) {
+    return input.createBlockReason;
   }
   if (!input.acceptsAudio) {
     return "Current model does not support audio";
@@ -47,7 +47,7 @@ export function resolveLiveVoiceAvailability(
     disabledReason,
     available:
       input.acceptsAudio &&
-      input.pendingNewWorktree !== true &&
+      input.createBlockReason === null &&
       (disabledReason === null || input.blockClearsItself),
   };
 }

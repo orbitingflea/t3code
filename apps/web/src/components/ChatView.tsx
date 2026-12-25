@@ -492,6 +492,7 @@ import { useSplitRendered } from "../fork/rightPanelSplit/renderedSplit";
 import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic";
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
+import { getForkDraftCreateBlockReason } from "../fork/draftThreadSend";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -2776,6 +2777,9 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
+  const voiceCreateBlockReason = isPreparingWorktree
+    ? null
+    : getForkDraftCreateBlockReason(draftThread, sendEnvMode === "worktree" && !activeWorktreePath);
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({
     choices: worktreeRepositoryChoices.choices,
@@ -4610,9 +4614,7 @@ export default function ChatView(props: ChatViewProps) {
                                   isProjectCopying
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
-                                pendingNewWorktree={
-                                  envMode === "worktree" && !activeThread?.worktreePath
-                                }
+                                voiceCreateBlockReason={voiceCreateBlockReason}
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0

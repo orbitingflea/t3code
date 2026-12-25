@@ -205,20 +205,20 @@ describe("resolveComposerVoiceMode", () => {
 describe("resolveLiveVoiceDisabledReason", () => {
   const threadId = ThreadId.make("thread-1");
 
-  it("prioritizes pending worktree, then audio support, then the send block, then generic unavailability", () => {
+  it("prioritizes the new thread block, then audio support, then the send block, then generic unavailability", () => {
     expect(
       resolveLiveVoiceDisabledReason({
-        pendingNewWorktree: true,
+        createBlockReason: "Send a first message",
         acceptsAudio: false,
         sendDisabledReason: null,
         disabled: true,
         threadId: null,
       }),
-    ).toBe("Send a first message to create the worktree first");
+    ).toBe("Send a first message");
 
     expect(
       resolveLiveVoiceDisabledReason({
-        pendingNewWorktree: false,
+        createBlockReason: null,
         acceptsAudio: false,
         sendDisabledReason: null,
         disabled: false,
@@ -228,7 +228,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
 
     expect(
       resolveLiveVoiceDisabledReason({
-        pendingNewWorktree: false,
+        createBlockReason: null,
         acceptsAudio: true,
         sendDisabledReason: "Workspace folder missing",
         disabled: true,
@@ -238,7 +238,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
 
     expect(
       resolveLiveVoiceDisabledReason({
-        pendingNewWorktree: false,
+        createBlockReason: null,
         acceptsAudio: true,
         sendDisabledReason: null,
         disabled: true,
@@ -248,7 +248,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
 
     expect(
       resolveLiveVoiceDisabledReason({
-        pendingNewWorktree: false,
+        createBlockReason: null,
         acceptsAudio: true,
         sendDisabledReason: null,
         disabled: false,
