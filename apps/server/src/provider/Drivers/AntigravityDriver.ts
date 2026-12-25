@@ -17,7 +17,6 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   NodeRuntimeUnavailableError,
@@ -62,25 +61,20 @@ import {
 } from "../acp/AntigravityConfig.ts";
 import {
   antigravityRuntimeState,
-  bindAntigravityRuntimeState,
-  makeAntigravityAccountChangedProbe,
   profileAntigravityRuntimeState,
-  readAntigravityRuntimeState,
-  removeAntigravityRuntimeSessionFiles,
   withUserAgyState,
-  type AntigravityRuntimeState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
 import { makeAntigravityUsageHubGate } from "../../fork/antigravityUsageSource/antigravityHub.ts";
 import {
   EXTERNAL_LAUNCH_HOOK_AUTH,
-  LaunchHookSessionContext,
-  acquireEphemeralLaunchHookSession,
-  applyLaunchHookAntigravitySpawn,
   isLaunchHookEnabled,
-  launchHookAntigravityRuntimeState,
   withHostLaunchHookEnvironment,
-  type LaunchHookPreparedSession,
 } from "../../fork/launchHook/launchHook.ts";
+import { makeAntigravityHelperSession } from "../../fork/launchHook/antigravityHelperSession.ts";
+import {
+  antigravitySpawnEnvironment,
+  makeAntigravitySpawnPreparer,
+} from "../../fork/launchHook/antigravitySpawn.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
@@ -446,7 +440,6 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const hostPlatform = yield* HostProcess.Platform;
-    const hostHomeDirectory = yield* HostProcess.HomeDirectory;
     const hostEnvironment = yield* HostProcess.Environment;
     const processEnvironment = withHostLaunchHookEnvironment(
       yield* withVendorCliInstallPath(yield* mergeProviderInstanceEnvironment(environment)),
@@ -456,7 +449,7 @@ export const AntigravityDriver: ProviderDriver<
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
-      hostHomeDirectory,
+      yield* HostProcess.HomeDirectory,
     );
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
@@ -522,6 +515,10 @@ export const AntigravityDriver: ProviderDriver<
       ),
       Effect.orElseSucceed(() => profileAntigravityRuntimeState(profileDirectory)),
     );
+    const prepareForkSpawn = yield* makeAntigravitySpawnPreparer({
+      profileDirectory,
+      authMethod: auth.authMethod,
+    });
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER,
       instanceId,
@@ -810,54 +807,31 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const spawnBaseEnv: NodeJS.ProcessEnv = {
-        ...processEnvironment,
-        [AGENT_BASE_DIR_ENV]: host.paths.baseDir,
-        ...threadEnvironment,
-      };
+      const spawnBaseEnv = antigravitySpawnEnvironment(
+        processEnvironment,
+        host.paths.baseDir,
+        threadEnvironment,
+      );
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         spawnBaseEnv,
         profileMcpLogFile,
       );
-      const launchHookSession = yield* LaunchHookSessionContext;
-      const effectiveSpawn = applyLaunchHookAntigravitySpawn(
+      const prepared = yield* prepareForkSpawn({
+        executable,
         spawn,
-        spawnBaseEnv,
-        launchHookSession,
-      );
-      const spawnUserHome = path.resolve(
-        runtimeInput.cwd,
-        resolveAntigravityUserHome(
-          hostPlatform,
-          effectiveSpawn.env ?? spawnBaseEnv,
-          hostHomeDirectory,
-        ),
-      );
-      const spawnState =
-        launchHookSession !== undefined
-          ? launchHookAntigravityRuntimeState(launchHookSession)
-          : antigravityRuntimeState(executable, {
-              profileDirectory,
-              userHome: spawnUserHome,
-              path,
-            });
-      const accountChanged = yield* makeAntigravityAccountChangedProbe({
-        enabled: trackAccount && !launchHookEnabled && launchHookSession === undefined,
-        spawnState,
-        authMethod: auth.authMethod,
-        digest,
-        fileSystem,
-        path,
+        baseEnv: spawnBaseEnv,
+        cwd: runtimeInput.cwd,
+        trackAccount,
       });
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
-        spawn: effectiveSpawn,
+        spawn: prepared.spawn,
         profileMcpNames,
-      });
+      }).pipe(Effect.map(prepared.bind));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -877,39 +851,35 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
-      return bindAntigravityRuntimeState(
-        {
-          ...runtime,
-          accountChanged,
-          setMode: (modeId: string) =>
-            runtime.getModeState.pipe(
-              Effect.flatMap((modeState) =>
-                runtime.setMode(antigravitySessionMode(modeId, modeState)),
-              ),
+      return {
+        ...runtime,
+        setMode: (modeId: string) =>
+          runtime.getModeState.pipe(
+            Effect.flatMap((modeState) =>
+              runtime.setMode(antigravitySessionMode(modeId, modeState)),
             ),
-          start: () =>
-            startCompatible().pipe(
-              Effect.tapError((cause): Effect.Effect<void> =>
-                !launchHookEnabled &&
-                runtimeInput.onAuthorizationUrl === undefined &&
-                isAntigravitySignInRequiredError(cause)
-                  ? provider.onAuthRequired
-                  : Effect.void,
-              ),
+          ),
+        start: () =>
+          startCompatible().pipe(
+            Effect.tapError((cause): Effect.Effect<void> =>
+              !launchHookEnabled &&
+              runtimeInput.onAuthorizationUrl === undefined &&
+              isAntigravitySignInRequiredError(cause)
+                ? provider.onAuthRequired
+                : Effect.void,
             ),
-        },
-        spawnState,
-      );
+          ),
+      };
     });
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
       input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl"> & {
-        readonly cwd?: string;
+        readonly launchHookEnvironment?: NodeJS.ProcessEnv;
       },
     ) {
-      const cwd =
-        input.cwd ??
-        (yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" }).pipe(
+      const cwd = yield* fileSystem
+        .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
+        .pipe(
           Effect.mapError(
             (cause) =>
               new ProviderSetupError({
@@ -919,41 +889,31 @@ export const AntigravityDriver: ProviderDriver<
                 cause,
               }),
           ),
-        ));
-      const launchHookSession = yield* LaunchHookSessionContext;
-      let sessionId: string | undefined;
-      let boundRuntimeState: AntigravityRuntimeState | undefined =
-        launchHookSession === undefined
-          ? undefined
-          : launchHookAntigravityRuntimeState(launchHookSession);
-      yield* Effect.addFinalizer(() =>
-        removeAntigravityRuntimeSessionFiles({
-          runtimeState:
-            boundRuntimeState === undefined ? runtimeState : Effect.succeed(boundRuntimeState),
-          sessionId,
-          cwd,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
+        );
+      const helperSession = yield* makeAntigravityHelperSession({
+        cwd,
+        environment: input.launchHookEnvironment,
+        runtimeState,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.mapError(
+          (cause) =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: cause.message,
+              cause,
+            }),
         ),
       );
-      const runtime = yield* makeRuntime({
-        cwd,
-        mcpServers: [],
-        ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
-      });
-      boundRuntimeState = readAntigravityRuntimeState(runtime);
-      return {
-        ...runtime,
-        start: () =>
-          runtime.start().pipe(
-            Effect.tap((started) =>
-              Effect.sync(() => {
-                sessionId = started.sessionId;
-              }),
-            ),
-          ),
-      };
+      return yield* helperSession.open(
+        makeRuntime({
+          cwd,
+          mcpServers: [],
+          ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        }),
+      );
     });
 
     // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its
@@ -1289,7 +1249,12 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    if (!launchHookEnabled) yield* usageHubGate.watchChanges(provider.snapshot.refresh);
+    if (!launchHookEnabled) {
+      // As after a sign-in, drop the published limits first; then read them if they are ours again.
+      yield* usageHubGate.watchChanges(
+        provider.onSignedIn.pipe(Effect.andThen(provider.snapshot.refresh)),
+      );
+    }
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
     const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
@@ -1383,7 +1348,6 @@ export const AntigravityDriver: ProviderDriver<
     });
     const transcribeVoice = yield* makeAntigravityVoiceTranscriber({
       instanceId,
-      profileDirectory,
       runtimeState,
       environment: processEnvironment,
       withProcess: authFlow.withProcess,
@@ -1396,41 +1360,20 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
-        let cwd: string | undefined;
-        let launchHookSession: LaunchHookPreparedSession | undefined;
-        if (launchHookEnabled) {
-          cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderSetupError({
-                  instanceId,
-                  operation: "start",
-                  detail: "Could not create an Antigravity setup workspace.",
-                  cause,
-                }),
-            ),
-          );
-          launchHookSession = yield* acquireEphemeralLaunchHookSession({
-            provider: "agy",
-            cwd,
-            env: processEnvironment,
-          });
-        }
         const processScope = yield* Scope.make();
         yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
         yield* authFlow
           .withProcess(
             Scope.close(processScope, Exit.void),
             Effect.gen(function* () {
-              const runtime = yield* makeDisposableRuntime(cwd ? { cwd } : {});
+              const runtime = yield* makeDisposableRuntime({
+                launchHookEnvironment: processEnvironment,
+              });
               const started = yield* runtime.start();
               yield* publishCatalog(started, runtime);
             }),
           )
-          .pipe(
-            Effect.provideService(Scope.Scope, processScope),
-            Effect.provideService(LaunchHookSessionContext, launchHookSession),
-          );
+          .pipe(Effect.provideService(Scope.Scope, processScope));
       },
       Effect.scoped,
       Effect.timeoutOrElse({

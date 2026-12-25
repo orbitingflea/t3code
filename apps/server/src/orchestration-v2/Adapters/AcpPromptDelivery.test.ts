@@ -15,7 +15,6 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as DateTime from "effect/DateTime";
-import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -387,7 +386,6 @@ function makeHarness(options?: {
         ),
       withProcess: (_stop, task) => task,
       defaultModel: Effect.succeed("gemini-3-pro"),
-      digest: yield* Digest.Digest,
       random: yield* SecureRandom.SecureRandom,
       fileSystem: fs,
       path,

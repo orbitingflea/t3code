@@ -93,17 +93,19 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
 
         expect(
           yield* readAntigravityChildrenAtWork({
-            state: cliState,
+            profileDirectory: cliState,
             rootSessionId: ROOT,
             toolCallIds: ["call_cli"],
           }),
         ).toEqual({ atWork: ["call_cli"], ended: [], parked: [] });
-        expect(yield* readAntigravityPendingReply({ state: cliState, sessionId: ROOT })).toBe(true);
-        expect(yield* readAntigravityExecutedModel({ state: cliState, sessionId: ROOT })).toBe(
-          "gemini-3.5-pro",
-        );
+        expect(
+          yield* readAntigravityPendingReply({ profileDirectory: cliState, sessionId: ROOT }),
+        ).toBe(true);
+        expect(
+          yield* readAntigravityExecutedModel({ profileDirectory: cliState, sessionId: ROOT }),
+        ).toBe("gemini-3.5-pro");
         const cliTranscript = yield* readAntigravitySubagentTranscript({
-          state: cliState,
+          profileDirectory: cliState,
           rootSessionId: ROOT,
           nativeTaskId: "call_cli",
           launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
@@ -115,7 +117,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
         // Removing conversations/ still allows detached subagents/ reads in both child work & transcript.
         yield* fs.remove(path.join(cliRoot, "antigravity-cli", "conversations"));
         const detachedOnly = yield* readAntigravityChildWork({
-          state: cliState,
+          profileDirectory: cliState,
           rootSessionId: ROOT,
           nativeTaskId: "call_cli",
           launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
@@ -124,7 +126,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
         expect(detachedOnly.map((child) => child.conversationId)).toEqual([CHILD]);
         expect(
           (yield* readAntigravitySubagentTranscript({
-            state: cliState,
+            profileDirectory: cliState,
             rootSessionId: ROOT,
             nativeTaskId: "call_cli",
             launch: { title: "CLI Worker", prompt: "Inspect CLI state" },
@@ -139,7 +141,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
           recursive: true,
         });
         const fromDbOnly = yield* readAntigravityChildWork({
-          state: profileAntigravityRuntimeState(dbOnlyProfile.profile),
+          profileDirectory: profileAntigravityRuntimeState(dbOnlyProfile.profile),
           rootSessionId: ROOT,
           nativeTaskId: `${ROOT}:1`,
           launch: { title: null, prompt: "Readme check" },
@@ -165,7 +167,10 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
           path.join(realBrain, linkedRootSession, ".system_generated", "logs", "transcript.jsonl"),
         );
         expect(
-          yield* readAntigravityExecutedModel({ state: cliState, sessionId: linkedRootSession }),
+          yield* readAntigravityExecutedModel({
+            profileDirectory: cliState,
+            sessionId: linkedRootSession,
+          }),
         ).toBeUndefined();
 
         // Managed antigravity-acp still rejects symlinked brain/.
@@ -174,7 +179,7 @@ it.layer(NodeServices.layer)("AntigravityChildWork CLI state container", (it) =>
         yield* fs.symlink(realBrain, path.join(managedRoot, "antigravity-acp", "brain"));
         expect(
           yield* readAntigravityExecutedModel({
-            state: profileAntigravityRuntimeState(managedRoot),
+            profileDirectory: profileAntigravityRuntimeState(managedRoot),
             sessionId: ROOT,
           }),
         ).toBeUndefined();

@@ -37,7 +37,6 @@ import {
 const baseOptions = {
   instanceId: ProviderInstanceId.make("antigravity-cli-test"),
   profileDirectory: "antigravity-profile-unused",
-  digest: undefined as never,
   random: undefined as never,
   fileSystem: undefined as never,
   path: undefined as never,
@@ -109,6 +108,7 @@ const writeCliSession = Effect.fn("writeCliSession")(function* (
             Buffer.concat([protobufField(1, fileUri(workspace)), protobufField(3, Buffer.of())]),
           ),
           protobufField(6, Buffer.from(sessionId)),
+          protobufField(7, fileUri(workspace)),
           ...(alsoNamed === undefined
             ? []
             : [protobufField(9, protobufField(1, fileUri(alsoNamed)))]),
@@ -498,7 +498,7 @@ describe("Antigravity CLI runtime", () => {
   );
 
   it.effect(
-    "binds runtime state in a WeakMap and stores session states outside providers/antigravity",
+    "keeps the bound state on a wrapped runtime and stores session states outside providers/antigravity",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -513,7 +513,7 @@ describe("Antigravity CLI runtime", () => {
         assert.isUndefined(readAntigravityRuntimeState(undefined));
         assert.isUndefined(readAntigravityRuntimeState(runtime));
         assert.strictEqual(bindAntigravityRuntimeState(runtime, boundState), runtime);
-        assert.deepEqual(readAntigravityRuntimeState(runtime), boundState);
+        assert.deepEqual(readAntigravityRuntimeState({ ...runtime }), boundState);
 
         assert.deepEqual(
           yield* readAntigravitySessionState({ stateDir, sessionId: HELPER_SESSION }),
