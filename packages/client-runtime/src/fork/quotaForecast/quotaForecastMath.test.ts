@@ -1,15 +1,17 @@
-import { describe, expect, it } from "vite-plus/test";
 import type { QuotaForecastHistoryPoint } from "@t3tools/contracts/fork/quotaForecast";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildForecastSeries,
   FIVE_HOUR_DURATION_MS,
   formatRelativeDuration,
   SEVEN_DAY_DURATION_MS,
-} from "./quotaForecastMath";
+} from "./quotaForecastMath.ts";
 
 const HOUR_MS = 3_600_000;
 const NOW_MS = Date.parse("2026-12-14T12:00:00.000Z");
+const toIso = (tsMs: number) => DateTime.formatIso(DateTime.makeUnsafe(tsMs));
 
 describe("quotaForecastMath", () => {
   it("computes true gross drain rate across mid-history resets and projects sawtooth refills", () => {
@@ -29,7 +31,7 @@ describe("quotaForecastMath", () => {
             windows: {
               fiveHour: {
                 usedFraction: 0.2,
-                resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 2 * HOUR_MS),
               },
             },
             families: {},
@@ -42,7 +44,7 @@ describe("quotaForecastMath", () => {
             windows: {
               fiveHour: {
                 usedFraction: 0.9,
-                resetsAt: new Date(NOW_MS - 1.5 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS - 1.5 * HOUR_MS),
               },
             },
             families: {},
@@ -60,7 +62,7 @@ describe("quotaForecastMath", () => {
             windows: {
               fiveHour: {
                 usedFraction: 0.4,
-                resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 2 * HOUR_MS),
               },
             },
             families: {},
@@ -73,7 +75,7 @@ describe("quotaForecastMath", () => {
             windows: {
               fiveHour: {
                 usedFraction: 0.0,
-                resetsAt: new Date(NOW_MS + 3.5 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 3.5 * HOUR_MS),
               },
             },
             families: {},
@@ -91,7 +93,7 @@ describe("quotaForecastMath", () => {
             windows: {
               fiveHour: {
                 usedFraction: 0.6,
-                resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 2 * HOUR_MS),
               },
             },
             families: {},
@@ -104,7 +106,7 @@ describe("quotaForecastMath", () => {
             windows: {
               fiveHour: {
                 usedFraction: 0.2,
-                resetsAt: new Date(NOW_MS + 3.5 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 3.5 * HOUR_MS),
               },
             },
             families: {},
@@ -170,7 +172,7 @@ describe("quotaForecastMath", () => {
             windows: {
               sevenDay: {
                 usedFraction: 0.5,
-                resetsAt: new Date(NOW_MS + 5 * 24 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 5 * 24 * HOUR_MS),
               },
             },
             families: {},
@@ -188,7 +190,7 @@ describe("quotaForecastMath", () => {
             windows: {
               sevenDay: {
                 usedFraction: 0.75,
-                resetsAt: new Date(NOW_MS + 5 * 24 * HOUR_MS).toISOString(),
+                resetsAt: toIso(NOW_MS + 5 * 24 * HOUR_MS),
               },
             },
             families: {},
@@ -239,13 +241,13 @@ describe("quotaForecastMath", () => {
               gemini: {
                 fiveHour: {
                   usedFraction: 0.4,
-                  resetsAt: new Date(NOW_MS + 2 * HOUR_MS).toISOString(),
+                  resetsAt: toIso(NOW_MS + 2 * HOUR_MS),
                 },
               },
               "3p": {
                 fiveHour: {
                   usedFraction: 0.8,
-                  resetsAt: new Date(NOW_MS + 3 * HOUR_MS).toISOString(),
+                  resetsAt: toIso(NOW_MS + 3 * HOUR_MS),
                 },
               },
             },
@@ -319,7 +321,7 @@ describe("quotaForecastMath", () => {
             windows: {
               sevenDay: {
                 usedFraction: account[reading],
-                resetsAt: new Date(account.resetsAtMs).toISOString(),
+                resetsAt: toIso(account.resetsAtMs),
               },
             },
             families: {},

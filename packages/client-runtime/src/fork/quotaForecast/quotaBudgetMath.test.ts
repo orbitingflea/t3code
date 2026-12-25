@@ -1,13 +1,15 @@
 import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaForecast";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildBudgetForecastSeries, formatBudgetAmount } from "./quotaBudgetMath";
+import { buildBudgetForecastSeries, formatBudgetAmount } from "./quotaBudgetMath.ts";
 
 const START_ISO = "2026-12-01T08:00:00Z";
 const END_ISO = "2027-01-01T08:00:00Z";
 const START_MS = Date.parse(START_ISO);
 const END_MS = Date.parse(END_ISO);
 const DAY_MS = 24 * 3_600_000;
+const toIso = (tsMs: number) => DateTime.formatIso(DateTime.makeUnsafe(tsMs));
 
 function makeBudget(
   overrides: Partial<QuotaForecastBudgetSnapshot> = {},
@@ -19,7 +21,7 @@ function makeBudget(
     periodLabel: "2026-12 (PT)",
     periodStartAt: START_ISO,
     periodEndAt: END_ISO,
-    checkedAt: new Date(START_MS + 22 * DAY_MS).toISOString(),
+    checkedAt: toIso(START_MS + 22 * DAY_MS),
     billingEnabled: true,
     accounts: [
       {
@@ -77,7 +79,7 @@ describe("buildBudgetForecastSeries", () => {
   it("projects depletion before month end when burn rate exceeds remaining budget", () => {
     const nowMs = START_MS + 10 * DAY_MS;
     const budget = makeBudget({
-      checkedAt: new Date(nowMs).toISOString(),
+      checkedAt: toIso(nowMs),
       accounts: [
         { id: "acct-1", label: "Primary", active: false, spent: 70, cap: 80, rotateAt: 70 },
         { id: "acct-2", label: "Secondary", active: true, spent: 50, cap: 80, rotateAt: 70 },
@@ -101,7 +103,7 @@ describe("buildBudgetForecastSeries", () => {
     const firstWeekNowMs = START_MS + 3 * DAY_MS;
     const firstWeek = buildBudgetForecastSeries(
       makeBudget({
-        checkedAt: new Date(firstWeekNowMs).toISOString(),
+        checkedAt: toIso(firstWeekNowMs),
         accounts: [{ id: "acct-1", label: "Primary", active: true, spent: 15, cap: 80 }],
         points: [
           { ts: START_MS / 1000, spent: 0 },
@@ -120,7 +122,7 @@ describe("buildBudgetForecastSeries", () => {
     const singlePointNowMs = START_MS + 20 * DAY_MS;
     const singlePoint = buildBudgetForecastSeries(
       makeBudget({
-        checkedAt: new Date(singlePointNowMs).toISOString(),
+        checkedAt: toIso(singlePointNowMs),
         accounts: [{ id: "acct-1", label: "Primary", active: true, spent: 40, cap: 80 }],
         points: [{ ts: singlePointNowMs / 1000, spent: 40 }],
       }),
@@ -155,7 +157,7 @@ describe("buildBudgetForecastSeries", () => {
     const staleNowMs = START_MS + 20 * DAY_MS;
     const result = buildBudgetForecastSeries(
       makeBudget({
-        checkedAt: new Date(checkedMs).toISOString(),
+        checkedAt: toIso(checkedMs),
         accounts: [
           { id: "acct-1", label: "Exhausted", active: false, spent: 100, cap: 80 },
           { id: "acct-2", label: "Unused", active: true, spent: 0, cap: 80 },
