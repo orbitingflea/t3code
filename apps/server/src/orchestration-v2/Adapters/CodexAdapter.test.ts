@@ -1884,7 +1884,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         const scenario = "codex-bash";
         yield* offerT3Bash(scenario);
         let available = state !== "offline";
-        const { controller, thread } = yield* openCodexHarness({
+        const { controller, harness } = yield* openCodexHarness({
+          ensureThread: false,
           scenario,
           client: {
             onRequest: (method, _params, _ctrl, fallback) =>
@@ -1893,6 +1894,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 : fallback(),
           },
         });
+        const ensure = harness.ensureThread({
+          threadId: harness.defaultThreadId,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
         const assertUnavailable = (cause: unknown) => {
           assert.equal(
             makeProviderFailure({ cause, class: "provider_error" }).message,
@@ -1900,10 +1906,17 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           );
         };
         if (state === "offline" || state === "missing") {
-          assertUnavailable(yield* Effect.flip(thread.startTurn("unavailable")));
-          assert.isFalse(controller.requests().some(({ method }) => method === "turn/start"));
+          assertUnavailable(yield* Effect.flip(ensure));
+          assert.deepEqual(
+            controller
+              .requests()
+              .map(({ method }) => method)
+              .filter((name) => name.startsWith("thread/") || name === "turn/start"),
+            ["thread/start", "thread/unsubscribe"],
+          );
           return;
         }
+        const thread = yield* ensure;
         yield* thread.turn("command");
         yield* thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
         if (state === "disconnected") {

@@ -9595,6 +9595,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ).pipe(Effect.raceFirst(Deferred.await(continuation.stop)));
         };
 
+        const requireBash = (threadId: string) =>
+          requireCodexBash(
+            client,
+            threadId,
+            CODEX_T3_DIRECT_MCP_SERVER,
+            CODEX_THREAD_CONFIG.mcp_optional_startup_grace_ms,
+          );
+
         const prepareNativeTurn = Effect.fn("CodexAdapter.prepareNativeTurn")(
           function* (
             threadId: string,
@@ -9671,12 +9679,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const current = loadedConfig.get(threadId);
             if (current?.shell === "checking") {
-              yield* requireCodexBash(
-                client,
-                threadId,
-                CODEX_T3_DIRECT_MCP_SERVER,
-                CODEX_THREAD_CONFIG.mcp_optional_startup_grace_ms,
-              );
+              yield* requireBash(threadId);
               current.shell = "bash";
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -10377,8 +10380,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ]),
               ),
               Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) =>
-                client
-                  .request("thread/start", {
+                Effect.gen(function* () {
+                  const response = yield* client.request("thread/start", {
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,
@@ -10393,20 +10396,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
                       : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
-                          backgroundCompaction,
-                          mcpSession !== undefined,
-                          usesBash(mcpSession, threadInput.runtimePolicy) ? "checking" : "native",
-                        );
-                      }),
-                    ),
-                  ),
+                  });
+                  const bash = usesBash(mcpSession, threadInput.runtimePolicy);
+                  if (bash)
+                    yield* requireBash(response.thread.id).pipe(
+                      Effect.tapError(() => unsubscribeNativeThread(response.thread.id)),
+                    );
+                  recordLoad(
+                    response.thread.id,
+                    mcpServerNames,
+                    backgroundCompaction,
+                    mcpSession !== undefined,
+                    bash ? "bash" : "native",
+                  );
+                  return response;
+                }),
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
