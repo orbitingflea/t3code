@@ -56,23 +56,23 @@ function joined(chunks: ReadonlyArray<Uint8Array>) {
   return bytes;
 }
 
-type JobProgress = {
-  readonly count: number;
-  readonly pcmCount: number;
-  readonly words: number;
-  readonly levels: number;
-  readonly done: boolean;
-  /** Every word is timed; can trail `done` while the last audio is aligned. */
-  readonly timed: boolean;
-};
+type JobPcm = { rate?: number; readonly chunks: Uint8Array[]; opened?: boolean };
 
 type Job = {
   readonly chunks: Uint8Array[];
-  pcm?: { readonly rate: number; readonly chunks: Uint8Array[] } | null | undefined;
+  /** Kept until an MP3 reader opens first, or the sample rate changes. */
+  pcm: JobPcm | undefined;
   readonly words: SpeechSynthesisWord[];
   readonly levels: SpeechSynthesisLevel[];
   readonly duration: ReturnType<typeof mp3Duration>;
-  readonly progress: SubscriptionRef.SubscriptionRef<JobProgress>;
+  readonly progress: SubscriptionRef.SubscriptionRef<{
+    readonly count: number;
+    readonly words: number;
+    readonly levels: number;
+    readonly done: boolean;
+    /** Every word is timed; can trail `done` while the last audio is aligned. */
+    readonly timed: boolean;
+  }>;
   fiber?: Fiber.Fiber<void>;
   alignment?: Fiber.Fiber<void>;
   failed: boolean;
@@ -97,8 +97,8 @@ export class SpeechSynthesisStreams extends Context.Service<
       token: string,
       at?: number,
     ) => Effect.Effect<Stream.Stream<Uint8Array> | undefined>;
-    /** Live headerless 16-bit little-endian mono PCM from offset 0 when emitted by the backend. */
-    readonly readPcm?: (
+    /** The audio from its start as live 16-bit little-endian mono PCM, if the backend emits it. */
+    readonly readPcm: (
       token: string,
     ) => Effect.Effect<
       { readonly rate: number; readonly stream: Stream.Stream<Uint8Array> } | undefined
@@ -145,12 +145,12 @@ const make = Effect.gen(function* () {
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
     const job: Job = {
       chunks: [],
+      pcm: { chunks: [] },
       words: [],
       levels: [],
       duration: mp3Duration(),
-      progress: yield* SubscriptionRef.make<JobProgress>({
+      progress: yield* SubscriptionRef.make({
         count: 0,
-        pcmCount: 0,
         words: 0,
         levels: 0,
         done: false,
@@ -267,29 +267,17 @@ const make = Effect.gen(function* () {
       lead.levels.push(...levels);
       return Effect.void;
     };
-    const addPcm = (audio: SpeechAligner.AlignmentAudio) => {
-      if (lead || job.pcm === null || audio.pcm.length === 0) return Effect.void;
-      if (job.pcm && job.pcm.rate !== audio.rate) return Effect.void;
-      const bytes = new Uint8Array(
-        audio.pcm.buffer,
-        audio.pcm.byteOffset,
-        audio.pcm.byteLength,
-      ).slice();
-      return Effect.sync(() => {
-        const pcm = (job.pcm ??= { rate: audio.rate, chunks: [] });
-        pcm.chunks.push(bytes);
-      }).pipe(
-        Effect.andThen(
-          SubscriptionRef.update(job.progress, (progress) => ({
-            ...progress,
-            pcmCount: job.pcm?.chunks.length ?? 0,
-          })),
-        ),
-        Effect.andThen(
-          Effect.suspend(() => (job.failed ? Effect.void : Deferred.succeed(first, undefined))),
-        ),
-      );
-    };
+    const addPcm = ({ pcm, rate }: SpeechAligner.AlignmentAudio) =>
+      Effect.suspend(() => {
+        if (lead || !job.pcm || !pcm.length) return Effect.void;
+        job.pcm.rate ??= rate;
+        if (job.pcm.rate === rate)
+          job.pcm.chunks.push(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+        else job.pcm = undefined;
+        return SubscriptionRef.update(job.progress, (progress) => ({ ...progress })).pipe(
+          Effect.andThen(Deferred.succeed(first, undefined)),
+        );
+      });
     const addChunk = (chunk: Uint8Array) => {
       if (!lead) return publishChunk(chunk);
       lead.total.push(chunk);
@@ -347,7 +335,6 @@ const make = Effect.gen(function* () {
             SubscriptionRef.update(job.progress, (progress) => ({
               ...progress,
               count: job.chunks.length,
-              pcmCount: job.pcm?.chunks.length ?? 0,
               done: true,
             })).pipe(
               Effect.andThen(
@@ -379,56 +366,15 @@ const make = Effect.gen(function* () {
     return token;
   });
 
-  const streamChunks = (
-    token: string,
-    job: Job,
-    chunks: ReadonlyArray<Uint8Array>,
-    countOf: (progress: JobProgress) => number,
-    served = 0,
-    head: Stream.Stream<Uint8Array> = Stream.empty,
-  ) => {
-    const tracked = Effect.acquireRelease(
-      Effect.sync(() => {
-        job.readers++;
-        job.everRead = true;
-        job.idle++;
-      }),
-      () =>
-        Effect.suspend(() =>
-          --job.readers === 0
-            ? expireWhenIdle(token, job).pipe(Effect.forkIn(scope), Effect.asVoid)
-            : Effect.void,
-        ),
-    );
-    return Stream.unwrap(
-      tracked.pipe(
-        Effect.as(
-          SubscriptionRef.changes(job.progress).pipe(
-            Stream.takeUntil((progress) => progress.done),
-            Stream.mapAccum(
-              () => served,
-              (sent, progress) => [countOf(progress), chunks.slice(sent, countOf(progress))],
-            ),
-            // A cut-off stream must fail the player rather than end as if complete.
-            Stream.concat(
-              Stream.suspend(() =>
-                job.failed ? Stream.die(new Error("Speech synthesis failed.")) : Stream.empty,
-              ),
-            ),
-            (live) => Stream.concat(head, live),
-          ),
-        ),
-      ),
-    );
-  };
-
-  const read = (token: string, at?: number) =>
+  const read = (token: string, at?: number, pcm?: JobPcm) =>
     Effect.sync(() => {
       const job = jobs.get(token);
       // Media players reconnect after a truncated response. Replaying the same failed prefix
       // would make them retry forever instead of reporting a playback error.
       if (!job || job.failed) return undefined;
-      job.pcm = null;
+      if (!pcm && !job.pcm?.opened) job.pcm = undefined;
+      const chunks = pcm?.chunks ?? job.chunks;
+      const cutOff = () => job.failed || (pcm !== undefined && job.pcm !== pcm);
       // Players that cannot seek a stream of unknown length open it again where they want to be.
       const served = at === undefined ? 0 : job.chunks.length;
       let head: Stream.Stream<Uint8Array> = Stream.empty;
@@ -438,25 +384,48 @@ const make = Effect.gen(function* () {
         if (!frame) return undefined;
         head = Stream.make(bytes.subarray(frame.offset));
       }
-      return streamChunks(token, job, job.chunks, (progress) => progress.count, served, head);
-    });
-
-  const readPcm = (token: string) =>
-    Effect.sync(() => {
-      const job = jobs.get(token);
-      if (!job?.pcm) return undefined;
-      const { rate, chunks } = job.pcm;
-      return {
-        rate,
-        stream: streamChunks(token, job, chunks, (progress) => progress.pcmCount).pipe(
-          Stream.ensuring(
-            Effect.sync(() => {
-              job.pcm = null;
-            }),
+      const tracked = Effect.acquireRelease(
+        Effect.sync(() => {
+          job.readers++;
+          job.everRead = true;
+          job.idle++;
+        }),
+        () =>
+          Effect.suspend(() =>
+            --job.readers === 0
+              ? expireWhenIdle(token, job).pipe(Effect.forkIn(scope), Effect.asVoid)
+              : Effect.void,
+          ),
+      );
+      return Stream.unwrap(
+        tracked.pipe(
+          Effect.as(
+            SubscriptionRef.changes(job.progress).pipe(
+              Stream.takeUntil((progress) => progress.done || cutOff()),
+              Stream.mapAccum(
+                () => served,
+                (sent) => [chunks.length, chunks.slice(sent)],
+              ),
+              // A cut-off stream must fail the player rather than end as if complete.
+              Stream.concat(
+                Stream.suspend(() =>
+                  cutOff() ? Stream.die(new Error("Speech synthesis failed.")) : Stream.empty,
+                ),
+              ),
+              (live) => Stream.concat(head, live),
+            ),
           ),
         ),
-      };
+      );
     });
+
+  const readPcm = Effect.fnUntraced(function* (token: string) {
+    const pcm = jobs.get(token)?.pcm;
+    if (pcm?.rate === undefined) return undefined;
+    pcm.opened = true;
+    const stream = yield* read(token, undefined, pcm);
+    return stream && { rate: pcm.rate, stream };
+  });
 
   const timings = Effect.fn("SpeechSynthesisStreams.timings")(function* (
     token: string,
@@ -506,11 +475,8 @@ export const speechSynthesisAudioRouteLayer = Layer.unwrap(
           Option.getOrUndefined,
         );
         const format = Option.flatMapNullishOr(url, (value) => value.searchParams.get("format"));
-        if (Option.isSome(format) && format.value === "pcm") {
-          const pcm =
-            Option.isSome(token) && streams.readPcm
-              ? yield* streams.readPcm(token.value)
-              : undefined;
+        if (Option.contains(format, "pcm")) {
+          const pcm = Option.isSome(token) ? yield* streams.readPcm(token.value) : undefined;
           if (!pcm) return HttpServerResponse.empty({ status: 404 });
           return HttpServerResponse.stream(pcm.stream, {
             contentType: "application/octet-stream",

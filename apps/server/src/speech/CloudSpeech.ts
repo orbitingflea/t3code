@@ -3,24 +3,24 @@ import {
   isForkCloudSpeechSynthesisProvider,
 } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
 import {
-  type CloudSpeechSynthesisProvider,
-  type SpeechSynthesisCatalog,
   SpeechSynthesisError,
+  type CloudSpeechSynthesisProvider,
   type SpeechSynthesisProvider,
   type SpeechSynthesisRequest,
+  type SpeechSynthesisCatalog,
   type SpeechSynthesisWord,
 } from "@t3tools/contracts/readAloud";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
-import { isSecretReference, SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import { SettingsSecretValue, isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import {
   CloudSpeechApiKey,
   CloudSpeechError,
-  type CloudSpeechKeys,
   CloudSpeechModel,
   CloudSpeechModelId,
-  type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
+  type CloudSpeechKeys,
+  type CloudSpeechProvider,
   type SpeechAudioEncoding,
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
@@ -601,6 +601,7 @@ export const layer = Layer.effect(
       SynthesisBackend
     >;
     const forkSynthesisBackends = yield* makeForkCloudSpeechBackends({
+      managedPolicy: settings.managedPolicy,
       execute,
       readSynthesisBody,
       synthesisErrorReason,
@@ -633,7 +634,7 @@ export const layer = Layer.effect(
     const synthesizePiece = Effect.fn("CloudSpeech.synthesizePiece")(
       function* (provider: CloudSpeechSynthesisProvider, input: SpeechSynthesisRequest) {
         if (isForkCloudSpeechSynthesisProvider(provider))
-          return yield* forkSynthesisBackends[provider].streamPiece(input);
+          return forkSynthesisBackends[provider].stream(input);
         const unavailable = (cause?: unknown) =>
           isSynthesisError(cause)
             ? cause

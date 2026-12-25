@@ -380,39 +380,36 @@ it.effect("fails readers when synthesis breaks off after the first audio", () =>
   }),
 );
 
-it.effect("streams live raw PCM chunks as synthesis emits them", () =>
+it.effect("streams raw PCM live, again for a reader that comes back", () =>
   Effect.gen(function* () {
     const source = yield* Queue.unbounded<
       CloudSpeech.SpeechSynthesisPart,
       SpeechSynthesisError | Cause.Done
     >();
+    const part = (sample: number) => ({
+      pcm: Int16Array.of(sample, -sample),
+      rate: 24_000,
+      startSeconds: 0,
+      span: { start: 0, end: request.text.length },
+    });
+    const bytes = (...samples: number[]) => [
+      ...new Uint8Array(Int16Array.from(samples.flatMap((sample) => [sample, -sample])).buffer),
+    ];
     yield* Effect.gen(function* () {
       const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
-      const firstSamples = Int16Array.of(1000, -1000);
-      const secondSamples = Int16Array.of(2000, -2000);
-      yield* Queue.offer(source, {
-        pcm: firstSamples,
-        rate: 24_000,
-        startSeconds: 0,
-        span: { start: 0, end: request.text.length },
-      });
+      yield* Queue.offer(source, part(1000));
       const token = yield* streams.start("google-chirp", request);
-      const pcm = yield* streams.readPcm!(token);
-      expect(pcm?.rate).toBe(24_000);
-      const reader = yield* Effect.forkChild(audio(pcm?.stream));
-      yield* Queue.offer(source, {
-        pcm: secondSamples,
-        rate: 24_000,
-        startSeconds: 0.05,
-        span: { start: 0, end: request.text.length },
-      });
+      const pcm = (yield* streams.readPcm(token))!;
+      expect(pcm.rate).toBe(24_000);
+      expect(yield* audio(Stream.take(pcm.stream, 1))).toEqual(bytes(1000));
+
+      const again = yield* Effect.forkChild(audio((yield* streams.readPcm(token))?.stream));
+      const mp3 = yield* Effect.forkChild(audio(yield* streams.read(token)));
+      yield* Queue.offer(source, part(2000));
       yield* Queue.offer(source, Uint8Array.of(0xff, 0xf3));
       Queue.endUnsafe(source);
-      const received = yield* Fiber.join(reader);
-      expect(received).toEqual([
-        ...new Uint8Array(firstSamples.buffer),
-        ...new Uint8Array(secondSamples.buffer),
-      ]);
+      expect(yield* Fiber.join(again)).toEqual(bytes(1000, 2000));
+      expect(yield* Fiber.join(mp3)).toEqual([0xff, 0xf3]);
     }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
   }),
 );
