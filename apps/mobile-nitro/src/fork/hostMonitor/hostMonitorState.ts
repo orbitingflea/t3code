@@ -23,49 +23,63 @@ import { workspaceConnections } from "../../state/threadList.ts";
 
 const hostMonitorViewAtom = createHostMonitorViewAtoms(connectionAtomRuntime);
 
-interface MonitorSettings {
+interface HostMonitorState {
   readonly mode: HostMonitorMode;
-  readonly pausedEnvironmentId: EnvironmentId | null;
-  /** The machine picked by hand, which holds until the user opens a thread on another machine. */
-  readonly picked: {
+  /** The machine last chosen, and the sample it is paused on. Choosing another ends the pause. */
+  readonly machine: {
     readonly environmentId: EnvironmentId;
-    readonly threadEnvironmentId: string | null;
+    readonly pausedOn: ReceivedSnapshot | null;
   } | null;
 }
 
-/** Shared by the monitor and the process tree opened from it. */
-export const monitorSettingsAtom = Atom.make<MonitorSettings>({
-  mode: "live",
-  pausedEnvironmentId: null,
-  picked: null,
-}).pipe(Atom.setIdleTTL(0), Atom.withLabel("nitro:host-monitor-settings"));
+/** Kept while no screen reads it: opening a thread chooses the machine before the tab opens. */
+const hostMonitorStateAtom = Atom.make<HostMonitorState>({ mode: "live", machine: null }).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:host-monitor-state"),
+);
 
-export function updateMonitorSettings(patch: Partial<MonitorSettings>): void {
-  appAtomRegistry.update(monitorSettingsAtom, (settings) => ({ ...settings, ...patch }));
+export function setMonitorMode(mode: HostMonitorMode): void {
+  appAtomRegistry.update(hostMonitorStateAtom, (state) => ({ ...state, mode }));
 }
 
-/** The machine to monitor: one picked by hand, else that of the last opened thread. */
+/** Monitors a machine from now on: that of a thread as it opens, or one picked by hand. */
+export function monitorMachine(environmentId: EnvironmentId): void {
+  appAtomRegistry.update(hostMonitorStateAtom, (state) =>
+    state.machine?.environmentId === environmentId
+      ? state
+      : { ...state, machine: { environmentId, pausedOn: null } },
+  );
+}
+
+export function pauseMonitor(environmentId: EnvironmentId, pausedOn: ReceivedSnapshot): void {
+  appAtomRegistry.update(hostMonitorStateAtom, (state) => ({
+    ...state,
+    machine: { environmentId, pausedOn },
+  }));
+}
+
+export function resumeMonitor(environmentId: EnvironmentId): void {
+  appAtomRegistry.update(hostMonitorStateAtom, (state) => ({
+    ...state,
+    machine: { environmentId, pausedOn: null },
+  }));
+}
+
+/** The machine last chosen. Until there is one, that of the last thread before the app started. */
 export function useMonitorEnvironment() {
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
-  const picked = useAtomValue(monitorSettingsAtom, (settings) => settings.picked);
-  const threadEnvironmentId = useAtomValue(
+  const chosenId = useAtomValue(hostMonitorStateAtom, (state) => state.machine?.environmentId);
+  const lastThreadId = useAtomValue(
     preferencesAtom,
-    (preferences) => preferences.lastThreadProject?.environmentId ?? null,
+    (preferences) => preferences.lastThreadProject?.environmentId,
   );
-  const pickedId =
-    picked?.threadEnvironmentId === threadEnvironmentId ? picked.environmentId : undefined;
   const environment =
-    environments.find((entry) => entry.environmentId === pickedId) ??
-    environments.find((entry) => entry.environmentId === threadEnvironmentId) ??
+    environments.find((entry) => entry.environmentId === chosenId) ??
+    environments.find((entry) => entry.environmentId === lastThreadId) ??
     environments.find((entry) => entry.connectionState === "connected") ??
     environments[0] ??
     null;
-  const pick = (environmentId: EnvironmentId) =>
-    updateMonitorSettings({
-      picked: { environmentId, threadEnvironmentId },
-      pausedEnvironmentId: null,
-    });
-  return { environments, environment, pick };
+  return { environments, environment };
 }
 
 /** The snapshot a process tree starts from, so it opens filled in and keeps a paused sample. */
@@ -84,12 +98,13 @@ export function useMonitorSnapshot(
   environmentId: EnvironmentId | null,
   initial: ReceivedSnapshot | null = null,
 ) {
-  const { mode, pausedEnvironmentId } = useAtomValue(monitorSettingsAtom);
+  const { mode, machine } = useAtomValue(hostMonitorStateAtom);
   const environment = useAtomValue(
     workspaceConnections.environmentsAtom,
     (environments) => environments.find((entry) => entry.environmentId === environmentId) ?? null,
   );
-  const paused = environmentId !== null && pausedEnvironmentId === environmentId;
+  const pausedOn = machine?.environmentId === environmentId ? machine.pausedOn : null;
+  const paused = pausedOn !== null;
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const denied = useEnvironmentScopeDenied(environmentId, AuthEnvironmentMaintainScope);
@@ -97,7 +112,7 @@ export function useMonitorSnapshot(
   const view = useAtomValue(
     polling ? hostMonitorViewAtom(environmentId) : IDLE_HOST_MONITOR_VIEW_ATOM,
   );
-  const [held, setHeld] = useState(initial);
+  const [held, setHeld] = useState(initial ?? pausedOn);
   const received = view.status === "ready" ? view : null;
   if (view.status !== "loading" && received !== held) setHeld(received);
 

@@ -28,7 +28,10 @@ import { useTheme } from "../../ui/theme.ts";
 import { HostMonitorVitals } from "./HostMonitorVitals.tsx";
 import {
   keepSnapshotForTree,
-  updateMonitorSettings,
+  monitorMachine,
+  pauseMonitor,
+  resumeMonitor,
+  setMonitorMode,
   useMonitorEnvironment,
   useMonitorSnapshot,
 } from "./hostMonitorState.ts";
@@ -40,7 +43,7 @@ const NO_CGROUPS: ReadonlyArray<HostMonitorCgroup> = [];
 
 /** The web app's System monitor: how busy one machine is, and which processes keep it busy. */
 export function SystemMonitorScreen() {
-  const { environments, environment, pick } = useMonitorEnvironment();
+  const { environments, environment } = useMonitorEnvironment();
   const environmentSymbol = useEnvironmentSymbol();
   const environmentId = environment?.environmentId ?? null;
   const title =
@@ -58,7 +61,7 @@ export function SystemMonitorScreen() {
                 systemImage: environmentSymbol(entry.environmentId),
               })),
               environment.environmentId,
-              pick,
+              monitorMachine,
             ),
           ]),
         };
@@ -79,7 +82,7 @@ function MonitorPage(props: {
         title={props.title}
         railCompose
         search={{ placeholder: PROCESS_FILTER_PLACEHOLDER, onChange: setSearchQuery }}
-        {...(message !== null
+        {...(message !== null || shown === null || environmentId === null
           ? {}
           : {
               actions: {
@@ -91,7 +94,7 @@ function MonitorPage(props: {
                   },
                 ],
                 onSelect: () =>
-                  updateMonitorSettings({ pausedEnvironmentId: paused ? null : environmentId }),
+                  paused ? resumeMonitor(environmentId) : pauseMonitor(environmentId, shown),
               },
             })}
       />
@@ -159,7 +162,7 @@ function Processes(props: {
             compact
             options={HOST_MONITOR_MODES}
             selected={mode}
-            onSelect={(next) => updateMonitorSettings({ mode: next })}
+            onSelect={setMonitorMode}
           />
           <HostMonitorVitals snapshot={snapshot} mode={mode} />
           <SegmentedControl
