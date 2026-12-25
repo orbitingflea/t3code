@@ -18,19 +18,28 @@ const CACHE_TTL_MS = 5 * 60_000;
 
 type Budgets = ReadonlyArray<QuotaForecastBudgetSnapshot>;
 
-const hasValidPeriod = Schema.makeFilter(
-  (budget: Pick<QuotaForecastBudgetSnapshot, "periodStartAt" | "periodEndAt">) =>
-    Date.parse(budget.periodStartAt) < Date.parse(budget.periodEndAt),
-  { expected: "a billing period with valid dates that ends after it starts" },
+const hasValidDates = Schema.makeFilter(
+  (
+    budget: Pick<
+      QuotaForecastBudgetSnapshot,
+      "periodStartAt" | "periodEndAt" | "forecastEndAt" | "refills"
+    >,
+  ) =>
+    Date.parse(budget.periodStartAt) < Date.parse(budget.periodEndAt) &&
+    Date.parse(budget.periodEndAt) <= Date.parse(budget.forecastEndAt ?? budget.periodEndAt) &&
+    (budget.refills ?? []).every((refill) => Number.isFinite(Date.parse(refill.at))),
+  {
+    expected: "valid dates, and a billing period that ends after it starts and by the forecast end",
+  },
 );
 
 const BudgetCommandOutput = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(1),
-    budgets: Schema.Array(QuotaForecastBudgetSnapshot.check(hasValidPeriod)),
+    budgets: Schema.Array(QuotaForecastBudgetSnapshot.check(hasValidDates)),
   }),
   Schema.Struct({ version: Schema.Literal(1), ...QuotaForecastBudgetSnapshot.fields }).check(
-    hasValidPeriod,
+    hasValidDates,
   ),
 ]);
 const decodeBudgetCommandOutput = Schema.decodeUnknownEffect(

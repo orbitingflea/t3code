@@ -15,9 +15,9 @@ import { UsageChartView } from "../../ui/UsageChartView.tsx";
 const HEIGHT = 208;
 const PLOT_TOP = 8;
 const PLOT_BOTTOM = HEIGHT - 24;
-const PLOT_LEFT = 38;
+const MIN_PLOT_LEFT = 38;
+const Y_LABEL_CHAR_WIDTH = 6.5;
 const PAD_RIGHT = 8;
-const Y_TICKS = [0, 25, 50, 75, 100];
 const X_LABEL_WIDTH = 64;
 const DOT_SIZE = 10;
 const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
@@ -70,58 +70,79 @@ function LegendKey(props: { readonly color: string; readonly dashed?: boolean })
 }
 
 export function QuotaForecastChart(props: {
-  readonly series: QuotaForecastView["series"];
-  readonly formatRemaining: QuotaForecastView["formatRemaining"];
+  readonly view: QuotaForecastView;
   readonly color: string;
   readonly width: number;
 }) {
-  const { series, color, width } = props;
+  const { view, color, width } = props;
+  const { series, yTicks, reserve } = view;
   const theme = useTheme();
   const [scrubStep, setScrubStep] = useState(-1);
   const surface = theme.groupedCard;
   const grid = flattenThemeColor(theme.separator, surface);
   const nowRule = flattenThemeColor(theme.tertiary, surface);
   const danger = flattenThemeColor(theme.danger, surface);
+  const warning = flattenThemeColor(theme.warning, surface);
 
-  const plotWidth = Math.max(80, width - PLOT_LEFT - PAD_RIGHT);
+  const plotLeft = Math.max(
+    MIN_PLOT_LEFT,
+    12 + Y_LABEL_CHAR_WIDTH * Math.max(...yTicks.map((tick) => tick.label.length)),
+  );
+  const plotWidth = Math.max(80, width - plotLeft - PAD_RIGHT);
   const chart = useMemo(
     () =>
-      layoutForecastChart(series, {
-        left: PLOT_LEFT,
-        right: PLOT_LEFT + plotWidth,
-        top: PLOT_TOP,
-        bottom: PLOT_BOTTOM,
-      }),
-    [plotWidth, series],
+      layoutForecastChart(
+        series,
+        { left: plotLeft, right: plotLeft + plotWidth, top: PLOT_TOP, bottom: PLOT_BOTTOM },
+        yTicks.at(-1)!.value,
+      ),
+    [plotLeft, plotWidth, series, yTicks],
   );
 
   const svg = useMemo(() => {
-    const { nowX, toX, toY, depletionX } = chart;
-    const right = PLOT_LEFT + plotWidth;
+    const { nowX, toX, toY, depletion } = chart;
+    const right = plotLeft + plotWidth;
     const dashes = dashedPath(
-      series.forecastPoints.map((point) => ({ x: toX(point.tsMs), y: toY(point.remainingPct) })),
+      series.forecastPoints.map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
     );
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}" viewBox="0 0 ${width} ${HEIGHT}">`,
-      ...Y_TICKS.map(
-        (pct) =>
-          `<path d="M${PLOT_LEFT},${toY(pct)} L${right},${toY(pct)}" stroke="${grid}" stroke-width="1" fill="none"/>`,
+      ...yTicks.map(
+        ({ value }) =>
+          `<path d="M${plotLeft},${toY(value)} L${right},${toY(value)}" stroke="${grid}" stroke-width="1" fill="none"/>`,
       ),
       `<path d="M${nowX},${PLOT_TOP} L${nowX},${PLOT_BOTTOM}" stroke="${nowRule}" stroke-width="1" fill="none"/>`,
       `<path d="${chart.historyArea}" fill="${color}" fill-opacity="0.2"/>`,
       `<path d="${chart.forecastArea}" fill="${color}" fill-opacity="0.08"/>`,
+      reserve === null
+        ? ""
+        : `<path d="M${plotLeft},${toY(reserve.value)} L${right},${toY(reserve.value)}" stroke="${warning}" stroke-width="1.5" fill="none"/>`,
       `<path d="${chart.historyLine}" stroke="${color}" stroke-width="2" stroke-linejoin="round" fill="none"/>`,
       `<path d="${dashes}" stroke="${color}" stroke-width="2" fill="none"/>`,
       ...chart.resetMarkers.map(
         ({ x, y }) =>
           `<circle cx="${x}" cy="${y}" r="3.2" fill="${surface}" stroke="${color}" stroke-width="1.8"/>`,
       ),
-      depletionX === null
+      depletion === null
         ? ""
-        : `<circle cx="${depletionX}" cy="${toY(0)}" r="4" fill="${surface}" stroke="${danger}" stroke-width="2"/>`,
+        : `<circle cx="${depletion.x}" cy="${depletion.y}" r="4" fill="${surface}" stroke="${danger}" stroke-width="2"/>`,
       "</svg>",
     ].join("");
-  }, [chart, color, danger, grid, nowRule, plotWidth, series, surface, width]);
+  }, [
+    chart,
+    color,
+    danger,
+    grid,
+    nowRule,
+    plotLeft,
+    plotWidth,
+    reserve,
+    series,
+    surface,
+    warning,
+    width,
+    yTicks,
+  ]);
 
   // An ImageLoader blanks the view while it loads, so each redraw is decoded before it is shown.
   const [image, setImage] = useState<LoadedImage>();
@@ -137,9 +158,7 @@ export function QuotaForecastChart(props: {
   }, [svg, width]);
 
   const scrubbed =
-    scrubStep < 0
-      ? null
-      : chart.sampleAt(PLOT_LEFT + ((scrubStep + 0.5) / SCRUB_STEPS) * plotWidth);
+    scrubStep < 0 ? null : chart.sampleAt(plotLeft + ((scrubStep + 0.5) / SCRUB_STEPS) * plotWidth);
 
   return (
     <View layout={{ gap: 8 }}>
@@ -158,7 +177,7 @@ export function QuotaForecastChart(props: {
         ) : (
           <>
             <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
-              {props.formatRemaining(scrubbed.remainingPct)}
+              {view.formatRemaining(scrubbed.remaining)}
             </Text>
             <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
               {[
@@ -166,7 +185,7 @@ export function QuotaForecastChart(props: {
                 ...(scrubbed.resetEvents.length === 0
                   ? [scrubbed.phase === "history" ? "History" : "Forecast"]
                   : scrubbed.resetEvents.map(
-                      (event) => `${event.accountLabel} +${Math.round(event.gainPct)}%`,
+                      (event) => `${event.accountLabel} ${view.formatGain(event.gain)}`,
                     )),
               ].join(" · ")}
             </Text>
@@ -175,22 +194,35 @@ export function QuotaForecastChart(props: {
       </View>
       <View layout={{ width, height: HEIGHT }}>
         <Image image={image} layout={{ ...FILL, width, height: HEIGHT }} />
-        {Y_TICKS.map((pct) => (
+        {yTicks.map(({ value, label }) => (
           <Text
-            key={pct}
+            key={value}
             fontSize={11}
             color={theme.tertiary}
             textAlign="end"
             layout={{
               position: "absolute",
               left: 0,
-              top: chart.toY(pct) - 7,
-              width: PLOT_LEFT - 6,
+              top: chart.toY(value) - 7,
+              width: plotLeft - 6,
             }}
           >
-            {`${pct}%`}
+            {label}
           </Text>
         ))}
+        {reserve === null ? null : (
+          <Text
+            fontSize={11}
+            color={theme.warning}
+            layout={{
+              position: "absolute",
+              left: plotLeft + 4,
+              top: chart.toY(reserve.value) - 17,
+            }}
+          >
+            {reserve.label}
+          </Text>
+        )}
         {chart.xTicks.map(({ tsMs, x, label }) => {
           const atEnd = tsMs === series.endMs;
           return (
@@ -241,7 +273,7 @@ export function QuotaForecastChart(props: {
           onSelectIndex={setScrubStep}
           layout={{
             position: "absolute",
-            left: PLOT_LEFT,
+            left: plotLeft,
             top: 0,
             width: plotWidth,
             height: HEIGHT,

@@ -1,5 +1,5 @@
 import type {
-  ForecastSeriesResult,
+  ForecastTimeline,
   ForecastTimelinePoint,
   ResetStepEvent,
 } from "./quotaForecastMath.ts";
@@ -8,7 +8,7 @@ export interface ForecastReadout {
   readonly x: number;
   readonly y: number;
   readonly tsMs: number;
-  readonly remainingPct: number;
+  readonly remaining: number;
   readonly phase: "history" | "forecast";
   readonly resetEvents: ReadonlyArray<ResetStepEvent>;
 }
@@ -45,14 +45,14 @@ function formatAxisTick(tsMs: number, nowMs: number, spanMs: number): string {
 function buildPolylinePath(
   points: ReadonlyArray<ForecastTimelinePoint>,
   toX: (ts: number) => number,
-  toY: (pct: number) => number,
+  toY: (remaining: number) => number,
 ): string {
   if (points.length === 0) return "";
   let path = "";
   for (let i = 0; i < points.length; i += 1) {
     const pt = points[i]!;
     const cmd = i === 0 ? "M" : "L";
-    path += `${cmd}${toX(pt.tsMs).toFixed(1)},${toY(pt.remainingPct).toFixed(1)} `;
+    path += `${cmd}${toX(pt.tsMs).toFixed(1)},${toY(pt.remaining).toFixed(1)} `;
   }
   return path.trim();
 }
@@ -60,7 +60,7 @@ function buildPolylinePath(
 function buildAreaPath(
   points: ReadonlyArray<ForecastTimelinePoint>,
   toX: (ts: number) => number,
-  toY: (pct: number) => number,
+  toY: (remaining: number) => number,
   baselineY: number,
 ): string {
   if (points.length < 2) return "";
@@ -91,6 +91,9 @@ function computeXTicks(
     7 * 24 * 3_600_000,
     10 * 24 * 3_600_000,
     14 * 24 * 3_600_000,
+    28 * 24 * 3_600_000,
+    56 * 24 * 3_600_000,
+    112 * 24 * 3_600_000,
   ];
   let step = candidates[candidates.length - 1]!;
   for (const candidate of candidates) {
@@ -113,10 +116,10 @@ function computeXTicks(
 }
 
 function sampleSeriesAt(
-  series: ForecastSeriesResult,
+  series: ForecastTimeline,
   targetTsMs: number,
   toX: (ts: number) => number,
-  toY: (pct: number) => number,
+  toY: (remaining: number) => number,
 ): ForecastReadout | null {
   const targetX = toX(targetTsMs);
   // Prefer snapping to an explicit refill step when the pointer is within 10px of one.
@@ -133,9 +136,9 @@ function sampleSeriesAt(
   if (snappedStep) {
     return {
       x: toX(snappedStep.tsMs),
-      y: toY(snappedStep.remainingPct),
+      y: toY(snappedStep.remaining),
       tsMs: snappedStep.tsMs,
-      remainingPct: snappedStep.remainingPct,
+      remaining: snappedStep.remaining,
       phase: "forecast",
       resetEvents: snappedStep.resetEvents ?? [],
     };
@@ -151,9 +154,9 @@ function sampleSeriesAt(
   if (targetTsMs <= first.tsMs) {
     return {
       x: toX(first.tsMs),
-      y: toY(first.remainingPct),
+      y: toY(first.remaining),
       tsMs: first.tsMs,
-      remainingPct: first.remainingPct,
+      remaining: first.remaining,
       phase: first.phase,
       resetEvents: [],
     };
@@ -161,9 +164,9 @@ function sampleSeriesAt(
   if (targetTsMs >= last.tsMs) {
     return {
       x: toX(last.tsMs),
-      y: toY(last.remainingPct),
+      y: toY(last.remaining),
       tsMs: last.tsMs,
-      remainingPct: last.remainingPct,
+      remaining: last.remaining,
       phase: last.phase,
       resetEvents: [],
     };
@@ -175,12 +178,12 @@ function sampleSeriesAt(
     if (curr.tsMs < targetTsMs) continue;
     const span = curr.tsMs - prev.tsMs;
     const ratio = span > 0 ? (targetTsMs - prev.tsMs) / span : 1;
-    const pct = prev.remainingPct + (curr.remainingPct - prev.remainingPct) * ratio;
+    const remaining = prev.remaining + (curr.remaining - prev.remaining) * ratio;
     return {
       x: toX(targetTsMs),
-      y: toY(pct),
+      y: toY(remaining),
       tsMs: targetTsMs,
-      remainingPct: pct,
+      remaining,
       phase: curr.phase,
       resetEvents: [],
     };
@@ -188,13 +191,19 @@ function sampleSeriesAt(
   return null;
 }
 
-export function layoutForecastChart(series: ForecastSeriesResult, area: ForecastPlotArea) {
+export function layoutForecastChart(
+  series: ForecastTimeline,
+  area: ForecastPlotArea,
+  maxRemaining: number,
+) {
   const { left, right, top, bottom } = area;
   const plotWidth = right - left;
   const spanMs = Math.max(1, series.endMs - series.startMs);
   const toX = (tsMs: number) => left + ((tsMs - series.startMs) / spanMs) * plotWidth;
-  const toY = (pct: number) => bottom - (Math.max(0, Math.min(100, pct)) / 100) * (bottom - top);
-  const { historyPoints, forecastPoints, firstDepletionAtMs } = series;
+  const toY = (remaining: number) =>
+    bottom - (Math.max(0, Math.min(maxRemaining, remaining)) / maxRemaining) * (bottom - top);
+  const { historyPoints, forecastPoints } = series;
+  const depletion = forecastPoints.find((point) => point.tsMs === series.firstDepletionAtMs);
   return {
     nowX: toX(series.nowMs),
     toX,
@@ -210,11 +219,8 @@ export function layoutForecastChart(series: ForecastSeriesResult, area: Forecast
     })),
     resetMarkers: forecastPoints
       .filter((point) => Boolean(point.resetEvents?.length))
-      .map((point) => ({ x: toX(point.tsMs), y: toY(point.remainingPct) })),
-    depletionX:
-      firstDepletionAtMs !== null && firstDepletionAtMs <= series.endMs
-        ? toX(firstDepletionAtMs)
-        : null,
+      .map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
+    depletion: depletion ? { x: toX(depletion.tsMs), y: toY(depletion.remaining) } : null,
     sampleAt: (x: number) => {
       const ratio = (Math.max(left, Math.min(right, x)) - left) / plotWidth;
       return sampleSeriesAt(series, series.startMs + ratio * spanMs, toX, toY);

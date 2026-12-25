@@ -7,23 +7,20 @@ import { useId, useLayoutEffect, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
 
-const PAD_LEFT = 42;
+const MIN_PAD_LEFT = 42;
 const PAD_RIGHT = 14;
 const PAD_TOP = 24;
 const PAD_BOTTOM = 28;
-const Y_TICKS = [0, 25, 50, 75, 100] as const;
+const Y_LABEL_CHAR_WIDTH = 7;
 
 export function QuotaForecastChart({
-  series,
+  view,
   color,
-  providerLabel,
-  formatHoverValue,
 }: {
-  readonly series: QuotaForecastView["series"];
+  readonly view: QuotaForecastView;
   readonly color: string;
-  readonly providerLabel: string;
-  readonly formatHoverValue: (remainingPct: number) => string;
 }) {
+  const { series, yTicks, reserve } = view;
   const gradientPrefix = useId().replace(/:/g, "");
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(640);
@@ -41,7 +38,10 @@ export function QuotaForecastChart({
   }, [container]);
 
   const height = width < 480 ? 224 : 264;
-  const plotLeft = PAD_LEFT;
+  const plotLeft = Math.max(
+    MIN_PAD_LEFT,
+    12 + Y_LABEL_CHAR_WIDTH * Math.max(...yTicks.map((tick) => tick.label.length)),
+  );
   const plotRight = Math.max(plotLeft + 80, width - PAD_RIGHT);
   const plotTop = PAD_TOP;
   const plotBottom = height - PAD_BOTTOM;
@@ -54,14 +54,13 @@ export function QuotaForecastChart({
     forecastArea,
     xTicks,
     resetMarkers,
-    depletionX,
+    depletion,
     sampleAt,
-  } = layoutForecastChart(series, {
-    left: plotLeft,
-    right: plotRight,
-    top: plotTop,
-    bottom: plotBottom,
-  });
+  } = layoutForecastChart(
+    series,
+    { left: plotLeft, right: plotRight, top: plotTop, bottom: plotBottom },
+    yTicks.at(-1)!.value,
+  );
   const hover = activeX === null ? null : sampleAt(activeX);
   const tooltipLeft = hover
     ? Math.max(8, Math.min(width - 216, hover.x > width * 0.62 ? hover.x - 214 : hover.x + 12))
@@ -78,7 +77,7 @@ export function QuotaForecastChart({
       >
         <svg
           role="img"
-          aria-label={`${providerLabel} pooled quota history and sawtooth forecast`}
+          aria-label={`${view.label} pooled quota history and sawtooth forecast`}
           width={width}
           height={height}
           viewBox={`0 0 ${width} ${height}`}
@@ -103,17 +102,17 @@ export function QuotaForecastChart({
             </linearGradient>
           </defs>
 
-          {Y_TICKS.map((tick) => {
-            const y = toY(tick);
+          {yTicks.map(({ value, label }) => {
+            const y = toY(value);
             return (
-              <g key={tick}>
+              <g key={value}>
                 <line
                   x1={plotLeft}
                   y1={y}
                   x2={plotRight}
                   y2={y}
                   stroke="var(--border)"
-                  strokeOpacity={tick === 0 ? 0.9 : 0.45}
+                  strokeOpacity={value === 0 ? 0.9 : 0.45}
                   strokeWidth={1}
                 />
                 <text
@@ -124,7 +123,7 @@ export function QuotaForecastChart({
                   fontSize="12"
                   style={{ fontVariantNumeric: "tabular-nums" }}
                 >
-                  {tick}%
+                  {label}
                 </text>
               </g>
             );
@@ -172,6 +171,28 @@ export function QuotaForecastChart({
           {historyArea ? <path d={historyArea} fill={`url(#${gradientPrefix}-hist)`} /> : null}
           {forecastArea ? <path d={forecastArea} fill={`url(#${gradientPrefix}-proj)`} /> : null}
 
+          {reserve ? (
+            <>
+              <line
+                x1={plotLeft}
+                y1={toY(reserve.value)}
+                x2={plotRight}
+                y2={toY(reserve.value)}
+                stroke="var(--warning-foreground)"
+                strokeWidth={1.5}
+              />
+              <text
+                x={plotLeft + 6}
+                y={toY(reserve.value) - 6}
+                fill="var(--warning-foreground)"
+                fontSize="12"
+                fontWeight={500}
+              >
+                {reserve.label}
+              </text>
+            </>
+          ) : null}
+
           {historyLine ? (
             <path
               d={historyLine}
@@ -206,10 +227,10 @@ export function QuotaForecastChart({
             />
           ))}
 
-          {depletionX !== null ? (
+          {depletion ? (
             <circle
-              cx={depletionX}
-              cy={toY(0)}
+              cx={depletion.x}
+              cy={depletion.y}
               r={4}
               fill="var(--background)"
               stroke="var(--destructive)"
@@ -250,7 +271,7 @@ export function QuotaForecastChart({
               <span>{hover.phase === "history" ? "History" : "Forecast"}</span>
             </div>
             <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
-              {formatHoverValue(hover.remainingPct)}
+              {view.formatRemaining(hover.remaining)}
             </div>
             {hover.resetEvents.length > 0 ? (
               <div className="mt-1 space-y-0.5 border-t border-border/60 pt-1 text-muted-foreground">
@@ -260,7 +281,7 @@ export function QuotaForecastChart({
                     className="flex items-baseline justify-between gap-2 tabular-nums"
                   >
                     <span className="truncate text-foreground">{event.accountLabel}</span>
-                    <span className="shrink-0">+{Math.round(event.gainPct)}%</span>
+                    <span className="shrink-0">{view.formatGain(event.gain)}</span>
                   </div>
                 ))}
               </div>

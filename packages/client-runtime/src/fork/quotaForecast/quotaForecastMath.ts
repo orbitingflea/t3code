@@ -93,20 +93,27 @@ export interface LiveForecastAccount {
   readonly resetsAtMs: number | null;
 }
 
+/** `gain` and `remaining` are percent for a quota pool and currency for a budget. */
 export interface ResetStepEvent {
   readonly accountId: string;
   readonly accountLabel: string;
-  readonly gainPct: number;
-  readonly beforePct: number;
-  readonly afterPct: number;
+  readonly gain: number;
 }
 
 export interface ForecastTimelinePoint {
   readonly tsMs: number;
-  readonly remainingPct: number;
-  readonly accountCount: number;
+  readonly remaining: number;
   readonly phase: "history" | "forecast";
   readonly resetEvents?: ReadonlyArray<ResetStepEvent>;
+}
+
+export interface ForecastTimeline {
+  readonly historyPoints: ReadonlyArray<ForecastTimelinePoint>;
+  readonly forecastPoints: ReadonlyArray<ForecastTimelinePoint>;
+  readonly firstDepletionAtMs: number | null;
+  readonly startMs: number;
+  readonly nowMs: number;
+  readonly endMs: number;
 }
 
 export interface NextRefillInfo {
@@ -115,19 +122,13 @@ export interface NextRefillInfo {
   readonly accountLabels: ReadonlyArray<string>;
 }
 
-export interface ForecastSeriesResult {
-  readonly historyPoints: ReadonlyArray<ForecastTimelinePoint>;
-  readonly forecastPoints: ReadonlyArray<ForecastTimelinePoint>;
+export interface ForecastSeriesResult extends ForecastTimeline {
   readonly currentRemainingPct: number | null;
   readonly equivalentAccounts: number;
   readonly accountCount: number;
   readonly drainRatePctPerHour: number;
-  readonly firstDepletionAtMs: number | null;
   readonly nextRefill: NextRefillInfo | null;
   readonly accounts: ReadonlyArray<LiveForecastAccount>;
-  readonly startMs: number;
-  readonly nowMs: number;
-  readonly endMs: number;
 }
 
 export interface AntigravityFamilyOption {
@@ -495,13 +496,12 @@ export function buildForecastSeries(input: {
 
   const historyTimeline: ForecastTimelinePoint[] = samples.map((sample) => ({
     tsMs: sample.tsMs,
-    remainingPct: poolRemainingPct(
+    remaining: poolRemainingPct(
       [...sample.accounts.values()].map(({ weight, usedFraction }) => ({
         weight,
         remaining: 1 - usedFraction,
       })),
     ),
-    accountCount: sample.accounts.size,
     phase: "history",
   }));
 
@@ -546,8 +546,7 @@ export function buildForecastSeries(input: {
           ...historyTimeline,
           {
             tsMs: nowMs,
-            remainingPct: currentRemainingPct,
-            accountCount: sim.length,
+            remaining: currentRemainingPct,
             phase: "history",
           },
         ]
@@ -556,8 +555,7 @@ export function buildForecastSeries(input: {
   const forecastPoints: ForecastTimelinePoint[] = [
     {
       tsMs: nowMs,
-      remainingPct: currentRemainingPct,
-      accountCount: sim.length,
+      remaining: currentRemainingPct,
       phase: "forecast",
     },
   ];
@@ -611,28 +609,16 @@ export function buildForecastSeries(input: {
     if (resetting.length > 0) {
       forecastPoints.push({
         tsMs: t,
-        remainingPct: pctBeforeReset,
-        accountCount: sim.length,
+        remaining: pctBeforeReset,
         phase: "forecast",
       });
 
       const events: ResetStepEvent[] = [];
-      let runningBefore = pctBeforeReset;
       for (const acct of resetting) {
-        const gainPct = ((acct.weight * (1 - acct.remaining)) / totalWeight) * 100;
+        const gain = ((acct.weight * (1 - acct.remaining)) / totalWeight) * 100;
         acct.remaining = 1;
         acct.nextResetAtMs = null;
-        if (gainPct > 0.05) {
-          const after = Math.min(100, runningBefore + gainPct);
-          events.push({
-            accountId: acct.id,
-            accountLabel: acct.label,
-            gainPct,
-            beforePct: runningBefore,
-            afterPct: after,
-          });
-          runningBefore = after;
-        }
+        if (gain > 0.05) events.push({ accountId: acct.id, accountLabel: acct.label, gain });
       }
 
       const pctAfterReset = poolRemainingPct(sim);
@@ -646,8 +632,7 @@ export function buildForecastSeries(input: {
         }
         forecastPoints.push({
           tsMs: t,
-          remainingPct: pctAfterReset,
-          accountCount: sim.length,
+          remaining: pctAfterReset,
           phase: "forecast",
           resetEvents: events,
         });
@@ -655,8 +640,7 @@ export function buildForecastSeries(input: {
     } else {
       forecastPoints.push({
         tsMs: t,
-        remainingPct: pctBeforeReset,
-        accountCount: sim.length,
+        remaining: pctBeforeReset,
         phase: "forecast",
       });
     }
