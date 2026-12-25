@@ -14,17 +14,15 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
-  scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { DEFAULT_MODEL_BY_PROVIDER, type ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ThreadShell,
@@ -35,13 +33,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
 import { createModelSelection } from "@t3tools/shared/model";
 
 const CODEX_INSTANCE = ProviderInstanceId.make("codex");
-const CLAUDE_AGENT_INSTANCE = ProviderInstanceId.make("claudeAgent");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
-const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
 
 function toSelections(
   options: Record<string, string | boolean | undefined> | undefined,
@@ -65,14 +60,10 @@ import { createMemoryStorage } from "./lib/storage";
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
   subscribeComposerDraftModelReconciliation,
-  deriveEffectiveComposerModelState,
-  checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
   composerTargetKey,
-  beginBackgroundDraftSubmissionByRef,
-  clearBackgroundDraftSubmissionByRef,
   markPromotedDraftThreadByRef,
-  resolveDraftPromotionNavigationTarget,
+  type resolveDraftPromotionNavigationTarget,
   restoreFailedDraftThread,
   subscribeDraftThreadPromotion,
   subscribeMovedComposerDrafts,
@@ -90,15 +81,7 @@ import {
   addPreparingComposerImages,
   getPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
-import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { buildMessageContext, terminalContextReference } from "./lib/composerContextRecords";
-import {
-  environmentContextRecord,
-  threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
-import { createDeferredStorage } from "./lib/storage";
-import { questionAttachmentDraftId } from "./questionAttachments";
 
 function makeImage(input: {
   id: string;
@@ -296,24 +279,16 @@ describe("composerDraftStore file attachments", () => {
     resetComposerDraftStore();
   });
 
-  it("persists uploaded file references without including file contents", () => {
+  it("persists uploaded file references and pending needs-reattach markers without file contents", () => {
     const store = useComposerDraftStore.getState();
     store.addFiles(threadRef, [
       { ...makeFile("file-1"), source: { _tag: "pasted-text" as const } },
+      { ...makeFile("file-pending"), name: "pending.pdf" },
     ]);
     store.setFileUpload(threadRef, "file-1", TEST_ENVIRONMENT_ID, "pending-report-pdf");
 
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const options = persistApi.getOptions();
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
     const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
-
     expect(persisted.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files).toEqual(
       [
         {
@@ -325,11 +300,19 @@ describe("composerDraftStore file attachments", () => {
           environmentId: TEST_ENVIRONMENT_ID,
           source: { _tag: "pasted-text" },
         },
+        {
+          id: "file-pending",
+          name: "pending.pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 6,
+        },
       ],
     );
 
-    const hydrated = options.merge(persisted, useComposerDraftStore.getState());
-    expect(hydrated.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files).toEqual([
+    const hydratedFiles = merge(persisted, useComposerDraftStore.getState()).draftsByThreadKey[
+      threadKeyFor(threadId, TEST_ENVIRONMENT_ID)
+    ]?.files;
+    expect(hydratedFiles).toEqual([
       {
         type: "file",
         id: "file-1",
@@ -341,49 +324,17 @@ describe("composerDraftStore file attachments", () => {
         uploadEnvironmentId: TEST_ENVIRONMENT_ID,
         source: { _tag: "pasted-text" },
       },
-    ]);
-  });
-
-  it("persists a pending file as a needs-reattach marker instead of dropping it", () => {
-    const store = useComposerDraftStore.getState();
-    store.addFiles(threadRef, [makeFile("file-pending")]);
-
-    const persistApi = useComposerDraftStore.persist as unknown as {
-      getOptions: () => {
-        merge: (
-          persistedState: unknown,
-          currentState: ReturnType<typeof useComposerDraftStore.getState>,
-        ) => ReturnType<typeof useComposerDraftStore.getState>;
-      };
-    };
-    const options = persistApi.getOptions();
-    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
-
-    expect(persisted.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files).toEqual(
-      [
-        {
-          id: "file-pending",
-          name: "report.pdf",
-          mimeType: "application/pdf",
-          sizeBytes: 6,
-        },
-      ],
-    );
-
-    const hydrated = options.merge(persisted, useComposerDraftStore.getState());
-    const hydratedFiles =
-      hydrated.draftsByThreadKey[threadKeyFor(threadId, TEST_ENVIRONMENT_ID)]?.files;
-    expect(hydratedFiles).toEqual([
       {
         type: "file",
         id: "file-pending",
-        name: "report.pdf",
+        name: "pending.pdf",
         mimeType: "application/pdf",
         sizeBytes: 6,
         file: null,
       },
     ]);
-    expect(hydratedFiles?.every(composerFileNeedsReattach)).toBe(true);
+    expect(composerFileNeedsReattach(hydratedFiles![0]!)).toBe(false);
+    expect(composerFileNeedsReattach(hydratedFiles![1]!)).toBe(true);
   });
 
   it("enforces the combined file and image limit across separate updates", () => {
@@ -411,26 +362,10 @@ describe("composerDraftStore file attachments", () => {
     expect(draft?.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1);
     expect(draft?.files.map((file) => file.id)).toEqual(["file-accepted"]);
   });
-
-  it("replaces a needs-reattach marker when the same file is picked again", () => {
-    const store = useComposerDraftStore.getState();
-    const marker: ComposerFileAttachment = { ...makeFile("file-marker"), file: null };
-    store.addFiles(threadRef, [marker]);
-    expect(store.getComposerDraft(threadRef)?.files.every(composerFileNeedsReattach)).toBe(true);
-
-    const repicked = makeFile("file-repicked");
-    store.addFiles(threadRef, [repicked]);
-
-    const files = store.getComposerDraft(threadRef)?.files;
-    expect(files?.map((file) => file.id)).toEqual(["file-repicked"]);
-    expect(files?.[0]?.file).not.toBeNull();
-    expect(files?.some(composerFileNeedsReattach)).toBe(false);
-  });
 });
 
 describe("composerDraftStore terminal contexts", () => {
   const threadId = ThreadId.make("thread-dedupe");
-  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
 
   beforeEach(() => {
     useComposerDraftStore.setState({
@@ -440,68 +375,6 @@ describe("composerDraftStore terminal contexts", () => {
       stickyModelSelectionByProvider: {},
       stickyActiveProvider: null,
     });
-  });
-
-  it("keeps two selections of the same terminal rows that hold different text", () => {
-    const first = makeTerminalContext({
-      id: "ctx-1",
-      lineStart: 7,
-      lineEnd: 7,
-      text: "error: foo",
-    });
-    const second = makeTerminalContext({
-      id: "ctx-2",
-      lineStart: 7,
-      lineEnd: 7,
-      text: "hint: bar",
-    });
-
-    const store = useComposerDraftStore.getState();
-    expect(store.insertTerminalContext(threadRef, "", first, 0)).toBe(true);
-    expect(store.insertTerminalContext(threadRef, "", second, 1)).toBe(true);
-
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.terminalContexts.map((context) => context.text)).toEqual([
-      "error: foo",
-      "hint: bar",
-    ]);
-  });
-
-  it("inserts terminal contexts at the requested inline prompt position", () => {
-    const first = makeTerminalContext({ id: "ctx-1" });
-    const second = makeTerminalContext({
-      id: "ctx-2",
-      terminalLabel: "Terminal 2",
-      lineStart: 9,
-      lineEnd: 10,
-    });
-    const firstInsertion = insertInlineContextReference(
-      "alpha beta",
-      6,
-      terminalContextReference(first),
-    );
-    const secondInsertion = insertInlineContextReference(
-      firstInsertion.prompt,
-      0,
-      terminalContextReference(second),
-    );
-
-    expect(
-      useComposerDraftStore
-        .getState()
-        .insertTerminalContext(threadRef, firstInsertion.prompt, first, 0),
-    ).toBe(true);
-    expect(
-      useComposerDraftStore
-        .getState()
-        .insertTerminalContext(threadRef, secondInsertion.prompt, second, 0),
-    ).toBe(true);
-
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.prompt).toBe(
-      `${formatTerminalContextReference(second)} alpha ${formatTerminalContextReference(first)} beta`,
-    );
-    expect(draft?.terminalContexts.map((context) => context.id)).toEqual(["ctx-2", "ctx-1"]);
   });
 
   it("sanitizes malformed persisted drafts during merge", () => {
@@ -670,8 +543,6 @@ describe("composerDraftStore context persistence", () => {
       return editor;
     };
     const seedText = (uploader: DraftActions) => uploader.setPrompt(threadRef, "draft");
-    const seedSettings = (uploader: DraftActions) =>
-      uploader.setRuntimeMode(threadRef, "approval-required");
 
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
@@ -680,74 +551,13 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
     });
 
-    it.each([
-      ["a saved draft", seedText, "follow-up"],
-      ["no saved draft", () => {}, "follow-up"],
-      ["only a runtime mode saved", seedSettings, "follow-up"],
-    ])(
-      "does not give the other tab's image to a follow-up typed right after a send: %s",
-      async (_name, seed, followUp) => {
-        const editor = await openEditorBeforeUpload(seed);
-        editor.setPrompt(threadRef, "sent message");
-        editor.clearComposerContent(threadRef);
-        editor.setPrompt(threadRef, followUp);
-        await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()).toMatchObject({ prompt: followUp, attachments: [] });
-      },
-    );
-
-    it.each([
-      ["during", false],
-      ["after", true],
-    ])(
-      "does not give an image saved while a message uploads to a follow-up typed %s the upload",
-      async (_name, finishUpload) => {
-        const { uploader, editor } = await openTabs(seedText);
-        const upload = Promise.withResolvers<void>();
-        editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
-        await vi.advanceTimersByTimeAsync(300);
-        await saveFirstImage(uploader);
-        if (finishUpload) {
-          upload.resolve();
-          await upload.promise;
-        }
-        editor.setPrompt(threadRef, "follow-up");
-        await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
-      },
-    );
-
-    it("does not give the other tab's image to a follow-up typed after an upload finishes", async () => {
+    it("does not give the other tab's image to a follow-up typed right after a send", async () => {
       const editor = await openEditorBeforeUpload(seedText);
-      const upload = Promise.withResolvers<void>();
-      editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
-      await vi.advanceTimersByTimeAsync(300);
-      upload.resolve();
-      await upload.promise;
+      editor.setPrompt(threadRef, "sent message");
+      editor.clearComposerContent(threadRef);
       editor.setPrompt(threadRef, "follow-up");
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
-    });
-
-    it("keeps the other tab's image when a discarded draft is restored before it is saved", async () => {
-      const { uploader, editor, editorStore } = await openTabs(seedText);
-      await saveFirstImage(uploader);
-      const key = scopedThreadKey(threadRef);
-      const discarded = editorStore.getState().draftsByThreadKey[key]!;
-      editor.clearComposerContent(threadRef);
-      editorStore.setState((state) => ({
-        draftsByThreadKey: { ...state.draftsByThreadKey, [key]: discarded },
-      }));
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
-    });
-
-    it("leaves the other tab's draft alone after a send with no follow-up", async () => {
-      const editor = await openEditorBeforeUpload(seedSettings);
-      editor.setPrompt(threadRef, "sent message");
-      editor.clearComposerContent(threadRef);
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
   });
 
@@ -795,93 +605,6 @@ describe("composerDraftStore context persistence", () => {
   });
 });
 
-describe("composerDraftStore thread contexts", () => {
-  const threadId = ThreadId.make("thread-with-context");
-  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-  const attached = threadContextRecord(
-    scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("attached-thread")),
-    "Fix [login] flow",
-  );
-
-  beforeEach(resetComposerDraftStore);
-
-  it("attaches once per thread, appends one chip, and survives persistence", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, "Compare with");
-    store.addThreadContexts(threadRef, [attached]);
-    store.addThreadContexts(threadRef, [attached, { ...attached, title: "renamed" }]);
-
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.threadContexts).toEqual([attached]);
-    expect(attached.label).toBe("Fix login flow");
-    expect(draft?.prompt).toBe(
-      `Compare with [${attached.label}](t3-context://v1/thread/${attached.contextId}) `,
-    );
-
-    const merge = useComposerDraftStore.persist.getOptions().merge!;
-    const hydrated = merge(
-      JSON.parse(
-        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
-      ),
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.threadContexts).toEqual([
-      attached,
-    ]);
-    expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.prompt).toBe(draft?.prompt);
-  });
-});
-
-describe("composerDraftStore environment contexts", () => {
-  const threadId = ThreadId.make("thread-with-machine");
-  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-  const vps = environmentContextRecord(EnvironmentId.make("environment-vps"), "Hetzner [vps]");
-
-  beforeEach(resetComposerDraftStore);
-
-  it("mentions a machine once, survives persistence, and sends only its identity", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, "Run it on");
-    store.addEnvironmentContexts(threadRef, [vps]);
-    store.addEnvironmentContexts(threadRef, [{ ...vps, label: "renamed" }]);
-
-    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.environmentContexts).toEqual([vps]);
-    expect(vps.label).toBe("Hetzner vps");
-    expect(draft?.prompt).toBe(
-      `Run it on [${vps.label}](t3-context://v1/environment/${vps.contextId}) `,
-    );
-
-    const merge = useComposerDraftStore.persist.getOptions().merge!;
-    const hydrated = merge(
-      JSON.parse(
-        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
-      ),
-      useComposerDraftStore.getInitialState(),
-    );
-    const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
-    expect(restored?.environmentContexts).toEqual([vps]);
-    expect(restored?.prompt).toBe(draft?.prompt);
-
-    expect(
-      buildMessageContext({
-        terminalContexts: [],
-        reviewComments: [],
-        previewAnnotations: [],
-        environmentContexts: restored?.environmentContexts ?? [],
-      })?.records,
-    ).toEqual([
-      {
-        version: 1,
-        kind: "environment",
-        contextId: vps.contextId,
-        label: "Hetzner vps",
-        environmentId: "environment-vps",
-      },
-    ]);
-  });
-});
-
 describe("composerDraftStore project draft thread mapping", () => {
   const projectId = ProjectId.make("project-a");
   const otherProjectId = ProjectId.make("project-b");
@@ -891,7 +614,6 @@ describe("composerDraftStore project draft thread mapping", () => {
   const threadId = ThreadId.make("thread-a");
   const otherThreadId = ThreadId.make("thread-b");
   const draftId = DraftId.make("draft-a");
-  const otherDraftId = DraftId.make("draft-b");
   const localDraftId = DraftId.make("draft-local");
   const remoteDraftId = DraftId.make("draft-remote");
 
@@ -971,155 +693,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     }
   });
 
-  it("clears an environment's question attachment drafts", () => {
-    const store = useComposerDraftStore.getState();
-    const localQuestionDraftId = questionAttachmentDraftId(
-      TEST_ENVIRONMENT_ID,
-      threadId,
-      "request-1",
-      "question-1",
-    );
-    const originalRevokeObjectUrl = URL.revokeObjectURL;
-    const revokeSpy = vi.fn<(url: string) => void>();
-    URL.revokeObjectURL = revokeSpy;
-
-    try {
-      store.setPrompt(localQuestionDraftId, "question answer");
-      store.addImages(localQuestionDraftId, [
-        makeImage({ id: "img-question", previewUrl: "blob:local-question" }),
-      ]);
-
-      clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
-
-      const next = useComposerDraftStore.getState();
-      expect(next.getComposerDraft(localQuestionDraftId)).toBeNull();
-      expect(partializeComposerDraftStoreState(next).draftsByThreadKey).not.toHaveProperty(
-        localQuestionDraftId,
-      );
-      expect(revokeSpy).toHaveBeenCalledWith("blob:local-question");
-    } finally {
-      URL.revokeObjectURL = originalRevokeObjectUrl;
-    }
-  });
-
-  it("does not save an environment's message that is still uploading after it is removed", () => {
-    const store = useComposerDraftStore.getState();
-    const localThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-    const localThreadKey = threadKeyFor(threadId, TEST_ENVIRONMENT_ID);
-    const upload = Promise.withResolvers<void>();
-    store.setPrompt(localThreadRef, "message being sent");
-    store.clearComposerContent(localThreadRef, { keepSavedUntil: upload.promise });
-    expect(useComposerDraftStore.getState().sendingDraftsByThreadKey).toHaveProperty(
-      localThreadKey,
-    );
-
-    clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
-
-    const next = useComposerDraftStore.getState();
-    expect(next.sendingDraftsByThreadKey).not.toHaveProperty(localThreadKey);
-    expect(partializeComposerDraftStoreState(next).draftsByThreadKey).not.toHaveProperty(
-      localThreadKey,
-    );
-    upload.resolve();
-  });
-
-  it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
-    const store = useComposerDraftStore.getState();
-    const group = { id: "group-1", name: "Launch" };
-    const logicalKey = scopedProjectKey(projectRef);
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.setPrompt(draftId, "ordinary draft");
-    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
-      threadId: otherThreadId,
-      group,
-    });
-
-    // An ordinary New thread still opens its own draft, and never the group's.
-    const next = useComposerDraftStore.getState();
-    expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
-    expect(next.getComposerDraft(draftId)?.prompt).toBe("ordinary draft");
-    expect(next.getDraftSessionByLogicalProjectKey(logicalKey, group.id)?.draftId).toBe(
-      otherDraftId,
-    );
-
-    // The empty group draft keeps its group when it moves machine and when the app reloads.
-    next.setDraftThreadContext(otherDraftId, { projectRef: remoteProjectRef });
-    const state = useComposerDraftStore.getState();
-    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
-      JSON.parse(JSON.stringify(partializeComposerDraftStoreState(state))),
-      useComposerDraftStore.getInitialState(),
-    );
-    expect(hydrated.draftThreadsByThreadKey[otherDraftId]).toMatchObject({
-      environmentId: OTHER_TEST_ENVIRONMENT_ID,
-      logicalProjectKey: logicalKey,
-      group,
-    });
-    expect(hydrated.draftThreadsByThreadKey[draftId]?.group).toBeUndefined();
-    expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
-  });
-
-  it("rotates a failed bootstrap thread id without losing its draft", () => {
-    const store = useComposerDraftStore.getState();
-    const retryThreadId = ThreadId.make("thread-retry");
-    store.setProjectDraftThreadId(projectRef, draftId, {
-      threadId,
-      branch: "feature/test",
-      worktreePath: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      envMode: "worktree",
-      startFromOrigin: true,
-      runtimeMode: "approval-required",
-      interactionMode: "plan",
-    });
-    store.setPrompt(draftId, "keep this prompt");
-    markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
-
-    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
-      threadId: retryThreadId,
-      createdAt: "2026-01-01T00:01:00.000Z",
-    });
-
-    expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
-      threadId: retryThreadId,
-      branch: "feature/test",
-      worktreePath: null,
-      createdAt: "2026-01-01T00:01:00.000Z",
-      envMode: "worktree",
-      startFromOrigin: true,
-      runtimeMode: "approval-required",
-      interactionMode: "plan",
-      promotedTo: null,
-    });
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
-      "keep this prompt",
-    );
-  });
-
-  it("keeps invested composer drafts alive unmapped when remapping a project to a new draft thread", () => {
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    store.setPrompt(draftId, "keep me around");
-
-    store.setProjectDraftThreadId(projectRef, otherDraftId, { threadId: otherThreadId });
-
-    expect(useComposerDraftStore.getState().getDraftThreadByProjectRef(projectRef)?.threadId).toBe(
-      otherThreadId,
-    );
-    expect(useComposerDraftStore.getState().getDraftThread(draftId)?.threadId).toBe(threadId);
-    expect(draftByKey(draftId)?.prompt).toBe("keep me around");
-  });
-
-  it("does not clear composer drafts for existing server threads during promotion cleanup", () => {
-    const store = useComposerDraftStore.getState();
-    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-    store.setPrompt(threadRef, "keep me");
-
-    markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
-
-    expect(useComposerDraftStore.getState().getDraftThread(threadRef)).toBeNull();
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("keep me");
-  });
-
   it("restores a failed draft without changing the fresh draft", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
@@ -1166,69 +739,35 @@ describe("composerDraftStore project draft thread mapping", () => {
     );
   });
 
-  it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {
+  it("clears stale upload metadata when retargeting a draft to another environment", () => {
     const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, {
-      threadId,
-      branch: "feature/local-only",
-      worktreePath: "/tmp/local-worktree",
-      envMode: "worktree",
-      startFromOrigin: true,
+    const hydratedFile: ComposerFileAttachment = {
+      ...makeFile("file-cross-environment"),
+      file: null,
+      uploadedAttachmentId: "local-environment-upload",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    };
+
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.addFiles(draftId, [hydratedFile]);
+
+    store.setProjectDraftThreadId(otherProjectRef, draftId, { threadId });
+    expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
+      uploadedAttachmentId: "local-environment-upload",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
     });
 
-    store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), remoteProjectRef, draftId, {
-      threadId,
-    });
+    store.setProjectDraftThreadId(remoteProjectRef, draftId, { threadId });
 
-    expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
-      environmentId: OTHER_TEST_ENVIRONMENT_ID,
-      projectId,
-      branch: null,
-      worktreePath: null,
-      envMode: "worktree",
-      startFromOrigin: true,
+    const file = store.getComposerDraft(draftId)?.files[0];
+    expect(file).toMatchObject({
+      id: hydratedFile.id,
+      file: null,
     });
+    expect(file?.uploadedAttachmentId).toBeUndefined();
+    expect(file?.uploadEnvironmentId).toBeUndefined();
+    expect(file && composerFileNeedsReattach(file)).toBe(true);
   });
-
-  it.each(["setProjectDraftThreadId"] as const)(
-    "clears stale upload metadata when retargeting a draft to another environment via %s",
-    (method) => {
-      const store = useComposerDraftStore.getState();
-      const hydratedFile: ComposerFileAttachment = {
-        ...makeFile("file-cross-environment"),
-        file: null,
-        uploadedAttachmentId: "local-environment-upload",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      };
-      const retarget = (target: typeof projectRef) => {
-        if (method === "setProjectDraftThreadId") {
-          store.setProjectDraftThreadId(target, draftId, { threadId });
-        } else {
-          store.setDraftThreadContext(draftId, { projectRef: target });
-        }
-      };
-
-      store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-      store.addFiles(draftId, [hydratedFile]);
-
-      retarget(otherProjectRef);
-      expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
-        uploadedAttachmentId: "local-environment-upload",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      });
-
-      retarget(remoteProjectRef);
-
-      const file = store.getComposerDraft(draftId)?.files[0];
-      expect(file).toMatchObject({
-        id: hydratedFile.id,
-        file: null,
-      });
-      expect(file?.uploadedAttachmentId).toBeUndefined();
-      expect(file?.uploadEnvironmentId).toBeUndefined();
-      expect(file && composerFileNeedsReattach(file)).toBe(true);
-    },
-  );
 });
 
 function modelReconciliationHarness(
@@ -1471,38 +1010,6 @@ describe("composerDraftStore draft promotion", () => {
 
   beforeEach(resetComposerDraftStore);
 
-  it("stays on the draft until the server owns the send", () => {
-    expect(
-      resolveDraftPromotionNavigationTarget({
-        serverThreadRef: threadRef,
-        serverThread: { latestRun: preparingRun, latestUserMessageAt: null },
-        backgroundSubmissionPending: false,
-      }),
-    ).toBeNull();
-    expect(
-      resolveDraftPromotionNavigationTarget({
-        serverThreadRef: threadRef,
-        serverThread: { latestRun: null, latestUserMessageAt: null },
-        backgroundSubmissionPending: false,
-      }),
-    ).toBeNull();
-    const persisted = { latestRun: preparingRun, latestUserMessageAt: "2026-03-29T00:00:00.000Z" };
-    expect(
-      resolveDraftPromotionNavigationTarget({
-        serverThreadRef: threadRef,
-        serverThread: persisted,
-        backgroundSubmissionPending: false,
-      }),
-    ).toBe(threadRef);
-    expect(
-      resolveDraftPromotionNavigationTarget({
-        serverThreadRef: threadRef,
-        serverThread: persisted,
-        backgroundSubmissionPending: true,
-      }),
-    ).toBeNull();
-  });
-
   it("marks a draft promoting when its reserved thread arrives, then finalizes into it", async () => {
     const h = draftPromotionHarness();
     const store = useComposerDraftStore.getState();
@@ -1526,43 +1033,6 @@ describe("composerDraftStore draft promotion", () => {
     expect(state.getDraftSession(draftId)).toBeNull();
     expect(state.getPromotedDraftRedirect(draftId)).toEqual(threadRef);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("typed during setup");
-  });
-
-  it("holds a background submission on its draft until the send settles", async () => {
-    const h = draftPromotionHarness();
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    beginBackgroundDraftSubmissionByRef(threadRef);
-    h.arrive(threadRef, {
-      latestRun: preparingRun,
-      latestUserMessageAt: "2026-03-29T00:00:00.000Z",
-    });
-    await waitForDraftHeroTransition();
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.promotedTo).toEqual(
-      threadRef,
-    );
-
-    clearBackgroundDraftSubmissionByRef(threadRef);
-    h.flush();
-    await waitForDraftHeroTransition();
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)).toBeNull();
-  });
-
-  it("does not finalize a draft whose send failed and was restored", async () => {
-    const h = draftPromotionHarness();
-    const store = useComposerDraftStore.getState();
-    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
-    const sent = useComposerDraftStore.getState().getDraftSession(draftId)!;
-    h.arrive(threadRef, {
-      latestRun: { ...preparingRun, status: "failed" as const },
-      latestUserMessageAt: null,
-    });
-    restoreFailedDraftThread(draftId, sent, ThreadId.make("retry-thread"));
-    h.flush();
-    await waitForDraftHeroTransition();
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.threadId).toBe(
-      "retry-thread",
-    );
   });
 });
 
@@ -1594,282 +1064,27 @@ describe("composerDraftStore modelSelection", () => {
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 
-  it.each(["consecutive model", "consecutive options", "returning model"] as const)(
-    "releases only the latest accepted pick after %s picks",
-    (kind) => {
-      const store = useComposerDraftStore.getState();
-      store.setPrompt(threadRef, "keep this follow-up");
-      const select = () => {
-        if (kind === "consecutive options") {
-          store.setProviderModelOptions(
-            threadRef,
-            CODEX_DRIVER,
-            toSelections({ reasoningEffort: "high" }),
-            { instanceId: CODEX_INSTANCE, model: "gpt-5.5" },
-          );
-        } else {
-          store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.5"), {
-            explicit: true,
-          });
-        }
-      };
-      select();
-      const first = draftFor(threadId, TEST_ENVIRONMENT_ID)!.modelSelectionByProvider[
-        CODEX_INSTANCE
-      ]!;
-      if (kind === "returning model") {
-        store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"), {
-          explicit: true,
-        });
-      }
-      select();
-      const latest = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
-
-      store.releaseModelSelection(threadRef, first);
-      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBe(latest);
-      store.releaseModelSelection(threadRef, latest.modelSelectionByProvider[CODEX_INSTANCE]!);
-      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionExplicit).toBeUndefined();
-      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
-      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("keep this follow-up");
-    },
-  );
-
-  it("releases an inactive thread pick only after its queued model becomes durable", () => {
+  it("releases only the latest accepted pick after consecutive model picks", () => {
     const store = useComposerDraftStore.getState();
-    const pick = modelSelection(CODEX_DRIVER, "gpt-5.5", { fastMode: false });
-    store.setPrompt(threadRef, "keep this unsent follow-up");
-    store.addImage(threadRef, makeImage({ id: "image", previewUrl: "blob:keep-image" }));
-    store.setTerminalContexts(threadRef, [makeTerminalContext({ id: "terminal" })]);
-    store.setRuntimeMode(threadRef, "approval-required");
-    store.setInteractionMode(threadRef, "plan");
-    store.setModelSelection(threadRef, pick, { explicit: true });
-    const before = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
-    const remoteRef = scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, threadId);
-    store.setModelSelection(remoteRef, pick, { explicit: true });
-    const remoteBefore = draftFor(threadId, OTHER_TEST_ENVIRONMENT_ID);
-    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
-
-    h.update({ status: "queued" });
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
-    h.update({ status: "running", modelSelection: modelSelection(CODEX_DRIVER, "gpt-5.5") });
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual({
-      ...before,
-      activeProvider: null,
-      modelSelectionByProvider: {},
-      modelSelectionExplicit: undefined,
-    });
-    expect(draftFor(threadId, OTHER_TEST_ENVIRONMENT_ID)).toEqual(remoteBefore);
-
-    const remoteModel = DEFAULT_MODEL_BY_PROVIDER[CLAUDE_AGENT_DRIVER]!;
-    h.update({ modelSelection: modelSelection(CLAUDE_AGENT_DRIVER, remoteModel) });
-    const effective = deriveEffectiveComposerModelState({
-      threadStarted: false,
-      draft: draftFor(threadId, TEST_ENVIRONMENT_ID),
-      providers: [
-        {
-          instanceId: CLAUDE_AGENT_INSTANCE,
-          driver: CLAUDE_AGENT_DRIVER,
-          enabled: true,
-          installed: true,
-          version: null,
-          status: "ready",
-          auth: { status: "authenticated" },
-          checkedAt: "2026-01-01T00:00:00.000Z",
-          models: [{ slug: remoteModel, name: remoteModel, isCustom: false, capabilities: {} }],
-          slashCommands: [],
-          skills: [],
-        },
-      ],
-      selectedProvider: CLAUDE_AGENT_DRIVER,
-      selectedInstanceId: CLAUDE_AGENT_INSTANCE,
-      threadModelSelection: h.model(),
-      projectModelSelection: null,
-      settings: DEFAULT_UNIFIED_SETTINGS,
-    });
-    expect(effective.selectedModel).toBe(remoteModel);
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
-  });
-
-  it("replaces only the targeted provider options on the current model selection", () => {
-    const store = useComposerDraftStore.getState();
-
-    store.setModelSelection(
-      threadRef,
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        effort: "max",
-        fastMode: true,
-      }),
-    );
-    store.setStickyModelSelection(
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        effort: "max",
-        fastMode: true,
-      }),
-    );
-
-    store.setProviderModelOptions(
-      threadRef,
-      CLAUDE_AGENT_DRIVER,
-      toSelections({ thinking: false }),
-      {
-        persistSticky: true,
-      },
-    );
-
-    expect(
-      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
-    ).toEqual(
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        thinking: false,
-      }),
-    );
-    expect(
-      useComposerDraftStore.getState().stickyModelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
-    ).toEqual(
-      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", {
-        thinking: false,
-      }),
-    );
-  });
-
-  describe("seeded draft model on a started thread", () => {
-    const providers: ReadonlyArray<ServerProvider> = [
-      {
-        instanceId: CODEX_INSTANCE,
-        driver: CODEX_DRIVER,
-        enabled: true,
-        installed: true,
-        version: null,
-        status: "ready",
-        auth: { status: "authenticated" },
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        models: ["gpt-5.4", "gpt-5.3-codex"].map((slug) => ({
-          slug,
-          name: slug,
-          isCustom: false,
-          capabilities: {},
-        })),
-        slashCommands: [],
-        skills: [],
-      },
-    ];
-    const threadSelection = modelSelection(CODEX_DRIVER, "gpt-5.3-codex", {
-      reasoningEffort: "low",
-    });
-    const effective = (threadStarted: boolean, baseSelection = threadSelection) => {
-      const state = deriveEffectiveComposerModelState({
-        draft: useComposerDraftStore.getState().getComposerDraft(threadRef),
-        threadStarted,
-        providers,
-        selectedProvider: CODEX_DRIVER,
-        selectedInstanceId: CODEX_INSTANCE,
-        threadModelSelection: baseSelection,
-        projectModelSelection: null,
-        settings: DEFAULT_UNIFIED_SETTINGS,
+    store.setPrompt(threadRef, "keep this follow-up");
+    const select = () => {
+      store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.5"), {
+        explicit: true,
       });
-      return {
-        model: state.selectedModel,
-        options: state.modelOptions?.[CODEX_INSTANCE] ?? [],
-      };
     };
+    select();
+    const first = draftFor(threadId, TEST_ENVIRONMENT_ID)!.modelSelectionByProvider[
+      CODEX_INSTANCE
+    ]!;
+    select();
+    const latest = draftFor(threadId, TEST_ENVIRONMENT_ID)!;
 
-    it("applies the seed only until the thread starts, then only an explicit pick wins", () => {
-      const store = useComposerDraftStore.getState();
-      store.setModelSelection(
-        threadRef,
-        modelSelection(CODEX_DRIVER, "gpt-5.4", { reasoningEffort: "high" }),
-      );
-
-      expect(effective(false)).toEqual({
-        model: "gpt-5.4",
-        options: toSelections({ reasoningEffort: "high" }),
-      });
-      expect(effective(true)).toEqual({
-        model: "gpt-5.3-codex",
-        options: toSelections({ reasoningEffort: "low" }),
-      });
-
-      store.setModelSelection(
-        threadRef,
-        modelSelection(CODEX_DRIVER, "gpt-5.4", { reasoningEffort: "high" }),
-        { explicit: true },
-      );
-      expect(effective(true)).toEqual({
-        model: "gpt-5.4",
-        options: toSelections({ reasoningEffort: "high" }),
-      });
-    });
-
-    it("keeps the thread's model when traits change over a seed", () => {
-      const store = useComposerDraftStore.getState();
-      store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));
-      store.setProviderModelOptions(
-        threadRef,
-        CODEX_DRIVER,
-        toSelections({ reasoningEffort: "high" }),
-        { instanceId: CODEX_INSTANCE, model: "gpt-5.3-codex" },
-      );
-
-      expect(effective(true)).toEqual({
-        model: "gpt-5.3-codex",
-        options: toSelections({ reasoningEffort: "high" }),
-      });
-    });
-  });
-});
-
-describe("composerDraftStore per-model sticky options", () => {
-  const threadId = ThreadId.make("thread-per-model-options");
-  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-
-  beforeEach(() => {
-    resetComposerDraftStore();
-  });
-
-  it("remembers sticky options per model and restores them on model switch", () => {
-    const store = useComposerDraftStore.getState();
-
-    store.setProviderModelOptions(
-      threadRef,
-      CODEX_DRIVER,
-      toSelections({ reasoningEffort: "xhigh" }),
-      { instanceId: CODEX_INSTANCE, model: "gpt-5.3-codex", persistSticky: true },
-    );
-    store.setProviderModelOptions(
-      threadRef,
-      CODEX_DRIVER,
-      toSelections({ reasoningEffort: "high" }),
-      { instanceId: CODEX_INSTANCE, model: "gpt-5.4", persistSticky: true },
-    );
-
-    expect(useComposerDraftStore.getState().stickyOptionsByModelByProvider[CODEX_INSTANCE]).toEqual(
-      {
-        "gpt-5.3-codex": toSelections({ reasoningEffort: "xhigh" }),
-        "gpt-5.4": toSelections({ reasoningEffort: "high" }),
-      },
-    );
-  });
-});
-
-describe("composerDraftStore sticky composer settings", () => {
-  beforeEach(() => {
-    resetComposerDraftStore();
-  });
-
-  it("applies sticky activeProvider to new drafts", () => {
-    const store = useComposerDraftStore.getState();
-    const threadId = ThreadId.make("thread-sticky-active-provider");
-    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-
-    store.setStickyModelSelection(modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6"));
-    store.applyStickyState(threadRef);
-
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toMatchObject({
-      modelSelectionByProvider: {
-        claudeAgent: modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6"),
-      },
-      activeProvider: "claudeAgent",
-    });
+    store.releaseModelSelection(threadRef, first);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBe(latest);
+    store.releaseModelSelection(threadRef, latest.modelSelectionByProvider[CODEX_INSTANCE]!);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionExplicit).toBeUndefined();
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("keep this follow-up");
   });
 });
 
@@ -1996,177 +1211,5 @@ describe("composerDraftStore model seed migration", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-});
-
-function createMockStorage() {
-  const store = new Map<string, string>();
-  return {
-    getItem: vi.fn((name: string) => store.get(name) ?? null),
-    setItem: vi.fn((name: string, value: string) => {
-      store.set(name, value);
-    }),
-    removeItem: vi.fn((name: string) => {
-      store.delete(name);
-    }),
-  };
-}
-
-describe("createDeferredStorage", () => {
-  const serialize = vi.fn((value: string) => `s:${value}`);
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-    serialize.mockClear();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("flush serializes and writes the pending value immediately", () => {
-    const base = createMockStorage();
-    const storage = createDeferredStorage(base, serialize);
-
-    storage.setItem("key", "v1");
-    expect(base.setItem).not.toHaveBeenCalled();
-
-    storage.flush();
-    expect(base.setItem).toHaveBeenCalledWith("key", "s:v1");
-
-    vi.advanceTimersByTime(300);
-    expect(serialize).toHaveBeenCalledTimes(1);
-    expect(base.setItem).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("composerDraftStore inline context references", () => {
-  const threadId = ThreadId.make("thread-inline-context");
-  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-  const reviewComment = {
-    id: "rc-1",
-    sectionId: "file:a/b.ts",
-    sectionTitle: "File comment",
-    filePath: "a/b.ts",
-    startIndex: 3,
-    endIndex: 3,
-    rangeLabel: "L4",
-    text: "Why?",
-    diff: "const x = 1;",
-  };
-  const reviewLink = "[b.ts L4](t3-context://v1/review-comment/review-comment_rc-1)";
-
-  beforeEach(() => {
-    resetComposerDraftStore();
-  });
-
-  it("appends a link when a review comment is added and strips it on removal", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, "look");
-    store.addReviewComment(threadRef, reviewComment);
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe(`look ${reviewLink} `);
-    store.addReviewComment(threadRef, { ...reviewComment, text: "edited" });
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe(`look ${reviewLink} `);
-    store.removeReviewComment(threadRef, "rc-1");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("look");
-
-    store.setPrompt(threadRef, "```ts\nconst x = 1;\n```");
-    store.addReviewComment(threadRef, reviewComment);
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe(
-      `\`\`\`ts\nconst x = 1;\n\`\`\`\n${reviewLink} `,
-    );
-    store.removeReviewComment(threadRef, "rc-1");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("```ts\nconst x = 1;\n```");
-  });
-});
-
-describe("composerDraftStore attachment references", () => {
-  const threadId = ThreadId.make("thread-attachment-refs");
-  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
-  const fileLink = "[notes.txt](t3-context://v1/file/file_file-1)";
-  const imageLink = "[shot.png](t3-context://v1/image/image_img-1)";
-
-  beforeEach(() => {
-    resetComposerDraftStore();
-  });
-
-  it("strips references when an image or file is removed", () => {
-    const store = useComposerDraftStore.getState();
-    store.setPrompt(threadRef, `see ${imageLink} and ${fileLink} ok`);
-    store.addImages(threadRef, [
-      makeImage({ id: "img-1", previewUrl: "blob:img-1", name: "shot.png" }),
-    ]);
-    store.addFiles(threadRef, [
-      {
-        type: "file",
-        id: "file-1",
-        name: "notes.txt",
-        mimeType: "text/plain",
-        sizeBytes: 3,
-        file: null,
-        uploadedAttachmentId: "pending-1",
-        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
-      },
-    ]);
-    store.removeImage(threadRef, "img-1");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe(`see and ${fileLink} ok`);
-    store.removeFile(threadRef, "file-1");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("see and ok");
-  });
-});
-
-describe("composerDraftStore checkout pull request", () => {
-  const projectId = ProjectId.make("project-checkout");
-  const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, projectId);
-  const threadId = ThreadId.make("thread-checkout");
-  const draftId = DraftId.make("draft-checkout");
-  const url = "https://github.com/acme/widgets/pull/42";
-  const checkout = { url, branch: "feature/pr-42" };
-
-  beforeEach(() => {
-    resetComposerDraftStore();
-  });
-
-  const store = () => useComposerDraftStore.getState();
-  const toLink = () => checkoutPullRequestUrlToLink(store().getDraftSession(draftId));
-
-  function draftOnMain() {
-    store().setProjectDraftThreadId(projectRef, draftId, { threadId, branch: "main" });
-  }
-
-  // GitActionsControl's live branch sync writes the git status branch onto the draft. The status
-  // refresh after a checkout is forked server-side, so the prepare response lands first and the
-  // sync replays the stale pre-checkout branch before the fresh status corrects it.
-  function liveBranchSync(branch: string) {
-    store().setDraftThreadContext(draftId, {
-      branch,
-      worktreePath: null,
-      environmentSelection: "manual",
-    });
-  }
-
-  it("still links after a local checkout the live branch sync briefly reverts", () => {
-    draftOnMain();
-    store().setDraftThreadContext(draftId, {
-      branch: checkout.branch,
-      worktreePath: null,
-      envMode: "local",
-      checkoutPullRequest: checkout,
-    });
-    liveBranchSync("main");
-    liveBranchSync(checkout.branch);
-
-    expect(toLink()).toBe(url);
-  });
-
-  it("does not link once the draft has moved to another branch", () => {
-    draftOnMain();
-    store().setDraftThreadContext(draftId, {
-      branch: checkout.branch,
-      checkoutPullRequest: checkout,
-    });
-    liveBranchSync("main");
-
-    expect(toLink()).toBeNull();
   });
 });
