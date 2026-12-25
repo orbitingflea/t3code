@@ -6,7 +6,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Predicate from "effect/Predicate";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -17,19 +16,28 @@ import type * as ThreadCommandExecutor from "../../orchestration-v2/ThreadComman
 import { planThreadDeletion } from "../../orchestration-v2/ThreadDeletion.ts";
 import { ensureSealedWorkerThreadsSchema } from "../workerThreadPrune/sealedWorkerThreads.ts";
 import {
+  buildContentTableSizeExpressions,
+  buildPostOrderThreadDag,
+  LOCK_HANDOFF_PAUSE,
+  normalizeIdleDays,
+  orderPlannedThreadIds,
+  readThreadDagRows,
+  readUsedBytes,
+} from "../workerThreadPrune/threadPruneCore.ts";
+import {
   isThreadVerifiedAtSequence,
   type VerifiedPruneTargets,
 } from "../workerThreadPrune/verifiedPruneTargets.ts";
 import {
-  buildPostOrderThreadDag,
-  isThreadInRecovery,
-  LOCK_HANDOFF_PAUSE,
-  PROJECTION_RECOVERY_PREDICATES,
-  readScheduledTasksSchemaInfo,
-  readThreadDagRows,
-  readUsedBytes,
-  type ThreadDagRow,
-} from "../workerThreadPrune/workerThreadPrune.ts";
+  areDeletedRunForkAncestorsVerified,
+  buildTypedChildrenMaps,
+  canPruneTopLevelThreadInTransaction,
+  checkSingleThreadEligibility,
+  inspectDescendantsInDb,
+  inspectDescendantsInMemory,
+  isLiveTopLevelThread,
+  readHoldTablesInfo,
+} from "./topLevelThreadPruneEligibility.ts";
 
 export const DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS = 7;
 
@@ -47,10 +55,10 @@ const DELETION_CANCELLED_EFFECT_TYPES = [
 ] as const;
 
 export const TOP_LEVEL_CONTENT_TABLES = ProjectionMaintenance.DELETED_THREAD_CONTENT_TABLES;
-export type TopLevelContentTable = (typeof TOP_LEVEL_CONTENT_TABLES)[number];
-export type TopLevelContentRows = Readonly<Record<TopLevelContentTable, number>>;
+type TopLevelContentTable = (typeof TOP_LEVEL_CONTENT_TABLES)[number];
+type TopLevelContentRows = Readonly<Record<TopLevelContentTable, number>>;
 
-export interface TopLevelThreadPruneOptions {
+interface TopLevelThreadPruneOptions {
   readonly idleDays?: number;
   readonly includePinned?: boolean;
   readonly verifiedTargets?: VerifiedPruneTargets;
@@ -73,7 +81,7 @@ export interface TopLevelThreadPrunePlan {
   readonly rowBytes: number;
 }
 
-export interface DatabaseReclaimResult {
+interface DatabaseReclaimResult {
   readonly incrementalVacuum: boolean;
   readonly reclaimedPages: number;
   readonly reclaimedBytes: number;
@@ -94,556 +102,23 @@ export interface TopLevelThreadPruneResult {
   readonly reclaim: DatabaseReclaimResult;
 }
 
-interface HoldTablesInfo {
-  readonly scheduledTasks: {
-    readonly hasTable: boolean;
-    readonly hasPendingOutcomeColumn: boolean;
-  };
-  readonly hasPendingSettleScriptsTable: boolean;
-  readonly hasWorkflowStepsTable: boolean;
-}
+export const serializeTopLevelPrunePlan = (plan: TopLevelThreadPrunePlan) => ({
+  now: DateTime.formatIso(plan.now),
+  idleDays: plan.idleDays,
+  includePinned: plan.includePinned,
+  topLevelThreadCount: plan.topLevelThreadCount,
+  keptThreadCount: plan.keptThreadCount,
+  candidateThreadCount: plan.threadIds.length,
+  cascadedChildCount: plan.cascadedChildCount,
+  rows: { ...plan.rows },
+  rowBytes: plan.rowBytes,
+});
 
 const emptyContentRows = (): Record<TopLevelContentTable, number> =>
   Object.fromEntries(TOP_LEVEL_CONTENT_TABLES.map((table) => [table, 0])) as Record<
     TopLevelContentTable,
     number
   >;
-
-const normalizeIdleDays = (idleDays: number | undefined): number => {
-  const days = idleDays ?? DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS;
-  if (!Number.isInteger(days) || days < 1) {
-    throw new RangeError(`idleDays must be an integer >= 1 (received ${String(days)}).`);
-  }
-  return days;
-};
-
-const isJsonTrue = (value: number | boolean | null): boolean => value === 1 || value === true;
-
-/**
- * Listed top-level threads in the T3 UI: root threads and human-created forks.
- * Excludes subagents, side chats, workflow steps, and remotely delegated threads.
- */
-const isLiveTopLevelThread = (row: ThreadDagRow): boolean =>
-  row.deleted_at === null &&
-  row.relationship_to_parent !== "subagent" &&
-  !isJsonTrue(row.side_chat) &&
-  !isJsonTrue(row.workflow_step) &&
-  row.has_delegated_from === 0;
-
-/**
- * Subagent or side-chat child that cascades with its parent when the parent is deleted.
- */
-const isLiveCascadedChild = (row: ThreadDagRow): boolean =>
-  row.deleted_at === null &&
-  row.parent_thread_id !== null &&
-  !isJsonTrue(row.workflow_step) &&
-  row.has_delegated_from === 0 &&
-  (row.relationship_to_parent === "subagent" || isJsonTrue(row.side_chat));
-
-function hasThreadActiveHoldFromPayload(
-  payloadJson: string,
-  nowMs: number,
-  options: { readonly includePinned: boolean; readonly expectTopLevel: boolean },
-): boolean {
-  try {
-    const parsed: unknown = JSON.parse(payloadJson);
-    if (!Predicate.isObject(parsed)) return true;
-
-    const lineage = Predicate.isObject(parsed.lineage) ? parsed.lineage : null;
-    if (options.expectTopLevel) {
-      if (lineage === null) return true;
-      if (lineage.relationshipToParent === "subagent") return true;
-      if (lineage.sideChat === true) return true;
-      if (lineage.workflowStep === true) return true;
-      if (parsed.delegatedFrom != null) return true;
-    }
-
-    const handoff = Predicate.isObject(parsed.handoff) ? parsed.handoff : null;
-    if (handoff !== null && (handoff.state === "pending" || handoff.state === "departing")) {
-      return true;
-    }
-    if (parsed.guestShare != null) return true;
-    if (parsed.titleRegeneration != null) return true;
-    if (Array.isArray(parsed.pullRequests)) {
-      for (const pr of parsed.pullRequests) {
-        if (Predicate.isObject(pr) && pr.watch != null) return true;
-      }
-    }
-    if (!options.includePinned && parsed.pinnedAt != null) return true;
-    if (parsed.snoozedUntil != null) {
-      if (typeof parsed.snoozedUntil !== "string") return true;
-      const snoozedMs = Date.parse(parsed.snoozedUntil);
-      if (Number.isNaN(snoozedMs) || snoozedMs > nowMs) return true;
-    }
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-const readHoldTablesInfo = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  const scheduledTasks = yield* readScheduledTasksSchemaInfo(sql);
-  const extraTables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_schema
-    WHERE type = 'table' AND name IN ('pending_settle_scripts', 'workflow_steps')
-  `;
-  const names = new Set(extraTables.map((row) => row.name));
-  return {
-    scheduledTasks,
-    hasPendingSettleScriptsTable: names.has("pending_settle_scripts"),
-    hasWorkflowStepsTable: names.has("workflow_steps"),
-  } satisfies HoldTablesInfo;
-});
-
-/**
- * Checks whether any scheduled task (enabled, running, paused, or awaiting outcome) references this thread.
- * Deleting a top-level thread deletes bound scheduled tasks, so paused tasks also hold the thread.
- */
-const hasBoundSchedule = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadId: string,
-  info: HoldTablesInfo["scheduledTasks"],
-) {
-  if (!info.hasTable) return false;
-  if (
-    (yield* sql`
-      SELECT 1 FROM scheduled_tasks
-      WHERE thread_id IS NOT NULL
-        AND thread_id = ${threadId}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-  if (
-    info.hasPendingOutcomeColumn &&
-    (yield* sql`
-      SELECT 1 FROM scheduled_tasks
-      WHERE pending_outcome_thread_id IS NOT NULL
-        AND pending_outcome_thread_id = ${threadId}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-  return false;
-});
-
-const hasPendingExtraTableHold = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadId: string,
-  info: HoldTablesInfo,
-) {
-  if (yield* hasBoundSchedule(sql, threadId, info.scheduledTasks)) {
-    return true;
-  }
-  if (
-    info.hasPendingSettleScriptsTable &&
-    (yield* sql`
-      SELECT 1 FROM pending_settle_scripts
-      WHERE thread_id = ${threadId}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-  if (
-    info.hasWorkflowStepsTable &&
-    (yield* sql`
-      SELECT 1 FROM workflow_steps
-      WHERE thread_id = ${threadId}
-        AND ended_at IS NULL
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-  return false;
-});
-
-/**
- * Single-thread indexed eligibility check (no descendant walk).
- * Returns `{ idle, eligible }` so planning can distinguish recent threads from idle-but-held ones.
- */
-const checkSingleThreadEligibility = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadId: string,
-  now: DateTime.Utc,
-  idleDays: number,
-  options: {
-    readonly includePinned: boolean;
-    readonly expectTopLevel: boolean;
-    readonly holdTables: HoldTablesInfo;
-  },
-) {
-  const threadRows = yield* sql<{
-    readonly deleted_at: string | null;
-    readonly created_at: string;
-    readonly payload_json: string;
-  }>`
-    SELECT deleted_at, created_at, payload_json
-    FROM orchestration_v2_projection_threads
-    WHERE thread_id = ${threadId}
-    LIMIT 1
-  `;
-  const threadRow = threadRows[0];
-  if (threadRow === undefined || threadRow.deleted_at !== null) {
-    return { idle: false, eligible: false };
-  }
-
-  const openRunRows = yield* sql`
-    SELECT 1
-    FROM orchestration_v2_projection_runs
-    WHERE thread_id = ${threadId}
-      AND status NOT IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.terminalRunStatuses)}
-    LIMIT 1
-  `;
-  if (openRunRows.length > 0) {
-    return { idle: false, eligible: false };
-  }
-
-  const activityRows = yield* sql<{ readonly last_activity_at: string }>`
-    SELECT MAX(
-      ${threadRow.created_at},
-      COALESCE((
-        SELECT MAX(MAX(requested_at, COALESCE(completed_at, '')))
-        FROM orchestration_v2_projection_runs
-        WHERE thread_id = ${threadId}
-      ), ''),
-      COALESCE((
-        SELECT MAX(MAX(COALESCE(started_at, ''), COALESCE(completed_at, '')))
-        FROM orchestration_v2_projection_provider_turns
-        WHERE thread_id = ${threadId}
-      ), ''),
-      COALESCE((
-        SELECT MAX(updated_at)
-        FROM orchestration_v2_projection_turn_items
-        WHERE thread_id = ${threadId}
-      ), ''),
-      COALESCE((
-        SELECT MAX(updated_at)
-        FROM orchestration_v2_projection_messages
-        WHERE thread_id = ${threadId}
-      ), '')
-    ) AS last_activity_at
-  `;
-  const cutoffMs = DateTime.toEpochMillis(DateTime.subtractDuration(now, Duration.days(idleDays)));
-  const lastActivity = activityRows[0]?.last_activity_at ?? threadRow.created_at;
-  const lastActivityMs = Date.parse(lastActivity);
-  if (Number.isNaN(lastActivityMs) || lastActivityMs >= cutoffMs) {
-    return { idle: false, eligible: false };
-  }
-
-  const nowMs = DateTime.toEpochMillis(now);
-  if (
-    hasThreadActiveHoldFromPayload(threadRow.payload_json, nowMs, {
-      includePinned: options.includePinned,
-      expectTopLevel: options.expectTopLevel,
-    })
-  ) {
-    return { idle: true, eligible: false };
-  }
-
-  const pendingMergeBack = yield* sql`
-    SELECT 1
-    FROM orchestration_v2_projection_context_transfers
-    WHERE status = 'pending'
-      AND type = 'merge_back'
-      AND (
-        target_thread_id = ${threadId}
-        OR (
-          source_thread_id = ${threadId}
-          AND EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_threads AS target
-            WHERE target.thread_id = orchestration_v2_projection_context_transfers.target_thread_id
-              AND target.deleted_at IS NULL
-          )
-        )
-      )
-    LIMIT 1
-  `;
-  if (pendingMergeBack.length > 0) {
-    return { idle: true, eligible: false };
-  }
-
-  if (yield* isThreadInRecovery(sql, threadId, now)) {
-    return { idle: true, eligible: false };
-  }
-
-  if (yield* hasPendingExtraTableHold(sql, threadId, options.holdTables)) {
-    return { idle: true, eligible: false };
-  }
-
-  return { idle: true, eligible: true };
-});
-
-/**
- * In-memory descendant inspection for dry-run planning over one read snapshot.
- * Classifies live subagent/side-chat descendants as cascaded children and detects any live
- * non-cascaded descendants (such as forks, workflow steps, or live nodes behind deleted tombstones).
- */
-function inspectDescendantsInMemory(
-  rootId: string,
-  byId: ReadonlyMap<string, ThreadDagRow>,
-  parentChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>,
-  forkChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>,
-  simulatedDeleted: ReadonlySet<string>,
-): {
-  readonly blockedByLiveDescendant: boolean;
-  readonly cascadedIds: ReadonlyArray<ThreadId>;
-} {
-  const visited = new Set<string>([rootId]);
-  const cascadeReachable = new Set<string>([rootId]);
-  const cascadedIds: Array<ThreadId> = [];
-  const queue: Array<string> = [rootId];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const canCascadeFromCurrent = cascadeReachable.has(currentId);
-
-    for (const childId of parentChildrenOf.get(currentId) ?? []) {
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      const childRow = byId.get(childId);
-      if (childRow === undefined) continue;
-      const isEffectivelyDeleted = childRow.deleted_at !== null || simulatedDeleted.has(childId);
-      if (!isEffectivelyDeleted && canCascadeFromCurrent && isLiveCascadedChild(childRow)) {
-        cascadeReachable.add(childId);
-        cascadedIds.push(ThreadId.make(childId));
-        queue.push(childId);
-        continue;
-      }
-      if (!isEffectivelyDeleted) {
-        return { blockedByLiveDescendant: true, cascadedIds };
-      }
-      // Traverse through deleted tombstones to detect live descendants behind them.
-      queue.push(childId);
-    }
-
-    for (const childId of forkChildrenOf.get(currentId) ?? []) {
-      if (cascadeReachable.has(childId)) continue;
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      const childRow = byId.get(childId);
-      if (childRow === undefined) continue;
-      const isEffectivelyDeleted = childRow.deleted_at !== null || simulatedDeleted.has(childId);
-      if (!isEffectivelyDeleted) {
-        return { blockedByLiveDescendant: true, cascadedIds };
-      }
-      queue.push(childId);
-    }
-  }
-
-  return { blockedByLiveDescendant: false, cascadedIds };
-}
-
-/**
- * Two-query iterative BFS over `fork_threads_parent_idx` and `fork_threads_fork_source_idx`,
- * traversing deleted tombstones. Safe to run inside BEGIN IMMEDIATE with zero full-table scans.
- */
-const inspectDescendantsInDb = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  rootId: string,
-) {
-  const visited = new Set<string>([rootId]);
-  const cascadeReachable = new Set<string>([rootId]);
-  const cascadedIds: Array<ThreadId> = [];
-  const queue: Array<string> = [rootId];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const canCascadeFromCurrent = cascadeReachable.has(currentId);
-
-    const parentChildren = yield* sql<ThreadDagRow>`
-      SELECT
-        thread_id,
-        deleted_at,
-        json_extract(payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
-        json_extract(payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
-        json_extract(payload_json, '$.creationSource') AS creation_source,
-        json_extract(payload_json, '$.forkedFrom.threadId') AS fork_source_thread_id,
-        json_extract(payload_json, '$.lineage.sideChat') AS side_chat,
-        json_extract(payload_json, '$.lineage.workflowStep') AS workflow_step,
-        CASE WHEN json_extract(payload_json, '$.delegatedFrom') IS NOT NULL THEN 1 ELSE 0 END AS has_delegated_from
-      FROM orchestration_v2_projection_threads
-      WHERE json_valid(payload_json)
-        AND json_extract(payload_json, '$.lineage.parentThreadId') IS NOT NULL
-        AND json_extract(payload_json, '$.lineage.parentThreadId') = ${currentId}
-      ORDER BY thread_id ASC
-    `;
-
-    for (const child of parentChildren) {
-      if (visited.has(child.thread_id)) continue;
-      visited.add(child.thread_id);
-      if (child.deleted_at === null && canCascadeFromCurrent && isLiveCascadedChild(child)) {
-        cascadeReachable.add(child.thread_id);
-        cascadedIds.push(ThreadId.make(child.thread_id));
-        queue.push(child.thread_id);
-        continue;
-      }
-      if (child.deleted_at === null) {
-        return { blockedByLiveDescendant: true, cascadedIds };
-      }
-      queue.push(child.thread_id);
-    }
-
-    const forkChildren = yield* sql<{
-      readonly thread_id: string;
-      readonly deleted_at: string | null;
-    }>`
-      SELECT thread_id, deleted_at
-      FROM orchestration_v2_projection_threads
-      WHERE json_valid(payload_json)
-        AND json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
-        AND json_extract(payload_json, '$.forkedFrom.threadId') = ${currentId}
-      ORDER BY thread_id ASC
-    `;
-
-    for (const child of forkChildren) {
-      if (cascadeReachable.has(child.thread_id)) continue;
-      if (visited.has(child.thread_id)) continue;
-      visited.add(child.thread_id);
-      if (child.deleted_at === null) {
-        return { blockedByLiveDescendant: true, cascadedIds };
-      }
-      queue.push(child.thread_id);
-    }
-  }
-
-  return { blockedByLiveDescendant: false, cascadedIds };
-});
-
-const sameThreadIdSet = (
-  left: ReadonlyArray<ThreadId>,
-  right: ReadonlyArray<ThreadId>,
-): boolean => {
-  if (left.length !== right.length) return false;
-  const rightSet = new Set<string>(right);
-  return left.every((id) => rightSet.has(id));
-};
-
-const readDeletedRunForkAncestors = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  startIds: ReadonlyArray<string>,
-) {
-  const visited = new Set<string>(startIds);
-  const queue = [...startIds];
-  const deletedAncestors: Array<string> = [];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const rows = yield* sql<{
-      readonly source_id: string | null;
-      readonly source_deleted_at: string | null;
-    }>`
-      SELECT
-        src.thread_id AS source_id,
-        src.deleted_at AS source_deleted_at
-      FROM orchestration_v2_projection_threads AS fork
-      JOIN orchestration_v2_projection_threads AS src
-        ON src.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
-      WHERE fork.thread_id = ${currentId}
-        AND json_valid(fork.payload_json)
-        AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-      LIMIT 1
-    `;
-    const row = rows[0];
-    if (row === undefined || row.source_id === null || visited.has(row.source_id)) continue;
-    visited.add(row.source_id);
-    if (row.source_deleted_at !== null) {
-      deletedAncestors.push(row.source_id);
-    }
-    queue.push(row.source_id);
-  }
-
-  return deletedAncestors;
-});
-
-const areDeletedRunForkAncestorsVerified = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  startIds: ReadonlyArray<string>,
-  verifiedTargets: VerifiedPruneTargets | undefined,
-) {
-  if (verifiedTargets === undefined) return true;
-  const deletedAncestors = yield* readDeletedRunForkAncestors(sql, startIds);
-  for (const ancestorId of deletedAncestors) {
-    if (!(yield* isThreadVerifiedAtSequence(sql, ancestorId, verifiedTargets))) {
-      return false;
-    }
-  }
-  return true;
-});
-
-/**
- * Atomic in-transaction safety verification for removing a top-level thread and its exact cascaded
- * children. Runs inside BEGIN IMMEDIATE so concurrent runs, forks, schedules, or holds cannot slip
- * through between planning and commit.
- */
-const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId,
-  expectedCascadeIds: ReadonlyArray<ThreadId>,
-  now: DateTime.Utc,
-  idleDays: number,
-  includePinned: boolean,
-  holdTables: HoldTablesInfo,
-  verifiedTargets?: VerifiedPruneTargets,
-) {
-  if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) return false;
-  const rootCheck = yield* checkSingleThreadEligibility(sql, threadId, now, idleDays, {
-    includePinned,
-    expectTopLevel: true,
-    holdTables,
-  });
-  if (!rootCheck.eligible) return false;
-
-  const descendants = yield* inspectDescendantsInDb(sql, threadId);
-  if (descendants.blockedByLiveDescendant) return false;
-  if (!sameThreadIdSet(descendants.cascadedIds, expectedCascadeIds)) return false;
-
-  for (const childId of descendants.cascadedIds) {
-    if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) return false;
-    const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
-      includePinned,
-      expectTopLevel: false,
-      holdTables,
-    });
-    if (!childCheck.eligible) return false;
-  }
-
-  if (
-    !(yield* areDeletedRunForkAncestorsVerified(
-      sql,
-      [threadId, ...descendants.cascadedIds],
-      verifiedTargets,
-    ))
-  ) {
-    return false;
-  }
-
-  return true;
-});
-
-const buildTypedChildrenMaps = (rows: ReadonlyArray<ThreadDagRow>) => {
-  const parentChildrenOf = new Map<string, Array<string>>();
-  const forkChildrenOf = new Map<string, Array<string>>();
-  const addEdge = (map: Map<string, Array<string>>, from: string | null, to: string) => {
-    if (from === null || from === to) return;
-    let list = map.get(from);
-    if (list === undefined) {
-      list = [];
-      map.set(from, list);
-    }
-    if (!list.includes(to)) list.push(to);
-  };
-  for (const row of rows) {
-    addEdge(parentChildrenOf, row.parent_thread_id, row.thread_id);
-    addEdge(forkChildrenOf, row.fork_source_thread_id, row.thread_id);
-  }
-  for (const list of parentChildrenOf.values()) list.sort();
-  for (const list of forkChildrenOf.values()) list.sort();
-  return { parentChildrenOf, forkChildrenOf };
-};
 
 /**
  * Plans removal of top-level threads idle beyond `idleDays` (default 7) over one read-only
@@ -653,7 +128,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
   options?: TopLevelThreadPruneOptions,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const idleDays = normalizeIdleDays(options?.idleDays);
+  const idleDays = normalizeIdleDays(options?.idleDays, DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS);
   const includePinned = options?.includePinned ?? false;
   const verifiedTargets = options?.verifiedTargets;
   const now = yield* DateTime.now;
@@ -665,24 +140,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
         const { postOrder, byId } = buildPostOrderThreadDag(dagRows);
         const { parentChildrenOf, forkChildrenOf } = buildTypedChildrenMaps(dagRows);
         const holdTables = yield* readHoldTablesInfo(sql);
-
-        const existingContentTables = new Set(
-          (yield* sql<{ readonly name: string }>`
-              SELECT name FROM sqlite_schema
-              WHERE type = 'table' AND name IN ${sql.in(TOP_LEVEL_CONTENT_TABLES)}
-            `).map((row) => row.name),
-        );
-        const columns = new Map<TopLevelContentTable, string>();
-        for (const table of TOP_LEVEL_CONTENT_TABLES) {
-          if (!existingContentTables.has(table)) continue;
-          const info = yield* sql<{ readonly name: string }>`
-            SELECT name FROM pragma_table_info(${table})
-          `;
-          columns.set(
-            table,
-            info.map(({ name }) => `COALESCE(LENGTH(CAST("${name}" AS BLOB)), 0)`).join(" + "),
-          );
-        }
+        const columns = yield* buildContentTableSizeExpressions(sql, TOP_LEVEL_CONTENT_TABLES);
 
         const simulatedDeleted = new Set<string>();
         let topLevelThreadCount = 0;
@@ -751,7 +209,15 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           }
 
           const groupIds = [ThreadId.make(threadId), ...descendants.cascadedIds];
-          if (!(yield* areDeletedRunForkAncestorsVerified(sql, groupIds, verifiedTargets))) {
+          const excludedIds = new Set<string>([...simulatedDeleted, ...groupIds]);
+          if (
+            !(yield* areDeletedRunForkAncestorsVerified(
+              sql,
+              groupIds,
+              verifiedTargets,
+              excludedIds,
+            ))
+          ) {
             continue;
           }
           for (const table of TOP_LEVEL_CONTENT_TABLES) {
@@ -892,26 +358,6 @@ const readFileSizeOrNull = Effect.fnUntraced(function* (dbPath: string | undefin
   );
 });
 
-const orderPlannedThreadIds = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  plannedIds: ReadonlyArray<ThreadId>,
-) {
-  const dagRows = yield* readThreadDagRows(sql).pipe(NodeSqliteClient.readOnly);
-  const { postOrder } = buildPostOrderThreadDag(dagRows);
-  const plannedSet = new Set<string>(plannedIds);
-  const orderedIds: Array<ThreadId> = [];
-  for (const id of postOrder) {
-    if (plannedSet.has(id)) {
-      orderedIds.push(ThreadId.make(id));
-      plannedSet.delete(id);
-    }
-  }
-  for (const remaining of plannedSet) {
-    orderedIds.push(ThreadId.make(remaining));
-  }
-  return orderedIds;
-});
-
 const measureContentRowsForThreads = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadIds: ReadonlyArray<ThreadId>,
@@ -1012,7 +458,7 @@ const buildDeletionPlanForGroup = Effect.fnUntraced(function* (input: {
   };
 });
 
-export type ExecuteTopLevelThreadPruneDeps = {
+type ExecuteTopLevelThreadPruneDeps = {
   readonly sql: SqlClient.SqlClient;
   readonly eventSink: EventSink.EventSinkV2Shape;
   readonly projectionStore: ProjectionStore.ProjectionStoreV2Shape;

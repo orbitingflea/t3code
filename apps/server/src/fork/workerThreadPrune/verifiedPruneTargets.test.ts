@@ -620,6 +620,136 @@ describe("verifiedPruneTargets", () => {
   );
 
   it.effect(
+    "allows pruning a verified run-fork when another live fork still keeps an unverified deleted ancestor shown",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(at(NOW)));
+        const sql = yield* SqlClient.SqlClient;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
+        // Shared deleted source (unverified) with two verified live forks:
+        // pruning the first fork leaves the source shown by the second, while pruning the second
+        // would unlock the unverified source and must be skipped.
+        yield* seedEvents(
+          "t-shared-del-src",
+          "seed-t-shared-del-src",
+          buildThreadEvents("t-shared-del-src", {
+            threadOverrides: { deletedAt: at(OLD) },
+          }),
+        );
+        yield* seedEvents(
+          "t-shared-fork-a",
+          "seed-t-shared-fork-a",
+          buildThreadEvents("t-shared-fork-a", {
+            lineage: childLineage("t-shared-del-src", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-shared-del-src"),
+              runId: RunId.make("run:t-shared-del-src"),
+            },
+          }),
+        );
+        yield* seedEvents(
+          "t-shared-fork-b",
+          "seed-t-shared-fork-b",
+          buildThreadEvents("t-shared-fork-b", {
+            lineage: childLineage("t-shared-del-src", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-shared-del-src"),
+              runId: RunId.make("run:t-shared-del-src"),
+            },
+          }),
+        );
+
+        // Chain: t-chain-root (deleted, unverified, still shown by live t-chain-live-sib)
+        //     <- t-chain-mid (deleted, verified, shown only by t-chain-leaf)
+        //     <- t-chain-leaf (live, verified).
+        // Pruning t-chain-leaf unlocks t-chain-mid (verified) while leaving t-chain-root untouched.
+        yield* seedEvents(
+          "t-chain-root",
+          "seed-t-chain-root",
+          buildThreadEvents("t-chain-root", {
+            threadOverrides: { deletedAt: at(OLD) },
+          }),
+        );
+        yield* seedEvents(
+          "t-chain-live-sib",
+          "seed-t-chain-live-sib",
+          buildThreadEvents("t-chain-live-sib", {
+            lineage: childLineage("t-chain-root", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-chain-root"),
+              runId: RunId.make("run:t-chain-root"),
+            },
+          }),
+        );
+        yield* seedEvents(
+          "t-chain-mid",
+          "seed-t-chain-mid",
+          buildThreadEvents("t-chain-mid", {
+            lineage: childLineage("t-chain-root", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-chain-root"),
+              runId: RunId.make("run:t-chain-root"),
+            },
+            threadOverrides: { deletedAt: at(OLD) },
+          }),
+        );
+        yield* seedEvents(
+          "t-chain-leaf",
+          "seed-t-chain-leaf",
+          buildThreadEvents("t-chain-leaf", {
+            lineage: childLineage("t-chain-mid", "fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("t-chain-mid"),
+              runId: RunId.make("run:t-chain-mid"),
+            },
+          }),
+        );
+
+        const seq = (id: string) => readThreadEventSequence(sql, id);
+        const verifiedTargets = new Map([
+          ["t-shared-fork-a", yield* seq("t-shared-fork-a")],
+          ["t-shared-fork-b", yield* seq("t-shared-fork-b")],
+          ["t-chain-mid", yield* seq("t-chain-mid")],
+          ["t-chain-leaf", yield* seq("t-chain-leaf")],
+        ]);
+
+        const plan = yield* planTopLevelThreadPrune({ idleDays: 7, verifiedTargets });
+        assert.deepEqual([...plan.threadIds].sort(), [
+          ThreadId.make("t-chain-leaf"),
+          ThreadId.make("t-shared-fork-a"),
+        ]);
+
+        const result = yield* executeTopLevelThreadPrune(plan, {
+          sql,
+          eventSink,
+          projectionStore,
+          projectionMaintenance,
+          idAllocator,
+          mode: "offline",
+        });
+        assert.equal(result.prunedThreadCount, 2);
+        assert.equal(result.skippedThreadCount, 0);
+
+        assert.isNotNull(yield* readDeletedAt("t-shared-fork-a"));
+        assert.isNull(yield* readDeletedAt("t-shared-fork-b"));
+        assert.equal(yield* countMessages("t-shared-del-src"), 1);
+
+        assert.isNotNull(yield* readDeletedAt("t-chain-leaf"));
+        assert.equal(yield* countMessages("t-chain-mid"), 0);
+        assert.equal(yield* countMessages("t-chain-root"), 1);
+      }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
     "HTTP /verified endpoint requires verifiedTargets and enforces allowlist, and CLI fails closed against old servers",
     () =>
       Effect.scoped(

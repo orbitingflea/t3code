@@ -5,7 +5,6 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,12 +28,13 @@ import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { DatabaseMissingError } from "../../persistence/DatabaseMaintenance.ts";
-import { holdServerOwnershipLock, isServerOwnershipHeld } from "../../serverOwnership.ts";
+import { isServerOwnershipHeld } from "../../serverOwnership.ts";
+import { readLiveServerRuntimeState } from "../../serverRuntimeState.ts";
 import {
-  clearPersistedServerRuntimeState,
-  readLiveServerRuntimeState,
-  readPersistedServerRuntimeState,
-} from "../../serverRuntimeState.ts";
+  formatMiB,
+  IdleDaysSchema,
+  tryAcquireOfflineServerOwnership,
+} from "../workerThreadPrune/threadPruneCore.ts";
 import {
   readVerifiedPruneTargetsOption,
   verifiedPruneTargetsToRecord,
@@ -45,6 +45,7 @@ import {
   DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS,
   executeTopLevelThreadPrune,
   planTopLevelThreadPrune,
+  serializeTopLevelPrunePlan,
   TOP_LEVEL_CONTENT_TABLES,
   type TopLevelThreadPrunePlan,
   type TopLevelThreadPruneResult,
@@ -55,7 +56,6 @@ import {
   PruneTopLevelThreadsHttpResponse,
 } from "./topLevelThreadPruneHttp.ts";
 
-const IdleDaysSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const LIVE_SERVER_SESSION_TTL = Duration.minutes(20);
 const LIVE_SERVER_REQUEST_TIMEOUT = Duration.minutes(15);
 
@@ -74,8 +74,6 @@ export class TopLevelThreadPruneLiveServerError extends Schema.TaggedError<TopLe
     return this.detail;
   }
 }
-
-const formatMiB = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 
 const formatContentRows = (rows: Readonly<Record<string, number>>) =>
   TOP_LEVEL_CONTENT_TABLES.filter((table) => (rows[table] ?? 0) > 0)
@@ -302,6 +300,24 @@ const runOfflinePrune = Effect.fn("TopLevelThreadPrune.runOffline")(function* (i
   }).pipe(Effect.provide(layerOffline));
 });
 
+const logPruneResponse = Effect.fnUntraced(function* (
+  response: PruneTopLevelThreadsHttpResponse,
+  json: boolean,
+) {
+  if (json) {
+    yield* Console.log(encodeJson(response));
+    return;
+  }
+  yield* Console.log(formatPlanSummaryText(response.plan));
+  if (response.mode === "dry-run") {
+    yield* Console.log("Dry run: nothing changed.");
+  } else if (response.result === undefined || response.plan.candidateThreadCount === 0) {
+    yield* Console.log("Nothing to remove.");
+  } else {
+    yield* Console.log(formatResultSummaryText(response.result));
+  }
+});
+
 export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: {
   readonly config: ServerConfig.ServerConfig["Service"];
   readonly dryRun: boolean;
@@ -330,27 +346,14 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
         }),
       ),
     );
-    const planSummary = {
-      now: DateTime.formatIso(plan.now),
-      idleDays: plan.idleDays,
-      includePinned: plan.includePinned,
-      topLevelThreadCount: plan.topLevelThreadCount,
-      keptThreadCount: plan.keptThreadCount,
-      candidateThreadCount: plan.threadIds.length,
-      cascadedChildCount: plan.cascadedChildCount,
-      rows: { ...plan.rows },
-      rowBytes: plan.rowBytes,
-    };
-    if (options.json) {
-      yield* Console.log(encodeJson({ mode: "dry-run", plan: planSummary }));
-    } else {
-      yield* Console.log(formatPlanSummaryText(planSummary));
-      yield* Console.log("Dry run: nothing changed.");
-    }
+    yield* logPruneResponse(
+      { mode: "dry-run", plan: serializeTopLevelPrunePlan(plan) },
+      options.json,
+    );
     return;
   }
 
-  if (options.requireLiveServer) {
+  const runLivePrune = Effect.gen(function* () {
     const response = yield* callLiveServerPrune({
       config: options.config,
       idleDays: options.idleDays,
@@ -359,16 +362,11 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
       json: options.json,
       ...verifiedOption,
     });
-    if (options.json) {
-      yield* Console.log(encodeJson(response));
-    } else {
-      yield* Console.log(formatPlanSummaryText(response.plan));
-      if (response.result === undefined || response.plan.candidateThreadCount === 0) {
-        yield* Console.log("Nothing to remove.");
-      } else {
-        yield* Console.log(formatResultSummaryText(response.result));
-      }
-    }
+    yield* logPruneResponse(response, options.json);
+  });
+
+  if (options.requireLiveServer) {
+    yield* runLivePrune;
     return;
   }
 
@@ -376,41 +374,9 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
   // if busy, delegate to the running server over HTTP so live UI clients update immediately.
   yield* Effect.scoped(
     Effect.gen(function* () {
-      const acquiredOffline = yield* holdServerOwnershipLock(
-        options.config.serverRuntimeStatePath,
-      ).pipe(
-        Effect.as(true),
-        Effect.catchTags({
-          ServerAlreadyRunningError: () => Effect.succeed(false),
-        }),
-      );
-      if (!acquiredOffline) {
-        const response = yield* callLiveServerPrune({
-          config: options.config,
-          idleDays: options.idleDays,
-          includePinned: options.includePinned,
-          dryRun: false,
-          json: options.json,
-          ...verifiedOption,
-        });
-        if (options.json) {
-          yield* Console.log(encodeJson(response));
-        } else {
-          yield* Console.log(formatPlanSummaryText(response.plan));
-          if (response.result === undefined || response.plan.candidateThreadCount === 0) {
-            yield* Console.log("Nothing to remove.");
-          } else {
-            yield* Console.log(formatResultSummaryText(response.result));
-          }
-        }
+      if (!(yield* tryAcquireOfflineServerOwnership(options.config.serverRuntimeStatePath))) {
+        yield* runLivePrune;
         return;
-      }
-
-      const previous = yield* readPersistedServerRuntimeState(
-        options.config.serverRuntimeStatePath,
-      );
-      if (Option.isSome(previous) && previous.value.ownerId !== undefined) {
-        yield* clearPersistedServerRuntimeState(options.config.serverRuntimeStatePath);
       }
 
       const { plan, result } = yield* runOfflinePrune({
@@ -419,33 +385,14 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
         includePinned: options.includePinned,
         ...verifiedOption,
       });
-      const planSummary = {
-        now: DateTime.formatIso(plan.now),
-        idleDays: plan.idleDays,
-        includePinned: plan.includePinned,
-        topLevelThreadCount: plan.topLevelThreadCount,
-        keptThreadCount: plan.keptThreadCount,
-        candidateThreadCount: plan.threadIds.length,
-        cascadedChildCount: plan.cascadedChildCount,
-        rows: { ...plan.rows },
-        rowBytes: plan.rowBytes,
-      };
-      if (options.json) {
-        yield* Console.log(
-          encodeJson({
-            mode: "pruned",
-            plan: planSummary,
-            ...(result === null ? {} : { result }),
-          }),
-        );
-      } else {
-        yield* Console.log(formatPlanSummaryText(planSummary));
-        if (result === null) {
-          yield* Console.log("Nothing to remove.");
-        } else {
-          yield* Console.log(formatResultSummaryText(result));
-        }
-      }
+      yield* logPruneResponse(
+        {
+          mode: "pruned",
+          plan: serializeTopLevelPrunePlan(plan),
+          ...(result === null ? {} : { result }),
+        },
+        options.json,
+      );
     }),
   );
 });

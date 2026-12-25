@@ -37,8 +37,8 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerOwnership from "../../serverOwnership.ts";
 import * as ServerRuntimeState from "../../serverRuntimeState.ts";
+import { isThreadInRecovery } from "./threadRecoveryCheck.ts";
 import {
-  isThreadInRecovery,
   planWorkerThreadPrune,
   pruneWorkerThreads,
   verifyLiveSlice1Server,

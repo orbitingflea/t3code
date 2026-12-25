@@ -5,7 +5,6 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -34,7 +33,7 @@ import {
   DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS,
   executeTopLevelThreadPrune,
   planTopLevelThreadPrune,
-  type TopLevelThreadPrunePlan,
+  serializeTopLevelPrunePlan,
   type TopLevelThreadPruneResult,
 } from "./topLevelThreadPrune.ts";
 
@@ -44,13 +43,13 @@ export const PRUNE_THREADS_VERIFIED_HTTP_PATH = "/api/fork/prune-threads/verifie
 const NO_STORE = { "cache-control": "no-store" } as const;
 const RECLAIM_BUDGET_NANOS = Duration.toNanosUnsafe(Duration.minutes(4));
 
-export const PruneTopLevelThreadsHttpRequest = Schema.Struct({
+const PruneTopLevelThreadsHttpRequest = Schema.Struct({
   idleDays: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   includePinned: Schema.optional(Schema.Boolean),
   dryRun: Schema.optional(Schema.Boolean),
   verifiedTargets: Schema.optional(VerifiedPruneTargetsRecordSchema),
 });
-export type PruneTopLevelThreadsHttpRequest = typeof PruneTopLevelThreadsHttpRequest.Type;
+type PruneTopLevelThreadsHttpRequest = typeof PruneTopLevelThreadsHttpRequest.Type;
 
 const PruneTopLevelThreadsVerifiedHttpRequest = Schema.Struct({
   idleDays: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
@@ -59,7 +58,7 @@ const PruneTopLevelThreadsVerifiedHttpRequest = Schema.Struct({
   verifiedTargets: VerifiedPruneTargetsRecordSchema,
 });
 
-export const PruneTopLevelThreadsPlanSummary = Schema.Struct({
+const PruneTopLevelThreadsPlanSummary = Schema.Struct({
   now: Schema.String,
   idleDays: Schema.Int,
   includePinned: Schema.Boolean,
@@ -71,7 +70,7 @@ export const PruneTopLevelThreadsPlanSummary = Schema.Struct({
   rowBytes: Schema.Number,
 });
 
-export const PruneTopLevelThreadsReclaimSummary = Schema.Struct({
+const PruneTopLevelThreadsReclaimSummary = Schema.Struct({
   incrementalVacuum: Schema.Boolean,
   reclaimedPages: Schema.Int,
   reclaimedBytes: Schema.Number,
@@ -79,7 +78,7 @@ export const PruneTopLevelThreadsReclaimSummary = Schema.Struct({
   checkpointed: Schema.Boolean,
 });
 
-export const PruneTopLevelThreadsResultSummary = Schema.Struct({
+const PruneTopLevelThreadsResultSummary = Schema.Struct({
   prunedThreadCount: Schema.Int,
   cascadedChildCount: Schema.Int,
   skippedThreadCount: Schema.Int,
@@ -124,20 +123,6 @@ const decodeRequestBody = Schema.decodeUnknownEffect(PruneTopLevelThreadsHttpReq
 const decodeVerifiedRequestBody = Schema.decodeUnknownEffect(
   PruneTopLevelThreadsVerifiedHttpRequest,
 );
-
-const serializePlan = (
-  plan: TopLevelThreadPrunePlan,
-): typeof PruneTopLevelThreadsPlanSummary.Type => ({
-  now: DateTime.formatIso(plan.now),
-  idleDays: plan.idleDays,
-  includePinned: plan.includePinned,
-  topLevelThreadCount: plan.topLevelThreadCount,
-  keptThreadCount: plan.keptThreadCount,
-  candidateThreadCount: plan.threadIds.length,
-  cascadedChildCount: plan.cascadedChildCount,
-  rows: { ...plan.rows },
-  rowBytes: plan.rowBytes,
-});
 
 const serializeResult = (
   result: TopLevelThreadPruneResult,
@@ -266,7 +251,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
             );
             const payload: PruneTopLevelThreadsHttpResponse = {
               mode: "dry-run",
-              plan: serializePlan(plan),
+              plan: serializeTopLevelPrunePlan(plan),
             };
             return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
           }
@@ -298,7 +283,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
 
           const payload: PruneTopLevelThreadsHttpResponse = {
             mode: "pruned",
-            plan: serializePlan(plan),
+            plan: serializeTopLevelPrunePlan(plan),
             result: serializeResult(result),
           };
           return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
