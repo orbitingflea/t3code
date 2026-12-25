@@ -9,6 +9,7 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { List, ListDataSource, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
+import { useIsFocused } from "../../lib/screenState.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -188,7 +189,10 @@ export function LastUpdated(props: {
   readonly pollFailed: boolean;
 }) {
   const theme = useTheme();
-  const now = useSecondClock(true);
+  // The clock reads 0 out of view, so the last time stays while the screen slides away.
+  const clock = useSecondClock(useIsFocused());
+  const [now, setNow] = useState(clock);
+  if (clock !== 0 && clock !== now) setNow(clock);
   const { shown } = props;
   if (!props.paused && !isSnapshotStale(shown, props.pollFailed, now)) return null;
   return (

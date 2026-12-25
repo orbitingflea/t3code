@@ -130,5 +130,5 @@ export function useMonitorSnapshot(
     shown === null && disconnected
       ? `${environment.environmentLabel} is not connected.`
       : (unavailableText ?? (shown === null ? HOST_MONITOR_COLLECTING_TEXT : null));
-  return { mode, paused, polling, pollFailed: view.stale, shown, message };
+  return { mode, paused, pollFailed: view.stale, shown, message };
 }
