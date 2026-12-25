@@ -4097,7 +4097,7 @@ export default function ChatView(props: ChatViewProps) {
         getShortcutContext={getShortcutContextStable}
         onSendAnnotation={sendPreviewAnnotationStable}
         onCloseSurface={closeRightPanelSurface}
-        onCiteAssistantText={citeAssistantTextStable}
+        onCiteAssistantText={composerMounted ? citeAssistantTextStable : undefined}
         sideChatParentPanel={sideChatParentPanel}
         onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
         onOpenInMainView={openSurfaceInMainView}
