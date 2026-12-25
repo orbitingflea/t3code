@@ -36,6 +36,8 @@ import {
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withHostLaunchHookEnvironment } from "../../fork/launchHook/launchHook.ts";
 import {
   type ProviderDriverCreateInput,
   type ProviderInstance,
@@ -63,12 +65,16 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
+  const hostEnv = yield* HostProcess.Environment;
   const providerScope = yield* Scope.Scope;
   const runtime = yield* makeCodexManagedRuntime({
     instanceId,
     enabled,
     config,
-    environment: yield* mergeProviderInstanceEnvironment(input.environment),
+    environment: withHostLaunchHookEnvironment(
+      yield* mergeProviderInstanceEnvironment(input.environment, hostEnv),
+      hostEnv,
+    ),
   });
   const continuationIdentity = codexContinuationIdentity(runtime.homeLayout);
   const stamp = withInstanceIdentity({

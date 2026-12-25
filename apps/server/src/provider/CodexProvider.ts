@@ -738,6 +738,14 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
           environment: yield* makeLaunchHookIsolatedProbeEnvironment(
             "codex",
             input.environment ?? process.env,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new CodexErrors.CodexAppServerSpawnError({
+                  command: input.binaryPath,
+                  cause,
+                }),
+            ),
           ),
         }
       : input,

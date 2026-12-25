@@ -29,6 +29,7 @@ import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -37,6 +38,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -251,22 +253,37 @@ export type LaunchHookCommandSpec = readonly [
   ...prefixArgs: ReadonlyArray<string>,
 ];
 
-export function resolveLaunchHookCommand(
-  env: NodeJS.ProcessEnv,
-): LaunchHookCommandSpec | undefined {
+function readRawLaunchHookCommand(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env[LAUNCH_HOOK_ENV]?.trim() || env[AGENT_LAUNCH_HOOK_ENV]?.trim();
-  if (!raw) return undefined;
+  return raw ? raw : undefined;
+}
+
+export const resolveLaunchHookCommand = Effect.fn("launchHook.resolveCommand")(function* (
+  env: NodeJS.ProcessEnv,
+): Effect.fn.Return<LaunchHookCommandSpec | undefined> {
+  const raw = readRawLaunchHookCommand(env);
+  if (raw === undefined) return undefined;
   if (!/\s/.test(raw)) {
+    return [raw];
+  }
+  const existsAsLiteralPath = yield* FileSystem.FileSystem.pipe(
+    Effect.flatMap((fs) => fs.exists(raw)),
+    Effect.provide(NodeServices.layer),
+    Effect.orElseSucceed(() => false),
+  );
+  if (existsAsLiteralPath) {
     return [raw];
   }
   const tokens = splitCommandTokens(raw);
   if (tokens.length === 0) return undefined;
   const [command, ...prefixArgs] = tokens;
   return [command!, ...prefixArgs];
-}
+});
 
 export function isLaunchHookEnabled(env: NodeJS.ProcessEnv): boolean {
-  return resolveLaunchHookCommand(env) !== undefined;
+  const raw = readRawLaunchHookCommand(env);
+  if (raw === undefined) return false;
+  return !/\s/.test(raw) || splitCommandTokens(raw).length > 0;
 }
 
 /** Aligns per-instance env launch-hook variables to the host process environment. */
@@ -305,15 +322,13 @@ export const makeLaunchHookIsolatedProbeEnvironment = Effect.fn(
 )(function* (
   provider: "claude" | "codex",
   environment: NodeJS.ProcessEnv,
-): Effect.fn.Return<NodeJS.ProcessEnv, never, Scope.Scope> {
+): Effect.fn.Return<NodeJS.ProcessEnv, PlatformError.PlatformError, Scope.Scope> {
   return yield* Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const privateTempDir = yield* fs
-      .makeTempDirectoryScoped({
-        prefix: `t3code-launch-hook-probe-${provider}-`,
-      })
-      .pipe(Effect.orDie);
+    const privateTempDir = yield* fs.makeTempDirectoryScoped({
+      prefix: `t3code-launch-hook-probe-${provider}-`,
+    });
     const probeDir = path.join(privateTempDir, "empty");
     if (provider === "claude") {
       return { ...environment, CLAUDE_CONFIG_DIR: probeDir };
@@ -385,30 +400,31 @@ export const checkCodexProviderStatusWithLaunchHook = Effect.fn(
   readonly managedAuth?: ServerProvider["auth"] | undefined;
 }): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const versionResult = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const isolatedEnv = yield* makeLaunchHookIsolatedProbeEnvironment("codex", input.environment);
-      return yield* resolveSpawnCommand(input.codexSettings.binaryPath, ["--version"], {
-        env: isolatedEnv,
-        extendEnv: true,
-      }).pipe(
-        Effect.flatMap((spawnCommand) =>
-          spawnAndCollect(
-            input.codexSettings.binaryPath,
-            ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-              cwd: process.cwd(),
-              env: isolatedEnv,
-              extendEnv: true,
-              forceKillAfter: "2 seconds",
-              shell: spawnCommand.shell,
-            }),
+    makeLaunchHookIsolatedProbeEnvironment("codex", input.environment).pipe(
+      Effect.flatMap((isolatedEnv) =>
+        resolveSpawnCommand(input.codexSettings.binaryPath, ["--version"], {
+          env: isolatedEnv,
+          extendEnv: true,
+        }).pipe(
+          Effect.flatMap((spawnCommand) =>
+            spawnAndCollect(
+              input.codexSettings.binaryPath,
+              ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+                cwd: process.cwd(),
+                env: isolatedEnv,
+                extendEnv: true,
+                forceKillAfter: "2 seconds",
+                shell: spawnCommand.shell,
+              }),
+            ),
           ),
         ),
-        Effect.timeoutOption(
-          resolveProviderProbeTimeoutMs("codex", DEFAULT_TIMEOUT_MS, input.environment),
-        ),
-        Effect.result,
-      );
-    }),
+      ),
+      Effect.timeoutOption(
+        resolveProviderProbeTimeoutMs("codex", DEFAULT_TIMEOUT_MS, input.environment),
+      ),
+      Effect.result,
+    ),
   );
   if (Result.isFailure(versionResult)) {
     const installed = !isCommandMissingCause(versionResult.failure);
@@ -527,6 +543,7 @@ const defaultLaunchHookSubprocessRunner: LaunchHookSubprocessRunner = ({
           env,
           extendEnv: false,
           shell: false,
+          detached: false,
           stdin: Stream.make(stdinBytes),
           forceKillAfter: "2 seconds",
         }),
@@ -682,7 +699,7 @@ export const acquireEphemeralLaunchHookSession = Effect.fn("launchHook.acquireEp
     readonly timeoutMs?: number | undefined;
   }): Effect.fn.Return<LaunchHookPreparedSession | undefined, LaunchHookError, Scope.Scope> {
     if (input.env === undefined) return undefined;
-    const hookCommand = resolveLaunchHookCommand(input.env);
+    const hookCommand = yield* resolveLaunchHookCommand(input.env);
     if (hookCommand === undefined) return undefined;
     const env = input.env;
     const model = input.model?.trim();
@@ -1012,21 +1029,14 @@ const PersistedHostConfigDirSchema = Schema.fromJsonString(
 const encodePersistedHostConfigDir = Schema.encodeSync(PersistedHostConfigDirSchema);
 const decodePersistedHostConfigDir = Schema.decodeUnknownOption(PersistedHostConfigDirSchema);
 
-export const LAUNCH_HOOK_SESSION_RECORD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
-export const LAUNCH_HOOK_SESSION_RECORD_MAX_ENTRIES = 500;
-const LAUNCH_HOOK_SESSION_PRUNE_INTERVAL_MS = 60 * 60 * 1_000;
-const lastPrunedByStateDir = new Map<string, number>();
+const LAUNCH_HOOK_SESSION_RECORD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
+const LAUNCH_HOOK_SESSION_RECORD_MAX_ENTRIES = 10_000;
 
 const sha256Hex = (value: string): Effect.Effect<string> =>
-  Effect.promise(async () => {
-    const digest = await globalThis.crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(value),
-    );
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
-      "",
-    );
-  });
+  Digest.Digest.pipe(
+    Effect.flatMap((digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode(value))),
+    Effect.provide(NodeCrypto.layerDigest),
+  );
 
 const hostConfigDirRecordPath = Effect.fnUntraced(function* (stateDir: string, key: string) {
   const path = yield* Path.Path;
@@ -1034,10 +1044,14 @@ const hostConfigDirRecordPath = Effect.fnUntraced(function* (stateDir: string, k
   return path.join(stateDir, "launch-hook-sessions", `${hash}.json`);
 });
 
-/** Removes expired and excess host_config_dir JSON records under `<stateDir>/launch-hook-sessions`. */
+/**
+ * Removes corrupt, dangling (missing hostConfigDir), expired, and excess non-active
+ * host_config_dir JSON records under `<stateDir>/launch-hook-sessions`.
+ */
 export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConfigDirs")(
   function* (input: {
     readonly stateDir: string;
+    readonly activeSessionIds?: ReadonlySet<string> | undefined;
     readonly maxAgeMs?: number | undefined;
     readonly maxEntries?: number | undefined;
   }): Effect.fn.Return<number, never, FileSystem.FileSystem> {
@@ -1047,12 +1061,13 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
       const dir = path.join(input.stateDir, "launch-hook-sessions");
       const maxAgeMs = input.maxAgeMs ?? LAUNCH_HOOK_SESSION_RECORD_MAX_AGE_MS;
       const maxEntries = Math.max(0, input.maxEntries ?? LAUNCH_HOOK_SESSION_RECORD_MAX_ENTRIES);
+      const activeSessionIds = input.activeSessionIds;
       const entries = yield* fs.readDirectory(dir).pipe(Effect.option);
       if (Option.isNone(entries)) return 0;
 
       const nowMs = yield* Clock.currentTimeMillis;
       const cutoffMs = nowMs - maxAgeMs;
-      const retained: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
+      const evictable: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
       let removed = 0;
 
       for (const name of entries.value) {
@@ -1060,6 +1075,28 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
         const filePath = path.join(dir, name);
         const stat = yield* fs.stat(filePath).pipe(Effect.option);
         if (Option.isNone(stat) || stat.value.type !== "File") continue;
+
+        const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+        const record = Option.flatMap(raw, decodePersistedHostConfigDir);
+        if (Option.isNone(record)) {
+          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+          removed += 1;
+          continue;
+        }
+        if (
+          record.value.providerSessionId !== undefined &&
+          activeSessionIds?.has(record.value.providerSessionId)
+        ) {
+          continue;
+        }
+        const hostDirExists = yield* fs
+          .exists(record.value.hostConfigDir)
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!hostDirExists) {
+          yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+          removed += 1;
+          continue;
+        }
         const mtimeMs = Option.map(stat.value.mtime, (date) => date.getTime()).pipe(
           Option.getOrElse(() => 0),
         );
@@ -1067,15 +1104,15 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
           yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
           removed += 1;
         } else {
-          retained.push({ filePath, mtimeMs });
+          evictable.push({ filePath, mtimeMs });
         }
       }
 
-      if (retained.length > maxEntries) {
-        retained.sort((a, b) => a.mtimeMs - b.mtimeMs);
-        const excess = retained.length - maxEntries;
+      if (evictable.length > maxEntries) {
+        evictable.sort((a, b) => a.mtimeMs - b.mtimeMs);
+        const excess = evictable.length - maxEntries;
         for (let i = 0; i < excess; i += 1) {
-          yield* fs.remove(retained[i]!.filePath, { force: true }).pipe(Effect.ignore);
+          yield* fs.remove(evictable[i]!.filePath, { force: true }).pipe(Effect.ignore);
           removed += 1;
         }
       }
@@ -1114,15 +1151,14 @@ export const persistLaunchHookHostConfigDir = Effect.fn("launchHook.persistHostC
         );
         yield* writeFileStringAtomically({ filePath: nativePath, contents });
       }
-      const nowMs = yield* Clock.currentTimeMillis;
-      const lastPruned = lastPrunedByStateDir.get(input.stateDir) ?? 0;
-      if (nowMs - lastPruned >= LAUNCH_HOOK_SESSION_PRUNE_INTERVAL_MS) {
-        lastPrunedByStateDir.set(input.stateDir, nowMs);
-        yield* pruneLaunchHookHostConfigDirs({ stateDir: input.stateDir });
-      }
     }).pipe(Effect.provide(NodePath.layer));
   },
 );
+
+const touchRecordMtime = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, filePath: string) {
+  const now = DateTime.toDateUtc(yield* DateTime.now);
+  yield* fs.utimes(filePath, now, now).pipe(Effect.ignore);
+});
 
 export const readLaunchHookHostConfigDir = Effect.fn("launchHook.readHostConfigDir")(
   function* (input: {
@@ -1138,11 +1174,15 @@ export const readLaunchHookHostConfigDir = Effect.fn("launchHook.readHostConfigD
       );
       const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
       if (Option.isNone(raw)) return undefined;
-      return decodePersistedHostConfigDir(raw.value).pipe(
+      const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
         Option.filter((record) => record.provider === input.provider),
         Option.map((record) => record.hostConfigDir),
         Option.getOrUndefined,
       );
+      if (hostConfigDir !== undefined) {
+        yield* touchRecordMtime(fs, filePath);
+      }
+      return hostConfigDir;
     }).pipe(Effect.provide(NodePath.layer));
   },
 );
@@ -1162,10 +1202,14 @@ export const readLaunchHookHostConfigDirByNativeId = Effect.fn(
     );
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
     if (Option.isNone(raw)) return undefined;
-    return decodePersistedHostConfigDir(raw.value).pipe(
+    const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
       Option.filter((record) => record.provider === input.provider),
       Option.map((record) => record.hostConfigDir),
       Option.getOrUndefined,
     );
+    if (hostConfigDir !== undefined) {
+      yield* touchRecordMtime(fs, filePath);
+    }
+    return hostConfigDir;
   }).pipe(Effect.provide(NodePath.layer));
 });

@@ -652,33 +652,60 @@ const waitForCondition = Effect.fn("launchHook.test.waitForCondition")(function*
 });
 
 describe("launchHook core protocol and command shaping", () => {
-  it("stays default-off when env vars are unset and falls back from T3CODE_LAUNCH_HOOK to AGENT_LAUNCH_HOOK", () => {
-    assert.strictEqual(isLaunchHookEnabled({}), false);
-    assert.strictEqual(resolveLaunchHookCommand({}), undefined);
-    assert.strictEqual(resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: "   " }), undefined);
+  it.effect(
+    "stays default-off when env vars are unset and falls back from T3CODE_LAUNCH_HOOK to AGENT_LAUNCH_HOOK",
+    () =>
+      Effect.gen(function* () {
+        assert.strictEqual(isLaunchHookEnabled({}), false);
+        assert.strictEqual(yield* resolveLaunchHookCommand({}), undefined);
+        assert.strictEqual(
+          yield* resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: "   " }),
+          undefined,
+        );
 
-    assert.deepStrictEqual(
-      resolveLaunchHookCommand({ [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/my-hook" }),
-      ["/usr/local/bin/my-hook"],
-    );
-    assert.deepStrictEqual(
-      resolveLaunchHookCommand({
-        [LAUNCH_HOOK_ENV]: "node /opt/hooks/runner.mjs",
-        [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/fallback",
+        assert.deepStrictEqual(
+          yield* resolveLaunchHookCommand({ [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/my-hook" }),
+          ["/usr/local/bin/my-hook"],
+        );
+        assert.deepStrictEqual(
+          yield* resolveLaunchHookCommand({
+            [LAUNCH_HOOK_ENV]: "node /opt/hooks/runner.mjs",
+            [AGENT_LAUNCH_HOOK_ENV]: "/usr/local/bin/fallback",
+          }),
+          ["node", "/opt/hooks/runner.mjs"],
+        );
+
+        // Existing executable path with spaces resolves as a single command rather than splitting.
+        const spacedDir = createTempDir("t3-launch-hook space ");
+        try {
+          const spacedHook = NodePath.join(spacedDir, "my hook");
+          NodeFS.writeFileSync(spacedHook, "#!/bin/sh\n", { mode: 0o755 });
+          assert.deepStrictEqual(
+            yield* resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: spacedHook }),
+            [spacedHook],
+          );
+        } finally {
+          NodeFS.rmSync(spacedDir, { recursive: true, force: true });
+        }
+
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("claudeAgent")),
+          "claude",
+        );
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("codex")),
+          "codex",
+        );
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("antigravity")),
+          "agy",
+        );
+        assert.strictEqual(
+          mapDriverToLaunchHookProvider(ProviderDriverKind.make("cursor")),
+          undefined,
+        );
       }),
-      ["node", "/opt/hooks/runner.mjs"],
-    );
-    assert.strictEqual(
-      mapDriverToLaunchHookProvider(ProviderDriverKind.make("claudeAgent")),
-      "claude",
-    );
-    assert.strictEqual(mapDriverToLaunchHookProvider(ProviderDriverKind.make("codex")), "codex");
-    assert.strictEqual(
-      mapDriverToLaunchHookProvider(ProviderDriverKind.make("antigravity")),
-      "agy",
-    );
-    assert.strictEqual(mapDriverToLaunchHookProvider(ProviderDriverKind.make("cursor")), undefined);
-  });
+  );
 
   it("places bwrap inside AgentScope (systemd-run --scope outer, bwrap inner) and is a no-op when disabled", () => {
     const noop = applyLaunchHookCommand({
@@ -3183,7 +3210,9 @@ describe("launchHook mock-hook lifecycle integration", () => {
       try {
         const listenersBefore = new Set(process.listeners("SIGTERM"));
         const watch = yield* makeLaunchHookWatch({
-          hookCommand: resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: mock.hookCommand })!,
+          hookCommand: (yield* resolveLaunchHookCommand({
+            [LAUNCH_HOOK_ENV]: mock.hookCommand,
+          }))!,
           env: process.env,
           scope,
           initialBackoffMs: 25,
@@ -3233,7 +3262,9 @@ describe("launchHook mock-hook lifecycle integration", () => {
       const scope = yield* Scope.make();
       try {
         const watch = yield* makeLaunchHookWatch({
-          hookCommand: resolveLaunchHookCommand({ [LAUNCH_HOOK_ENV]: mock.hookCommand })!,
+          hookCommand: (yield* resolveLaunchHookCommand({
+            [LAUNCH_HOOK_ENV]: mock.hookCommand,
+          }))!,
           env: process.env,
           scope,
           initialBackoffMs: 20,
@@ -5006,34 +5037,82 @@ describe("provider startup status probes with external launch hook", () => {
 
         const stateDir = createTempDir("t3-launch-hook-prune-");
         try {
-          for (let i = 1; i <= 4; i++) {
+          const liveDirs = [1, 2, 3, 4].map((i) => {
+            const dir = NodePath.join(stateDir, `cfg-${i}`);
+            NodeFS.mkdirSync(dir, { recursive: true });
+            return dir;
+          });
+          // Session 1: active & backdated -> must be protected.
+          // Session 2: dangling hostConfigDir (removed on disk) -> pruned immediately.
+          // Session 3: backdated & unread -> pruned by maxAgeMs.
+          // Session 4: backdated then read -> read refreshes mtime so it survives.
+          for (let i = 0; i < 4; i++) {
             yield* persistLaunchHookHostConfigDir({
               stateDir,
               provider: "claude",
-              providerSessionId: `psess-prune-${i}`,
-              hostConfigDir: `/tmp/cfg-${i}`,
+              providerSessionId: `psess-prune-${i + 1}`,
+              hostConfigDir: liveDirs[i]!,
             });
           }
+          NodeFS.rmSync(liveDirs[1]!, { recursive: true, force: true });
+
           const recordsDir = NodePath.join(stateDir, "launch-hook-sessions");
-          const files = NodeFS.readdirSync(recordsDir)
-            .filter((name) => name.endsWith(".json"))
-            .sort();
+          const files = NodeFS.readdirSync(recordsDir).filter((name) => name.endsWith(".json"));
           assert.strictEqual(files.length, 4);
-          // Backdate the oldest file past maxAgeMs and stagger the remaining mtimes.
           const nowSec = (yield* Clock.currentTimeMillis) / 1000;
-          NodeFS.utimesSync(NodePath.join(recordsDir, files[0]!), nowSec - 7200, nowSec - 7200);
-          NodeFS.utimesSync(NodePath.join(recordsDir, files[1]!), nowSec - 300, nowSec - 300);
-          NodeFS.utimesSync(NodePath.join(recordsDir, files[2]!), nowSec - 200, nowSec - 200);
-          NodeFS.utimesSync(NodePath.join(recordsDir, files[3]!), nowSec - 100, nowSec - 100);
+          for (const name of files) {
+            NodeFS.utimesSync(NodePath.join(recordsDir, name), nowSec - 7200, nowSec - 7200);
+          }
+
+          // Reading session 4 refreshes its mtime so TTL pruning retains it.
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-4",
+            }),
+            liveDirs[3],
+          );
 
           const removed = yield* pruneLaunchHookHostConfigDirs({
             stateDir,
+            activeSessionIds: new Set(["psess-prune-1"]),
             maxAgeMs: 3_600_000,
             maxEntries: 2,
           });
           assert.strictEqual(removed, 2);
-          const remaining = NodeFS.readdirSync(recordsDir).filter((name) => name.endsWith(".json"));
-          assert.strictEqual(remaining.length, 2);
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-1",
+            }),
+            liveDirs[0],
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-2",
+            }),
+            undefined,
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-3",
+            }),
+            undefined,
+          );
+          assert.strictEqual(
+            yield* readLaunchHookHostConfigDir({
+              stateDir,
+              provider: "claude",
+              providerSessionId: "psess-prune-4",
+            }),
+            liveDirs[3],
+          );
         } finally {
           NodeFS.rmSync(stateDir, { recursive: true, force: true });
         }

@@ -875,18 +875,22 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     !launchHookEnabled && resolveCapabilities
       ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
       : undefined;
-  const versionProbeEnv = launchHookEnabled
-    ? yield* makeLaunchHookIsolatedProbeEnvironment(
-        "claude",
-        providerProbeEnvironment(resolvedEnvironment),
-      )
-    : providerProbeEnvironment(resolvedEnvironment);
-  const versionProbe = yield* runClaudeCommand(
-    launchHookEnabled ? { ...claudeSettings, homePath: "" } : claudeSettings,
-    ["--version"],
-    versionProbeEnv,
-    cwd,
+  const versionProbe = yield* (
+    launchHookEnabled
+      ? makeLaunchHookIsolatedProbeEnvironment(
+          "claude",
+          providerProbeEnvironment(resolvedEnvironment),
+        )
+      : Effect.succeed(providerProbeEnvironment(resolvedEnvironment))
   ).pipe(
+    Effect.flatMap((versionProbeEnv) =>
+      runClaudeCommand(
+        launchHookEnabled ? { ...claudeSettings, homePath: "" } : claudeSettings,
+        ["--version"],
+        versionProbeEnv,
+        cwd,
+      ),
+    ),
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("claude", CLAUDE_VERSION_CHECK_TIMEOUT_MS, resolvedEnvironment),
     ),
