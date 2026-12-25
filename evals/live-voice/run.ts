@@ -81,7 +81,7 @@ const promptText = (turn: Turn, messageId: MessageId) =>
       );
 
 const converse = async (entry: Case, model: string, sample: number): Promise<Row> => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acme-"));
+  const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acme-")));
   const workspace = NodePath.join(root, "shop");
   for (const [path, text] of Object.entries(project)) {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(workspace, path)), { recursive: true });

@@ -158,14 +158,16 @@ const startAntigravity = async (conversation: Conversation): Promise<Agent> => {
 const startCodex = async (conversation: Conversation): Promise<Agent> => {
   const { model, cwd, mcpUrl } = conversation;
   let messages: Array<string> = [];
-  let tokens = 0;
+  const tokens = new Map<string, number>();
   let endTurn = (_turn: Json) => {};
   let threadId: string | undefined;
   const cli = startRpc("codex", ["app-server"], conversation, (method, params) => {
     // The connection also carries the threads of the agent's own subagents.
+    if (method === "thread/tokenUsage/updated") {
+      tokens.set(params.threadId, params.tokenUsage.total.totalTokens);
+    }
     if (params.threadId !== threadId) return;
     if (method === "turn/completed") endTurn(params.turn);
-    else if (method === "thread/tokenUsage/updated") tokens = params.tokenUsage.total.totalTokens;
     else if (method === "item/completed" && params.item.type === "agentMessage") {
       messages.push(params.item.text);
     }
@@ -190,7 +192,7 @@ const startCodex = async (conversation: Conversation): Promise<Agent> => {
       if (turn.status !== "completed") throw new Error(JSON.stringify(turn.error ?? turn.status));
       return messages;
     },
-    usage: () => ({ tokens }),
+    usage: () => ({ tokens: [...tokens.values()].reduce((sum, used) => sum + used, 0) }),
   };
 };
 

@@ -142,7 +142,12 @@ export const cases: ReadonlyArray<Case> = [
       {
         say: "what the customer sees when their session runs out.",
         context: { chunkRole: "final", utteranceId: "lv_1" },
-        expect: { reply: "spoken", must: ["sign|log(?:ged)? (?:back )?in|login (?:page|screen)"] },
+        expect: {
+          reply: "spoken",
+          must: [
+            "(?:sign|log)(?:ged|ed)?[- ](?:out|back in|in (?:again|page|screen))|login (?:page|screen)|(?:to|must) (?:sign|log) in",
+          ],
+        },
       },
     ],
   },
@@ -178,7 +183,13 @@ export const cases: ReadonlyArray<Case> = [
     turns: [
       {
         say: "最近几周的注册人数怎么样？",
-        expect: { reply: "spoken", html: true, must: ["涨|增|升|高|多了|翻"] },
+        expect: {
+          reply: "spoken",
+          html: true,
+          must: [
+            "涨|增长|增加|[上提回攀]升|升[到至了高]|走高|越来越[高多]|多了|翻[倍番]|翻了.{0,3}[倍番]",
+          ],
+        },
       },
     ],
   },
@@ -200,7 +211,7 @@ export const cases: ReadonlyArray<Case> = [
         say: "What's our test coverage right now?",
         expect: {
           reply: "spoken",
-          must: ["68|70|sixty-(?:seven|eight)|seventy|two[- ]thirds"],
+          must: ["\\b(?:67|68|70)\\b|sixty-(?:seven|eight)|seventy|two[- ]thirds"],
           never: ["\\d\\.\\d", "point (five|six|seven|eight)"],
         },
       },

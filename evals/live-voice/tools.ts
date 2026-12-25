@@ -31,7 +31,7 @@ export class TurnTools {
   refusedSpeech = 0;
   /** HTML of the pages shown on screen. */
   readonly pages: Array<string> = [];
-  /** Files the agent handed to the page tools. */
+  /** Real paths of the files the agent handed to the page tools. */
   readonly pageFiles = new Set<string>();
   readonly messageId: MessageId;
 
@@ -105,12 +105,17 @@ export const serveTools = async () => {
 
   const showPage = async (
     turn: TurnTools,
-    { html, path }: { readonly html?: string | undefined; readonly path?: string | undefined },
+    source: { readonly html?: string | undefined; readonly path?: string | undefined },
     { title, height }: { readonly title: string; readonly height: number },
   ) => {
+    const { path } = source;
+    // As in the server: some models fill the unused html with a space.
+    const html = path !== undefined && source.html?.trim() === "" ? undefined : source.html;
     if ((html === undefined) === (path === undefined)) {
       throw new Error("Pass exactly one of html or path.");
     }
+    const file = path === undefined ? undefined : NodeFS.realpathSync(path);
+    if (file !== undefined) turn.pageFiles.add(file);
     const htmlRender = await runtime.runPromise(
       publish({
         ...(path === undefined ? { html: html! } : { path }),
@@ -120,8 +125,7 @@ export const serveTools = async () => {
         localImages: true,
       }),
     );
-    if (path !== undefined) turn.pageFiles.add(path);
-    return { htmlRender, page: html ?? NodeFS.readFileSync(path!, "utf8") };
+    return { htmlRender, page: html ?? NodeFS.readFileSync(file!, "utf8") };
   };
 
   const callTool = async (turn: TurnTools, name: string, input: unknown) => {
