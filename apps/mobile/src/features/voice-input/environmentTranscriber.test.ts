@@ -1,6 +1,10 @@
+import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import type { SpeechUpload } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
-import { createEnvironmentTranscriber } from "./environmentTranscriber";
+import {
+  createEnvironmentTranscriber,
+  createGrantedRouteTranscriber,
+} from "./environmentTranscriber";
 
 it("never uploads a recording whose grant changed while the phone decoded it", async () => {
   let grant = 1;
@@ -75,4 +79,82 @@ it("uploads an odd-length M4A intact and rechecks the grant after reading it", a
   });
   expect(upload).toHaveBeenCalledTimes(1);
   expect(decode).not.toHaveBeenCalled();
+});
+
+it("retries a retained recording after a disconnect on a new connection and rejects grant changes", async () => {
+  let grant: { id: string } | null = { id: "g1" };
+  let connectionId = 1;
+  const decoding = Promise.withResolvers<void>();
+  const decoded = Promise.withResolvers<Uint8Array>();
+  const makeRoute = (id: number) => ({
+    transcriber: () =>
+      createEnvironmentTranscriber({
+        canSend: () => grant?.id === "g1" && connectionId === id,
+        prepare: async () => "en",
+        decode: () =>
+          id === 1
+            ? (decoding.resolve(), decoded.promise)
+            : Promise.resolve(new Uint8Array([0, 0])),
+        upload: async () => "recovered",
+      }),
+  });
+  let route: ReturnType<typeof makeRoute> | { transcriber: null } = makeRoute(1);
+  const deleted: Array<string> = [];
+  const commits: Array<string> = [];
+  const wrap = () =>
+    grant
+      ? createGrantedRouteTranscriber({
+          grant,
+          route,
+          createTranscriber: (r) => r.transcriber?.() ?? null,
+          readGrant: () => grant,
+          readRoute: () => route,
+        })
+      : null;
+  const controller = new VoiceInputController({
+    retryFailedRecording: true,
+    recorder: {
+      uri: "file:///voice.m4a",
+      prepareToRecordAsync: async () => {},
+      record: vi.fn(),
+      stop: async () => {},
+    },
+    getTranscriber: wrap,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => {},
+    deleteRecording: (uri) => deleted.push(uri),
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: (text) => commits.push(text),
+    onStateChange: () => {},
+  });
+
+  await controller.start();
+  const stopping = controller.stop();
+  await decoding.promise;
+  connectionId = 0;
+  route = { transcriber: null };
+  decoded.resolve(new Uint8Array([0, 0]));
+  await stopping;
+  expect(controller.currentState).toMatchObject({
+    phase: "error",
+    errorCode: "transcription-failed",
+    retainsRecording: true,
+  });
+  expect(deleted).toEqual([]);
+
+  connectionId = 2;
+  route = makeRoute(2);
+  await controller.start();
+  expect(commits).toEqual(["recovered"]);
+  expect(deleted).toEqual(["file:///voice.m4a"]);
+
+  const prepared = await wrap()!.prepare({ signal: new AbortController().signal });
+  grant = { id: "g2" };
+  route = makeRoute(3);
+  await expect(
+    prepared.transcribe("file:///voice.m4a", { signal: new AbortController().signal }),
+  ).rejects.toMatchObject({
+    code: "cancelled",
+  });
 });
