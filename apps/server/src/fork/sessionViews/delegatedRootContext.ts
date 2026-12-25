@@ -42,7 +42,29 @@ type RootContextProjectionReader = Pick<
   "getThreadRecords" | "getTimelinePage"
 >;
 
-function hasPrivateRawAssistantOutput(
+/** Every message the thread shows, oldest first, with inherited history. */
+export const readConversationItems = Effect.fn("SessionViews.readConversationItems")(function* (
+  projectionStore: Pick<ProjectionStore.ProjectionStoreV2Shape, "getTimelinePage">,
+  threadId: ThreadId,
+) {
+  const items: Array<OrchestrationV2TurnItem> = [];
+  let afterPosition = -1;
+  for (let pageIndex = 0; pageIndex < MAX_TIMELINE_PAGES; pageIndex += 1) {
+    const page = yield* projectionStore.getTimelinePage(threadId, {
+      view: "messages",
+      afterPosition,
+      limit: TIMELINE_PAGE_LIMIT,
+    });
+    for (const row of page.items) items.push(row.item);
+    const lastPosition = page.items.at(-1)?.position;
+    if (!page.hasMore || lastPosition === undefined) break;
+    afterPosition = lastPosition;
+  }
+  return items;
+});
+
+/** `items` must be the whole conversation: any message in it can mark the thread as private. */
+export function hasPrivateRawAssistantOutput(
   rootThread: Pick<OrchestrationV2AppThread, "tags">,
   items: ReadonlyArray<OrchestrationV2TurnItem>,
 ): boolean {
@@ -188,24 +210,10 @@ export const buildDelegatedRootContextBlock = Effect.fn(
   const rootThread = yield* resolveRootHumanThread(projectionStore, startThread);
   if (rootThread === null) return null;
 
-  const rawItems: Array<OrchestrationV2TurnItem> = [];
-  let afterPosition = -1;
-  for (let pageIndex = 0; pageIndex < MAX_TIMELINE_PAGES; pageIndex += 1) {
-    const page = yield* projectionStore
-      .getTimelinePage(rootThread.id, {
-        view: "messages",
-        afterPosition,
-        limit: TIMELINE_PAGE_LIMIT,
-      })
-      .pipe(Effect.orElseSucceed(() => null));
-    if (page === null) return null;
-    for (const row of page.items) {
-      rawItems.push(row.item);
-    }
-    const lastPosition = page.items.at(-1)?.position;
-    if (!page.hasMore || lastPosition === undefined) break;
-    afterPosition = lastPosition;
-  }
+  const rawItems = yield* readConversationItems(projectionStore, rootThread.id).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  if (rawItems === null) return null;
 
   if (rootThread.delegatedFrom != null) {
     for (const item of rawItems) {

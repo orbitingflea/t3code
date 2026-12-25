@@ -51,6 +51,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
@@ -67,6 +68,8 @@ import {
   VOICE_TRANSCRIPTION_MAX_RETRIES,
   VOICE_TRANSCRIPTION_RETRY_DELAY,
 } from "./voiceTranscriptionRunner.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
+import * as TreeChatService from "../treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
 import { antigravityInstanceId, voiceProvidersLayer } from "./testFixture.ts";
 import { prepareVoiceMessageForDelivery } from "./VoiceTurnDelivery.ts";
@@ -119,15 +122,18 @@ function makeBaseLayer(name: string, baseDir: string) {
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  return Layer.mergeAll(
+  const layerCore = Layer.mergeAll(
     serverConfigLayer,
+    DocumentText.layer,
     McpProviderSessions.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
     ThreadForkService.layer,
     harnessLayer,
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDatabase)));
+  return TreeChatService.layer.pipe(Layer.provideMerge(layerCore));
 }
 
 function makeTestLayer(

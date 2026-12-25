@@ -35,12 +35,9 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../../serverActivation.ts";
-import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
-import {
-  buildVoiceTranscriptionPrompt,
-  collectChatVoiceContext,
-  collectTreeVoiceContext,
-} from "./voiceTranscriptionModel.ts";
+import * as TreeChatService from "../treeChat/TreeChatService.ts";
+import { readChatVoiceContext, readTreeVoiceContext } from "./voiceContext.ts";
+import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
 import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 import {
@@ -72,6 +69,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const trees = yield* TreeChatService.TreeChatService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const transcriber = yield* makeVoiceTranscriber;
   const random = yield* SecureRandom.SecureRandom;
@@ -121,18 +119,22 @@ const make = Effect.gen(function* () {
       );
 
       const treeNodeId = parseTreeChatVoiceNodeId(message.id);
+      const withoutContext = (cause: unknown) =>
+        Effect.logWarning("Transcribing a chat voice message without its conversation", {
+          threadId,
+          messageId: message.id,
+          cause,
+        }).pipe(Effect.as([]));
       const context =
         treeNodeId !== null
-          ? yield* listTreeChatNodes(sql, threadId).pipe(
-              Effect.orElseSucceed(() => []),
-              Effect.map((nodes) => collectTreeVoiceContext(nodes, treeNodeId)),
-            )
-          : collectChatVoiceContext(
-              ordered.filter(
-                (candidate) => candidate.runId === null || !cancelledRunIds.has(candidate.runId),
-              ),
-              message.id,
-            );
+          ? yield* readTreeVoiceContext({ trees }, threadId, {
+              id: treeNodeId,
+              edge: "before",
+            }).pipe(Effect.catch(withoutContext))
+          : yield* readChatVoiceContext({ projections }, projection.value.thread, {
+              id: message.id,
+              edge: "before",
+            }).pipe(Effect.catch(withoutContext));
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcriber.transcribeAttachment({
         attachment: attachment?.type === "file" ? attachment : undefined,
@@ -338,7 +340,7 @@ const make = Effect.gen(function* () {
 
   const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
     payload,
-  ) => transcribeServerModelDictation({ payload, sql, projections, transcriber });
+  ) => transcribeServerModelDictation({ payload, projections, trees, transcriber });
 
   yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onDomainEvent));
   yield* forkParked(worker);

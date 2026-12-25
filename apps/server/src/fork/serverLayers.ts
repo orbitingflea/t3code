@@ -49,6 +49,5 @@ export const layerRoutes = Layer.mergeAll(
 /** Services that only the routes use, so they are built on top of the orchestration layers. */
 export const layerRouteServices = Layer.mergeAll(
   SpokenCallService.layer,
-  TreeChatService.layer,
-  ChatVoiceTranscriptionService.layer,
+  ChatVoiceTranscriptionService.layer.pipe(Layer.provideMerge(TreeChatService.layer)),
 );
