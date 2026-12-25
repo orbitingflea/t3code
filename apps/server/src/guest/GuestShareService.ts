@@ -812,14 +812,12 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    if (isToolOutputExpired(item)) return yield* unavailable;
-    const projected = SilentGuestShare.projectGuestItem(item, {
-      withoutFileText: guestTurnItem,
-      projectTurnItemForDetail,
-    });
-    if (projected === null) return yield* unavailable;
-    observe?.("guestDetail", [projected]);
-    return { item: projected };
+    if (isToolOutputExpired(item) || SilentGuestShare.isSilentTriggerUserItem(item)) {
+      return yield* unavailable;
+    }
+    const detail = projectTurnItemForDetail(guestTurnItem(item));
+    observe?.("guestDetail", [detail]);
+    return { item: detail };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -896,8 +894,8 @@ const make = Effect.gen(function* () {
         ? undefined
         : yield* orchestrator.getTimelinePage(thread.id, { attachmentId, limit: 1 }).pipe(
             Effect.map(({ items }) =>
-              items
-                .flatMap(({ item }) => SilentGuestShare.guestAttachmentsFromTimelineItem(item))
+              SilentGuestShare.filterGuestHistoryItems(items)
+                .flatMap(({ item }) => (item.type === "user_message" ? item.attachments : []))
                 .find((candidate) => candidate.id === attachmentId),
             ),
             Effect.mapError(() => unavailable),

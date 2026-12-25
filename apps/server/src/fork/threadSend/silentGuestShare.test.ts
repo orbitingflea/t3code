@@ -17,6 +17,7 @@ import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOption
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -371,5 +372,8 @@ it.effect("Classic Guest Share hides silent triggers from history pagination", (
     }
     assert.deepStrictEqual(leakedInHistory, []);
     assert.isAbove(normalCount, 0);
+    const readItem = (id: string) => Effect.exit(guestShares.item(session, id));
+    assert.isTrue(Exit.isFailure(yield* readItem("item:old-silent")));
+    assert.isTrue(Exit.isSuccess(yield* readItem("item:filler:2")));
   }).pipe(Effect.provide(layerTest)),
 );

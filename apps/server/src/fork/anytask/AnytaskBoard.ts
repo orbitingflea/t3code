@@ -33,7 +33,7 @@ export const MAX_WIRE_DONE_TASKS = 200;
 
 const UNAVAILABLE_MESSAGE = "Install anytask and ensure it is on PATH to view tasks on this host.";
 const ACTIVE_ONLY_FALLBACK_MESSAGE =
-  "Showing active tasks only because the archived task list exceeded the size or time limit.";
+  "Showing active tasks only because the archived task list exceeded the size limit.";
 
 const ACTIVE_STATE_PRIORITY: Record<AnytaskSummary["state"], number> = {
   blocked: 0,
@@ -70,9 +70,8 @@ class OutputSizeLimitError extends Schema.TaggedError<
 
 export type AnytaskCliResult =
   | { readonly _tag: "ok"; readonly stdout: string }
-  | { readonly _tag: "unavailable"; readonly reason: string }
+  | { readonly _tag: "unavailable" }
   | { readonly _tag: "size_limit"; readonly message: string }
-  | { readonly _tag: "timeout"; readonly message: string }
   | { readonly _tag: "error"; readonly message: string; readonly stderr?: string };
 
 export interface AnytaskCliRunner {
@@ -167,10 +166,7 @@ function collectBoundedBytes<E>(
   });
 }
 
-export const makeCliRunner = Effect.fn("AnytaskBoard.makeCliRunner")(function* (options?: {
-  readonly bin?: string;
-  readonly env?: NodeJS.ProcessEnv;
-}) {
+export const makeCliRunner = Effect.fn("AnytaskBoard.makeCliRunner")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const pathService = yield* Path.Path;
   const hostHome = yield* HostProcess.HomeDirectory;
@@ -181,9 +177,9 @@ export const makeCliRunner = Effect.fn("AnytaskBoard.makeCliRunner")(function* (
     Effect.scoped(
       Effect.gen(function* () {
         // Read HostProcess.Environment per call so post-startup PATH refreshes take effect.
-        const baseEnv = options?.env ?? (yield* HostProcess.Environment);
-        const configuredBin = options?.bin ?? baseEnv.T3CODE_ANYTASK_BIN?.trim();
-        const command = configuredBin && configuredBin.length > 0 ? configuredBin : "anytask";
+        const baseEnv = yield* HostProcess.Environment;
+        const configuredBin = baseEnv.T3CODE_ANYTASK_BIN?.trim();
+        const command = configuredBin || "anytask";
         const env = buildCliEnv(baseEnv, Boolean(configuredBin), hostHome, pathService, platform);
         const spawnCommand = yield* resolveSpawnCommand(command, args, { env, extendEnv: false });
 
@@ -220,15 +216,15 @@ export const makeCliRunner = Effect.fn("AnytaskBoard.makeCliRunner")(function* (
       Effect.timeoutOption(Duration.millis(timeoutMs)),
       Effect.map(
         Option.getOrElse((): AnytaskCliResult => ({
-          _tag: "timeout",
+          _tag: "error",
           message: "anytask command timed out.",
         })),
       ),
       Effect.catchReason("PlatformError", "NotFound", () =>
-        Effect.succeed({ _tag: "unavailable", reason: "NotFound" } as const),
+        Effect.succeed({ _tag: "unavailable" } as const),
       ),
       Effect.catchReason("PlatformError", "PermissionDenied", () =>
-        Effect.succeed({ _tag: "unavailable", reason: "PermissionDenied" } as const),
+        Effect.succeed({ _tag: "unavailable" } as const),
       ),
       Effect.catchTags({
         OutputSizeLimitError: () =>
@@ -341,9 +337,18 @@ function selectWireDoneTasks(sortedDone: ReadonlyArray<AnytaskSummary>): Array<A
   return Array.from(selected.values()).toSorted(compareSummaries);
 }
 
+const emptySnapshot = (status: "unavailable" | "error", message: string): AnytaskSnapshot => ({
+  status,
+  tasks: [],
+  totalDoneCount: 0,
+  threadRollup: null,
+  message,
+});
+const UNAVAILABLE_SNAPSHOT = emptySnapshot("unavailable", UNAVAILABLE_MESSAGE);
+
 function buildReadySnapshot(
   rawTasks: ReadonlyArray<RawAnytaskTask>,
-  options: { readonly notice: string | null; readonly doneOmitted: boolean },
+  doneOmitted: boolean,
 ): AnytaskSnapshot {
   const active: Array<AnytaskSummary> = [];
   const done: Array<AnytaskSummary> = [];
@@ -362,9 +367,9 @@ function buildReadySnapshot(
   return {
     status: "ready",
     tasks: [...sortedActive, ...selectWireDoneTasks(sortedDone)],
-    totalDoneCount: options.doneOmitted ? null : sortedDone.length,
+    totalDoneCount: doneOmitted ? null : sortedDone.length,
     threadRollup: rollupAnytaskThreadStatuses(allSummaries),
-    message: options.notice,
+    message: doneOmitted ? ACTIVE_ONLY_FALLBACK_MESSAGE : null,
   };
 }
 
@@ -411,74 +416,38 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
   const listSemaphore = yield* Semaphore.make(1);
   const showSemaphore = yield* Semaphore.make(MAX_CONCURRENT_READ_TASKS);
 
-  const listTasks = <A>(
-    buildReady: (
-      rawTasks: ReadonlyArray<RawAnytaskTask>,
-      options: { readonly notice: string | null; readonly doneOmitted: boolean },
-    ) => A,
-    buildNonReady: (snapshot: AnytaskSnapshot) => A,
+  const runList = (args: ReadonlyArray<string>) =>
+    runner.run(["list", ...args, "--json"], {
+      maxBytes: MAX_LIST_STDOUT_BYTES,
+      timeoutMs: CLI_TIMEOUT_MS,
+    });
+
+  const listTasks = (
+    buildReady: (rawTasks: ReadonlyArray<RawAnytaskTask>, doneOmitted: boolean) => AnytaskSnapshot,
   ) =>
     listSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        let result = yield* runner.run(["list", "--all", "--json"], {
-          maxBytes: MAX_LIST_STDOUT_BYTES,
-          timeoutMs: CLI_TIMEOUT_MS,
-        });
-        let doneOmitted = false;
-        let fallbackNotice: string | null = null;
-        if (result._tag === "size_limit" || result._tag === "timeout") {
-          // Huge archived done bodies should not block showing active tasks.
-          doneOmitted = true;
-          fallbackNotice = ACTIVE_ONLY_FALLBACK_MESSAGE;
-          result = yield* runner.run(["list", "--json"], {
-            maxBytes: MAX_LIST_STDOUT_BYTES,
-            timeoutMs: CLI_TIMEOUT_MS,
-          });
-        }
-        if (result._tag === "unavailable") {
-          return buildNonReady({
-            status: "unavailable",
-            tasks: [],
-            totalDoneCount: 0,
-            threadRollup: null,
-            message: UNAVAILABLE_MESSAGE,
-          });
-        }
-        if (result._tag === "error" || result._tag === "size_limit" || result._tag === "timeout") {
-          return buildNonReady({
-            status: "error",
-            tasks: [],
-            totalDoneCount: 0,
-            threadRollup: null,
-            message: result.message,
-          });
-        }
+        let result = yield* runList(["--all"]);
+        // Huge archived done bodies should not block showing active tasks.
+        const doneOmitted = result._tag === "size_limit";
+        if (doneOmitted) result = yield* runList([]);
+        if (result._tag === "unavailable") return UNAVAILABLE_SNAPSHOT;
+        if (result._tag !== "ok") return emptySnapshot("error", result.message);
         const decoded = decodeRawTaskList(result.stdout);
-        if (decoded._tag === "Failure") {
-          return buildNonReady({
-            status: "error",
-            tasks: [],
-            totalDoneCount: 0,
-            threadRollup: null,
-            message: "anytask returned invalid JSON.",
-          });
-        }
-        return buildReady(decoded.value, { notice: fallbackNotice, doneOmitted });
+        return decoded._tag === "Failure"
+          ? emptySnapshot("error", "anytask returned invalid JSON.")
+          : buildReady(decoded.value, doneOmitted);
       }),
     );
 
-  const getBoard: AnytaskBoardShape["getBoard"] = listTasks(
-    (rawTasks, options) => buildReadySnapshot(rawTasks, options),
-    (snapshot) => snapshot,
-  ).pipe(Effect.withSpan("AnytaskBoard.getBoard"));
+  const getBoard: AnytaskBoardShape["getBoard"] = listTasks(buildReadySnapshot).pipe(
+    Effect.withSpan("AnytaskBoard.getBoard"),
+  );
 
   const getThreadRollup: AnytaskBoardShape["getThreadRollup"] = Effect.fn(
     "AnytaskBoard.getThreadRollup",
   )((knownRollupVersion?: string) =>
-    listTasks(
-      (rawTasks) => buildRollupSnapshot(rawTasks, knownRollupVersion),
-      (snapshot) => snapshot,
-    ),
+    listTasks((rawTasks) => buildRollupSnapshot(rawTasks, knownRollupVersion)),
   );
 
   const readTask: AnytaskBoardShape["readTask"] = Effect.fn("AnytaskBoard.readTask")(function* (
@@ -493,7 +462,7 @@ const makeAnytaskBoard = Effect.fn("AnytaskBoard.make")(function* (runner: Anyta
     if (result._tag === "unavailable") {
       return { status: "error", detail: null, message: UNAVAILABLE_MESSAGE };
     }
-    if (result._tag === "error" || result._tag === "size_limit" || result._tag === "timeout") {
+    if (result._tag !== "ok") {
       if (result._tag === "error" && isTaskNotFoundStderr(result.stderr, id)) {
         return { status: "not_found", detail: null, message: null };
       }
@@ -528,18 +497,10 @@ export const layer: Layer.Layer<
   ChildProcessSpawner.ChildProcessSpawner | Path.Path
 > = Layer.effect(AnytaskBoard, makeCliRunner().pipe(Effect.flatMap(makeAnytaskBoard)));
 
-const unavailableSnapshot: AnytaskSnapshot = {
-  status: "unavailable",
-  tasks: [],
-  totalDoneCount: 0,
-  threadRollup: null,
-  message: UNAVAILABLE_MESSAGE,
-};
-
 const unavailable = AnytaskBoard.of({
-  getBoard: Effect.succeed(unavailableSnapshot),
+  getBoard: Effect.succeed(UNAVAILABLE_SNAPSHOT),
   getThreadRollup: Effect.fn("AnytaskBoard.getThreadRollupUnavailable")(() =>
-    Effect.succeed(unavailableSnapshot),
+    Effect.succeed(UNAVAILABLE_SNAPSHOT),
   ),
   readTask: Effect.fn("AnytaskBoard.readTaskUnavailable")(() =>
     Effect.succeed({ status: "error" as const, detail: null, message: UNAVAILABLE_MESSAGE }),

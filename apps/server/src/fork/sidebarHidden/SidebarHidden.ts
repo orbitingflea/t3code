@@ -12,9 +12,6 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 
-export const SIDEBAR_HIDDEN_MIGRATION_KEY = "sidebar_hidden_v1" as const;
-export const SIDEBAR_HIDDEN_SYNC_MIGRATION_KEY = "sidebar_hidden_v2" as const;
-
 export function makeHiddenOrganizeCommand(
   common: { readonly commandId: CommandId; readonly threadId: ThreadId },
   action: "hide" | "unhide",
@@ -102,51 +99,4 @@ export function stripHiddenTagFromPinnedThread(
     tags: withoutHiddenThreadTag(next.tags),
     updatedAt: now,
   };
-}
-
-interface LegacyThreadPayloadShape {
-  readonly archivedAt?: unknown;
-  readonly deletedAt?: unknown;
-  readonly pinnedAt?: unknown;
-  readonly snoozedUntil?: unknown;
-  readonly settledOverride?: unknown;
-  readonly tags?: unknown;
-  readonly lineage?: {
-    readonly relationshipToParent?: unknown;
-    readonly sideChat?: unknown;
-    readonly workflowStep?: unknown;
-  } | null;
-}
-
-function readStringTags(value: unknown): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === "string");
-}
-
-function isEligibleTopLevelActivePayload(thread: LegacyThreadPayloadShape): boolean {
-  if (thread.deletedAt != null || thread.archivedAt != null) return false;
-  const lineage = thread.lineage;
-  return !(
-    lineage?.relationshipToParent === "subagent" ||
-    lineage?.sideChat === true ||
-    lineage?.workflowStep === true
-  );
-}
-
-export function shouldMigrateLegacyThreadPayloadToHidden(payload: unknown): boolean {
-  if (typeof payload !== "object" || payload === null) return false;
-  const thread = payload as LegacyThreadPayloadShape;
-  if (!isEligibleTopLevelActivePayload(thread)) return false;
-  const tags = readStringTags(thread.tags);
-  if (isHiddenThread({ tags })) return false;
-  if (thread.settledOverride === "settled") return true;
-  return false;
-}
-
-export function shouldBackfillMigratedHiddenThreadPayload(payload: unknown): boolean {
-  if (typeof payload !== "object" || payload === null) return false;
-  const thread = payload as LegacyThreadPayloadShape;
-  if (!isEligibleTopLevelActivePayload(thread)) return false;
-  if (thread.pinnedAt != null || thread.snoozedUntil != null) return false;
-  return isHiddenThread({ tags: readStringTags(thread.tags) });
 }

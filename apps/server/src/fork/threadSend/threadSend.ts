@@ -121,47 +121,37 @@ export function resolveThreadSendDispatchMode(
     : { dispatchMode, explicitQueue: mode === "queue" };
 }
 
-export function shouldSkipIdleOnlyWorktreeRestore(
-  input: { readonly idleOnly?: true | undefined },
-  target: IdleOnlyProjectionSlice,
-  context: {
-    readonly nowMs: number;
-    readonly providerEnabled: boolean;
-    readonly worktreePreparing?: boolean | undefined;
-  },
-): boolean {
-  return (
-    idleOnlyDispatchRefusal(input, target, {
-      nowMs: context.nowMs,
-      providerEnabled: context.providerEnabled,
-      worktreePreparing: context.worktreePreparing ?? false,
-    }) !== undefined
-  );
-}
-
-export const shouldSkipIdleOnlyWorktreeRestoreEffect = (
+const loadIdleOnlyRefusal = Effect.fnUntraced(function* (
   input: {
     readonly idleOnly?: true | undefined;
     readonly modelSelection?: ModelSelection | undefined;
   },
+  target: IdleOnlyProjectionSlice,
+  serverSettings: ServerSettings.ServerSettingsService["Service"],
+  worktreePreparing: boolean,
+) {
+  const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+  return idleOnlyDispatchRefusal(input, target, {
+    nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+    providerEnabled: resolveProjectProviderInstanceEnabled(
+      settings,
+      target.thread.projectId,
+      (input.modelSelection ?? target.thread.modelSelection).instanceId,
+    ),
+    worktreePreparing,
+  });
+});
+
+export const shouldSkipIdleOnlyWorktreeRestoreEffect = (
+  input: Parameters<typeof loadIdleOnlyRefusal>[0],
   idleOnlyTarget: IdleOnlyProjectionSlice | undefined,
   serverSettings: ServerSettings.ServerSettingsService["Service"],
-): Effect.Effect<boolean> => {
-  if (idleOnlyTarget === undefined) return Effect.succeed(false);
-  return Effect.gen(function* () {
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-    const instanceId = (input.modelSelection ?? idleOnlyTarget.thread.modelSelection).instanceId;
-    return shouldSkipIdleOnlyWorktreeRestore(input, idleOnlyTarget, {
-      nowMs,
-      providerEnabled: resolveProjectProviderInstanceEnabled(
-        settings,
-        idleOnlyTarget.thread.projectId,
-        instanceId,
-      ),
-    });
-  });
-};
+): Effect.Effect<boolean> =>
+  idleOnlyTarget === undefined
+    ? Effect.succeed(false)
+    : loadIdleOnlyRefusal(input, idleOnlyTarget, serverSettings, false).pipe(
+        Effect.map((reason) => reason !== undefined),
+      );
 
 /**
  * Orchestrator-side under-lock guard for `idleOnly: true` dispatches: skips whenever the thread
@@ -226,71 +216,41 @@ export function idleOnlyDispatchRefusal(
   return undefined;
 }
 
-function assertIdleOnlyDispatch(
-  command: MessageDispatchCommand,
-  projection: IdleOnlyProjectionSlice,
-  context: {
-    readonly nowMs: number;
-    readonly providerEnabled: boolean;
-    readonly worktreePreparing: boolean;
-  },
-): Effect.Effect<void, OrchestratorIdleOnlySkippedError> {
-  const reason = idleOnlyDispatchRefusal(command, projection, context);
-  if (reason === undefined) return Effect.void;
-  return Effect.fail(
-    new OrchestratorIdleOnlySkippedError({
-      commandId: command.commandId,
-      threadId: command.threadId,
-      reason,
-    }),
-  );
-}
-
-const checkIdleOnlyCommandUnderLock = Effect.fn("threadSend.assertIdleOnlyUnderLock")(function* (
-  command: MessageDispatchCommand,
-  deps: {
-    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-    readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
-    readonly worktreeSetupTracker: WorktreeSetupTracker.WorktreeSetupTracker["Service"];
-  },
-) {
-  const existing = yield* deps.projectionStore.findThread(command.threadId);
-  if (existing === null) return;
-  const records = yield* deps.projectionStore.getThreadRecords(
-    command.threadId,
-    ["runs", "turnItems", "runtimeRequests"],
-    IDLE_ONLY_PROJECTION_FILTER,
-  );
-  const settings = yield* deps.serverSettings.getSettings.pipe(Effect.orDie);
-  const instanceId = (command.modelSelection ?? records.thread.modelSelection).instanceId;
-  yield* assertIdleOnlyDispatch(command, records, {
-    nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-    providerEnabled: resolveProjectProviderInstanceEnabled(
-      settings,
-      records.thread.projectId,
-      instanceId,
-    ),
-    worktreePreparing:
-      records.thread.worktreePath === null &&
-      (yield* deps.worktreeSetupTracker.workspaceIsHeld(command.threadId)),
-  });
-});
-
 /**
  * Evaluates `idleOnly` under the thread lock before queue reconciliation or unread-steer requeue,
  * so a skipped probe causes zero mutations on the thread.
  */
-export const assertIdleOnlyCommandUnderLock = (
-  command: OrchestrationV2ServerCommand,
-  deps: {
-    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-    readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
-    readonly worktreeSetupTracker: WorktreeSetupTracker.WorktreeSetupTracker["Service"];
+export const assertIdleOnlyCommandUnderLock = Effect.fn("threadSend.assertIdleOnlyUnderLock")(
+  function* (
+    command: OrchestrationV2ServerCommand,
+    deps: {
+      readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+      readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+      readonly worktreeSetupTracker: WorktreeSetupTracker.WorktreeSetupTracker["Service"];
+    },
+  ) {
+    if (command.type !== "message.dispatch" || command.idleOnly !== true) return;
+    const { commandId, threadId } = command;
+    if ((yield* deps.projectionStore.findThread(threadId)) === null) return;
+    const records = yield* deps.projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "turnItems", "runtimeRequests"],
+      IDLE_ONLY_PROJECTION_FILTER,
+    );
+    const worktreePreparing =
+      records.thread.worktreePath === null &&
+      (yield* deps.worktreeSetupTracker.workspaceIsHeld(threadId));
+    const reason = yield* loadIdleOnlyRefusal(
+      command,
+      records,
+      deps.serverSettings,
+      worktreePreparing,
+    );
+    if (reason !== undefined) {
+      return yield* new OrchestratorIdleOnlySkippedError({ commandId, threadId, reason });
+    }
   },
-) =>
-  command.type === "message.dispatch" && command.idleOnly === true
-    ? checkIdleOnlyCommandUnderLock(command, deps)
-    : Effect.void;
+);
 
 const isIdleOnlySkippedError = Schema.is(OrchestratorIdleOnlySkippedError);
 
