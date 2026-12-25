@@ -242,6 +242,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
   private readonly translate: M = (message) => (this.deps.translate ?? mSource)(message);
 
+  private get shownTarget(): Target | null {
+    return this.nextTarget ?? this.target;
+  }
+
   private errorText(error: unknown, fallback: string): string {
     return errorDisplayMessage(error, this.translate) ?? this.translate(fallback);
   }
@@ -448,7 +452,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.syncActiveSnapshot(generation);
     } catch (error) {
       if (generation !== this.sessionGeneration || abort.signal.aborted) return;
-      const failedTarget = this.nextTarget ?? this.target;
+      const failedTarget = this.shownTarget;
       this.teardownResources();
       this.publish({
         phase: "error",
@@ -468,19 +472,19 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
    * earlier thread's last send is counted in `pendingSends`.
    */
   async retarget(next: Target): Promise<void> {
-    const current = this.nextTarget ?? this.target;
+    const current = this.shownTarget;
     if (this.mode !== "text" || !current || !isLiveVoiceActive(this.snapshot)) return;
     if (matchesLiveVoiceTarget(current, next.environmentId, next.threadId)) return;
 
     const { fsm, vadClient, sessionGeneration: generation } = this;
     if (!fsm || !vadClient) {
       this.target = next;
-      this.publish({ ...this.snapshot, target: next });
+      this.publish({ ...this.snapshot, target: next, error: null });
       return;
     }
 
     this.nextTarget = next;
-    this.publish({ ...this.snapshot, target: next });
+    this.publish({ ...this.snapshot, target: next, error: null });
     this.pendingMove ??= vadClient
       .flush()
       .catch(() => undefined)
@@ -809,7 +813,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   }
 
   private reportError(target: Target, message: string): void {
-    if (matchesLiveVoiceTarget(this.target, target.environmentId, target.threadId)) {
+    if (matchesLiveVoiceTarget(this.shownTarget, target.environmentId, target.threadId)) {
       this.publish({ ...this.snapshot, error: message });
     }
     this.deps.notifyError(message);
@@ -967,7 +971,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private failSession(message: string, generation: number): void {
     if (generation !== this.sessionGeneration || this.pendingHangUp) return;
     const target = this.target;
-    const failedTarget = this.nextTarget ?? target;
+    const failedTarget = this.shownTarget;
     const mode = this.mode;
     const fsm = this.fsm;
     this.sessionGeneration += 1;
@@ -1045,7 +1049,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.publish({
       phase,
       mode: this.mode,
-      target: this.nextTarget ?? this.target,
+      target: this.shownTarget,
       hasBufferedSpeech: seg.hasBufferedSpeech,
       pendingSends: this.pendingSends,
       assistantPlayback: this.assistantPlayback,

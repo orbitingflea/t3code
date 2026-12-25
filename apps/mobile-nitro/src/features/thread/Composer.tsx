@@ -1821,12 +1821,26 @@ export const Composer = memo(function Composer(props: {
         enabled={canOperate}
       />
     );
+  const hangUpButton = liveHere ? (
+    <RoundButton
+      icon="phone.down.fill"
+      title={m(msg("Hang up"))}
+      onPress={() => {
+        hungUpAt.current = Date.now();
+        liveVoiceSession.hangUp();
+      }}
+      filled={showHangUp}
+      large={usesLargeControls}
+      tone="danger"
+    />
+  ) : null;
   const trailingControls = (
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
+      {showHangUp ? null : hangUpButton}
       {voiceButton === null ? null : voiceButton.mode === "dictation" ? (
         <VoiceButton
           icon={
@@ -1872,17 +1886,7 @@ export const Composer = memo(function Composer(props: {
           onSend={sendDictation}
         />
       ) : showHangUp ? (
-        <RoundButton
-          icon="phone.down.fill"
-          title={m(msg("Hang up"))}
-          onPress={() => {
-            hungUpAt.current = Date.now();
-            liveVoiceSession.hangUp();
-          }}
-          filled
-          large={usesLargeControls}
-          tone="danger"
-        />
+        hangUpButton
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"

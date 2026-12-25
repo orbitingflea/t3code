@@ -32,7 +32,7 @@ A few things to know:
 - When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.
 - On web and desktop, select a passage in the thread before you speak to ask about it.
 - On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
-- To hang up, press the red button where **Send** usually is. If the agent is still working, the button then becomes **Stop**. While your draft has text or attachments it is **Send**.
+- To hang up, press the red button where **Send** usually is. If the agent is still working, the button then becomes **Stop**. While your draft has text or attachments it is **Send**, and the voice button beside it hangs up.
 - Live voice follows you. Open another thread and T3 Code sends what you have said so far to the old thread, then listens in the new one. Settings, other apps, and a locked phone do not interrupt it.
 - A voice call stays with its thread when you open another one. Starting a call in another thread ends the first one.
 - Away from the thread you are talking to, use the bar at the top on web and desktop to mute, hang up, or go back to it. On mobile, a small control at the edge of the screen hangs up.

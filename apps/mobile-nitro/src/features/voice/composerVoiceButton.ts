@@ -56,7 +56,7 @@ export function useComposerVoiceButton(input: {
     liveVoiceAvailable: liveAvailable,
     activeLiveMode: null,
   });
-  // Hang up takes the send button's place, so a second button for it would only crowd the row.
+  // The composer shows its hang-up button instead.
   if (effectiveMode === null || input.liveHere) return null;
   if (!dictation.shown && !dictation.active && !liveAvailable) return null;
 
