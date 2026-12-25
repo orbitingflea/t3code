@@ -210,6 +210,7 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
   readonly getRuntimeScope: () => Scope.Closeable | undefined;
   readonly hasOpenRequests: () => Effect.Effect<boolean>;
   readonly clearOpenAgentRequests: () => void;
+  readonly clearAgentRequests: () => void;
   readonly isAwaitedTool: (tool: AcpToolCallState) => boolean;
   readonly isDaemonTool: (tool: AcpToolCallState) => boolean;
   readonly isSubagentTool: (tool: AcpToolCallState) => boolean;
@@ -440,6 +441,8 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     boolean,
     AcpForegroundIdleContainmentError
   >;
+  /** Drops what the agent sent on its own, unless a released prompt still owns it. */
+  readonly abandonRefusedTurnStart: (sessionId: string) => Effect.Effect<void>;
   readonly handleRollback: (sessionId: string | null) => Effect.Effect<void>;
   readonly handleSessionFinalizer: () => Effect.Effect<boolean>;
 }
@@ -1140,6 +1143,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     | "rememberPendingWakeFailure"
     | "consumePendingWakeFailure"
     | "clearPendingWakeFailure"
+    | "abandonRefusedTurnStart"
     | "awaitStoppingTeardown"
     | "countUserInputsBeforePrompt"
     | "prepareFenceBeforeUserPrompt"
@@ -1647,6 +1651,24 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       return true;
     }),
 
+    abandonRefusedTurnStart: (sessionId) =>
+      host.runtimeCallbackPermit.withPermit(
+        Effect.gen(function* () {
+          if (getOpenSlot(sessionId) !== undefined) return;
+          yield* host.continuationPermit.withPermit(
+            Effect.gen(function* () {
+              yield* Ref.set(host.stoppedRunQuarantine, true);
+              yield* Ref.set(host.continuationRequested, false);
+              yield* Ref.update(host.continuationGeneration, (value) => value + 1);
+              yield* Ref.set(host.wakeBuffer, []);
+              yield* host.resetWakeReports;
+            }),
+          );
+          host.clearAgentRequests();
+          yield* host.cancelPendingRuntimeRequests();
+        }),
+      ),
+
     handleRollback: Effect.fnUntraced(function* (sessionId) {
       if (sessionId !== null) {
         pendingWakeFailureBySessionId.delete(sessionId);
@@ -1759,7 +1781,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       const earlyContext = yield* Effect.sync(() => {
         const initialNativeMetadata = resolveInitialMetadata(
           sessionId,
-          turnInput.providerThread.nativeMetadata,
+          stripPendingWakeFailureMetadata(turnInput.providerThread.nativeMetadata),
         );
         const latestContextUsage = resolveContextUsage(
           sessionId,
@@ -2035,6 +2057,7 @@ export interface AcpForegroundIdleAdapterControllerInput<
   AcpForegroundIdleHost<Turn>,
   | "hasOpenRequests"
   | "clearOpenAgentRequests"
+  | "clearAgentRequests"
   | "isAwaitedTool"
   | "isDaemonTool"
   | "isSubagentTool"
@@ -2054,7 +2077,7 @@ export interface AcpForegroundIdleAdapterControllerInput<
   readonly pendingRuntimeRequests: Ref.Ref<PendingRequests>;
   readonly pendingWirePrompts: { clear(): void };
   readonly openAgentRequests: () => Set<string>;
-  readonly agentRequests: ReadonlySet<unknown>;
+  readonly agentRequests: { readonly size: number; readonly clear: () => void };
   readonly detachedUnawaitedTools: Ref.Ref<ReadonlyMap<string, Turn>>;
   readonly carryoverSubagents: Ref.Ref<Carryover | null>;
   readonly idleOutlivingSubagents: ReadonlyMap<string, ReadonlyMap<string, Subagent>>;
@@ -2117,6 +2140,7 @@ export function createAcpForegroundIdleAdapterController<
     clearOpenAgentRequests: () => {
       input.openAgentRequests().clear();
     },
+    clearAgentRequests: () => input.agentRequests.clear(),
     quarantineNativeTransport: (generation) =>
       Effect.sync(() => {
         input.pendingWirePrompts.clear();

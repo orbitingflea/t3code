@@ -26,7 +26,8 @@ export interface AcpIdlePinNonTerminalInput {
 }
 
 export interface AcpIdlePinTracker {
-  readonly sessionId: string | null;
+  /** Forgets everything tracked for another session. */
+  syncSession(sessionId: string): void;
   observeNonTerminal(input: AcpIdlePinNonTerminalInput): void;
   observeTerminal(sessionId: string, toolCallId: string): void;
   isTracked(sessionId: string | null, toolCallId: string): boolean;
@@ -63,9 +64,7 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
   };
 
   return {
-    get sessionId() {
-      return currentSessionId;
-    },
+    syncSession,
 
     observeNonTerminal(input) {
       syncSession(input.sessionId);
@@ -227,7 +226,14 @@ export function makeAcpIdlePinStateProbe(input: {
   };
 }
 
-export const runWithLiveIdlePinIngress = Effect.fnUntraced(function* <E, R>(input: {
+export const runWithLiveIdlePinIngress = Effect.fnUntraced(function* <
+  E,
+  R,
+  Turn extends {
+    readonly nativeThreadId: string;
+    readonly tools: ReadonlyMap<string, AcpToolCallState>;
+  },
+>(input: {
   readonly tracker: AcpIdlePinTracker;
   readonly notification: EffectAcpSchema.SessionNotification;
   readonly toolKeepsSessionAlive?: ((toolCall: AcpToolCallState) => boolean) | undefined;
@@ -235,9 +241,7 @@ export const runWithLiveIdlePinIngress = Effect.fnUntraced(function* <E, R>(inpu
   readonly stoppedRunQuarantine: Ref.Ref<boolean>;
   readonly activeSessionId: Ref.Ref<string | null>;
   readonly loadingSessionId: Ref.Ref<string | null>;
-  readonly readActiveTurnTools: (
-    rootSessionId: string,
-  ) => Effect.Effect<ReadonlyMap<string, AcpToolCallState> | undefined>;
+  readonly activeTurn: Ref.Ref<Turn | null>;
   readonly run: Effect.Effect<void, E, R>;
 }) {
   const { toolKeepsSessionAlive, notification } = input;
@@ -258,10 +262,11 @@ export const runWithLiveIdlePinIngress = Effect.fnUntraced(function* <E, R>(inpu
   if (toolKeepsSessionAlive !== undefined) {
     const rootSessionId = yield* isEligible;
     if (rootSessionId !== null) {
+      const turn = yield* Ref.get(input.activeTurn);
       terminalIds = observeLiveIdlePinIngressBefore({
         tracker: input.tracker,
         notification,
-        existingTools: yield* input.readActiveTurnTools(rootSessionId),
+        existingTools: turn?.nativeThreadId === rootSessionId ? turn.tools : undefined,
         nowMs: yield* Clock.currentTimeMillis,
         normalizeToolCall: input.normalizeToolCall,
         toolKeepsSessionAlive,
