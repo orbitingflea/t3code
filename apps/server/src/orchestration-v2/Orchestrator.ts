@@ -16558,9 +16558,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
     } as const;
     if (stop !== null) {
-      // The first Stop names who stopped the run; a later one only holds the queue again.
+      // The first Stop names who stopped the run; a later one only holds the queue again,
+      // with no provider turn because it interrupts none.
       const { queueContinues: _, ...held } = stop;
-      yield* emit(events, command)({ ...stopEvent, payload: { ...held, updatedAt: now } });
+      yield* emit(
+        events,
+        command,
+      )({ ...stopEvent, payload: { ...held, providerTurnId: null, updatedAt: now } });
       return;
     }
     yield* emit(
