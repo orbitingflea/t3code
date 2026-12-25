@@ -80,6 +80,7 @@ import {
   CodexProviderCapabilities,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
+import * as AgentPullRequestEnds from "../../orchestration-v2/AgentPullRequestEnds.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -577,6 +578,7 @@ function makeSessionManagerTestLayer(options: {
           layerIngestor,
           layerStores,
           ProviderInstallationGate.layer,
+          AgentPullRequestEnds.layer,
           ThreadViewers.layer,
           Layer.succeed(HostProcess.Environment, options.env),
         ),

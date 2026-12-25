@@ -18,7 +18,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../../config.ts";
 import * as CheckoutCloner from "../../vcs/CheckoutCloner.ts";
 import type * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
-import { makeWorktreeCheckoutCache } from "../../vcs/worktreeCheckoutCache.ts";
+import {
+  makeWorktreeCheckoutCache,
+  type PreparedCheckout,
+} from "../../vcs/worktreeCheckoutCache.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import { makeCheckoutCacheLedger, type RecordedFolder } from "./checkoutCacheLedger.ts";
 import {
@@ -99,6 +102,11 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
       apply: (_retention: CheckoutCacheRetention) => Effect.void,
       select: (_worktreesDirectorySetting: string): Effect.Effect<CheckoutCacheLease | undefined> =>
         Effect.undefined,
+      prepare: (
+        _cwd: string,
+        _refName: string,
+      ): Effect.Effect<PreparedCheckout, never, Scope.Scope> =>
+        Effect.succeed(Effect.succeed(null)),
     };
   }
   const fileSystem = yield* FileSystem.FileSystem;
@@ -526,5 +534,18 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     return root === current.observed.root ? current.site.lease : undefined;
   });
 
-  return { apply, select };
+  const prepare: CheckoutCache["prepare"] = Effect.fn("WorktreeCheckoutSites.prepare")(
+    function* (cwd, refName) {
+      let current = yield* Ref.get(state);
+      if ((yield* staleSetting(current, "")) !== undefined) {
+        current = yield* settle("");
+      }
+      if (current._tag === "AnyLocation" || current._tag === "OnRoot") {
+        return yield* current.site.cache.prepare(cwd, refName);
+      }
+      return Effect.succeed(null);
+    },
+  );
+
+  return { apply, select, prepare };
 });

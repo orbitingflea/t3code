@@ -747,7 +747,6 @@ export async function saveRecording(wav: Uint8Array<ArrayBuffer>): Promise<Draft
   };
 }
 
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
 export async function addRecordingToDraft(
   key: string,
   environmentId: EnvironmentId,
@@ -762,9 +761,6 @@ export async function addRecordingToDraft(
   setDraft(key, environmentId, [...existing, recording]);
 }
 
-/** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
-export const addPastedImages = trackImport(importPastedImages);
-=======
 const STAGED_PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
 
 /** The iOS editor stages a pasted document as `<uuid>-<name>` and a pasted image as `pasted-<uuid>.<extension>`. */
@@ -777,7 +773,6 @@ function pastedFileName(stagedName: string): string | null {
  * and documents pasted from other iOS apps join it as files.
  */
 export const addPastedImages = trackImport("paste", importPastedImages);
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 
 async function importPastedImages(
   input: {

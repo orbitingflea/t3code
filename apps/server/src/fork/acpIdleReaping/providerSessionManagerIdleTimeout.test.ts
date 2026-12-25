@@ -24,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import * as AgentPullRequestEnds from "../../orchestration-v2/AgentPullRequestEnds.ts";
 import * as CommandOutputHub from "../../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -183,6 +184,7 @@ function makeTestLayer(options: {
           layerMcpRegistry,
           layerStores,
           ProviderInstallationGate.layer,
+          AgentPullRequestEnds.layer,
           ThreadViewers.layer,
         ),
       ),

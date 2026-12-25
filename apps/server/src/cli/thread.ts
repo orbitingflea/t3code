@@ -14,19 +14,12 @@ import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isOrchestrationV2TerminalRunStatus } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
-  type OrchestratorMcpThreadListItem,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadPullRequest,
   type OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
-=======
-  OrchestratorMcpThreadWaitResult,
-  type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListRow,
-  type OrchestratorMcpThreadRun,
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
   OrchestratorMcpThreadWaitResult,
@@ -50,11 +43,7 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-=======
 
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";

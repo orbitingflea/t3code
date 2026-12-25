@@ -173,11 +173,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
-import { type OpenFileOptions, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-=======
-import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+import {
+  type OpenFileOptions,
+  rightPanelHostRef,
+  startPanelOpen,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -1297,24 +1298,19 @@ function useChatMarkdownState(
     const panelRef = rightPanelHostRef(threadRef);
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
-    return (async () => {
-=======
     const openPanel = startPanelOpen();
-    void (async () => {
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+    return (async () => {
       const match = await findWorkspaceFileMatch(fileLinkMeta);
       if (
         scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
         useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
       )
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
         return null;
-      return openAt(match ?? panelPath);
-=======
-        return;
-      openPanel(() => openAt(match === null ? panelPath : projectPanelPath(match)));
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+      let opened: OpenedSurface = null;
+      openPanel(() => {
+        opened = openAt(match === null ? panelPath : projectPanelPath(match));
+      });
+      return opened;
     })();
   };
   // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link

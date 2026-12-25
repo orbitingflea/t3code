@@ -45,7 +45,7 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
+  const openPanel = startPanelOpen();
   const canOpenInSystemBrowser = canOpenUrlInSystemBrowser(
     input.threadRef.environmentId,
     input.url,
@@ -57,15 +57,6 @@ export async function openTerminalLinkInPreview<E>(
     canOpenInApp: input.threadRef.threadId.length > 0 && canOpenLinksInApp(input.threadRef),
     canOpenInSystemBrowser,
   });
-=======
-  const openPanel = startPanelOpen();
-  const supportsPreview =
-    !input.forceBrowser &&
-    isWebUrl(input.url) &&
-    isPreviewAvailableFor(input.threadRef.environmentId) &&
-    input.threadRef.threadId.length > 0 &&
-    (await resolveBrowserLinkTargetPreference()) === "app";
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 
   if (target !== "app") {
     input.fallbackToBrowser();

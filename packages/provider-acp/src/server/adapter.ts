@@ -1429,11 +1429,11 @@ const instructionDigest = (text: string) =>
 
 // Few states exist, so each block is built and hashed once per process instead of on every send.
 const instructionStateDigests = new Map<string, string>();
-const instructionStateDigest = (state: T3AcpInstructionState) => {
-  const key = JSON.stringify(state);
+const instructionStateDigest = (state: T3AcpInstructionState, provider?: string) => {
+  const key = JSON.stringify([provider ?? null, state]);
   let digest = instructionStateDigests.get(key);
   if (digest === undefined) {
-    digest = instructionDigest(t3AcpInstructions(state));
+    digest = instructionDigest(t3AcpInstructions(state, provider));
     instructionStateDigests.set(key, digest);
   }
   return digest;
@@ -3951,6 +3951,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           compactionMarkers,
           events,
           getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
+          withDeliveredInstructions,
         });
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
@@ -11847,33 +11848,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             messageText,
             turnInput.message.attachments,
           );
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
-=======
-          // Read delivery state after the awaits above, so a compaction that lands
-          // while the prompt is prepared still resends the notes in this prompt.
-          yield* restoreDeliveredInstructions(sessionId, turnInput.providerThread);
-          const delivered = (yield* Ref.get(deliveredInstructions)).get(sessionId);
-          const instructionsDigest = instructionStateDigest(instructionState);
-          const hasInstructions =
-            delivered?.instructions?.landed === true &&
-            delivered.instructions.digest === instructionsDigest;
-          const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
-          const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
-          const appContextEntries = unsentAcpAppContext(
-            turnInput.appContext,
-            deliveredContext,
-            isNativeSlashCommand,
-          );
-          const text = isNativeSlashCommand
-            ? messageText
-            : t3AcpPromptWithInstructions({
-                prompt: messageText,
-                state: instructionState,
-                ...(!hasInstructions || compactionMarker !== undefined
-                  ? {}
-                  : { previousState: instructionState }),
-              });
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
           const sessionSetup = yield* Ref.get(activeSessionSetup);
           // The live value includes the agent's default; only the spec's category is named as effort.
           const thoughtLevel = (yield* runtime.getConfigOptions).find(
@@ -11890,9 +11864,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
           });
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
           if (isOptedIn && flavor.readPromptHistoryEpoch !== undefined) {
-            return yield* promptDelivery.resolvePromptParts({
+            const deliveredParts = yield* promptDelivery.resolvePromptParts({
               sessionId,
               runtime,
               messageText,
@@ -11904,10 +11877,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               trimPromptText: Boolean(flavor.buildAttachmentPrompt),
               formatAppContextEntry: formatAcpAppContextEntry,
             });
+            return {
+              ...deliveredParts,
+              sentInstructions: {} as AcpDeliveredInstructions,
+            };
           }
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
-          const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
+          yield* restoreDeliveredInstructions(sessionId, turnInput.providerThread);
+          const delivered = (yield* Ref.get(deliveredInstructions)).get(sessionId);
+          const instructionsDigest = instructionStateDigest(instructionState, driver);
+          const hasInstructions =
+            delivered?.instructions?.landed === true &&
+            delivered.instructions.digest === instructionsDigest;
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
           const appContextEntries = unsentAcpAppContext(
@@ -11921,13 +11903,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 prompt: messageText,
                 state: instructionState,
                 provider: driver,
-                ...(previousInstructionState === undefined || compactionMarker !== undefined
+                ...(!hasInstructions || compactionMarker !== undefined
                   ? {}
-                  : { previousState: previousInstructionState }),
+                  : { previousState: instructionState }),
               });
-=======
           const runtimeInstructionsDigest = runtimeInstructionDigest(runtimeInstructions);
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&
@@ -12138,21 +12118,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     } else {
                       rollbackOfferedAppContext();
                     }
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
-                    yield* Ref.update(compactionMarkers, (current) => {
-                      if (promptParts?.instructionState === undefined) return current;
-                      const observedMarker = promptParts.compactionMarker;
-                      if (
-                        observedMarker === undefined ||
-                        current.get(context.nativeThreadId) !== observedMarker
-                      ) {
-                        return current;
-                      }
-                      const updated = new Map(current);
-                      updated.delete(context.nativeThreadId);
-                      return updated;
-                    });
-=======
                     const remindedAfterCompaction = yield* Ref.modify(
                       compactionMarkers,
                       (current): [boolean, Map<string, symbol>] => {
@@ -12176,7 +12141,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     ) {
                       yield* publishProviderThreadState(context.nativeThreadId, null);
                     }
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
                   } else {
                     if (settle.promptParts !== null) yield* rejectOpeningInstructions(context);
                     rollbackOfferedAppContext();
@@ -14382,15 +14346,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       },
                       nativeConversationHeadRef: null,
                       nativeMetadata: {
-<<<<<<< 0ed3f5bf6a30b168638d64ede6ef2f9a208b44b2
                         ...stripPendingWakeFailureMetadata(
-                          isOptedIn
-                            ? stripAcpPromptDelivery(rollbackInput.providerThread.nativeMetadata)
-                            : rollbackInput.providerThread.nativeMetadata,
+                          isOptedIn ? stripAcpPromptDelivery(nativeMetadata) : nativeMetadata,
                         ),
-=======
-                        ...nativeMetadata,
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
                         itemIdentityVersion: 2 as const,
                       },
                       status: "idle" as const,
