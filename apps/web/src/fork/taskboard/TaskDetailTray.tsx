@@ -2,6 +2,7 @@ import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ChevronRightIcon, XIcon } from "lucide-react";
 
+import ChatMarkdown from "../../components/ChatMarkdown";
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
@@ -13,7 +14,6 @@ import {
   taskIdentityKey,
   useTaskboardUiStore,
 } from "./anytaskState";
-import { TaskboardMarkdown } from "./taskboardMarkdown";
 
 export function taskOverview(task: AnytaskSummary): string | null {
   return task.overview !== null && task.overview.trim().length > 0 ? task.overview : null;
@@ -89,7 +89,15 @@ function TaskBodyDetail(props: {
 
   return (
     <div className="min-w-0 border-border/50 border-t pt-2">
-      <TaskboardMarkdown text={result.detail.body} threadRef={threadRef} />
+      <ChatMarkdown
+        text={result.detail.body}
+        cwd={undefined}
+        // Task text belongs to no folder; `~/` links still need a base to resolve.
+        imageBaseDir="/"
+        threadRef={threadRef}
+        assistantReply
+        className="text-foreground text-xs leading-relaxed"
+      />
     </div>
   );
 }

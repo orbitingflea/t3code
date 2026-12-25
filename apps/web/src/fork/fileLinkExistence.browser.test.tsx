@@ -196,7 +196,6 @@ vi.mock(import("@effect/atom-react"), async (original) => {
 
 import ChatMarkdown from "../components/ChatMarkdown";
 import { WorkspaceMutationIdContext } from "../components/chat/ChatMarkdownMedia";
-import { TaskboardMarkdown } from "./taskboard/taskboardMarkdown";
 
 const ENV_ID = EnvironmentId.make("env-verify-links");
 const THREAD_REF = {
@@ -515,28 +514,30 @@ describe("VerifiedFileLink in ChatMarkdown", () => {
     expect(screen.container.querySelectorAll("code")).toHaveLength(0);
   });
 
-  it("verifies host file links inside TaskboardMarkdown without flashing chips", async () => {
+  it("verifies host file links under the home folder and keeps relative links plain without a workspace", async () => {
     using env = setupHarness({ homeDirectory: "/home/dev" });
     env.setMetadata("/home/dev/exists.md", AsyncResult.success({ kind: "file", byteLength: 10 }));
     env.setMetadata("/home/dev/missing.md", AsyncResult.success(null));
+    env.setMetadata("/README.md", AsyncResult.success(null));
     env.setMetadata("/home/dev/exists.ts", AsyncResult.success({ kind: "file", byteLength: 10 }));
     env.setMetadata("/home/dev/missing.ts", AsyncResult.success(null));
 
     const markdown =
-      "See [notes](~/exists.md), [missing notes](~/missing.md), `~/exists.ts`, and `~/missing.ts`.";
+      "See [notes](~/exists.md), [missing notes](~/missing.md), `~/exists.ts`, `~/missing.ts`, and [readme](README.md).";
 
     await using screen = await renderWithRegistry(
       env.registry,
-      <TaskboardMarkdown text={markdown} threadRef={THREAD_REF} />,
+      <ChatMarkdown text={markdown} cwd={undefined} imageBaseDir="/" threadRef={THREAD_REF} />,
     );
 
-    const chipHrefs = Array.from(
-      screen.container.querySelectorAll<HTMLAnchorElement>("a.chat-markdown-file-link"),
+    const linkHrefs = Array.from(
+      screen.container.querySelectorAll<HTMLAnchorElement>("a[href]"),
     ).map((el) => el.getAttribute("href"));
-    expect(chipHrefs).toEqual(["/home/dev/exists.md", "/home/dev/exists.ts"]);
+    expect(linkHrefs).toEqual(["/home/dev/exists.md", "/home/dev/exists.ts"]);
 
     // Missing markdown link stays plain text; missing inline code keeps original ~/ path in <code>.
     expect(screen.container.textContent).toContain("missing notes");
+    expect(screen.container.textContent).toContain("readme");
     expect(screen.container.querySelector('a[href*="missing"]')).toBeNull();
     expect(
       Array.from(screen.container.querySelectorAll("code")).map((el) => el.textContent),
