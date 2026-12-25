@@ -105,7 +105,12 @@ function poolBaseUrl(raw: string): URL | undefined {
 /** Canonical origin and endpoint for a quota pool source URL, or undefined if invalid. */
 export function quotaPoolEndpoint(raw: string) {
   const base = poolBaseUrl(raw);
-  return base && { origin: base.origin, endpoint: base.href.replace(/\/+$/, "") };
+  return (
+    base && {
+      origin: base.origin,
+      endpoint: `${base.origin}${base.pathname.replace(/\/+$/, "")}`,
+    }
+  );
 }
 
 export const makeQuotaPoolApi = Effect.gen(function* () {

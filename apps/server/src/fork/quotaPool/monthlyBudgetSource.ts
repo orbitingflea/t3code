@@ -101,8 +101,10 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
       return yield* runCommand(command).pipe(
         Effect.tap((budgets) => Ref.set(lastRead, { atMs: nowMs, budgets })),
         Effect.catch((error) => {
-          if (last.budgets.length === 0) return Effect.succeed([unreadBudget(now, error)]);
-          const budgets = last.budgets.map((budget) => ({ ...budget, error }));
+          const budgets =
+            last.budgets.length === 0
+              ? [unreadBudget(now, error)]
+              : last.budgets.map((budget) => ({ ...budget, error }));
           return Ref.set(lastRead, { atMs: last.atMs, budgets }).pipe(Effect.as(budgets));
         }),
       );
