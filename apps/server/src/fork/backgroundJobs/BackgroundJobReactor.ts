@@ -144,6 +144,8 @@ const make = Effect.gen(function* () {
       detail: record.command,
     };
 
+    if (!(yield* jobs.isPending(record.id))) return;
+
     const dispatched = yield* threads
       .dispatch({
         type: "message.dispatch",

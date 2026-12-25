@@ -156,6 +156,8 @@ export interface BackgroundJobServiceShape {
     readonly threadId: ThreadId;
     readonly id: string;
   }) => Effect.Effect<StoppedBackgroundJob, BackgroundJobNotFoundError | BackgroundJobStartError>;
+  readonly stopForThread: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly isPending: (id: string) => Effect.Effect<boolean>;
   readonly inspectPending: () => Effect.Effect<ReadonlyArray<InspectedBackgroundJob>>;
   readonly markDelivered: (input: {
     readonly record: BackgroundJobRecord;
@@ -257,6 +259,8 @@ const makeWithPendingWork = Effect.gen(function* () {
     string,
     { readonly threadId: ThreadId; readonly task: OrchestrationV2PendingBackgroundTask } | null
   >();
+  // Tracks spawns that have not yet published so thread-wide stops cannot race past handoff.
+  const inFlightSpawns = new Map<ThreadId, Set<{ cancelled: boolean }>>();
 
   const addPendingRecord = (record: BackgroundJobRecord) => {
     pending.set(record.id, { threadId: record.threadId, task: toPendingBackgroundTask(record) });
@@ -379,6 +383,17 @@ const makeWithPendingWork = Effect.gen(function* () {
     input: JobInput,
     limits?: BashLimits.ResolvedBashLimits,
   ) {
+    const spawnToken = { cancelled: false };
+    const threadSpawns = inFlightSpawns.get(input.threadId) ?? new Set<{ cancelled: boolean }>();
+    threadSpawns.add(spawnToken);
+    inFlightSpawns.set(input.threadId, threadSpawns);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        threadSpawns.delete(spawnToken);
+        if (threadSpawns.size === 0) inFlightSpawns.delete(input.threadId);
+      }),
+    );
+
     if (platform === "win32") {
       return yield* new BackgroundJobStartError({
         message: "Server background jobs need a POSIX host.",
@@ -484,6 +499,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       }),
     );
 
+    if (spawnToken.cancelled) return yield* Effect.interrupt;
     const startedAt = DateTime.formatIso(yield* DateTime.now);
     const handle = yield* spawner
       .spawn(
@@ -554,11 +570,20 @@ const makeWithPendingWork = Effect.gen(function* () {
         ),
       );
     const publish = Effect.gen(function* () {
+      if (spawnToken.cancelled) return false;
       yield* persist(record);
       yield* handle.unref.pipe(Effect.orDie, Effect.asVoid);
       handedOff = true;
       addPendingRecord(record);
-    }).pipe(Effect.uninterruptible);
+      if (spawnToken.cancelled) {
+        yield* stopRecord(record);
+        return false;
+      }
+      return true;
+    }).pipe(
+      Effect.uninterruptible,
+      Effect.flatMap((published) => (published ? Effect.void : Effect.interrupt)),
+    );
     const started: StartedBackgroundJob = {
       id,
       logPath: paths.logPath,
@@ -576,11 +601,16 @@ const makeWithPendingWork = Effect.gen(function* () {
 
   const start: BackgroundJobServiceShape["start"] = Effect.fn("BackgroundJobService.start")(
     function* (input) {
-      const job = yield* spawn(input);
-      yield* job.publish;
-      return job.started;
+      const runId = input.caller.runId ?? input.backgroundRunId;
+      const launch = Effect.scoped(
+        Effect.gen(function* () {
+          const job = yield* spawn(input);
+          yield* job.publish;
+          return job.started;
+        }),
+      );
+      return runId == null ? yield* launch : yield* foreground.run(input.threadId, runId, launch);
     },
-    Effect.scoped,
   );
 
   const bash: BackgroundJobServiceShape["bash"] = Effect.fn("BackgroundJobService.bash")(
@@ -769,9 +799,117 @@ const makeWithPendingWork = Effect.gen(function* () {
     } satisfies StoppedBackgroundJob;
   }, Effect.uninterruptible);
 
+  const stopRecord = Effect.fn("BackgroundJobService.stopRecord")(function* (
+    record: BackgroundJobRecord,
+  ) {
+    if (!needsInspection(record)) {
+      pending.delete(record.id);
+      return;
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    const inspected = yield* inspectRecord(record, nowMs);
+    if (inspected.state.kind === "stopped") {
+      pending.delete(record.id);
+      return;
+    }
+
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const updated: BackgroundJobRecord =
+      inspected.state.kind === "exited"
+        ? {
+            ...inspected.record,
+            exitCode: inspected.state.exitCode,
+            finishedAt: record.finishedAt ?? nowIso,
+            deliveredAt: nowIso,
+          }
+        : {
+            ...record,
+            stoppedAt: nowIso,
+            finishedAt: nowIso,
+            deliveredAt: nowIso,
+          };
+    yield* writeRecord(updated).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
+          jobId: record.id,
+          threadId: record.threadId,
+          cause,
+        }),
+      ),
+    );
+    pending.delete(updated.id);
+
+    if (inspected.state.kind === "exited") {
+      if (inspected.record.limitFailure && record.unit && agentScope.exitReason) {
+        yield* agentScope.exitReason(record.unit, true).pipe(Effect.ignore({ log: true }));
+      }
+      return;
+    }
+
+    if (record.unit !== undefined) {
+      if (agentScope.reapScope) {
+        const result = yield* agentScope.reapScope(record.unit);
+        if (!result.reaped) {
+          yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
+            jobId: record.id,
+            threadId: record.threadId,
+            unit: record.unit,
+          });
+          yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
+        }
+      } else {
+        yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
+      }
+      if (record.limits && agentScope.exitReason) {
+        yield* agentScope.exitReason(record.unit, true).pipe(Effect.ignore({ log: true }));
+      }
+    } else if (record.pid !== undefined) {
+      yield* Effect.sync(() => terminateDetachedPid(record.pid!));
+    }
+  }, Effect.uninterruptible);
+
+  const stopForThread: BackgroundJobServiceShape["stopForThread"] = Effect.fn(
+    "BackgroundJobService.stopForThread",
+  )(function* (threadId) {
+    for (const token of inFlightSpawns.get(threadId) ?? []) token.cancelled = true;
+    if (nextHistoryScan === 0) yield* inspectPending();
+
+    const candidateIds: Array<string> = [];
+    for (const [id, entry] of pending) {
+      if (entry === null || entry.threadId === threadId) candidateIds.push(id);
+    }
+
+    yield* Effect.forEach(
+      candidateIds,
+      (id) =>
+        Effect.gen(function* () {
+          const record = yield* store.readRecord(id);
+          if (!record) {
+            pending.delete(id);
+            return;
+          }
+          if (record.threadId !== threadId) return;
+          yield* stopRecord(record);
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("background-jobs.thread-stop-failed", {
+              jobId: id,
+              threadId,
+              cause,
+            }),
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+  }, Effect.uninterruptible);
+
+  const isPending: BackgroundJobServiceShape["isPending"] = (id) =>
+    Effect.sync(() => pending.get(id) !== undefined);
+
   const markDelivered: BackgroundJobServiceShape["markDelivered"] = Effect.fn(
     "BackgroundJobService.markDelivered",
   )(function* (input) {
+    if (pending.get(input.record.id) === undefined) return;
     const updated: BackgroundJobRecord = {
       ...input.record,
       exitCode: input.exitCode,
@@ -808,12 +946,17 @@ const makeWithPendingWork = Effect.gen(function* () {
       bash,
       list,
       stop,
+      stopForThread,
+      isPending,
       inspectPending,
       markDelivered,
       readLogTail: (id, options) => store.readLogTail(id, options),
     } satisfies BackgroundJobServiceShape,
     pendingWork,
-    foreground,
+    foreground: {
+      ...foreground,
+      stopThreadJobs: stopForThread,
+    },
   };
 });
 

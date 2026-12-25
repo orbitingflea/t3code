@@ -396,3 +396,49 @@ it.effect(
       }),
     ),
 );
+
+it.effect("skips waking a thread whose pending jobs were stopped by stopForThread", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const stoppedThread = ThreadId.make("thread-stopped-by-service");
+      const activeThread = ThreadId.make("thread-still-active");
+      const threads = makeFakeThreads(
+        new Map([
+          [stoppedThread, makeThreadShell(stoppedThread)],
+          [activeThread, makeThreadShell(activeThread)],
+        ]),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedJobOnDisk({
+          record: {
+            id: "job_stopped_before_sweep",
+            threadId: stoppedThread,
+            command: "echo stopped",
+            cwd: dir,
+            startedAt: "2026-12-12T20:00:00.000Z",
+          },
+          exitFile: "0\n",
+        });
+        yield* seedJobOnDisk({
+          record: {
+            id: "job_active_thread",
+            threadId: activeThread,
+            command: "echo active",
+            cwd: dir,
+            startedAt: "2026-12-12T20:00:00.000Z",
+          },
+          exitFile: "0\n",
+        });
+
+        const service = yield* BackgroundJobService;
+        const reactor = yield* BackgroundJobReactor;
+        yield* service.stopForThread(stoppedThread);
+        yield* reactor.sweep;
+
+        expect(threads.dispatched.map((message) => message.threadId)).toEqual([activeThread]);
+        expect((yield* service.list(stoppedThread))[0]!.delivered).toBe(true);
+      }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
+    }),
+  ),
+);
