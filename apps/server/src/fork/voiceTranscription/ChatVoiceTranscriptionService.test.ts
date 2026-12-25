@@ -6,7 +6,10 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -39,6 +42,7 @@ import {
 } from "@t3tools/shared/fork/liveVoicePrompt";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -49,6 +53,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -74,7 +79,10 @@ import {
   VOICE_TRANSCRIPTION_RETRY_DELAY,
 } from "./voiceTranscriptionRunner.ts";
 import * as ChatVoiceTranscriptionService from "./ChatVoiceTranscriptionService.ts";
-import { prepareVoiceMessageForDelivery } from "./VoiceTurnDelivery.ts";
+import {
+  prepareVoiceMessageForDelivery,
+  undeliveredHistoryAttachments,
+} from "./VoiceTurnDelivery.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
@@ -828,7 +836,7 @@ it.effect(
       });
 
       const layer = makeTestLayer("voice-delivery", baseDir, () =>
-        Effect.succeed("Transcribed before non-audio dispatch"),
+        Effect.succeed("/compact spoken before non-audio dispatch"),
       );
 
       yield* Effect.gen(function* () {
@@ -868,12 +876,87 @@ it.effect(
         assert.strictEqual(resolution._tag, "ready");
         if (resolution._tag === "ready") {
           assert.isFalse(resolution.nativeAudio);
-          assert.strictEqual(resolution.message.text, "Transcribed before non-audio dispatch");
+          assert.strictEqual(
+            resolution.message.text,
+            "\u2060/\u2060compact spoken before non-audio dispatch",
+          );
           assert.deepStrictEqual(resolution.message.attachments, []);
           assert.isUndefined(resolution.message.context);
         }
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stops waiting for a steered recording and keeps it when its turn ends", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-steer-ended-" });
+    const threadId = ThreadId.make("thread-voice-steer-ended");
+    const messageId = MessageId.make("msg-voice-steer-ended");
+    const att = makeVoiceAttachment("thread-voice-steer-ended-att");
+    const layer = makeTestLayer("voice-steer-ended", baseDir, () => Effect.never);
+
+    yield* Effect.gen(function* () {
+      yield* seedProjectAndThread(ProjectId.make("project-voice-steer-ended"), threadId, baseDir);
+      yield* writeVoiceAttachmentFile(att);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-steer-ended"),
+        threadId,
+        messageId,
+        text: "",
+        attachments: [att],
+        dispatchMode: { type: "start_immediately" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+      const message = messages.find((candidate) => candidate.id === messageId)!;
+
+      const active = yield* Ref.make(true);
+      const waiting = yield* Deferred.make<void>();
+      const delivery = yield* prepareVoiceMessageForDelivery({
+        threadId,
+        message,
+        modelSelections: [modelSelection],
+        providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
+        eventSink,
+        projectionStore: projections,
+        isActive: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Ref.get(active))),
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      yield* Ref.set(active, false);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:voice-steer-ended"),
+            threadId,
+            occurredAt: now,
+            type: "provider-turn.updated",
+            payload: {
+              id: ProviderTurnId.make("provider-turn:voice-steer-ended"),
+              providerThreadId: ProviderThreadId.make("provider-thread:voice-steer-ended"),
+              nodeId: NodeId.make("node:voice-steer-ended"),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
+
+      assert.strictEqual((yield* Fiber.join(delivery))._tag, "cancelled");
+      assert.deepStrictEqual(undeliveredHistoryAttachments(message, false), [att]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const failVoiceRun = (threadId: ThreadId, run: OrchestrationV2Run, idPrefix: string) =>
