@@ -1,399 +1,196 @@
 import { isHostFileRootPath } from "@t3tools/shared/hostFileLinks";
-import { fileBasename, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { fileBasename } from "@t3tools/shared/path";
 
 export const PROJECT_LINKS_FILE_PATH = ".t3/links.json";
 
-type ProjectQuickOpenLinkKind = "file" | "url";
+type ProjectLinkKind = "file" | "url";
 
-export interface ProjectQuickOpenLink {
+export interface ProjectLink {
   readonly label: string;
   readonly target: string;
-  readonly kind: ProjectQuickOpenLinkKind;
+  readonly kind: ProjectLinkKind;
 }
 
-export type ProjectQuickOpenLinkValidationError =
-  | "empty_target"
-  | "unsafe_scheme"
-  | "invalid_url"
-  | "invalid_path"
-  | "duplicate_target";
+type ProjectLinkTargetError = "empty_target" | "unsafe_scheme" | "invalid_url" | "invalid_path";
 
-interface ProjectQuickOpenLinkClassificationOptions {
-  readonly cwd?: string | null;
-  readonly kind?: ProjectQuickOpenLinkKind;
+export type ProjectLinkError = ProjectLinkTargetError | "duplicate_target";
+
+type ClassifiedTarget =
+  | { readonly ok: true; readonly kind: ProjectLinkKind; readonly target: string }
+  | { readonly ok: false; readonly reason: ProjectLinkTargetError };
+
+type ProjectLinksEdit =
+  | { readonly ok: true; readonly contents: string }
+  | { readonly ok: false; readonly reason: ProjectLinkError };
+
+export interface ProjectLinksFile {
+  /** The entries that Quick Open can show, first entry per target. */
+  readonly links: ReadonlyArray<ProjectLink>;
+  /** Gives the file text with one entry added and every other entry unchanged. */
+  readonly add: (target: string, label: string) => ProjectLinksEdit;
+  /** Gives the file text without the shown entry for `target`, every other entry unchanged. */
+  readonly remove: (target: string) => ProjectLinksEdit;
 }
 
-type ClassifiedProjectLinkTarget =
-  | {
-      readonly ok: true;
-      readonly kind: ProjectQuickOpenLinkKind;
-      readonly target: string;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: Exclude<ProjectQuickOpenLinkValidationError, "duplicate_target">;
-    };
-
-type ProjectLinksFileStatus = "missing" | "valid" | "invalid";
-
-interface ParsedProjectLinksFile {
-  readonly status: ProjectLinksFileStatus;
-  readonly links: ReadonlyArray<ProjectQuickOpenLink>;
-  readonly extraFields: Readonly<Record<string, unknown>> | null;
-}
-
-const ASCII_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
-const HTTP_URL_PREFIX_PATTERN = /^https?:\/\//i;
-const WINDOWS_DRIVE_ROOT_PATTERN = /^[a-zA-Z]:([/\\])/;
+const ASCII_CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
+const HTTP_URL_PATTERN = /^https?:\/\//i;
+const WINDOWS_DRIVE_PATTERN = /^[a-zA-Z]:[/\\]/;
 const URI_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const SAME_ORIGIN_BASE = "https://t3.invalid";
+const FILE_ROOT_PATTERN = /^(?:\/|~[/\\]|[a-zA-Z]:[/\\])/;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function deriveProjectQuickOpenLinkLabel(
-  target: string,
-  kind: ProjectQuickOpenLinkKind,
-): string {
-  if (kind === "file") {
-    if (target === ".") return ".";
-    return fileBasename(target);
-  }
-  if (target.startsWith("/")) return target;
-  try {
-    const parsed = new URL(target);
-    const suffix = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
-    return `${parsed.host}${suffix}`;
-  } catch {
-    return target;
-  }
+function rejectTarget(reason: ProjectLinkTargetError): ClassifiedTarget {
+  return { ok: false, reason };
 }
 
-function classifySameOriginUrl(trimmed: string): ClassifiedProjectLinkTarget {
-  if (trimmed.startsWith("//") || trimmed.includes("\\")) {
-    return { ok: false, reason: "invalid_url" };
-  }
-  try {
-    const parsed = new URL(trimmed, SAME_ORIGIN_BASE);
-    if (parsed.origin !== SAME_ORIGIN_BASE) {
-      return { ok: false, reason: "invalid_url" };
-    }
-    return { ok: true, kind: "url", target: trimmed };
-  } catch {
-    return { ok: false, reason: "invalid_url" };
-  }
+function isHostFilePath(target: string, cwd: string | null | undefined): boolean {
+  if (/[?#]/.test(target)) return false;
+  const path = target.replace(/\/+/g, "/").replace(/\/$/, "");
+  if (isHostFileRootPath(path)) return true;
+  return cwd?.startsWith("/") === true && `${path}/`.startsWith(`${cwd.replace(/\/+$/, "")}/`);
 }
 
-function isAbsolutePosixHostFileTarget(trimmed: string, cwd: string | null | undefined): boolean {
-  if (trimmed.includes("?") || trimmed.includes("#")) {
-    return false;
-  }
-  const collapsed = trimmed.replace(/\/+/g, "/").replace(/\/+$/, "");
-  if (collapsed.length === 0) return false;
-  if (isHostFileRootPath(collapsed)) return true;
-  if (cwd && cwd.startsWith("/")) {
-    if (workspaceRelativeFilePath(collapsed, cwd) !== null) return true;
-    const normalizedRoot = cwd.replace(/\/+$/, "");
-    if (normalizedRoot.length > 0 && collapsed.startsWith(`${normalizedRoot}/`)) return true;
-  }
-  return false;
+function normalizeFilePath(path: string): string | null {
+  const root = FILE_ROOT_PATTERN.exec(path)?.[0] ?? "";
+  const isDrive = WINDOWS_DRIVE_PATTERN.test(root);
+  const segments = path
+    .slice(root.length)
+    .split(root === "" || root === "/" ? "/" : /[/\\]/)
+    .filter((segment) => segment !== "" && segment !== ".");
+  if (segments.includes("..")) return null;
+  if (isDrive) return root + segments.join(root.slice(-1));
+  if (segments.length === 0) return root === "" ? "." : null;
+  return root.replace("\\", "/") + segments.join("/");
 }
 
-function normalizePosixAbsoluteFilePath(raw: string): ClassifiedProjectLinkTarget {
-  if (raw.startsWith("//") || raw.includes("\\") || raw.includes("?") || raw.includes("#")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  const collapsed = raw.replace(/\/+/g, "/").replace(/\/+$/, "");
-  if (collapsed.length === 0) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  const rawSegments = collapsed.slice(1).split("/");
-  if (rawSegments.includes("..")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  const cleanSegments = rawSegments.filter((segment) => segment !== "" && segment !== ".");
-  if (cleanSegments.length === 0) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  return { ok: true, kind: "file", target: `/${cleanSegments.join("/")}` };
-}
-
-function normalizeHomeFilePath(raw: string): ClassifiedProjectLinkTarget {
-  const rest = raw.slice(2);
-  const rawSegments = rest.split(/[\\/]/);
-  if (rawSegments.includes("..")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  const cleanSegments = rawSegments.filter((segment) => segment !== "" && segment !== ".");
-  if (cleanSegments.length === 0) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  return { ok: true, kind: "file", target: `~/${cleanSegments.join("/")}` };
-}
-
-function normalizeWindowsDriveFilePath(raw: string): ClassifiedProjectLinkTarget {
-  const match = WINDOWS_DRIVE_ROOT_PATTERN.exec(raw);
-  if (!match) return { ok: false, reason: "invalid_path" };
-  const separator = match[1]!;
-  const drive = raw.slice(0, 2);
-  const rest = raw.slice(3);
-  const rawSegments = rest.split(/[\\/]/);
-  if (rawSegments.includes("..")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  const cleanSegments = rawSegments.filter((segment) => segment !== "" && segment !== ".");
-  const target =
-    cleanSegments.length === 0
-      ? `${drive}${separator}`
-      : `${drive}${separator}${cleanSegments.join(separator)}`;
-  return { ok: true, kind: "file", target };
-}
-
-export function classifyProjectQuickOpenLinkTarget(
+export function classifyProjectLinkTarget(
   rawTarget: string,
-  options?: ProjectQuickOpenLinkClassificationOptions,
-): ClassifiedProjectLinkTarget {
-  const trimmed = rawTarget.trim();
-  if (trimmed.length === 0) {
-    return { ok: false, reason: "empty_target" };
+  options: {
+    readonly cwd?: string | null | undefined;
+    readonly kind?: ProjectLinkKind | undefined;
+  } = {},
+): ClassifiedTarget {
+  const { cwd, kind } = options;
+  const target = rawTarget.trim();
+  if (target === "") return rejectTarget("empty_target");
+
+  const printable = target.replace(ASCII_CONTROL_PATTERN, "");
+  const isHttpUrl = HTTP_URL_PATTERN.test(printable);
+  if (!isHttpUrl && !WINDOWS_DRIVE_PATTERN.test(printable) && URI_SCHEME_PATTERN.test(printable)) {
+    return rejectTarget("unsafe_scheme");
   }
-  if (ASCII_CONTROL_PATTERN.test(trimmed)) {
-    const stripped = trimmed.replaceAll(/[\u0000-\u001f\u007f]/g, "");
-    if (URI_SCHEME_PATTERN.test(stripped) && !HTTP_URL_PREFIX_PATTERN.test(stripped)) {
-      return { ok: false, reason: "unsafe_scheme" };
+  if (printable !== target) return rejectTarget("invalid_url");
+
+  if (isHttpUrl) {
+    if (kind === "file") return rejectTarget("invalid_path");
+    return URL.canParse(target) ? { ok: true, kind: "url", target } : rejectTarget("invalid_url");
+  }
+
+  if (target.startsWith("/")) {
+    if (target.startsWith("//") || target.includes("\\")) return rejectTarget("invalid_url");
+    if (kind === "url" || (kind === undefined && !isHostFilePath(target, cwd))) {
+      return { ok: true, kind: "url", target };
     }
-    return { ok: false, reason: "invalid_url" };
+    if (/[?#]/.test(target)) return rejectTarget("invalid_path");
+  } else if (kind === "url") {
+    return rejectTarget("invalid_url");
   }
 
-  const requiredKind = options?.kind;
-
-  if (HTTP_URL_PREFIX_PATTERN.test(trimmed)) {
-    if (requiredKind === "file") {
-      return { ok: false, reason: "invalid_path" };
-    }
-    try {
-      const parsed = new URL(trimmed);
-      if (
-        (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-        parsed.hostname.length === 0
-      ) {
-        return { ok: false, reason: "invalid_url" };
-      }
-      return { ok: true, kind: "url", target: trimmed };
-    } catch {
-      return { ok: false, reason: "invalid_url" };
-    }
+  const path = target.replace(/^(?:\.\/)+/, "");
+  if (path !== target && URI_SCHEME_PATTERN.test(path)) return rejectTarget("unsafe_scheme");
+  if (/^(?:\\|~(?![/\\]))/.test(path) || (path !== target && path.startsWith("/"))) {
+    return rejectTarget("invalid_path");
   }
-
-  if (WINDOWS_DRIVE_ROOT_PATTERN.test(trimmed)) {
-    if (requiredKind === "url") {
-      return { ok: false, reason: "invalid_url" };
-    }
-    return normalizeWindowsDriveFilePath(trimmed);
-  }
-
-  if (URI_SCHEME_PATTERN.test(trimmed)) {
-    return { ok: false, reason: "unsafe_scheme" };
-  }
-
-  if (trimmed.startsWith("/")) {
-    if (trimmed.startsWith("//") || trimmed.includes("\\")) {
-      return { ok: false, reason: "invalid_url" };
-    }
-    if (requiredKind === "url") {
-      return classifySameOriginUrl(trimmed);
-    }
-    if (requiredKind === "file" || isAbsolutePosixHostFileTarget(trimmed, options?.cwd)) {
-      return normalizePosixAbsoluteFilePath(trimmed);
-    }
-    return classifySameOriginUrl(trimmed);
-  }
-
-  if (requiredKind === "url") {
-    return { ok: false, reason: "invalid_url" };
-  }
-
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return normalizeHomeFilePath(trimmed);
-  }
-
-  if (trimmed.startsWith("\\") || trimmed.startsWith("~")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-
-  let normalized = trimmed;
-  while (normalized.startsWith("./")) {
-    normalized = normalized.slice(2);
-  }
-  if (normalized.startsWith("/") || normalized.startsWith("\\")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  if (URI_SCHEME_PATTERN.test(normalized)) {
-    return { ok: false, reason: "unsafe_scheme" };
-  }
-
-  normalized = normalized.replace(/\/+/g, "/").replace(/\/+$/, "");
-  if (normalized === "" || normalized === ".") {
-    return { ok: true, kind: "file", target: "." };
-  }
-
-  const rawSegments = normalized.split("/");
-  if (rawSegments.includes("..")) {
-    return { ok: false, reason: "invalid_path" };
-  }
-  const cleanSegments = rawSegments.filter((segment) => segment !== "" && segment !== ".");
-  const cleanPath = cleanSegments.length === 0 ? "." : cleanSegments.join("/");
-  return { ok: true, kind: "file", target: cleanPath };
+  const normalized = normalizeFilePath(path);
+  return normalized === null
+    ? rejectTarget("invalid_path")
+    : { ok: true, kind: "file", target: normalized };
 }
 
-function parseLinkEntry(
-  entry: unknown,
-  options?: { readonly cwd?: string | null },
-): ProjectQuickOpenLink | null {
+function defaultLabel(target: string, kind: ProjectLinkKind): string {
+  if (kind === "file") return fileBasename(target);
+  if (target.startsWith("/")) return target;
+  const { host, pathname } = new URL(target);
+  return pathname === "/" ? host : `${host}${pathname}`;
+}
+
+function parseEntry(entry: unknown, cwd: string | null): ProjectLink | null {
   if (!isPlainRecord(entry)) return null;
+  const [rawTarget, impliedKind] =
+    typeof entry.target === "string"
+      ? [entry.target, undefined]
+      : typeof entry.url === "string"
+        ? [entry.url, "url"]
+        : [entry.path, "file"];
+  const kind = entry.kind === undefined ? impliedKind : entry.kind;
+  if (typeof rawTarget !== "string") return null;
+  if (kind !== undefined && kind !== "file" && kind !== "url") return null;
+  if (impliedKind !== undefined && kind !== impliedKind) return null;
 
-  let rawTarget: string | null = null;
-  let requiredKind: ProjectQuickOpenLinkKind | undefined;
-  if (typeof entry.target === "string") {
-    rawTarget = entry.target;
-  } else if (typeof entry.url === "string") {
-    rawTarget = entry.url;
-    requiredKind = "url";
-  } else if (typeof entry.path === "string") {
-    rawTarget = entry.path;
-    requiredKind = "file";
-  }
-  if (rawTarget === null) return null;
-
-  if (entry.kind !== undefined) {
-    if (entry.kind !== "file" && entry.kind !== "url") return null;
-    if (requiredKind !== undefined && entry.kind !== requiredKind) return null;
-    requiredKind = entry.kind;
-  }
-
-  const classified = classifyProjectQuickOpenLinkTarget(rawTarget, {
-    ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
-    ...(requiredKind === undefined ? {} : { kind: requiredKind }),
-  });
+  const classified = classifyProjectLinkTarget(rawTarget, { cwd, kind });
   if (!classified.ok) return null;
-
-  const rawLabel = typeof entry.label === "string" ? entry.label.trim() : "";
-  const label =
-    rawLabel.length > 0
-      ? rawLabel
-      : deriveProjectQuickOpenLinkLabel(classified.target, classified.kind);
-
+  const label = typeof entry.label === "string" ? entry.label.trim() : "";
   return {
-    label,
+    label: label || defaultLabel(classified.target, classified.kind),
     target: classified.target,
     kind: classified.kind,
   };
 }
 
+function parseRoot(contents: string | null): unknown {
+  if (contents === null || contents.trim() === "") return {};
+  try {
+    return JSON.parse(contents);
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the text of a links file, where null is a missing file; returns null if it is malformed. */
 export function parseProjectLinksFile(
   contents: string | null,
-  options?: { readonly cwd?: string | null },
-): ParsedProjectLinksFile {
-  if (contents === null || contents.trim().length === 0) {
-    return { status: "missing", links: [], extraFields: null };
-  }
+  cwd: string | null = null,
+): ProjectLinksFile | null {
+  const root = parseRoot(contents);
+  const entries = isPlainRecord(root) ? (root.links ?? []) : root;
+  if (!Array.isArray(entries)) return null;
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(contents);
-  } catch {
-    return { status: "invalid", links: [], extraFields: null };
-  }
-
-  let rawItems: ReadonlyArray<unknown>;
-  let extraFields: Readonly<Record<string, unknown>> | null = null;
-
-  if (Array.isArray(parsed)) {
-    rawItems = parsed;
-  } else if (isPlainRecord(parsed)) {
-    if (parsed.links === undefined) {
-      rawItems = [];
-      extraFields = parsed;
-    } else if (Array.isArray(parsed.links)) {
-      rawItems = parsed.links;
-      const preserved = Object.fromEntries(
-        Object.entries(parsed).filter(([key]) => key !== "links"),
-      );
-      extraFields = Object.keys(preserved).length > 0 ? preserved : null;
-    } else {
-      return { status: "invalid", links: [], extraFields: null };
-    }
-  } else {
-    return { status: "invalid", links: [], extraFields: null };
-  }
-
-  const seenTargets = new Set<string>();
-  const links: ProjectQuickOpenLink[] = [];
-  for (const item of rawItems) {
-    const link = parseLinkEntry(item, options);
-    if (link === null || seenTargets.has(link.target)) continue;
-    seenTargets.add(link.target);
+  const entryByTarget = new Map<string, unknown>();
+  const links: ProjectLink[] = [];
+  for (const entry of entries as ReadonlyArray<unknown>) {
+    const link = parseEntry(entry, cwd);
+    if (link === null || entryByTarget.has(link.target)) continue;
+    entryByTarget.set(link.target, entry);
     links.push(link);
   }
 
-  return { status: "valid", links, extraFields };
-}
-
-export function appendProjectQuickOpenLink(
-  existing: ReadonlyArray<ProjectQuickOpenLink>,
-  input: { readonly target: string; readonly label?: string },
-  options?: { readonly cwd?: string | null },
-):
-  | {
-      readonly ok: true;
-      readonly link: ProjectQuickOpenLink;
-      readonly links: ReadonlyArray<ProjectQuickOpenLink>;
-    }
-  | { readonly ok: false; readonly reason: ProjectQuickOpenLinkValidationError } {
-  const classified = classifyProjectQuickOpenLinkTarget(input.target, options);
-  if (!classified.ok) return classified;
-
-  if (existing.some((entry) => entry.target === classified.target)) {
-    return { ok: false, reason: "duplicate_target" };
-  }
-
-  const trimmedLabel = input.label?.trim() ?? "";
-  const link: ProjectQuickOpenLink = {
-    label:
-      trimmedLabel.length > 0
-        ? trimmedLabel
-        : deriveProjectQuickOpenLinkLabel(classified.target, classified.kind),
-    target: classified.target,
-    kind: classified.kind,
+  const withEntries = (nextEntries: ReadonlyArray<unknown>): ProjectLinksEdit => {
+    const nextRoot = isPlainRecord(root) ? { ...root, links: nextEntries } : nextEntries;
+    return { ok: true, contents: `${JSON.stringify(nextRoot, null, 2)}\n` };
   };
 
-  return { ok: true, link, links: [...existing, link] };
-}
-
-export function removeProjectQuickOpenLink(
-  existing: ReadonlyArray<ProjectQuickOpenLink>,
-  target: string,
-): ReadonlyArray<ProjectQuickOpenLink> {
-  return existing.filter((entry) => entry.target !== target);
-}
-
-function needsExplicitKindOnSerialize(link: ProjectQuickOpenLink): boolean {
-  const defaultClassified = classifyProjectQuickOpenLinkTarget(link.target);
-  return !defaultClassified.ok || defaultClassified.kind !== link.kind;
-}
-
-export function serializeProjectLinksFile(
-  links: ReadonlyArray<ProjectQuickOpenLink>,
-  extraFields?: Readonly<Record<string, unknown>> | null,
-): string {
-  const payload = {
-    ...extraFields,
-    links: links.map((link) => ({
-      label: link.label,
-      target: link.target,
-      ...(needsExplicitKindOnSerialize(link) ? { kind: link.kind } : {}),
-    })),
+  return {
+    links,
+    add: (rawTarget, rawLabel) => {
+      const classified = classifyProjectLinkTarget(rawTarget, { cwd });
+      if (!classified.ok) return classified;
+      const { kind, target } = classified;
+      if (entryByTarget.has(target)) return { ok: false, reason: "duplicate_target" };
+      const withoutCwd = classifyProjectLinkTarget(target);
+      const needsKind = !withoutCwd.ok || withoutCwd.kind !== kind;
+      const entry = {
+        label: rawLabel.trim() || defaultLabel(target, kind),
+        target,
+        ...(needsKind ? { kind } : {}),
+      };
+      return withEntries([...entries, entry]);
+    },
+    remove: (target) => {
+      const removed = entryByTarget.get(target);
+      return withEntries(entries.filter((entry) => entry !== removed));
+    },
   };
-  return `${JSON.stringify(payload, null, 2)}\n`;
 }
