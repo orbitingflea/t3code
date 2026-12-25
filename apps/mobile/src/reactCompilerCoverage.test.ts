@@ -85,62 +85,81 @@ function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<
   });
 }
 
-// Runs Metro's exact GT + React Compiler plugins across worker threads with a cached Babel config.
+// Runs Metro's exact babel.config.js + babel-preset-expo + metroCaller pipeline across worker threads.
 const COMPILER_WORKER_SCRIPT = `
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { parentPort, workerData } = require("node:worker_threads");
 
-const { mobileRoot } = workerData;
+const { mobileRoot, metroCaller } = workerData;
 const req = createRequire(path.join(mobileRoot, "package.json"));
 const babel = req("@babel/core");
 const babelConfig = req("./babel.config.js")({ cache: () => {} });
-const expoReq = createRequire(req.resolve("babel-preset-expo"));
-const reactCompiler = expoReq("babel-plugin-react-compiler");
 
 let activeEvents = null;
-const sharedOptions = babel.loadOptions({
-  babelrc: false,
-  configFile: false,
-  cwd: mobileRoot,
-  filename: path.join(mobileRoot, "src/index.tsx"),
-  plugins: [
-    ...babelConfig.plugins,
-    [
-      reactCompiler,
-      {
-        logger: {
-          logEvent: (_, event) => {
-            if (activeEvents) activeEvents.push(event);
+const presets = babelConfig.presets.map(([name, options]) =>
+  name === "babel-preset-expo"
+    ? [
+        req.resolve(name),
+        {
+          ...options,
+          "react-compiler": {
+            logger: {
+              logEvent: (_, event) => {
+                if (activeEvents) activeEvents.push(event);
+              },
+            },
           },
         },
-      },
-    ],
-  ],
-  code: false,
-});
+      ]
+    : [name, options],
+);
+
+const loadOptionsFor = (sampleFile) =>
+  babel.loadOptions({
+    babelrc: false,
+    configFile: false,
+    cwd: mobileRoot,
+    filename: path.join(mobileRoot, sampleFile),
+    plugins: babelConfig.plugins,
+    presets,
+    caller: metroCaller,
+    code: false,
+  });
+
+const optionsTs = loadOptionsFor("src/index.ts");
+const optionsTsx = loadOptionsFor("src/index.tsx");
 
 parentPort.on("message", ({ id, files }) => {
-  const results = [];
-  for (const file of files) {
-    const events = [];
-    activeEvents = events;
-    const abs = path.join(mobileRoot, file);
-    babel.transformSync(fs.readFileSync(abs, "utf8"), {
-      ...sharedOptions,
-      filename: abs,
-      parserOpts: { plugins: file.endsWith(".tsx") ? ["typescript", "jsx"] : ["typescript"] },
+  try {
+    const results = [];
+    for (const file of files) {
+      const events = [];
+      activeEvents = events;
+      const abs = path.join(mobileRoot, file);
+      const baseOptions = file.endsWith(".tsx") ? optionsTsx : optionsTs;
+      babel.transformSync(fs.readFileSync(abs, "utf8"), {
+        ...baseOptions,
+        filename: abs,
+      });
+      const bailouts = events
+        .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
+        .map(
+          (event) =>
+            \`line \${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: \${event.detail?.options?.category ?? event.kind} \${event.detail?.options?.reason ?? ""}\`,
+        );
+      results.push([file, bailouts]);
+    }
+    parentPort.postMessage({ id, results });
+  } catch (error) {
+    parentPort.postMessage({
+      id,
+      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
     });
-    const bailouts = events
-      .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
-      .map(
-        (event) =>
-          \`line \${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: \${event.detail?.options?.category ?? event.kind} \${event.detail?.options?.reason ?? ""}\`,
-      );
-    results.push([file, bailouts]);
+  } finally {
+    activeEvents = null;
   }
-  parentPort.postMessage({ id, results });
 });
 `;
 
@@ -153,14 +172,18 @@ interface CompilerWorkerPool {
 
 function createCompilerWorkerPool(): CompilerWorkerPool {
   const workerCount = Math.max(1, Math.min(4, NodeOS.availableParallelism()));
-  const workers = Array.from(
-    { length: workerCount },
-    () =>
-      new NodeWorkerThreads.Worker(COMPILER_WORKER_SCRIPT, {
-        eval: true,
-        workerData: { mobileRoot },
-      }),
-  );
+  const spawnWorker = () =>
+    new NodeWorkerThreads.Worker(COMPILER_WORKER_SCRIPT, {
+      eval: true,
+      workerData: { mobileRoot, metroCaller },
+    });
+  const workers = Array.from({ length: workerCount }, spawnWorker);
+  const exited = new WeakSet<NodeWorkerThreads.Worker>();
+  for (const worker of workers) {
+    worker.once("exit", () => {
+      exited.add(worker);
+    });
+  }
   let nextId = 1;
 
   return {
@@ -172,13 +195,28 @@ function createCompilerWorkerPool(): CompilerWorkerPool {
       const settled = await Promise.all(
         slices.map((slice, index) => {
           if (slice.length === 0) return Promise.resolve<Array<[string, Array<string>]>>([]);
+          if (exited.has(workers[index]!)) {
+            const replacement = spawnWorker();
+            replacement.once("exit", () => {
+              exited.add(replacement);
+            });
+            workers[index] = replacement;
+          }
           const worker = workers[index]!;
           const id = nextId++;
           return new Promise<Array<[string, Array<string>]>>((resolve, reject) => {
-            const onMessage = (msg: { id: number; results: Array<[string, Array<string>]> }) => {
+            const onMessage = (msg: {
+              id: number;
+              results?: Array<[string, Array<string>]>;
+              error?: string;
+            }) => {
               if (msg.id !== id) return;
               cleanup();
-              resolve(msg.results);
+              if (msg.error !== undefined) {
+                reject(new Error(`React Compiler worker failed: ${msg.error}`));
+              } else {
+                resolve(msg.results ?? []);
+              }
             };
             const onError = (error: Error) => {
               cleanup();
