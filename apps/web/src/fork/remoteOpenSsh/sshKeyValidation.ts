@@ -36,7 +36,7 @@ export function isLikelyPrivateKey(text: string): boolean {
   return OPENSSH_RAW_PRIVATE_KEY_B64_RE.test(compact);
 }
 
-export type ParsedGitHubUsername =
+type ParsedGitHubUsername =
   | { readonly kind: "ok"; readonly username: string }
   | { readonly kind: "empty" }
   | { readonly kind: "invalid" };
@@ -63,7 +63,7 @@ export function parseGitHubUsernameInput(raw: string): ParsedGitHubUsername {
   return { kind: "ok", username: candidate };
 }
 
-export type ParsedPublicKeyInput =
+type ParsedPublicKeyInput =
   | {
       readonly kind: "ok";
       readonly keyType: string;

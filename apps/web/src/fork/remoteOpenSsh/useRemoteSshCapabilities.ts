@@ -10,7 +10,7 @@ import {
   type SshIdentityEntry,
 } from "./sshIdentityClient";
 
-export interface RemoteSshCapabilities {
+interface RemoteSshCapabilities {
   readonly loaded: boolean;
   readonly identitiesSupported: boolean | null;
   readonly ownerEmail: string | null;

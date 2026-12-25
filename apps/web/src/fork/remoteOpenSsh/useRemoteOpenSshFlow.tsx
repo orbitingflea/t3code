@@ -205,9 +205,9 @@ async function removeSshIdentityEntry(input: {
 }) {
   const { environmentId, copy, dispatch, id, isStillOpen } = input;
   dispatch({ type: "remove-start", id });
-  const result = await deleteSshIdentity(environmentId, id);
+  const deleted = await deleteSshIdentity(environmentId, id);
   if (!isStillOpen()) return;
-  if (!result.ok) {
+  if (!deleted) {
     dispatch({ type: "remove-error", errorMsg: copy.errGenericRequest });
     return;
   }
@@ -220,7 +220,7 @@ async function removeSshIdentityEntry(input: {
   dispatch({ type: "remove-done", remainingCount: remaining.length });
 }
 
-export interface RemoteOpenSshFlow {
+interface RemoteOpenSshFlow {
   readonly isTouchWebOnly: boolean;
   readonly webVscodeAvailable: boolean;
   readonly webEditorSelected: boolean;
@@ -228,7 +228,7 @@ export interface RemoteOpenSshFlow {
   readonly webEditorLabel: string;
   readonly openInWebLabel: string;
   readonly webPrimaryIcon: Icon;
-  readonly openWebEditor: (persistPreference?: boolean) => boolean;
+  readonly openWebEditor: (persistPreference: boolean) => boolean;
   readonly handleRemotePrimaryClick: () => Promise<boolean>;
   readonly handleRemoteEditorSelect: (editorId: EditorId) => Promise<boolean>;
   readonly openManageKeys: () => void;
@@ -245,7 +245,7 @@ export function useRemoteOpenSshFlow({
   markRemoteHintSeen,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly remote: RemoteOpenState;
+  readonly remote: Exclude<RemoteOpenState, { readonly mode: "local-exec" }>;
   readonly openInCwd: string | null;
   readonly openInCwdIsFile: boolean;
   readonly preferredEditor: EditorId | null;
@@ -253,8 +253,7 @@ export function useRemoteOpenSshFlow({
   readonly markRemoteHintSeen: () => void;
 }): RemoteOpenSshFlow {
   const copy = useSshOnboardingCopy();
-  const isRemote = remote.mode !== "local-exec";
-  const capabilities = useRemoteSshCapabilities(environmentId, isRemote);
+  const capabilities = useRemoteSshCapabilities(environmentId, true);
   const isTouchNarrow = useTouchNarrowViewport();
   const [deviceKeyConfirmed, setDeviceKeyConfirmed] = useDeviceKeyConfirmed(environmentId);
   const [remoteModePreference, setRemoteModePreference] =
@@ -277,9 +276,9 @@ export function useRemoteOpenSshFlow({
     };
   }, []);
 
-  const webVscodeUrl = isRemote ? capabilities.webVscodeUrl : null;
+  const webVscodeUrl = capabilities.webVscodeUrl;
   const webVscodeAvailable = webVscodeUrl !== null;
-  const isTouchWebOnly = isRemote && isTouchNarrow && webVscodeAvailable;
+  const isTouchWebOnly = isTouchNarrow && webVscodeAvailable;
   const webEditorSelected =
     webVscodeAvailable &&
     (isTouchWebOnly ||
@@ -314,7 +313,7 @@ export function useRemoteOpenSshFlow({
     });
   };
 
-  const openWebEditor = (persistPreference = false): boolean => {
+  const openWebEditor = (persistPreference: boolean): boolean => {
     if (webVscodeUrl === null) return false;
     if (persistPreference && !isTouchNarrow) {
       setRemoteModePreference("vscode-web");
@@ -398,9 +397,6 @@ export function useRemoteOpenSshFlow({
   };
 
   const handleRemotePrimaryClick = async (): Promise<boolean> => {
-    if (isTouchWebOnly) {
-      return openWebEditor(false);
-    }
     if (webEditorSelected) {
       return openWebEditor(false);
     }
@@ -416,10 +412,6 @@ export function useRemoteOpenSshFlow({
     return launchDesktopWithKeyCheck(preferredEditor);
   };
 
-  const handleRemoteEditorSelect = async (editorId: EditorId): Promise<boolean> => {
-    return launchDesktopWithKeyCheck(editorId);
-  };
-
   const handleDialogDispatch = (event: Parameters<typeof reduceSshOnboardingDialog>[1]) => {
     if (event.type === "close") {
       dialogSessionRef.current = Symbol("closed");
@@ -430,7 +422,7 @@ export function useRemoteOpenSshFlow({
   const visibleLaunchHintEditorId =
     launchHint !== null && launchHint.environmentId === environmentId ? launchHint.editorId : null;
 
-  const dialogNode = isRemote ? (
+  const dialogNode = (
     <>
       <SshOnboardingDialog
         dispatch={handleDialogDispatch}
@@ -508,7 +500,7 @@ export function useRemoteOpenSshFlow({
         }}
       />
     </>
-  ) : null;
+  );
 
   return {
     isTouchWebOnly,
@@ -520,7 +512,7 @@ export function useRemoteOpenSshFlow({
     webPrimaryIcon: VisualStudioCode,
     openWebEditor,
     handleRemotePrimaryClick,
-    handleRemoteEditorSelect,
+    handleRemoteEditorSelect: launchDesktopWithKeyCheck,
     openManageKeys,
     dialogNode,
   };

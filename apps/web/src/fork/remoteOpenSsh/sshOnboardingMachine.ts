@@ -2,7 +2,7 @@ import type { EditorId } from "@t3tools/contracts/editor";
 
 import { isLikelyPrivateKey, type HelperOs } from "./sshKeyValidation";
 
-export type KeyFormTab = "github" | "pubkey";
+type KeyFormTab = "github" | "pubkey";
 
 export interface KeyFormState {
   readonly tab: KeyFormTab;
@@ -42,7 +42,6 @@ export type SshOnboardingDialogEvent =
       readonly hasEntries: boolean;
       readonly loaded?: boolean;
       readonly defaultOs: HelperOs;
-      readonly listError?: string;
     }
   | {
       readonly type: "manage-list-synced";
@@ -135,11 +134,11 @@ export function reduceSshOnboardingDialog(
     case "open-manage":
       return {
         kind: "manage",
-        showAddForm: (event.loaded ?? true) && !event.hasEntries && !event.listError,
+        showAddForm: (event.loaded ?? true) && !event.hasEntries,
         userToggledAddForm: false,
         confirmRemoveId: null,
         removingId: null,
-        listError: event.listError ?? "",
+        listError: "",
         form: createInitialKeyFormState(event.defaultOs),
       };
 
