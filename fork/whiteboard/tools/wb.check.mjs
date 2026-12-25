@@ -329,6 +329,14 @@ try {
       { x: 900, y: 50, rotation: 45 },
       "rotated frame child moved and turned in page coordinates",
     );
+    ok(["write", "--id", "shape:fa", "--at", "650,100", "--to", "650,200"]);
+    NodeAssert.deepEqual(
+      item("fa"),
+      { x: 650, y: 100, rotation: 90, start: { x: 650, y: 100 }, end: { x: 650, y: 200 } },
+      "rotated frame arrow endpoints set in page coordinates",
+    );
+    // At 10 degrees, unlike 90, converting to page coordinates and back changes the stored numbers.
+    ok(["write", "--id", "shape:f", "--rotate", "10"]);
     const stored = () => {
       const { x, y, rotation } = ok(["read-raw"]).find((record) => record.id === "shape:n");
       return { x, y, rotation };
@@ -336,12 +344,6 @@ try {
     const placed = stored();
     ok(["write", "--id", "shape:n", "--color", "red"]);
     NodeAssert.deepEqual(stored(), placed, "an edit that moves nothing keeps the stored position");
-    ok(["write", "--id", "shape:fa", "--at", "650,100", "--to", "650,200"]);
-    NodeAssert.deepEqual(
-      item("fa"),
-      { x: 650, y: 100, rotation: 90, start: { x: 650, y: 100 }, end: { x: 650, y: 200 } },
-      "rotated frame arrow endpoints set in page coordinates",
-    );
     checked++;
   }
 

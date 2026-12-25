@@ -3,6 +3,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 const repo = NodeURL.fileURLToPath(new URL("../../../../", import.meta.url));
@@ -10,8 +11,8 @@ const { chromium } = NodeModule.createRequire(`${repo}fork/whiteboard/package.js
   "playwright-core",
 );
 
-const run = process.argv[2];
-if (!run) throw new Error("usage: node chat-journey.mjs <run directory>");
+if (!process.argv[2]) throw new Error("usage: node chat-journey.mjs <run directory>");
+const run = NodePath.resolve(process.argv[2]);
 const env = Object.fromEntries(
   NodeFS.readFileSync(`${run}/env`, "utf8")
     .trim()
@@ -19,8 +20,8 @@ const env = Object.fromEntries(
     .map((line) => line.split(/=(.*)/s).slice(0, 2)),
 );
 if (env.WB_VERIFY_CHAT !== "1") throw new Error("this run has no chat; start one with up --chat");
-const project = `${env.WB_VERIFY_RUN}/project`;
-const evidence = `${env.WB_VERIFY_RUN}/evidence`;
+const project = `${run}/project`;
+const evidence = `${run}/evidence`;
 const steps = [];
 
 const browser = await chromium.launch({
@@ -61,7 +62,7 @@ try {
   const note = `shared board note ${Date.now()}`;
   NodeChildProcess.execFileSync(`${repo}.agents/skills/verify-whiteboard/scripts/wb-verify.sh`, [
     "wb",
-    env.WB_VERIFY_RUN,
+    run,
     "write",
     "--type",
     "note",
