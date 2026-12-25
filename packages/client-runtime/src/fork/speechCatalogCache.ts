@@ -1,13 +1,6 @@
 import type { SpeechSynthesisCatalog, SpeechSynthesisProvider } from "@t3tools/contracts/readAloud";
 import type { PreparedConnection } from "../connection/model.ts";
 
-const CATALOG_CACHE_TTL_MS = 60_000;
-
-interface CachedCatalog {
-  readonly expiresAt: number;
-  readonly promise: Promise<SpeechSynthesisCatalog>;
-}
-
 function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
@@ -27,9 +20,8 @@ function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
 }
 
 /**
- * Caches speech synthesis catalogs per reading signal for the session and per live connection for
- * a short TTL so voice-call sentences avoid redundant catalog requests without retaining removed
- * connections or reusing requests across reconnects.
+ * Caches speech synthesis catalogs per live connection and provider, dropping failed results so
+ * voice-call sentences and long readings reuse one catalog without retaining old connections.
  */
 export function createSpeechCatalogCache(
   fetchCatalog: (
@@ -37,71 +29,38 @@ export function createSpeechCatalogCache(
     provider: SpeechSynthesisProvider,
   ) => Promise<SpeechSynthesisCatalog>,
 ) {
-  const sessionCatalogs = new WeakMap<
-    AbortSignal,
-    Map<SpeechSynthesisProvider, SpeechSynthesisCatalog>
-  >();
-  const connectionCatalogs = new WeakMap<
+  const catalogs = new WeakMap<
     PreparedConnection,
-    Map<SpeechSynthesisProvider, CachedCatalog>
+    Map<SpeechSynthesisProvider, Promise<SpeechSynthesisCatalog>>
   >();
 
-  return async (
+  return (
     prepared: PreparedConnection,
     provider: SpeechSynthesisProvider,
     signal: AbortSignal,
   ): Promise<SpeechSynthesisCatalog> => {
-    signal.throwIfAborted();
-
-    const sessionCatalog = sessionCatalogs.get(signal)?.get(provider);
-    if (sessionCatalog) return sessionCatalog;
-
-    const currentTime = performance.now();
-    let byProvider = connectionCatalogs.get(prepared);
-    if (byProvider) {
-      for (const [key, entry] of byProvider) {
-        if (entry.expiresAt <= currentTime) byProvider.delete(key);
-      }
-      if (byProvider.size === 0) {
-        connectionCatalogs.delete(prepared);
-        byProvider = undefined;
-      }
+    if (signal.aborted) return Promise.reject(signal.reason);
+    let byProvider = catalogs.get(prepared);
+    if (!byProvider) {
+      byProvider = new Map();
+      catalogs.set(prepared, byProvider);
     }
-
-    let pending = byProvider?.get(provider)?.promise;
+    let pending = byProvider.get(provider);
     if (!pending) {
-      const entries = byProvider ?? new Map<SpeechSynthesisProvider, CachedCatalog>();
-      const evict = () => {
-        if (entries.get(provider)?.promise === pending) {
-          entries.delete(provider);
-          if (entries.size === 0) connectionCatalogs.delete(prepared);
-        }
-      };
+      const entries = byProvider;
       pending = fetchCatalog(prepared, provider).then(
         (resolved) => {
-          if (resolved.error) evict();
+          if (resolved.error) entries.delete(provider);
           return resolved;
         },
         (error) => {
-          evict();
+          entries.delete(provider);
           throw error;
         },
       );
       void pending.catch(() => {});
-      entries.set(provider, { expiresAt: currentTime + CATALOG_CACHE_TTL_MS, promise: pending });
-      if (!byProvider) connectionCatalogs.set(prepared, entries);
+      entries.set(provider, pending);
     }
-
-    const catalog = await awaitWithSignal(pending, signal);
-    signal.throwIfAborted();
-    if (!catalog.error) {
-      let remembered = sessionCatalogs.get(signal);
-      if (!remembered) {
-        remembered = new Map();
-        sessionCatalogs.set(signal, remembered);
-      }
-      remembered.set(provider, catalog);
-    }
-    return catalog;
+    return awaitWithSignal(pending, signal);
   };
 }

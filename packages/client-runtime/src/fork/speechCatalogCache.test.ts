@@ -48,7 +48,7 @@ function makeSettings(overrides: Partial<ReadAloudSettings> = {}): ReadAloudSett
 }
 
 describe("createSpeechCatalogCache", () => {
-  it("shares one catalog request across voice-call sentences within the TTL without cancelling siblings", async () => {
+  it("reuses one catalog across voice-call sentences and long readings without cancelling siblings", async () => {
     vi.useFakeTimers();
     try {
       const prepared = makePrepared("conn-1");
@@ -61,7 +61,7 @@ describe("createSpeechCatalogCache", () => {
       const getCatalog = createSpeechCatalogCache(async (conn, provider) => {
         calls.push({ prepared: conn, provider });
         if (calls.length === 1) return firstFetch.promise;
-        return makeCatalog("kokoro-v2");
+        throw new Error("unexpected catalog refetch");
       });
 
       const firstAbort = new AbortController();
@@ -76,45 +76,14 @@ describe("createSpeechCatalogCache", () => {
       firstFetch.resolve(makeCatalog("kokoro-v1"));
       await expect(second).resolves.toMatchObject({ defaultModel: "kokoro-v1" });
 
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(90_000);
+      await expect(getCatalog(prepared, "local", secondAbort.signal)).resolves.toMatchObject({
+        defaultModel: "kokoro-v1",
+      });
       await expect(
         getCatalog(prepared, "local", new AbortController().signal),
       ).resolves.toMatchObject({ defaultModel: "kokoro-v1" });
       expect(calls).toHaveLength(1);
-
-      vi.advanceTimersByTime(30_001);
-      await expect(
-        getCatalog(prepared, "local", new AbortController().signal),
-      ).resolves.toMatchObject({ defaultModel: "kokoro-v2" });
-      expect(calls).toHaveLength(2);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("reuses the initial catalog across chunks of the same Read Aloud session past 60s", async () => {
-    vi.useFakeTimers();
-    try {
-      const prepared = makePrepared("conn-1");
-      let calls = 0;
-
-      const getCatalog = createSpeechCatalogCache(async () => {
-        calls += 1;
-        if (calls > 1) throw new Error("catalog offline");
-        return makeCatalog("kokoro");
-      });
-
-      const sessionAbort = new AbortController();
-      await expect(getCatalog(prepared, "local", sessionAbort.signal)).resolves.toMatchObject({
-        defaultModel: "kokoro",
-      });
-      expect(calls).toBe(1);
-
-      vi.advanceTimersByTime(90_000);
-      await expect(getCatalog(prepared, "local", sessionAbort.signal)).resolves.toMatchObject({
-        defaultModel: "kokoro",
-      });
-      expect(calls).toBe(1);
     } finally {
       vi.useRealTimers();
     }
@@ -149,76 +118,58 @@ describe("createSpeechCatalogCache", () => {
     expect(requestedLabels).toEqual(["conn-1", "conn-2"]);
   });
 
-  it("evicts errored or rejected catalog fetches without clobbering a newer entry", async () => {
-    vi.useFakeTimers();
-    try {
-      const prepared = makePrepared("conn-1");
-      const firstSlow = Promise.withResolvers<SpeechSynthesisCatalog>();
-      let calls = 0;
+  it("drops errored and rejected catalog fetches so the next call retries", async () => {
+    const prepared = makePrepared("conn-1");
+    let calls = 0;
 
-      const getCatalog = createSpeechCatalogCache(async () => {
-        calls += 1;
-        if (calls === 1) return makeCatalog("", "missing API key");
-        if (calls === 2) return firstSlow.promise;
-        return makeCatalog("kokoro-good");
-      });
+    const getCatalog = createSpeechCatalogCache(async () => {
+      calls += 1;
+      if (calls === 1) return makeCatalog("", "missing API key");
+      if (calls === 2) throw new Error("network down");
+      return makeCatalog("kokoro-good");
+    });
 
-      await expect(
-        getCatalog(prepared, "local", new AbortController().signal),
-      ).resolves.toMatchObject({ error: "missing API key" });
+    await expect(
+      getCatalog(prepared, "local", new AbortController().signal),
+    ).resolves.toMatchObject({ error: "missing API key" });
 
-      const slowCall = getCatalog(prepared, "local", new AbortController().signal);
-      expect(calls).toBe(2);
+    await expect(getCatalog(prepared, "local", new AbortController().signal)).rejects.toThrow(
+      "network down",
+    );
 
-      vi.advanceTimersByTime(60_001);
-      await expect(
-        getCatalog(prepared, "local", new AbortController().signal),
-      ).resolves.toMatchObject({ defaultModel: "kokoro-good" });
-      expect(calls).toBe(3);
-
-      firstSlow.reject(new Error("timed out"));
-      await expect(slowCall).rejects.toThrow("timed out");
-
-      await expect(
-        getCatalog(prepared, "local", new AbortController().signal),
-      ).resolves.toMatchObject({ defaultModel: "kokoro-good" });
-      expect(calls).toBe(3);
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(
+      getCatalog(prepared, "local", new AbortController().signal),
+    ).resolves.toMatchObject({ defaultModel: "kokoro-good" });
+    await expect(
+      getCatalog(prepared, "local", new AbortController().signal),
+    ).resolves.toMatchObject({ defaultModel: "kokoro-good" });
+    expect(calls).toBe(3);
   });
 
-  it("wires createEnvironmentReadAloud to preserve session catalogs past 60s and isolate reconnects", async () => {
-    vi.useFakeTimers();
-    try {
-      const firstConn = makePrepared("conn-1");
-      const secondConn = makePrepared("conn-2");
-      let current = firstConn;
-      let calls = 0;
+  it("wires createEnvironmentReadAloud to reuse one catalog per connection and isolate reconnects", async () => {
+    const firstConn = makePrepared("conn-1");
+    const secondConn = makePrepared("conn-2");
+    let current = firstConn;
+    let calls = 0;
 
-      const readAloud = createEnvironmentReadAloud({
-        connection: () => current,
-        run: (async () => {
-          calls += 1;
-          return makeCatalog(`model-${calls}`);
-        }) as Parameters<typeof createEnvironmentReadAloud>[0]["run"],
-      });
+    const readAloud = createEnvironmentReadAloud({
+      connection: () => current,
+      run: (async () => {
+        calls += 1;
+        return makeCatalog(`model-${calls}`);
+      }) as Parameters<typeof createEnvironmentReadAloud>[0]["run"],
+    });
 
-      const settings = makeSettings();
-      const sessionAbort = new AbortController();
+    const settings = makeSettings();
+    const sessionAbort = new AbortController();
 
-      expect(await readAloud.usesPlayerSpeed(settings, sessionAbort.signal)).toBe(true);
-      expect(calls).toBe(1);
+    expect(await readAloud.usesPlayerSpeed(settings, sessionAbort.signal)).toBe(true);
+    expect(await readAloud.usesPlayerSpeed(settings, sessionAbort.signal)).toBe(true);
+    expect(await readAloud.usesPlayerSpeed(settings, new AbortController().signal)).toBe(true);
+    expect(calls).toBe(1);
 
-      vi.advanceTimersByTime(90_000);
-      expect(await readAloud.usesPlayerSpeed(settings, sessionAbort.signal)).toBe(true);
-      expect(calls).toBe(1);
-
-      current = secondConn;
-      expect(await readAloud.usesPlayerSpeed(settings, new AbortController().signal)).toBe(true);
-      expect(calls).toBe(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    current = secondConn;
+    expect(await readAloud.usesPlayerSpeed(settings, new AbortController().signal)).toBe(true);
+    expect(calls).toBe(2);
   });
 });
