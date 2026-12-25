@@ -18,7 +18,11 @@ import * as CheckoutCloner from "../../vcs/CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "../../vcs/GitVcsDriverCore.ts";
 import { CHECKOUT_CACHE_FOLDER, homeKey, inRootCacheDir } from "./checkoutCacheSites.ts";
 import { makeWorktreeCheckoutSites } from "./worktreeCheckoutSites.ts";
-import { resolveExternalWorktreeDeduper, WorktreeDeduperCommand } from "./worktreeDeduper.ts";
+import {
+  makeWorktreeDeduper,
+  resolveExternalWorktreeDeduper,
+  WorktreeDeduperCommand,
+} from "./worktreeDeduper.ts";
 
 const ENTRY_NAME = /^[0-9a-f]{40}-[0-9a-f]{16}$/;
 
@@ -327,9 +331,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             }),
           );
 
-          const wt = yield* fixture.create("disabled", false);
-          assert.isTrue(yield* fixture.fileSystem.exists(fixture.path.join(wt, "README.md")));
-          assert.deepEqual(yield* fixture.readLog, []);
+          const disabled = yield* fixture.create("disabled", false);
+          assert.isTrue(yield* fixture.fileSystem.exists(fixture.path.join(disabled, "README.md")));
+          assert.isTrue(
+            fixture.spawned.every((entry) => !entry.command.endsWith(fixture.commandName)),
+          );
+          // Barrier through the deduper's single-permit queue: any accidental background dedupe
+          // for `disabled` would complete before `enabled`'s dedupe does.
+          yield* fixture.provide(
+            fixture.driver.applyWorktreeCheckoutSettings({
+              enabled: true,
+              current: fixture.worktreesRoot,
+            }),
+          );
+          const enabled = yield* fixture.create("enabled", true);
+          yield* fixture.waitForDedupe;
+          assert.deepEqual(
+            fixture.spawned
+              .filter((entry) => entry.command.endsWith(fixture.commandName))
+              .map((entry) => entry.args),
+            [["--dedupe-only", enabled]],
+          );
+          assert.deepEqual(yield* fixture.readLog, [`--dedupe-only ${enabled}`]);
         }),
       );
 
@@ -360,6 +383,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           }),
       );
 
+      it.effect(
+        "retires a prior checkout cache when git-worktree-add is installed before sparse-only checkouts",
+        () =>
+          Effect.gen(function* () {
+            const fixture = yield* setupFixture({ withTool: false });
+            yield* fixture.provide(
+              fixture.driver.applyWorktreeCheckoutSettings({
+                enabled: true,
+                current: fixture.worktreesRoot,
+              }),
+            );
+            yield* fixture.create("before-sparse-install");
+            yield* fixture.waitForCachePublished;
+            const marker = fixture.path.join(fixture.cacheDir, "marker");
+            yield* fixture.fileSystem.writeFileString(marker, "old");
+
+            yield* fixture.fileSystem.writeFileString(
+              fixture.path.join(fixture.repo, ".t3sparse"),
+              "README.md\n",
+            );
+            yield* fixture.fileSystem.writeFileString(
+              fixture.path.join(fixture.repo, "t3.json"),
+              JSON.stringify({ worktreeSparsePatternsPath: ".t3sparse" }),
+            );
+            yield* fixture.runProcess("git", ["add", "."], fixture.repo);
+            yield* fixture.runProcess("git", ["commit", "-qm", "enable sparse"], fixture.repo);
+            yield* fixture.installFakeDeduper(0);
+
+            const wt = yield* fixture.create("after-sparse-install");
+            yield* fixture.waitForDedupe;
+            yield* fixture.waitForCacheCleared;
+            assert.isTrue(yield* fixture.fileSystem.exists(fixture.path.join(wt, "README.md")));
+            assert.isFalse(yield* fixture.fileSystem.exists(fixture.path.join(wt, "other.txt")));
+            assert.deepEqual(yield* fixture.readLog, [`--dedupe-only ${wt}`]);
+            assert.isFalse(yield* fixture.fileSystem.exists(marker));
+          }),
+      );
+
       it.effect("does not invoke git-worktree-add on macOS", () =>
         Effect.gen(function* () {
           const fixture = yield* setupFixture({ withTool: true, platform: "darwin" });
@@ -371,7 +432,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           );
 
           const wt = yield* fixture.create("macos");
+          yield* fixture.waitForCachePublished;
+          const directDeduper = yield* fixture.provide(makeWorktreeDeduper());
+          yield* fixture.provide(directDeduper.schedule(wt));
+          yield* directDeduper.awaitIdle;
           assert.isTrue(yield* fixture.fileSystem.exists(fixture.path.join(wt, "README.md")));
+          assert.isTrue(
+            fixture.spawned.every((entry) => !entry.command.endsWith(fixture.commandName)),
+          );
           assert.deepEqual(yield* fixture.readLog, []);
         }),
       );

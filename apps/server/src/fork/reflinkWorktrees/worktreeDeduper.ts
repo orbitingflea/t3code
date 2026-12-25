@@ -3,6 +3,7 @@ import { resolveCommandPaths, resolveSpawnCommand } from "@t3tools/shared/shell"
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -47,13 +48,15 @@ export const resolveExternalWorktreeDeduper = Effect.fn(
  * `git-worktree-add --dedupe-only` when the binary is on PATH. Runs after the worktree is
  * claimed with a bounded timeout so deduplication never blocks or breaks worktree creation.
  */
-export const makeWorktreeDeduper = Effect.fn("WorktreeDeduper.make")(function* () {
+export const makeWorktreeDeduper = Effect.fn("WorktreeDeduper.make")(function* (options?: {
+  readonly onExternalDetected?: Effect.Effect<void>;
+}) {
   const platform = yield* HostProcess.Platform;
   const command = yield* WorktreeDeduperCommand;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const scope = yield* Effect.scope;
+  const jobs = yield* FiberSet.make<void>();
   const permits = yield* Semaphore.make(1);
 
   const withDeps = <A, E>(
@@ -74,6 +77,9 @@ export const makeWorktreeDeduper = Effect.fn("WorktreeDeduper.make")(function* (
       ),
     );
     if (commandPath === null) return false;
+    if (options?.onExternalDetected !== undefined) {
+      yield* options.onExternalDetected;
+    }
     const resolved = yield* resolveSpawnCommand(commandPath, ["--dedupe-only", worktreePath], {
       env,
     });
@@ -136,10 +142,11 @@ export const makeWorktreeDeduper = Effect.fn("WorktreeDeduper.make")(function* (
     yield* run(worktreePath).pipe(
       permits.withPermits(1),
       Effect.ignoreCause({ log: true }),
-      Effect.forkIn(scope),
+      Effect.asVoid,
+      FiberSet.run(jobs),
       Effect.asVoid,
     );
   });
 
-  return { schedule };
+  return { schedule, awaitIdle: FiberSet.awaitEmpty(jobs) };
 });
