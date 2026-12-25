@@ -445,7 +445,7 @@ export function HtmlRenderDocument(props: {
   });
   const canForward = (command: KeybindingCommand) =>
     HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
-    (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
+    (command === "chat.citeSelection" && !!props.onCite);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
     .filter((binding) => !canForward(binding.command))
     .map((binding) => resolve(binding.shortcut));
@@ -554,6 +554,7 @@ export function HtmlRenderDocument(props: {
       if (isShortcut(key)) {
         // A page can report any key. Focus the toolbar so Enter cannot activate a button.
         if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
+          if (!selection || tooLong) return;
           pendingCite.current = { chord: key, held: { ...key, modKey: false } };
           menuRef.current?.focus({ preventScroll: true });
           return;
