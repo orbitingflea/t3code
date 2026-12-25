@@ -4,10 +4,11 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
-import { collectLimitAccounts } from "../usageLimits.ts";
+import { collectLimitAccounts, collectLimitPools } from "../usageLimits.ts";
 import { collectLimitNotices } from "../usageLimitsCopy.ts";
 
 const checkedAt = "2026-09-03T11:00:00.000Z";
+const later = "2026-09-03T11:30:00.000Z";
 const claude = ProviderDriverKind.make("claudeAgent");
 const codex = ProviderDriverKind.make("codex");
 const window = {
@@ -45,7 +46,7 @@ const source = {
 
 const laptop = { entry: { target: { label: "Laptop" } } };
 
-describe("usage source account labels", () => {
+describe("hub account overlay", () => {
   it("names hub accounts by their label over the native instance name, else as upstream", () => {
     const hubAccount = (id: string, driver: typeof claude, email: string, label?: string) => ({
       id,
@@ -186,5 +187,98 @@ describe("usage source account labels", () => {
       ],
     ]);
     expect(collectLimitNotices(input)).toEqual(["hub · Work: HTTP 429.", "hub · Home: HTTP 429."]);
+  });
+
+  it.each([
+    ["a fresher report", { checkedAt: later, windows: [window] }],
+    ["a failed read", { checkedAt: later, windows: [], unavailable: { reason: "probeFailed" } }],
+  ] as const)("weighs an account by %s from another hub", (_, usageLimits) => {
+    const account = { driver: claude, email: "a@example.com" };
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                ...source,
+                accounts: [
+                  {
+                    ...account,
+                    id: "first",
+                    quotaWeights: { sevenDay: 1 },
+                    usageLimits: { checkedAt, windows: [window] },
+                  },
+                ],
+              },
+              {
+                ...source,
+                id: UsageLimitSourceId.make("pool"),
+                accounts: [
+                  { ...account, id: "second", quotaWeights: { sevenDay: 2.9 }, usageLimits },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(input).map((row) => row.quotaWeights)).toEqual([{ sevenDay: 2.9 }]);
+  });
+
+  it("orders accounts by weekly reset, then by the first window for accounts without one", () => {
+    const account = (id: string, sessionReset: string, weeklyReset?: string) => ({
+      id,
+      driver: claude,
+      email: `${id}@example.com`,
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { ...window, resetsAt: sessionReset },
+          ...(weeklyReset
+            ? [
+                {
+                  ...window,
+                  id: "seven_day",
+                  kind: "weekly" as const,
+                  usedPercent: 20,
+                  resetsAt: weeklyReset,
+                },
+              ]
+            : []),
+        ],
+      },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                ...source,
+                accounts: [
+                  account("late-week", "2026-09-03T12:30:00.000Z", "2026-09-08T12:00:00.000Z"),
+                  account("no-week-late", "2026-09-03T16:00:00.000Z"),
+                  account("early-week", "2026-09-03T15:00:00.000Z", "2026-09-04T12:00:00.000Z"),
+                  account("no-week-early", "2026-09-03T13:00:00.000Z"),
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const [pool] = collectLimitPools(collectLimitAccounts(input), Date.parse(checkedAt));
+    expect(pool?.accounts.map((account) => account.email)).toEqual([
+      "early-week@example.com",
+      "late-week@example.com",
+      "no-week-early@example.com",
+      "no-week-late@example.com",
+    ]);
   });
 });
