@@ -103,16 +103,18 @@ export function createQuotaForecastQueries<R, ER>(
 
   const budgetsAtom = Atom.make((get): QuotaForecastBudgets => {
     const envIds: EnvironmentId[] = [];
-    const budgets = new Map<string, QuotaForecastBudgetSnapshot>();
-    let loading = false;
+    const disconnected: EnvironmentId[] = [];
     for (const [environmentId, presentation] of get(presentationsAtom)) {
       if (presentation.serverConfig === null) continue;
-      const connected = presentation.connection.phase === "connected";
-      if (connected) envIds.push(environmentId);
+      (presentation.connection.phase === "connected" ? envIds : disconnected).push(environmentId);
+    }
+    const budgets = new Map<string, QuotaForecastBudgetSnapshot>();
+    let loading = false;
+    for (const environmentId of [...envIds, ...disconnected]) {
       const result = get(environmentBudgetsAtom({ environmentId, input: environmentId }));
       const data = AsyncResult.getOrElse(result, () => null);
       if (data === null) {
-        loading ||= connected && result.waiting && result._tag !== "Failure";
+        loading ||= envIds.includes(environmentId) && result.waiting && result._tag !== "Failure";
         continue;
       }
       for (const budget of data.budgets) {

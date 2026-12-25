@@ -124,8 +124,7 @@ export function selectQuotaForecast(
     !budgets.some((budget) => budgetKey(budget) === saved);
   const waitingForBudget = savedBudgetMissing && loading;
   const firstKey = available ?? (budgets[0] ? budgetKey(budgets[0]) : null);
-  const key =
-    savedBudgetMissing && !loading ? (available ?? "claude") : (saved ?? firstKey ?? "claude");
+  const key = (savedBudgetMissing && !loading ? null : saved) ?? firstKey ?? "claude";
   const horizon = HORIZON_BY_LABEL[preferences.horizon];
   const environmentId = poolEnvironment(presentations);
   return {
