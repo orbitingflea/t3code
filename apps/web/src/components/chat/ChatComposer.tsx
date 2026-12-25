@@ -4,7 +4,12 @@ import { composerRequiresModifier } from "@t3tools/client-runtime/composer-short
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { RAW_AUDIO_ESCAPE_HINT, useRecordingUndo } from "../../fork/cancelledVoice";
+import { restoreInlineContextReference } from "@t3tools/client-runtime/fork/removed-recording";
+import {
+  RAW_AUDIO_ESCAPE_HINT,
+  restoreDraftRecording,
+  useRecordingUndo,
+} from "../../fork/cancelledVoice";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
@@ -1969,7 +1974,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerTargetKey(
         resolveLiveComposerDraftTarget(attachmentDraftTarget) ?? attachmentDraftTarget,
       ),
-    restore: async (file) => {
+    draft: { prompt, files: composerFiles },
+    restore: async (file, before) => {
       if (dictationDisabled) throw new Error(gt`This draft is no longer available.`);
       if (isSendBusy || composerSendHeld || speechInput.freezesEditor) {
         throw new Error(m(msg("Still sending your previous message.")));
@@ -1982,8 +1988,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       assertAttachmentCapacity();
       if ("file" in file) {
-        const { committedIds } = addComposerFilesToDraft([file], { allowDuplicates: true });
-        if (!committedIds.includes(file.id)) throw new Error(gt`Could not finish voice recording.`);
+        if (!restoreDraftRecording(attachmentDraftTarget, file, before))
+          throw new Error(gt`Could not finish voice recording.`);
         return;
       }
       const removed = activeRemovedEditingQueuedAttachments?.find(
@@ -1994,16 +2000,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onRestoreEditingQueuedAttachment(file);
       const contextId = removed.contextIds[0];
       if (contextId) {
-        const reference = attachmentContextRecord({
-          attachment: file,
-          attachmentId: file.id,
-          contextId,
-        });
-        setPrompt(
-          ensureInlineContextReferences(getComposerDraft(attachmentDraftTarget)?.prompt ?? "", [
-            reference,
-          ]),
-        );
+        const current = getComposerDraft(attachmentDraftTarget)?.prompt ?? "";
+        setPrompt(restoreInlineContextReference(current, before.prompt, contextId));
       }
     },
   });

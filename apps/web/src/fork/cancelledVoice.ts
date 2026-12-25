@@ -1,7 +1,17 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ComposerFileAttachment } from "../composerDraftStore";
+import {
+  restoreInlineContextReference,
+  restoreListItem,
+} from "@t3tools/client-runtime/fork/removed-recording";
+import {
+  type ComposerFileAttachment,
+  type ComposerThreadTarget,
+  resolveComposerDraftKey,
+  useComposerDraftStore,
+} from "../composerDraftStore";
+import { fileContextReference } from "../lib/composerContextRecords";
 import { useLayoutEffect } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { getMessages, msg } from "gt-react";
@@ -11,20 +21,62 @@ export const RAW_AUDIO_ESCAPE_HINT = "Esc saves the recording to your draft";
 
 type Recording = ComposerFileAttachment | ChatFileAttachment;
 
+type RecordingDraft = {
+  readonly prompt: string;
+  readonly files: ReadonlyArray<ComposerFileAttachment>;
+};
+
 type RecordingOwner = {
   readonly key: string;
   readonly environmentId: EnvironmentId;
-  readonly restore: (recording: Recording) => Promise<void>;
+  /** `before` is the draft as it was when the recording was removed. */
+  readonly restore: (recording: Recording, before: RecordingDraft) => Promise<void>;
 };
 
 const editors = new Set<RecordingOwner>();
 
+const isDrafted = (id: string) =>
+  Object.values(useComposerDraftStore.getState().draftsByThreadKey).some((draft) =>
+    draft?.files.some((file) => file.id === id),
+  );
+
+/** Returns false when the draft has no room for the recording. */
+export function restoreDraftRecording(
+  target: ComposerThreadTarget,
+  file: ComposerFileAttachment,
+  before: RecordingDraft,
+): boolean {
+  const { committedIds } = useComposerDraftStore
+    .getState()
+    .addFiles(target, [file], { allowDuplicates: true });
+  if (!committedIds.includes(file.id)) return false;
+  const { contextId } = fileContextReference(file);
+  useComposerDraftStore.setState((state) => {
+    const key = resolveComposerDraftKey(state, target);
+    const draft = key === null ? undefined : state.draftsByThreadKey[key];
+    if (key === null || !draft) return state;
+    return {
+      draftsByThreadKey: {
+        ...state.draftsByThreadKey,
+        [key]: {
+          ...draft,
+          prompt: restoreInlineContextReference(draft.prompt, before.prompt, contextId),
+          files: restoreListItem(draft.files, before.files, file),
+        },
+      },
+    };
+  });
+  return true;
+}
+
 export function useRecordingUndo({
   key,
   environmentId,
+  draft,
   resolveKey,
   restore,
 }: RecordingOwner & {
+  readonly draft: RecordingDraft;
   readonly resolveKey?: (() => string | null) | undefined;
 }) {
   const receive = useStableCallback(restore);
@@ -45,32 +97,28 @@ export function useRecordingUndo({
           (item) => item.key === live && item.environmentId === environmentId,
         );
         if (!editor) throw new Error(m(msg("This draft is no longer available.")));
-        await editor.restore(recording);
+        await editor.restore(recording, draft);
       };
-      let restoring = false;
       const id = toastManager.add({
+        id: `removed-recording:${recording.id}`,
         type: "info",
         title: m(msg("Recording cancelled")),
         timeout: 10_000,
         data: { hideCopyButton: true },
         onRemove: () => {
-          if (!restoring) discard?.();
+          if (!isDrafted(recording.id)) discard?.();
         },
         actionProps: {
           children: m(msg("Undo")),
           onClick: () => {
-            if (restoring) return;
-            restoring = true;
             void recover().then(
               () => toastManager.close(id),
-              (error) => {
-                restoring = false;
+              (error) =>
                 toastManager.add({
                   type: "error",
                   title:
                     thrownErrorMessage(error, m) ?? m(msg("Could not finish voice recording.")),
-                });
-              },
+                }),
             );
           },
         },
