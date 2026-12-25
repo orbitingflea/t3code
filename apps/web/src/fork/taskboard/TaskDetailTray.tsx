@@ -92,8 +92,9 @@ function TaskBodyDetail(props: {
       <ChatMarkdown
         text={result.detail.body}
         cwd={undefined}
-        // Task text belongs to no folder; `~/` links still need a base to resolve.
-        imageBaseDir="/"
+        // Task text belongs to no folder, but `~/` links need a base. At `/`, `./\host\share` would
+        // join into a Windows network path.
+        imageBaseDir="/dev/null"
         threadRef={threadRef}
         assistantReply
         className="text-foreground text-xs leading-relaxed"
