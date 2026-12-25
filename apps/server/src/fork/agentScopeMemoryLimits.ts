@@ -52,14 +52,8 @@ function resolveMemoryLimitSpec(spec: MemoryLimitSpec, totalBytes: number): numb
       return "infinity";
     case "bytes":
       return spec.bytes;
-    case "percent": {
-      if (spec.percent === 100) return Math.max(1, totalBytes);
-      const raw =
-        totalBytes <= Number.MAX_SAFE_INTEGER / 100
-          ? (totalBytes * spec.percent) / 100
-          : (totalBytes / 100) * spec.percent;
-      return Math.max(1, Math.min(totalBytes, Math.floor(raw)));
-    }
+    case "percent":
+      return Math.max(1, Math.min(totalBytes, Math.floor(totalBytes * (spec.percent / 100))));
   }
 }
 
@@ -71,7 +65,7 @@ const parseEnvOverride = Effect.fn("ForkAgentScopeMemoryLimits.parseEnvOverride"
   const parsed = parseMemoryLimitSpec(raw);
   if (parsed !== undefined) return parsed;
   yield* Effect.logWarning(
-    "Ignoring invalid agent memory limit override; use bytes, K/M/G/T (base 1024), 0-100%, or infinity",
+    "Ignoring invalid agent memory limit override; use bytes, K/M/G/T (base 1024), >0-100%, or infinity",
     { envName, value: raw },
   );
   return undefined;

@@ -268,26 +268,10 @@ export const make = Effect.gen(function* () {
     readonly systemctl: string;
     readonly runtimeDir: string;
   }) {
-    const probe = (options: ReadonlyArray<string>) =>
-      run(systemdRun, [
-        "--user",
-        "--scope",
-        "--quiet",
-        "--collect",
-        `--slice=${AGENT_SLICE}`,
-        ...options,
-        "--",
-        "true",
-      ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
-    // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
-    const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-    if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
-      yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
-      return undefined;
-    }
     const setProperties = Effect.fn("agentScope.setProperties")(function* (
       slice: string,
       properties: ReadonlyArray<string>,
+      warn = true,
     ) {
       const result = yield* run(systemctl, [
         "--user",
@@ -297,11 +281,13 @@ export const make = Effect.gen(function* () {
         ...properties,
       ]);
       if (result._tag === "Some" && result.value.code === 0) return true;
-      yield* Effect.logWarning("Could not set resource limits on an agents slice", {
-        slice,
-        properties,
-        stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
-      });
+      if (warn) {
+        yield* Effect.logWarning("Could not set resource limits on an agents slice", {
+          slice,
+          properties,
+          stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
+        });
+      }
       return false;
     });
     // VMs and containers can resize RAM live, so each launch re-checks the total
@@ -317,29 +303,53 @@ export const make = Effect.gen(function* () {
     let appliedTotal: number | undefined;
     let appliedHasSwap: boolean | undefined;
     const memoryLimitsLock = yield* Semaphore.make(1);
-    const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
-      Effect.gen(function* () {
-        const total = totalMemoryBytes();
-        const hasSwap = yield* readHasSwap;
-        if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-        const limits = sliceLimits(total, hasSwap);
-        const applied = yield* setProperties(AGENT_SLICE, [
-          `MemoryHigh=${limits.high}`,
-          `MemoryMax=${limits.max}`,
-        ]);
-        if (!applied) return;
-        if (appliedTotal !== undefined) {
-          yield* Effect.logInfo("Agent memory limits follow a memory change", {
-            slice: AGENT_SLICE,
-            previousTotal: appliedTotal,
-            total,
-            ...limits,
-          });
-        }
-        appliedTotal = total;
-        appliedHasSwap = hasSwap;
-      }),
-    );
+    const syncMemoryLimits = (warn: boolean) =>
+      memoryLimitsLock.withPermits(1)(
+        Effect.gen(function* () {
+          const total = totalMemoryBytes();
+          const hasSwap = yield* readHasSwap;
+          if (total === appliedTotal && hasSwap === appliedHasSwap) return true;
+          const limits = sliceLimits(total, hasSwap);
+          const applied = yield* setProperties(
+            AGENT_SLICE,
+            [`MemoryHigh=${limits.high}`, `MemoryMax=${limits.max}`],
+            warn,
+          );
+          if (!applied) return false;
+          if (appliedTotal !== undefined) {
+            yield* Effect.logInfo("Agent memory limits follow a memory change", {
+              slice: AGENT_SLICE,
+              previousTotal: appliedTotal,
+              total,
+              ...limits,
+            });
+          }
+          appliedTotal = total;
+          appliedHasSwap = hasSwap;
+          return true;
+        }),
+      );
+    const applyMemoryLimits = syncMemoryLimits(true).pipe(Effect.asVoid);
+    const probe = (options: ReadonlyArray<string>) =>
+      run(systemdRun, [
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        `--slice=${AGENT_SLICE}`,
+        ...options,
+        "--",
+        "true",
+      ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
+    // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
+    let supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
+    if (!supportsOomPolicy && (yield* syncMemoryLimits(false))) {
+      supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
+    }
+    if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+      yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
+      return undefined;
+    }
     const parentSliceProperties = yield* prepareAgentParentSliceProperties({
       fileSystem,
       path,
