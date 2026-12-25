@@ -6,6 +6,8 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectWriteFileInput } from "@t3tools/contracts/project";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -23,7 +25,7 @@ const state = vi.hoisted(() => ({
   linksFileDisk: null as string | null,
   linksFileCached: null as string | null,
   linksFileListeners: new Set<() => void>(),
-  writeCalls: [] as Array<{ cwd: string; relativePath: string; contents: string }>,
+  writeCalls: [] as ProjectWriteFileInput[],
   writeError: null as Error | null,
 }));
 
@@ -96,18 +98,20 @@ vi.mock(import("../../state/projects"), async (importOriginal) => {
     ...actual,
     projectEnvironment: {
       ...actual.projectEnvironment,
+      readFile: Atom.family(() =>
+        Atom.make(() =>
+          AsyncResult.success({
+            relativePath: ".t3/links.json",
+            contents: state.linksFileDisk ?? "",
+            byteLength: 0,
+            truncated: false,
+            exists: state.linksFileDisk !== null,
+          }),
+        ),
+      ) as never,
       writeFile: {
         ...actual.projectEnvironment.writeFile,
-        run: (
-          _registry: unknown,
-          target: {
-            readonly input: {
-              readonly cwd: string;
-              readonly relativePath: string;
-              readonly contents: string;
-            };
-          },
-        ) => {
+        run: (_registry: unknown, target: { readonly input: ProjectWriteFileInput }) => {
           state.writeCalls.push({ ...target.input });
           if (state.writeError !== null) {
             return Effect.fail(state.writeError);
@@ -543,6 +547,14 @@ it("adds, validates, and removes pinned links by writing .t3/links.json", async 
   await page.getByRole("button", { name: "Save" }).click();
   await expect.element(page.getByRole("link", { name: "Dev server" })).toBeVisible();
 
+  // An entry that another program added after the last read stays.
+  const agentEntry = { label: "Agent note", target: "notes/agent.md", icon: "robot" };
+  const devServerEntry = { label: "Dev server", target: "/port/5173/" };
+  state.linksFileDisk = JSON.stringify({
+    links: [{ label: "guide.md", target: "docs/guide.md" }, devServerEntry, agentEntry],
+  });
+  const diskRevision = fileContentRevision(state.linksFileDisk);
+
   // Escape closes the inline add form cleanly.
   await page.getByRole("button", { name: "Add link" }).click();
   await expect.element(page.getByRole("textbox", { name: "Path or URL" })).toBeVisible();
@@ -556,7 +568,8 @@ it("adds, validates, and removes pinned links by writing .t3/links.json", async 
   expect(state.writeCalls.at(-1)).toEqual({
     cwd: "/work/repo",
     relativePath: ".t3/links.json",
-    contents: `${JSON.stringify({ links: [{ label: "Dev server", target: "/port/5173/" }] }, null, 2)}\n`,
+    contents: `${JSON.stringify({ links: [devServerEntry, agentEntry] }, null, 2)}\n`,
+    ifRevisions: [diskRevision],
   });
 });
 

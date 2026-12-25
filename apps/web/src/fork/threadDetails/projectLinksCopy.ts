@@ -1,12 +1,6 @@
-import { getLocale, useLocale } from "gt-react";
+import { useLocale } from "gt-react";
 
-import type { ProjectQuickOpenLinkValidationError } from "./projectLinks.logic";
-
-type ProjectLinksUiLocale = "en" | "zh";
-
-export function resolveProjectLinksLocale(locale: string | null | undefined): ProjectLinksUiLocale {
-  return locale?.toLowerCase().startsWith("zh") ? "zh" : "en";
-}
+import type { ProjectLinkError } from "./projectLinks.logic";
 
 interface ProjectLinksCopy {
   readonly addLink: string;
@@ -20,7 +14,7 @@ interface ProjectLinksCopy {
   readonly removeLinkAria: (label: string) => string;
   readonly invalidFile: string;
   readonly saveFailed: string;
-  readonly validationError: (reason: ProjectQuickOpenLinkValidationError) => string;
+  readonly validationErrors: Readonly<Record<ProjectLinkError, string>>;
 }
 
 const EN_COPY: ProjectLinksCopy = {
@@ -35,19 +29,12 @@ const EN_COPY: ProjectLinksCopy = {
   removeLinkAria: (label) => `Remove ${label}`,
   invalidFile: "Fix .t3/links.json",
   saveFailed: "Could not save .t3/links.json.",
-  validationError: (reason) => {
-    switch (reason) {
-      case "empty_target":
-        return "Enter a file path or URL.";
-      case "unsafe_scheme":
-        return "Only file paths, /paths, or http(s) URLs are allowed.";
-      case "invalid_url":
-        return "Enter a valid /path or http(s) URL.";
-      case "invalid_path":
-        return "Enter a valid file path.";
-      case "duplicate_target":
-        return "This link is already pinned.";
-    }
+  validationErrors: {
+    empty_target: "Enter a file path or URL.",
+    unsafe_scheme: "Only file paths, /paths, or http(s) URLs are allowed.",
+    invalid_url: "Enter a valid /path or http(s) URL.",
+    invalid_path: "Enter a valid file path.",
+    duplicate_target: "This link is already pinned.",
   },
 };
 
@@ -63,27 +50,15 @@ const ZH_COPY: ProjectLinksCopy = {
   removeLinkAria: (label) => `移除 ${label}`,
   invalidFile: "修复 .t3/links.json",
   saveFailed: "无法保存 .t3/links.json。",
-  validationError: (reason) => {
-    switch (reason) {
-      case "empty_target":
-        return "请输入文件路径或网址。";
-      case "unsafe_scheme":
-        return "仅支持文件路径、/ 开头路径或 http(s) 网址。";
-      case "invalid_url":
-        return "请输入有效的 / 路径或 http(s) 网址。";
-      case "invalid_path":
-        return "请输入有效的文件路径。";
-      case "duplicate_target":
-        return "该链接已存在。";
-    }
+  validationErrors: {
+    empty_target: "请输入文件路径或网址。",
+    unsafe_scheme: "仅支持文件路径、/ 开头路径或 http(s) 网址。",
+    invalid_url: "请输入有效的 / 路径或 http(s) 网址。",
+    invalid_path: "请输入有效的文件路径。",
+    duplicate_target: "该链接已存在。",
   },
 };
 
-export function getProjectLinksCopy(locale: string = getLocale()): ProjectLinksCopy {
-  return resolveProjectLinksLocale(locale) === "zh" ? ZH_COPY : EN_COPY;
-}
-
 export function useProjectLinksCopy(): ProjectLinksCopy {
-  const locale = useLocale();
-  return getProjectLinksCopy(locale || getLocale());
+  return useLocale().toLowerCase().startsWith("zh") ? ZH_COPY : EN_COPY;
 }
