@@ -2,24 +2,37 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
+import { rehypeSpeechOffsets } from "~/speech/rehypeSpeechOffsets";
 import {
   splitMarkdownBlocks,
   splitMarkdownStreamBlocks,
 } from "@t3tools/shared/markdownStreamBlocks";
 
+const addSpeechOffsets = rehypeSpeechOffsets();
+
 // Whitespace between top-level blocks collapses in the rendered message.
-const renderMarkdown = (source: string, math = false) =>
-  toHtml(
-    wordsHast(source, {
-      math,
-      breaks: false,
-      escapeHtml: false,
-      insights: source.includes("★ Insight"),
-      extensions: {},
-    }),
-  )
-    .replace(/>\s+</g, "><")
-    .trim();
+const renderMarkdown = (source: string, math = false, offset = 0) => {
+  const tree = wordsHast(source, {
+    math,
+    breaks: false,
+    escapeHtml: false,
+    insights: source.includes("★ Insight"),
+    extensions: {},
+  });
+  addSpeechOffsets(tree, offset);
+  return toHtml(tree).replace(/>\s+</g, "><").trim();
+};
+
+const renderBlocks = (blocks: ReadonlyArray<string>, math = false) => {
+  let offset = 0;
+  return blocks
+    .map((block) => {
+      const rendered = renderMarkdown(block, math, offset);
+      offset += block.length;
+      return rendered;
+    })
+    .join("");
+};
 
 const html = (source: string) => renderMarkdown(source);
 
@@ -29,7 +42,17 @@ const fencedHtmlAfterTwoBlocks = [
   '## Edit `file`\n\nIntro\n\n```html\n<div id="edit-file">\n```\n\n[back](#edit-file)',
 ];
 
-const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
+const punctuatedHeadings = [
+  "Step 1: Install",
+  "Edit `markdown-stream.ts` and **wordsHast**",
+  "Fix parse_config and MAX_RETRY_COUNT",
+  "Check apps/web/src/http.ts:42",
+  "Update [ChatMarkdown.tsx](apps/web/src/components/ChatMarkdown.tsx:42)",
+  "Update [`parse_config`](packages/shared/src/config.ts:10)",
+  "Fix _italic_ and __init__.py",
+  "Fix `Array<string>` and x < y",
+  "[WIP] Fix A & B ($HOME)!",
+];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -78,15 +101,28 @@ describe("splitMarkdownBlocks", () => {
     "- item\n\n  ```html\n  <p>\n<details>\n\nbody\n\n</details>",
     "★ Insight ───\n```html\n<details>\n\nbody\n```\n───\n\nafter",
     "## Review\n\nIntro\n\n- one\n- two\n-  \n\n- three\n-\n---",
+    "## Fix parse_config\n\n## Fix parse_config\n\n[second](#fix-parse_config-1)",
+    "## Fix _italic_\n\n## Fix italic\n\n[second](#fix-italic-1)",
+    "## Fix __init__.py\n\n## Fix init.py\n\n[second](#fix-initpy-1)",
+    "## Check [ChatMarkdown.tsx](apps/web/src/components/ChatMarkdown.tsx:42)\n\n## Check ChatMarkdown.tsx\n\n[second](#check-chatmarkdowntsx-1)",
+    "## Fix [a _b_ c](https://example.com)\n\n## Fix a b c\n\n[second](#fix-a-b-c-1)",
+    "## Fix Array<string>\n\n## Fix Array\n\n[second](#fix-array-1)",
+    "## Fix `parse_config.ts`\n\nReturns `Array<string>` when x < y.\n\nDone.",
+    "Intro.\n\n$$\na\n\nb\n$$\n\nOutro.",
+    "Intro.\n\n\\[\nx\n\ny\n\\]\n\nOutro.",
+    "Intro.\n\n$$\na\n\\$$\nb\n$$\n\nOutro.",
+    "Intro.\n\n$$\na\n\nb\n$$\n---\n\nOutro.",
+    "## Foo\n\n$$\n## Foo\n$$\n\nOutro.",
+    "Intro.\n\n$$\n```\n$$\n\nOutro.",
+    '## Foo\n\n$$\n<a id="foo">x</a>\n$$\n\nOutro.',
+    "Intro.\n\n- item\n  $$\n  a\n\n$$\nx\n\ny\n$$\n\nOutro.",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
       const blocks = splitMarkdownBlocks(source) ?? [source];
       expect(blocks.join("")).toBe(source);
-      expect(blocks.map(html).join("")).toBe(html(source));
-      expect(blocks.map((block) => renderMarkdown(block, true)).join("")).toBe(
-        renderMarkdown(source, true),
-      );
+      expect(renderBlocks(blocks, false)).toBe(html(source));
+      expect(renderBlocks(blocks, true)).toBe(renderMarkdown(source, true));
     }
   });
 
@@ -105,6 +141,31 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
+  });
+
+  it("keeps display math fences together while splitting surrounding blocks", () => {
+    expect(splitMarkdownBlocks("$$\na\n\nb\n$$")).toEqual(["$$\na\n\nb\n$$"]);
+    expect(splitMarkdownBlocks("Intro.\n\n$$\na\n\nb\n$$\n\nOutro.")).toEqual([
+      "Intro.\n\n",
+      "$$\na\n\nb\n$$\n\n",
+      "Outro.",
+    ]);
+    expect(splitMarkdownBlocks("Intro.\n\n\\[\nx\n\ny\n\\]\n\nOutro.")).toEqual([
+      "Intro.\n\n",
+      "\\[\nx\n\ny\n\\]\n\n",
+      "Outro.",
+    ]);
+    expect(splitMarkdownBlocks("Intro.\n\n$$a + b$$\n\nOutro.")).toEqual([
+      "Intro.\n\n",
+      "$$a + b$$\n\n",
+      "Outro.",
+    ]);
+    expect(splitMarkdownBlocks("Intro.\n\n$$\na\n\nb")).toEqual(["Intro.\n\n", "$$\na\n\nb"]);
+    expect(splitMarkdownBlocks("Intro.\n\n```tex\n$$\na\n\nb\n$$\n```\n\nOutro.")).toEqual([
+      "Intro.\n\n",
+      "```tex\n$$\na\n\nb\n$$\n```\n\n",
+      "Outro.",
+    ]);
   });
 
   it("keeps tab-indented HTML in a sibling item's code block", () => {
@@ -158,12 +219,16 @@ describe("splitMarkdownBlocks", () => {
     },
   );
 
-  it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(
-    "keeps text with document-wide syntax whole: %j",
-    (text) => {
-      expect(splitMarkdownBlocks(text)).toBeNull();
-    },
-  );
+  it.each([
+    "[ref]\n\n[ref]: /later",
+    "<details>\n\nbody\n\n</details>",
+    ":::note\n\nbody\n\n:::",
+    "Note[^1]\n\n[^1]: Footnote.",
+    "## Fix [foo](a.ts)\n\n## Fix foo",
+    "## Fix _foo_\n\n## Fix foo",
+  ])("keeps text with document-wide syntax whole: %j", (text) => {
+    expect(splitMarkdownBlocks(text)).toBeNull();
+  });
 
   it.each([
     "When x < y and Array<string>, continue.\n\n",
@@ -175,7 +240,8 @@ describe("splitMarkdownBlocks", () => {
     'See <a href="https://example.com?id=title">link</a> here.\n\n',
     "See <https://example.com/id=title>\n\n",
     '    <a id="title">\n\n',
-  ])("keeps splitting a plain heading when no raw HTML id can renumber it: %j", (middle) => {
+  ])("keeps splitting headings when no raw HTML id can renumber them: %j", (middle) => {
     expect(splitMarkdownBlocks(`## Title\n\n${middle}Done.`)?.at(-1)).toBe("Done.");
+    expect(splitMarkdownBlocks(`## Edit \`title.ts\`\n\n${middle}Done.`)?.at(-1)).toBe("Done.");
   });
 });

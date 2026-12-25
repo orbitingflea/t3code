@@ -7,8 +7,13 @@ export function githubHeadingSlug(text: string): string {
     .replace(/ /g, "-");
 }
 
-// Footnotes, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;
+// Footnotes and container directives can tie blocks together.
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}:::|\[\^/m;
+// Display math fences can span blank lines; 3+ dollar fences are left to whole-document parsing.
+const LONG_MATH_FENCE_PATTERN = /^ {0,3}\${3}/;
+const DOLLAR_MATH_OPEN_PATTERN = /^( {0,3})\$\$(?!\$)/;
+const BRACKET_MATH_OPEN_PATTERN = /^( {0,3})\\\[[ \t]*$/;
+const BRACKET_MATH_CLOSE_PATTERN = /\\\][ \t]*$/;
 // So can a raw HTML block, which is only code when a fence holds it.
 const HTML_BLOCK_PATTERN = /^ {0,3}<[A-Za-z!?/]/m;
 // Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
@@ -80,12 +85,339 @@ const HTML_ID_LINE_END = /(?:^|[\t\f\r "'/>])id[\t\f\r ]*$/i;
 const HTML_EQUALS_LINE_START = /^(?:[ \t]*>)*[\t\f\r ]*=/;
 const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
 
+const HEADING_SPECIAL_SYNTAX = /[`_[\]<&\\!$:]/;
+const ASCII_PUNCTUATION = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+const HTML_ENTITY_START = /^&(?:#(?:\d{1,7}|[xX][\da-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]{1,31});/;
+const UNICODE_ALNUM = /^[\p{L}\p{M}\p{N}]$/u;
+
+function hasUnescapedDoubleDollar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\") {
+      i += 1;
+    } else if (text[i] === "$" && text[i + 1] === "$") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function endsWithUnescapedDoubleDollar(line: string): boolean {
+  let end = line.length;
+  while (end > 0 && isSpaceOrTab(line, end - 1)) end -= 1;
+  if (end < 2 || line[end - 1] !== "$" || line[end - 2] !== "$") return false;
+  let start = end - 2;
+  while (start > 0 && line[start - 1] === "$") start -= 1;
+  let slashes = 0;
+  while (start - slashes - 1 >= 0 && line[start - slashes - 1] === "\\") slashes += 1;
+  return end - start - (slashes % 2) >= 2;
+}
+
+function charBefore(text: string, index: number): string {
+  if (index <= 0) return "";
+  const prev = text.charCodeAt(index - 1);
+  if (prev >= 0xdc00 && prev <= 0xdfff && index >= 2) {
+    const high = text.charCodeAt(index - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return text.slice(index - 2, index);
+  }
+  return text[index - 1]!;
+}
+
+function charAt(text: string, index: number): string {
+  if (index >= text.length) return "";
+  const cp = text.codePointAt(index)!;
+  return cp > 0xffff ? text.slice(index, index + 2) : text[index]!;
+}
+
+// Parses `[label](dest)` at `start`. Returns `{ ambiguous: true }` when nested links, images, or
+// raw HTML inside the label could alter parsing; `null` when `[` stays literal text.
+function parseInlineLinkAt(
+  text: string,
+  start: number,
+): { readonly labelEnd: number; readonly end: number } | { readonly ambiguous: true } | null {
+  let pos = start + 1;
+  let bracketDepth = 1;
+  while (pos < text.length && bracketDepth > 0) {
+    const ch = text[pos]!;
+    if (ch === "\\" && pos + 1 < text.length) {
+      pos += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 1;
+      while (text[pos + ticks] === "`") ticks += 1;
+      let j = pos + ticks;
+      let close = -1;
+      while (j < text.length) {
+        if (text[j] === "`") {
+          let run = 1;
+          while (text[j + run] === "`") run += 1;
+          if (run === ticks) {
+            close = j + run;
+            break;
+          }
+          j += run;
+          continue;
+        }
+        j += 1;
+      }
+      pos = close !== -1 ? close : pos + ticks;
+      continue;
+    }
+    if (ch === "<" && pos + 1 < text.length && /[A-Za-z!?/]/.test(text[pos + 1]!)) {
+      return { ambiguous: true };
+    }
+    if (ch === "!" && text[pos + 1] === "[") {
+      return { ambiguous: true };
+    }
+    if (ch === "[") {
+      bracketDepth += 1;
+    } else if (ch === "]") {
+      bracketDepth -= 1;
+      if (bracketDepth > 0 && text[pos + 1] === "(") {
+        return { ambiguous: true };
+      }
+    }
+    pos += 1;
+  }
+  if (bracketDepth !== 0) return null;
+  const labelEnd = pos - 1;
+  if (text[pos] !== "(") return null;
+  pos += 1;
+  while (pos < text.length && isSpaceOrTab(text, pos)) pos += 1;
+  if (pos >= text.length) return null;
+
+  if (text[pos] === "<") {
+    pos += 1;
+    while (pos < text.length && text[pos] !== ">") {
+      const ch = text[pos]!;
+      if (ch === "<") return null;
+      if (ch === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      pos += 1;
+    }
+    if (text[pos] !== ">") return null;
+    pos += 1;
+  } else if (text[pos] !== ")") {
+    let parenDepth = 0;
+    while (pos < text.length) {
+      const ch = text[pos]!;
+      if (ch === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+        if (parenDepth > 32) return null;
+      } else if (ch === ")") {
+        if (parenDepth === 0) break;
+        parenDepth -= 1;
+      } else if (ch === " " || ch === "\t" || ch < " ") {
+        break;
+      }
+      pos += 1;
+    }
+    if (parenDepth !== 0) return null;
+  }
+
+  const afterDest = pos;
+  while (pos < text.length && isSpaceOrTab(text, pos)) pos += 1;
+  if (pos < text.length && text[pos] !== ")") {
+    if (pos === afterDest) return null;
+    const openQuote = text[pos]!;
+    const closeQuote =
+      openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
+    if (closeQuote === null) return null;
+    pos += 1;
+    while (pos < text.length && text[pos] !== closeQuote) {
+      const ch = text[pos]!;
+      if (ch === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      if (openQuote === "(" && ch === "(") return null;
+      pos += 1;
+    }
+    if (text[pos] !== closeQuote) return null;
+    pos += 1;
+    while (pos < text.length && isSpaceOrTab(text, pos)) pos += 1;
+  }
+
+  if (text[pos] !== ")") return null;
+  return { labelEnd, end: pos + 1 };
+}
+
+// Extracts the rendered plain text that `githubHeadingSlug` sees, or `undefined` when inline syntax
+// (HTML, entities, math, images, directives, or complex `_` emphasis) needs the full renderer.
+function headingPlainText(text: string, allowLinks = true): string | undefined {
+  if (!HEADING_SPECIAL_SYNTAX.test(text)) return text;
+  let out = "";
+  let dollarCount = 0;
+  let hasUnderscoreRisk = false;
+  const underscoreRuns: Array<{
+    readonly outStart: number;
+    readonly length: number;
+    readonly beforeAlnum: boolean;
+    readonly afterAlnum: boolean;
+  }> = [];
+
+  for (let i = 0; i < text.length;) {
+    const ch = text[i]!;
+    if (ch === "\\") {
+      const next = text[i + 1];
+      if (next === "(" || next === "[") return undefined;
+      if (next !== undefined && ASCII_PUNCTUATION.test(next)) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 1;
+      while (text[i + ticks] === "`") ticks += 1;
+      let j = i + ticks;
+      let close = -1;
+      while (j < text.length) {
+        if (text[j] === "`") {
+          let run = 1;
+          while (text[j + run] === "`") run += 1;
+          if (run === ticks) {
+            close = j;
+            break;
+          }
+          j += run;
+          continue;
+        }
+        j += 1;
+      }
+      if (close !== -1) {
+        let raw = text.slice(i + ticks, close);
+        if (raw.length >= 2 && raw[0] === " " && raw[raw.length - 1] === " " && /[^ ]/.test(raw)) {
+          raw = raw.slice(1, -1);
+        }
+        out += raw;
+        i = close + ticks;
+        continue;
+      }
+      out += text.slice(i, i + ticks);
+      i += ticks;
+      continue;
+    }
+    if (ch === "$") {
+      dollarCount += 1;
+      if (dollarCount >= 2) return undefined;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "<") {
+      const next = text[i + 1];
+      if (next !== undefined && /[A-Za-z!?/]/.test(next)) return undefined;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "&") {
+      if (HTML_ENTITY_START.test(text.slice(i))) return undefined;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === ":") {
+      if (text.startsWith(":codex-", i) || text.startsWith(":artifact-template", i)) {
+        return undefined;
+      }
+      if (
+        text.startsWith("://", i) ||
+        (text[i + 1] === "\\" && i > 0 && /[A-Za-z]/.test(text[i - 1]!))
+      ) {
+        hasUnderscoreRisk = true;
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "!") {
+      if (text[i + 1] === "[") return undefined;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "[" && allowLinks) {
+      const link = parseInlineLinkAt(text, i);
+      if (link !== null) {
+        if ("ambiguous" in link) return undefined;
+        const inner = headingPlainText(text.slice(i + 1, link.labelEnd), false);
+        if (inner === undefined) return undefined;
+        out += inner;
+        i = link.end;
+        continue;
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "_") {
+      let runEnd = i + 1;
+      while (text[runEnd] === "_") runEnd += 1;
+      const beforeAlnum = UNICODE_ALNUM.test(charBefore(text, i));
+      const afterAlnum = UNICODE_ALNUM.test(charAt(text, runEnd));
+      if (!(beforeAlnum && afterAlnum)) {
+        underscoreRuns.push({
+          outStart: out.length,
+          length: runEnd - i,
+          beforeAlnum,
+          afterAlnum,
+        });
+      }
+      out += text.slice(i, runEnd);
+      i = runEnd;
+      continue;
+    }
+    if (
+      ch === "*" ||
+      ch === "@" ||
+      ((ch === "w" || ch === "W") && /^www\./i.test(text.slice(i, i + 4)))
+    ) {
+      hasUnderscoreRisk = true;
+    }
+    out += ch;
+    i += 1;
+  }
+
+  if (underscoreRuns.length <= 1) return out;
+  if (hasUnderscoreRisk || underscoreRuns.length % 2 !== 0) return undefined;
+  let stripped = "";
+  let cursor = 0;
+  for (let k = 0; k < underscoreRuns.length; k += 2) {
+    const open = underscoreRuns[k]!;
+    const close = underscoreRuns[k + 1]!;
+    if (
+      open.length > 2 ||
+      open.length !== close.length ||
+      open.beforeAlnum ||
+      !open.afterAlnum ||
+      !close.beforeAlnum ||
+      close.afterAlnum
+    ) {
+      return undefined;
+    }
+    stripped += out.slice(cursor, open.outStart);
+    stripped += out.slice(open.outStart + open.length, close.outStart);
+    cursor = close.outStart + close.length;
+  }
+  return stripped + out.slice(cursor);
+}
+
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
   readonly prefix: string;
   readonly finishedBlocks: ReadonlyArray<string>;
   readonly headingKeys: ReadonlySet<string>;
-  readonly hadFormattedHeading: boolean;
   readonly mayHaveHtml: boolean;
   readonly mayHaveHtmlId: boolean;
 }
@@ -167,13 +499,13 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   const hasFences = source.includes("```") || source.includes("~~~");
   let fence: string | null = null;
   let fenceIndent = 0;
+  let mathFence: "$$" | "\\[" | null = null;
+  let mathIndent = 0;
   let list: "item" | "fence" | null = null;
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   let headingKeys: Set<string> | null = null;
-  let hadFormattedHeading = base?.hadFormattedHeading ?? false;
   let checkpointStart = 0;
-  let checkpointHadFormattedHeading = hadFormattedHeading;
   // Whether a "<" sits outside code fences, where it may be raw HTML.
   let mayHaveHtml = base?.mayHaveHtml ?? false;
   let checkpointMayHaveHtml = mayHaveHtml;
@@ -187,11 +519,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
-    const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
-    if (remainingSyntax !== headingText) hadFormattedHeading = true;
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
-    const key = githubHeadingSlug(headingText);
+    const plain = headingPlainText(headingText);
+    if (plain === undefined) return true;
+    const key = githubHeadingSlug(plain);
     if (!key) return false;
     if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
       return true;
@@ -224,6 +554,15 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     const isFencedCode = fence !== null && insightIndent === null;
     const mayUnderline = afterContentLine;
     afterContentLine = false;
+    if (
+      mathFence !== null &&
+      mathIndent > 0 &&
+      !BLANK_LINE_PATTERN.test(line) &&
+      /^ *[^ \t]/.test(line.slice(0, mathIndent))
+    ) {
+      mathFence = null;
+      mathIndent = 0;
+    }
     if (fence !== null) {
       const closer =
         match &&
@@ -246,6 +585,27 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         break;
       }
       if (opener && closer) fence = null;
+    } else if (mathFence !== null) {
+      if (!BLANK_LINE_PATTERN.test(line)) {
+        // When math rendering is disabled, fences, insights, headings, or HTML inside `$$`/`\[`
+        // would still act as Markdown blocks and could affect later blocks.
+        if (match !== null || INSIGHT_OPEN_PATTERN.test(line)) return null;
+        if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+        if (UNCLOSED_HTML_PATTERN.test(line)) {
+          if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
+          paragraphHasHtml = true;
+        }
+        const closesMath =
+          mathFence === "$$"
+            ? endsWithUnescapedDoubleDollar(line)
+            : BRACKET_MATH_CLOSE_PATTERN.test(line);
+        if (closesMath) {
+          mathFence = null;
+          mathIndent = 0;
+        }
+        afterContentLine = true;
+        afterBlankLine = false;
+      }
     } else if (insightIndent !== null && INSIGHT_CLOSE_PATTERN.exec(line)?.[1] === insightIndent) {
       insightIndent = null;
       afterBlankLine = false;
@@ -267,7 +627,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         blockStart = lineStart;
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
-        checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
         checkpointMayHaveHtmlId = mayHaveHtmlId;
       }
@@ -298,6 +657,24 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       else if (insightOpener !== undefined && insightOpener !== insightIndent) return null;
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
+      if (fence === null && insightIndent === null) {
+        if (LONG_MATH_FENCE_PATTERN.test(line)) return null;
+        const dollarMath = DOLLAR_MATH_OPEN_PATTERN.exec(line);
+        if (dollarMath !== null) {
+          if (!hasUnescapedDoubleDollar(line.slice(dollarMath[0].length))) {
+            mathFence = "$$";
+            mathIndent = list !== null ? dollarMath[1]!.length : 0;
+            if (mathIndent === 0) list = null;
+          }
+        } else {
+          const bracketMath = BRACKET_MATH_OPEN_PATTERN.exec(line);
+          if (bracketMath !== null) {
+            mathFence = "\\[";
+            mathIndent = list !== null ? bracketMath[1]!.length : 0;
+            if (mathIndent === 0) list = null;
+          }
+        }
+      }
     }
     const startsCode = afterContentLine && !list && insightIndent === null;
     inCode = startsCode && (inCode || !mayUnderline) && /^(?: {4}| {0,3}\t)/.test(line);
@@ -325,8 +702,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     previousLine = line;
   }
   mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
-  // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
-  if (hadFormattedHeading && mayHaveHtml) return null;
+  // Raw HTML can supply its own ids, which renumber the slugs headings were given.
   if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;
   const tail = blockStart === 0 ? source : source.slice(blockStart);
 
@@ -342,7 +718,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       prefix: text.slice(0, newBlockStart),
       finishedBlocks,
       headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
-      hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
       mayHaveHtmlId: checkpointMayHaveHtmlId,
     };
