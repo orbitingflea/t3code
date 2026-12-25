@@ -13,6 +13,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ProviderSession,
@@ -243,6 +244,8 @@ interface FakeInnerRuntimeHandle {
   readonly interruptedTurns: Array<ProviderAdapter.ProviderAdapterInterruptInput>;
   readonly receivedResumeNativeId: string | undefined;
   readonly receivedItemIdentityVersion: 2 | undefined;
+  readonly receivedModelSelection?: ModelSelection | undefined;
+  readonly receivedRuntimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
   safe: boolean;
   pendingBg: boolean;
   onInterrupt?: (
@@ -266,6 +269,8 @@ interface FakeCoordinatorRig {
     readonly resumeId: string | undefined;
     readonly leaseId: string;
     readonly leaseEpoch: number;
+    readonly modelSelection: ModelSelection;
+    readonly cwd: string;
   }>;
   readonly releases: Array<{
     readonly leaseId: string;
@@ -343,6 +348,8 @@ function makeFakeCoordinatorRig(): FakeCoordinatorRig {
           resumeId: input.initialNativeThreadId,
           leaseId,
           leaseEpoch,
+          modelSelection: input.modelSelection,
+          cwd: input.cwd,
         });
         timeline.push(`prepare:${leaseId}:resume=${input.initialNativeThreadId ?? "none"}`);
 
@@ -427,6 +434,8 @@ function makeFakeInnerFactory(input: {
     readonly launchHookSession: LaunchHookPreparedSession | undefined;
     readonly resumeNativeThreadId: string | undefined;
     readonly resumeItemIdentityVersion: 2 | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
+    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
   }): Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime> =>
     Effect.gen(function* () {
       const gen = handles.length + 1;
@@ -446,6 +455,8 @@ function makeFakeInnerFactory(input: {
         interruptedTurns: [],
         receivedResumeNativeId: args.resumeNativeThreadId,
         receivedItemIdentityVersion: args.resumeItemIdentityVersion,
+        receivedModelSelection: args.modelSelection,
+        receivedRuntimePolicy: args.runtimePolicy,
         safe: true,
         pendingBg: false,
       };
@@ -5616,5 +5627,410 @@ rl.on("close", () => process.exit(0));
         yield* Scope.close(sessionScope, Exit.void);
       }
     }),
+  );
+
+  it.live(
+    "issues #914, #915, #917, #920: clean Stop keeps session live, preserves opening/swapping deadlines, passes active turn config, and avoids empty resume replay",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const driver = ProviderDriverKind.make("claudeAgent");
+          const instanceId = ProviderInstanceId.make("claude-rattle-fixes");
+          const providerSessionId = ProviderSessionId.make("psess-rattle-fixes");
+          const threadId = ThreadId.make("thread-rattle-fixes");
+          const providerThreadId = ProviderThreadId.make("pth-rattle-fixes");
+          const pThread = makeProviderThread({
+            driver,
+            instanceId,
+            threadId,
+            providerSessionId,
+            providerThreadId,
+            nativeId: "native-rattle-1",
+          });
+
+          // 1. User Stop during Interrupting settles cleanly without tearing down the session.
+          {
+            const rig = makeFakeCoordinatorRig();
+            const interruptCalled = yield* Deferred.make<void>();
+            const releaseInnerInterrupt = yield* Deferred.make<void>();
+            const turn1Id = ProviderTurnId.make("pturn-914-1");
+            const attempt1Id = RunAttemptId.make("attempt-914-1");
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                handle.onStartTurn = () =>
+                  Effect.sync(() => {
+                    Queue.offerUnsafe(handle.events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      threadId,
+                      providerTurn: makeRunningProviderTurn({
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        attemptId: attempt1Id,
+                        status: "running",
+                      }),
+                    });
+                  });
+                handle.onInterrupt = () =>
+                  Deferred.succeed(interruptCalled, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseInnerInterrupt)),
+                    Effect.andThen(
+                      Effect.sync(() => {
+                        Queue.offerUnsafe(handle.events, {
+                          type: "turn.terminal",
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          runOrdinal: PositiveInt.make(1),
+                          status: "interrupted",
+                          failure: null,
+                          threadDisposition: "reusable",
+                        });
+                      }),
+                    ),
+                  );
+              },
+            });
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "initial-model" },
+              cwd: "/tmp/initial-cwd",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 10,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+            yield* proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                attemptId: attempt1Id,
+              }),
+            );
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "provider_turn.updated"),
+            );
+            yield* rig.emitRestartRequired({
+              event: "restart_required",
+              leaseId: "lease-1",
+              leaseEpoch: 1,
+              reason: "graceful",
+              deadlineAtMs: undefined,
+            });
+            yield* Deferred.await(interruptCalled);
+            const stopFiber = yield* Effect.forkIn(
+              proxy.interruptTurn({ providerThread: pThread, providerTurnId: turn1Id }),
+              sessionScope,
+            );
+            yield* Deferred.succeed(releaseInnerInterrupt, undefined);
+            yield* Fiber.join(stopFiber);
+            const events = yield* collectUntil(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal"),
+            );
+            assert.isTrue(
+              events.some((e) => e.type === "turn.terminal" && e.status === "interrupted"),
+            );
+            // Session was NOT torn down or reopened!
+            assert.strictEqual(factory.handles.length, 1);
+            assert.isFalse(rig.timeline.includes("closeInner:lease-1"));
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // 2. Mid-turn rollover passes active turn modelSelection/cwd/runtimePolicy,
+          //    and a deadline arriving while gen 2 is opening triggers gen 3 immediately.
+          {
+            const rig = makeFakeCoordinatorRig();
+            const turn1Id = ProviderTurnId.make("pturn-917-1");
+            const turn2Id = ProviderTurnId.make("pturn-917-2");
+            const turn3Id = ProviderTurnId.make("pturn-917-3");
+            const attemptId = RunAttemptId.make("attempt-917");
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  handle.onStartTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn1Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        failureItemOrdinal: PositiveInt.make(101),
+                        status: "failed",
+                        failure: makeProviderFailure({
+                          class: "usage_limit",
+                          message: "rate limited",
+                          retryable: true,
+                        }),
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onResumeTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn2Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 3) {
+                  // While gen 3 is still in Step 4 continuation (resumeTurn), fire its deadline!
+                  handle.onResumeTurn = () =>
+                    Effect.gen(function* () {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "provider_turn.updated",
+                        driver,
+                        threadId,
+                        providerTurn: makeRunningProviderTurn({
+                          driver,
+                          providerThreadId,
+                          providerTurnId: turn3Id,
+                          attemptId,
+                          status: "running",
+                        }),
+                      });
+                      const handled = yield* rig.emitRestartDeadline({
+                        event: "restart_required",
+                        leaseId: "lease-3",
+                        leaseEpoch: 3,
+                        reason: "step4_deadline",
+                        deadlineAtMs: 0,
+                      });
+                      assert.strictEqual(handled, true);
+                    });
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn3Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 4) {
+                  // At MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN (3), deadline returns false for fallback.
+                  handle.onResumeTurn = () =>
+                    Effect.gen(function* () {
+                      const handledAtCap = yield* rig.emitRestartDeadline({
+                        event: "restart_required",
+                        leaseId: "lease-4",
+                        leaseEpoch: 4,
+                        reason: "at_cap_deadline",
+                        deadlineAtMs: 0,
+                      });
+                      assert.strictEqual(handledAtCap, false);
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: ProviderTurnId.make("pturn-917-4"),
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const wrappedOpenInner: typeof factory.openInnerSession = (args) =>
+              factory.openInnerSession(args).pipe(
+                Effect.tap(() =>
+                  // While gen 2 is still opening (before inner_opened(2)), fire its deadline.
+                  args.launchHookSession?.leaseId === "lease-2"
+                    ? rig
+                        .emitRestartDeadline({
+                          event: "restart_required",
+                          leaseId: "lease-2",
+                          leaseEpoch: 2,
+                          reason: "opening_deadline",
+                          deadlineAtMs: 0,
+                        })
+                        .pipe(Effect.asVoid)
+                    : Effect.void,
+                ),
+              );
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "initial-model" },
+              cwd: "/tmp/initial-cwd",
+              openInnerSession: wrappedOpenInner,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+            const turnInput = {
+              ...makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                attemptId,
+              }),
+              modelSelection: { instanceId, model: "active-turn-model" },
+              runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                runtimeMode: "approval-required",
+                interactionMode: "plan",
+                cwd: "/tmp/active-turn-cwd",
+              }),
+            };
+            yield* proxy.startTurn(turnInput);
+            yield* collectUntil(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+
+            // Gen 2 prepared and opened with active turn's modelSelection, cwd, and runtimePolicy.
+            assert.strictEqual(rig.preparedInputs[1]!.modelSelection.model, "active-turn-model");
+            assert.strictEqual(rig.preparedInputs[1]!.cwd, "/tmp/active-turn-cwd");
+            assert.strictEqual(
+              factory.handles[1]!.receivedModelSelection?.model,
+              "active-turn-model",
+            );
+            assert.strictEqual(
+              factory.handles[1]!.receivedRuntimePolicy?.runtimeMode,
+              "approval-required",
+            );
+            assert.strictEqual(
+              factory.handles[1]!.receivedRuntimePolicy?.cwd,
+              "/tmp/active-turn-cwd",
+            );
+            // Gen 2 opening deadline -> gen 3, and gen 3 Step-4 deadline -> gen 4.
+            assert.strictEqual(factory.handles.length, 4);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+
+          // 3. resumeTurn hitting usage_limit with broken thread forwards failure without empty replay.
+          {
+            const rig = makeFakeCoordinatorRig();
+            const turnId = ProviderTurnId.make("pturn-920-1");
+            const attemptId = RunAttemptId.make("attempt-920");
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                handle.onResumeTurn = () =>
+                  Effect.sync(() => {
+                    Queue.offerUnsafe(handle.events, {
+                      type: "turn.terminal",
+                      driver,
+                      providerThreadId,
+                      providerTurnId: turnId,
+                      runOrdinal: PositiveInt.make(1),
+                      failureItemOrdinal: PositiveInt.make(101),
+                      status: "failed",
+                      failure: makeProviderFailure({
+                        class: "usage_limit",
+                        message: "rate limited on broken thread",
+                        retryable: true,
+                      }),
+                      threadDisposition: "broken",
+                    });
+                  });
+              },
+            });
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "test-model" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+            const baseInput = makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            });
+            yield* proxy.resumeTurn!({
+              ...baseInput,
+              messageId: baseInput.message.messageId,
+            });
+            const events = yield* collectUntil(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal"),
+            );
+            assert.isTrue(events.some((e) => e.type === "turn.terminal" && e.status === "failed"));
+            assert.strictEqual(factory.handles.length, 1);
+            assert.strictEqual(factory.handles[0]!.startedTurns.length, 0);
+            yield* Scope.close(sessionScope, Exit.void);
+          }
+        }),
+      ),
   );
 });
