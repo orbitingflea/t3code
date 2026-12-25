@@ -485,12 +485,12 @@ describe("previewPositionStorage", () => {
     );
   });
 
-  it("decodes both stored code shapes", () => {
+  it("decodes both stored code shapes, matching a handled reveal only to a restored tab", () => {
     const { deserialize } = previewPositionPersistence.code;
     expect(deserialize(200)).toEqual({ scrollTop: 200, handledRevealKey: null });
-    expect(deserialize({ scrollTop: 200, handledRevealKey: "1:40" })).toEqual({
+    expect(deserialize({ scrollTop: 200, handledRevealKey: "12:40" })).toEqual({
       scrollTop: 200,
-      handledRevealKey: "1:40",
+      handledRevealKey: "0:40",
     });
     expect(deserialize({ scrollTop: -1, handledRevealKey: null })).toBeUndefined();
   });
