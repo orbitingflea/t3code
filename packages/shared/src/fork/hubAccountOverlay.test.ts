@@ -208,7 +208,7 @@ describe("hub account overlay", () => {
                   {
                     ...account,
                     id: "first",
-                    quotaWeights: { sevenDay: 1 },
+                    quotaWeights: { fiveHour: 5, sevenDay: 1 },
                     usageLimits: { checkedAt, windows: [window] },
                   },
                 ],
@@ -225,7 +225,9 @@ describe("hub account overlay", () => {
         },
       ],
     ]);
-    expect(collectLimitAccounts(input).map((row) => row.quotaWeights)).toEqual([{ sevenDay: 2.9 }]);
+    expect(collectLimitAccounts(input).map((row) => row.quotaWeights)).toEqual([
+      { fiveHour: 5, sevenDay: 2.9 },
+    ]);
   });
 
   it("orders accounts by weekly reset, then by the first window for accounts without one", () => {
