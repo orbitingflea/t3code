@@ -10,7 +10,7 @@ const MAX_INPUT_CHARS = 16_384;
 const MAX_LABEL_CHARS = 128;
 
 const PRIVATE_KEY_MARKER =
-  /-----(?:BEGIN|END)[A-Z0-9 ]*PRIVATE\s+KEY|PuTTY-User-Key-File|Private-(?:Lines|MAC|Hash):/;
+  /----[- ](?:BEGIN|END)[A-Z0-9 ]*PRIVATE\s+KEY|PuTTY-User-Key-File|Private-(?:Lines|MAC|Hash):/;
 /** Base64 of "openssh-key-v1", which starts every OpenSSH private key even without its header. */
 const OPENSSH_PRIVATE_KEY_PREFIX = "b3BlbnNzaC1rZXktdjE";
 /** Every SSH public key blob starts with a length below 2^8, so its base64 starts with "AAAA". */
