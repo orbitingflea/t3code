@@ -1,4 +1,5 @@
-import { ServerSettingsError } from "@t3tools/contracts/settings";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   type CloudSpeechSynthesisProvider,
   type SpeechSynthesisCatalog,
@@ -13,32 +14,28 @@ import * as Effect from "effect/Effect";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { SpeechSynthesisPart } from "../../speech/CloudSpeech.ts";
-import { MAX_SYNTHESIS_BYTES } from "../../speech/synthesisAudio.ts";
+import { MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "../../speech/synthesisAudio.ts";
 import { makeGoogleChirpTts } from "./googleChirpTts.ts";
 import { makeOpenAiRealtimeTts } from "./openAiRealtimeTts.ts";
 
+const SAMPLE_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
-const isSynthesisError = Schema.is(SpeechSynthesisError);
-const isServerSettingsError = Schema.is(ServerSettingsError);
 
-export interface SynthesisBackend {
+export interface PcmSynthesisBackend {
   readonly catalog: Omit<SpeechSynthesisCatalog, "models" | "error">;
-  readonly resolveCatalog: Effect.Effect<
-    SpeechSynthesisCatalog,
-    SpeechSynthesisError | ServerSettingsError
+  readonly models: Effect.Effect<
+    Pick<SpeechSynthesisCatalog, "models" | "hostAuthAvailable">,
+    SpeechSynthesisError
   >;
-  readonly streamPiece: (
+  /** Mono little-endian 16-bit PCM at the helpers' `sampleRate`, in chunks of any size. */
+  readonly speak: (
     input: SpeechSynthesisRequest,
-  ) => Effect.Effect<
-    Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError | ServerSettingsError>,
-    SpeechSynthesisError | ServerSettingsError
-  >;
+  ) => Stream.Stream<Uint8Array, SpeechSynthesisError | ServerSettingsError>;
 }
 
-export interface SynthesisBackendHelpers {
+export interface UpstreamCloudSpeechHooks {
   readonly execute: (
     request: HttpClientRequest.HttpClientRequest,
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>;
@@ -48,16 +45,7 @@ export interface SynthesisBackendHelpers {
     limit: number,
   ) => Effect.Effect<Uint8Array, SpeechSynthesisError>;
   readonly synthesisErrorReason: (status: number) => SpeechSynthesisError["reason"];
-  readonly resolveOptionalKey: (
-    provider: CloudSpeechProvider,
-    errorProvider: CloudSpeechSynthesisProvider,
-  ) => Effect.Effect<string | null, SpeechSynthesisError | ServerSettingsError>;
-}
-
-export interface UpstreamCloudSpeechHooks {
-  readonly execute: SynthesisBackendHelpers["execute"];
-  readonly readSynthesisBody: SynthesisBackendHelpers["readSynthesisBody"];
-  readonly synthesisErrorReason: SynthesisBackendHelpers["synthesisErrorReason"];
+  readonly managedPolicy: ManagedPolicySummary | undefined;
   readonly credentials: Effect.Effect<
     Partial<Record<CloudSpeechProvider, SettingsSecretValue>>,
     ServerSettingsError
@@ -69,39 +57,67 @@ export interface UpstreamCloudSpeechHooks {
   readonly sameCredential: (left: SettingsSecretValue, right: SettingsSecretValue) => boolean;
 }
 
-function wrapForkBackend(
-  provider: ForkCloudSpeechSynthesisProvider,
-  backend: SynthesisBackend,
-): SynthesisBackend {
-  const unavailable = (cause?: unknown) =>
-    isSynthesisError(cause)
-      ? cause
-      : new SpeechSynthesisError({ provider, reason: "unavailable", cause });
+export interface SynthesisBackendHelpers extends Pick<
+  UpstreamCloudSpeechHooks,
+  "execute" | "readSynthesisBody" | "synthesisErrorReason"
+> {
+  readonly sampleRate: number;
+  /** False when the managed policy fixes the speech credentials, so the host's own stay unused. */
+  readonly hostCredentialsAllowed: boolean;
+  readonly resolveOptionalKey: (
+    provider: CloudSpeechProvider,
+    errorProvider: CloudSpeechSynthesisProvider,
+  ) => Effect.Effect<string | null, SpeechSynthesisError | ServerSettingsError>;
+}
+
+function wrapBackend(provider: ForkCloudSpeechSynthesisProvider, backend: PcmSynthesisBackend) {
+  const unavailable = () => new SpeechSynthesisError({ provider, reason: "unavailable" });
   return {
-    catalog: backend.catalog,
-    resolveCatalog: backend.resolveCatalog.pipe(
+    resolveCatalog: backend.models.pipe(
+      Effect.map((models): SpeechSynthesisCatalog => ({ ...backend.catalog, ...models })),
       Effect.catchTags({
         SpeechSynthesisError: (error) =>
           Effect.succeed({ ...backend.catalog, models: [], error: error.message }),
       }),
     ),
-    streamPiece: (input) =>
-      backend.streamPiece(input).pipe(
-        Effect.map((parts) => {
-          let size = 0;
-          return parts.pipe(
-            Stream.mapError((cause) => (isServerSettingsError(cause) ? cause : unavailable(cause))),
-            Stream.mapEffect((part) =>
-              part instanceof Uint8Array && (size += part.byteLength) > MAX_SYNTHESIS_BYTES
-                ? Effect.fail(unavailable())
-                : Effect.succeed(part),
-            ),
-            Stream.timeoutOrElse({
-              duration: SYNTHESIS_STALL_TIMEOUT,
-              orElse: () => Stream.fail(unavailable()),
-            }),
-          );
-        }),
+    stream: (input: SpeechSynthesisRequest) =>
+      Stream.unwrap(
+        Effect.promise(() => streamingMp3Encoder(SAMPLE_RATE, 1)).pipe(
+          Effect.map((encoder) => {
+            let size = 0;
+            let samples = 0;
+            return backend.speak(input).pipe(
+              Stream.timeoutOrElse({
+                duration: SYNTHESIS_STALL_TIMEOUT,
+                orElse: () => Stream.fail(unavailable()),
+              }),
+              Stream.flatMap((chunk) => {
+                size += chunk.byteLength;
+                if (size > MAX_SYNTHESIS_BYTES) return Stream.fail(unavailable());
+                const { pcm, mp3 } = encoder.push(chunk);
+                const parts: SpeechSynthesisPart[] = [];
+                if (pcm.length) {
+                  parts.push({
+                    pcm,
+                    rate: SAMPLE_RATE,
+                    startSeconds: samples / SAMPLE_RATE,
+                    span: { start: 0, end: input.text.length },
+                  });
+                  samples += pcm.length;
+                }
+                if (mp3.length) parts.push(mp3);
+                return Stream.fromIterable(parts);
+              }),
+              Stream.concat(
+                Stream.suspend(() => {
+                  if (samples === 0) return Stream.fail(unavailable());
+                  const tail = encoder.flush();
+                  return Stream.fromIterable<SpeechSynthesisPart>(tail.length ? [tail] : []);
+                }),
+              ),
+            );
+          }),
+        ),
       ),
   };
 }
@@ -126,17 +142,13 @@ export const makeForkCloudSpeechBackends = Effect.fn("ForkCloudSpeechBackends.ma
   });
 
   const helpers: SynthesisBackendHelpers = {
-    execute: hooks.execute,
-    readSynthesisBody: hooks.readSynthesisBody,
-    synthesisErrorReason: hooks.synthesisErrorReason,
+    ...hooks,
+    sampleRate: SAMPLE_RATE,
+    hostCredentialsAllowed: !isManagedSettingPath(hooks.managedPolicy, "cloudSpeechCredentials"),
     resolveOptionalKey,
   };
-
-  const openAiRealtime = wrapForkBackend("openai-realtime", yield* makeOpenAiRealtimeTts(helpers));
-  const googleChirp = wrapForkBackend("google-chirp", yield* makeGoogleChirpTts(helpers));
-  const backends: Record<ForkCloudSpeechSynthesisProvider, SynthesisBackend> = {
-    "openai-realtime": openAiRealtime,
-    "google-chirp": googleChirp,
-  };
-  return backends;
+  return {
+    "openai-realtime": wrapBackend("openai-realtime", yield* makeOpenAiRealtimeTts(helpers)),
+    "google-chirp": wrapBackend("google-chirp", yield* makeGoogleChirpTts(helpers)),
+  } satisfies Record<ForkCloudSpeechSynthesisProvider, unknown>;
 });

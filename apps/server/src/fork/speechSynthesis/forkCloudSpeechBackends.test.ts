@@ -2,11 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
-  DEFAULT_READ_ALOUD_SPEED,
   GOOGLE_CHIRP_TTS_MODEL_ID,
   OPENAI_REALTIME_TTS_DEFAULT_MODEL,
   OPENAI_REALTIME_TTS_FLAGSHIP_MODEL,
 } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { SpeechSynthesisRequest } from "@t3tools/contracts/readAloud";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,28 +18,35 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { describe, expect, vi } from "vite-plus/test";
+import { MockAgent } from "undici";
+import { describe, expect } from "vite-plus/test";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as CloudSpeech from "../../speech/CloudSpeech.ts";
-import {
-  encodeGrpcFrame,
-  GoogleChirpStreamingTransport,
-  type GoogleChirpStreamCall,
-  type GoogleChirpStreamEnd,
-  type GoogleChirpStreamHandle,
-} from "./googleChirpGrpc.ts";
-import { resolveGoogleChirpVoice } from "./googleChirpTts.ts";
+import { encodeGrpcMessage, readGrpcMessages } from "./googleChirpGrpc.ts";
+import { GoogleChirpDispatcher, resolveGoogleChirpVoice } from "./googleChirpTts.ts";
 import {
   OpenAiRealtimeWebSocketFactory,
   type OpenAiRealtimeSocketLike,
 } from "./openAiRealtimeTts.ts";
 
+const request = (overrides: Partial<SpeechSynthesisRequest> = {}): SpeechSynthesisRequest => ({
+  text: "Hello",
+  model: "",
+  voice: "",
+  speed: 1.35,
+  language: "en",
+  ...overrides,
+});
+
+const TONE = Buffer.from(
+  Int16Array.from({ length: 2400 }, (_, index) => Math.round(Math.sin(index / 8) * 12_000)).buffer,
+);
+
 class FakeRealtimeSocket implements OpenAiRealtimeSocketLike {
-  readyState = 0;
   readonly sent: Array<Record<string, unknown>> = [];
   closed = false;
-  private readonly listeners = new Map<string, Array<(event: unknown) => void>>();
+  private readonly listeners = new Map<string, Array<(event: never) => void>>();
 
   send(data: string) {
     this.sent.push(JSON.parse(data) as Record<string, unknown>);
@@ -46,30 +54,41 @@ class FakeRealtimeSocket implements OpenAiRealtimeSocketLike {
 
   close() {
     this.closed = true;
-    this.readyState = 3;
   }
 
-  addEventListener(type: "open", listener: () => void): void;
-  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void;
-  addEventListener(type: "error", listener: (event: unknown) => void): void;
-  addEventListener(
-    type: "close",
-    listener: (event: { readonly code?: number; readonly reason?: string }) => void,
-  ): void;
   addEventListener(type: string, listener: (event: never) => void): void {
-    const existing = this.listeners.get(type) ?? [];
-    existing.push(listener as (event: unknown) => void);
-    this.listeners.set(type, existing);
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
 
-  emit(type: string, event?: unknown) {
-    if (type === "open") this.readyState = 1;
-    if (type === "close") this.readyState = 3;
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener(event);
-    }
+  emit(type: string, event: unknown = {}) {
+    for (const listener of this.listeners.get(type) ?? []) listener(event as never);
+  }
+
+  message(event: Record<string, unknown>) {
+    this.emit("message", { data: JSON.stringify(event) });
   }
 }
+
+/** Opens fake sockets that answer once connected. */
+function fakeRealtime(answer: (socket: FakeRealtimeSocket) => void) {
+  const opened: Array<{
+    url: string;
+    headers: Readonly<Record<string, string>>;
+    socket: FakeRealtimeSocket;
+  }> = [];
+  const factory = (url: string, headers: Readonly<Record<string, string>>) => {
+    const socket = new FakeRealtimeSocket();
+    opened.push({ url, headers, socket });
+    queueMicrotask(() => {
+      socket.emit("open");
+      answer(socket);
+    });
+    return socket;
+  };
+  return { opened, layer: Layer.succeed(OpenAiRealtimeWebSocketFactory, factory) };
+}
+
+const audioDelta = { type: "response.output_audio.delta", delta: TONE.toString("base64") };
 
 function makeFakeSpawner(
   handler: (args: ReadonlyArray<string>) => { readonly stdout: string; readonly exitCode?: number },
@@ -98,6 +117,24 @@ function makeFakeSpawner(
   });
 }
 
+const noGcloud = makeFakeSpawner(() => ({ stdout: "", exitCode: 1 }));
+
+const cloudSpeech = (
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"] = noGcloud,
+  managedPolicy?: ManagedPolicySummary,
+) =>
+  CloudSpeech.layer.pipe(
+    Layer.provide(SecretResolverLayer.layer),
+    Layer.provide(NodeCrypto.layerSecureRandom),
+    Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+    Layer.provide(NodeServices.layer),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(ServerSettings.ServerSettingsService.layerTest({}, managedPolicy)),
+  );
+
+const isMp3 = (part: CloudSpeech.SpeechSynthesisPart): part is Uint8Array =>
+  part instanceof Uint8Array;
+
 function mp3SampleRate(bytes: Uint8Array) {
   expect(bytes[0]).toBe(0xff);
   const rates = { 0: [11025, 12000, 8000], 2: [22050, 24000, 16000], 3: [44100, 48000, 32000] };
@@ -105,652 +142,332 @@ function mp3SampleRate(bytes: Uint8Array) {
 }
 
 describe("resolveGoogleChirpVoice", () => {
-  it("preserves explicit full Chirp 3 HD voice names", () => {
-    expect(resolveGoogleChirpVoice("cmn-CN-Chirp3-HD-Aoede", "auto", "Hello")).toEqual({
-      languageCode: "cmn-CN",
-      name: "cmn-CN-Chirp3-HD-Aoede",
-    });
+  it("keeps a full Chirp 3 HD voice name", () => {
     expect(resolveGoogleChirpVoice("en-GB-Chirp3-HD-Charon", "zh", "你好")).toEqual({
       languageCode: "en-GB",
       name: "en-GB-Chirp3-HD-Charon",
     });
   });
 
-  it("resolves short speaker names using explicit language or text script detection", () => {
-    expect(resolveGoogleChirpVoice("Aoede", "zh", "Hello")).toEqual({
-      languageCode: "cmn-CN",
-      name: "cmn-CN-Chirp3-HD-Aoede",
-    });
-    expect(resolveGoogleChirpVoice("Algenib", "auto", "今日は晴れです")).toEqual({
-      languageCode: "ja-JP",
-      name: "ja-JP-Chirp3-HD-Algenib",
-    });
-    expect(resolveGoogleChirpVoice("Algenib", "he", "Shalom")).toEqual({
-      languageCode: "he-IL",
-      name: "he-IL-Chirp3-HD-Algenib",
-    });
-    expect(resolveGoogleChirpVoice("Algenib", "nb", "Hei")).toEqual({
-      languageCode: "nb-NO",
-      name: "nb-NO-Chirp3-HD-Algenib",
-    });
-    expect(resolveGoogleChirpVoice("", "auto", "你好，测试 T3 Code")).toEqual({
-      languageCode: "cmn-CN",
-      name: "cmn-CN-Chirp3-HD-Algenib",
-    });
-    expect(resolveGoogleChirpVoice("Charon", "auto", "Hello from T3 Code")).toEqual({
-      languageCode: "en-US",
-      name: "en-US-Chirp3-HD-Charon",
+  it.each([
+    ["zh", "Hello", "cmn-CN"],
+    ["zh-TW", "你好", "cmn-CN"],
+    ["zh-Hant", "你好", "cmn-CN"],
+    ["he", "Shalom", "he-IL"],
+    ["nb", "Hei", "nb-NO"],
+    ["ar", "مرحبا", "ar-XA"],
+    ["en-GB", "Hello", "en-GB"],
+    ["auto", "今日は晴れです", "ja-JP"],
+    ["auto", "你好，测试 T3 Code", "cmn-CN"],
+    ["auto", "Запустите T3 Code ещё раз", "ru-RU"],
+    ["auto", "नमस्ते दुनिया", "hi-IN"],
+    ["auto", "مرحبا بالعالم", "ar-XA"],
+    ["auto", "Use α and β in this formula", "en-US"],
+  ])("speaks language %s of %j with a %s voice", (language, text, languageCode) => {
+    expect(resolveGoogleChirpVoice("", language, text)).toEqual({
+      languageCode,
+      name: `${languageCode}-Chirp3-HD-Algenib`,
     });
   });
 });
 
-it.effect(
-  "synthesizes OpenAI Realtime speech with selectable model, voice, speed, and disk key fallback",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-openai-tts-" });
-      const keyDir = path.join(tempHome, ".config", "openai");
-      yield* fs.makeDirectory(keyDir, { recursive: true });
-      yield* fs.writeFileString(path.join(keyDir, "api-key"), "sk-file-fallback-key\n");
+it.effect("speaks through OpenAI Realtime with the host key until Settings has one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-openai-tts-" });
+    const keyDirectory = path.join(home, ".config", "openai");
+    yield* fs.makeDirectory(keyDirectory, { recursive: true });
+    yield* fs.writeFileString(path.join(keyDirectory, "api-key"), "sk-host,key/with:symbols\n");
+    const { opened, layer } = fakeRealtime((socket) => {
+      socket.message(audioDelta);
+      socket.message({ type: "response.done", response: { status: "completed" } });
+    });
 
-      const opened: Array<{
-        url: string;
-        protocols: ReadonlyArray<string>;
-        socket: FakeRealtimeSocket;
-      }> = [];
-      const socketFactory = (url: string, protocols: ReadonlyArray<string>) => {
-        const socket = new FakeRealtimeSocket();
-        opened.push({ url, protocols, socket });
-        queueMicrotask(() => {
-          socket.emit("open");
-          const pcm = new Int16Array(2400);
-          for (let i = 0; i < pcm.length; i++) pcm[i] = Math.round(Math.sin(i / 8) * 12000);
-          socket.emit("message", {
-            data: JSON.stringify({
-              type: "response.output_audio.delta",
-              delta: Buffer.from(pcm.buffer).toString("base64"),
-            }),
-          });
-          socket.emit("message", {
-            data: JSON.stringify({ type: "response.done", response: { status: "completed" } }),
-          });
-        });
-        return socket;
-      };
+    yield* Effect.gen(function* () {
+      const service = yield* CloudSpeech.CloudSpeech;
+      // The host key must not switch on dictation, which only a Settings key does.
+      expect((yield* service.configured()).openai).toBe(false);
+      const catalog = yield* service.synthesisModels("openai-realtime");
+      expect(catalog).toMatchObject({ apiKeyProvider: "openai", hostAuthAvailable: true });
+      expect(catalog.models.map(({ id }) => id)).toEqual([
+        OPENAI_REALTIME_TTS_DEFAULT_MODEL,
+        OPENAI_REALTIME_TTS_FLAGSHIP_MODEL,
+      ]);
 
-      const cloudLayer = CloudSpeech.layer.pipe(
-        Layer.provide(SecretResolverLayer.layer),
-        Layer.provide(NodeCrypto.layerSecureRandom),
-        Layer.provide(NodeServices.layer),
-        Layer.provide(FetchHttpClient.layer),
-        Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-        Layer.provide(Layer.succeed(OpenAiRealtimeWebSocketFactory, socketFactory)),
-      );
+      const rejected = yield* service
+        .stream("openai-realtime", request({ model: "gpt-4o-mini-tts" }))
+        .pipe(Stream.runDrain, Effect.flip);
+      expect(rejected).toMatchObject({ reason: "model-unavailable" });
+      expect(opened).toHaveLength(0);
 
-      yield* Effect.gen(function* () {
-        const service = yield* CloudSpeech.CloudSpeech;
-
-        // Host key file enables openai-realtime without affecting dictation configured().openai.
-        expect((yield* service.configured()).openai).toBe(false);
-        const catalog = yield* service.synthesisModels("openai-realtime");
-        expect(catalog).toMatchObject({
-          defaultModel: OPENAI_REALTIME_TTS_DEFAULT_MODEL,
-          apiKeyProvider: "openai",
-          hostAuthAvailable: true,
-          supportsModelSelection: true,
-          supportsVoiceSelection: true,
-          speedAppliedByProvider: true,
-        });
-        expect(catalog.models.map((m) => m.id)).toEqual([
-          OPENAI_REALTIME_TTS_DEFAULT_MODEL,
-          OPENAI_REALTIME_TTS_FLAGSHIP_MODEL,
-        ]);
-
-        // Deprecated /v1/audio/speech models are rejected.
-        const rejected = yield* Effect.flip(
-          Stream.runDrain(
-            service.stream("openai-realtime", {
-              text: "Hello",
-              model: "gpt-4o-mini-tts",
-              voice: "marin",
-              speed: DEFAULT_READ_ALOUD_SPEED,
-              language: "auto",
-            }),
-          ),
-        );
-        expect(rejected).toMatchObject({
-          provider: "openai-realtime",
-          reason: "model-unavailable",
-        });
-        expect(opened).toHaveLength(0);
-
-        // Stream with flagship model, cedar voice, and 1.35x speed using host key file.
-        const parts = yield* Stream.runCollect(
-          service.stream("openai-realtime", {
+      const parts = yield* service
+        .stream(
+          "openai-realtime",
+          request({
             text: "你好，T3 Code。",
             model: OPENAI_REALTIME_TTS_FLAGSHIP_MODEL,
             voice: "cedar",
-            speed: DEFAULT_READ_ALOUD_SPEED,
-            language: "zh",
           }),
-        );
-        const mp3Bytes = Uint8Array.from(
-          parts.flatMap((part) => (part instanceof Uint8Array ? [...part] : [])),
-        );
-        const pcmParts = parts.filter((part) => !(part instanceof Uint8Array) && "pcm" in part);
-        expect(mp3Bytes.length).toBeGreaterThan(0);
-        expect(mp3SampleRate(mp3Bytes)).toBe(24_000);
-        expect(pcmParts.length).toBeGreaterThan(0);
+        )
+        .pipe(Stream.runCollect);
+      expect(mp3SampleRate(Buffer.concat(parts.filter(isMp3)))).toBe(24_000);
+      expect(parts.find((part) => "pcm" in part)).toMatchObject({ rate: 24_000, startSeconds: 0 });
 
-        expect(opened).toHaveLength(1);
-        expect(opened[0]!.url).toBe(
-          `wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_TTS_FLAGSHIP_MODEL}`,
-        );
-        expect(opened[0]!.protocols).toEqual([
-          "realtime",
-          "openai-insecure-api-key.sk-file-fallback-key",
-        ]);
-        expect(opened[0]!.socket.sent[0]).toMatchObject({
+      const { url, headers, socket } = opened[0]!;
+      expect(url).toBe(
+        `wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_TTS_FLAGSHIP_MODEL}`,
+      );
+      expect(headers).toEqual({ Authorization: "Bearer sk-host,key/with:symbols" });
+      expect(socket.sent).toMatchObject([
+        {
           type: "session.update",
           session: {
             type: "realtime",
             output_modalities: ["audio"],
             audio: {
-              output: {
-                voice: "cedar",
-                speed: 1.35,
-                format: { type: "audio/pcm", rate: 24_000 },
-              },
+              output: { voice: "cedar", speed: 1.35, format: { type: "audio/pcm", rate: 24_000 } },
             },
           },
-        });
-        expect(opened[0]!.socket.sent[1]).toMatchObject({
-          type: "conversation.item.create",
-          item: {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "你好，T3 Code。" }],
-          },
-        });
-        expect(opened[0]!.socket.sent[2]).toEqual({ type: "response.create" });
-        expect(opened[0]!.socket.closed).toBe(true);
-
-        // Explicit Settings key takes precedence over host key file.
-        yield* service.setKey("openai", Redacted.make("sk-settings-override"));
-        const catalogWithSettings = yield* service.synthesisModels("openai-realtime");
-        expect(catalogWithSettings.apiKeyProvider).toBe("openai");
-        yield* Stream.runDrain(
-          service.stream("openai-realtime", {
-            text: "Test override.",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        );
-        expect(opened[1]!.url).toBe(
-          `wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_TTS_DEFAULT_MODEL}`,
-        );
-        expect(opened[1]!.protocols).toEqual([
-          "realtime",
-          "openai-insecure-api-key.sk-settings-override",
-        ]);
-        expect(opened[1]!.socket.sent[0]).toMatchObject({
-          session: { audio: { output: { voice: "marin", speed: 1.35 } } },
-        });
-      }).pipe(
-        Effect.provide(cloudLayer),
-        Effect.provideService(HostProcess.HomeDirectory, tempHome),
-        Effect.provideService(HostProcess.Environment, {}),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("closes the OpenAI Realtime WebSocket immediately when playback stops early", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const emptyHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-openai-cancel-" });
-    let activeSocket: FakeRealtimeSocket | undefined;
-    const socketFactory = () => {
-      const socket = new FakeRealtimeSocket();
-      activeSocket = socket;
-      queueMicrotask(() => {
-        socket.emit("open");
-        const pcm = new Int16Array(2400);
-        socket.emit("message", {
-          data: JSON.stringify({
-            type: "response.output_audio.delta",
-            delta: Buffer.from(pcm.buffer).toString("base64"),
-          }),
-        });
-      });
-      return socket;
-    };
-
-    const cloudLayer = CloudSpeech.layer.pipe(
-      Layer.provide(SecretResolverLayer.layer),
-      Layer.provide(NodeCrypto.layerSecureRandom),
-      Layer.provide(NodeServices.layer),
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-      Layer.provide(Layer.succeed(OpenAiRealtimeWebSocketFactory, socketFactory)),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* CloudSpeech.CloudSpeech;
-      yield* service.setKey("openai", Redacted.make("sk-barge-in"));
-      const first = yield* service
-        .stream("openai-realtime", {
-          text: "Interrupt me mid-stream.",
-          model: "",
-          voice: "",
-          speed: 1.35,
-          language: "en",
-        })
-        .pipe(Stream.take(1), Stream.runCollect);
-      expect(first.length).toBe(1);
-      expect(activeSocket?.closed).toBe(true);
-    }).pipe(
-      Effect.provide(cloudLayer),
-      Effect.provideService(HostProcess.HomeDirectory, emptyHome),
-      Effect.provideService(HostProcess.Environment, {}),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("maps OpenAI Realtime missing keys and API errors to typed SpeechSynthesisError", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const emptyHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-openai-empty-" });
-    let nextEvent: Record<string, unknown> = {
-      type: "error",
-      error: { code: "rate_limit_exceeded", message: "Too many requests" },
-    };
-    const socketFactory = () => {
-      const socket = new FakeRealtimeSocket();
-      queueMicrotask(() => {
-        socket.emit("open");
-        socket.emit("message", { data: JSON.stringify(nextEvent) });
-      });
-      return socket;
-    };
-
-    const cloudLayer = CloudSpeech.layer.pipe(
-      Layer.provide(SecretResolverLayer.layer),
-      Layer.provide(NodeCrypto.layerSecureRandom),
-      Layer.provide(NodeServices.layer),
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-      Layer.provide(Layer.succeed(OpenAiRealtimeWebSocketFactory, socketFactory)),
-    );
-
-    yield* Effect.gen(function* () {
-      const service = yield* CloudSpeech.CloudSpeech;
-      const missing = yield* Effect.flip(
-        Stream.runDrain(
-          service.stream("openai-realtime", {
-            text: "Hello",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        ),
-      );
-      expect(missing).toMatchObject({ provider: "openai-realtime", reason: "missing-key" });
-
-      yield* service.setKey("openai", Redacted.make("sk-test-key"));
-      const rateLimited = yield* Effect.flip(
-        Stream.runDrain(
-          service.stream("openai-realtime", {
-            text: "Hello",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        ),
-      );
-      expect(rateLimited).toMatchObject({ provider: "openai-realtime", reason: "rate-limit" });
-
-      nextEvent = {
-        type: "response.done",
-        response: {
-          status: "failed",
-          status_details: { error: { code: "invalid_api_key", type: "authentication_error" } },
         },
-      };
-      const rejected = yield* Effect.flip(
-        Stream.runDrain(
-          service.stream("openai-realtime", {
-            text: "Hello",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        ),
-      );
-      expect(rejected).toMatchObject({ provider: "openai-realtime", reason: "rejected-key" });
+        {
+          type: "conversation.item.create",
+          item: { role: "user", content: [{ type: "input_text", text: "你好，T3 Code。" }] },
+        },
+        { type: "response.create" },
+      ]);
+      expect(socket.closed).toBe(true);
 
-      nextEvent = {
-        type: "response.done",
-        response: { status: "incomplete" },
-      };
-      const incomplete = yield* Effect.flip(
-        Stream.runDrain(
-          service.stream("openai-realtime", {
-            text: "Hello",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        ),
-      );
-      expect(incomplete).toMatchObject({ provider: "openai-realtime", reason: "unavailable" });
-
-      yield* service.setKey("openai", Redacted.make("sk-bad,key/slash"));
-      const invalidToken = yield* Effect.flip(
-        Stream.runDrain(
-          service.stream("openai-realtime", {
-            text: "Hello",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        ),
-      );
-      expect(invalidToken).toMatchObject({ provider: "openai-realtime", reason: "rejected-key" });
+      yield* service.setKey("openai", Redacted.make("sk-settings"));
+      yield* service.stream("openai-realtime", request()).pipe(Stream.runDrain);
+      expect(opened[1]!.headers).toEqual({ Authorization: "Bearer sk-settings" });
+      expect(opened[1]!.socket.sent[0]).toMatchObject({
+        session: { audio: { output: { voice: "marin" } } },
+      });
     }).pipe(
-      Effect.provide(cloudLayer),
-      Effect.provideService(HostProcess.HomeDirectory, emptyHome),
+      Effect.provide(cloudSpeech().pipe(Layer.provide(layer))),
+      Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provideService(HostProcess.Environment, {}),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-function encodeAudioResponseFrame(pcmBytes: Uint8Array): Uint8Array {
-  const lenBytes: number[] = [];
-  let len = pcmBytes.byteLength;
-  while (len >= 0x80) {
-    lenBytes.push((len & 0x7f) | 0x80);
-    len >>>= 7;
+it.effect("closes the OpenAI Realtime WebSocket when playback stops early", () => {
+  const { opened, layer } = fakeRealtime((socket) => socket.message(audioDelta));
+  return Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    const first = yield* service
+      .stream("openai-realtime", request())
+      .pipe(Stream.take(1), Stream.runCollect);
+    expect(first).toHaveLength(1);
+    expect(opened[0]!.socket.closed).toBe(true);
+  }).pipe(
+    Effect.provide(cloudSpeech().pipe(Layer.provide(layer))),
+    Effect.provideService(HostProcess.Environment, { OPENAI_API_KEY: "sk-barge-in" }),
+  );
+});
+
+const failedResponse = (error: Record<string, string>) => ({
+  type: "response.done",
+  response: { status: "failed", status_details: { error } },
+});
+
+it.effect.each([
+  ["rate-limit", { type: "error", error: { code: "rate_limit_exceeded", message: "Too many" } }],
+  ["rejected-key", { type: "error", error: { code: "invalid_api_key" } }],
+  ["rejected-key", failedResponse({ type: "authentication_error" })],
+  ["unavailable", { type: "response.done", response: { status: "incomplete" } }],
+  // Finishing without audio would otherwise play silence as if the reply had been spoken.
+  ["unavailable", { type: "response.done", response: { status: "completed" } }],
+] as const)("reports %s for the OpenAI Realtime event %j", ([reason, event]) =>
+  Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    const error = yield* service
+      .stream("openai-realtime", request())
+      .pipe(Stream.runDrain, Effect.flip);
+    expect(error).toMatchObject({ provider: "openai-realtime", reason });
+  }).pipe(
+    Effect.provide(
+      cloudSpeech().pipe(Layer.provide(fakeRealtime((socket) => socket.message(event)).layer)),
+    ),
+    Effect.provideService(HostProcess.Environment, { OPENAI_API_KEY: "sk-test" }),
+  ),
+);
+
+it.effect("leaves host credentials unused when the managed policy locks speech credentials", () =>
+  Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    expect(yield* service.synthesisModels("openai-realtime")).toMatchObject({
+      hostAuthAvailable: false,
+    });
+    expect(yield* service.synthesisModels("google-chirp")).toMatchObject({ models: [] });
+    for (const provider of ["openai-realtime", "google-chirp"] as const) {
+      const error = yield* service.stream(provider, request()).pipe(Stream.runDrain, Effect.flip);
+      expect(error).toMatchObject({ provider, reason: "missing-key" });
+    }
+  }).pipe(
+    Effect.provide(
+      cloudSpeech(noGcloud, {
+        organization: "Example Corp",
+        lockedSettings: ["cloudSpeechCredentials"],
+      }),
+    ),
+    Effect.provideService(HostProcess.Environment, {
+      OPENAI_API_KEY: "sk-host",
+      GOOGLE_CLOUD_TTS_API_KEY: "host-key",
+    }),
+  ),
+);
+
+it("reads gRPC messages from chunks split anywhere and rejects a cut-off body", async () => {
+  const messages = ["first", "", "a longer third message"].map((text) => Buffer.from(text));
+  const body = Buffer.concat(messages.map(encodeGrpcMessage));
+  const chunks = async function* (bytes: Uint8Array, size: number) {
+    for (let start = 0; start < bytes.length; start += size)
+      yield bytes.subarray(start, start + size);
+  };
+  for (const size of [1, 7, body.length]) {
+    const read: string[] = [];
+    for await (const message of readGrpcMessages(chunks(body, size))) read.push(String(message));
+    expect(read).toEqual(messages.map(String));
   }
-  lenBytes.push(len);
-  const payload = new Uint8Array(1 + lenBytes.length + pcmBytes.byteLength);
-  payload[0] = (1 << 3) | 2;
-  payload.set(lenBytes, 1);
-  payload.set(pcmBytes, 1 + lenBytes.length);
-  return encodeGrpcFrame(payload);
+  await expect(async () => {
+    for await (const _ of readGrpcMessages(chunks(body.subarray(0, -1), 7))) void _;
+  }).rejects.toThrow("ended inside a message");
+});
+
+/** A `StreamingSynthesizeResponse` whose `audio_content` is `pcm`. */
+function audioMessage(pcm: Uint8Array) {
+  const length = [(pcm.byteLength & 0x7f) | 0x80, pcm.byteLength >>> 7];
+  return encodeGrpcMessage(Buffer.concat([Uint8Array.from([0x0a, ...length]), pcm]));
 }
 
-it.effect(
-  "lists and streams Google Cloud Chirp 3 HD via gRPC StreamingSynthesize and rejects non-Chirp models",
-  () =>
-    Effect.gen(function* () {
-      const pcmSamples = new Int16Array(2400);
-      for (let i = 0; i < pcmSamples.length; i++) {
-        pcmSamples[i] = Math.round(Math.sin(i / 8) * 12000);
-      }
-      const pcmPayload = new Uint8Array(pcmSamples.buffer);
-      const half = Math.floor(pcmPayload.byteLength / 2);
-      const chunkA = encodeAudioResponseFrame(pcmPayload.subarray(0, half));
-      const chunkB = encodeAudioResponseFrame(pcmPayload.subarray(half));
-
-      const upstream = vi.fn<typeof fetch>(async (url) => {
-        if (String(url).endsWith("/v1/voices")) {
-          return Response.json({
-            voices: [
-              { name: "cmn-CN-Chirp3-HD-Aoede", languageCodes: ["cmn-CN"], ssmlGender: "FEMALE" },
-              { name: "cmn-CN-Chirp3-HD-Algenib", languageCodes: ["cmn-CN"], ssmlGender: "MALE" },
-              { name: "en-US-Chirp3-HD-Algenib", languageCodes: ["en-US"], ssmlGender: "MALE" },
-              { name: "en-US-Standard-A", languageCodes: ["en-US"], ssmlGender: "MALE" },
-            ],
+function fakeGoogle() {
+  const calls: Array<{ headers: Record<string, string>; body: string }> = [];
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  const pool = agent.get("https://texttospeech.googleapis.com");
+  return {
+    calls,
+    layer: Layer.succeed(GoogleChirpDispatcher, () => pool),
+    answer: (
+      body: Uint8Array,
+      status: { headers?: Record<string, string>; trailers?: Record<string, string> },
+    ) =>
+      pool
+        .intercept({
+          path: "/google.cloud.texttospeech.v1.TextToSpeech/StreamingSynthesize",
+          method: "POST",
+        })
+        .reply((call) => {
+          calls.push({
+            headers: call.headers as Record<string, string>,
+            body: Buffer.from(call.body as unknown as Uint8Array).toString(),
           });
-        }
-        return new Response("unexpected REST synthesis call", { status: 500 });
-      });
-
-      const grpcCalls: GoogleChirpStreamCall[] = [];
-      let nextStatus: GoogleChirpStreamEnd = { httpStatus: 200, grpcStatus: "0" };
-      const streamingTransport = (call: GoogleChirpStreamCall): GoogleChirpStreamHandle => {
-        grpcCalls.push(call);
-        const status = nextStatus;
-        nextStatus = { httpStatus: 200, grpcStatus: "0" };
-        let onData: ((chunk: Uint8Array) => void) | undefined;
-        let onEnd: ((end: GoogleChirpStreamEnd) => void) | undefined;
-        let closed = false;
-        queueMicrotask(() => {
-          if (closed) return;
-          if (status.grpcStatus === "0") {
-            onData?.(chunkA.subarray(0, 7));
-            onData?.(chunkA.subarray(7));
-            onData?.(chunkB);
-          }
-          onEnd?.(status);
-        });
-        return {
-          onData: (listener) => {
-            onData = listener;
-          },
-          onEnd: (listener) => {
-            onEnd = listener;
-          },
-          onError: () => {},
-          close: () => {
-            closed = true;
-          },
-        };
-      };
-
-      const gcloudCalls: Array<ReadonlyArray<string>> = [];
-      let tokenSeq = 0;
-      const spawner = makeFakeSpawner((args) => {
-        gcloudCalls.push(args);
-        if (args[0] === "auth") return { stdout: `ya29.fake-gcloud-token-${++tokenSeq}\n` };
-        if (args[0] === "config") return { stdout: "demo-gcp-project\n" };
-        return { stdout: "", exitCode: 1 };
-      });
-
-      const cloudLayer = CloudSpeech.layer.pipe(
-        Layer.provide(SecretResolverLayer.layer),
-        Layer.provide(NodeCrypto.layerSecureRandom),
-        Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
-        Layer.provide(NodeServices.layer),
-        Layer.provide(FetchHttpClient.layer),
-        Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-      );
-
-      yield* Effect.gen(function* () {
-        const service = yield* CloudSpeech.CloudSpeech;
-
-        const catalog = yield* service.synthesisModels("google-chirp");
-        expect(catalog).toMatchObject({
-          defaultModel: GOOGLE_CHIRP_TTS_MODEL_ID,
-          apiKeyProvider: null,
-          hostAuthAvailable: true,
-          supportsModelSelection: true,
-          supportsVoiceSelection: true,
-          speedAppliedByProvider: true,
-          models: [
-            {
-              id: GOOGLE_CHIRP_TTS_MODEL_ID,
-              name: "Chirp 3 HD",
-              voices: ["Algenib", "Aoede"],
-              voiceNames: { Algenib: "Algenib (Male)", Aoede: "Aoede (Female)" },
-              languages: ["en", "zh"],
-            },
-          ],
-        });
-
-        // Paid Gemini TTS models are strictly rejected.
-        const invalidModel = yield* Effect.flip(
-          Stream.runDrain(
-            service.stream("google-chirp", {
-              text: "Hello",
-              model: "gemini-2.5-flash-tts",
-              voice: "Aoede",
-              speed: 1.35,
-              language: "en",
-            }),
-          ),
-        );
-        expect(invalidModel).toMatchObject({
-          provider: "google-chirp",
-          reason: "model-unavailable",
-        });
-
-        const parts = yield* Stream.runCollect(
-          service.stream("google-chirp", {
-            text: "你好，这是 Chirp 3 HD 实测。",
-            model: GOOGLE_CHIRP_TTS_MODEL_ID,
-            voice: "Aoede",
-            speed: 1.35,
-            language: "auto",
-          }),
-        );
-        const audio = Uint8Array.from(
-          parts.flatMap((part) => (part instanceof Uint8Array ? [...part] : [])),
-        );
-        const pcmParts = parts.filter((part) => !(part instanceof Uint8Array) && "pcm" in part);
-        expect(audio.byteLength).toBeGreaterThan(0);
-        expect(mp3SampleRate(audio)).toBe(24_000);
-        expect(pcmParts.length).toBeGreaterThanOrEqual(2);
-
-        expect(grpcCalls).toHaveLength(1);
-        const firstCall = grpcCalls[0]!;
-        expect(firstCall.path).toBe(
-          "/google.cloud.texttospeech.v1.TextToSpeech/StreamingSynthesize",
-        );
-        expect(firstCall.headers["content-type"]).toBe("application/grpc");
-        expect(firstCall.headers["authorization"]).toBe("Bearer ya29.fake-gcloud-token-1");
-        expect(firstCall.headers["x-goog-user-project"]).toBe("demo-gcp-project");
-        expect(firstCall.frames).toHaveLength(2);
-        expect(new TextDecoder().decode(firstCall.frames[0])).toContain("cmn-CN-Chirp3-HD-Aoede");
-        expect(new TextDecoder().decode(firstCall.frames[1])).toContain(
-          "你好，这是 Chirp 3 HD 实测。",
-        );
-
-        expect(gcloudCalls.filter((args) => args[0] === "auth")).toHaveLength(1);
-
-        nextStatus = {
-          httpStatus: 200,
-          grpcStatus: "16",
-          grpcMessage: "Request had invalid authentication credentials.",
-        };
-        const unauthorized = yield* Effect.flip(
-          Stream.runDrain(
-            service.stream("google-chirp", {
-              text: "Refresh me",
-              model: "",
-              voice: "",
-              speed: 1.35,
-              language: "en",
-            }),
-          ),
-        );
-        expect(unauthorized).toMatchObject({ provider: "google-chirp", reason: "rejected-key" });
-
-        yield* Stream.runDrain(
-          service.stream("google-chirp", {
-            text: "After refresh",
-            model: "",
-            voice: "",
-            speed: 1.35,
-            language: "en",
-          }),
-        );
-        expect(gcloudCalls.filter((args) => args[0] === "auth")).toHaveLength(2);
-        expect(grpcCalls.at(-1)!.headers["authorization"]).toBe("Bearer ya29.fake-gcloud-token-2");
-      }).pipe(
-        Effect.provide(cloudLayer),
-        Effect.provideService(FetchHttpClient.Fetch, upstream),
-        Effect.provideService(GoogleChirpStreamingTransport, streamingTransport),
-        Effect.provideService(HostProcess.Environment, {}),
-      );
-    }),
-);
-
-it.effect("supports GOOGLE_CLOUD_TTS_API_KEY and reports missing-key when unauthenticated", () =>
-  Effect.gen(function* () {
-    const pcmPayload = new Uint8Array(new Int16Array(1200).buffer);
-    const frame = encodeAudioResponseFrame(pcmPayload);
-    const upstream = vi.fn<typeof fetch>(async () => Response.json({ voices: [] }));
-    const failingSpawner = makeFakeSpawner(() => ({ stdout: "", exitCode: 1 }));
-    const grpcCalls: GoogleChirpStreamCall[] = [];
-    const streamingTransport = (call: GoogleChirpStreamCall): GoogleChirpStreamHandle => {
-      grpcCalls.push(call);
-      let onData: ((chunk: Uint8Array) => void) | undefined;
-      let onEnd: ((end: GoogleChirpStreamEnd) => void) | undefined;
-      queueMicrotask(() => {
-        onData?.(frame);
-        onEnd?.({ httpStatus: 200, grpcStatus: "0" });
-      });
-      return {
-        onData: (listener) => {
-          onData = listener;
-        },
-        onEnd: (listener) => {
-          onEnd = listener;
-        },
-        onError: () => {},
-        close: () => {},
-      };
-    };
-
-    const unauthLayer = CloudSpeech.layer.pipe(
-      Layer.provide(SecretResolverLayer.layer),
-      Layer.provide(NodeCrypto.layerSecureRandom),
-      Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, failingSpawner)),
-      Layer.provide(NodeServices.layer),
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* CloudSpeech.CloudSpeech;
-      const catalog = yield* service.synthesisModels("google-chirp");
-      expect(catalog.models).toEqual([]);
-      expect(catalog.error).toContain("Google Cloud credentials");
-    }).pipe(
-      Effect.provide(unauthLayer),
-      Effect.provideService(FetchHttpClient.Fetch, upstream),
-      Effect.provideService(GoogleChirpStreamingTransport, streamingTransport),
-      Effect.provideService(HostProcess.Environment, {}),
-    );
-
-    const apiKeyLayer = CloudSpeech.layer.pipe(
-      Layer.provide(SecretResolverLayer.layer),
-      Layer.provide(NodeCrypto.layerSecureRandom),
-      Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, failingSpawner)),
-      Layer.provide(NodeServices.layer),
-      Layer.provide(FetchHttpClient.layer),
-      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* CloudSpeech.CloudSpeech;
-      yield* Stream.runDrain(
-        service.stream("google-chirp", {
-          text: "Hello API key",
-          model: "",
-          voice: "",
-          speed: 1.35,
-          language: "en",
+          return { statusCode: 200, data: Buffer.from(body), responseOptions: status };
         }),
-      );
-      expect(grpcCalls).toHaveLength(1);
-      expect(grpcCalls[0]!.headers["x-goog-api-key"]).toBe("gcp-api-key-123");
-      expect(grpcCalls[0]!.headers["authorization"]).toBeUndefined();
-    }).pipe(
-      Effect.provide(apiKeyLayer),
-      Effect.provideService(FetchHttpClient.Fetch, upstream),
-      Effect.provideService(GoogleChirpStreamingTransport, streamingTransport),
-      Effect.provideService(HostProcess.Environment, {
-        GOOGLE_CLOUD_TTS_API_KEY: "gcp-api-key-123",
-      }),
+  };
+}
+
+const spoken = Buffer.concat([
+  audioMessage(TONE.subarray(0, 2400)),
+  audioMessage(TONE.subarray(2400)),
+]);
+const ok = { trailers: { "grpc-status": "0" } };
+
+it.effect("lists and streams Google Chirp 3 HD with one cached gcloud credential", () => {
+  const google = fakeGoogle();
+  let tokens = 0;
+  let projects = 0;
+  const gcloud = makeFakeSpawner((args) => ({
+    stdout: args[0] === "auth" ? `token-${++tokens}\n` : `project-${++projects}\n`,
+  }));
+  const voices = {
+    voices: [
+      { name: "cmn-CN-Chirp3-HD-Aoede", languageCodes: ["cmn-CN"], ssmlGender: "FEMALE" },
+      { name: "cmn-CN-Chirp3-HD-Algenib", languageCodes: ["cmn-CN"], ssmlGender: "MALE" },
+      { name: "en-US-Chirp3-HD-Algenib", languageCodes: ["en-US"], ssmlGender: "MALE" },
+      { name: "en-US-Standard-A", languageCodes: ["en-US"], ssmlGender: "MALE" },
+    ],
+  };
+  const speak = (overrides?: Partial<SpeechSynthesisRequest>) =>
+    CloudSpeech.CloudSpeech.pipe(
+      Effect.flatMap((service) =>
+        service.stream("google-chirp", request(overrides)).pipe(Stream.runCollect),
+      ),
     );
-  }),
-);
+  return Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    expect(yield* service.synthesisModels("google-chirp")).toMatchObject({
+      apiKeyProvider: null,
+      hostAuthAvailable: true,
+      models: [
+        {
+          id: GOOGLE_CHIRP_TTS_MODEL_ID,
+          voices: ["Algenib", "Aoede"],
+          voiceNames: { Algenib: "Algenib (Male)", Aoede: "Aoede (Female)" },
+          languages: ["en", "zh"],
+        },
+      ],
+    });
+    // Paid Gemini TTS models must never be billed.
+    expect(yield* Effect.flip(speak({ model: "gemini-2.5-flash-tts" }))).toMatchObject({
+      reason: "model-unavailable",
+    });
+
+    google.answer(spoken, ok);
+    const parts = yield* speak({ text: "你好，实测。", voice: "Aoede", language: "auto" });
+    expect(mp3SampleRate(Buffer.concat(parts.filter(isMp3)))).toBe(24_000);
+    expect(parts.filter((part) => "pcm" in part)).toMatchObject([
+      { rate: 24_000, startSeconds: 0 },
+      { rate: 24_000, startSeconds: 0.05 },
+    ]);
+    expect(google.calls[0]!.headers).toMatchObject({
+      authorization: "Bearer token-1",
+      "x-goog-user-project": "project-1",
+      "content-type": "application/grpc",
+      te: "trailers",
+    });
+    expect(google.calls[0]!.body).toContain("cmn-CN-Chirp3-HD-Aoede");
+    expect(google.calls[0]!.body).toContain("你好，实测。");
+
+    // Google reports a rejected token in the headers of an empty response.
+    google.answer(Buffer.alloc(0), { headers: { "grpc-status": "16" } });
+    expect(yield* Effect.flip(speak())).toMatchObject({ reason: "rejected-key" });
+    google.answer(spoken, ok);
+    yield* speak();
+    expect(google.calls.at(-1)!.headers).toMatchObject({
+      authorization: "Bearer token-2",
+      "x-goog-user-project": "project-2",
+    });
+
+    // A message that cannot be read must not pass for a complete reply with a gap in it.
+    const malformed = encodeGrpcMessage(Uint8Array.from([0x0a, 0x7f, 0x00]));
+    google.answer(Buffer.concat([spoken, malformed]), ok);
+    expect(yield* Effect.flip(speak())).toMatchObject({ reason: "unavailable" });
+  }).pipe(
+    Effect.provide(cloudSpeech(gcloud).pipe(Layer.provide(google.layer))),
+    Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(voices)),
+    Effect.provideService(HostProcess.Environment, {}),
+  );
+});
+
+it.effect("uses GOOGLE_CLOUD_TTS_API_KEY and reports a host without Google credentials", () => {
+  const google = fakeGoogle();
+  const test = Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    return yield* service.stream("google-chirp", request()).pipe(Stream.runDrain, Effect.result);
+  }).pipe(Effect.provide(cloudSpeech().pipe(Layer.provide(google.layer))));
+  return Effect.gen(function* () {
+    google.answer(spoken, ok);
+    yield* test.pipe(
+      Effect.provideService(HostProcess.Environment, { GOOGLE_CLOUD_TTS_API_KEY: "host-key" }),
+      Effect.flatMap(Effect.fromResult),
+    );
+    expect(google.calls[0]!.headers).toMatchObject({ "x-goog-api-key": "host-key" });
+    expect(google.calls[0]!.headers).not.toHaveProperty("authorization");
+
+    const missing = yield* test.pipe(Effect.provideService(HostProcess.Environment, {}));
+    expect(missing).toMatchObject({ failure: { reason: "missing-key" } });
+  });
+});
