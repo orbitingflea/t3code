@@ -7,6 +7,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
+import { readAloudController } from "../../speech/readAloud";
 import type { startComposerTurn } from "../../state/threads";
 import { createDefaultLiveVoiceSessionDeps } from "./liveVoiceDelivery";
 
@@ -32,3 +33,8 @@ export type WebLiveVoiceSession = LiveVoiceSessionController<LiveVoiceTarget>;
 export const liveVoiceSession: WebLiveVoiceSession = new LiveVoiceSessionController(
   createDefaultLiveVoiceSessionDeps(),
 );
+
+readAloudController.subscribe(() => {
+  const { status } = readAloudController.getSnapshot();
+  if (status === "loading" || status === "playing") liveVoiceSession.stopAssistantPlayback();
+});

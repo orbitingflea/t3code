@@ -351,6 +351,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
               fsm.getSnapshot().continuousVoicedMs >= bargeInThresholdMs
             ) {
               this.stopAssistantPlayback("barge_in");
+              fsm.keepUtterance();
             }
           }
           if (this.pauseCheckAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
@@ -388,6 +389,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
               });
               return;
             }
+            this.deps.stopManualReadAloud?.();
             this.activeUtteranceId = event.utteranceId;
             void activePlayback.playUtterance(event.sentences).then((report) => {
               if (this.activeUtteranceId === event.utteranceId) {
