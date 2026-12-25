@@ -79,6 +79,7 @@ type VoiceTranscriptionProviderScope = {
     | Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">
     | null
     | undefined;
+  /** Absent asks about any project, as Settings does; null is a recording outside every project. */
   readonly projectId?: ProjectId | null | undefined;
 };
 
@@ -90,9 +91,10 @@ export function isProviderEnabledForVoiceTranscription(
     provider.enabled &&
     // One project's override enables the instance machine-wide, so ask the settings per project.
     (scope?.settings == null ||
+      scope.projectId === undefined ||
       resolveProjectProviderInstanceEnabled(
         scope.settings,
-        scope.projectId ?? null,
+        scope.projectId,
         provider.instanceId,
       )) &&
     provider.installed &&
@@ -144,11 +146,12 @@ function findVoiceTranscriptionModel(
   const models = voiceTranscriptionModels(provider);
   const listed = (slug: string) =>
     models.find((model) => model.slug === slug || model.aliases?.includes(slug) === true);
+  const current = saved.replace(LEGACY_THOUGHT_LEVEL_SUFFIX, "");
   return (
     listed(saved) ??
-    listed(saved.replace(LEGACY_THOUGHT_LEVEL_SUFFIX, "")) ??
-    (provider.models.length === 0 && antigravityModelSupportsAudioInput(saved)
-      ? unlistedAudioModel(saved, saved)
+    listed(current) ??
+    (provider.models.length === 0 && antigravityModelSupportsAudioInput(current)
+      ? unlistedAudioModel(current, current)
       : undefined)
   );
 }
@@ -225,7 +228,7 @@ export function resolveVoiceTranscriptionTarget(
         available: true,
         instanceId: target.provider.instanceId,
         model: target.model,
-        thoughtLevel: DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL,
+        thoughtLevel: defaultThoughtLevel(target.model).id,
       }
     : { available: false, reason: NO_VOICE_TRANSCRIPTION_PROVIDER };
 }
@@ -239,6 +242,14 @@ function voiceTranscriptionReasoningDescriptor(model: VoiceTranscriptionModel) {
   return descriptor?.type === "select" ? descriptor : null;
 }
 
+function defaultThoughtLevel(model: VoiceTranscriptionModel) {
+  const levels = voiceTranscriptionReasoningDescriptor(model)?.options ?? [];
+  return (
+    levels.find(({ id }) => id === DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL) ??
+    levels[0] ?? { id: DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL, label: "Medium" }
+  );
+}
+
 function savedThoughtLevel(saved: ModelSelection, model: VoiceTranscriptionModel): string {
   const reasoningId = voiceTranscriptionReasoningDescriptor(model)?.id;
   const option = saved.options?.find(
@@ -247,17 +258,16 @@ function savedThoughtLevel(saved: ModelSelection, model: VoiceTranscriptionModel
   if (typeof option === "string" && option.trim().length > 0) return option.trim();
   const legacyLevel =
     saved.model === model.slug ? undefined : LEGACY_THOUGHT_LEVEL_SUFFIX.exec(saved.model)?.[1];
-  return legacyLevel ?? DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL;
+  return legacyLevel ?? defaultThoughtLevel(model).id;
 }
 
 export function defaultVoiceTranscriptionModelOptions(
   model: VoiceTranscriptionModel,
 ): ModelSelection["options"] {
   const reasoning = voiceTranscriptionReasoningDescriptor(model);
-  const value =
-    reasoning?.options.find((option) => option.id === DEFAULT_VOICE_TRANSCRIPTION_THOUGHT_LEVEL)
-      ?.id ?? reasoning?.options[0]?.id;
-  return reasoning && value ? [{ id: reasoning.id, value }] : undefined;
+  return reasoning && reasoning.options.length > 0
+    ? [{ id: reasoning.id, value: defaultThoughtLevel(model).id }]
+    : undefined;
 }
 
 export function filterVoiceTranscriptionProviders(
@@ -284,17 +294,25 @@ export function resolveVoiceTranscriptionPickerState(
   const defaultOptions = target.available
     ? defaultVoiceTranscriptionModelOptions(target.model)
     : undefined;
+  // The picker looks the model up in the catalog, which does not hold a saved legacy ID.
+  const options =
+    saved && target.available
+      ? [
+          {
+            id: voiceTranscriptionReasoningDescriptor(target.model)?.id ?? "thought_level",
+            value: target.thoughtLevel,
+          },
+        ]
+      : defaultOptions;
   return {
     voiceProviders: filterVoiceTranscriptionProviders(providers),
-    selection:
-      saved ??
-      (target.available
-        ? {
-            instanceId: target.instanceId,
-            model: target.model.slug,
-            ...(defaultOptions ? { options: defaultOptions } : {}),
-          }
-        : null),
+    selection: target.available
+      ? {
+          instanceId: target.instanceId,
+          model: target.model.slug,
+          ...(options ? { options } : {}),
+        }
+      : saved,
     savedAvailable: saved === null || target.available,
     defaultOptions,
   };
@@ -323,7 +341,9 @@ export function buildVoiceTranscriptionChoiceRows(
   const rows: Array<VoiceTranscriptionChoiceRow> = [
     {
       key: "default",
-      label: defaultModel ? `Default (${defaultModel.name} · Medium)` : "Default",
+      label: defaultModel
+        ? `Default (${defaultModel.name} · ${defaultThoughtLevel(defaultModel).label})`
+        : "Default",
       selected: saved === null,
       selection: null,
     },
@@ -380,8 +400,9 @@ export function buildVoiceTranscriptionChoiceRows(
     return rows;
   }
   const reasoning = voiceTranscriptionReasoningDescriptor(selectedModel);
+  if (reasoning === null) return rows;
   const active = savedThoughtLevel(saved, selectedModel);
-  for (const option of reasoning?.options ?? []) {
+  for (const option of reasoning.options) {
     rows.push({
       key: `thought:${option.id}`,
       label: `Thinking: ${option.label}`,
@@ -389,7 +410,7 @@ export function buildVoiceTranscriptionChoiceRows(
       selection: {
         instanceId: saved.instanceId,
         model: selectedModel.slug,
-        options: [{ id: reasoning!.id, value: option.id }],
+        options: [{ id: reasoning.id, value: option.id }],
       },
     });
   }

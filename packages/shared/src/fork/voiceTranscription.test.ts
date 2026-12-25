@@ -604,6 +604,7 @@ describe("voiceTranscription shared helpers", () => {
     expect(label([], null)).toBe("Default (Gemini Helium)");
     expect(label([], "gemini-helium")).toBe("Gemini Helium");
     expect(label([], "gemini-3.8-flash")).toBe("gemini-3.8-flash");
+    expect(label([], "gemini-3.8-flash-high")).toBe("gemini-3.8-flash");
     expect(label([], "gemini-carbon")).toBeNull();
     expect(label([{ ...flash, supportsAudioInput: false }], null)).toBeNull();
     expect(
@@ -615,6 +616,35 @@ describe("voiceTranscription shared helpers", () => {
         [{ ...providers[0]!, models: [flash] }],
       ),
     ).toMatchObject({ model: { slug: "gemini-3.8-flash" }, thoughtLevel: "high" });
+    expect(
+      resolveVoiceTranscriptionPickerState(
+        {
+          ...voiceSettings,
+          voiceTranscriptionModelSelection: { instanceId: agy, model: "gemini-3.8-flash-high" },
+        },
+        [{ ...providers[0]!, models: [flash] }],
+      ),
+    ).toMatchObject({
+      savedAvailable: true,
+      selection: {
+        model: "gemini-3.8-flash",
+        options: [{ id: "thought_level", value: "high" }],
+      },
+    });
+
+    const projectId = ProjectId.make("project-with-voice");
+    const oneProjectSettings = {
+      ...voiceSettings,
+      providerInstances: {
+        [agy]: { driver: ProviderDriverKind.make("antigravity"), enabled: false },
+      },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [agy]: { enabled: true } } },
+      },
+    };
+    const available = (project?: ProjectId | null) =>
+      resolveServerModelDictationStatus(oneProjectSettings, providers, project).available;
+    expect([available(), available(projectId), available(null)]).toEqual([true, true, false]);
   });
 
   it("detects silent samples without rejecting audible ones", () => {
