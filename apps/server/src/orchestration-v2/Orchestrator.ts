@@ -282,13 +282,13 @@ import {
   assertIdleOnlyCommandUnderLock,
   OrchestratorIdleOnlySkippedError,
 } from "../fork/threadSend/threadSend.ts";
-import { isStaleAccountSwitchRetryUnderLock } from "../fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts";
-import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
+import { staleRecoveryRetryResult } from "../fork/staleRecoveryRetry.ts";
 import {
   isSteeredDeliveryTargetInterrupted,
   notificationAcceptanceRunIds,
 } from "../fork/steerInterruptGuard.ts";
 import * as SteerRestartCheckpoint from "../fork/steerRestartCheckpoint/steerRestartCheckpoint.ts";
+import * as UsageLimitEarlyRetry from "../fork/usageLimitEarlyRetry.ts";
 import {
   archivedLifecycleTargetThreadIds,
   attachSqlClient,
@@ -311,6 +311,7 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   applyToLine,
+  changesLine,
   firstInNextTurn,
   isAutomaticMessage,
   linePlaces,
@@ -319,10 +320,10 @@ import {
   promoteInLine,
   queuedRunsInDeliveryOrder,
   queuedRunsOfMessage,
+  queueUpdates,
   readLine,
   releaseToLine,
   returnToFront,
-  runsMovedByLine,
   type ThreadLine,
 } from "./MessageLine.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
@@ -346,7 +347,6 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand as upstreamLimitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -854,75 +854,6 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
-
-// A limit can clear before its reported reset, for example when the account is swapped, so
-// auto-resume tries about 2 and 30 minutes after the first limit before waiting for the reset.
-const EARLY_LIMIT_RETRY_DELAYS_MS = [2 * 60_000, 28 * 60_000];
-
-/** `runMessageId` is the limited run's message; early retry `n` sends `limit-retry:n:…`. */
-function nextLimitRetry(failedAtMs: number, resetMs: number, runMessageId?: string) {
-  const [kind, attempt] = runMessageId?.split(":") ?? [];
-  const next = kind === "limit-retry" ? Number(attempt) + 1 : 0;
-  const delay = EARLY_LIMIT_RETRY_DELAYS_MS[next];
-  return delay !== undefined && failedAtMs + delay < resetMs
-    ? { atMs: failedAtMs + delay, kind: `limit-retry:${next}` }
-    : { atMs: resetMs, kind: "limit-resume" };
-}
-
-/** Next attempt for a recovery candidate; refused-continuation backoffs wait for `usageLimitResetAt`. */
-export function nextCandidateLimitRetry(
-  thread: Parameters<typeof upstreamLimitRecoveryCommand>[0],
-) {
-  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
-  return thread.refusedContinuationOfRunId !== undefined
-    ? { atMs: resetMs, kind: "limit-resume" }
-    : nextLimitRetry(
-        DateTime.toEpochMillis(
-          thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
-        ),
-        resetMs,
-        thread.latestRunMessageId,
-      );
-}
-
-export function forkLimitRecoveryCommand(
-  thread: Parameters<typeof upstreamLimitRecoveryCommand>[0],
-  autoResume: boolean,
-  nowMs: number,
-  snooze = false,
-): OrchestrationV2Command | null {
-  const recovery = thread.limitRecovery;
-  const armed =
-    recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt;
-  if (!armed) {
-    // An early retry that hits the limit again keeps the thread's auto-resume choice.
-    const resume =
-      autoResume ||
-      (recovery?.autoResume === true &&
-        thread.latestRunMessageId?.startsWith("limit-retry:") === true);
-    return upstreamLimitRecoveryCommand(thread, resume, nowMs, snooze);
-  }
-  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
-  if (!Number.isFinite(resetMs)) return null;
-  const retry = nextCandidateLimitRetry(thread);
-  if (
-    retry.atMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-  )
-    return null;
-  const command = upstreamLimitRecoveryCommand(
-    thread,
-    autoResume,
-    Math.max(nowMs, resetMs),
-    snooze,
-  );
-  if (command?.type !== "message.dispatch" || retry.kind === "limit-resume") return command;
-  return {
-    ...command,
-    commandId: CommandId.make(command.commandId.replace(/^limit-resume:/, `${retry.kind}:`)),
-    messageId: MessageId.make(command.messageId.replace(/^limit-resume:/, `${retry.kind}:`)),
-  };
-}
 
 /** The only records `threadHasUnfinishedWork` looks for. */
 export const UNFINISHED_WORK_RECORD_FILTER = {
@@ -1433,51 +1364,6 @@ function sentByUserFromClient(
     (command.creationSource === "web" || command.creationSource === "mobile") &&
     command.scheduledTaskId === undefined
   );
-}
-
-/** Whether a command can let the thread's next message go. */
-function changesLine(
-  command: OrchestrationV2ServerCommand,
-): command is Extract<OrchestrationV2ServerCommand, { readonly threadId: ThreadId }> {
-  switch (command.type) {
-    case "message.dispatch":
-    case "queued-message.promote-to-steer":
-    case "queued-run.start":
-    case "queue.resume":
-    case "queued-run.reorder":
-    case "queued-run.cancel":
-    case "queued-run.edit":
-    case "runtime-request.respond":
-    case "thread.user-input.dismiss":
-    case "thread.runtime-mode.set":
-    case "thread.pull-request.watch":
-    case "thread.pull-request.unlink":
-    case "thread.pull-request-watch.sync":
-      return true;
-    case "thread.handoff.update":
-      return (
-        command.expected === "pending" &&
-        (command.handoff === null || command.handoff.state === "failed")
-      );
-    default:
-      return false;
-  }
-}
-
-function queueUpdates(
-  rows: Pick<OrchestrationV2ThreadProjection, "runs">,
-  line: ThreadLine,
-  occurredAt: DateTime.Utc,
-) {
-  return runsMovedByLine(rows, line).map((run) => ({
-    type: "run.updated" as const,
-    threadId: run.threadId,
-    runId: run.id,
-    ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-    providerInstanceId: run.providerInstanceId,
-    occurredAt,
-    payload: run,
-  }));
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
@@ -4684,7 +4570,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestStartedRunOnly: true,
       });
       const latest = latestStartedRun(runs);
-      return yield* SteerRestartCheckpoint.awaitUnsettledCheckpointCapture(effectOutbox, latest);
+      if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return false;
+      yield* SteerRestartCheckpoint.awaitCheckpointCapture(effectOutbox, latest.id);
+      return true;
     },
     (effect) => Effect.orElseSucceed(effect, () => false),
   );
@@ -4700,7 +4588,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       // requeueUnreadSteers cannot move an unread prompt until its host checkpoint settles.
       if (delivery !== undefined) {
-        yield* effectOutbox.awaitSettled(`effect:checkpoint.capture:${delivery.runId}`);
+        yield* SteerRestartCheckpoint.awaitCheckpointCapture(effectOutbox, delivery.runId);
       }
     },
     (effect) => Effect.ignore(effect),
@@ -9357,13 +9245,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.runId !== run.id ||
         recovery.resetAt !==
           usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        (latestRootProviderFailure(run, projection.turnItems)?.resetAt === recovery.resetAt
-          ? nextLimitRetry(
-              DateTime.toEpochMillis(run.completedAt ?? run.requestedAt),
-              Date.parse(recovery.resetAt),
-              run.userMessageId,
-            ).atMs
-          : Date.parse(recovery.resetAt)) > DateTime.toEpochMillis(now) ||
+        UsageLimitEarlyRetry.runRetryAtMs(
+          run,
+          latestRootProviderFailure(run, projection.turnItems),
+          recovery.resetAt,
+        ) > DateTime.toEpochMillis(now) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
@@ -15616,27 +15502,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           section.now.includes(queuedMessage.id)
             ? firstInNextTurn(section, queuedMessage.id)
             : section;
-        const moved = runsMovedByLine(lineProjection, {
-          live: leaveNow(line.live),
-          paused: leaveNow(line.paused),
-        });
-        for (const run of moved) {
-          if (run.id === queuedRun.id) {
+        const moved = { live: leaveNow(line.live), paused: leaveNow(line.paused) };
+        for (const update of queueUpdates(lineProjection, moved, now)) {
+          if (update.runId === queuedRun.id) {
             updatedRun = {
-              ...run,
+              ...update.payload,
               modelSelection: updatedRun.modelSelection,
               providerInstanceId: updatedRun.providerInstanceId,
             };
             continue;
           }
-          yield* emitEvent({
-            type: "run.updated",
-            threadId: command.threadId,
-            runId: run.id,
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: run,
-          });
+          yield* emitEvent(update);
         }
       }
     }
@@ -19816,7 +19692,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const recovery = recoveries[0];
             const arm =
               recovery &&
-              forkLimitRecoveryCommand(
+              UsageLimitEarlyRetry.earlyLimitRecoveryCommand(
                 recovery,
                 settings.autoResumeLimitedThreads,
                 DateTime.toEpochMillis(now),
@@ -20543,25 +20419,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-    if (
-      (yield* isStaleTransientRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
-        ),
-      )) ||
-      (yield* isStaleAccountSwitchRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
-        ),
-      ))
-    ) {
-      return {
-        sequence: yield* mapDispatchError(command)(
-          eventSink.latestSequence({ threadId: commandThreadId(command) }),
-        ),
-        storedEvents: [],
-      } satisfies OrchestratorV2DispatchResult;
-    }
+    const staleRetry = yield* mapDispatchError(command)(
+      staleRecoveryRetryResult(command, { eventSink, projectionStore, serverSettings }),
+    );
+    if (staleRetry !== undefined) return staleRetry;
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
     // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
@@ -21265,14 +21126,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
               Effect.andThen(
                 run.status === "interrupted"
-                  ? offerDelegatedCompletionDeliveries(threadId).pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("Failed to offer delegated completion deliveries", {
-                          threadId,
-                          cause,
-                        }),
-                      ),
-                    )
+                  ? offerDelegatedCompletionDeliveries(threadId)
                   : Effect.void,
               ),
             ),
@@ -21307,7 +21161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const reactAfterFailedCapture = (stored: OrchestrationV2StoredEvent): Effect.Effect<void> => {
     if (stored.event.type !== "run.updated") return Effect.void;
     const { threadId, payload: run } = stored.event;
-    return SteerRestartCheckpoint.awaitFailedCheckpointCapture(effectOutbox, run).pipe(
+    return SteerRestartCheckpoint.awaitFailedCheckpointCapture(effectOutbox, run.id).pipe(
       Effect.flatMap((failed) =>
         failed ? threadReactions.run(threadId, handleRunUpdate(stored, true)) : Effect.void,
       ),

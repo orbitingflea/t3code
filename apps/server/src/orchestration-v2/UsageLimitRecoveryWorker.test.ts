@@ -170,49 +170,6 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
   }),
 );
 
-it.each([
-  ["user-message", 1, null],
-  ["user-message", 2, "limit-retry:0"],
-  ["limit-retry:0:thread:run", 27, null],
-  ["limit-retry:0:thread:run", 28, "limit-retry:1"],
-  ["limit-retry:1:thread:run", 299, null],
-  ["limit-retry:1:thread:run", 300, "limit-resume"],
-  ["limit-resume:thread:run", 2, "limit-retry:0"],
-] as const)(
-  "a run from %s limited at 09:00 retries at +%i minutes: %s",
-  (message, minutes, kind) => {
-    const failedAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
-    const resetAt = "2026-07-01T14:00:00.000Z";
-    const runId = RunId.make("run");
-    const command = UsageLimitRecoveryWorker.limitRecoveryCommand(
-      {
-        id: ThreadId.make("thread"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        status: "failed",
-        lastErrorClass: "usage_limit",
-        latestRunId: runId,
-        latestRunMessageId: MessageId.make(message),
-        latestRunCompletedAt: failedAt,
-        usageLimitResetAt: resetAt,
-        updatedAt: failedAt,
-        archivedAt: null,
-        settledOverride: null,
-        pendingRuntimeRequest: null,
-        limitRecovery: { runId, resetAt, autoResume: true },
-        snoozedUntil: null,
-      },
-      true,
-      DateTime.toEpochMillis(failedAt) + minutes * 60_000,
-    );
-    if (kind === null) assert.isNull(command);
-    else
-      assert.include(
-        command?.type === "message.dispatch" ? command.messageId : "",
-        `${kind}:thread:`,
-      );
-  },
-);
-
 const HOUR_MS = 60 * 60 * 1000;
 const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
 

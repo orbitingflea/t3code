@@ -407,19 +407,14 @@ export const layerExecutor: Layer.Layer<
                 Effect.catch((error) =>
                   Effect.gen(function* () {
                     if (
-                      isProviderTurnControlError(error) &&
-                      error.turnInterrupted === true &&
-                      effect.request.type === "provider-turn.steer"
-                    ) {
-                      return;
-                    }
-                    if (
                       !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.steerDeclined) ||
+                      (!error.turnCompleted && !error.turnInterrupted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
                     }
+                    // The end of the interrupted run returns its unread steers to the queue.
+                    if (error.turnInterrupted) return;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
