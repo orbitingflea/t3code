@@ -30,6 +30,7 @@ import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts
 import {
   mapDriverToLaunchHookProvider,
   persistLaunchHookHostConfigDir,
+  pruneLaunchHookHostConfigDirs,
   readLaunchHookHostConfigDir,
   readLaunchHookHostConfigDirByNativeId,
   resolveLaunchHookCommand,
@@ -501,6 +502,13 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
   const activeBySessionId = new Map<string, ActiveSessionLease>();
   const sessionIdByLeaseId = new Map<string, string>();
   const teardownWaiters = new Map<string, Deferred.Deferred<void>>();
+
+  if (options.stateDir !== undefined) {
+    yield* pruneLaunchHookHostConfigDirs({ stateDir: options.stateDir }).pipe(
+      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+      Effect.forkIn(options.layerScope),
+    );
+  }
 
   const triggerRelease = (
     lease: ActiveSessionLease,

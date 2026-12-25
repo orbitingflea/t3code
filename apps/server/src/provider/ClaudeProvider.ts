@@ -67,7 +67,7 @@ import { withUsageReadAt } from "../fork/usageReadAt/usageReadAt.ts";
 import {
   EXTERNAL_LAUNCH_HOOK_AUTH,
   isLaunchHookEnabled,
-  launchHookIsolatedProbeEnvironment,
+  makeLaunchHookIsolatedProbeEnvironment,
 } from "../fork/launchHook/launchHook.ts";
 import {
   type ClaudeScopedLimitNames,
@@ -875,12 +875,16 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     !launchHookEnabled && resolveCapabilities
       ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
       : undefined;
+  const versionProbeEnv = launchHookEnabled
+    ? yield* makeLaunchHookIsolatedProbeEnvironment(
+        "claude",
+        providerProbeEnvironment(resolvedEnvironment),
+      )
+    : providerProbeEnvironment(resolvedEnvironment);
   const versionProbe = yield* runClaudeCommand(
     launchHookEnabled ? { ...claudeSettings, homePath: "" } : claudeSettings,
     ["--version"],
-    launchHookEnabled
-      ? launchHookIsolatedProbeEnvironment("claude", providerProbeEnvironment(resolvedEnvironment))
-      : providerProbeEnvironment(resolvedEnvironment),
+    versionProbeEnv,
     cwd,
   ).pipe(
     Effect.timeoutOption(

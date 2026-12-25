@@ -59,6 +59,7 @@ import {
   codexCapabilitiesWithLaunchHook,
   isLaunchHookEnabled,
   launchHookCodexFallbackModels,
+  withHostLaunchHookEnvironment,
 } from "../../fork/launchHook/launchHook.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
@@ -239,8 +240,9 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
+    const hostEnv = yield* HostProcess.Environment;
     const instanceEnv = yield* withVendorCliInstallPath(
-      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
+      yield* mergeProviderInstanceEnvironment(environment, hostEnv),
     );
     const environmentHome = instanceEnv.CODEX_HOME;
     const homeConfig =
@@ -248,7 +250,10 @@ export const CodexDriver: ProviderDriver<
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
-    const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
+    const processEnv = withHostLaunchHookEnvironment(
+      withCodexSqliteHome(homeLayout, instanceEnv),
+      hostEnv,
+    );
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
@@ -303,7 +308,7 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    const launchHookEnabled = isLaunchHookEnabled(processEnv);
+    const launchHookEnabled = isLaunchHookEnabled(hostEnv);
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -312,7 +317,7 @@ export const CodexDriver: ProviderDriver<
       requiresInstallationWhileRunning: true,
       viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
       getCapabilities: () =>
-        Effect.succeed(codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, processEnv)),
+        Effect.succeed(codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, hostEnv)),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       hasNeedsOwnTurn: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),

@@ -38,7 +38,10 @@ import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claude
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import { makeClaudeLoginSource } from "../../fork/claudeUsageSource/claudeLoginSource.ts";
-import { isLaunchHookEnabled } from "../../fork/launchHook/launchHook.ts";
+import {
+  isLaunchHookEnabled,
+  withHostLaunchHookEnvironment,
+} from "../../fork/launchHook/launchHook.ts";
 import { withUsageReadAt } from "../../fork/usageReadAt/usageReadAt.ts";
 import {
   checkClaudeProviderStatus,
@@ -136,10 +139,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const modelCatalog = catalogService
       .current(DRIVER_KIND)
       .pipe(Effect.map(resolveClaudeModelCatalog));
-    const processEnv = yield* mergeClaudeProcessEnvironment(
-      { ...config, enabled },
-      environment,
-      process.env,
+    const hostEnv = yield* HostProcess.Environment;
+    const processEnv = withHostLaunchHookEnvironment(
+      yield* mergeClaudeProcessEnvironment({ ...config, enabled }, environment, hostEnv),
+      hostEnv,
     );
     const fallbackContinuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
@@ -352,7 +355,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled || isLaunchHookEnabled(processEnv)) return undefined;
+      if (!effectiveConfig.enabled || isLaunchHookEnabled(hostEnv)) return undefined;
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -604,7 +607,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,
-      ...(isLaunchHookEnabled(processEnv) ? {} : { consumeResetCredit }),
+      ...(isLaunchHookEnabled(hostEnv) ? {} : { consumeResetCredit }),
       auth,
     } satisfies ProviderInstance;
   }),

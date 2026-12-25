@@ -78,6 +78,7 @@ import {
   applyLaunchHookAntigravitySpawn,
   isLaunchHookEnabled,
   launchHookAntigravityRuntimeState,
+  withHostLaunchHookEnvironment,
   type LaunchHookPreparedSession,
 } from "../../fork/launchHook/launchHook.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
@@ -446,10 +447,12 @@ export const AntigravityDriver: ProviderDriver<
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const hostPlatform = yield* HostProcess.Platform;
     const hostHomeDirectory = yield* HostProcess.HomeDirectory;
-    const processEnvironment = yield* withVendorCliInstallPath(
-      yield* mergeProviderInstanceEnvironment(environment),
+    const hostEnvironment = yield* HostProcess.Environment;
+    const processEnvironment = withHostLaunchHookEnvironment(
+      yield* withVendorCliInstallPath(yield* mergeProviderInstanceEnvironment(environment)),
+      hostEnvironment,
     );
-    const launchHookEnabled = isLaunchHookEnabled(processEnvironment);
+    const launchHookEnabled = isLaunchHookEnabled(hostEnvironment);
     const userHome = resolveAntigravityUserHome(
       hostPlatform,
       processEnvironment,
