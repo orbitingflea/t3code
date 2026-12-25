@@ -2,6 +2,7 @@ import {
   LiveVoiceSessionController,
   type LiveVoiceSessionDeps,
 } from "@t3tools/client-runtime/fork/live-voice-session";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -12,17 +13,19 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { DraftId, restoreFailedDraftThread, useComposerDraftStore } from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../voiceMicrophone";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, startComposerTurn, threadEnvironment } from "../../state/threads";
 import {
   createDefaultLiveVoiceSessionDeps,
   readBoundThreadSelectedText,
 } from "./liveVoiceDelivery";
 import { liveVoiceSession, type LiveVoiceTarget } from "./liveVoiceSession";
+import { createLiveVoiceTarget } from "./liveVoiceTarget";
 import type { SileroVadFrame } from "./sileroVadClient";
 
 const FRAME_SAMPLES = 512;
@@ -594,6 +597,62 @@ describe("LiveVoiceSessionController", () => {
     } finally {
       useComposerDraftStore.getState().clearDraftThread(draftId);
       useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    }
+  });
+
+  it("stops sending once a local draft was discarded or restored under a new thread (#1450, #1452)", () => {
+    const environmentId = EnvironmentId.make("env-left-draft");
+    const projectId = ProjectId.make("proj-left-draft");
+    const threadId = ThreadId.make("thread-left-draft");
+    const draftId = DraftId.make("draft-left-draft");
+    const makeDraftTarget = (isLocalDraft: boolean) =>
+      createLiveVoiceTarget({
+        environmentId,
+        threadId,
+        ownerKey: draftId,
+        label: "Left draft",
+        draftTarget: draftId,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3-codex" },
+        runtimeMode: "full-access",
+        draftSeed: {
+          projectId,
+          isLocalDraft,
+          title: null,
+          branch: null,
+          worktreePath: null,
+          createdAt: "2026-12-25T00:00:00.000Z",
+        },
+        openDraftRoute: () => {},
+      })!;
+    const store = useComposerDraftStore.getState();
+    store.setLogicalProjectDraftThreadId("logical-left", { environmentId, projectId }, draftId, {
+      threadId,
+    });
+    const target = makeDraftTarget(true);
+    const shellSpy = vi.spyOn(environmentThreadShells, "threadShellAtom");
+
+    try {
+      expect(target.readSendOptions()?.bootstrap?.createThread).toBeDefined();
+
+      shellSpy.mockReturnValue(
+        Atom.make({ id: threadId, environmentId, projectId } as EnvironmentThreadShell),
+      );
+      expect(target.readSendOptions()).not.toBeNull();
+      restoreFailedDraftThread(
+        draftId,
+        store.getDraftThread(draftId)!,
+        ThreadId.make("thread-left-draft-retry"),
+      );
+      expect.soft(target.readSendOptions()).toBeNull();
+
+      shellSpy.mockRestore();
+      store.clearDraftThread(draftId);
+      expect.soft(target.readSendOptions()).toBeNull();
+      // Editing a queued message uses a temporary draft; its thread still takes speech afterwards.
+      expect(makeDraftTarget(false).readSendOptions()).not.toBeNull();
+    } finally {
+      shellSpy.mockRestore();
+      store.clearDraftThread(draftId);
     }
   });
 
