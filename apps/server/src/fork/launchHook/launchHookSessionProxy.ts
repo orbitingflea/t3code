@@ -508,6 +508,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       if (
         closed ||
         activeTurn !== turn ||
+        !turn.turnStartCompleted ||
         turn.isCompact ||
         turn.userInterruptRequested ||
         turn.terminalEmitted ||
@@ -585,6 +586,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       if (
         closed ||
         activeTurn !== turn ||
+        !turn.turnStartCompleted ||
         turn.isCompact ||
         turn.userInterruptRequested ||
         turn.terminalEmitted ||
@@ -657,6 +659,32 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       turn.safepointWatcherFiber = yield* Effect.forkIn(loop, options.sessionScope);
     });
 
+    const schedulePendingRollover = (turn: ActiveProxyTurn): Effect.Effect<boolean> =>
+      Effect.suspend(() => {
+        if (
+          closed ||
+          activeTurn !== turn ||
+          !turn.turnStartCompleted ||
+          turn.terminalEmitted ||
+          turn.userInterruptRequested ||
+          turn.isCompact ||
+          turn.rollover._tag !== "idle" ||
+          turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
+          currentRuntime()?.isRolloverSafe === undefined
+        ) {
+          return Effect.succeed(false);
+        }
+        if (matchesLease(pendingDeadline, currentPrepared())) {
+          return turn.currentInnerProviderTurnId !== undefined
+            ? drainPendingDeadline(turn)
+            : ensureSafepointWatcher(turn).pipe(Effect.as(true));
+        }
+        if (hasPendingRestartForCurrentLease()) {
+          return ensureSafepointWatcher(turn).pipe(Effect.as(false));
+        }
+        return Effect.succeed(false);
+      });
+
     const handleRestartRequired = Effect.fnUntraced(function* (
       expectedGeneration: number,
       event: LaunchHookRestartRequiredEvent,
@@ -666,8 +694,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       }
       pendingRestart = mergePendingRestart(pendingRestart, event);
       const turn = activeTurn;
-      if (turn !== null && turn.rollover._tag === "idle" && !turn.isCompact) {
-        yield* ensureSafepointWatcher(turn);
+      if (turn !== null) {
+        yield* schedulePendingRollover(turn);
       }
     });
 
@@ -697,11 +725,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         pendingDeadline = event;
         return true;
       }
-      // Fork into sessionScope so closing innerScope inside executeRotation never interrupts it.
-      return yield* startRotation(turn, expectedGeneration, {
-        kind: "restart_deadline",
-        reason: event.reason,
-      });
+      if (turn.userInterruptRequested) {
+        return false;
+      }
+      pendingDeadline = event;
+      if (!turn.turnStartCompleted) {
+        return true;
+      }
+      return yield* schedulePendingRollover(turn);
     });
 
     const startForwarder = Effect.fnUntraced(function* (
@@ -1135,23 +1166,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                   }),
                 ),
                 Effect.andThen(
-                  Effect.suspend(() => {
-                    if (!succeeded || closed || activeTurn !== turn || turn.terminalEmitted) {
-                      return Effect.void;
-                    }
-                    if (matchesLease(pendingDeadline, currentPrepared())) {
-                      if (turn.currentInnerProviderTurnId !== undefined) {
-                        return drainPendingDeadline(turn).pipe(Effect.asVoid);
-                      }
-                      // Wait for the replacement turn's running event (or one poll tick) before
-                      // interrupting so we do not tear down a turn that is still starting.
-                      return ensureSafepointWatcher(turn);
-                    }
-                    if (hasPendingRestartForCurrentLease()) {
-                      return ensureSafepointWatcher(turn);
-                    }
-                    return Effect.void;
-                  }),
+                  Effect.suspend(() =>
+                    succeeded ? schedulePendingRollover(turn).pipe(Effect.asVoid) : Effect.void,
+                  ),
                 ),
               ),
               options.sessionScope,
@@ -1688,12 +1705,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     const maybeArmSafepointForNewTurn = (turn: ActiveProxyTurn) =>
       Effect.suspend(() => {
         turn.turnStartCompleted = true;
-        if (matchesLease(pendingDeadline, currentPrepared())) {
-          return turn.currentInnerProviderTurnId !== undefined
-            ? drainPendingDeadline(turn).pipe(Effect.asVoid)
-            : ensureSafepointWatcher(turn);
-        }
-        return hasPendingRestartForCurrentLease() ? ensureSafepointWatcher(turn) : Effect.void;
+        return schedulePendingRollover(turn).pipe(Effect.asVoid);
       });
 
     const events: Stream.Stream<

@@ -6326,4 +6326,220 @@ rl.on("close", () => process.exit(0));
         }),
       ),
   );
+
+  it.effect(
+    "defers live restart_deadline and restart_required while startTurn or resumeTurn is still in flight",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const instanceId = ProviderInstanceId.make("claude-live-start");
+        const providerSessionId = ProviderSessionId.make("psess-live-start");
+        const threadId = ThreadId.make("thread-live-start");
+        const providerThreadId = ProviderThreadId.make("pth-live-start");
+        const pThread = makeProviderThread({
+          driver,
+          instanceId,
+          threadId,
+          providerSessionId,
+          providerThreadId,
+          nativeId: "claude-native-live-start",
+        });
+
+        const runInFlightCase = (spec: {
+          readonly label: string;
+          readonly mode: "startTurn" | "resumeTurn";
+          readonly runningBeforeSuspend: boolean;
+          readonly trigger: "deadline" | "graceful";
+        }) =>
+          Effect.gen(function* () {
+            const rig = makeFakeCoordinatorRig();
+            const turn1Id = ProviderTurnId.make(`pturn-${spec.label}-1`);
+            const turn2Id = ProviderTurnId.make(`pturn-${spec.label}-2`);
+            const attemptId = RunAttemptId.make(`attempt-${spec.label}`);
+            const suspended = yield* Deferred.make<void>();
+            const allowFinish = yield* Deferred.make<void>();
+            let startFinished = false;
+            let interruptedEarly = false;
+            let closedEarly = false;
+
+            const factory = makeFakeInnerFactory({
+              driver,
+              instanceId,
+              providerSessionId,
+              supportsResumeTurn: true,
+              timeline: rig.timeline,
+              onCreated: (handle) => {
+                if (handle.gen === 1) {
+                  const emitRunning = () =>
+                    Queue.offerUnsafe(handle.events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      threadId,
+                      providerTurn: makeRunningProviderTurn({
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        attemptId,
+                        status: "running",
+                      }),
+                    });
+                  const inFlightStart = () =>
+                    Effect.gen(function* () {
+                      if (spec.runningBeforeSuspend) emitRunning();
+                      yield* Deferred.succeed(suspended, undefined);
+                      yield* Deferred.await(allowFinish);
+                      if (rig.timeline.includes("closeInner:lease-1")) {
+                        closedEarly = true;
+                        return;
+                      }
+                      if (!spec.runningBeforeSuspend) emitRunning();
+                      startFinished = true;
+                    });
+                  if (spec.mode === "startTurn") {
+                    handle.onStartTurn = inFlightStart;
+                  } else {
+                    handle.onResumeTurn = inFlightStart;
+                  }
+                  handle.onInterrupt = () =>
+                    Effect.sync(() => {
+                      if (!startFinished) interruptedEarly = true;
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn1Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                } else if (handle.gen === 2) {
+                  handle.onResumeTurn = () =>
+                    Effect.sync(() => {
+                      Queue.offerUnsafe(handle.events, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId: turn2Id,
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    });
+                }
+              },
+            });
+
+            const sessionScope = yield* Scope.make();
+            const proxy = yield* openSessionWithLaunchHookRollover({
+              launchHook: rig.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "test-model" },
+              cwd: "/tmp/workspace",
+              openInnerSession: factory.openInnerSession,
+              safepointPollMs: 15,
+              interruptTimeoutMs: 5_000,
+            });
+            const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+            yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
+              Effect.forkIn(sessionScope),
+            );
+
+            const baseInput = makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            });
+            const startFiber = yield* Effect.forkIn(
+              spec.mode === "startTurn"
+                ? proxy.startTurn(baseInput)
+                : proxy.resumeTurn!({
+                    ...baseInput,
+                    messageId: baseInput.message.messageId,
+                  }),
+              sessionScope,
+            );
+            yield* Deferred.await(suspended);
+            if (spec.runningBeforeSuspend) {
+              yield* collectUntilMatch(observed, (list) =>
+                list.some(
+                  (e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn1Id,
+                ),
+              );
+            }
+
+            if (spec.trigger === "deadline") {
+              const handled = yield* rig.emitRestartDeadline({
+                event: "restart_required",
+                leaseId: "lease-1",
+                leaseEpoch: 1,
+                reason: spec.label,
+                deadlineAtMs: 0,
+              });
+              assert.isTrue(handled);
+            } else {
+              yield* rig.emitRestartRequired({
+                event: "restart_required",
+                leaseId: "lease-1",
+                leaseEpoch: 1,
+                reason: spec.label,
+                deadlineAtMs: undefined,
+              });
+            }
+
+            for (let i = 0; i < 6; i += 1) {
+              yield* Effect.yieldNow;
+            }
+            assert.isFalse(interruptedEarly);
+            assert.isFalse(rig.timeline.includes("closeInner:lease-1"));
+            assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 0);
+            assert.strictEqual(factory.handles.length, 1);
+
+            yield* Deferred.succeed(allowFinish, undefined);
+            yield* Fiber.join(startFiber);
+            assert.isFalse(closedEarly);
+
+            yield* collectUntilMatch(observed, (list) =>
+              list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+            );
+            assert.isFalse(interruptedEarly);
+            assert.strictEqual(factory.handles.length, 2);
+            assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 1);
+            assert.strictEqual(factory.handles[1]!.resumedTurns.length, 1);
+            yield* Scope.close(sessionScope, Exit.void);
+          });
+
+        yield* runInFlightCase({
+          label: "dl-after-running",
+          mode: "startTurn",
+          runningBeforeSuspend: true,
+          trigger: "deadline",
+        });
+        yield* runInFlightCase({
+          label: "dl-before-running",
+          mode: "startTurn",
+          runningBeforeSuspend: false,
+          trigger: "deadline",
+        });
+        yield* runInFlightCase({
+          label: "graceful-after-running",
+          mode: "startTurn",
+          runningBeforeSuspend: true,
+          trigger: "graceful",
+        });
+        yield* runInFlightCase({
+          label: "resume-dl-after-running",
+          mode: "resumeTurn",
+          runningBeforeSuspend: true,
+          trigger: "deadline",
+        });
+      }),
+  );
 });
