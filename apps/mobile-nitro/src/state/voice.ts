@@ -6,6 +6,7 @@ import {
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  getSpeechSynthesisModels,
   installEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,
   removeEnvironmentSpeechModel,
@@ -20,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SpeechSynthesisProvider } from "@t3tools/contracts/readAloud";
 import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import {
@@ -393,6 +395,27 @@ export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
       return prepared === null ? Effect.succeed(null) : getEnvironmentSpeechModels(prepared);
     })
     .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
+);
+
+/** The voices `provider` offers for replies, from the first connected environment that has any. */
+export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | null) =>
+  connectionAtomRuntime
+    .atom((get) => {
+      if (provider === null) return Effect.succeed(null);
+      const connections = [...get(environmentPresentations.presentationsAtom).keys()]
+        .map((environmentId) => get(liveVoiceConnectionAtom(environmentId)))
+        .filter((prepared) => prepared !== null);
+      if (connections.length === 0) return Effect.succeed(null);
+      const catalogs = connections.map((prepared) => getSpeechSynthesisModels(prepared, provider));
+      return Effect.firstSuccessOf([
+        ...catalogs.map(
+          Effect.filterOrFail((catalog) => catalog.models.some((model) => model.voices.length > 0)),
+        ),
+        // A catalog without voices still says what is missing, such as an API key.
+        ...catalogs,
+      ]);
+    })
+    .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}`)),
 );
 
 // Fetched only to recommend a model; download progress polls the lighter list above.
