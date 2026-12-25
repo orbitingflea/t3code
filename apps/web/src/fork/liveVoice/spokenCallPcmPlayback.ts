@@ -186,6 +186,7 @@ function createStreamingPcmPlayback(input: {
     if (requestedSpeed === null || !started || !streamDone || streamError || settled) return;
     const from = playedPcmSeconds();
     stopSources();
+    setPlaying(false);
     const audio = input.openAudioAt(from, requestedSpeed);
     continuation = { audio, from };
     audio.playingState?.(setPlaying);

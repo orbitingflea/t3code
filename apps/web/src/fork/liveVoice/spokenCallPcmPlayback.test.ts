@@ -241,6 +241,7 @@ describe("prepareSpokenCallPcmPlayback", () => {
         streamController = controller;
       },
     });
+    const audioTarget = new EventTarget();
     const opened: Array<{ url: string; speed: number }> = [];
     const setSpeed = vi.fn();
 
@@ -254,7 +255,8 @@ describe("prepareSpokenCallPcmPlayback", () => {
           getPcmOutput: () => ({ context: audio.context, destination: audio.destination }),
           attachAudio: () => null,
           startStream: async () => makeStartedStream("tok-speed"),
-          createAudioFallback: (speech, { speed }) => {
+          createAudioFallback: (speech, { speed }, options) => {
+            options?.attachAudio?.(audioTarget as HTMLAudioElement);
             opened.push({ url: speech.url, speed });
             return {
               play: async () => {},
@@ -296,6 +298,8 @@ describe("prepareSpokenCallPcmPlayback", () => {
       ]);
     });
     expect(audio.scheduled[0]!.stop).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+    audioTarget.dispatchEvent(new Event("playing"));
     expect(controller.getSnapshot().status).toBe("speaking");
 
     changeSpeed(1.5);
