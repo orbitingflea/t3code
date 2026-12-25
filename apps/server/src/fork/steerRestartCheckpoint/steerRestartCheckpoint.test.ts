@@ -66,10 +66,9 @@ it.effect("a restarted run waits for its last attempt's capture and reports its 
     const run = { id: runId, status: "completed" as const, checkpointId: null };
 
     expect(yield* awaitsCheckpointCapture(outbox, run)).toBe(true);
-    expect(yield* awaitCheckpointCapture(outbox, runId)).toBe(true);
+    yield* awaitCheckpointCapture(outbox, runId);
     expect(awaited).toEqual([last]);
     expect(yield* awaitsCheckpointCapture(outbox, run)).toBe(false);
-    expect(yield* awaitCheckpointCapture(outbox, runId)).toBe(false);
     expect(yield* awaitFailedCheckpointCapture(outbox, runId)).toBe(true);
   }),
 );

@@ -37,11 +37,11 @@ export const awaitsCheckpointCapture = (
         Effect.orElseSucceed(() => false),
       );
 
-/** Returns whether there was a capture to wait for. */
 export const awaitCheckpointCapture = Effect.fnUntraced(function* (outbox: Outbox, runId: RunId) {
-  const unsettled = (yield* listCaptures(outbox, runId)).filter(isUnsettled);
-  yield* Effect.forEach(unsettled, ({ id }) => outbox.awaitSettled(id), { discard: true });
-  return unsettled.length > 0;
+  const captures = yield* listCaptures(outbox, runId);
+  yield* Effect.forEach(captures.filter(isUnsettled), ({ id }) => outbox.awaitSettled(id), {
+    discard: true,
+  });
 });
 
 export const awaitFailedCheckpointCapture = Effect.fnUntraced(function* (

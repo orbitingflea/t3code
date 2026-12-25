@@ -4571,7 +4571,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const latest = latestStartedRun(runs);
       if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return false;
-      return yield* SteerRestartCheckpoint.awaitCheckpointCapture(effectOutbox, latest.id);
+      yield* SteerRestartCheckpoint.awaitCheckpointCapture(effectOutbox, latest.id);
+      return true;
     },
     (effect) => Effect.orElseSucceed(effect, () => false),
   );
