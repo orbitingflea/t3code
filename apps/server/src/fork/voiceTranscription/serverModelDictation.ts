@@ -2,6 +2,7 @@ import {
   SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
   ServerModelDictationError,
 } from "@t3tools/contracts/fork/voiceTranscription";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import {
   decodeServerModelDictationRequest,
@@ -54,6 +55,21 @@ function encodeDictationAudio(audio: Uint8Array, encoding: "float32" | "pcm16" |
   return { audioBytes: encodeSpeechWav(samples), mimeType: "audio/wav" };
 }
 
+const failUnreadableThread =
+  (threadId: ThreadId) =>
+  <A, E, R>(read: Effect.Effect<A, E, R>) =>
+    read.pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not read the thread for a dictation", { threadId, cause }),
+      ),
+      Effect.mapError(
+        () =>
+          new ServerModelDictationError({
+            message: "Could not read the thread for this dictation.",
+          }),
+      ),
+    );
+
 export const transcribeServerModelDictation = Effect.fn("voiceTranscription.transcribeDictation")(
   function* (input: {
     readonly payload: Uint8Array;
@@ -76,18 +92,7 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
         : yield* input.projections.getThreadRecords(context.threadId, []).pipe(
             Effect.map((records) => records.thread),
             Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
-            Effect.tapError((cause) =>
-              Effect.logWarning("Could not read the thread for a dictation", {
-                threadId: context.threadId,
-                cause,
-              }),
-            ),
-            Effect.mapError(
-              () =>
-                new ServerModelDictationError({
-                  message: "Could not read the thread for this dictation.",
-                }),
-            ),
+            failUnreadableThread(context.threadId),
           );
     const draftProjectId = context?.projectId ?? null;
     const threadProjectId = thread?.projectId ?? null;
@@ -104,14 +109,14 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
           ? yield* readTreeVoiceContext(input, thread.id, {
               id: TreeNodeId.make(context.treeParentNodeId),
               edge: "through",
-            })
+            }).pipe(failUnreadableThread(thread.id))
           : yield* readChatVoiceContext(
               input,
               thread,
               context?.messageId === undefined
                 ? undefined
                 : { id: context.messageId, edge: "through" },
-            );
+            ).pipe(failUnreadableThread(thread.id));
 
     const outcome = yield* input.transcriber.transcribeAudio({
       audioBytes: preparedAudio.audioBytes,

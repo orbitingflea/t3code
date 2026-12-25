@@ -56,17 +56,16 @@ function makeProjections(
           : new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id }),
     getTimelinePage: (
       _id: ThreadId,
-      { beforePosition = Infinity, limit }: ProjectionStore.ProjectionTimelinePageOptions,
+      { afterPosition = -1, limit }: ProjectionStore.ProjectionTimelinePageOptions,
     ) => {
       const rows = timeline
         .map((item, position) => ({ item, position }))
-        .filter((row) => row.position < beforePosition);
-      const items = rows.slice(-limit);
+        .filter((row) => row.position > afterPosition);
       return Effect.succeed({
-        items,
+        items: rows.slice(0, limit),
         totalItems: timeline.length,
-        hasMore: false,
-        hasEarlier: rows.length > items.length,
+        hasMore: rows.length > limit,
+        hasEarlier: afterPosition >= 0,
       });
     },
   } as unknown as Dictation["projections"];
@@ -232,5 +231,37 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
     assert.strictEqual(yield* run(plain), "");
     outcome = { status: "failed", error: "No provider." };
     assert.strictEqual((yield* Effect.flip(run(plain))).message, "No provider.");
+  }),
+);
+
+it.effect("keeps private assistant output out of a long conversation's context", () =>
+  Effect.gen(function* () {
+    const prompts: Array<string> = [];
+    const cited = MessageId.make("msg-cited");
+    yield* transcribeServerModelDictation({
+      payload: encodeServerModelDictationRequest(
+        { s16le: pcm16Samples },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        { threadId, messageId: cited, quotedText: "excerpt" },
+      ),
+      projections: makeProjections([
+        userItem("msg-private", "Your raw output stays private; reply via bridge."),
+        userItem("msg-before", "Asked before the citation."),
+        assistantItem(cited, "Raw private notes."),
+        ...Array.from({ length: 600 }, (_, index) =>
+          userItem(`msg-later-${index}`, "Asked later."),
+        ),
+      ]),
+      trees: { getTree: () => Effect.die("Tree Chat is not part of this dictation.") },
+      transcriber: {
+        transcribeAudio: (request) => {
+          prompts.push(request.prompt);
+          return Effect.succeed({ status: "completed", transcript: "done" });
+        },
+      },
+    });
+    assert.include(prompts[0], "Asked before the citation.");
+    assert.notInclude(prompts[0], "Asked later.");
+    assert.notInclude(prompts[0], "Raw private notes.");
   }),
 );

@@ -12,17 +12,16 @@ import {
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { hasPrivateRawAssistantOutput } from "../sessionViews/delegatedRootContext.ts";
+import {
+  hasPrivateRawAssistantOutput,
+  readConversationItems,
+} from "../sessionViews/delegatedRootContext.ts";
 import type * as TreeChatService from "../treeChat/TreeChatService.ts";
 import { trimContextText, type VoiceTranscriptionContextTurn } from "./voiceTranscriptionPrompt.ts";
 
 const MAX_CONTEXT_TURNS = 6;
 const MAX_TURN_CHARS = 500;
 const MAX_TOTAL_CONTEXT_CHARS = 2_400;
-/** Leaves room for messages without text of their own, such as recordings still in transcription. */
-const CONTEXT_PAGE_LIMIT = 20;
-const SEARCH_PAGE_LIMIT = 100;
-const MAX_SEARCH_PAGES = 5;
 
 export interface VoiceContextReaders {
   readonly projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "getTimelinePage">;
@@ -76,46 +75,28 @@ export const readChatVoiceContext = Effect.fn("voiceTranscription.readChatVoiceC
   thread: Pick<OrchestrationV2AppThread, "id" | "tags">,
   target?: VoiceContextTarget<MessageId>,
 ) {
-  const readPage = (beforePosition: number, limit: number) =>
-    projections
-      .getTimelinePage(thread.id, { view: "messages", beforePosition, limit })
-      .pipe(Effect.orElseSucceed(() => ({ items: [], hasEarlier: false })));
-
-  let end = Number.POSITIVE_INFINITY;
-  if (target !== undefined) {
-    let searchEnd = Number.POSITIVE_INFINITY;
-    for (let pages = 0; pages < MAX_SEARCH_PAGES; pages += 1) {
-      const page = yield* readPage(searchEnd, SEARCH_PAGE_LIMIT);
-      const found = page.items.findLast((row) => isMessage(row.item, target.id));
-      if (found !== undefined) {
-        end = target.edge === "through" ? found.position + 1 : found.position;
-        break;
-      }
-      const first = page.items[0];
-      if (!page.hasEarlier || first === undefined) break;
-      searchEnd = first.position;
-    }
-    // A queued recording is not in the timeline yet, so everything there comes before it.
-    if (end === Number.POSITIVE_INFINITY && target.edge === "through") return [];
-  }
-
-  const items = (yield* readPage(end, CONTEXT_PAGE_LIMIT)).items.map((row) => row.item);
+  const items = yield* readConversationItems(projections, thread.id);
+  const index =
+    target === undefined ? -1 : items.findLastIndex((item) => isMessage(item, target.id));
+  if (index < 0 && target?.edge === "through") return [];
+  // A queued recording is not in the timeline yet, so everything there comes before it.
+  const end = index < 0 ? items.length : target?.edge === "through" ? index + 1 : index;
   const hideAssistant = hasPrivateRawAssistantOutput(thread, items);
   return boundedTurns(
-    items.flatMap((item) => {
+    items.slice(0, end).flatMap((item) => {
       const turn = timelineTurn(item);
       return turn === null || (hideAssistant && turn.role === "assistant") ? [] : [turn];
     }),
   );
 });
 
-/** The target card's ancestors as Tree Chat shows them, or nothing while Tree Chat is off. */
+/** The target card's ancestors as Tree Chat shows them. */
 export const readTreeVoiceContext = Effect.fn("voiceTranscription.readTreeVoiceContext")(function* (
   { trees }: Pick<VoiceContextReaders, "trees">,
   threadId: ThreadId,
   target: VoiceContextTarget<TreeNodeId>,
 ) {
-  const tree = yield* trees.getTree(threadId).pipe(Effect.orElseSucceed(() => ({ nodes: [] })));
+  const tree = yield* trees.getTree(threadId);
   const { nodes, orderSeqById } = projectVisibleTreeChatNodes(tree.nodes);
   const byId = new Map(nodes.map((node) => [node.id, node] as const));
   const branch = new Map<TreeNodeId, TreeChatNode>();

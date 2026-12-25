@@ -119,13 +119,22 @@ const make = Effect.gen(function* () {
       );
 
       const treeNodeId = parseTreeChatVoiceNodeId(message.id);
+      const withoutContext = (cause: unknown) =>
+        Effect.logWarning("Transcribing a chat voice message without its conversation", {
+          threadId,
+          messageId: message.id,
+          cause,
+        }).pipe(Effect.as([]));
       const context =
         treeNodeId !== null
-          ? yield* readTreeVoiceContext({ trees }, threadId, { id: treeNodeId, edge: "before" })
+          ? yield* readTreeVoiceContext({ trees }, threadId, {
+              id: treeNodeId,
+              edge: "before",
+            }).pipe(Effect.catch(withoutContext))
           : yield* readChatVoiceContext({ projections }, projection.value.thread, {
               id: message.id,
               edge: "before",
-            });
+            }).pipe(Effect.catch(withoutContext));
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcriber.transcribeAttachment({
         attachment: attachment?.type === "file" ? attachment : undefined,
