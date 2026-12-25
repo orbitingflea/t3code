@@ -1,5 +1,4 @@
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
-// oxlint-disable effecttsgo/node-builtin-import -- electron-builder sign hook: a plain async function with no Effect runtime
+// oxlint-disable effecttsgo/node-builtin-import -- osx-sign calls `ignore` synchronously.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -10,6 +9,34 @@ const SAFARI_EXTENSION_ENTITLEMENTS = NodePath.resolve(
   import.meta.dirname,
   "../native/safari-extension/T3SafariExtension.entitlements",
 );
+
+const DATA_DIRECTORIES = [
+  "/Contents/Resources/server-compile-cache/",
+  "/Contents/Resources/app.asar.unpacked/apps/server/dist/client/assets/",
+];
+
+// Thin and universal Mach-O magic numbers in either byte order.
+const MACH_O_MAGICS = new Set([
+  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
+]);
+
+function isMachO(file: string): boolean {
+  const descriptor = NodeFS.openSync(file, "r");
+  try {
+    const magic = Buffer.alloc(4);
+    return (
+      NodeFS.readSync(descriptor, magic, 0, 4, 0) === 4 && MACH_O_MAGICS.has(magic.readUInt32BE())
+    );
+  } finally {
+    NodeFS.closeSync(descriptor);
+  }
+}
+
+// osx-sign gives every binary-looking file its own timestamped signature. The app's signature
+// already seals its resources, so hundreds of data files only cost about 35s per build.
+function isSealedDataFile(file: string): boolean {
+  return DATA_DIRECTORIES.some((directory) => file.includes(directory)) && !isMachO(file);
+}
 
 /**
  * electron-builder skips everything under Contents/PlugIns, expecting it signed already. The
@@ -41,53 +68,19 @@ export function withSafariExtension(options: SignOptions, entitlements: string):
 }
 
 export default async function sign(options: SignOptions): Promise<void> {
-  await signApplication({
-    ...withSafariExtension(options, SAFARI_EXTENSION_ENTITLEMENTS),
-    batchCodesignCalls: true,
-=======
-// oxlint-disable effecttsgo/node-builtin-import -- osx-sign calls `ignore` synchronously.
-import * as NodeFS from "node:fs";
-
-import { sign as signApplication, type SignOptions } from "@electron/osx-sign";
-
-const DATA_DIRECTORIES = [
-  "/Contents/Resources/server-compile-cache/",
-  "/Contents/Resources/app.asar.unpacked/apps/server/dist/client/assets/",
-];
-
-// Thin and universal Mach-O magic numbers in either byte order.
-const MACH_O_MAGICS = new Set([
-  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
-]);
-
-function isMachO(file: string): boolean {
-  const descriptor = NodeFS.openSync(file, "r");
-  try {
-    const magic = Buffer.alloc(4);
-    return (
-      NodeFS.readSync(descriptor, magic, 0, 4, 0) === 4 && MACH_O_MAGICS.has(magic.readUInt32BE())
-    );
-  } finally {
-    NodeFS.closeSync(descriptor);
-  }
-}
-
-// osx-sign gives every binary-looking file its own timestamped signature. The app's signature
-// already seals its resources, so hundreds of data files only cost about 35s per build.
-function isSealedDataFile(file: string): boolean {
-  return DATA_DIRECTORIES.some((directory) => file.includes(directory)) && !isMachO(file);
-}
-
-export default async function sign(options: SignOptions): Promise<void> {
   const { ignore } = options;
   await signApplication({
-    ...options,
+    ...withSafariExtension(
+      {
+        ...options,
+        ignore: (file) =>
+          isSealedDataFile(file) ||
+          (typeof ignore === "function"
+            ? ignore(file)
+            : [ignore ?? []].flat().some((pattern) => file.match(pattern) !== null)),
+      },
+      SAFARI_EXTENSION_ENTITLEMENTS,
+    ),
     batchCodesignCalls: true,
-    ignore: (file) =>
-      isSealedDataFile(file) ||
-      (typeof ignore === "function"
-        ? ignore(file)
-        : [ignore ?? []].flat().some((pattern) => file.match(pattern) !== null)),
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
   });
 }

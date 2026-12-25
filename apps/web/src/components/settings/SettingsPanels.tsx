@@ -1,4 +1,3 @@
-import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -75,7 +74,6 @@ import {
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
 import { scopedIdleCompaction } from "./scopedSettings";
 import { CompactIdleValueRows } from "~/fork/CompactIdleValueRows";
 import {
@@ -86,8 +84,6 @@ import {
 } from "~/fork/forkCopy";
 import { TerminalDrawerButtonSetting } from "~/fork/terminalDrawerButton/terminalDrawerButton";
 import { RemoteOpenSshSetting } from "~/fork/remoteOpenSsh/RemoteOpenSshSetting";
-=======
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";

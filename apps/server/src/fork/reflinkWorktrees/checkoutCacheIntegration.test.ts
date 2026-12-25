@@ -4,6 +4,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../../config.ts";
 import * as GitManager from "../../git/GitManager.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
+import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as PendingSettleScripts from "../../orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -160,6 +162,12 @@ describe("checkout cache exclusion across server services", () => {
           Layer.provide(
             Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
               isLive: () => Effect.succeed(false),
+            }),
+          ),
+          Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+          Layer.provide(
+            Layer.mock(EventSink.EventSinkV2)({
+              write: () => Effect.succeed([]),
             }),
           ),
           Layer.provide(

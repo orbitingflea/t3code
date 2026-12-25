@@ -13,7 +13,7 @@ import type { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
-  t3AcpInstructionsText,
+  t3AcpInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -224,9 +224,7 @@ export const resolveOptedInPromptDeliveryParts = Effect.fn(
     input.clearStoredDelivery(sessionId);
   }
 
-  const instructionsDigest = sha256Base64Url(
-    t3AcpInstructionsText({ state: instructionState, provider: driver }),
-  );
+  const instructionsDigest = sha256Base64Url(t3AcpInstructions(instructionState, driver));
   const sendInstructions = reused.instructionsDigest !== instructionsDigest;
   const text = sendInstructions
     ? t3AcpPromptWithInstructions({
@@ -483,6 +481,9 @@ export interface AcpPromptDeliveryControllerInput<
         providerThread: OrchestrationV2ProviderThread,
       ) => OrchestrationV2ProviderThread)
     | undefined;
+  readonly withDeliveredInstructions?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => OrchestrationV2ProviderThread;
 }
 
 export function createAcpPromptDeliveryController<
@@ -541,12 +542,15 @@ export function createAcpPromptDeliveryController<
   ): OrchestrationV2ProviderThread => {
     const providerThread = overlayProviderThread(sessionId, baseProviderThread);
     setMapRefEntryUnsafe(input.providerThreadByNativeSessionId, sessionId, providerThread);
+    const emittedProviderThread = input.withDeliveredInstructions
+      ? input.withDeliveredInstructions(providerThread)
+      : providerThread;
     Queue.offerUnsafe(input.events, {
       type: "provider_thread.updated",
       driver: input.driver,
-      providerThread,
+      providerThread: emittedProviderThread,
       // The settled run must keep reading until the goal's clear arrives.
-      ...(providerThread.goal != null ? { pendingBackgroundWork: true } : {}),
+      ...(emittedProviderThread.goal != null ? { pendingBackgroundWork: true } : {}),
       ...(options?.sessionScoped === true ? { sessionScoped: true } : {}),
     });
     return providerThread;

@@ -69,7 +69,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
             }}
           >
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
             <AssistantCitationSource
               messageId={row.message.id}
               {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -88,42 +87,26 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 agentDirectories={() => {
                   const { threadRef, markdownCwd } = ctx;
                   const reply = row.projectedItem;
-                  if (!threadRef || !reply || !markdownCwd) return [];
+                  if (!threadRef || !reply || !markdownCwd) return { worked: [] };
                   const items = readThreadTurnItems(threadRef);
                   const visited = agentWorkingDirectories(items, reply, markdownCwd);
-                  return [
-=======
-            <ChatMarkdown
-              text={messageText}
-              // Adding offsets only at completion replaces static list HTML and clears selections.
-              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
-              renderInsights
-              previewMarkdownFences
-              cwd={ctx.markdownCwd}
-              agentDirectories={() => {
-                const { threadRef, markdownCwd } = ctx;
-                const reply = row.projectedItem;
-                if (!threadRef || !reply || !markdownCwd) return { worked: [] };
-                const items = readThreadTurnItems(threadRef);
-                const visited = agentWorkingDirectories(items, reply, markdownCwd);
-                return {
-                  git: () =>
-                    agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
-                  worked: [
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
-                    () => visited,
-                    async () =>
-                      agentDelegateWorktrees(
-                        items,
-                        reply,
-                        [markdownCwd, ...visited],
-                        await readEnvironmentThreadsWithFamily(
-                          threadRef.environmentId,
-                          reply.sourceThreadId,
+                  return {
+                    git: () =>
+                      agentGitDirectories(items, reply, markdownCwd, [markdownCwd, ...visited]),
+                    worked: [
+                      () => visited,
+                      async () =>
+                        agentDelegateWorktrees(
+                          items,
+                          reply,
+                          [markdownCwd, ...visited],
+                          await readEnvironmentThreadsWithFamily(
+                            threadRef.environmentId,
+                            reply.sourceThreadId,
+                          ),
                         ),
-                      ),
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
-                  ];
+                    ],
+                  };
                 }}
                 threadRef={ctx.threadRef ?? undefined}
                 isStreaming={Boolean(row.message.streaming)}
@@ -140,24 +123,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </div>
         )}
         <AssistantMessageAttachments message={row.message} />
-=======
-                  ],
-                };
-              }}
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              streamingId={row.message.id}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-              mediaSizes={row.message.mediaSizes}
-            />
-          </AssistantCitationSource>
-        </div>
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (

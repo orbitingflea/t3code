@@ -1089,14 +1089,9 @@ const make = Effect.gen(function* () {
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer, a receipt replay without a target turn and a compaction need no workspace.
     if (
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
-      !missingSteeringTarget &&
+      !replaysWithoutTarget &&
       sendMode.dispatchMode.type !== "steer_active" &&
       !skipWorktreeRestore &&
-=======
-      !replaysWithoutTarget &&
-      dispatchMode.type !== "steer_active" &&
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
       !isCompactionCommandMessage({
         role: "user",
         text: input.text,
@@ -1134,16 +1129,10 @@ const make = Effect.gen(function* () {
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
       ...(input.idleOnly === true ? { idleOnly: true as const } : {}),
       dispatchMode: sendMode.dispatchMode,
-      ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
-      ...(sendMode.explicitQueue ? { explicitQueue: true as const } : {}),
-=======
-      dispatchMode,
       ...(deliveryIntent === "auto" || deliveryIntent === "steer" ? { deliveryIntent } : {}),
-      ...(mode === "queue" ? { explicitQueue: true as const } : {}),
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+      ...(sendMode.explicitQueue ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });
@@ -2530,11 +2519,8 @@ const make = Effect.gen(function* () {
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
-<<<<<<< 6b2717ea4a406b260effe7bd65a6084fe1b75e54
-      if (yield* isPrunedWorkerReadOnly(sql, threadId)) continue;
-=======
       if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+      if (yield* isPrunedWorkerReadOnly(sql, threadId)) continue;
       yield* Effect.gen(function* () {
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;

@@ -280,6 +280,7 @@ it.effect(
         expect(tools.map((tool) => tool.name).sort()).toEqual([
           "delegate_task",
           "orchestrator_capabilities",
+          "t3_submit_output",
           "task_status",
           "tool_call",
           "tool_search",
