@@ -40,6 +40,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as McpThreadAccess from "../../mcp/threadAccess.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  assertMcpRemoteToolCallerNotSealed,
   checkSealedBeforeAttachments,
   getPrunedWorkerRecord,
   isAllowedOnSealedThread,
@@ -868,6 +869,24 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
             { providerInstanceId: codexInstanceId },
           ),
         );
+
+        // Remote MCP seal check looks up the service only for thread-scoped t3_thread_send calls.
+        let lookups = 0;
+        const lookup = Effect.sync(() => {
+          lookups += 1;
+          return Option.none<object>();
+        });
+        yield* assertMcpRemoteToolCallerNotSealed("t3_thread_read", workerId, lookup, (m) => m);
+        yield* assertMcpRemoteToolCallerNotSealed("t3_thread_send", undefined, lookup, (m) => m);
+        assert.strictEqual(lookups, 0);
+        const sealedMsg = yield* assertMcpRemoteToolCallerNotSealed(
+          "t3_thread_send",
+          workerId,
+          lookup,
+          (m) => m,
+        ).pipe(Effect.flip);
+        assert.strictEqual(lookups, 1);
+        assert.include(sealedMsg, "sealed");
       }).pipe(Effect.provide(makeSinkLayer())),
   );
 });

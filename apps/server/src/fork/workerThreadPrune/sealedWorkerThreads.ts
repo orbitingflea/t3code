@@ -389,11 +389,15 @@ export const assertThreadNotSealed = <E>(
 export const assertMcpRemoteToolCallerNotSealed = <E>(
   toolName: string,
   callerThreadId: ThreadId | undefined,
-  service: object | undefined,
+  service: Effect.Effect<Option.Option<object>>,
   mapError: (message: string) => E,
 ): Effect.Effect<void, E> =>
   toolName === "t3_thread_send" && callerThreadId !== undefined
-    ? assertThreadNotSealed(service, callerThreadId, mapError)
+    ? service.pipe(
+        Effect.flatMap((resolved) =>
+          assertThreadNotSealed(Option.getOrUndefined(resolved), callerThreadId, mapError),
+        ),
+      )
     : Effect.void;
 
 export function archivedLifecycleTargetThreadIds(
