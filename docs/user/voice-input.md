@@ -29,9 +29,9 @@ Talk with the thread's agent without touching the composer. Speak normally: each
 A few things to know:
 
 - If you pause mid-sentence, T3 Code keeps listening. After 10 seconds of silence it sends what you said.
-- When you talk for a while, the agent gets the first part early so it can start reading. It answers once you finish.
+- When you talk for a while, T3 Code sends the first part at one of your short pauses so the agent can start reading. It answers once you finish.
 - On web and desktop, select a passage in the thread before you speak to ask about it.
-- On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far.
+- On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far. T3 Code ignores speech shorter than half a second.
 - To hang up, press the red phone button next to **Mute** in the bar above the composer. While you talk and the agent is working, the square **Stop** button is gray and hangs up first. It then turns red, and a second press stops the agent.
 - Live voice follows you. Open another thread and T3 Code sends what you have said so far to the old thread, then listens in the new one. It stays with the old thread when the new one cannot take speech, such as a draft that will create a new worktree. Settings, other apps, and a locked phone do not interrupt it.
 - A voice call stays with its thread when you open another one. Starting a call in another thread ends the first one.
@@ -69,7 +69,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` cancels dictation; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
-- Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
+- Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically. If a citation comment is still recording on web or desktop, **Send** stops that recording and keeps your draft; press **Send** again once the comment is in it.
 
 ## Improve recognition and cleanup
 

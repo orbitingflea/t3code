@@ -122,8 +122,8 @@ export function VoiceTranscriptionModelSetting() {
                   : {})}
               getModelDisabledReason={modelDisabledReason}
               onInstanceModelChange={(instanceId: ProviderInstanceId, model: string) => {
-                if (!mixed && saved?.instanceId === instanceId && saved.model === model) {
-                  saveSelection(saved);
+                if (!mixed && selection.instanceId === instanceId && selection.model === model) {
+                  saveSelection(selection);
                   return;
                 }
                 const nextModel = voiceProviders

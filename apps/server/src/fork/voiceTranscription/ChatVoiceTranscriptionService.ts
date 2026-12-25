@@ -12,6 +12,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   hasPendingVoiceTranscripts,
   parseTreeChatVoiceNodeId,
@@ -25,7 +26,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -65,6 +67,10 @@ function compareChronological(
   return delta !== 0 ? delta : left.id.localeCompare(right.id);
 }
 
+const MAX_CONCURRENT_RECORDINGS = 4;
+/** A turn waits for its recording without a time limit, so one bad read or write must not end the work. */
+const STORE_RETRY = { times: 3, schedule: Schedule.spaced("1 second") };
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -73,7 +79,16 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const transcriber = yield* makeVoiceTranscriber;
   const random = yield* SecureRandom.SecureRandom;
-  const pendingThreads = yield* Queue.unbounded<ThreadId>();
+  const threadQueues = yield* KeyedLock.makeRunner<ThreadId>();
+  const recordingSlots = yield* Semaphore.make(MAX_CONCURRENT_RECORDINGS);
+
+  const isWanted = (threadId: ThreadId, message: OrchestrationV2ConversationMessage) =>
+    message.runId === null || parseTreeChatVoiceNodeId(message.id) !== null
+      ? Effect.succeed(true)
+      : projections.getRun(threadId, message.runId).pipe(
+          Effect.map((run) => run === undefined || !cancelledBeforeStart(run)),
+          Effect.orElseSucceed(() => true),
+        );
 
   const transcribeNextPending = Effect.fn("ChatVoiceTranscriptionService.transcribeNextPending")(
     function* (threadId: ThreadId) {
@@ -81,7 +96,7 @@ const make = Effect.gen(function* () {
         .getThreadRecords(threadId, ["messages", "runs"], {
           messageRoles: ["user", "assistant"],
         })
-        .pipe(Effect.option);
+        .pipe(Effect.retry(STORE_RETRY), Effect.option);
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
 
       const cancelledRunIds = new Set(
@@ -141,29 +156,33 @@ const make = Effect.gen(function* () {
         prompt: buildVoiceTranscriptionPrompt(context),
         logContext: { threadId, messageId: message.id, attachmentId },
         projectId: projection.value.thread.projectId,
+        isWanted: isWanted(threadId, message),
       });
 
-      const commandId = CommandId.make(`voice-transcript-apply:${yield* random.uuidV4()}`);
-      const applied = yield* threads
-        .dispatch({
-          type: "thread.voice-transcript.apply",
-          commandId,
-          threadId,
-          messageId: message.id,
-          attachmentId,
-          outcome,
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to persist chat voice transcription update", {
-              threadId,
-              messageId: message.id,
-              attachmentId,
-              cause,
-            }).pipe(Effect.as(false)),
-          ),
-        );
+      const applied = yield* random.uuidV4().pipe(
+        // The orchestrator answers a failed command's id with the same failure, so every attempt
+        // needs its own.
+        Effect.flatMap((attemptId) =>
+          threads.dispatch({
+            type: "thread.voice-transcript.apply",
+            commandId: CommandId.make(`voice-transcript-apply:${attemptId}`),
+            threadId,
+            messageId: message.id,
+            attachmentId,
+            outcome,
+          }),
+        ),
+        Effect.retry(STORE_RETRY),
+        Effect.as(true),
+        Effect.catch((cause) =>
+          Effect.logWarning("Failed to persist chat voice transcription update", {
+            threadId,
+            messageId: message.id,
+            attachmentId,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      );
 
       if (applied && outcome.status === "completed" && message.runId !== null) {
         yield* maybeResumeVoiceFailedRun(threadId, message.id, message.runId);
@@ -211,7 +230,8 @@ const make = Effect.gen(function* () {
       latestRun === null ||
       latestRun.status !== "failed" ||
       latest.value.thread.providerInstanceId !== latestRun.providerInstanceId ||
-      latest.value.thread.modelSelection.instanceId !== latestRun.modelSelection.instanceId
+      latest.value.thread.modelSelection.instanceId !== latestRun.modelSelection.instanceId ||
+      latest.value.thread.modelSelection.model !== latestRun.modelSelection.model
     ) {
       return;
     }
@@ -265,14 +285,17 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const worker = Effect.forever(
-    Effect.gen(function* () {
-      const threadId = yield* Queue.take(pendingThreads);
-      if (yield* transcribeNextPending(threadId)) {
-        yield* Queue.offer(pendingThreads, threadId);
-      }
-    }),
-  );
+  /** One thread's recordings run in order, because each prompt quotes the transcripts before it. */
+  const transcribePending = (threadId: ThreadId) =>
+    threadQueues.run(
+      threadId,
+      recordingSlots
+        .withPermit(transcribeNextPending(threadId))
+        .pipe(
+          Effect.repeat({ while: (progressed) => progressed }),
+          Effect.ignoreCause({ log: true, message: "Voice transcription stopped for a thread" }),
+        ),
+    );
 
   const recoverPending = Effect.gen(function* () {
     const rows = yield* sql<{ readonly thread_id: ThreadId }>`
@@ -295,9 +318,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    yield* Effect.forEach(rows, (row) => Queue.offer(pendingThreads, row.thread_id), {
-      discard: true,
-    });
+    yield* Effect.forEach(rows, (row) => transcribePending(row.thread_id), { discard: true });
   }).pipe(Effect.withSpan("ChatVoiceTranscriptionService.recoverPending"));
 
   const retryMessage: ChatVoiceTranscriptionService["Service"]["retryMessage"] = Effect.fn(
@@ -335,7 +356,7 @@ const make = Effect.gen(function* () {
     event.type === "message.updated" &&
     event.payload.role === "user" &&
     hasPendingVoiceTranscripts(event.payload.voiceTranscripts)
-      ? Queue.offer(pendingThreads, event.threadId).pipe(Effect.asVoid)
+      ? transcribePending(event.threadId)
       : Effect.void;
 
   const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
@@ -343,7 +364,6 @@ const make = Effect.gen(function* () {
   ) => transcribeServerModelDictation({ payload, projections, trees, transcriber });
 
   yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, onDomainEvent));
-  yield* forkParked(worker);
   yield* forkParked(recoverPending);
 
   return ChatVoiceTranscriptionService.of({

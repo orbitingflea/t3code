@@ -44,7 +44,6 @@ import {
   voiceMessageDuration,
   type SpeechUpload,
 } from "../speech.ts";
-import { extractLiveVoiceContext } from "./liveVoicePrompt.ts";
 
 export function isChatVoiceAttachment(
   attachment: ChatAttachment,
@@ -146,12 +145,11 @@ function findVoiceTranscriptionModel(
   const models = voiceTranscriptionModels(provider);
   const listed = (slug: string) =>
     models.find((model) => model.slug === slug || model.aliases?.includes(slug) === true);
-  const current = saved.replace(LEGACY_THOUGHT_LEVEL_SUFFIX, "");
   return (
     listed(saved) ??
-    listed(current) ??
-    (provider.models.length === 0 && antigravityModelSupportsAudioInput(current)
-      ? unlistedAudioModel(current, current)
+    listed(saved.replace(LEGACY_THOUGHT_LEVEL_SUFFIX, "")) ??
+    (provider.models.length === 0 && antigravityModelSupportsAudioInput(saved)
+      ? unlistedAudioModel(saved, saved)
       : undefined)
   );
 }
@@ -183,7 +181,7 @@ type VoiceTranscriptionTarget =
   | {
       readonly available: true;
       readonly instanceId: ProviderInstanceId;
-      /** The catalog entry to run, never an alias or a legacy ID. */
+      /** The catalog entry to run, or the saved ID while the catalog is still empty. */
       readonly model: VoiceTranscriptionModel;
       readonly thoughtLevel: string;
     }
@@ -256,9 +254,7 @@ function savedThoughtLevel(saved: ModelSelection, model: VoiceTranscriptionModel
     ({ id }) => id === reasoningId || id === "thought_level" || id === "thinking_level",
   )?.value;
   if (typeof option === "string" && option.trim().length > 0) return option.trim();
-  const legacyLevel =
-    saved.model === model.slug ? undefined : LEGACY_THOUGHT_LEVEL_SUFFIX.exec(saved.model)?.[1];
-  return legacyLevel ?? defaultThoughtLevel(model).id;
+  return LEGACY_THOUGHT_LEVEL_SUFFIX.exec(saved.model)?.[1] ?? defaultThoughtLevel(model).id;
 }
 
 export function defaultVoiceTranscriptionModelOptions(
@@ -688,6 +684,10 @@ const TREE_CHAT_VOICE_PLACEHOLDERS = [
   "[Voice message attached, listen to the attached audio file.]",
 ] as const;
 
+/**
+ * Replaces a message's recordings with their words. Spoken words never become a slash command that
+ * the server or provider runs; typed ones keep working.
+ */
 export function rewriteVoiceMessageForNonAudioModel(input: {
   readonly messageId: MessageId;
   readonly text: string;
@@ -718,15 +718,27 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
       ? undefined
       : { ...input.context, records: remainingRecords };
 
+  const voiceTranscripts: VoiceMessageTranscripts = Object.fromEntries(
+    Object.entries(input.voiceTranscripts).map(([id, entry]) => [
+      id,
+      entry.transcript === undefined
+        ? entry
+        : { ...entry, transcript: disarmSlashCommands(entry.transcript) },
+    ]),
+  );
+
   if (parseTreeChatVoiceNodeId(input.messageId) !== null) {
     const transcript = [...voiceAttachmentIds]
-      .flatMap((id) => input.voiceTranscripts[id] ?? [])
+      .flatMap((id) => voiceTranscripts[id] ?? [])
       .map((entry) => voiceEntryText(entry, "display"))
       .join("\n\n");
     let text = input.text;
-    const placeholder = TREE_CHAT_VOICE_PLACEHOLDERS.find((entry) => text.includes(entry));
-    if (placeholder !== undefined) {
-      text = text.replace(placeholder, () => transcript);
+    // Quoted cards and typed text come before the server's own placeholder.
+    const [start, placeholder] = TREE_CHAT_VOICE_PLACEHOLDERS.map(
+      (entry) => [text.lastIndexOf(entry), entry] as const,
+    ).reduce((left, right) => (right[0] > left[0] ? right : left));
+    if (start >= 0) {
+      text = `${text.slice(0, start)}${transcript}${text.slice(start + placeholder.length)}`;
     } else if (transcript.length > 0) {
       text = text.length > 0 ? `${text}\n\n${transcript}` : transcript;
     }
@@ -741,11 +753,11 @@ export function rewriteVoiceMessageForNonAudioModel(input: {
     text: input.text,
     attachments: input.attachments,
     context: input.context,
-    voiceTranscripts: input.voiceTranscripts,
+    voiceTranscripts,
     mode: "display",
   });
   return {
-    text: extractLiveVoiceContext(input.context) === null ? text : disarmSlashCommands(text),
+    text,
     attachments: remainingAttachments,
     ...(remainingContext === undefined ? {} : { context: remainingContext }),
   };

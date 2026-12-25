@@ -122,14 +122,10 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
 
               const output = yield* Ref.make("");
               const rejected = yield* Deferred.make<never, ProviderDriverError>();
-              const reject = (
-                detail: string,
-                reason: NonRetryableVoiceTranscriptionError["reason"] = "disallowed-interaction",
-              ) =>
-                Deferred.fail(
-                  rejected,
-                  driverError(detail, new NonRetryableVoiceTranscriptionError({ reason })),
-                ).pipe(Effect.asVoid);
+              const permanentError = (detail: string) =>
+                driverError(detail, new NonRetryableVoiceTranscriptionError());
+              const reject = (detail: string) =>
+                Deferred.fail(rejected, permanentError(detail)).pipe(Effect.asVoid);
               const rejectToolRequest = () =>
                 reject("Voice transcription requested a tool or user input.").pipe(
                   Effect.andThen(
@@ -183,10 +179,7 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
                       : [false, current + chunk],
                   );
                   if (exceeded) {
-                    return yield* reject(
-                      "Voice transcription exceeded the output limit.",
-                      "output-limit",
-                    );
+                    return yield* reject("Voice transcription exceeded the output limit.");
                   }
                 }),
               );
@@ -248,9 +241,10 @@ export const makeAntigravityVoiceTranscriber = Effect.fn("makeAntigravityVoiceTr
                     ),
                   );
                 if (result.stopReason !== "end_turn") {
-                  return yield* driverError(
-                    `Voice transcription did not complete (${result.stopReason}).`,
-                  );
+                  const detail = `Voice transcription did not complete (${result.stopReason}).`;
+                  return yield* result.stopReason === "cancelled"
+                    ? driverError(detail)
+                    : permanentError(detail);
                 }
                 const transcript = normalizeVoiceTranscriptText(yield* Ref.get(output));
                 if (transcript.length === 0) {

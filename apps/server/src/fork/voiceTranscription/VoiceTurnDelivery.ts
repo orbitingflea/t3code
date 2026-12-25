@@ -12,22 +12,15 @@ import {
   modelSupportsNativeAudioInput,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
-import { disarmSlashCommands } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Record from "effect/Record";
 import * as Stream from "effect/Stream";
 
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-
-// Covers queued multi-thread transcription and multi-clip messages while bounding stalled runs.
-const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 15 * 60_000;
-const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 5 * 60_000;
 
 export type VoiceTurnMessageResolution =
   | {
@@ -88,14 +81,6 @@ export function stripChatVoiceAttachments(
   return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
 }
 
-/** Spoken words reach the model as speech, never as a slash command that the server or provider runs. */
-const spokenTranscripts = (transcripts: VoiceMessageTranscripts): VoiceMessageTranscripts =>
-  Record.map(transcripts, (entry) =>
-    entry.transcript === undefined
-      ? entry
-      : { ...entry, transcript: disarmSlashCommands(entry.transcript) },
-  );
-
 const resolveTargetModelSupportsNativeAudio = Effect.fn(
   "VoiceTurnDelivery.resolveTargetModelSupportsNativeAudio",
 )(function* (input: {
@@ -127,8 +112,13 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   if (own === undefined) {
     return { _tag: "failed" as const, error: "Voice message is no longer available." };
   }
+  const utteranceId = extractLiveVoiceContext(own.context)?.utteranceId;
   const precedingMessages = precedingMessageIds.map((id) =>
-    messages.find((message) => message.id === id),
+    messages.find((message) => {
+      if (message.id !== id || message.role !== "user") return false;
+      const voice = extractLiveVoiceContext(message.context);
+      return voice !== null && voice.utteranceId === utteranceId;
+    }),
   );
   const runIds = precedingMessages.flatMap((message) =>
     message == null || message.runId === null ? [] : [message.runId],
@@ -161,28 +151,24 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   return {
     _tag: "completed" as const,
     voiceTranscripts: own.voiceTranscripts,
-    unsentParts: messages.filter(
-      (message) =>
-        message.id !== messageId && message.runId !== null && failedRunIds.has(message.runId),
+    unsentParts: precedingMessages.flatMap((message) =>
+      message === undefined || message.runId === null || !failedRunIds.has(message.runId)
+        ? []
+        : [message],
     ),
   };
 });
 
-/** Settles once this message and every earlier part of its utterance are transcribed. */
+/**
+ * Settles once this message and every earlier part of its utterance are transcribed. It has no time
+ * limit of its own: the transcriber bounds every attempt, and a stopped turn is no longer active.
+ */
 const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts")(function* (
   input: VoiceTranscriptWait,
   messageId: MessageId,
   message: VoiceMessage,
 ): Effect.fn.Return<VoiceTranscriptSettlement> {
   const precedingMessageIds = precedingVoiceMessageIds(message);
-  const recordingCount =
-    message.attachments.filter(isChatVoiceAttachment).length + precedingMessageIds.length;
-  const timeout = Duration.millis(
-    Math.max(
-      MIN_VOICE_TRANSCRIPTION_WAIT_MS,
-      recordingCount * PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS,
-    ),
-  );
   const inspect = inspectVoiceTranscripts(input, messageId, precedingMessageIds).pipe(
     Effect.orElseSucceed(() => ({
       _tag: "failed" as const,
@@ -207,12 +193,11 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
     Stream.mapEffect(() => inspect),
     Stream.filter((result) => result !== null),
     Stream.runHead,
-    Effect.timeoutOption(timeout),
     Effect.orElseSucceed(() => Option.none()),
   );
-  return Option.getOrElse(Option.flatten(settled), () => ({
+  return Option.getOrElse(settled, () => ({
     _tag: "failed" as const,
-    error: "Voice transcription timed out.",
+    error: "Voice transcription was interrupted.",
   }));
 });
 
@@ -226,7 +211,7 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
   const { text, attachments, context } = rewriteVoiceMessageForNonAudioModel({
     ...message,
     messageId,
-    voiceTranscripts: spokenTranscripts(voiceTranscripts),
+    voiceTranscripts,
   });
   // History may lack these words or already hold them as a failed clip, which it never sends again.
   const unsentTexts = settled.unsentParts.map(
@@ -234,7 +219,7 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
       rewriteVoiceMessageForNonAudioModel({
         ...part,
         messageId: part.id,
-        voiceTranscripts: spokenTranscripts(part.voiceTranscripts ?? {}),
+        voiceTranscripts: part.voiceTranscripts ?? {},
       }).text,
   );
   return {

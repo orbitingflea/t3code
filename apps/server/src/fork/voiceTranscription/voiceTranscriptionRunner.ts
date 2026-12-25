@@ -1,6 +1,9 @@
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { VoiceMessageTranscriptApplyOutcome } from "@t3tools/contracts/fork/voiceTranscription";
+import {
+  SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
+  type VoiceMessageTranscriptApplyOutcome,
+} from "@t3tools/contracts/fork/voiceTranscription";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import {
   isSilentVoiceSamples,
@@ -8,11 +11,12 @@ import {
   NO_VOICE_TRANSCRIPTION_PROVIDER,
   resolveVoiceTranscriptionTarget,
 } from "@t3tools/shared/fork/voiceTranscription";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -22,38 +26,72 @@ import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuth
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { findLaunchHookNoAvailableAccountError } from "../launchHook/launchHook.ts";
 import { readPcm16Wav } from "../pcm16Wav.ts";
 
 const MAX_ERROR_MESSAGE_CHARS = 300;
 export const VOICE_TRANSCRIPTION_MAX_RETRIES = 2;
 export const VOICE_TRANSCRIPTION_RETRY_DELAY = Duration.seconds(5);
 
-const isProviderSetupError = Schema.is(ProviderSetupError);
+/** Waiting longer than this for a free account would hold up the thread's later recordings. */
+const MAX_ACCOUNT_WAIT = Duration.minutes(1);
 
+/** Marks a provider failure that the same recording and prompt would only repeat. */
 export class NonRetryableVoiceTranscriptionError extends Schema.TaggedError<NonRetryableVoiceTranscriptionError>()(
   "NonRetryableVoiceTranscriptionError",
-  {
-    reason: Schema.Literals(["output-limit", "disallowed-interaction"]),
-  },
+  {},
 ) {}
 
-const isNonRetryableVoiceTranscriptionError = Schema.is(NonRetryableVoiceTranscriptionError);
-
-function isRetryableVoiceTranscriptionError(error: ProviderDriverError): boolean {
-  return (
-    !isProviderSetupError(error.cause) &&
-    !isAntigravitySignInRequiredError(error.cause) &&
-    !isNonRetryableVoiceTranscriptionError(error.cause)
-  );
-}
+const isPermanentCause = Schema.is(
+  Schema.Union([ProviderSetupError, NonRetryableVoiceTranscriptionError]),
+);
 
 class VoiceTranscriptionStepError extends Schema.TaggedError<VoiceTranscriptionStepError>()(
   "VoiceTranscriptionStepError",
   {
     detail: Schema.String,
+    /** Absent when another attempt cannot help. */
+    retryAfter: Schema.optional(Schema.Duration),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+const isStepError = Schema.is(VoiceTranscriptionStepError);
+
+function toStepError(
+  cause: Cause.Cause<ProviderDriverError | VoiceTranscriptionStepError>,
+): VoiceTranscriptionStepError {
+  const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  if (isStepError(error)) return error;
+  if (error === undefined) {
+    // Signing out or reconfiguring the account interrupts its running processes.
+    return new VoiceTranscriptionStepError({
+      detail: Cause.hasInterruptsOnly(cause)
+        ? "Voice transcription was interrupted."
+        : "Voice transcription failed.",
+      retryAfter: VOICE_TRANSCRIPTION_RETRY_DELAY,
+      cause,
+    });
+  }
+  const noAccount = findLaunchHookNoAvailableAccountError(error);
+  if (noAccount !== undefined) {
+    const wait = Duration.seconds(noAccount.retryAfterSeconds);
+    return new VoiceTranscriptionStepError({
+      detail: noAccount.detail,
+      ...(Duration.isLessThanOrEqualTo(wait, MAX_ACCOUNT_WAIT)
+        ? { retryAfter: Duration.max(wait, VOICE_TRANSCRIPTION_RETRY_DELAY) }
+        : {}),
+      cause: error,
+    });
+  }
+  return new VoiceTranscriptionStepError({
+    detail: error.detail,
+    ...(isPermanentCause(error.cause) || isAntigravitySignInRequiredError(error.cause)
+      ? {}
+      : { retryAfter: VOICE_TRANSCRIPTION_RETRY_DELAY }),
+    cause: error,
+  });
+}
 
 function summarizeVoiceTranscriptionError(detail: string): string {
   const trimmed = detail.replace(/\s+/g, " ").trim();
@@ -63,20 +101,24 @@ function summarizeVoiceTranscriptionError(detail: string): string {
     : `${trimmed.slice(0, MAX_ERROR_MESSAGE_CHARS - 1).trimEnd()}…`;
 }
 
+interface VoiceTranscriptionRequest {
+  readonly prompt: string;
+  readonly projectId: ProjectId | null;
+  readonly logContext: Readonly<Record<string, unknown>>;
+  /** Read before each retry, so a recording nobody waits for stops using the model. */
+  readonly isWanted?: Effect.Effect<boolean> | undefined;
+}
+
 export interface VoiceTranscriber {
-  readonly transcribeAudio: (input: {
-    readonly audioBytes: Uint8Array;
-    readonly mimeType: string;
-    readonly prompt: string;
-    readonly projectId: ProjectId | null;
-    readonly logContext: Readonly<Record<string, unknown>>;
-  }) => Effect.Effect<VoiceMessageTranscriptApplyOutcome>;
-  readonly transcribeAttachment: (input: {
-    readonly attachment: ChatAttachment | undefined;
-    readonly prompt: string;
-    readonly projectId: ProjectId | null;
-    readonly logContext: Readonly<Record<string, unknown>>;
-  }) => Effect.Effect<VoiceMessageTranscriptApplyOutcome>;
+  readonly transcribeAudio: (
+    input: VoiceTranscriptionRequest & {
+      readonly audioBytes: Uint8Array;
+      readonly mimeType: string;
+    },
+  ) => Effect.Effect<VoiceMessageTranscriptApplyOutcome>;
+  readonly transcribeAttachment: (
+    input: VoiceTranscriptionRequest & { readonly attachment: ChatAttachment | undefined },
+  ) => Effect.Effect<VoiceMessageTranscriptApplyOutcome>;
 }
 
 export const makeVoiceTranscriber = Effect.gen(function* () {
@@ -128,44 +170,38 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
 
   const transcribeAudio: VoiceTranscriber["transcribeAudio"] = Effect.fn(
     "voiceTranscription.transcribeAudio",
-  )(function* ({ audioBytes, mimeType, prompt, projectId, logContext }) {
+  )(function* ({ audioBytes, mimeType, prompt, projectId, logContext, isWanted }) {
     const wav = readPcm16Wav(audioBytes);
     if (wav.ok && isSilentVoiceSamples(wav)) {
       return { status: "completed" as const, transcript: NO_VOICE_DETECTED_TRANSCRIPT };
     }
-    return yield* Effect.gen(function* () {
-      const { transcribeVoice, model, thoughtLevel } = yield* resolveTranscriber(projectId);
-      let attempt = 0;
-      const transcript = yield* Effect.suspend(() => {
-        attempt += 1;
-        return transcribeVoice({ audioBytes, mimeType, prompt, model, thoughtLevel });
-      }).pipe(
-        Effect.tapError((cause) =>
-          attempt <= VOICE_TRANSCRIPTION_MAX_RETRIES && isRetryableVoiceTranscriptionError(cause)
-            ? Effect.logWarning("Voice transcription attempt failed; retrying", {
-                ...logContext,
-                attempt,
-                maxAttempts: VOICE_TRANSCRIPTION_MAX_RETRIES + 1,
-                detail: cause.detail,
-                ...(cause.cause === undefined ? {} : { cause: cause.cause }),
-              })
-            : Effect.void,
-        ),
-        Effect.retry({
-          times: VOICE_TRANSCRIPTION_MAX_RETRIES,
-          while: isRetryableVoiceTranscriptionError,
-          schedule: Schedule.spaced(VOICE_TRANSCRIPTION_RETRY_DELAY),
-        }),
-        Effect.mapError(
-          (cause) => new VoiceTranscriptionStepError({ detail: cause.detail, cause }),
-        ),
-      );
-      return { status: "completed" as const, transcript };
-    }).pipe(
-      Effect.catchTags({
-        VoiceTranscriptionStepError: (error) => failed(logContext, error.detail, error.cause),
-      }),
+    const transcribe = resolveTranscriber(projectId).pipe(
+      Effect.flatMap(({ transcribeVoice, model, thoughtLevel }) =>
+        transcribeVoice({ audioBytes, mimeType, prompt, model, thoughtLevel }),
+      ),
+      Effect.catchCause((cause) => Effect.fail(toStepError(cause))),
     );
+    for (let attempt = 1; ; attempt += 1) {
+      const result = yield* Effect.result(transcribe);
+      if (Result.isSuccess(result)) {
+        return { status: "completed" as const, transcript: result.success };
+      }
+      const { detail, retryAfter, cause } = result.failure;
+      if (retryAfter === undefined || attempt > VOICE_TRANSCRIPTION_MAX_RETRIES) {
+        return yield* failed(logContext, detail, cause);
+      }
+      yield* Effect.logWarning("Voice transcription attempt failed; retrying", {
+        ...logContext,
+        attempt,
+        maxAttempts: VOICE_TRANSCRIPTION_MAX_RETRIES + 1,
+        detail,
+        ...(cause === undefined ? {} : { cause }),
+      });
+      yield* Effect.sleep(retryAfter);
+      if (isWanted !== undefined && !(yield* isWanted)) {
+        return yield* failed(logContext, detail, cause);
+      }
+    }
   });
 
   const transcribeAttachment: VoiceTranscriber["transcribeAttachment"] = Effect.fn(
@@ -177,6 +213,13 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
     const filePath = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
     if (filePath === null) {
       return yield* failed(input.logContext, "Voice recording path could not be resolved.");
+    }
+    const size = yield* fileSystem.stat(filePath).pipe(
+      Effect.map((info) => info.size),
+      Effect.option,
+    );
+    if (Option.isSome(size) && size.value > SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES) {
+      return yield* failed(input.logContext, "Voice recording is too large to transcribe.");
     }
     const audioBytes = yield* fileSystem.readFile(filePath).pipe(Effect.option);
     if (Option.isNone(audioBytes)) {

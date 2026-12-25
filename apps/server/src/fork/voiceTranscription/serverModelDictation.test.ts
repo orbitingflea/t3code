@@ -149,7 +149,9 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
         { threadId, messageId: cited, quotedText: "chooseAudioDestination" },
       ),
     );
-    assert.isTrue(calls[2]?.prompt.includes("Quoted excerpt being commented on:"));
+    assert.isTrue(
+      calls[2]?.prompt.includes("Quoted excerpt being commented on:\nchooseAudioDestination"),
+    );
     assert.isTrue(calls[2]?.prompt.includes("VoiceSettingsPanel binds chooseAudioDestination."));
     assert.isFalse(calls[2]?.prompt.includes("Later unrelated turn."));
 
@@ -192,11 +194,11 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       encodeServerModelDictationRequest(
         { s16le: pcm16Samples },
         DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        { threadId, projectId: activeProjectId, messageId: cited, quotedText: "excerpt" },
+        { threadId, projectId: activeProjectId, messageId: cited, quotedText: "moved draft quote" },
       ),
     );
     assert.strictEqual(calls.at(-1)?.projectId, activeProjectId);
-    assert.isTrue(calls.at(-1)?.prompt.includes("excerpt"));
+    assert.isTrue(calls.at(-1)?.prompt.includes("moved draft quote"));
     assert.isFalse(calls.at(-1)?.prompt.includes("Recent conversation context"));
 
     // Without a citation the thread's own project decides, even after the thread moved.

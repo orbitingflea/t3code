@@ -16,6 +16,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
+import { LaunchHookNoAvailableAccountError } from "../launchHook/launchHook.ts";
 import { antigravityInstanceId, voiceProvidersLayer } from "./testFixture.ts";
 import {
   makeVoiceTranscriber,
@@ -176,12 +177,68 @@ it.effect("retries transient failures 5 seconds apart and logs each cause", () =
         operation: "start",
         detail: "Sign in required.",
       }),
-      new NonRetryableVoiceTranscriptionError({ reason: "output-limit" }),
+      new NonRetryableVoiceTranscriptionError(),
     ]) {
       failure = () => cause;
       assert.strictEqual((yield* start).status, "failed");
       assert.strictEqual(count, 1);
       assert.isFalse(logs.some((entry) => entry.includes("retrying")));
     }
+  }),
+);
+
+it.effect("retries an interrupted attempt and waits only a short time for a free account", () =>
+  Effect.gen(function* () {
+    const attempts = yield* Queue.unbounded<void>();
+    let next: ReturnType<NonNullable<ProviderInstance["transcribeVoice"]>> = Effect.interrupt;
+    const noAccount = (retryAfterSeconds: number) =>
+      Effect.fail(
+        new ProviderDriverError({
+          driver: ProviderDriverKind.make("antigravity"),
+          instanceId: antigravityInstanceId,
+          detail: "Could not acquire an Antigravity session.",
+          cause: new LaunchHookNoAvailableAccountError({
+            provider: "agy",
+            retryAfterSeconds,
+            detail: `No available agy account (retry after ${retryAfterSeconds}s).`,
+          }),
+        }),
+      );
+    const start = Effect.gen(function* () {
+      const { transcribeAudio } = yield* makeVoiceTranscriber;
+      return yield* transcribeAudio(recording);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerConfig,
+          voiceProvidersLayer([
+            {
+              transcribeVoice: () =>
+                Effect.suspend(() => Queue.offer(attempts, undefined).pipe(Effect.andThen(next))),
+            },
+          ]),
+        ),
+      ),
+    );
+
+    const fiber = yield* Effect.forkChild(start);
+    yield* Queue.take(attempts);
+    next = noAccount(30);
+    yield* TestClock.adjust(VOICE_TRANSCRIPTION_RETRY_DELAY);
+    yield* Queue.take(attempts);
+    next = Effect.succeed("Recovered");
+    yield* TestClock.adjust("29 seconds");
+    assert.strictEqual(yield* Queue.size(attempts), 0);
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* Fiber.join(fiber), {
+      status: "completed",
+      transcript: "Recovered",
+    });
+
+    next = noAccount(600);
+    assert.deepStrictEqual(yield* start, {
+      status: "failed",
+      error: "No available agy account (retry after 600s).",
+    });
   }),
 );
