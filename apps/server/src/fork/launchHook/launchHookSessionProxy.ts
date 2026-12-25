@@ -550,6 +550,32 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       }
     };
 
+    const drainPendingDeadline = (turn: ActiveProxyTurn): Effect.Effect<boolean> =>
+      Effect.suspend(() => {
+        if (
+          closed ||
+          activeTurn !== turn ||
+          turn.terminalEmitted ||
+          turn.rollover._tag !== "idle" ||
+          !matchesLease(pendingDeadline, currentPrepared())
+        ) {
+          return Effect.succeed(false);
+        }
+        const deadline = pendingDeadline;
+        pendingDeadline = undefined;
+        if (
+          turn.isCompact ||
+          turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
+          currentRuntime()?.isRolloverSafe === undefined
+        ) {
+          return Effect.succeed(false);
+        }
+        return startRotation(turn, generation, {
+          kind: "restart_deadline",
+          reason: deadline.reason,
+        });
+      });
+
     const ensureSafepointWatcher = Effect.fnUntraced(function* (turn: ActiveProxyTurn) {
       if (
         closed ||
@@ -568,6 +594,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       }
       const wakeup = yield* Queue.unbounded<void>();
       turn.safepointWakeup = wakeup;
+      let waitedForTurnStart = false;
       const loop = Effect.gen(function* () {
         while (true) {
           if (
@@ -578,12 +605,19 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           ) {
             return;
           }
+          const deadlineDue = matchesLease(pendingDeadline, currentPrepared());
           const restart = pendingRestart;
+          const hasRestart = matchesLease(restart, currentPrepared());
           const currentGen = generation;
-          if (!matchesLease(restart, currentPrepared())) {
+          if (!hasRestart && !deadlineDue) {
             return;
           }
-          if (turn.rollover._tag === "idle" && (yield* isSafepointReady(turn))) {
+          if (deadlineDue && turn.rollover._tag === "idle") {
+            if (turn.currentInnerProviderTurnId !== undefined || waitedForTurnStart) {
+              if (yield* drainPendingDeadline(turn)) return;
+            }
+          }
+          if (hasRestart && turn.rollover._tag === "idle" && (yield* isSafepointReady(turn))) {
             if (currentGen !== generation) continue;
             const started = yield* startRotation(turn, currentGen, {
               kind: "restart_graceful",
@@ -596,6 +630,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             Effect.ignore,
           );
           yield* Queue.clear(wakeup).pipe(Effect.ignore);
+          if (deadlineDue) {
+            waitedForTurnStart = true;
+          }
         }
       }).pipe(
         Effect.ensuring(
@@ -717,6 +754,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 turn.lastForwardedRootProviderTurnId = event.providerTurn.id;
                 turn.activeForwardedRootProviderTurn = event.providerTurn;
                 yield* emitEvent(event);
+                if (yield* drainPendingDeadline(turn)) return;
                 wakeSafepointWatcher(turn);
                 return;
               }
@@ -1092,19 +1130,12 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                       return Effect.void;
                     }
                     if (matchesLease(pendingDeadline, currentPrepared())) {
-                      const deadline = pendingDeadline;
-                      pendingDeadline = undefined;
-                      if (
-                        !turn.isCompact &&
-                        turn.rolloverCount < MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN &&
-                        currentRuntime()?.isRolloverSafe !== undefined
-                      ) {
-                        return startRotation(turn, generation, {
-                          kind: "restart_deadline",
-                          reason: deadline.reason,
-                        }).pipe(Effect.asVoid);
+                      if (turn.currentInnerProviderTurnId !== undefined) {
+                        return drainPendingDeadline(turn).pipe(Effect.asVoid);
                       }
-                      return Effect.void;
+                      // Wait for the replacement turn's running event (or one poll tick) before
+                      // interrupting so we do not tear down a turn that is still starting.
+                      return ensureSafepointWatcher(turn);
                     }
                     if (hasPendingRestartForCurrentLease()) {
                       return ensureSafepointWatcher(turn);
@@ -1183,7 +1214,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           let promptDropped =
             trigger.kind === "usage_limit"
               ? trigger.promptDropped
-              : turn.currentInnerProviderTurnId === undefined && turn.rolloverCount === 0;
+              : turn.currentInnerProviderTurnId === undefined && !turn.originalPromptPersisted;
           let threadDisposition: "reusable" | "broken" =
             trigger.kind === "usage_limit" ? trigger.threadDisposition : "reusable";
           let releaseReason =
@@ -1869,7 +1900,11 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               Effect.timeoutOption(Duration.millis(interruptTimeoutMs + 1_000)),
               Effect.ignore,
             );
-            return;
+            // Forward hard Stops (requestRuntimeRestart) if the rollover settled cleanly and left
+            // the inner session live so adapters stop native subagents and background work.
+            if (input.requestRuntimeRestart !== true || closed || currentRuntime() === null) {
+              return;
+            }
           }
         }
         const runtime = yield* requireRuntime();

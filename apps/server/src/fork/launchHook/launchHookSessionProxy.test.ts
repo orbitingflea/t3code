@@ -5734,7 +5734,11 @@ rl.on("close", () => process.exit(0));
             });
             yield* Deferred.await(interruptCalled);
             const stopFiber = yield* Effect.forkIn(
-              proxy.interruptTurn({ providerThread: pThread, providerTurnId: turn1Id }),
+              proxy.interruptTurn({
+                providerThread: pThread,
+                providerTurnId: turn1Id,
+                requestRuntimeRestart: true,
+              }),
               sessionScope,
             );
             yield* Deferred.succeed(releaseInnerInterrupt, undefined);
@@ -5745,9 +5749,14 @@ rl.on("close", () => process.exit(0));
             assert.isTrue(
               events.some((e) => e.type === "turn.terminal" && e.status === "interrupted"),
             );
-            // Session was NOT torn down or reopened!
+            // Session was NOT torn down or reopened, and requestRuntimeRestart reached the adapter.
             assert.strictEqual(factory.handles.length, 1);
             assert.isFalse(rig.timeline.includes("closeInner:lease-1"));
+            assert.isTrue(
+              factory.handles[0]!.interruptedTurns.some(
+                (req) => req.requestRuntimeRestart === true,
+              ),
+            );
             yield* Scope.close(sessionScope, Exit.void);
           }
 
@@ -5959,8 +5968,11 @@ rl.on("close", () => process.exit(0));
               factory.handles[1]!.receivedRuntimePolicy?.cwd,
               "/tmp/active-turn-cwd",
             );
-            // Gen 2 opening deadline -> gen 3, and gen 3 Step-4 deadline -> gen 4.
+            // Gen 2 opening deadline -> gen 3 (after gen 2's running turn was cleanly interrupted),
+            // and gen 3 Step-4 deadline -> gen 4.
             assert.strictEqual(factory.handles.length, 4);
+            assert.strictEqual(factory.handles[1]!.interruptedTurns.length, 1);
+            assert.strictEqual(factory.handles[2]!.interruptedTurns.length, 1);
             yield* Scope.close(sessionScope, Exit.void);
           }
 
