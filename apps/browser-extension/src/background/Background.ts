@@ -208,6 +208,11 @@ const layerPopup = PopupRpcs.toLayer(
         pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
       }));
 
+    // Origins a page load no longer asks for a link in this run: those on this machine, which
+    // pair at once or fail, and those the user accepted. The hosted app is one of these, and its
+    // origin never matches the environment it pairs.
+    const attempted = new Set<string>();
+
     /** Pairs with the T3 Code an offer came from, by its link or by asking its tab again. */
     const acceptOffer = Effect.fn("Background.acceptOffer")(function* (origin: string) {
       const offer = (yield* state.get).pairingOffers.find((known) => known.origin === origin);
@@ -227,17 +232,24 @@ const layerPopup = PopupRpcs.toLayer(
           offer.link === null ? Effect.void : showPairResult(offer.tabId, origin, message),
         ),
       );
+      attempted.add(origin);
       yield* clearOffer(origin);
       if (offer.link !== null) yield* showPairResult(offer.tabId, origin, undefined);
     });
 
-    /** Rewrites a `/pair-browser` tab's hash, which that page shows as the outcome. */
+    /** Rewrites the hash of a tab still on `/pair-browser`, which that page shows as the outcome. */
     const showPairResult = (tabId: number, origin: string, error: string | undefined) =>
-      call("tabs.update", () =>
-        api.tabs.update(tabId, {
-          url: `${origin}${PAIR_BROWSER_PATH}#${error === undefined ? "paired" : `error=${encodeURIComponent(error)}`}`,
-        }),
-      ).pipe(Effect.ignore);
+      call("tabs.get", () => api.tabs.get(tabId)).pipe(
+        Effect.filterOrFail(({ url = "" }) => originOf(url) === origin && isPairBrowserPage(url)),
+        Effect.andThen(
+          call("tabs.update", () =>
+            api.tabs.update(tabId, {
+              url: `${origin}${PAIR_BROWSER_PATH}#${error === undefined ? "paired" : `error=${encodeURIComponent(error)}`}`,
+            }),
+          ),
+        ),
+        Effect.ignore,
+      );
 
     // A page or link on this machine pairs on its own: no website can stand up a server there.
     // One from another machine could be any site claiming to be T3 Code, so the user is asked.
@@ -251,15 +263,17 @@ const layerPopup = PopupRpcs.toLayer(
         (paired) => new URL(paired.httpBaseUrl).origin === origin,
       );
       if (isLocalLoopbackHost(new URL(origin).hostname) && !ended) {
+        attempted.add(origin);
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
-      // A new link replaces the origin's last offer, whose one-time token may be spent.
-      yield* state.update((current) => {
-        const others = current.pairingOffers.filter((offer) => offer.origin !== origin);
-        return link === null && others.length < current.pairingOffers.length
-          ? current
-          : { ...current, pairingOffers: [...others, { origin, tabId: tab.id, link }] };
-      });
+      // The newest page replaces the origin's last offer, whose link may be spent or tab gone.
+      yield* state.update((current) => ({
+        ...current,
+        pairingOffers: [
+          ...current.pairingOffers.filter((offer) => offer.origin !== origin),
+          { origin, tabId: tab.id, link },
+        ],
+      }));
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
@@ -301,9 +315,6 @@ const layerPopup = PopupRpcs.toLayer(
       );
     });
 
-    // Origins already asked for a link in this run, so a page that fails to pair is not asked
-    // for a new one on every load.
-    const attempted = new Set<string>();
     const autoPair = Effect.fn("Background.autoPair")(function* (
       tab: BrowserTab & { readonly id: number },
       url: URL,
@@ -317,9 +328,7 @@ const layerPopup = PopupRpcs.toLayer(
       const current = yield* state.get;
       if (
         isPairedAt(current, origin) ||
-        (!pairingPage &&
-          (current.dismissedOrigins.includes(origin) ||
-            current.pairingOffers.some((offer) => offer.origin === origin)))
+        (!pairingPage && current.dismissedOrigins.includes(origin))
       ) {
         return;
       }
@@ -333,7 +342,6 @@ const layerPopup = PopupRpcs.toLayer(
         }),
       );
       if (frame?.result !== true) return;
-      attempted.add(origin);
       yield* pairOrOffer(tab, origin, null);
     });
 
