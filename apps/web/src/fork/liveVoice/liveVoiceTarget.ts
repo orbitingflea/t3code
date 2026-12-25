@@ -65,7 +65,7 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
     const draftSession = store.getDraftThread(draftTarget);
     const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
     if (draftSeed.isLocalDraft) {
-      const liveThread = typeof liveTarget === "string" ? draftSession : liveTarget;
+      const liveThread = draftSession ?? (typeof liveTarget === "string" ? null : liveTarget);
       if (liveThread?.environmentId !== environmentId || liveThread.threadId !== threadId) {
         return null;
       }

@@ -637,15 +637,15 @@ describe("LiveVoiceSessionController", () => {
       shellSpy.mockReturnValue(
         Atom.make({ id: threadId, environmentId, projectId } as EnvironmentThreadShell),
       );
+      const sentDraft = store.getDraftThread(draftId)!;
+      store.markDraftThreadPromoting(draftId);
+      store.finalizePromotedDraftThread(draftId);
       expect(target.readSendOptions()).not.toBeNull();
-      restoreFailedDraftThread(
-        draftId,
-        store.getDraftThread(draftId)!,
-        ThreadId.make("thread-left-draft-retry"),
-      );
+      restoreFailedDraftThread(draftId, sentDraft, ThreadId.make("thread-left-draft-retry"));
       expect.soft(target.readSendOptions()).toBeNull();
 
       shellSpy.mockRestore();
+      useComposerDraftStore.setState({ promotedDraftRedirects: {} });
       store.clearDraftThread(draftId);
       expect.soft(target.readSendOptions()).toBeNull();
       // Editing a queued message uses a temporary draft; its thread still takes speech afterwards.
