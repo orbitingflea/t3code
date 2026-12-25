@@ -22,7 +22,6 @@ export type SpeechProviderReadiness =
   | { readonly status: "ready"; readonly model: string; readonly catalog?: SpeechSynthesisCatalog };
 
 type ResolvedReadiness = Exclude<SpeechProviderReadiness, { readonly status: "checking" }>;
-type ReadyReadiness = Extract<SpeechProviderReadiness, { readonly status: "ready" }>;
 
 export const selectableSpeechModels = (catalog: SpeechSynthesisCatalog) =>
   catalog.models.filter((model) => !model.install || model.install.state === "installed");
@@ -110,7 +109,7 @@ export function useSpeechProviderReadiness(input: {
   readonly environmentLabel: string;
   readonly supportsSettingsKey?: boolean;
   readonly requestId?: number;
-  readonly onReady?: (provider: SpeechSynthesisProvider, result: ReadyReadiness) => void;
+  readonly onResolved?: (provider: SpeechSynthesisProvider, result: ResolvedReadiness) => void;
 }) {
   const {
     prepared,
@@ -126,8 +125,8 @@ export function useSpeechProviderReadiness(input: {
     readonly prepared: PreparedConnection;
     readonly readiness: ResolvedReadiness;
   } | null>(null);
-  const onReady = useStableCallback((p: SpeechSynthesisProvider, r: ReadyReadiness) =>
-    input.onReady?.(p, r),
+  const onResolved = useStableCallback((p: SpeechSynthesisProvider, r: ResolvedReadiness) =>
+    input.onResolved?.(p, r),
   );
   const connected = canUse && prepared !== null;
   const key =
@@ -148,10 +147,10 @@ export function useSpeechProviderReadiness(input: {
     }).then((readiness) => {
       if (abort.signal.aborted) return;
       setState({ key, prepared, readiness });
-      if (readiness.status === "ready") onReady(provider, readiness);
+      onResolved(provider, readiness);
     });
     return () => abort.abort();
-  }, [key, environmentLabel, onReady, prepared, provider, supportsSettingsKey]);
+  }, [key, environmentLabel, onResolved, prepared, provider, supportsSettingsKey]);
 
   const retry = () => setAttempt((value) => value + 1);
   const readiness: SpeechProviderReadiness | null = !provider

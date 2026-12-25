@@ -36,7 +36,6 @@ import {
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {
-  resolveInstalledLocalSpeechModel,
   selectableSpeechModels,
   useSpeechProviderReadiness,
 } from "../speechSynthesis/speechProviderReadiness";
@@ -139,11 +138,7 @@ export function SpokenCallSettingsPopover(props: {
   const catalog =
     catalogState.key === catalogKey ? catalogState.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG;
   const selectableModels = selectableSpeechModels(catalog);
-  const activeModel =
-    effective.model ||
-    (activeProvider === "local"
-      ? (resolveInstalledLocalSpeechModel(catalog) ?? catalog.defaultModel)
-      : catalog.defaultModel);
+  const activeModel = effective.model || catalog.defaultModel;
   const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
   const visibleSystemVoices =
     readAloud.provider === "off" ? filterLocalSystemVoices(systemVoices) : systemVoices;
@@ -201,8 +196,8 @@ export function SpokenCallSettingsPopover(props: {
     provider: open ? pendingProvider : null,
     environmentLabel,
     requestId: pendingSwitch.id,
-    onReady: (provider, result) => {
-      if (provider === "local") applyProvider(provider, result);
+    onResolved: (provider, result) => {
+      if (provider === "local" && result.status === "ready") applyProvider(provider, result);
     },
   });
 

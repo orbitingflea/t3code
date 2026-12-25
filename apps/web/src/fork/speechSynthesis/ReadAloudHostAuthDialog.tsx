@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
 import { T, useGT, Var } from "gt-react";
 import * as Option from "effect/Option";
+import { useState } from "react";
 import { ReadAloudKeyDialog } from "../../components/settings/ReadAloudKeyDialog";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -44,20 +45,21 @@ export function ReadAloudHostAuthDialog({
   const prepared = Option.getOrNull(usePreparedConnection(id));
   const canUse = useEnvironmentScope(id, AuthOrchestrationOperateScope);
   const connected = canUse && prepared !== null;
+  const [enterKey, setEnterKey] = useState(false);
   const { readiness, retry } = useSpeechProviderReadiness({
     prepared,
     canUse,
-    provider,
+    provider: enterKey ? null : provider,
     environmentLabel: environment.label,
     supportsSettingsKey,
+    onResolved: (_provider, result) => {
+      if (supportsSettingsKey && apiKeyProvider !== null && result.status === "unavailable") {
+        setEnterKey(true);
+      }
+    },
   });
 
-  if (
-    connected &&
-    supportsSettingsKey &&
-    apiKeyProvider !== null &&
-    readiness?.status === "unavailable"
-  ) {
+  if (enterKey && apiKeyProvider !== null) {
     return (
       <ReadAloudKeyDialog
         environment={environment}
