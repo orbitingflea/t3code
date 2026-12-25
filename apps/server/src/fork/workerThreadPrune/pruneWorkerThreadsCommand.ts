@@ -2,7 +2,6 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -10,6 +9,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import { projectLocationFlags, resolveCliAuthConfig } from "../../cli/config.ts";
 import { DatabaseMissingError } from "../../persistence/DatabaseMaintenance.ts";
+import { formatMiB, IdleDaysSchema } from "./threadPruneCore.ts";
 import {
   readVerifiedPruneTargetsOption,
   verifiedTargetsFlag,
@@ -23,10 +23,6 @@ import {
   WORKER_CONTENT_TABLES,
   type WorkerContentRows,
 } from "./workerThreadPrune.ts";
-
-const IdleDaysSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
-const formatMiB = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 
 const formatRows = (rows: WorkerContentRows) =>
   WORKER_CONTENT_TABLES.map((table) => `  ${table}: ${rows[table]}`).join("\n");
