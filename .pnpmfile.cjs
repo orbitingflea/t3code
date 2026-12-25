@@ -22,6 +22,20 @@ function forkTarballPatches(patchedDependencies) {
   );
 }
 
+// A Linux worktree links packages from the store's shared copies, so worktrees with the same
+// dependencies share one install. Only linked worktrees have a `.git` file; clones, CI and release
+// staging keep their own copies. PNPM_CONFIG_VIRTUAL_STORE_TYPE=project opts out, and a worktree
+// that has its own copies keeps them. pnpm hides both facts from the hook, so read them here.
+function sharesPackages({ env, platform }) {
+  if (platform !== "linux" || env.PNPM_CONFIG_VIRTUAL_STORE_TYPE) return false;
+  if (!fs.statSync(path.join(__dirname, ".git"), { throwIfNoEntry: false })?.isFile()) return false;
+  const installed = path.join(__dirname, "node_modules/.modules.yaml");
+  return (
+    !fs.existsSync(installed) ||
+    JSON.parse(fs.readFileSync(installed, "utf8")).virtualStoreDir !== ".pnpm"
+  );
+}
+
 module.exports = {
   hooks: {
     updateConfig(config) {
@@ -32,6 +46,7 @@ module.exports = {
             "an app's deps directory. Change the fork and replace the tarball instead (deps/README.md).",
         );
       }
+      if (sharesPackages(process)) return { ...config, virtualStoreType: "global" };
       // Windows installs need Linux x64 glibc binaries because WSL shares node_modules.
       // Keep other platforms native; release scripts set their own architectures.
       // oxlint-disable-next-line t3code/no-global-process-runtime -- pnpm loads this file before any Effect runtime exists.
