@@ -360,9 +360,7 @@ export async function prepareSpokenCallPcmPlayback(input: {
       }
       effectiveSettings = { ...input.settings, voice: localVoice.voiceURI };
     }
-    return prepareWebReadAloudPlayback(input.text, effectiveSettings, input.signal, undefined, {
-      attachAudio: input.attachAudio,
-    });
+    return prepareWebReadAloudPlayback(input.text, effectiveSettings, input.signal);
   }
 
   const startStream = input.startStream ?? startWebReadAloudStream;

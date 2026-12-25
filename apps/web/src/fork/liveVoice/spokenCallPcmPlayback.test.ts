@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SETTINGS, type ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import type { StartedWebReadAloud } from "../../speech/readAloud";
 import { prepareSpokenCallPcmPlayback } from "./spokenCallPcmPlayback";
@@ -362,6 +362,50 @@ describe("prepareSpokenCallPcmPlayback", () => {
       spokenSentenceCount: 1,
     });
     expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
+
+  it("counts a system voice sentence as heard once its last word starts", async () => {
+    let utterance: SpeechSynthesisUtterance | undefined;
+    const speechSynthesis = {
+      getVoices: () => [],
+      resume: () => {},
+      cancel: () => {},
+      speak: (next: SpeechSynthesisUtterance) => {
+        utterance = next;
+      },
+    };
+    vi.stubGlobal("window", { speechSynthesis });
+    vi.stubGlobal("speechSynthesis", speechSynthesis);
+    vi.stubGlobal("SpeechSynthesisUtterance", vi.fn());
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const settings: ReadAloudSettings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" };
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => settings,
+      preparePlayback: (text, currentSettings, signal) =>
+        prepareSpokenCallPcmPlayback({
+          text,
+          settings: currentSettings,
+          signal,
+          getPcmOutput: () => null,
+          attachAudio: () => null,
+        }),
+    });
+    const heardAfter = async (charIndex: number, charLength: number) => {
+      utterance = undefined;
+      const report = controller.playUtterance(["今天天气很好。"]);
+      await vi.waitFor(() => {
+        expect(utterance).toBeDefined();
+      });
+      utterance!.onboundary!({ name: "word", charIndex, charLength } as SpeechSynthesisEvent);
+      controller.interrupt("barge_in");
+      return (await report).spokenSentenceCount;
+    };
+
+    expect(await heardAfter(2, 2)).toBe(0);
+    expect(await heardAfter(4, 2)).toBe(1);
     controller.dispose();
   });
 });
