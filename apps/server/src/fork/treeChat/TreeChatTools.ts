@@ -38,6 +38,11 @@ import { isTreeChatPanelEnvEnabled } from "./treeChatCapability.ts";
 import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 
+const TREE_CHAT_DEPS = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+];
+
 const TreeChatReplyTool = Tool.make(TREE_CHAT_REPLY_TOOL_NAME, {
   description:
     "Add an assistant card to this thread's right-panel Tree Chat canvas (root card when parentId/parentIds are omitted, or child of one or more parent cards). Call multiple times in a turn to create sibling or chained cards.",
@@ -71,10 +76,7 @@ const TreeChatReplyTool = Tool.make(TREE_CHAT_REPLY_TOOL_NAME, {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-  ],
+  dependencies: TREE_CHAT_DEPS,
 })
   .annotate(Tool.Title, "Reply on Tree Chat canvas")
   .annotate(Tool.Readonly, true)
@@ -107,10 +109,7 @@ const TreeChatReadTool = Tool.make(TREE_CHAT_READ_TOOL_NAME, {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-  ],
+  dependencies: TREE_CHAT_DEPS,
 })
   .annotate(Tool.Title, "Read Tree Chat canvas")
   .annotate(Tool.Readonly, true)
@@ -143,10 +142,7 @@ const TreeChatReactTool = Tool.make(TREE_CHAT_REACT_TOOL_NAME, {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-  ],
+  dependencies: TREE_CHAT_DEPS,
 })
   .annotate(Tool.Title, "React to Tree Chat card")
   .annotate(Tool.Readonly, true)
@@ -200,10 +196,7 @@ const TreeChatEditTool = Tool.make(TREE_CHAT_EDIT_TOOL_NAME, {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-  ],
+  dependencies: TREE_CHAT_DEPS,
 })
   .annotate(Tool.Title, "Edit Tree Chat card")
   .annotate(Tool.Readonly, true)
@@ -246,10 +239,7 @@ const TreeChatDeleteTool = Tool.make(TREE_CHAT_DELETE_TOOL_NAME, {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    ThreadManagementService.ThreadManagementService,
-  ],
+  dependencies: TREE_CHAT_DEPS,
 })
   .annotate(Tool.Title, "Delete Tree Chat cards")
   .annotate(Tool.Readonly, true)
@@ -257,11 +247,6 @@ const TreeChatDeleteTool = Tool.make(TREE_CHAT_DELETE_TOOL_NAME, {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
-
-const TREE_CHAT_DEPS = [
-  McpInvocationContext.McpInvocationContext,
-  ThreadManagementService.ThreadManagementService,
-];
 
 const TreeChatOutlineNodeSchema = Schema.Struct({
   id: TreeNodeId,
@@ -420,22 +405,10 @@ export const TreeChatToolkit = Toolkit.make(
   TreeChatExportTool,
 );
 
-function collectUniqueIds(
+const collectUniqueIds = (
   single: TreeNodeId | undefined,
-  many: ReadonlyArray<TreeNodeId> | undefined,
-): ReadonlyArray<TreeNodeId> {
-  const ordered: Array<TreeNodeId> = [];
-  const seen = new Set<TreeNodeId>();
-  const add = (id: TreeNodeId) => {
-    if (!seen.has(id)) {
-      seen.add(id);
-      ordered.push(id);
-    }
-  };
-  if (single !== undefined) add(single);
-  for (const id of many ?? []) add(id);
-  return ordered;
-}
+  many: ReadonlyArray<TreeNodeId> = [],
+): ReadonlyArray<TreeNodeId> => [...new Set(single === undefined ? many : [single, ...many])];
 
 function selectNeighborhood(
   nodes: ReadonlyArray<TreeChatNode>,
@@ -510,17 +483,6 @@ function mapTreeChatError(error: { readonly code: string; readonly message: stri
   });
 }
 
-const requireCallingThread = Effect.fn("TreeChatTools.requireCallingThread")(function* () {
-  const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.thread === undefined) {
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: "Tree Chat tools require a thread caller.",
-    });
-  }
-  return scope.thread;
-});
-
 const requireEnabledCaller = Effect.fn("TreeChatTools.requireEnabledCaller")(function* () {
   if (!isTreeChatPanelEnvEnabled()) {
     return yield* new OrchestratorMcpFailure({
@@ -528,7 +490,14 @@ const requireEnabledCaller = Effect.fn("TreeChatTools.requireEnabledCaller")(fun
       message: "Tree Chat panel is disabled on this server.",
     });
   }
-  return yield* requireCallingThread();
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  if (thread === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Tree Chat tools require a thread caller.",
+    });
+  }
+  return thread;
 });
 
 export const layerHandlers = McpToolAccess.toLayer(
@@ -538,13 +507,7 @@ export const layerHandlers = McpToolAccess.toLayer(
     return {
       [TREE_CHAT_REPLY_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
-          if (!isTreeChatPanelEnvEnabled()) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Tree Chat panel is disabled on this server.",
-            });
-          }
-          const callerThread = yield* requireCallingThread();
+          const callerThread = yield* requireEnabledCaller();
           const sourceRunId = yield* resolveActiveRunId(callerThread.threadId);
           const parentIds = collectUniqueIds(params.parentId, params.parentIds);
           const created = yield* treeChat
@@ -567,53 +530,27 @@ export const layerHandlers = McpToolAccess.toLayer(
       ),
       [TREE_CHAT_READ_TOOL_NAME]: McpToolAccess.readsAsCaller((params) =>
         Effect.gen(function* () {
-          if (!isTreeChatPanelEnvEnabled()) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Tree Chat panel is disabled on this server.",
-            });
-          }
-          const callerThread = yield* requireCallingThread();
+          const callerThread = yield* requireEnabledCaller();
           const snapshot = yield* treeChat
             .getTree(
               callerThread.threadId,
               params.nodeId === undefined ? { afterSeq: params.afterSeq } : undefined,
             )
             .pipe(Effect.mapError(mapTreeChatError));
-          if (params.nodeId !== undefined) {
-            const subset = selectNeighborhood(snapshot.nodes, params.nodeId);
-            if (subset.length === 0) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `Tree Chat card ${params.nodeId} was not found.`,
-              });
-            }
-            return {
-              ok: true as const,
-              threadId: snapshot.threadId,
-              latestSeq: snapshot.latestSeq,
-              nodes: subset,
-              compactions: snapshot.compactions,
-            };
+          if (params.nodeId === undefined) return { ok: true as const, ...snapshot };
+          const nodes = selectNeighborhood(snapshot.nodes, params.nodeId);
+          if (nodes.length === 0) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Tree Chat card ${params.nodeId} was not found.`,
+            });
           }
-          return {
-            ok: true as const,
-            threadId: snapshot.threadId,
-            latestSeq: snapshot.latestSeq,
-            nodes: snapshot.nodes,
-            compactions: snapshot.compactions,
-          };
+          return { ok: true as const, ...snapshot, nodes };
         }),
       ),
       [TREE_CHAT_REACT_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
-          if (!isTreeChatPanelEnvEnabled()) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Tree Chat panel is disabled on this server.",
-            });
-          }
-          const callerThread = yield* requireCallingThread();
+          const callerThread = yield* requireEnabledCaller();
           const updated = yield* treeChat
             .setReaction({
               threadId: callerThread.threadId,
@@ -633,13 +570,7 @@ export const layerHandlers = McpToolAccess.toLayer(
       ),
       [TREE_CHAT_EDIT_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
-          if (!isTreeChatPanelEnvEnabled()) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Tree Chat panel is disabled on this server.",
-            });
-          }
-          const callerThread = yield* requireCallingThread();
+          const callerThread = yield* requireEnabledCaller();
           const updated = yield* treeChat
             .editNode({
               threadId: callerThread.threadId,
@@ -663,13 +594,7 @@ export const layerHandlers = McpToolAccess.toLayer(
       ),
       [TREE_CHAT_DELETE_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
-          if (!isTreeChatPanelEnvEnabled()) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Tree Chat panel is disabled on this server.",
-            });
-          }
-          const callerThread = yield* requireCallingThread();
+          const callerThread = yield* requireEnabledCaller();
           const targetIds = collectUniqueIds(params.nodeId, params.nodeIds);
           if (targetIds.length === 0) {
             return yield* new OrchestratorMcpFailure({

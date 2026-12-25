@@ -2,7 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
-import { MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  type CommandId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type TreeChatStreamEvent, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -40,11 +47,13 @@ function makeTestLayer(options?: {
   >;
   readonly sends?: Array<RecordedSend>;
   readonly createdThreads?: Set<ThreadId>;
+  readonly acceptedCommands?: Set<CommandId>;
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
   const createdThreads = options?.createdThreads ?? new Set<ThreadId>();
+  const acceptedCommands = options?.acceptedCommands ?? new Set<CommandId>();
   const now = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -70,6 +79,7 @@ function makeTestLayer(options?: {
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
+    hasAcceptedReceipt: (id) => Effect.succeed(acceptedCommands.has(id)),
     dispatchToThread: (input) => {
       sends.push({ input });
       return Effect.succeed({
@@ -182,7 +192,7 @@ it.effect(
       expect(sends[0]!.input.text).toContain("tree_chat_delete");
       expect(sends[0]!.input.text).toContain("tree_chat_reply");
 
-      // Idempotent retry with same clientRequestId does not duplicate node.
+      // A retry keeps the card and repeats the same send, in case the first one was lost.
       const retry = yield* service.postUserNode({
         threadId,
         parentIds: [],
@@ -191,6 +201,8 @@ it.effect(
       });
       expect(retry.node.id).toBe(root.node.id);
       expect(retry.node.seq).toBe(1);
+      expect(sends[1]!.input.commandId).toBe(sends[0]!.input.commandId);
+      expect(sends[1]!.input.messageId).toBe(sends[0]!.input.messageId);
 
       // Agent adds two sibling cards under root.
       const branchA = yield* service.postAssistantNode({
@@ -1034,13 +1046,15 @@ it.effect(
 );
 
 it.effect(
-  "creates a missing thread atomically on root postUserNode and rolls back only uncommitted launch failures",
+  "creates a missing thread atomically on root postUserNode and rolls back only launches that were not accepted",
   () => {
     const draftThreadId = ThreadId.make("thread-tree-draft-new");
     const postCommitThreadId = ThreadId.make("thread-tree-draft-post-commit");
     const createdThreads = new Set<ThreadId>();
+    const acceptedCommands = new Set<CommandId>();
+    const sends: Array<RecordedSend> = [];
     const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
-    let failMode: "none" | "pre-commit" | "post-commit" = "none";
+    let failMode: "none" | "pre-commit" | "lost-race" | "post-commit" = "none";
     const createThread = {
       projectId,
       title: "New thread",
@@ -1083,7 +1097,29 @@ it.effect(
       ).toBe("internal");
       expect((yield* s.getTree(draftThreadId)).nodes).toEqual([]);
 
+      // The main composer created the thread first, so the thread exists but this card's message
+      // is not in it.
+      failMode = "lost-race";
+      const raceThreadId = ThreadId.make("thread-tree-draft-race");
+      const raceInput = {
+        threadId: raceThreadId,
+        parentIds: [],
+        text: "Loses the race to create the thread",
+        createThread,
+        clientRequestId: "req-draft-race",
+      };
+      expect((yield* Effect.flip(s.postUserNode(raceInput))).code).toBe("internal");
+      expect((yield* s.getTree(raceThreadId)).nodes).toEqual([]);
+      yield* s.postUserNode(raceInput);
+      expect(launched).toHaveLength(2);
+      expect(sends.map(({ input }) => input.threadId)).toEqual([raceThreadId]);
+
       failMode = "post-commit";
+      const received = yield* s
+        .subscribe(postCommitThreadId)
+        .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
       expect(
         (yield* Effect.flip(
           s.postUserNode({
@@ -1097,6 +1133,11 @@ it.effect(
       ).toBe("internal");
       const preserved = (yield* s.getTree(postCommitThreadId)).nodes;
       expect(preserved).toHaveLength(1);
+      expect(Array.from(yield* Fiber.join(received))[1]).toMatchObject({
+        type: "node.added",
+        node: { id: preserved[0]?.id },
+      });
+      failMode = "none";
       const retried = yield* s.postUserNode({
         threadId: postCommitThreadId,
         parentIds: [],
@@ -1105,8 +1146,9 @@ it.effect(
         clientRequestId: "req-draft-post-commit",
       });
       expect(retried.node.id).toBe(preserved[0]?.id);
+      expect(launched).toHaveLength(4);
+      expect(launched[3]?.commandId).toBe(launched[2]?.commandId);
 
-      failMode = "none";
       const created = yield* s.postUserNode({
         threadId: draftThreadId,
         parentIds: [],
@@ -1114,10 +1156,10 @@ it.effect(
         createThread,
         clientRequestId: "req-draft-ok",
       });
-      expect(launched).toHaveLength(3);
-      expect(launched[2]?.threadId).toBe(draftThreadId);
-      expect(launched[2]?.projectId).toBe(projectId);
-      expect(launched[2]?.initialMessage?.text).toContain("First card succeeds");
+      expect(launched).toHaveLength(5);
+      expect(launched[4]?.threadId).toBe(draftThreadId);
+      expect(launched[4]?.projectId).toBe(projectId);
+      expect(launched[4]?.initialMessage?.text).toContain("First card succeeds");
       expect((yield* s.getTree(draftThreadId)).nodes.map((node) => node.id)).toEqual([
         created.node.id,
       ]);
@@ -1125,10 +1167,13 @@ it.effect(
       Effect.provide(
         makeTestLayer({
           enabled: true,
+          sends,
           createdThreads,
+          acceptedCommands,
           launch: (input) => {
             launched.push(input);
-            if (failMode === "pre-commit") {
+            if (failMode === "lost-race") createdThreads.add(input.threadId!);
+            if (failMode === "pre-commit" || failMode === "lost-race") {
               return Effect.fail(
                 new ThreadLaunchService.ThreadLaunchError({
                   operation: "create-thread",
@@ -1142,6 +1187,7 @@ it.effect(
             if (input.threadId !== undefined) {
               createdThreads.add(input.threadId);
             }
+            acceptedCommands.add(input.commandId);
             if (failMode === "post-commit") {
               return Effect.fail(
                 new ThreadLaunchService.ThreadLaunchError({
