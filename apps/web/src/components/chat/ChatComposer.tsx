@@ -4,7 +4,11 @@ import { composerRequiresModifier } from "@t3tools/client-runtime/composer-short
 import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { RAW_AUDIO_ESCAPE_HINT } from "../../fork/cancelledVoice";
-import { useCitationVoiceSubmission, useComposerVoiceRecordings } from "../../fork/voiceRecordings";
+import {
+  useCitationVoiceSubmission,
+  useComposerAudioAttachers,
+  useComposerRecordingUndo,
+} from "../../fork/voiceRecordings";
 import { readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -1746,19 +1750,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     removeComposerDraftImage(attachmentDraftTarget, imageId);
   };
 
-  const removeComposerFileFromDraft = (fileId: string) => {
-    if (questionAttachmentTarget && activePendingIsResponding) return;
-    // Hydrated uploads use persisted attachment ids, not queue keys.
-    const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
-    if (file) {
-      if (voiceMessageDuration(file) === null) releaseDraftAttachment(file);
-      else voiceRecordings.removeDraftRecording(file);
-    } else {
-      releaseAttachmentUpload(fileId);
-    }
-    removeComposerDraftFile(attachmentDraftTarget, fileId);
-  };
-
   const addComposerDraftReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const addComposerDraftPreviewAnnotation = useComposerDraftStore(
     (store) => store.addPreviewAnnotation,
@@ -1895,6 +1886,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? 0
       : (activeEditingQueuedAttachments?.length ?? 0),
   });
+
+  const recordingUndo = useComposerRecordingUndo({
+    environmentId,
+    attachmentDraftTarget,
+    attachmentTargetKey,
+    questionAttachmentTarget,
+    composerFiles,
+    activeEditingQueuedAttachments,
+    activeRemovedEditingQueuedAttachments,
+    isDictationDisabled: () => dictationDisabled,
+    isSendBusy,
+    composerSendHeld,
+    isEditorFrozen: () => speechInput.freezesEditor,
+    countReservedAttachments,
+    addComposerFilesToDraft,
+    setPrompt,
+    onRemoveEditingQueuedAttachment,
+    onRestoreEditingQueuedAttachment,
+  });
+  const removeComposerFileFromDraft = (fileId: string) => {
+    if (questionAttachmentTarget && activePendingIsResponding) return;
+    // Hydrated uploads use persisted attachment ids, not queue keys.
+    const file = composerFilesRef.current.find((candidate) => candidate.id === fileId);
+    if (file) {
+      if (voiceMessageDuration(file) === null) releaseDraftAttachment(file);
+      else recordingUndo.removeDraftRecording(file);
+    } else {
+      releaseAttachmentUpload(fileId);
+    }
+    removeComposerDraftFile(attachmentDraftTarget, fileId);
+  };
 
   const answeringPendingQuestion = activePendingProgress !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared prompt ref in step with the committed draft prompt for imperative handlers
@@ -2256,7 +2278,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     for (const fileId of attachmentChanges.filesToRemove) {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
       if (!fromHistory && file && voiceMessageDuration(file) !== null)
-        voiceRecordings.removeEditorDraftRecording(file, previousPrompt, nextPrompt);
+        recordingUndo.removeEditorDraftRecording(file, previousPrompt, nextPrompt);
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
@@ -2264,7 +2286,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       if (fromHistory) onRemoveEditingQueuedAttachment(attachmentId);
-      else voiceRecordings.removeQueuedAttachment(attachmentId, previousPrompt, nextPrompt);
+      else recordingUndo.removeQueuedAttachment(attachmentId, previousPrompt, nextPrompt);
     }
     for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
       onRestoreEditingQueuedAttachment?.(attachment);
@@ -2493,9 +2515,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     shown: !hiddenThread,
   });
   const onHangUpLiveVoice = useLiveVoiceHangUp(environmentId, activeThreadId);
+  const audioAttachers = useComposerAudioAttachers({
+    environmentId,
+    composerDraftTarget,
+    composerContextRecords,
+    pendingThreadImportsRef,
+    composerEditorRef,
+    readComposerSnapshot,
+    countReservedAttachments,
+    stageComposerAttachments: (files, options) => stageComposerAttachments(files, options),
+  });
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio: (wav) => voiceRecordings.attachLiveAudio(wav, null),
+    attachAudio: (wav) => audioAttachers.attachLiveAudio(wav, null),
     attachAudioOnCancel: true,
     retryFailedAudio: true,
     environmentId,
@@ -2518,7 +2550,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
-          attachStoredAudio: (wav) => voiceRecordings.attachStoredAudio(wav, null),
+          attachStoredAudio: (wav) => audioAttachers.attachStoredAudio(wav, null),
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },
@@ -4004,31 +4036,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
-  const voiceRecordings = useComposerVoiceRecordings({
-    environmentId,
-    composerDraftTarget,
-    attachmentDraftTarget,
-    attachmentTargetKey,
-    questionAttachmentTarget,
-    composerFiles,
-    composerContextRecords,
-    activeEditingQueuedAttachments,
-    activeRemovedEditingQueuedAttachments,
-    pendingThreadImportsRef,
-    composerEditorRef,
-    dictationDisabled,
-    isSendBusy,
-    composerSendHeld,
-    freezesEditor: speechInput.freezesEditor,
-    readComposerSnapshot,
-    countReservedAttachments,
-    stageComposerAttachments,
-    addComposerFilesToDraft,
-    setPrompt,
-    onRemoveEditingQueuedAttachment,
-    onRestoreEditingQueuedAttachment,
-  });
-
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
@@ -5431,7 +5438,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     attachments={queuedTiles}
                     environmentId={environmentId}
                     onOpen={onFileOpen}
-                    onRemove={voiceRecordings.removeQueuedAttachment}
+                    onRemove={recordingUndo.removeQueuedAttachment}
                   />
                 )}
                 {composerAttachmentMediaRow}
@@ -5494,8 +5501,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         ? undefined
                         : {
                             accepted: acceptsAudio,
-                            attach: voiceRecordings.attachLiveAudio,
-                            attachStored: voiceRecordings.attachStoredAudio,
+                            attach: audioAttachers.attachLiveAudio,
+                            attachStored: audioAttachers.attachStoredAudio,
                           }
                     }
                     onPaste={onComposerPasteStable}

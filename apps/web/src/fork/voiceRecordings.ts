@@ -171,27 +171,21 @@ export function useCitationVoiceSubmission(ownerScope: string) {
   };
 }
 
-export function useComposerVoiceRecordings(input: {
+function throwAttachmentCapacityError(m: ReturnType<typeof useMessages>): never {
+  throw new VoiceTranscriptionError({
+    code: "unavailable",
+    message: m(
+      msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+    ),
+  });
+}
+
+export function useComposerAudioAttachers(input: {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ComposerThreadTarget;
-  readonly attachmentDraftTarget: ComposerThreadTarget;
-  readonly attachmentTargetKey: string;
-  readonly questionAttachmentTarget: string | null;
-  readonly composerFiles: ReadonlyArray<ComposerFileAttachment>;
   readonly composerContextRecords: ComposerDraftContextRecords;
-  readonly activeEditingQueuedAttachments: ReadonlyArray<{
-    readonly attachment: ChatAttachment;
-    readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
-  }> | null;
-  readonly activeRemovedEditingQueuedAttachments:
-    | ReadonlyArray<QueuedAttachmentContextBinding>
-    | undefined;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
-  readonly dictationDisabled: boolean;
-  readonly isSendBusy: boolean;
-  readonly composerSendHeld: boolean;
-  readonly freezesEditor: boolean;
   readonly readComposerSnapshot: () => { readonly value: string };
   readonly countReservedAttachments: () => number;
   readonly stageComposerAttachments: (
@@ -202,34 +196,12 @@ export function useComposerVoiceRecordings(input: {
         | undefined;
     },
   ) => Promise<{ readonly staged: number }>;
-  readonly addComposerFilesToDraft: (
-    files: ComposerFileAttachment[],
-    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
-  ) => { readonly committedIds: ReadonlyArray<string> };
-  readonly setPrompt: (nextPrompt: string) => void;
-  readonly onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
-  readonly onRestoreEditingQueuedAttachment: ((attachment: ChatAttachment) => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
-
-  const throwCapacityError = (): never => {
-    throw new VoiceTranscriptionError({
-      code: "unavailable",
-      message: m(
-        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-      ),
-    });
-  };
-
-  const assertAttachmentCapacity = () => {
-    if (input.countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      throwCapacityError();
-    }
-  };
 
   const attachRecordedAudio = async (
     wav: Uint8Array<ArrayBuffer>,
@@ -245,7 +217,9 @@ export function useComposerVoiceRecordings(input: {
     citation: AssistantCitationOccurrence | null,
   ) =>
     attachRecordedAudio(wav, async (file) => {
-      assertAttachmentCapacity();
+      if (input.countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        throwAttachmentCapacityError(m);
+      }
       const offset =
         citation &&
         assistantCitationRecordingOffset(
@@ -283,7 +257,7 @@ export function useComposerVoiceRecordings(input: {
         (input.pendingThreadImportsRef.current.get(liveKey) ?? 0) +
         (queuedEdit?.existingAttachments.length ?? 0);
       if (reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-        throwCapacityError();
+        throwAttachmentCapacityError(m);
       }
       const attachment = createComposerFileAttachment(file);
       const { committedIds } = addComposerDraftFiles(live, [attachment], { allowDuplicates: true });
@@ -317,6 +291,39 @@ export function useComposerVoiceRecordings(input: {
       return true;
     });
 
+  return { attachLiveAudio, attachStoredAudio };
+}
+
+export function useComposerRecordingUndo(input: {
+  readonly environmentId: EnvironmentId;
+  readonly attachmentDraftTarget: ComposerThreadTarget;
+  readonly attachmentTargetKey: string;
+  readonly questionAttachmentTarget: string | null;
+  readonly composerFiles: ReadonlyArray<ComposerFileAttachment>;
+  readonly activeEditingQueuedAttachments: ReadonlyArray<{
+    readonly attachment: ChatAttachment;
+    readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
+  }> | null;
+  readonly activeRemovedEditingQueuedAttachments:
+    | ReadonlyArray<QueuedAttachmentContextBinding>
+    | undefined;
+  readonly isDictationDisabled: () => boolean;
+  readonly isSendBusy: boolean;
+  readonly composerSendHeld: boolean;
+  readonly isEditorFrozen: () => boolean;
+  readonly countReservedAttachments: () => number;
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
+  ) => { readonly committedIds: ReadonlyArray<string> };
+  readonly setPrompt: (nextPrompt: string) => void;
+  readonly onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
+  readonly onRestoreEditingQueuedAttachment: ((attachment: ChatAttachment) => void) | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
+
   const undoRemovedRecording = useRecordingUndo({
     key: input.attachmentTargetKey,
     environmentId: input.environmentId,
@@ -325,8 +332,8 @@ export function useComposerVoiceRecordings(input: {
         resolveLiveComposerDraftTarget(input.attachmentDraftTarget) ?? input.attachmentDraftTarget,
       ),
     restore: async (file, placement) => {
-      if (input.dictationDisabled) throw new Error(gt`This draft is no longer available.`);
-      if (input.isSendBusy || input.composerSendHeld || input.freezesEditor) {
+      if (input.isDictationDisabled()) throw new Error(gt`This draft is no longer available.`);
+      if (input.isSendBusy || input.composerSendHeld || input.isEditorFrozen()) {
         throw new Error(m(msg("Still sending your previous message.")));
       }
       const queued = input.activeEditingQueuedAttachments ?? [];
@@ -335,7 +342,9 @@ export function useComposerVoiceRecordings(input: {
         queued.some((entry) => entry.attachment.id === file.id)
       )
         return;
-      assertAttachmentCapacity();
+      if (input.countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        throwAttachmentCapacityError(m);
+      }
       if ("file" in file) {
         const { committedIds } = input.addComposerFilesToDraft([file], {
           allowDuplicates: true,
@@ -428,8 +437,6 @@ export function useComposerVoiceRecordings(input: {
   };
 
   return {
-    attachLiveAudio,
-    attachStoredAudio,
     removeDraftRecording,
     removeEditorDraftRecording,
     removeQueuedAttachment,

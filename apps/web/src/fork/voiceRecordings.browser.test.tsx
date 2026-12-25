@@ -37,7 +37,8 @@ import { useRecordingUndo } from "./cancelledVoice";
 import {
   assistantCitationRecordingOffset,
   useCitationVoiceSubmission,
-  useComposerVoiceRecordings,
+  useComposerAudioAttachers,
+  useComposerRecordingUndo,
 } from "./voiceRecordings";
 
 const ENV_ID = EnvironmentId.make("environment");
@@ -145,27 +146,6 @@ function cleanDrafts(...targets: Array<typeof THREAD_A>) {
   };
 }
 
-function createRecordingHookBaseProps(
-  target: typeof THREAD_A | ReturnType<typeof queuedRunEditDraftId>,
-  editorRef: React.RefObject<ComposerPromptEditorHandle | null>,
-  pendingThreadImportsRef: React.RefObject<Map<string, number>>,
-) {
-  return {
-    environmentId: ENV_ID,
-    composerDraftTarget: target,
-    attachmentDraftTarget: target,
-    attachmentTargetKey: composerTargetKey(target),
-    questionAttachmentTarget: null,
-    pendingThreadImportsRef,
-    composerEditorRef: editorRef,
-    dictationDisabled: false,
-    isSendBusy: false,
-    composerSendHeld: false,
-    freezesEditor: false,
-    stageComposerAttachments: async () => ({ staged: 1 }),
-  };
-}
-
 describe("voice recordings regressions", () => {
   it("1123: never discards a recording restored via Ctrl+Z or Undo when notices expire", async () => {
     using toasts = captureToasts();
@@ -255,21 +235,21 @@ describe("voice recordings regressions", () => {
       .getState()
       .addFiles(THREAD_A, [first, second], { allowDuplicates: true, appendReference: true });
 
-    let recordings!: ReturnType<typeof useComposerVoiceRecordings>;
+    let recordingUndo!: ReturnType<typeof useComposerRecordingUndo>;
     function Harness() {
-      const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
-      const pendingThreadImportsRef = useRef(new Map<string, number>());
       const draft = useComposerDraftStore((state) => state.getComposerDraft(THREAD_A));
-      recordings = useComposerVoiceRecordings({
-        ...createRecordingHookBaseProps(THREAD_A, editorRef, pendingThreadImportsRef),
+      recordingUndo = useComposerRecordingUndo({
+        environmentId: ENV_ID,
+        attachmentDraftTarget: THREAD_A,
+        attachmentTargetKey: composerTargetKey(THREAD_A),
+        questionAttachmentTarget: null,
         composerFiles: draft?.files ?? [],
-        composerContextRecords: composerContextRecordsFromDraft({
-          terminalContexts: [],
-          files: draft?.files ?? [],
-        }),
         activeEditingQueuedAttachments: null,
         activeRemovedEditingQueuedAttachments: undefined,
-        readComposerSnapshot: () => ({ value: draft?.prompt ?? "" }),
+        isDictationDisabled: () => false,
+        isSendBusy: false,
+        composerSendHeld: false,
+        isEditorFrozen: () => false,
         countReservedAttachments: () => draft?.files.length ?? 0,
         addComposerFilesToDraft: (files, options) =>
           useComposerDraftStore.getState().addFiles(THREAD_A, files, options),
@@ -282,7 +262,7 @@ describe("voice recordings regressions", () => {
 
     await using _screen = await render(<Harness />);
     await act(async () => {
-      recordings.removeDraftRecording(first);
+      recordingUndo.removeDraftRecording(first);
       useComposerDraftStore.getState().removeFile(THREAD_A, first.id);
     });
     await vi.waitFor(() => expect(toasts.entries).toHaveLength(1));
@@ -314,7 +294,7 @@ describe("voice recordings regressions", () => {
     );
 
     let editHandle!: ReturnType<typeof useQueuedRunEdit>;
-    let recordingsHandle!: ReturnType<typeof useComposerVoiceRecordings>;
+    let attachersHandle!: ReturnType<typeof useComposerAudioAttachers>;
 
     function Harness() {
       const promptRef = useRef("");
@@ -345,18 +325,15 @@ describe("voice recordings regressions", () => {
         promptRef,
         composerRef,
       });
-      recordingsHandle = useComposerVoiceRecordings({
-        ...createRecordingHookBaseProps(editHandle.draftTarget, editorRef, pendingThreadImportsRef),
-        composerFiles: [],
+      attachersHandle = useComposerAudioAttachers({
+        environmentId: ENV_ID,
+        composerDraftTarget: editHandle.draftTarget,
         composerContextRecords: new Map(),
-        activeEditingQueuedAttachments: editHandle.editingAttachments,
-        activeRemovedEditingQueuedAttachments: editHandle.removedEditingAttachments,
+        pendingThreadImportsRef,
+        composerEditorRef: editorRef,
         readComposerSnapshot: () => ({ value: "" }),
         countReservedAttachments: () => editHandle.editingAttachments?.length ?? 0,
-        addComposerFilesToDraft: () => ({ committedIds: [] }),
-        setPrompt: () => {},
-        onRemoveEditingQueuedAttachment: editHandle.removeEditingAttachment,
-        onRestoreEditingQueuedAttachment: editHandle.restoreEditingAttachment,
+        stageComposerAttachments: async () => ({ staged: 1 }),
       });
       return null;
     }
@@ -375,7 +352,7 @@ describe("voice recordings regressions", () => {
       });
     });
 
-    await expect(recordingsHandle.attachStoredAudio(WAV, null)).rejects.toBeInstanceOf(
+    await expect(attachersHandle.attachStoredAudio(WAV, null)).rejects.toBeInstanceOf(
       VoiceTranscriptionError,
     );
     const storedAfterReject = useComposerDraftStore.getState().getComposerDraft(editTarget);
@@ -386,7 +363,7 @@ describe("voice recordings regressions", () => {
       editHandle.removeEditingAttachment("att-0");
     });
     await act(async () => {
-      await recordingsHandle.attachStoredAudio(WAV, null);
+      await attachersHandle.attachStoredAudio(WAV, null);
     });
     const storedAfterRetry = useComposerDraftStore.getState().getComposerDraft(editTarget);
     expect(storedAfterRetry?.files).toHaveLength(1);
