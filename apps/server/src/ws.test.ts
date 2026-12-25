@@ -148,6 +148,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
+import { MAX_CHANGED_AGGREGATES } from "./orchestration-v2/ShellChangeLog.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -1184,12 +1185,12 @@ it.effect(
         { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
 
-      // Evicting the cursor from ShellChangeLog (> 50 distinct keys) forces snapshot-required or an
-      // authoritative snapshot without throughSequence.
+      // Evicting the cursor from ShellChangeLog (> MAX_CHANGED_AGGREGATES distinct keys) forces
+      // snapshot-required or an authoritative snapshot without throughSequence.
       const evictedHead = yield* sql.withTransaction(
         Effect.gen(function* () {
           let last = afterLongFiltered;
-          for (let index = 0; index < 51; index++) {
+          for (let index = 0; index < MAX_CHANGED_AGGREGATES + 1; index++) {
             const evictProjectId = ProjectId.make(`project:evict:${index}`);
             const version = nextVersion++;
             const [row] = yield* sql<{ sequence: number }>`

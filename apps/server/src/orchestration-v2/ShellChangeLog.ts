@@ -2,15 +2,16 @@ import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import {
+  SHELL_EVENT_BATCH_SIZE,
   isSubagentTranscriptEvent,
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./ShellStream.ts";
 
-// A changed row costs what a snapshot row does, about 1.6 KB decoded. A busy host's trimmed
-// snapshot (the 25 newest settled threads plus every open one) is about 50 rows, so a cursor with
-// more changes after it takes the snapshot. One replay batch reads all of them.
-const MAX_CHANGED_AGGREGATES = 50;
+// Bounded in-memory index of the most recently changed aggregates. Matches `SHELL_EVENT_BATCH_SIZE`
+// so one replay batch reads and frames every changed row with `synchronized`, while larger deltas
+// fall back to a snapshot.
+export const MAX_CHANGED_AGGREGATES = SHELL_EVENT_BATCH_SIZE;
 
 type ProjectChange = Extract<ShellApplicationEvent, { readonly aggregateKind: "project" }>;
 

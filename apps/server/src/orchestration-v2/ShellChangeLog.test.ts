@@ -2,7 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import * as Effect from "effect/Effect";
 
-import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
+import {
+  MAX_CHANGED_AGGREGATES,
+  makeShellChangeLog,
+  shellReplayFromChanges,
+} from "./ShellChangeLog.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
   coalesceShellApplicationEvents,
@@ -180,5 +184,35 @@ describe("planShellResume", () => {
       // A cursor past the log's head.
       expect(yield* overBudget(1_004, 1_010)).toBe("snapshot");
     }),
+  );
+
+  it.effect(
+    "resumes up to MAX_CHANGED_AGGREGATES changed threads across >1,000 events and falls back past the cap",
+    () =>
+      Effect.gen(function* () {
+        const log = makeShellChangeLog();
+        const cursor = 100;
+        log.record([threadEvent(cursor, "thread:baseline", "run.updated")]);
+
+        const gapEvents = 1_500;
+        const events: Array<ApplicationStoredEvent> = [];
+        for (let index = 0; index < gapEvents; index++) {
+          const threadIndex = index % MAX_CHANGED_AGGREGATES;
+          events.push(threadEvent(cursor + 1 + index, `thread:${threadIndex}`, "run.updated"));
+        }
+        log.record(events);
+        const head = cursor + gapEvents;
+
+        const atCap = yield* plan(log, cursor, head);
+        expect(atCap.kind).toBe("changes");
+        if (atCap.kind === "changes") {
+          expect(atCap.throughSequence).toBe(head);
+          expect(atCap.changes).toHaveLength(MAX_CHANGED_AGGREGATES);
+        }
+
+        // One additional distinct key past MAX_CHANGED_AGGREGATES evicts the oldest key after cursor.
+        log.record([threadEvent(head + 1, "thread:overflow", "run.updated")]);
+        expect((yield* plan(log, cursor, head + 1)).kind).toBe("snapshot");
+      }),
   );
 });
