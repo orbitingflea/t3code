@@ -5,7 +5,7 @@ import { parseUrl } from "@t3tools/shared/url";
 import { PlusIcon } from "lucide-react";
 import { useId, useState } from "react";
 
-import { sourceIdFromUrl } from "../../components/settings/AddUsageLimitSourceDialog.logic";
+import { usageSourceId } from "@t3tools/client-runtime/usage-sources";
 import { SecretSourceInput, useSecretSources } from "../../components/settings/SecretSourceInput";
 import { Button } from "../../components/ui/button";
 import {
@@ -97,7 +97,7 @@ function AddQuotaPoolDialog({
 
   const save = () => {
     if (!canSave) return;
-    const id = sourceIdFromUrl(trimmedUrl, sources, "pool");
+    const id = usageSourceId(trimmedUrl, sources, "pool");
     updateSettings({
       usageLimitSources: {
         [id]: {

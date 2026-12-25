@@ -1,8 +1,5 @@
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
 import { AUTO_HIDE_COPY, PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
-=======
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,

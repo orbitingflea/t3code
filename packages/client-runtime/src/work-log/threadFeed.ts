@@ -1502,14 +1502,13 @@ export function threadFeedEntryMatchesSource(
   sourceId: string,
 ): boolean {
   if (entry.type === "message") return entry.id === sourceId;
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
-  if (entry.type === "sent-message" || entry.type === "spoken-message") {
+  if (
+    entry.type === "sent-message" ||
+    entry.type === "spoken-message" ||
+    entry.type === "html-render"
+  ) {
     return entry.itemId === sourceId;
   }
-=======
-  if (entry.type === "sent-message" || entry.type === "html-render")
-    return entry.itemId === sourceId;
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
   return item?.type === "proposed_plan" && item.id === sourceId;

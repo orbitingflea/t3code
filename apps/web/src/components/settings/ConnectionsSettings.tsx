@@ -154,17 +154,7 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
-import {
-  AccessRevokeDialog,
-  deviceRevokeRun,
-  otherClientsRevokeRun,
-  type RevokeStep,
-  sessionRevokeRun,
-} from "./AccessRevokeDialog";
 import { OpenInClientAppRow } from "../../fork/openInClientApp/OpenInClientAppRow";
-=======
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];

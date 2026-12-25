@@ -2403,11 +2403,6 @@ it.effect(
     }),
 );
 
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
-it.effect.each([false, true])(
-  "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close (Bash limits %s)",
-  (supportsLimits) =>
-=======
 it.effect("a pull request watch started by the current run counts as a pending wake", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -2548,10 +2543,9 @@ it.effect("a pull request watch started by the current run counts as a pending w
   }),
 );
 
-it.effect(
-  "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",
-  () =>
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+it.effect.each([false, true])(
+  "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close (Bash limits %s)",
+  (supportsLimits) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<

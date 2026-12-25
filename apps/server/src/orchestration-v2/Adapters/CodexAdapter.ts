@@ -2012,11 +2012,8 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
       ...(bash ? BASH_PROVIDERS.codex.threadConfig : {}),
-=======
       ...(input.mcpToolRefresh ? CODEX_MCP_TOOL_REFRESH_CONFIG : {}),
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
       ...(!input.backgroundCompaction
         ? {}
         : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
@@ -10411,15 +10408,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
+              Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) =>
                 Effect.gen(function* () {
                   const response = yield* client.request("thread/start", {
-=======
-              Effect.flatMap(([[mcpSession, mcpServerNames], models, backgroundCompaction]) =>
-                client
-                  .request("thread/start", {
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
                     ...codexThreadRuntimeParams({
                       backgroundCompaction,
                       lateBackgroundCompaction: supportsCompactionThreshold,

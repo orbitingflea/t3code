@@ -627,7 +627,7 @@ const TREE_CHAT_MARKDOWN_COMPONENTS: NonNullable<
       return <pre {...props}>{children}</pre>;
     }
     const language = extractFenceLanguage(codeBlock.className);
-    const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
+    const fenceTitle = extractFenceTitle(extractPreCodeMeta(node, scope.text));
 
     if (isRichJsonFenceLanguage(language)) {
       const richBlock = parseTreeChatRichBlock(codeBlock.code);

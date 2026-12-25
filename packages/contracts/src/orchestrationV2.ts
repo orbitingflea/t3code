@@ -1476,7 +1476,6 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
   acpPromptDelivery: Schema.optional(OrchestrationV2AcpPromptDelivery),
   pendingWakeFailure: Schema.optional(
     Schema.NullOr(
@@ -1487,7 +1486,7 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
         threadDisposition: Schema.Literals(["reusable", "broken"]),
       }),
     ),
-=======
+  ),
   /** Digests of the T3 instructions already in this native conversation's history. */
   deliveredInstructions: Schema.optional(
     Schema.Struct({
@@ -1495,7 +1494,6 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       instructions: Schema.optional(Schema.String),
       runtimeInstructions: Schema.optional(Schema.String),
     }),
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
   ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =

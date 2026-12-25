@@ -14,15 +14,10 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2LimitRecovery,
-=======
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   OrchestrationV2DispatchCommandError,
-  orchestrationV2RunWorkStartedAt,
-  WORKSPACE_MISSING_ERROR_CODE,
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2LimitRecovery,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderGoal,
@@ -49,11 +44,8 @@ import {
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
-=======
 import * as Schema from "effect/Schema";
 
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
 import {
   type EnvironmentThreadShell,
   type ThreadRunSummary,

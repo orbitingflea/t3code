@@ -71,13 +71,8 @@ export function UsageProviderSettings({
           <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
-<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
             const kindLabel =
-              quotaPoolKindLabel(source.kind) ??
-              (source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME);
-=======
-            const kindLabel = usageSourceKindLabel(source.kind, m);
->>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
+              quotaPoolKindLabel(source.kind) ?? usageSourceKindLabel(source.kind, m);
             const label = source.label?.trim() || source.url;
             return (
               <SettingsRow
