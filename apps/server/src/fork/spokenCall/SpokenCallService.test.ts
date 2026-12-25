@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { SpokenCallClientId, type SpokenCallStreamEvent } from "@t3tools/contracts/fork/spokenCall";
 import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -10,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as SpokenCallService from "./SpokenCallService.ts";
@@ -156,6 +156,7 @@ describe("SpokenCallService", () => {
       expect(playEvent.type).toBe("play");
 
       yield* Fiber.interrupt(subFiber);
+      yield* TestClock.adjust("2 seconds");
 
       const result = yield* Fiber.join(speakFiber);
       expect(result.spokenMessage.status).toBe("interrupted");
@@ -241,7 +242,11 @@ describe("SpokenCallService", () => {
         expect(yield* Queue.take(eventsA)).toEqual({ type: "ready" });
 
         const firstSpeak = yield* service
-          .speak({ threadId: THREAD_ID, text: "Old client audio.", afterMessageId: latest })
+          .speak({
+            threadId: THREAD_ID,
+            text: "Old client audio. More of it.",
+            afterMessageId: latest,
+          })
           .pipe(Effect.forkChild);
         const firstPlay = yield* Queue.take(eventsA);
         if (firstPlay.type !== "play") throw new Error("Expected play event");
@@ -257,8 +262,20 @@ describe("SpokenCallService", () => {
           utteranceId: firstPlay.utteranceId,
         });
 
+        yield* service.reportPlayback({
+          threadId: THREAD_ID,
+          clientId: CLIENT_ID,
+          utteranceId: firstPlay.utteranceId,
+          outcome: "interrupted",
+          spokenSentenceCount: 1,
+          interruptReason: "superseded",
+        });
         const firstResult = yield* Fiber.join(firstSpeak);
-        expect(firstResult.spokenMessage.interruptReason).toBe("superseded");
+        expect(firstResult.spokenMessage).toMatchObject({
+          interruptReason: "superseded",
+          heardCount: 1,
+          totalSentences: 2,
+        });
 
         const secondSpeak = yield* service
           .speak({ threadId: THREAD_ID, text: "New client audio.", afterMessageId: latest })
@@ -281,30 +298,6 @@ describe("SpokenCallService", () => {
         yield* Fiber.interrupt(subB);
       }).pipe(Effect.provide(makeServiceLayer(() => MessageId.make("msg-1")))),
   );
-
-  it("ignores human user messages whose queued runs were cancelled", () => {
-    const msg1 = {
-      id: MessageId.make("msg-1"),
-      role: "user" as const,
-      createdBy: "user" as const,
-      createdAt: DateTime.makeUnsafe("2026-12-24T00:00:01.000Z"),
-    };
-    const msg2 = {
-      id: MessageId.make("msg-2"),
-      role: "user" as const,
-      createdBy: "user" as const,
-      createdAt: DateTime.makeUnsafe("2026-12-24T00:00:02.000Z"),
-    };
-    expect(
-      SpokenCallService.selectLatestHumanUserMessageId(
-        [msg1, msg2],
-        [
-          { userMessageId: msg1.id, status: "running" },
-          { userMessageId: msg2.id, status: "cancelled" },
-        ],
-      ),
-    ).toBe(msg1.id);
-  });
 });
 
 const layerSqlBackedService = SpokenCallService.layer.pipe(
@@ -332,7 +325,7 @@ const insertMsg = (
   const payload = { id, role, createdBy: "user", createdAt, ...extra };
   return sql`INSERT INTO orchestration_v2_projection_messages (
     message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
-  ) VALUES (${id}, ${threadId}, ${null}, ${null}, ${role}, 0, ${createdAt}, ${createdAt}, ${JSON.stringify(payload)})`;
+  ) VALUES (${id}, ${threadId}, ${extra.runId ?? null}, ${null}, ${role}, 0, ${createdAt}, ${createdAt}, ${JSON.stringify(payload)})`;
 };
 
 const insertRun = (
@@ -341,14 +334,13 @@ const insertRun = (
   runId: string,
   ordinal: number,
   status: string,
-  userMessageId: string,
 ) =>
   sql`INSERT INTO orchestration_v2_projection_runs (
     run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id,
     status, requested_at, completed_at, payload_json
   ) VALUES (
     ${runId}, ${threadId}, ${ordinal}, 'codex', 'codex', ${null},
-    ${status}, '2026-12-25T00:00:00.000Z', ${null}, ${JSON.stringify({ id: runId, userMessageId })}
+    ${status}, '2026-12-25T00:00:00.000Z', ${null}, ${JSON.stringify({ id: runId })}
   )`;
 
 const insertUserItem = (
@@ -407,18 +399,25 @@ const assertAccepted = (threadId: ThreadId, afterMessageId: MessageId) =>
 
 describe("SpokenCallService SQLite lookup", () => {
   it.effect(
-    "filters non-human, silent, and cancelled-only user messages while keeping retried messages",
+    "filters non-human, silent, and cancelled messages while keeping one sent into the running turn",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const threadId = ThreadId.make("thread-sql-filter");
         yield* insertThread(sql, threadId);
-        yield* insertMsg(sql, threadId, "msg-older", "2026-12-25T00:00:01.000Z");
-        yield* insertMsg(sql, threadId, "msg-retried", "2026-12-25T00:00:02.000Z");
-        yield* insertRun(sql, threadId, "run-1", 1, "cancelled", "msg-retried");
-        yield* insertRun(sql, threadId, "run-2", 2, "completed", "msg-retried");
-        yield* insertMsg(sql, threadId, "msg-cancelled-only", "2026-12-25T00:00:03.000Z");
-        yield* insertRun(sql, threadId, "run-3", 3, "cancelled", "msg-cancelled-only");
+        yield* insertRun(sql, threadId, "run-1", 1, "running");
+        yield* insertMsg(sql, threadId, "msg-older", "2026-12-25T00:00:01.000Z", {
+          runId: "run-1",
+        });
+        // Queued on run 2, then sent into run 1: run 2 is cancelled and the message moves.
+        yield* insertRun(sql, threadId, "run-2", 2, "cancelled");
+        yield* insertMsg(sql, threadId, "msg-steered", "2026-12-25T00:00:02.000Z", {
+          runId: "run-1",
+        });
+        yield* insertRun(sql, threadId, "run-3", 3, "cancelled");
+        yield* insertMsg(sql, threadId, "msg-cancelled", "2026-12-25T00:00:03.000Z", {
+          runId: "run-3",
+        });
         yield* insertMsg(sql, threadId, "msg-agent", "2026-12-25T00:00:04.000Z", {
           createdBy: "agent",
         });
@@ -441,7 +440,7 @@ describe("SpokenCallService SQLite lookup", () => {
           role: "assistant",
         });
 
-        yield* assertAccepted(threadId, MessageId.make("msg-retried"));
+        yield* assertAccepted(threadId, MessageId.make("msg-steered"));
       }).pipe(Effect.provide(layerSqlBackedService)),
   );
 

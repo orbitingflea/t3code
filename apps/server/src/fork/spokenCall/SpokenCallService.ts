@@ -13,14 +13,7 @@ import {
   type SpokenCallStreamEvent,
   type SpokenCallSubscribeInput,
 } from "@t3tools/contracts/fork/spokenCall";
-import {
-  isSilentTriggerMessageId,
-  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
-} from "@t3tools/contracts/fork/threadSendOptions";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
+import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   resolveSpokenCallCutoff,
@@ -28,9 +21,7 @@ import {
 } from "@t3tools/shared/fork/spokenCallSentences";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -39,6 +30,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 const DEFAULT_PLAYBACK_TIMEOUT_MS = 5 * 60 * 1000;
+/** How long a client that lost the call may take to say how much of the speech was heard. */
+const FINAL_REPORT_GRACE = "2 seconds";
 
 interface PlaybackResolution {
   readonly outcome: SpokenCallPlaybackOutcome;
@@ -97,57 +90,6 @@ export interface MakeSpokenCallServiceOptions {
   ) => Effect.Effect<MessageId | undefined, SpokenCallError>;
 }
 
-type SpokenCallMessageCandidate = Pick<
-  OrchestrationV2ConversationMessage,
-  | "id"
-  | "role"
-  | "createdBy"
-  | "createdAt"
-  | "scheduledTaskId"
-  | "notification"
-  | "delegatedCompletion"
->;
-
-function isHumanUserMessage(message: SpokenCallMessageCandidate): boolean {
-  return (
-    message.role === "user" &&
-    message.createdBy === "user" &&
-    message.scheduledTaskId === undefined &&
-    message.notification === undefined &&
-    message.delegatedCompletion === undefined &&
-    !isSilentTriggerMessageId(message.id)
-  );
-}
-
-export function selectLatestHumanUserMessageId(
-  messages: ReadonlyArray<SpokenCallMessageCandidate>,
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "userMessageId" | "status">> = [],
-): MessageId | undefined {
-  const cancelledOnlyMessageIds = new Set<MessageId>();
-  const activeOrDeliveredMessageIds = new Set<MessageId>();
-  for (const run of runs) {
-    if (run.status === "cancelled") {
-      cancelledOnlyMessageIds.add(run.userMessageId);
-    } else {
-      activeOrDeliveredMessageIds.add(run.userMessageId);
-    }
-  }
-  let latestId: MessageId | undefined;
-  let latestEpoch = Number.NEGATIVE_INFINITY;
-  for (const message of messages) {
-    if (!isHumanUserMessage(message)) continue;
-    if (cancelledOnlyMessageIds.has(message.id) && !activeOrDeliveredMessageIds.has(message.id)) {
-      continue;
-    }
-    const epoch = DateTime.toEpochMillis(message.createdAt);
-    if (epoch >= latestEpoch) {
-      latestEpoch = epoch;
-      latestId = message.id;
-    }
-  }
-  return latestId;
-}
-
 function excerptSentence(text: string): string {
   const compact = text.replace(/\s+/g, " ").trim();
   if (compact.length <= 120) return compact;
@@ -191,14 +133,8 @@ const resolveLatestHumanUserMessageIdFromSql = Effect.fn(
   "SpokenCallService.resolveLatestHumanUserMessageIdFromSql",
 )(function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
   const silentGlob = `${SILENT_TRIGGER_MESSAGE_ID_PREFIX}*`;
-  const cancelledCte = sql`
-    WITH cancelled_ids AS (
-      SELECT DISTINCT json_extract(payload_json, '$.userMessageId') AS user_message_id
-      FROM orchestration_v2_projection_runs
-        INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-      WHERE thread_id = ${threadId} AND status = 'cancelled'
-    )
-  `;
+  // Sending a queued message into the running turn cancels its own run and moves it to that turn's,
+  // so only the run a message is on now tells whether it was cancelled.
   const eligibleHumanMessageWhere = sql`
     m.thread_id = ${threadId}
     AND m.role = 'user'
@@ -207,16 +143,9 @@ const resolveLatestHumanUserMessageIdFromSql = Effect.fn(
     AND json_type(m.payload_json, '$.scheduledTaskId') IS NULL
     AND json_type(m.payload_json, '$.notification') IS NULL
     AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
-    AND (
-      m.message_id NOT IN (
-        SELECT user_message_id FROM cancelled_ids WHERE user_message_id IS NOT NULL
-      )
-      OR EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs AS r
-        WHERE r.thread_id = ${threadId}
-          AND r.status <> 'cancelled'
-          AND json_extract(r.payload_json, '$.userMessageId') = m.message_id
-      )
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs AS run
+      WHERE run.run_id = m.run_id AND run.status = 'cancelled'
     )
   `;
 
@@ -225,7 +154,6 @@ const resolveLatestHumanUserMessageIdFromSql = Effect.fn(
       readonly message_id: string | null;
       readonly created_at: string | null;
     }>`
-      ${cancelledCte}
       SELECT msg.message_id, msg.created_at
       FROM orchestration_v2_projection_threads AS thread
       LEFT JOIN (
@@ -254,7 +182,6 @@ const resolveLatestHumanUserMessageIdFromSql = Effect.fn(
       readonly message_id: string;
       readonly ordinal: number | null;
     }>`
-      ${cancelledCte}
       SELECT
         m.message_id,
         (
@@ -286,6 +213,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
   options?: MakeSpokenCallServiceOptions,
 ) {
   const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const scope = yield* Effect.scope;
   const playbackTimeoutMs = options?.playbackTimeoutMs ?? DEFAULT_PLAYBACK_TIMEOUT_MS;
 
   const subscribersByThread = new Map<ThreadId, ActiveSubscriber>();
@@ -304,23 +232,22 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     return resolveLatestHumanUserMessageIdFromSql(sqlOption.value, threadId);
   };
 
-  const cancelAndResolveSubscriberPending = (
+  /** Stops what a client that lost the call was playing, and lets it report what was heard. */
+  const retire = Effect.fn("SpokenCallService.retire")(function* (
     subscriber: ActiveSubscriber,
-    resolution: PlaybackResolution,
-  ) =>
-    Effect.forEach(
-      [...pendingByUtterance.values()].filter((entry) => entry.subscriber === subscriber),
-      (entry) =>
-        Effect.gen(function* () {
-          pendingByUtterance.delete(entry.utteranceId);
-          yield* Queue.offer(subscriber.queue, {
-            type: "cancel",
-            utteranceId: entry.utteranceId,
-          });
-          yield* Deferred.succeed(entry.deferred, resolution);
-        }),
-      { discard: true },
-    );
+    interruptReason: SpokenCallInterruptReason,
+  ) {
+    for (const { subscriber: owner, utteranceId, deferred } of pendingByUtterance.values()) {
+      if (owner !== subscriber) continue;
+      yield* Queue.offer(subscriber.queue, { type: "cancel", utteranceId });
+      yield* Deferred.succeed(deferred, {
+        outcome: "interrupted",
+        spokenSentenceCount: 0,
+        interruptReason,
+      }).pipe(Effect.delay(FINAL_REPORT_GRACE), Effect.forkIn(scope));
+    }
+    yield* Queue.end(subscriber.queue);
+  });
 
   const subscribe: SpokenCallServiceShape["subscribe"] = (input) =>
     Stream.unwrap(
@@ -334,12 +261,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
 
         const previous = subscribersByThread.get(input.threadId);
         if (previous !== undefined) {
-          yield* cancelAndResolveSubscriberPending(previous, {
-            outcome: "interrupted",
-            spokenSentenceCount: 0,
-            interruptReason: "superseded",
-          });
-          yield* Queue.end(previous.queue);
+          yield* retire(previous, "superseded");
         }
 
         subscribersByThread.set(input.threadId, subscriber);
@@ -349,12 +271,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
           if (subscribersByThread.get(input.threadId) === subscriber) {
             subscribersByThread.delete(input.threadId);
           }
-          yield* cancelAndResolveSubscriberPending(subscriber, {
-            outcome: "interrupted",
-            spokenSentenceCount: 0,
-            interruptReason: "hang_up",
-          });
-          yield* Queue.end(queue);
+          yield* retire(subscriber, "hang_up");
         });
 
         return Stream.fromQueue(queue).pipe(Stream.ensuring(cleanup));
@@ -381,7 +298,6 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
       pending.threadId === input.threadId &&
       pending.subscriber.clientId === input.clientId
     ) {
-      pendingByUtterance.delete(input.utteranceId);
       yield* Deferred.succeed(pending.deferred, {
         outcome: input.outcome,
         spokenSentenceCount: input.spokenSentenceCount,
@@ -428,7 +344,7 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     }
 
     for (const entry of pendingByUtterance.values()) {
-      if (entry.threadId === input.threadId) {
+      if (entry.subscriber === subscriber) {
         return yield* new SpokenCallError({
           code: "already_speaking",
           message:
@@ -445,47 +361,40 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
       subscriber,
       deferred,
     };
-    pendingByUtterance.set(utteranceId, pending);
-
     const sentenceTexts = spans.map((span) => span.text);
-    const offered = yield* Queue.offer(subscriber.queue, {
-      type: "play",
-      utteranceId,
-      text: trimmedText,
-      sentences: sentenceTexts,
-    });
-
-    if (!offered) {
-      pendingByUtterance.delete(utteranceId);
-      return yield* new SpokenCallError({
-        code: "no_active_call",
-        message: "The live voice call disconnected before playback started. Nothing was spoken.",
+    const play = Effect.gen(function* () {
+      pendingByUtterance.set(utteranceId, pending);
+      const offered = yield* Queue.offer(subscriber.queue, {
+        type: "play",
+        utteranceId,
+        text: trimmedText,
+        sentences: sentenceTexts,
       });
-    }
-
-    const cancelIfPending = Effect.gen(function* () {
-      if (pendingByUtterance.delete(utteranceId)) {
-        yield* Queue.offer(subscriber.queue, {
-          type: "cancel",
-          utteranceId,
+      if (!offered) {
+        return yield* new SpokenCallError({
+          code: "no_active_call",
+          message: "The live voice call disconnected before playback started. Nothing was spoken.",
         });
       }
+      const cancel = Queue.offer(subscriber.queue, { type: "cancel", utteranceId });
+      return yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOrElse({
+          duration: playbackTimeoutMs,
+          orElse: () =>
+            Effect.andThen(
+              cancel,
+              new SpokenCallError({
+                code: "playback_error",
+                message: "Voice playback timed out without a status report from the client.",
+              }),
+            ),
+        }),
+        Effect.onInterrupt(() => cancel),
+      );
     });
-
-    const resolutionOption = yield* Deferred.await(deferred).pipe(
-      Effect.timeoutOption(Duration.millis(playbackTimeoutMs)),
-      Effect.onInterrupt(() => cancelIfPending),
+    const resolution = yield* play.pipe(
+      Effect.ensuring(Effect.sync(() => pendingByUtterance.delete(utteranceId))),
     );
-
-    if (Option.isNone(resolutionOption)) {
-      yield* cancelIfPending;
-      return yield* new SpokenCallError({
-        code: "playback_error",
-        message: "Voice playback timed out without a status report from the client.",
-      });
-    }
-
-    const resolution = resolutionOption.value;
     if (resolution.outcome === "error" && resolution.spokenSentenceCount === 0) {
       return yield* new SpokenCallError({
         code: "playback_error",
