@@ -123,6 +123,7 @@ const unsentMessages = new Set<{
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
+let lastWriteFailed = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function mergeNewChatPicks(
@@ -229,7 +230,10 @@ function save() {
       );
     })
     // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    .then(
+      () => void (lastWriteFailed = false),
+      () => void (lastWriteFailed = true),
+    );
 }
 
 function scheduleSave() {
@@ -248,6 +252,13 @@ export function flushComposerDrafts(): Promise<void> {
     save();
   }
   return writes;
+}
+
+/** Writes every draft now. Unlike {@linkcode flushComposerDrafts}, it rejects when that fails. */
+export async function saveComposerDrafts(): Promise<void> {
+  save();
+  await writes;
+  if (lastWriteFailed) throw new Error("Could not save the composer drafts.");
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {

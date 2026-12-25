@@ -21,7 +21,9 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   clearDraftAttachments,
+  draftAttachmentKeysAtom,
   draftImportsPending,
+  hasUnsavedComposerContent,
   moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -289,6 +291,9 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   const { environmentId } = environment("new-chat", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
   });
+  for (const leftover of atoms.get(draftAttachmentKeysAtom)) {
+    clearDraftAttachments(leftover, environmentId);
+  }
   const target = {
     environmentId,
     threadId: ThreadId.make("draft"),
@@ -301,13 +306,20 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   setNewChatTarget(target, { runtimeMode: "approval-required", attachments: [] });
   const key = `${environmentId}:draft`;
 
-  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  expect(hasUnsavedComposerContent()).toBe(false);
+  const paste = addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  expect(hasUnsavedComposerContent()).toBe(true);
+  await paste;
+  expect(hasUnsavedComposerContent()).toBe(false);
 
   const attachments = readDraftAttachments(key);
   expect(attachments).toHaveLength(1);
   const release = takeDraftAttachments(key, environmentId, attachments);
   expect(readDraftAttachments(key)).toHaveLength(0);
+  expect(hasUnsavedComposerContent()).toBe(true);
   release();
+  await Promise.resolve();
+  expect(hasUnsavedComposerContent()).toBe(false);
   expect(readComposerDraft(key).newChatPicks).toEqual({
     runtimeMode: "approval-required",
     attachments,

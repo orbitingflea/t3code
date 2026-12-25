@@ -11,22 +11,12 @@ import { Platform } from "nitro-ui-core";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { t3Platform } from "../../platform/native.ts";
-import {
-  draftAttachmentKeysAtom,
-  isAttachmentPickerActive,
-} from "../../state/composerAttachments.ts";
-import { flushComposerDrafts, readComposerDraft } from "../../state/composerDrafts.ts";
+import { hasUnsavedComposerContent } from "../../state/composerAttachments.ts";
+import { saveComposerDrafts } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { launchingChatsAtom } from "../../state/threadOutbox.ts";
 
 let controller: AndroidSelfUpdateController | undefined;
-
-function hasUnsavedDraftAttachments(): boolean {
-  return appAtomRegistry.get(draftAttachmentKeysAtom).some((key) => {
-    const { newChat, newChatPicks } = readComposerDraft(key);
-    return !(newChat && newChatPicks);
-  });
-}
 
 export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
   if (controller !== undefined) return controller;
@@ -54,10 +44,9 @@ export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
         await t3Platform().installAndroidForkApk(cachedPath, sha256, allowUserPrompt),
       );
     },
-    flushPendingWrites: () => flushComposerDrafts(),
+    flushPendingWrites: saveComposerDrafts,
     isSafeToInstallInBackground: () =>
-      !isAttachmentPickerActive() &&
-      !hasUnsavedDraftAttachments() &&
+      !hasUnsavedComposerContent() &&
       appAtomRegistry.get(launchingChatsAtom).length === 0 &&
       currentAppState() === "background",
   });
