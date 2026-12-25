@@ -291,4 +291,77 @@ describe("prepareSpokenCallPcmPlayback", () => {
     expect(controller.getSnapshot().status).toBe("idle");
     controller.dispose();
   });
+
+  it("prefetches the next chunk before play() resolves and recovers if an interrupted play() stays pending", async () => {
+    const requests: string[] = [];
+    let firstPlayCalled = false;
+    let firstStopped = false;
+    const secondFinished = Promise.withResolvers<void>();
+
+    const controller = new SpokenCallPlaybackController({
+      getSettings: () => CLOUD_SETTINGS,
+      preparePlayback: async (text) => {
+        requests.push(text);
+        if (text === "Blocked reply.") {
+          const finished = Promise.withResolvers<void>();
+          return {
+            play: () => {
+              firstPlayCalled = true;
+              return new Promise<void>(() => {});
+            },
+            pause: () => {},
+            stop: () => {
+              firstStopped = true;
+              finished.resolve();
+            },
+            finished: finished.promise,
+          };
+        }
+        if (text === "Next reply.") {
+          return {
+            play: async () => {},
+            pause: () => {},
+            stop: () => secondFinished.resolve(),
+            finished: secondFinished.promise,
+          };
+        }
+        const finished = Promise.withResolvers<void>();
+        return {
+          play: async () => {},
+          pause: () => {},
+          stop: () => finished.resolve(),
+          finished: finished.promise,
+        };
+      },
+    });
+
+    const first = controller.playUtterance(["Blocked reply.", "Prefetched chunk."]);
+    await vi.waitFor(() => {
+      expect(firstPlayCalled).toBe(true);
+      expect(requests).toEqual(["Blocked reply.", "Prefetched chunk."]);
+    });
+    expect(controller.getSnapshot().status).toBe("synthesizing");
+
+    expect(controller.interrupt("barge_in")).toBe(0);
+    expect(firstStopped).toBe(true);
+    expect(await first).toEqual({
+      outcome: "interrupted",
+      spokenSentenceCount: 0,
+      interruptReason: "barge_in",
+    });
+
+    const second = controller.playUtterance(["Next reply."]);
+    await vi.waitFor(() => {
+      expect(requests).toEqual(["Blocked reply.", "Prefetched chunk.", "Next reply."]);
+      expect(controller.getSnapshot().status).toBe("speaking");
+    });
+
+    secondFinished.resolve();
+    expect(await second).toEqual({
+      outcome: "completed",
+      spokenSentenceCount: 1,
+    });
+    expect(controller.getSnapshot().status).toBe("idle");
+    controller.dispose();
+  });
 });

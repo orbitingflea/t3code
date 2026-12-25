@@ -343,6 +343,8 @@ export class SpokenCallPlaybackController {
           });
         });
 
+        this.maybePrefetchNext();
+
         try {
           void playback.finished.catch(() => undefined);
           await playback.play();
@@ -357,7 +359,6 @@ export class SpokenCallPlaybackController {
             });
           }
           if (this.disposed || runEpoch !== this.epoch) return;
-          this.maybePrefetchNext();
           await playback.finished;
           if (!this.disposed && runEpoch === this.epoch && current.isFinalChunkOfSentence) {
             utterance.completedSentences = Math.max(
