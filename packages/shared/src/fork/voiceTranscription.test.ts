@@ -300,7 +300,7 @@ describe("voiceTranscription shared helpers", () => {
 
     const spokenCommand = rewriteVoiceMessageForNonAudioModel({
       messageId: MessageId.make("msg-spoken-command"),
-      text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text: "/review this",
       attachments: [voice],
       context: { version: 1, records: [createLiveVoiceContextRecord()] },
       voiceTranscripts: {
@@ -311,11 +311,13 @@ describe("voiceTranscription shared helpers", () => {
         },
       },
     });
-    expect(spokenCommand.text).toBe("\u2060/\u2060goal ship it, then \u2060/\u2060compact");
+    expect(spokenCommand.text).toBe(
+      "/review this\n\n\u2060/\u2060goal ship it, then \u2060/\u2060compact",
+    );
 
     const treeRewritten = rewriteVoiceMessageForNonAudioModel({
       messageId: treeChatVoiceMessageId(TreeNodeId.make("node-1")),
-      text: "Context:\n[Voice recording attached, listen to the attached audio file.]",
+      text: "Quoted: [Voice message attached, listen to the attached audio file.]\n[Voice recording attached, listen to the attached audio file.]\nReply.",
       attachments: [voice],
       voiceTranscripts: {
         "att-v1": {
@@ -325,7 +327,9 @@ describe("voiceTranscription shared helpers", () => {
         },
       },
     });
-    expect(treeRewritten.text).toBe("Context:\nship this");
+    expect(treeRewritten.text).toBe(
+      "Quoted: [Voice message attached, listen to the attached audio file.]\nship this\nReply.",
+    );
     expect(treeRewritten.attachments).toEqual([]);
 
     expect(

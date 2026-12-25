@@ -380,6 +380,55 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps transcribing other threads while one recording is stuck", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-stuck-" });
+    const stuck = yield* Deferred.make<void>();
+    let calls = 0;
+    const layer = makeTestLayer("voice-stuck", baseDir, () => {
+      calls += 1;
+      return calls === 1
+        ? Deferred.succeed(stuck, undefined).pipe(Effect.andThen(Effect.never))
+        : Effect.succeed("Not blocked");
+    });
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const send = Effect.fn("voiceTranscriptionTest.send")(function* (name: string) {
+        const threadId = ThreadId.make(name);
+        const messageId = MessageId.make(`msg-${name}`);
+        const attachment = makeVoiceAttachment(`${name}-att`, "Voice.wav");
+        yield* seedProjectAndThread(ProjectId.make(`project-${name}`), threadId, baseDir);
+        yield* writeVoiceAttachmentFile(attachment);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`cmd:${name}`),
+          threadId,
+          messageId,
+          text: "",
+          attachments: [attachment],
+          dispatchMode: { type: "queue_after_active" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        return { threadId, messageId, attachmentId: attachment.id };
+      });
+
+      yield* send("thread-voice-stuck");
+      yield* Deferred.await(stuck);
+      const other = yield* send("thread-voice-free");
+      const message = yield* waitForVoiceMessage(
+        other.threadId,
+        other.messageId,
+        (candidate) => candidate.voiceTranscripts?.[other.attachmentId]?.status === "completed",
+      );
+      assert.strictEqual(message.voiceTranscripts?.[other.attachmentId]?.transcript, "Not blocked");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect(
   "marks failed transcriptions, supports retry, and preserves completed transcripts on queued edits",
   () =>

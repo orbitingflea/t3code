@@ -59,15 +59,12 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
     readonly onProjectionError: (cause: unknown) => EProj;
   }) {
     const { threadId, emit } = input;
-    const projection = yield* input.projectionStore
-      .getThreadRecords(threadId, ["messages", "turnItems"], {
-        messageIds: input.messageIds,
-        turnItemTypes: ["user_message"],
-      })
+    const { messages } = yield* input.projectionStore
+      .getThreadRecords(threadId, ["messages"], { messageIds: input.messageIds })
       .pipe(Effect.mapError(input.onProjectionError));
     const now = yield* DateTime.now;
 
-    for (const message of projection.messages) {
+    for (const message of messages) {
       if (message.role !== "user" || !hasVoiceTranscripts(message.voiceTranscripts)) continue;
       const updated = input.update(message.voiceTranscripts, DateTime.formatIso(now));
       if (updated === null) continue;
@@ -84,13 +81,13 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
         },
       });
 
-      const userTurnItem = projection.turnItems.find(
-        (
-          candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-          candidate.type === "user_message" && candidate.messageId === message.id,
-      );
-      if (userTurnItem !== undefined) {
+      const { turnItems } = yield* input.projectionStore
+        .getThreadRecords(threadId, ["turnItems"], {
+          firstUserMessageItemForMessageId: message.id,
+        })
+        .pipe(Effect.mapError(input.onProjectionError));
+      const userTurnItem = turnItems[0];
+      if (userTurnItem?.type === "user_message") {
         yield* emit({
           type: "turn-item.updated",
           threadId,
