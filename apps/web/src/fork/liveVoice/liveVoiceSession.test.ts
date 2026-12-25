@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../../speech/voiceInputSession";
+import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../voiceMicrophone";
 import { startComposerTurn, threadEnvironment } from "../../state/threads";
 import {
   createDefaultLiveVoiceSessionDeps,
@@ -182,13 +182,13 @@ describe("LiveVoiceSessionController", () => {
 
     // Existing microphone owner is stopped cleanly before live voice starts.
     let priorStopped = 0;
-    const priorOwner: VoiceMicrophoneOwner = {
+    const releasePrior = await claimVoiceMicrophone({
       stop: () => {
         priorStopped += 1;
+        releasePrior?.();
       },
-    };
-    const priorRelease = claimVoiceMicrophone(priorOwner);
-    expect(typeof priorRelease).toBe("function");
+    });
+    expect(releasePrior).not.toBeNull();
 
     await h.controller.start(targetA);
     expect(priorStopped).toBe(1);
@@ -329,13 +329,14 @@ describe("LiveVoiceSessionController", () => {
     const owner: VoiceMicrophoneOwner = {
       stop: () => {
         stopped += 1;
+        release?.();
       },
     };
-    const staleRelease = claimVoiceMicrophone(owner);
-    const activeRelease = claimVoiceMicrophone(owner);
-    expect(typeof staleRelease).toBe("function");
-    expect(typeof activeRelease).toBe("function");
-    if (typeof staleRelease === "function") staleRelease();
+    const staleRelease = await claimVoiceMicrophone(owner);
+    staleRelease?.();
+    const release = await claimVoiceMicrophone(owner);
+    expect(release).not.toBeNull();
+    staleRelease?.();
     const takeoverRelease = await claimVoiceMicrophone({ stop: () => {} });
     expect(stopped).toBe(1);
     takeoverRelease?.();

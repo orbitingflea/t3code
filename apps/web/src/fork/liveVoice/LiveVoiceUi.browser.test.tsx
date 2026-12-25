@@ -22,7 +22,7 @@ import {
   __setClientSettingsForTests,
   getClientSettings,
 } from "../../hooks/useSettings";
-import { claimVoiceMicrophone } from "../../speech/voiceInputSession";
+import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { serverEnvironment } from "../../state/server";
 import { DockedLiveVoiceBar, GlobalLiveVoiceBar } from "./LiveVoiceCallBar";
 import { ComposerVoiceModeButton } from "./ComposerVoiceModeButton";
@@ -332,27 +332,25 @@ describe("Live voice UI", () => {
     await h.controller.hangUp();
   });
 
-  it("stops an active voice microphone claim when another browser tab claims the microphone", async () => {
-    let stopped = 0;
-    const claim = claimVoiceMicrophone({
-      stop: () => {
-        stopped += 1;
-      },
+  it("hands the microphone over only after its previous owner stopped (#1347)", async () => {
+    const events: string[] = [];
+    const releaseFirst = await claimVoiceMicrophone({
+      stop: () => void events.push("stopping"),
     });
-    const release = typeof claim === "function" ? claim : await claim;
-    expect(release).not.toBeNull();
 
-    const remoteTabChannel = new BroadcastChannel("t3-voice-microphone");
-    try {
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
-      remoteTabChannel.postMessage({ type: "claim", tabId: "remote-tab-id" });
-      await vi.waitFor(() => {
-        expect(stopped).toBe(1);
-      });
-    } finally {
-      remoteTabChannel.close();
-      release?.();
-    }
+    const superseded = claimVoiceMicrophone({ stop: () => {} });
+    const next = claimVoiceMicrophone({ stop: () => {} }).then((release) => {
+      events.push("claimed");
+      return release;
+    });
+    expect(await superseded).toBeNull();
+    expect(events).toEqual(["stopping"]);
+
+    events.push("stopped");
+    releaseFirst?.();
+    const release = await next;
+    expect(events).toEqual(["stopping", "stopped", "claimed"]);
+    release?.();
   });
 
   it("uses the composer fallback model instead of a disabled stored draft provider (#1364)", async () => {
