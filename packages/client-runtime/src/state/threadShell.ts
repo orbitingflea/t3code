@@ -681,6 +681,14 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-remote-work"));
 
+  // A removed environment's snapshot outlives it while a screen still reads it.
+  const environmentRemovedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const catalog = get(input.catalogValueAtom);
+      return catalog.isReady && !catalog.entries.has(environmentId);
+    }).pipe(Atom.withLabel(`environment-removed:${environmentId}`)),
+  );
+
   const indexThreadsById = (
     threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   ): ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> => {
@@ -700,9 +708,11 @@ export function createEnvironmentThreadShellAtoms(input: {
   );
 
   const quietEnvironmentThreadIndexAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => indexThreadsById(get(quietEnvironmentThreadsAtom(environmentId)))).pipe(
-      Atom.withLabel(`environment-quiet-thread-index:${environmentId}`),
-    ),
+    Atom.make((get) =>
+      get(environmentRemovedAtom(environmentId))
+        ? EMPTY_THREAD_INDEX
+        : indexThreadsById(get(quietEnvironmentThreadsAtom(environmentId))),
+    ).pipe(Atom.withLabel(`environment-quiet-thread-index:${environmentId}`)),
   );
 
   // Side chats by parent, built once per change for every parent's row. Without side chats
@@ -962,24 +972,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`));
   });
 
-  // A removed environment's snapshot outlives it while a screen still reads it.
-  const environmentRemovedAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const catalog = get(input.catalogValueAtom);
-      return catalog.isReady && !catalog.entries.has(environmentId);
-    }).pipe(Atom.withLabel(`environment-removed:${environmentId}`)),
-  );
-
   const readScopedThreadShell = (
     get: Atom.AtomContext,
     ref: ScopedThreadRef,
-    indexAtom: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>,
-  ): EnvironmentThreadShell | null => {
-    if (get(environmentRemovedAtom(ref.environmentId))) return null;
-    const source = get(indexAtom(ref.environmentId)).get(ref.threadId) ?? null;
-    return source === null
+    source: OrchestrationV2ThreadShell | null,
+  ): EnvironmentThreadShell | null =>
+    source === null
       ? null
       : scopedThread(
           ref.environmentId,
@@ -988,13 +986,18 @@ export function createEnvironmentThreadShellAtoms(input: {
           get(input.connectionPhaseAtom(ref.environmentId)),
           get(remoteWorkAtom),
         );
-  };
 
   const threadShellAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
-    return Atom.make((get) => readScopedThreadShell(get, ref, environmentThreadIndexAtom)).pipe(
-      Atom.withLabel(`environment-thread-shell:${key}`),
-    );
+    return Atom.make((get) =>
+      get(environmentRemovedAtom(ref.environmentId))
+        ? null
+        : readScopedThreadShell(
+            get,
+            ref,
+            get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null,
+          ),
+    ).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
   // Keeps the previous shell while only recorded opens or (during a run) streaming
@@ -1002,7 +1005,11 @@ export function createEnvironmentThreadShellAtoms(input: {
   const quietThreadShellAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     return Atom.make((get) =>
-      readScopedThreadShell(get, ref, quietEnvironmentThreadIndexAtom),
+      readScopedThreadShell(
+        get,
+        ref,
+        get(quietEnvironmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null,
+      ),
     ).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
   });
 
@@ -1012,7 +1019,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     const ref = parseThreadKey(key);
     let previous: ThreadWorkspace | null = null;
     return Atom.make((get) => {
-      if (get(environmentRemovedAtom(ref.environmentId))) return (previous = null);
       const source =
         get(quietEnvironmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null;
       if (source === null) return (previous = null);

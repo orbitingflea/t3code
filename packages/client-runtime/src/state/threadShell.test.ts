@@ -1368,9 +1368,48 @@ describe("v2 thread shell lists", () => {
         base.registry.get(threads.quietThreadShellAtom({ environmentId, threadId: rows[0]!.id }))
           ?.title,
       ).toBe("Renamed");
+
+      // Removing a loaded environment clears quiet point reads; an empty unseeded environment
+      // becoming ready does not invalidate a seeded quietThreadShellAtom.
+      base.registry.set(base.catalogValueAtom, { isReady: true, entries: new Map() });
+      expect(
+        base.registry.get(threads.quietThreadShellAtom({ environmentId, threadId: rows[0]!.id })),
+      ).toBeNull();
+      expect(
+        base.registry.get(threads.threadWorkspaceAtom({ environmentId, threadId: rows[0]!.id })),
+      ).toBeNull();
     } finally {
       for (const unmount of dispose) unmount();
       base.registry.dispose();
+    }
+
+    const seededRef = { environmentId: remoteEnvironmentId, threadId: v2ThreadShell.id };
+    const seededShell = presentThreadShell(remoteEnvironmentId, v2ThreadShell);
+    const emptyEntries = new Map<EnvironmentId, never>();
+    const seededCatalog = Atom.make({
+      isReady: false,
+      entries: emptyEntries,
+    });
+    const seededThreads = createEnvironmentThreadShellAtoms({
+      catalogValueAtom: seededCatalog,
+      snapshotAtom: () => Atom.make(null),
+      connectionPhaseAtom: () => Atom.make("connected" as const),
+      shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+      threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
+      hiddenThreadTagsAtom: () => Atom.make(null),
+      threadGroupsEnabledAtom: () => Atom.make(true),
+    });
+    const seededAtom = seededThreads.quietThreadShellAtom(seededRef);
+    const seededRegistry = AtomRegistry.make({
+      initialValues: [Atom.initialValue(seededAtom, seededShell)],
+    });
+    const unmountSeeded = seededRegistry.mount(seededAtom);
+    try {
+      seededRegistry.set(seededCatalog, { isReady: true, entries: emptyEntries });
+      expect(seededRegistry.get(seededAtom)).toBe(seededShell);
+    } finally {
+      unmountSeeded();
+      seededRegistry.dispose();
     }
   });
 });
