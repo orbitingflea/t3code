@@ -283,7 +283,7 @@ interface MessagesTimelineProps {
   citationHistory?: CitedHistory;
   onCiteAssistantText?: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
@@ -701,8 +701,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
             (entry.kind === "message" &&
               entry.message.role === "assistant" &&
               entry.message.id === citationRequest.citation.messageId) ||
+<<<<<<< ac41b89e1333bf9b077f691d3c53926d4ebdddaf
             ((entry.kind === "sent-message" ||
               entry.kind === "spoken-message" ||
+=======
+            ((entry.kind === "html-render" ||
+              entry.kind === "sent-message" ||
+>>>>>>> 9cf4d9c09f206a025a2aeff564832aae2c1be573
               entry.kind === "proposed-plan") &&
               entry.id === citationRequest.citation.messageId),
         )
@@ -1495,6 +1500,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     respondingRequestIds,
     canOperateThread,
     onRespondToApproval,
+    onCiteAssistantText,
+    onAskAssistantTextInSideChat,
     citationRequest: readyCitationRequest,
     onReplyToResponse,
     listRef,

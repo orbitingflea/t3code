@@ -36,7 +36,7 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
   - **Before the cache expires (beta)**: Automatically sends `/compact` shortly before the cache expires while history is still cached (falls back to **When you return** if missed). **Cache expiry tokens** under the choice sets the minimum thread size (200,000 by default).
   - **Compact when idle**: Does the same as **Before the cache expires (beta)**, and also compacts a thread at 400,000 tokens or more 15 minutes after the last message from you or a bot, or the last answer to a question or approval. Whichever compaction is due first runs, and the idle one can still run after the cache window is missed. A server restart drops a pending wait. If the idle wait ends while the thread is working, it compacts when that turn completes, only if it still has enough tokens and no background work pending. **Idle tokens** and **Idle minutes** under the choice change these values. A Claude provider set to its own mode does not compact when idle.
   - **Never**: Disables idle compaction prompts.
-  - **Scheduled tasks**: A task that continues the same thread sends `/compact` right after its run when its next run comes after the cache expires. **Never** turns this off.
+  - **Scheduled tasks**: A task that continues the same thread sends `/compact` right after its run when neither it nor another task continues the thread before the cache expires. **Never** turns this off.
 
 ## Steering, usage limits, and tasks
 
