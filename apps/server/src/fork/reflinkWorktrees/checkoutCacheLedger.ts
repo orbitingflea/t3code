@@ -1,7 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Temporary ledger names need a random suffix.
-import * as NodeCrypto from "node:crypto";
-
 import type * as Brand from "effect/Brand";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -34,6 +32,7 @@ export const makeCheckoutCacheLedger = Effect.fn("CheckoutCacheLedger.make")(fun
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
   const file = path.join(input.stateDir, FILE_NAME);
   const empty: Ledger = { home: false, inRoot: [] };
   // A crash between creating a temporary ledger and renaming it leaves the temporary behind.
@@ -63,7 +62,7 @@ export const makeCheckoutCacheLedger = Effect.fn("CheckoutCacheLedger.make")(fun
   const write = Effect.fn("CheckoutCacheLedger.write")(
     function* (next: Ledger) {
       const contents = new TextEncoder().encode(yield* encodeLedger({ version: 1, ...next }));
-      const temporary = `${file}.tmp-${NodeCrypto.randomUUID()}`;
+      const temporary = `${file}.tmp-${yield* random.uuidV4()}`;
       yield* Effect.scoped(
         Effect.flatMap(fileSystem.open(temporary, { flag: "wx" }), (handle) =>
           Effect.andThen(handle.writeAll(contents), handle.sync),

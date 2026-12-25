@@ -32,7 +32,11 @@ import {
   ownerOfCacheFolder,
 } from "./checkoutCacheSites.ts";
 import type { CheckoutCacheRetention } from "./fastCheckoutSetting.ts";
-import { resolveExternalWorktreeDeduper, WorktreeDeduperCommand } from "./worktreeDeduper.ts";
+import {
+  makeWorktreeDeduper,
+  resolveExternalWorktreeDeduper,
+  WorktreeDeduperCommand,
+} from "./worktreeDeduper.ts";
 
 type CheckoutCache = NonNullable<Effect.Success<ReturnType<typeof makeWorktreeCheckoutCache>>>;
 
@@ -98,6 +102,7 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
   const platform = yield* HostProcess.Platform;
   const mode = platform === "linux" ? "probed" : platform === "darwin" ? "anyLocation" : undefined;
   if (clone === undefined || mode === undefined) {
+    const deduper = yield* makeWorktreeDeduper();
     return {
       apply: (_retention: CheckoutCacheRetention) => Effect.void,
       select: (_worktreesDirectorySetting: string): Effect.Effect<CheckoutCacheLease | undefined> =>
@@ -107,6 +112,7 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
         _refName: string,
       ): Effect.Effect<PreparedCheckout, never, Scope.Scope> =>
         Effect.succeed(Effect.succeed(null)),
+      scheduleDedupe: deduper.schedule,
     };
   }
   const fileSystem = yield* FileSystem.FileSystem;
@@ -547,5 +553,25 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     },
   );
 
-  return { apply, select, prepare };
+  const retireIfExternal = Effect.fn("WorktreeCheckoutSites.retireIfExternal")(function* () {
+    const current = yield* Ref.get(state);
+    if (current._tag === "Off" || current._tag === "External" || current._tag === "AnyLocation") {
+      return;
+    }
+    yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* Ref.get(state);
+        if (latest._tag === "Off" || latest._tag === "External" || latest._tag === "AnyLocation") {
+          return;
+        }
+        const setting =
+          latest._tag === "Pending" ? (latest.setting ?? "") : latest.observed.setting;
+        yield* transition({ _tag: "External", setting });
+      }),
+    );
+  });
+
+  const deduper = yield* makeWorktreeDeduper({ onExternalDetected: retireIfExternal() });
+
+  return { apply, select, prepare, scheduleDedupe: deduper.schedule };
 });
