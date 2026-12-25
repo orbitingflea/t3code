@@ -10,6 +10,7 @@ import {
   restoreDraftRecording,
   useRecordingUndo,
 } from "../../fork/cancelledVoice";
+import { finishCitationVoice } from "../../fork/citationVoiceSend";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
@@ -3271,7 +3272,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       return false;
     }
-    if (composerSendHeld) {
+    if (composerSendHeld || (!activePendingProgress && finishCitationVoice(attachmentTargetKey))) {
       event?.preventDefault();
       return false;
     }
