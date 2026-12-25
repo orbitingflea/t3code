@@ -35,6 +35,7 @@ async function openLoopback(
   const remoteStream = new Promise<MediaStream>((resolve) => {
     receiver.ontrack = (event) => resolve(event.streams[0] ?? new MediaStream([event.track]));
   });
+  const connections: Promise<void>[] = [];
   for (const [peer, other] of [
     [sender, receiver],
     [receiver, sender],
@@ -42,9 +43,14 @@ async function openLoopback(
     peer.onicecandidate = ({ candidate }) => {
       if (candidate) void other.addIceCandidate(candidate).catch(() => undefined);
     };
-    peer.onconnectionstatechange = peer.oniceconnectionstatechange = () => {
-      if (isUnhealthyPeerState(peer)) onLost();
-    };
+    connections.push(
+      new Promise((resolve) => {
+        peer.onconnectionstatechange = peer.oniceconnectionstatechange = () => {
+          if (isUnhealthyPeerState(peer)) onLost();
+          else if (peer.connectionState === "connected") resolve();
+        };
+      }),
+    );
   }
 
   for (const track of loopbackInput.stream.getAudioTracks()) {
@@ -61,7 +67,7 @@ async function openLoopback(
 
   sinkAudio.setAttribute("playsinline", "true");
   sinkAudio.srcObject = stream;
-  await sinkAudio.play();
+  await Promise.all([sinkAudio.play(), ...connections]);
   signal.throwIfAborted();
   sinkAudio.onpause = () => void sinkAudio.play().catch(onLost);
   output.destination.connect(loopbackInput);
@@ -95,7 +101,6 @@ export class WebRtcEchoCancelledAudioSink {
   }
 
   dispose(): void {
-    if (this.output) this.output.context.onstatechange = null;
     this.loopbackAbort.abort();
     void this.output?.context.close().catch(() => undefined);
   }
