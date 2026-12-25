@@ -1,4 +1,5 @@
 internal import AVFoundation
+internal import CoreMedia
 internal import Foundation
 internal import NitroModules
 internal import UniformTypeIdentifiers
