@@ -5,15 +5,7 @@ import {
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { silentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
-  TREE_CHAT_CONSOLIDATE_TOOL_NAME,
-  TREE_CHAT_DELETE_TOOL_NAME,
-  TREE_CHAT_EDIT_TOOL_NAME,
-  TREE_CHAT_OUTLINE_TOOL_NAME,
-  TREE_CHAT_REACT_TOOL_NAME,
-  TREE_CHAT_READ_TOOL_NAME,
-  TREE_CHAT_REPLY_TOOL_NAME,
   TREE_CHAT_WS_METHODS,
-  type TreeChatActionKind,
   type TreeChatCompactionBoundary,
   type TreeChatDeleteUserNodeInput,
   type TreeChatDeleteUserNodeResult,
@@ -26,7 +18,6 @@ import {
   type TreeChatNode,
   type TreeChatPostUserNodeInput,
   type TreeChatPostUserNodeResult,
-  type TreeChatReactionEmoji,
   type TreeChatReportViewportInput,
   type TreeChatReportViewportResult,
   type TreeChatSetDoneOverrideInput,
@@ -36,11 +27,10 @@ import {
   type TreeChatViewportState,
   type TreeChatVoiceAttachment,
   TreeNodeId,
-  type TreeNodeRole,
 } from "@t3tools/contracts/fork/treeChat";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
-  formatTreeChatNodeText,
   parseTreeChatVoiceNodeId,
   treeChatVoiceMessageId,
   treeVoiceToFileAttachment,
@@ -80,139 +70,15 @@ import {
   type TreeChatOutlineResult,
 } from "./treeChatExport.ts";
 import {
-  consolidateTreeChatSubtree,
-  deleteTreeChatNodes,
-  deleteTreeChatUserNode,
-  ensureTreeChatSchema,
-  expandConsolidatedTreeChatNode,
-  findTreeChatNodeByClientRequestId,
-  getTreeChatLatestSeq,
-  getTreeChatNodesByIds,
-  insertTreeChatNode,
-  listTreeChatNodes,
-  setTreeChatDoneOverride,
-  setTreeChatReaction,
-  touchTreeChatNodeSeq,
-  updateTreeChatNode,
-  updateTreeChatUserNode,
-} from "./TreeChatStore.ts";
+  formatTreeChatActionPrompt,
+  formatTreeChatUserEditPrompt,
+  formatTreeChatUserReactionFyi,
+  formatTreeChatUserTriggerPrompt,
+} from "./treeChatPrompts.ts";
+import * as TreeChatStore from "./TreeChatStore.ts";
 
-const PARENT_EXCERPT_MAX_CHARS = 240;
 const MAX_TRACKED_VIEWPORT_THREADS = 256;
 const MAX_REPORTED_VISIBLE_NODES = 512;
-
-function excerptText(text: string): string {
-  const singleLine = text.replace(/\s+/g, " ").trim();
-  if (singleLine.length <= PARENT_EXCERPT_MAX_CHARS) return singleLine;
-  return `${singleLine.slice(0, PARENT_EXCERPT_MAX_CHARS - 1)}…`;
-}
-
-function formatTreeChatUserTriggerPrompt(input: {
-  readonly node: TreeChatNode;
-  readonly parentNodes: ReadonlyArray<TreeChatNode>;
-  readonly editedFromNode?: TreeChatNode | undefined;
-}): string {
-  const lines: Array<string> = [
-    `[Tree Chat] User added card \`${input.node.id}\` on the right-panel Tree Chat canvas.`,
-  ];
-  if (input.parentNodes.length === 0) {
-    lines.push("Parent: (new root card)");
-  } else {
-    for (const parent of input.parentNodes) {
-      lines.push(
-        `Parent \`${parent.id}\` (${parent.role}): "${excerptText(formatTreeChatNodeText(parent))}"`,
-      );
-    }
-  }
-  if (input.editedFromNode !== undefined) {
-    lines.push(
-      `Edited sibling of \`${input.editedFromNode.id}\` (history preserved; answer this new sibling).`,
-    );
-  }
-  if (input.node.quote !== null && input.node.quote.trim().length > 0) {
-    lines.push(`Quoted excerpt: "${input.node.quote.trim()}"`);
-  }
-  lines.push("");
-  if (input.node.voice !== undefined) {
-    if (input.node.text.trim().length > 0) {
-      lines.push(input.node.text);
-      lines.push("");
-      lines.push("[Voice recording attached, listen to the attached audio file.]");
-    } else {
-      lines.push("[Voice message attached, listen to the attached audio file.]");
-    }
-  } else {
-    lines.push(input.node.text);
-  }
-  lines.push("");
-  lines.push(
-    `On the Tree Chat canvas: call \`${TREE_CHAT_REACT_TOOL_NAME}\` on \`${input.node.id}\` (without posting a new card) for a simple acknowledgment or agreement. Otherwise reply with \`${TREE_CHAT_REPLY_TOOL_NAME}\` (\`parentId: "${input.node.id}"\` or \`parentIds\`). You can also edit any card's text, quote, or parent links with \`${TREE_CHAT_EDIT_TOOL_NAME}\` (for example \`addParentIds: ["${input.node.id}"]\` to consolidate overlapping branches, \`parentIds\` to replace links, or \`removeParentIds\`), or remove obsolete/duplicate cards with \`${TREE_CHAT_DELETE_TOOL_NAME}\` (default splices children to surviving parents; set \`cascade: true\` to remove an exclusive subtree). Keep normal linear chat replies in left chat only when needed.`,
-  );
-  return lines.join("\n");
-}
-
-function formatTreeChatUserEditPrompt(input: {
-  readonly node: TreeChatNode;
-  readonly parentNodes: ReadonlyArray<TreeChatNode>;
-  readonly previousText: string;
-}): string {
-  const lines: Array<string> = [
-    `[Tree Chat] User edited card \`${input.node.id}\` in place on the right-panel Tree Chat canvas.`,
-  ];
-  if (input.parentNodes.length === 0) {
-    lines.push("Parent: (root card)");
-  } else {
-    for (const parent of input.parentNodes) {
-      lines.push(
-        `Parent \`${parent.id}\` (${parent.role}): "${excerptText(formatTreeChatNodeText(parent))}"`,
-      );
-    }
-  }
-  lines.push(`Previous text: "${excerptText(input.previousText)}"`);
-  if (input.node.quote !== null && input.node.quote.trim().length > 0) {
-    lines.push(`Quoted excerpt: "${input.node.quote.trim()}"`);
-  }
-  lines.push("");
-  lines.push(input.node.text);
-  lines.push("");
-  lines.push(
-    `Respond to the updated text on the Tree Chat canvas: call \`${TREE_CHAT_REACT_TOOL_NAME}\` on \`${input.node.id}\` if a simple acknowledgment suffices, edit any card's text, quote, or parent links in place with \`${TREE_CHAT_EDIT_TOOL_NAME}\`, remove obsolete cards with \`${TREE_CHAT_DELETE_TOOL_NAME}\`, or reply with \`${TREE_CHAT_REPLY_TOOL_NAME}\` (\`parentId: "${input.node.id}"\`). Consolidate overlapping topics rather than repeating answers across branches.`,
-  );
-  return lines.join("\n");
-}
-
-function formatTreeChatUserReactionFyi(input: {
-  readonly node: TreeChatNode;
-  readonly emoji: TreeChatReactionEmoji;
-  readonly active: boolean;
-}): string {
-  const verb = input.active ? `reacted ${input.emoji} on` : `removed ${input.emoji} from`;
-  return `[Tree Chat] User ${verb} card \`${input.node.id}\` (${input.node.role}): "${excerptText(formatTreeChatNodeText(input.node))}"`;
-}
-
-function formatTreeChatActionPrompt(input: {
-  readonly action: TreeChatActionKind;
-  readonly targetNode?: TreeChatNode | undefined;
-  readonly subtreeIds?: ReadonlyArray<TreeNodeId> | undefined;
-  readonly visibleCardCount: number;
-}): string {
-  const n = input.targetNode;
-  const targetExcerpt = n ? excerptText(formatTreeChatNodeText(n)) : "";
-  switch (input.action) {
-    case "card.tldr":
-      return `[Tree Chat Action: TLDR] Rewrite card \`${n!.id}\` (${n!.role}) concisely in place.\nExcerpt: "${targetExcerpt}"\n\nUse \`${TREE_CHAT_READ_TOOL_NAME}\` if needed, then \`${TREE_CHAT_EDIT_TOOL_NAME}\` on \`${n!.id}\`. Do not post a new card or change its done state.`;
-    case "card.refresh":
-      return `[Tree Chat Action: Refresh] Update stale details in card \`${n!.id}\` (${n!.role}) in place to match latest Tree Chat decisions.\nExcerpt: "${targetExcerpt}"\n\nCheck \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` / \`${TREE_CHAT_READ_TOOL_NAME}\`, then \`${TREE_CHAT_EDIT_TOOL_NAME}\` on \`${n!.id}\`. Do not post a new card or change its done state.`;
-    case "card.consolidate_subtree": {
-      const ids = input.subtreeIds ?? [n!.id];
-      return `[Tree Chat Action: Consolidate Subtree] Consolidate subtree rooted at \`${n!.id}\` (${ids.length} visible cards: ${ids.map((id) => `\`${id}\``).join(", ")}) into one summary card.\nRoot excerpt: "${targetExcerpt}"\n\nRead via \`${TREE_CHAT_READ_TOOL_NAME}\` / \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` and call \`${TREE_CHAT_CONSOLIDATE_TOOL_NAME}\` (\`rootNodeId: "${n!.id}"\`). Original cards stay stored losslessly underneath.`;
-    }
-    case "tree.check_gaps":
-      return `[Tree Chat Action: Check Gaps & Conflicts] Inspect this Tree Chat (${input.visibleCardCount} visible cards) for gaps, open questions, or branch conflicts.\n\nCall \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` first, read branches with \`${TREE_CHAT_READ_TOOL_NAME}\`, and report concrete findings via \`${TREE_CHAT_REPLY_TOOL_NAME}\` (or left chat).`;
-    case "tree.organize":
-      return `[Tree Chat Action: Organize Tree] Review and tidy this Tree Chat (${input.visibleCardCount} visible cards): refresh stale cards, remove duplicates, and consolidate settled subtrees.\n\nCall \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` first, inspect via \`${TREE_CHAT_READ_TOOL_NAME}\`, and apply updates with \`${TREE_CHAT_EDIT_TOOL_NAME}\`, \`${TREE_CHAT_CONSOLIDATE_TOOL_NAME}\`, or \`${TREE_CHAT_DELETE_TOOL_NAME}\`.`;
-  }
-}
 
 const sanitizeExportFilePrefix = (raw: string): string =>
   raw
@@ -230,35 +96,9 @@ export interface PostAssistantTreeNodeInput {
   readonly clientRequestId?: string | null | undefined;
 }
 
-export interface EditTreeNodeInput {
-  readonly threadId: ThreadId;
-  readonly nodeId: TreeNodeId;
-  readonly text?: string | undefined;
-  readonly quote?: string | null | undefined;
-  readonly parentIds?: ReadonlyArray<TreeNodeId> | undefined;
-  readonly addParentIds?: ReadonlyArray<TreeNodeId> | undefined;
-  readonly removeParentIds?: ReadonlyArray<TreeNodeId> | undefined;
-}
-
-export interface DeleteTreeNodesInput {
-  readonly threadId: ThreadId;
-  readonly nodeIds: ReadonlyArray<TreeNodeId>;
-  readonly cascade?: boolean | undefined;
-}
-
-export interface DeleteTreeNodesResult {
-  readonly deletedIds: ReadonlyArray<TreeNodeId>;
-  readonly updatedNodes: ReadonlyArray<TreeChatNode>;
-  readonly latestSeq: number;
-}
-
-export interface SetTreeChatReactionInput {
-  readonly threadId: ThreadId;
-  readonly nodeId: TreeNodeId;
-  readonly actor: TreeNodeRole;
-  readonly emoji: TreeChatReactionEmoji;
-  readonly active: boolean;
-}
+export type SetTreeChatReactionInput = TreeChatSetReactionInput & {
+  readonly actor: TreeChatNode["role"];
+};
 
 export interface TreeChatServiceShape {
   readonly getTree: (
@@ -278,11 +118,11 @@ export interface TreeChatServiceShape {
     input: PostAssistantTreeNodeInput,
   ) => Effect.Effect<TreeChatPostUserNodeResult, TreeChatError>;
   readonly editNode: (
-    input: EditTreeNodeInput,
+    input: TreeChatStore.UpdateTreeChatNodeInput,
   ) => Effect.Effect<TreeChatPostUserNodeResult, TreeChatError>;
   readonly deleteNodes: (
-    input: DeleteTreeNodesInput,
-  ) => Effect.Effect<DeleteTreeNodesResult, TreeChatError>;
+    input: TreeChatStore.DeleteTreeChatNodesInput,
+  ) => Effect.Effect<TreeChatStore.DeleteTreeChatNodesResult, TreeChatError>;
   readonly setUserReaction: (
     input: TreeChatSetReactionInput,
   ) => Effect.Effect<TreeChatPostUserNodeResult, TreeChatError>;
@@ -350,6 +190,10 @@ const disabledError = new TreeChatError({
   message: "Tree Chat panel is disabled on this server.",
 });
 
+const internalError = (message: string) => new TreeChatError({ code: "internal", message });
+
+const nodeResult = ({ node, latestSeq }: TreeChatStore.TreeChatNodeWrite) => ({ node, latestSeq });
+
 export interface MakeTreeChatServiceOptions {
   readonly isEnabled?: () => boolean;
 }
@@ -379,78 +223,102 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   const bootFyiForwardCommand = yield* FyiForwardCommand;
   const isEnabled = options?.isEnabled ?? isTreeChatPanelEnvEnabled;
 
-  yield* ensureTreeChatSchema(sql);
+  yield* TreeChatStore.ensureTreeChatSchema(sql);
 
   const threadLocks = yield* KeyedLock.make<ThreadId>();
   const events = yield* PubSub.sliding<TreeChatStreamEvent>(128);
   const viewportByThreadId = new Map<ThreadId, TreeChatViewportState>();
 
   const publishSnapshot = (snapshot: TreeChatSnapshot) =>
-    PubSub.publish(events, {
-      type: "snapshot" as const,
-      snapshot,
-    });
+    PubSub.publish(events, { type: "snapshot", snapshot });
 
-  const publishNodeAdded = (threadId: ThreadId, node: TreeChatNode, latestSeq: number) =>
-    PubSub.publish(events, {
-      type: "node.added" as const,
-      threadId,
-      node,
-      latestSeq,
-    });
+  const publishNode = (
+    type: "node.added" | "node.updated",
+    { node, latestSeq }: TreeChatStore.TreeChatNodeWrite,
+  ) => PubSub.publish(events, { type, threadId: node.threadId, node, latestSeq });
 
-  const publishNodeUpdated = (threadId: ThreadId, node: TreeChatNode, latestSeq: number) =>
-    PubSub.publish(events, {
-      type: "node.updated" as const,
-      threadId,
-      node,
-      latestSeq,
-    });
-
-  const publishNodesDeleted = (
+  /** Runs one card write under the thread lock and tells subscribers when it changed the card. */
+  const writeNode = <Written extends TreeChatStore.TreeChatNodeWrite, E, R>(
+    type: "node.added" | "node.updated",
     threadId: ThreadId,
-    deletedIds: ReadonlyArray<TreeNodeId>,
-    updatedNodes: ReadonlyArray<TreeChatNode>,
-    latestSeq: number,
+    write: Effect.Effect<Written, E, R>,
   ) =>
-    PubSub.publish(events, {
-      type: "nodes.deleted" as const,
+    threadLocks.withLock(
       threadId,
-      deletedIds,
-      updatedNodes,
-      latestSeq,
-    });
+      write.pipe(
+        Effect.tap((written) => (written.changed ? publishNode(type, written) : Effect.void)),
+        Effect.uninterruptible,
+      ),
+    );
+
+  const deleteAndPublish = <E, R>(
+    threadId: ThreadId,
+    write: Effect.Effect<TreeChatStore.DeleteTreeChatNodesResult, E, R>,
+  ) =>
+    threadLocks.withLock(
+      threadId,
+      write.pipe(
+        Effect.tap((result) =>
+          PubSub.publish(events, { type: "nodes.deleted", threadId, ...result }),
+        ),
+        Effect.uninterruptible,
+      ),
+    );
 
   const assertEnabled = Effect.suspend(() =>
     isEnabled() ? Effect.void : Effect.fail(disabledError),
   );
 
-  const requireActiveThreadShell = Effect.fn("TreeChatService.requireActiveThreadShell")(function* (
+  const newNodeId = random.uuidV4().pipe(Effect.map((uuid) => TreeNodeId.make(`tc-${uuid}`)));
+
+  /** `null` when the thread was never created. A deleted or archived thread is an error. */
+  const readThreadShell = Effect.fn("TreeChatService.readThreadShell")(function* (
     threadId: ThreadId,
   ) {
-    const shell = yield* threadManagement.getThreadShell(threadId).pipe(
-      Effect.mapError(
-        (error) =>
-          new TreeChatError({
-            code: "internal",
-            message: `Failed to inspect thread ${threadId}: ${String(error)}`,
-          }),
-      ),
-    );
-    if (shell === null || shell.deletedAt !== null) {
-      return yield* new TreeChatError({
-        code: "not_found",
-        message: `Thread ${threadId} was not found.`,
-      });
+    const shell = yield* threadManagement
+      .getThreadShell(threadId)
+      .pipe(
+        Effect.mapError((error) =>
+          internalError(`Failed to inspect thread ${threadId}: ${String(error)}`),
+        ),
+      );
+    if (shell === null) return null;
+    if (shell.deletedAt !== null) {
+      return yield* TreeChatStore.treeChatNotFound(`Thread ${threadId} was not found.`);
     }
     if (shell.archivedAt !== null) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: `Thread ${threadId} is archived.`,
-      });
+      return yield* TreeChatStore.treeChatInvalid(`Thread ${threadId} is archived.`);
     }
     return shell;
   });
+
+  const requireActiveThreadShell = Effect.fn("TreeChatService.requireActiveThreadShell")(function* (
+    threadId: ThreadId,
+  ) {
+    return (
+      (yield* readThreadShell(threadId)) ??
+      (yield* TreeChatStore.treeChatNotFound(`Thread ${threadId} was not found.`))
+    );
+  });
+
+  const triggerAgent = (
+    shell: OrchestrationV2ThreadShell,
+    trigger: {
+      readonly commandId: CommandId;
+      readonly messageId: MessageId;
+      readonly text: string;
+      readonly attachments?: ReadonlyArray<ChatFileAttachment>;
+    },
+  ) =>
+    threadManagement.dispatchToThread({
+      projectId: shell.projectId,
+      threadId: shell.id,
+      attachments: [],
+      ...trigger,
+      mode: "auto",
+      createdBy: "user",
+      creationSource: "web",
+    });
 
   const readCompactions = Effect.fn("TreeChatService.readCompactions")(function* (
     threadId: ThreadId,
@@ -472,50 +340,20 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     function* (threadId, getOptions) {
       yield* assertEnabled;
       const [nodes, latestSeq, compactions] = yield* Effect.all([
-        listTreeChatNodes(sql, threadId, getOptions).pipe(
-          Effect.mapError(
-            (error) =>
-              new TreeChatError({
-                code: "internal",
-                message: `Failed to load Tree Chat nodes: ${String(error)}`,
-              }),
-          ),
-        ),
-        getTreeChatLatestSeq(sql, threadId).pipe(
-          Effect.mapError(
-            (error) =>
-              new TreeChatError({
-                code: "internal",
-                message: `Failed to load Tree Chat sequence: ${String(error)}`,
-              }),
-          ),
-        ),
+        TreeChatStore.listTreeChatNodes(sql, threadId, getOptions),
+        TreeChatStore.getTreeChatLatestSeq(sql, threadId),
         readCompactions(threadId),
       ]);
-      return {
-        threadId,
-        nodes,
-        compactions,
-        latestSeq,
-      };
+      return { threadId, nodes, compactions, latestSeq };
     },
   );
 
-  const loadParentNodes = Effect.fn("TreeChatService.loadParentNodes")(function* (
+  const loadNodes = Effect.fn("TreeChatService.loadNodes")(function* (
     threadId: ThreadId,
-    parentIds: ReadonlyArray<TreeNodeId>,
-    extraIds: ReadonlyArray<TreeNodeId> = [],
+    ids: ReadonlyArray<TreeNodeId>,
   ) {
-    const lookupIds = [...parentIds, ...extraIds];
-    const referenced = yield* getTreeChatNodesByIds(sql, threadId, lookupIds).pipe(
-      Effect.orElseSucceed(() => [] as ReadonlyArray<TreeChatNode>),
-    );
-    const byId = new Map(referenced.map((item) => [item.id, item] as const));
-    const parentNodes = parentIds.flatMap((parentId) => {
-      const found = byId.get(parentId);
-      return found === undefined ? [] : [found];
-    });
-    return { parentNodes, byId };
+    const nodes = yield* TreeChatStore.getTreeChatNodesByIds(sql, threadId, ids);
+    return ids.flatMap((id) => nodes.find((node) => node.id === id) ?? []);
   });
 
   const claimTreeVoiceAttachment = Effect.fn("TreeChatService.claimTreeVoiceAttachment")(function* (
@@ -524,16 +362,14 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   ) {
     const requestedAttachment = treeVoiceToFileAttachment(inputVoice);
     if (voiceMessageDuration(requestedAttachment) === null) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Tree Chat voice card requires a valid recorded WAV attachment.",
-      });
+      return yield* TreeChatStore.treeChatInvalid(
+        "Tree Chat voice card requires a valid recorded WAV attachment.",
+      );
     }
     if (!AttachmentClaims.attachmentIsPendingUpload(requestedAttachment)) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Tree Chat voice attachment must be a pending upload.",
-      });
+      return yield* TreeChatStore.treeChatInvalid(
+        "Tree Chat voice attachment must be a pending upload.",
+      );
     }
     const claimed = yield* AttachmentClaims.claimPendingAttachments({
       threadId,
@@ -542,13 +378,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(ServerConfig.ServerConfig, serverConfig),
       Effect.provideService(DocumentText.DocumentText, documentText),
-      Effect.mapError(
-        (error) =>
-          new TreeChatError({
-            code: "invalid_request",
-            message: error.message,
-          }),
-      ),
+      Effect.mapError((error) => TreeChatStore.treeChatInvalid(error.message)),
     );
     const resolved = claimed.attachments[0] ?? requestedAttachment;
     return {
@@ -562,406 +392,240 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     };
   });
 
+  // A card's command ids come from the card, so sending it again replays the first send.
+  const sendCommandIds = (nodeId: TreeNodeId) => ({
+    launch: CommandId.make(`fork:tree-chat:launch:${nodeId}`),
+    post: CommandId.make(`fork:tree-chat:post:${nodeId}`),
+  });
+
+  const sendUserNode = Effect.fn("TreeChatService.sendUserNode")(function* (
+    node: TreeChatNode,
+    shell: OrchestrationV2ThreadShell | null,
+    createThread: TreeChatPostUserNodeInput["createThread"],
+  ) {
+    const parentNodes = yield* loadNodes(node.threadId, node.parents);
+    const [editedFromNode] =
+      node.editedFromId === null ? [] : yield* loadNodes(node.threadId, [node.editedFromId]);
+    const message = {
+      messageId: treeChatVoiceMessageId(node.id),
+      text: formatTreeChatUserTriggerPrompt({ node, parentNodes, editedFromNode }),
+      attachments: node.voice === undefined ? [] : [treeVoiceToFileAttachment(node.voice)],
+    };
+    const commandIds = sendCommandIds(node.id);
+    // A launch can create the thread and then fail before it schedules the run. Only
+    // repeating the launch schedules it.
+    if (shell !== null && !(yield* threadManagement.hasReceipt(commandIds.launch))) {
+      return yield* triggerAgent(shell, { commandId: commandIds.post, ...message });
+    }
+    if (createThread === undefined || threadLaunch === undefined) {
+      return yield* TreeChatStore.treeChatNotFound(`Thread ${node.threadId} was not found.`);
+    }
+    return yield* threadLaunch.launch({
+      commandId: commandIds.launch,
+      threadId: node.threadId,
+      projectId: createThread.projectId,
+      title: createThread.title,
+      generateTitle: true,
+      modelSelection: createThread.modelSelection,
+      runtimeMode: createThread.runtimeMode,
+      interactionMode: createThread.interactionMode,
+      ...(createThread.group === undefined ? {} : { group: createThread.group }),
+      workspaceStrategy: {
+        ...(createThread.worktreePath === null
+          ? { type: "root" as const }
+          : { type: "existing_worktree" as const, worktreePath: createThread.worktreePath }),
+        ...(createThread.branch === null ? {} : { branch: createThread.branch }),
+      },
+      initialMessage: message,
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+  const insertUserNode = Effect.fn("TreeChatService.insertUserNode")(function* (
+    input: TreeChatPostUserNodeInput,
+  ) {
+    const claim =
+      input.voice === undefined
+        ? undefined
+        : yield* claimTreeVoiceAttachment(input.threadId, input.voice);
+    const releaseClaim = AttachmentClaims.releaseClaimedAttachments(claim?.claimedPaths ?? []).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+    const written = yield* TreeChatStore.insertTreeChatNode(sql, {
+      id: yield* newNodeId,
+      threadId: input.threadId,
+      parents: input.parentIds,
+      role: "user",
+      text: input.text.trim(),
+      quote: input.quote ?? null,
+      sourceRunId: null,
+      editedFromId: input.editedFromId ?? null,
+      createdAt: DateTime.formatIso(yield* DateTime.now),
+      clientRequestId: input.clientRequestId,
+      voice: claim?.voice,
+    }).pipe(Effect.onError(() => releaseClaim));
+    const { threadId, id } = written.node;
+    const undo = TreeChatStore.deleteTreeChatNodes(sql, { threadId, nodeIds: [id] }).pipe(
+      Effect.andThen(releaseClaim),
+    );
+    return { written, undo };
+  });
+
   const postUserNode: TreeChatServiceShape["postUserNode"] = Effect.fn(
     "TreeChatService.postUserNode",
   )(function* (input) {
     yield* assertEnabled;
-    const trimmedText = input.text.trim();
-    if (trimmedText.length === 0 && input.voice === undefined) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Tree Chat card text cannot be empty.",
-      });
+    if (input.text.trim().length === 0 && input.voice === undefined) {
+      return yield* TreeChatStore.treeChatInvalid("Tree Chat card text cannot be empty.");
     }
-
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const id = TreeNodeId.make(`tc-${yield* random.uuidV4()}`);
-    const quote =
-      input.quote === undefined || input.quote === null || input.quote.trim().length === 0
-        ? null
-        : input.quote.trim();
-    const editedFromId = input.editedFromId ?? null;
-
-    return yield* threadLocks.withLock(
-      input.threadId,
-      Effect.gen(function* () {
-        const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
-          Effect.mapError(
-            (error) =>
-              new TreeChatError({
-                code: "internal",
-                message: `Failed to inspect thread ${input.threadId}: ${String(error)}`,
-              }),
+    const post = Effect.gen(function* () {
+      const shell = yield* readThreadShell(input.threadId);
+      if (shell === null) {
+        if (input.createThread === undefined || threadLaunch === undefined) {
+          return yield* TreeChatStore.treeChatNotFound(`Thread ${input.threadId} was not found.`);
+        }
+        if (input.parentIds.length > 0 || (input.editedFromId ?? null) !== null) {
+          return yield* TreeChatStore.treeChatInvalid(
+            "Creating a thread from Tree Chat requires a new root card.",
+          );
+        }
+      }
+      const send = (node: TreeChatNode) =>
+        sendUserNode(node, shell, input.createThread).pipe(
+          Effect.mapError((error) =>
+            internalError(`Failed to send Tree Chat card: ${error.message}`),
           ),
         );
-        if (shell !== null) {
-          if (shell.deletedAt !== null) {
-            return yield* new TreeChatError({
-              code: "not_found",
-              message: `Thread ${input.threadId} was not found.`,
-            });
-          }
-          if (shell.archivedAt !== null) {
-            return yield* new TreeChatError({
-              code: "invalid_request",
-              message: `Thread ${input.threadId} is archived.`,
-            });
-          }
-        } else if (input.createThread === undefined || threadLaunch === undefined) {
-          return yield* new TreeChatError({
-            code: "not_found",
-            message: `Thread ${input.threadId} was not found.`,
-          });
-        }
 
-        const existing = yield* findTreeChatNodeByClientRequestId(
-          sql,
-          input.threadId,
-          input.clientRequestId,
-        );
-        if (existing !== null) {
-          return existing;
-        }
+      const existing = yield* TreeChatStore.findTreeChatNodeByClientRequestId(
+        sql,
+        input.threadId,
+        input.clientRequestId,
+      );
+      if (existing !== null) {
+        // The first attempt may have stopped between saving the card and sending it.
+        yield* send(existing.node);
+        return existing;
+      }
 
-        const parentIds = [...new Set(input.parentIds)];
-        if (shell === null && (parentIds.length > 0 || editedFromId !== null)) {
-          return yield* new TreeChatError({
-            code: "invalid_request",
-            message: "Creating a thread from Tree Chat requires a new root card.",
-          });
-        }
-        const { parentNodes, byId } = yield* loadParentNodes(
-          input.threadId,
-          parentIds,
-          editedFromId === null ? [] : [editedFromId],
-        );
-
-        return yield* Effect.uninterruptible(
+      const { written, undo } = yield* insertUserNode(input);
+      yield* send(written.node).pipe(
+        Effect.onError(() =>
           Effect.gen(function* () {
-            const voiceClaim =
-              input.voice === undefined
-                ? undefined
-                : yield* claimTreeVoiceAttachment(input.threadId, input.voice);
-            const releaseVoiceClaim =
-              voiceClaim === undefined || voiceClaim.claimedPaths.length === 0
-                ? Effect.void
-                : AttachmentClaims.releaseClaimedAttachments(voiceClaim.claimedPaths).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  );
-
-            const result = yield* insertTreeChatNode(sql, {
-              id,
-              threadId: input.threadId,
-              parents: parentIds,
-              role: "user",
-              text: trimmedText,
-              quote,
-              sourceRunId: null,
-              editedFromId,
-              createdAt: now,
-              clientRequestId: input.clientRequestId,
-              ...(voiceClaim === undefined ? {} : { voice: voiceClaim.voice }),
-            }).pipe(Effect.onError(() => releaseVoiceClaim));
-
-            const editedFromNode =
-              result.node.editedFromId === null ? undefined : byId.get(result.node.editedFromId);
-            const prompt = formatTreeChatUserTriggerPrompt({
-              node: result.node,
-              parentNodes,
-              editedFromNode,
-            });
-            const voiceAttachment: ReadonlyArray<ChatFileAttachment> =
-              result.node.voice === undefined ? [] : [treeVoiceToFileAttachment(result.node.voice)];
-            const rollback = deleteTreeChatUserNode(sql, {
-              threadId: input.threadId,
-              nodeId: result.node.id,
-            }).pipe(Effect.andThen(releaseVoiceClaim), Effect.ignore);
-            const commandId = CommandId.make(`fork:tree-chat:post:${result.node.id}`);
-            const messageId = treeChatVoiceMessageId(result.node.id);
-
-            if (shell !== null) {
-              yield* threadManagement
-                .dispatchToThread({
-                  projectId: shell.projectId,
-                  commandId,
-                  threadId: input.threadId,
-                  messageId,
-                  text: prompt,
-                  attachments: voiceAttachment,
-                  mode: "auto",
-                  createdBy: "user",
-                  creationSource: "web",
-                })
-                .pipe(
-                  Effect.onError(() => rollback),
-                  Effect.mapError(
-                    (error) =>
-                      new TreeChatError({
-                        code: "internal",
-                        message: `Failed to trigger agent for Tree Chat card: ${error.message}`,
-                      }),
-                  ),
-                );
-            } else {
-              const createThread = input.createThread!;
-              const workspaceStrategy: ThreadLaunchService.ThreadLaunchWorkspaceStrategy =
-                createThread.worktreePath !== null
-                  ? {
-                      type: "existing_worktree",
-                      worktreePath: createThread.worktreePath,
-                      ...(createThread.branch === null ? {} : { branch: createThread.branch }),
-                    }
-                  : {
-                      type: "root",
-                      ...(createThread.branch === null ? {} : { branch: createThread.branch }),
-                    };
-              yield* threadLaunch!
-                .launch({
-                  commandId,
-                  threadId: input.threadId,
-                  projectId: createThread.projectId,
-                  title: createThread.title,
-                  generateTitle: true,
-                  modelSelection: createThread.modelSelection,
-                  runtimeMode: createThread.runtimeMode,
-                  interactionMode: createThread.interactionMode,
-                  ...(createThread.group === undefined ? {} : { group: createThread.group }),
-                  workspaceStrategy,
-                  initialMessage: {
-                    messageId,
-                    text: prompt,
-                    attachments: voiceAttachment,
-                  },
-                  createdBy: "user",
-                  creationSource: "web",
-                })
-                .pipe(
-                  Effect.onError(() =>
-                    threadManagement.getThreadShell(input.threadId).pipe(
-                      Effect.flatMap((committed) => (committed === null ? rollback : Effect.void)),
-                      Effect.ignore,
-                    ),
-                  ),
-                  Effect.mapError(
-                    (error) =>
-                      new TreeChatError({
-                        code: "internal",
-                        message: `Failed to create thread for Tree Chat card: ${error.message}`,
-                      }),
-                  ),
-                );
-            }
-
-            yield* publishNodeAdded(input.threadId, result.node, result.latestSeq);
-            return {
-              node: result.node,
-              latestSeq: result.latestSeq,
-            };
-          }),
-        );
-      }),
-    );
+            const commandIds = sendCommandIds(written.node.id);
+            const accepted =
+              (yield* threadManagement.hasAcceptedReceipt(commandIds.launch)) ||
+              (yield* threadManagement.hasAcceptedReceipt(commandIds.post));
+            // An accepted message is in the thread, so its card must stay and be shown.
+            yield* accepted ? publishNode("node.added", written) : undo;
+          }).pipe(Effect.ignore),
+        ),
+      );
+      return written;
+    });
+    return nodeResult(yield* writeNode("node.added", input.threadId, post));
   });
 
   const editUserNode: TreeChatServiceShape["editUserNode"] = Effect.fn(
     "TreeChatService.editUserNode",
   )(function* (input) {
     yield* assertEnabled;
-    const trimmedText = input.text.trim();
-    if (trimmedText.length === 0) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Tree Chat card text cannot be empty.",
-      });
-    }
-
     const shell = yield* requireActiveThreadShell(input.threadId);
-
-    const updated = yield* threadLocks.withLock(
+    const updated = yield* writeNode(
+      "node.updated",
       input.threadId,
-      Effect.gen(function* () {
-        const result = yield* updateTreeChatUserNode(sql, {
-          threadId: input.threadId,
-          nodeId: input.nodeId,
-          text: trimmedText,
-        });
-        if (result.changed) {
-          yield* publishNodeUpdated(input.threadId, result.node, result.latestSeq);
-        }
-        return result;
-      }),
+      TreeChatStore.updateTreeChatUserNode(sql, input),
     );
-
+    const { node } = updated;
     if (updated.changed) {
-      const { parentNodes } = yield* loadParentNodes(input.threadId, updated.node.parents);
-      const prompt = formatTreeChatUserEditPrompt({
-        node: updated.node,
-        parentNodes,
-        previousText: updated.previousText,
-      });
-
-      yield* threadManagement
-        .dispatchToThread({
-          projectId: shell.projectId,
-          commandId: CommandId.make(
-            `fork:tree-chat:edit:${input.threadId}:${input.clientRequestId}`,
-          ),
-          threadId: input.threadId,
-          messageId: silentTriggerMessageId(
-            MessageId.make(`tree-chat-edit:${updated.node.id}:${input.clientRequestId}`),
-          ),
-          text: prompt,
-          attachments: [],
-          mode: "auto",
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new TreeChatError({
-                code: "internal",
-                message: `Saved card ${updated.node.id}, but failed to trigger agent: ${error.message}`,
-              }),
-          ),
-        );
+      yield* loadNodes(input.threadId, node.parents).pipe(
+        Effect.flatMap((parentNodes) =>
+          triggerAgent(shell, {
+            commandId: CommandId.make(
+              `fork:tree-chat:edit:${input.threadId}:${input.clientRequestId}`,
+            ),
+            messageId: silentTriggerMessageId(
+              MessageId.make(`tree-chat-edit:${node.id}:${input.clientRequestId}`),
+            ),
+            text: formatTreeChatUserEditPrompt({
+              node,
+              parentNodes,
+              previousText: updated.previousText,
+            }),
+          }),
+        ),
+        Effect.mapError((error) =>
+          internalError(`Saved card ${node.id}, but failed to trigger agent: ${error.message}`),
+        ),
+      );
     }
-
-    return {
-      node: updated.node,
-      latestSeq: updated.latestSeq,
-    };
+    return nodeResult(updated);
   });
 
   const postAssistantNode: TreeChatServiceShape["postAssistantNode"] = Effect.fn(
     "TreeChatService.postAssistantNode",
   )(function* (input) {
     yield* assertEnabled;
-    const trimmedText = input.text.trim();
-    if (trimmedText.length === 0) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Tree Chat reply text cannot be empty.",
-      });
+    const text = input.text.trim();
+    if (text.length === 0) {
+      return yield* TreeChatStore.treeChatInvalid("Tree Chat reply text cannot be empty.");
     }
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const id = TreeNodeId.make(`tc-${yield* random.uuidV4()}`);
-    const quote =
-      input.quote === undefined || input.quote === null || input.quote.trim().length === 0
-        ? null
-        : input.quote.trim();
-
-    const inserted = yield* threadLocks.withLock(
-      input.threadId,
-      Effect.gen(function* () {
-        const result = yield* insertTreeChatNode(sql, {
-          id,
+    return nodeResult(
+      yield* writeNode(
+        "node.added",
+        input.threadId,
+        TreeChatStore.insertTreeChatNode(sql, {
+          id: yield* newNodeId,
           threadId: input.threadId,
           parents: input.parentIds,
           role: "assistant",
-          text: trimmedText,
-          quote,
+          text,
+          quote: input.quote ?? null,
           sourceRunId: input.sourceRunId ?? null,
           editedFromId: null,
-          createdAt: now,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
           clientRequestId: input.clientRequestId ?? null,
-        });
-        if (result.created) {
-          yield* publishNodeAdded(input.threadId, result.node, result.latestSeq);
-        }
-        return result;
-      }),
+        }),
+      ),
     );
-
-    return {
-      node: inserted.node,
-      latestSeq: inserted.latestSeq,
-    };
   });
 
   const editNode: TreeChatServiceShape["editNode"] = Effect.fn("TreeChatService.editNode")(
     function* (input) {
       yield* assertEnabled;
-      const updated = yield* threadLocks.withLock(
-        input.threadId,
-        Effect.gen(function* () {
-          const result = yield* updateTreeChatNode(sql, {
-            threadId: input.threadId,
-            nodeId: input.nodeId,
-            text: input.text,
-            quote: input.quote,
-            parentIds: input.parentIds,
-            addParentIds: input.addParentIds,
-            removeParentIds: input.removeParentIds,
-          });
-          if (result.changed) {
-            yield* publishNodeUpdated(input.threadId, result.node, result.latestSeq);
-          }
-          return result;
-        }),
+      return nodeResult(
+        yield* writeNode(
+          "node.updated",
+          input.threadId,
+          TreeChatStore.updateTreeChatNode(sql, input),
+        ),
       );
-
-      return {
-        node: updated.node,
-        latestSeq: updated.latestSeq,
-      };
     },
   );
 
   const deleteNodes: TreeChatServiceShape["deleteNodes"] = Effect.fn("TreeChatService.deleteNodes")(
     function* (input) {
       yield* assertEnabled;
-      return yield* threadLocks.withLock(
-        input.threadId,
-        Effect.gen(function* () {
-          const result = yield* deleteTreeChatNodes(sql, {
-            threadId: input.threadId,
-            nodeIds: input.nodeIds,
-            cascade: input.cascade,
-          });
-          yield* publishNodesDeleted(
-            input.threadId,
-            result.deletedIds,
-            result.updatedNodes,
-            result.latestSeq,
-          );
-          return result;
-        }),
-      );
+      return yield* deleteAndPublish(input.threadId, TreeChatStore.deleteTreeChatNodes(sql, input));
     },
   );
 
   const applyReaction = Effect.fn("TreeChatService.applyReaction")(function* (
     input: SetTreeChatReactionInput,
   ) {
-    yield* assertEnabled;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    return yield* threadLocks.withLock(
+    const createdAt = DateTime.formatIso(yield* DateTime.now);
+    return yield* writeNode(
+      "node.updated",
       input.threadId,
-      Effect.gen(function* () {
-        const result = yield* setTreeChatReaction(sql, {
-          threadId: input.threadId,
-          nodeId: input.nodeId,
-          actor: input.actor,
-          emoji: input.emoji,
-          active: input.active,
-          createdAt: now,
-        });
-        if (result.changed) {
-          yield* publishNodeUpdated(input.threadId, result.node, result.latestSeq);
-        }
-        return result;
-      }),
+      TreeChatStore.setTreeChatReaction(sql, { ...input, createdAt }),
     );
   });
 
   const setReaction: TreeChatServiceShape["setReaction"] = Effect.fn("TreeChatService.setReaction")(
     function* (input) {
-      const updated = yield* applyReaction(input);
-      return {
-        node: updated.node,
-        latestSeq: updated.latestSeq,
-      };
+      yield* assertEnabled;
+      return nodeResult(yield* applyReaction(input));
     },
   );
 
@@ -970,13 +634,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   )(function* (input) {
     yield* assertEnabled;
     const shell = yield* requireActiveThreadShell(input.threadId);
-    const updated = yield* applyReaction({
-      threadId: input.threadId,
-      nodeId: input.nodeId,
-      actor: "user",
-      emoji: input.emoji,
-      active: input.active,
-    });
+    const updated = yield* applyReaction({ ...input, actor: "user" });
     const fyiForwardCommand = (yield* FyiForwardCommand) ?? bootFyiForwardCommand;
     if (
       updated.changed &&
@@ -1012,10 +670,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
         hasFallbackReceipt: () => Effect.succeed(false),
       }).pipe(Effect.provideService(FyiForwardCommand, fyiForwardCommand));
     }
-    return {
-      node: updated.node,
-      latestSeq: updated.latestSeq,
-    };
+    return nodeResult(updated);
   });
 
   const setDoneOverride: TreeChatServiceShape["setDoneOverride"] = Effect.fn(
@@ -1023,24 +678,13 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   )(function* (input) {
     yield* assertEnabled;
     yield* requireActiveThreadShell(input.threadId);
-    const updated = yield* threadLocks.withLock(
-      input.threadId,
-      Effect.gen(function* () {
-        const result = yield* setTreeChatDoneOverride(sql, {
-          threadId: input.threadId,
-          nodeId: input.nodeId,
-          doneOverride: input.doneOverride,
-        });
-        if (result.changed) {
-          yield* publishNodeUpdated(input.threadId, result.node, result.latestSeq);
-        }
-        return result;
-      }),
+    return nodeResult(
+      yield* writeNode(
+        "node.updated",
+        input.threadId,
+        TreeChatStore.setTreeChatDoneOverride(sql, input),
+      ),
     );
-    return {
-      node: updated.node,
-      latestSeq: updated.latestSeq,
-    };
   });
 
   const deleteUserNode: TreeChatServiceShape["deleteUserNode"] = Effect.fn(
@@ -1048,13 +692,9 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   )(function* (input) {
     yield* assertEnabled;
     yield* requireActiveThreadShell(input.threadId);
-    return yield* threadLocks.withLock(
+    return yield* deleteAndPublish(
       input.threadId,
-      Effect.gen(function* () {
-        const res = yield* deleteTreeChatUserNode(sql, input);
-        yield* publishNodesDeleted(input.threadId, res.deletedIds, res.updatedNodes, res.latestSeq);
-        return res;
-      }),
+      TreeChatStore.deleteTreeChatUserNode(sql, input),
     );
   });
 
@@ -1062,31 +702,23 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     "TreeChatService.consolidateSubtree",
   )(function* (input) {
     yield* assertEnabled;
-    const trimmedText = input.text.trim();
-    if (!trimmedText) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Consolidated summary text cannot be empty.",
-      });
-    }
-    const [now, uuid] = yield* Effect.all([DateTime.now, random.uuidV4()]);
-    const res = yield* threadLocks.withLock(
+    return yield* threadLocks.withLock(
       input.threadId,
       Effect.gen(function* () {
-        const r = yield* consolidateTreeChatSubtree(sql, {
-          id: TreeNodeId.make(`tc-${uuid}`),
-          threadId: input.threadId,
-          rootNodeId: input.rootNodeId,
-          text: trimmedText,
-          sourceRunId: input.sourceRunId ?? null,
-          createdAt: DateTime.formatIso(now),
-          clientRequestId: input.clientRequestId ?? null,
-        });
-        if (r.created) yield* publishSnapshot(yield* getTree(input.threadId));
-        return r;
+        const { node, hiddenIds, latestSeq, changed } =
+          yield* TreeChatStore.consolidateTreeChatSubtree(sql, {
+            id: yield* newNodeId,
+            threadId: input.threadId,
+            rootNodeId: input.rootNodeId,
+            text: input.text,
+            sourceRunId: input.sourceRunId ?? null,
+            createdAt: DateTime.formatIso(yield* DateTime.now),
+            clientRequestId: input.clientRequestId ?? null,
+          });
+        if (changed) yield* publishSnapshot(yield* getTree(input.threadId));
+        return { node, hiddenIds, latestSeq };
       }),
     );
-    return { node: res.node, hiddenIds: res.hiddenIds, latestSeq: res.latestSeq };
   });
 
   const expandConsolidated: TreeChatServiceShape["expandConsolidated"] = Effect.fn(
@@ -1097,7 +729,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     return yield* threadLocks.withLock(
       input.threadId,
       Effect.gen(function* () {
-        const res = yield* expandConsolidatedTreeChatNode(sql, input);
+        const res = yield* TreeChatStore.expandConsolidatedTreeChatNode(sql, input);
         yield* publishSnapshot(yield* getTree(input.threadId));
         return res;
       }),
@@ -1114,64 +746,44 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     let subtreeIds: ReadonlyArray<TreeNodeId> | undefined;
     if (input.action.startsWith("card.")) {
       if (!input.nodeId) {
-        return yield* new TreeChatError({
-          code: "invalid_request",
-          message: `Action ${input.action} requires a nodeId.`,
-        });
+        return yield* TreeChatStore.treeChatInvalid(`Action ${input.action} requires a nodeId.`);
       }
       targetNode = visible.nodes.find((n) => n.id === input.nodeId);
       if (!targetNode) {
-        return yield* new TreeChatError({
-          code: "not_found",
-          message: `Visible Tree Chat card ${input.nodeId} was not found.`,
-        });
+        return yield* TreeChatStore.treeChatNotFound(
+          `Visible Tree Chat card ${input.nodeId} was not found.`,
+        );
       }
       if (input.action === "card.consolidate_subtree") {
         subtreeIds = collectExclusiveSubtreeIds(visible.nodes, input.nodeId);
         if (subtreeIds.length < 2) {
-          return yield* new TreeChatError({
-            code: "invalid_request",
-            message: `Card ${input.nodeId} has no visible exclusive descendants.`,
-          });
+          return yield* TreeChatStore.treeChatInvalid(
+            `Card ${input.nodeId} has no visible exclusive descendants.`,
+          );
         }
       }
     } else if (visible.nodes.length === 0) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "Tree Chat canvas has no cards.",
-      });
+      return yield* TreeChatStore.treeChatInvalid("Tree Chat canvas has no cards.");
     }
     // Silent trigger on current thread: never spawns a new agent or adds a user card to the tree.
-    yield* threadManagement
-      .dispatchToThread({
-        projectId: shell.projectId,
-        commandId: CommandId.make(
-          `fork:tree-chat:action:${input.action}:${input.threadId}:${input.clientRequestId}`,
-        ),
-        threadId: input.threadId,
-        messageId: silentTriggerMessageId(
-          MessageId.make(`tree-chat-action:${input.action}:${input.clientRequestId}`),
-        ),
-        text: formatTreeChatActionPrompt({
-          action: input.action,
-          targetNode,
-          subtreeIds,
-          visibleCardCount: visible.nodes.length,
-        }),
-        attachments: [],
-        mode: "auto",
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(
-        Effect.mapError(
-          (e) =>
-            new TreeChatError({
-              code: "internal",
-              message: `Failed to trigger assistant for ${input.action}: ${e.message}`,
-            }),
-        ),
-      );
+    yield* triggerAgent(shell, {
+      commandId: CommandId.make(
+        `fork:tree-chat:action:${input.action}:${input.threadId}:${input.clientRequestId}`,
+      ),
+      messageId: silentTriggerMessageId(
+        MessageId.make(`tree-chat-action:${input.action}:${input.clientRequestId}`),
+      ),
+      text: formatTreeChatActionPrompt({
+        action: input.action,
+        targetNode,
+        subtreeIds,
+        visibleCardCount: visible.nodes.length,
+      }),
+    }).pipe(
+      Effect.mapError((error) =>
+        internalError(`Failed to trigger assistant for ${input.action}: ${error.message}`),
+      ),
+    );
     return { ok: true as const, action: input.action, nodeId: input.nodeId ?? null };
   });
 
@@ -1203,10 +815,9 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
         viewportOnly: input.viewportOnly,
       });
       if (input.branchRootId && !input.viewportOnly && outline.nodes.length === 0) {
-        return yield* new TreeChatError({
-          code: "not_found",
-          message: `Visible Tree Chat card ${input.branchRootId} was not found.`,
-        });
+        return yield* TreeChatStore.treeChatNotFound(
+          `Visible Tree Chat card ${input.branchRootId} was not found.`,
+        );
       }
       return outline;
     },
@@ -1223,10 +834,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     ]);
     const trimmedDir = input.outputDir?.trim() ?? "";
     if (trimmedDir && !path.isAbsolute(trimmedDir)) {
-      return yield* new TreeChatError({
-        code: "invalid_request",
-        message: "outputDir must be an absolute directory path.",
-      });
+      return yield* TreeChatStore.treeChatInvalid("outputDir must be an absolute directory path.");
     }
     const targetDir = trimmedDir
       ? path.resolve(trimmedDir)
@@ -1244,20 +852,14 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       visibleFileName,
       appendixFileName,
     });
-    yield* Effect.all([fileSystem.makeDirectory(targetDir, { recursive: true }), Effect.void]).pipe(
+    yield* fileSystem.makeDirectory(targetDir, { recursive: true }).pipe(
       Effect.andThen(
         Effect.all([
           fileSystem.writeFileString(visiblePath, rendered.visibleMarkdown),
           fileSystem.writeFileString(appendixPath, rendered.appendixMarkdown),
         ]),
       ),
-      Effect.mapError(
-        (e) =>
-          new TreeChatError({
-            code: "internal",
-            message: `Failed to write export files: ${String(e)}`,
-          }),
-      ),
+      Effect.mapError((e) => internalError(`Failed to write export files: ${String(e)}`)),
     );
     return {
       ...rendered,
@@ -1301,13 +903,12 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       function* (threadId: ThreadId, nodeId: TreeNodeId) {
         yield* threadLocks.withLock(
           threadId,
-          Effect.gen(function* () {
-            const touched = yield* touchTreeChatNodeSeq(sql, threadId, nodeId).pipe(
-              Effect.orElseSucceed(() => null),
-            );
-            if (touched === null) return;
-            yield* publishNodeUpdated(threadId, touched.node, touched.latestSeq);
-          }),
+          TreeChatStore.touchTreeChatNodeSeq(sql, threadId, nodeId).pipe(
+            Effect.flatMap((touched) =>
+              touched === null ? Effect.void : publishNode("node.updated", touched),
+            ),
+            Effect.ignore,
+          ),
         );
       },
     );
@@ -1382,22 +983,14 @@ export const orUnavailable: Effect.Effect<TreeChatServiceShape> = Effect.service
 export const makeTreeChatWsRpcHandlers = (treeChat: TreeChatServiceShape) => ({
   [TREE_CHAT_WS_METHODS.getTree]: (input: { readonly threadId: ThreadId }) =>
     treeChat.getTree(input.threadId),
-  [TREE_CHAT_WS_METHODS.postUserNode]: (input: TreeChatPostUserNodeInput) =>
-    treeChat.postUserNode(input),
-  [TREE_CHAT_WS_METHODS.editUserNode]: (input: TreeChatEditUserNodeInput) =>
-    treeChat.editUserNode(input),
-  [TREE_CHAT_WS_METHODS.deleteUserNode]: (input: TreeChatDeleteUserNodeInput) =>
-    treeChat.deleteUserNode(input),
-  [TREE_CHAT_WS_METHODS.setReaction]: (input: TreeChatSetReactionInput) =>
-    treeChat.setUserReaction(input),
-  [TREE_CHAT_WS_METHODS.setDoneOverride]: (input: TreeChatSetDoneOverrideInput) =>
-    treeChat.setDoneOverride(input),
-  [TREE_CHAT_WS_METHODS.expandConsolidated]: (input: TreeChatExpandConsolidatedInput) =>
-    treeChat.expandConsolidated(input),
-  [TREE_CHAT_WS_METHODS.dispatchAction]: (input: TreeChatDispatchActionInput) =>
-    treeChat.dispatchAction(input),
-  [TREE_CHAT_WS_METHODS.reportViewport]: (input: TreeChatReportViewportInput) =>
-    treeChat.reportViewport(input),
+  [TREE_CHAT_WS_METHODS.postUserNode]: treeChat.postUserNode,
+  [TREE_CHAT_WS_METHODS.editUserNode]: treeChat.editUserNode,
+  [TREE_CHAT_WS_METHODS.deleteUserNode]: treeChat.deleteUserNode,
+  [TREE_CHAT_WS_METHODS.setReaction]: treeChat.setUserReaction,
+  [TREE_CHAT_WS_METHODS.setDoneOverride]: treeChat.setDoneOverride,
+  [TREE_CHAT_WS_METHODS.expandConsolidated]: treeChat.expandConsolidated,
+  [TREE_CHAT_WS_METHODS.dispatchAction]: treeChat.dispatchAction,
+  [TREE_CHAT_WS_METHODS.reportViewport]: treeChat.reportViewport,
   [TREE_CHAT_WS_METHODS.subscribe]: (input: { readonly threadId: ThreadId }) =>
     treeChat.subscribe(input.threadId),
 });
