@@ -124,7 +124,7 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { restoreCodeScroll, saveCodeScroll, trackCodeScroll } from "~/fork/previewPositionStorage";
+import { restoreCodeScroll, trackCodeScroll } from "~/fork/previewPositionStorage";
 import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
@@ -810,7 +810,6 @@ function useFileLineReveal(
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      saveCodeScroll(positionKey, state, revealLine, revealRequestId);
       // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
@@ -850,6 +849,7 @@ function useFileLineReveal(
               scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
             if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
               scrollContainer.scrollTop = savedScrollTop;
+              state.scrollTop = scrollContainer.scrollTop;
               return;
             }
             restoreScroll(attempt + 1);

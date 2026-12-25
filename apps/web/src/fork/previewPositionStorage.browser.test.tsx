@@ -169,8 +169,10 @@ describe("code preview persisted line-link reveal behavior", () => {
       // Cancel the reveal guard with a pointer interaction and scroll far below line 40
       scroller()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       scroller()!.scrollTop = 4200;
-      await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
-      flushAllPersistedPreviewPositions();
+      await vi.waitFor(() => {
+        flushAllPersistedPreviewPositions();
+        expect(localStorage.getItem("t3code:fork:preview-positions:v1:code")).toContain("4200");
+      });
     }
 
     // Remount with the same persisted revealLine/revealRequestId (simulating a reload)

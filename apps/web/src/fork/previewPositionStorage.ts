@@ -332,27 +332,7 @@ export function restoreCodeScroll(
   };
 }
 
-/** Saves a moved offset. An unmoved one keeps its time, so an idle tab never beats a newer save. */
-export function saveCodeScroll(
-  positionKey: string | null,
-  state: CodeScrollState,
-  revealLine: number | null,
-  revealRequestId: number,
-): void {
-  const { scrollTop } = state;
-  if (scrollTop === (codeScrollPositions.get(positionKey)?.scrollTop ?? 0)) return;
-  codeScrollPositions.set(positionKey, {
-    scrollTop,
-    // CodeView reports where a reveal settled only after its last scroll event.
-    get handledRevealKey() {
-      return state.handledRequestId === revealRequestId && state.revealedScrollTop !== scrollTop
-        ? codeRevealKey(revealLine, revealRequestId)
-        : null;
-    },
-  });
-}
-
-/** Saves the mounted code view's offset on every scroll; each render replaces the last handler. */
+/** Saves the mounted code view's offset when a scroll moves it, so an idle view never saves. */
 export function trackCodeScroll(
   positionKey: string | null,
   state: CodeScrollState,
@@ -362,8 +342,18 @@ export function trackCodeScroll(
   const container = state.scrollContainer;
   if (!container) return;
   container.onscroll = () => {
+    const { scrollTop } = container;
     if (state.scrollContainer !== container || state.restoreFrameId !== null) return;
-    state.scrollTop = container.scrollTop;
-    saveCodeScroll(positionKey, state, revealLine, revealRequestId);
+    if (scrollTop === state.scrollTop) return;
+    state.scrollTop = scrollTop;
+    codeScrollPositions.set(positionKey, {
+      scrollTop,
+      // CodeView reports where a reveal settled only after its last scroll event.
+      get handledRevealKey() {
+        return state.handledRequestId === revealRequestId && state.revealedScrollTop !== scrollTop
+          ? codeRevealKey(revealLine, revealRequestId)
+          : null;
+      },
+    });
   };
 }
