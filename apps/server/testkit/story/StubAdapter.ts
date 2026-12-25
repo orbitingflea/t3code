@@ -256,6 +256,9 @@ export const make = (input: {
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
+            pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
+              (task) => task.taskId,
+            ),
             raw: turn,
           });
           if (!input.config.offerPromptBeforeSuspend) {
