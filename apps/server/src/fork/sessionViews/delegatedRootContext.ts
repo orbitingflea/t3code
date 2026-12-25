@@ -42,7 +42,7 @@ type RootContextProjectionReader = Pick<
   "getThreadRecords" | "getTimelinePage"
 >;
 
-function hasPrivateRawAssistantOutput(
+export function hasPrivateRawAssistantOutput(
   rootThread: Pick<OrchestrationV2AppThread, "tags">,
   items: ReadonlyArray<OrchestrationV2TurnItem>,
 ): boolean {

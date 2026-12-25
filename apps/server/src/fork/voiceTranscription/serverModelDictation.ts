@@ -3,11 +3,6 @@ import {
   ServerModelDictationError,
 } from "@t3tools/contracts/fork/voiceTranscription";
 import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   decodeServerModelDictationRequest,
   NO_VOICE_DETECTED_TRANSCRIPT,
@@ -17,18 +12,15 @@ import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import { applySpeechAliases } from "../../speech/customWords.ts";
-import { listTreeChatNodes } from "../treeChat/TreeChatStore.ts";
 import {
-  buildVoiceTranscriptionPrompt,
-  collectChatVoiceContext,
-  collectTreeVoiceContext,
-  type VoiceTranscriptionContextTurn,
-} from "./voiceTranscriptionModel.ts";
+  readChatVoiceContext,
+  readTreeVoiceContext,
+  type VoiceContextReaders,
+} from "./voiceContext.ts";
+import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import type { VoiceTranscriber } from "./voiceTranscriptionRunner.ts";
 
 export class ServerModelDictationInvalidAudioError extends Schema.TaggedError<ServerModelDictationInvalidAudioError>()(
@@ -62,26 +54,14 @@ function encodeDictationAudio(audio: Uint8Array, encoding: "float32" | "pcm16" |
   return { audioBytes: encodeSpeechWav(samples), mimeType: "audio/wav" };
 }
 
-export type DictationThreadRecordsReader = {
-  readonly getThreadRecords: (
-    threadId: ThreadId,
-    fields: ReadonlyArray<"messages" | "runs">,
-    options?: { readonly messageRoles: ReadonlyArray<"user" | "assistant"> },
-  ) => Effect.Effect<
-    {
-      readonly thread: { readonly projectId: ProjectId; readonly deletedAt: unknown };
-      readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage>;
-      readonly runs?: ReadonlyArray<OrchestrationV2Run>;
-    },
-    Effect.Error<ReturnType<ProjectionStore.ProjectionStoreV2["Service"]["getThreadRecords"]>>
-  >;
-};
-
 export const transcribeServerModelDictation = Effect.fn("voiceTranscription.transcribeDictation")(
   function* (input: {
     readonly payload: Uint8Array;
-    readonly sql: SqlClient.SqlClient;
-    readonly projections: DictationThreadRecordsReader;
+    readonly projections: Pick<
+      ProjectionStore.ProjectionStoreV2Shape,
+      "getThreadRecords" | "getTimelinePage"
+    >;
+    readonly trees: VoiceContextReaders["trees"];
     readonly transcriber: Pick<VoiceTranscriber, "transcribeAudio">;
   }): Effect.fn.Return<string, ServerModelDictationInvalidAudioError | ServerModelDictationError> {
     const decoded = decodePayload(input.payload);
@@ -90,44 +70,48 @@ export const transcribeServerModelDictation = Effect.fn("voiceTranscription.tran
     const preparedAudio = encodeDictationAudio(audio, encoding);
     if (preparedAudio === null) return yield* new ServerModelDictationInvalidAudioError({});
 
-    let turns: ReadonlyArray<VoiceTranscriptionContextTurn> = [];
-    let projectId: ProjectId | null = context?.projectId ?? null;
-    if (context?.threadId !== undefined) {
-      const projection = yield* (
-        context.treeParentNodeId !== undefined
-          ? input.projections.getThreadRecords(context.threadId, [])
-          : input.projections.getThreadRecords(context.threadId, ["messages", "runs"], {
-              messageRoles: ["user", "assistant"],
-            })
-      ).pipe(Effect.option);
-      if (
-        Option.isSome(projection) &&
-        projection.value.thread.deletedAt === null &&
-        (projectId === null || projection.value.thread.projectId === projectId)
-      ) {
-        projectId = projection.value.thread.projectId;
-        if (context.treeParentNodeId !== undefined) {
-          turns = yield* listTreeChatNodes(input.sql, context.threadId).pipe(
-            Effect.orElseSucceed(() => []),
-            Effect.map((nodes) =>
-              collectTreeVoiceContext(nodes, TreeNodeId.make(context.treeParentNodeId!), {
-                inclusive: true,
+    const thread =
+      context?.threadId === undefined
+        ? null
+        : yield* input.projections.getThreadRecords(context.threadId, []).pipe(
+            Effect.map((records) => records.thread),
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not read the thread for a dictation", {
+                threadId: context.threadId,
+                cause,
               }),
             ),
+            Effect.mapError(
+              () =>
+                new ServerModelDictationError({
+                  message: "Could not read the thread for this dictation.",
+                }),
+            ),
           );
-        } else {
-          const hiddenRunIds = new Set(
-            (projection.value.runs ?? [])
-              .filter((run) => cancelledBeforeStart(run) || run.status === "rolled_back")
-              .map((run) => run.id),
-          );
-          const visible = (projection.value.messages ?? []).filter(
-            (candidate) => candidate.runId === null || !hiddenRunIds.has(candidate.runId),
-          );
-          turns = collectChatVoiceContext(visible, context.messageId, { inclusive: true });
-        }
-      }
-    }
+    const draftProjectId = context?.projectId ?? null;
+    const threadProjectId = thread?.projectId ?? null;
+    // A comment on a cited message belongs to the draft's project, which can differ from the cited
+    // thread's. Any other dictation follows the thread, which can move to another project.
+    const projectId =
+      context?.messageId === undefined
+        ? (threadProjectId ?? draftProjectId)
+        : (draftProjectId ?? threadProjectId);
+    const turns =
+      thread === null || thread.deletedAt !== null || projectId !== threadProjectId
+        ? []
+        : context?.treeParentNodeId !== undefined
+          ? yield* readTreeVoiceContext(input, thread.id, {
+              id: TreeNodeId.make(context.treeParentNodeId),
+              edge: "through",
+            })
+          : yield* readChatVoiceContext(
+              input,
+              thread,
+              context?.messageId === undefined
+                ? undefined
+                : { id: context.messageId, edge: "through" },
+            );
 
     const outcome = yield* input.transcriber.transcribeAudio({
       audioBytes: preparedAudio.audioBytes,

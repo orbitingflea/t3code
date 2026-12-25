@@ -1,76 +1,75 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
-import { MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceMessageTranscriptApplyOutcome } from "@t3tools/contracts/fork/voiceTranscription";
-import { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
+import { type TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
+  OrchestrationV2AppThread,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   encodeServerModelDictationRequest,
   NO_VOICE_DETECTED_TRANSCRIPT,
 } from "@t3tools/shared/fork/voiceTranscription";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { ensureTreeChatSchema, insertTreeChatNode } from "../treeChat/TreeChatStore.ts";
-import {
-  transcribeServerModelDictation,
-  type DictationThreadRecordsReader,
-} from "./serverModelDictation.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { transcribeServerModelDictation } from "./serverModelDictation.ts";
 import type { VoiceTranscriber } from "./voiceTranscriptionRunner.ts";
 
 const projectId = ProjectId.make("project-dictation");
 const threadId = ThreadId.make("thread-dictation");
+const brokenThreadId = ThreadId.make("thread-unreadable");
 const pcm16Samples = new Uint8Array(new Int16Array([0, 1200, -1200, 800]).buffer);
 const validM4aBytes = new Uint8Array([
   0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0x00, 0x00, 0x00, 0x00,
   0x69, 0x73, 0x6f, 0x6d,
 ]);
 
-function makeMessage(
-  id: string,
-  role: "user" | "assistant",
-  text: string,
-  createdAt: string,
-  runId: RunId | null = null,
-): OrchestrationV2ConversationMessage {
-  return {
-    id: MessageId.make(id),
-    threadId,
-    runId,
-    nodeId: null,
-    role,
+type Dictation = Parameters<typeof transcribeServerModelDictation>[0];
+
+const userItem = (id: string, text: string) =>
+  ({
+    type: "user_message",
+    messageId: MessageId.make(id),
     text,
     attachments: [],
+  }) as unknown as OrchestrationV2TurnItem;
+const assistantItem = (id: string, text: string) =>
+  ({
+    type: "assistant_message",
+    messageId: MessageId.make(id),
+    text,
     streaming: false,
-    createdBy: role === "user" ? "user" : "agent",
-    creationSource: role === "user" ? "web" : "provider",
-    createdAt: DateTime.makeUnsafe(createdAt),
-    updatedAt: DateTime.makeUnsafe(createdAt),
-  };
-}
+  }) as unknown as OrchestrationV2TurnItem;
 
 function makeProjections(
-  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
-  runs: ReadonlyArray<OrchestrationV2Run> = [],
-  requestedFields: Array<ReadonlyArray<"messages" | "runs">> = [],
-): DictationThreadRecordsReader {
+  timeline: ReadonlyArray<OrchestrationV2TurnItem>,
+): Dictation["projections"] {
+  const thread = { id: threadId, projectId, deletedAt: null, tags: [] };
   return {
-    getThreadRecords: (_id, fields) => {
-      requestedFields.push(fields);
+    getThreadRecords: (id: ThreadId) =>
+      id === threadId
+        ? Effect.succeed({ thread: thread as unknown as OrchestrationV2AppThread })
+        : id === brokenThreadId
+          ? new ProjectionStore.ProjectionStoreReadError({ threadId: id, cause: "disk" })
+          : new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id }),
+    getTimelinePage: (
+      _id: ThreadId,
+      { beforePosition = Infinity, limit }: ProjectionStore.ProjectionTimelinePageOptions,
+    ) => {
+      const rows = timeline
+        .map((item, position) => ({ item, position }))
+        .filter((row) => row.position < beforePosition);
+      const items = rows.slice(-limit);
       return Effect.succeed({
-        thread: { projectId, deletedAt: null },
-        ...(fields.includes("messages") ? { messages } : {}),
-        ...(fields.includes("runs") ? { runs } : {}),
+        items,
+        totalItems: timeline.length,
+        hasMore: false,
+        hasEarlier: rows.length > items.length,
       });
     },
-  };
+  } as unknown as Dictation["projections"];
 }
 
 it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation", () =>
@@ -80,52 +79,28 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       status: "completed",
       transcript: "cleaned heelium transcript",
     };
-    const sql = yield* SqlClient.SqlClient;
-    yield* ensureTreeChatSchema(sql);
-    const { node: parentNode } = yield* insertTreeChatNode(sql, {
+    const parentNode = {
       id: TreeNodeId.make("tree-parent-1"),
       threadId,
       role: "assistant",
       text: "Check the TreeChatStore query plan.",
       parents: [],
-      quote: null,
-      sourceRunId: null,
-      editedFromId: null,
-      createdAt: "2026-12-22T10:00:00.000Z",
-      clientRequestId: null,
-    });
-    const rolledBackRunId = RunId.make("run-rolled-back");
-    const msg1 = makeMessage(
-      "msg-1",
-      "user",
-      "Inspect VoiceSettingsPanel.",
-      "2026-12-22T10:00:00.000Z",
-    );
-    const msg2 = makeMessage(
-      "msg-2",
-      "assistant",
-      "VoiceSettingsPanel binds chooseAudioDestination.",
-      "2026-12-22T10:00:05.000Z",
-    );
-    const msgRolledBack = makeMessage(
-      "msg-rb",
-      "user",
-      "Rolled back secret draft.",
-      "2026-12-22T10:00:07.000Z",
-      rolledBackRunId,
-    );
-    const msg3 = makeMessage("msg-3", "user", "Later unrelated turn.", "2026-12-22T10:00:10.000Z");
-    const requestedFields: Array<ReadonlyArray<"messages" | "runs">> = [];
-    const projections = makeProjections(
-      [msg1, msg2, msgRolledBack, msg3],
-      [{ id: rolledBackRunId, status: "rolled_back" } as OrchestrationV2Run],
-      requestedFields,
-    );
+      seq: 1,
+    } as unknown as TreeChatNode;
+    const cited = MessageId.make("msg-2");
+    const projections = makeProjections([
+      userItem("msg-1", "Inspect VoiceSettingsPanel."),
+      assistantItem(cited, "VoiceSettingsPanel binds chooseAudioDestination."),
+      userItem("msg-3", "Later unrelated turn."),
+    ]);
     const run = (payload: Uint8Array) =>
       transcribeServerModelDictation({
         payload,
-        sql,
         projections,
+        trees: {
+          getTree: () =>
+            Effect.succeed({ threadId, nodes: [parentNode], compactions: [], latestSeq: 1 }),
+        },
         transcriber: {
           transcribeAudio: (request) => {
             calls.push(request);
@@ -164,7 +139,6 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       "cleaned Helium transcript",
     );
     assert.isTrue(calls[1]?.prompt.includes("Later unrelated turn."));
-    assert.isFalse(calls[1]?.prompt.includes("Rolled back secret draft."));
     assert.isTrue(calls[1]?.prompt.includes("Helium (aliases: heelium)"));
     assert.isTrue(calls[1]?.prompt.includes('preserve the correction cue "sorry"'));
     assert.isTrue(calls[1]?.prompt.includes("Expected spoken language hint: zh"));
@@ -173,7 +147,7 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       encodeServerModelDictationRequest(
         { s16le: pcm16Samples },
         DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        { threadId, messageId: msg2.id, quotedText: "chooseAudioDestination" },
+        { threadId, messageId: cited, quotedText: "chooseAudioDestination" },
       ),
     );
     assert.isTrue(calls[2]?.prompt.includes("Quoted excerpt being commented on:"));
@@ -203,7 +177,6 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
     assert.strictEqual(calls[4]?.mimeType, "audio/mp4");
     assert.deepEqual(calls[4]?.audioBytes, validM4aBytes);
     assert.isTrue(calls[4]?.prompt.includes("Check the TreeChatStore query plan."));
-    assert.deepEqual(requestedFields.at(-1), []);
 
     const invalid = yield* Effect.flip(
       run(
@@ -220,12 +193,36 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       encodeServerModelDictationRequest(
         { s16le: pcm16Samples },
         DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        { threadId, projectId: activeProjectId, messageId: msg2.id, quotedText: "excerpt" },
+        { threadId, projectId: activeProjectId, messageId: cited, quotedText: "excerpt" },
       ),
     );
     assert.strictEqual(calls.at(-1)?.projectId, activeProjectId);
     assert.isTrue(calls.at(-1)?.prompt.includes("excerpt"));
     assert.isFalse(calls.at(-1)?.prompt.includes("Recent conversation context"));
+
+    // Without a citation the thread's own project decides, even after the thread moved.
+    yield* run(
+      encodeServerModelDictationRequest(
+        { s16le: pcm16Samples },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        { threadId, projectId: activeProjectId },
+      ),
+    );
+    assert.strictEqual(calls.at(-1)?.projectId, projectId);
+    assert.isTrue(calls.at(-1)?.prompt.includes("Later unrelated turn."));
+
+    const callsBeforeUnreadable = calls.length;
+    const unreadable = yield* Effect.flip(
+      run(
+        encodeServerModelDictationRequest(
+          { s16le: pcm16Samples },
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          { threadId: brokenThreadId },
+        ),
+      ),
+    );
+    assert.strictEqual(unreadable._tag, "ServerModelDictationError");
+    assert.lengthOf(calls, callsBeforeUnreadable);
 
     const plain = encodeServerModelDictationRequest(
       { m4a: validM4aBytes },
@@ -235,5 +232,5 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
     assert.strictEqual(yield* run(plain), "");
     outcome = { status: "failed", error: "No provider." };
     assert.strictEqual((yield* Effect.flip(run(plain))).message, "No provider.");
-  }).pipe(Effect.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeServices.layer))),
+  }),
 );
