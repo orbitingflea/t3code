@@ -10,11 +10,11 @@ const MAX_INPUT_CHARS = 16_384;
 const MAX_LABEL_CHARS = 128;
 
 const PRIVATE_KEY_MARKER =
-  /(?:BEGIN|END)[A-Z0-9 ]*PRIVATE\s+KEY|PuTTY-User-Key-File|Private-(?:Lines|MAC|Hash):/i;
+  /-----(?:BEGIN|END)[A-Z0-9 ]*PRIVATE\s+KEY|PuTTY-User-Key-File|Private-(?:Lines|MAC|Hash):/;
 /** Base64 of "openssh-key-v1", which starts every OpenSSH private key even without its header. */
 const OPENSSH_PRIVATE_KEY_PREFIX = "b3BlbnNzaC1rZXktdjE";
-/** Every SSH public key blob starts with a length below 2^8, so its base64 starts like this. */
-const PUBLIC_KEY_PREFIX = "AAAA";
+/** Every SSH public key blob starts with a length below 2^8, so its base64 starts with "AAAA". */
+const SECOND_KEY = /AAAA[A-Za-z0-9+/]{40}/;
 
 const isPublicKeyType = Schema.is(SshPublicKeyType);
 
@@ -59,7 +59,7 @@ export const parseAndValidateSshPublicKey = Effect.fn("ForkSshIdentities.parsePu
     // A terminal can wrap a copied key, so line breaks carry no meaning.
     const [, keyData = "", comment = ""] =
       /^(\S+)([\s\S]*)$/.exec(rest.replace(/[\r\n]+/g, "")) ?? [];
-    if (!isPublicKeyType(keyType) || comment.includes(PUBLIC_KEY_PREFIX)) {
+    if (!isPublicKeyType(keyType) || SECOND_KEY.test(comment)) {
       return yield* sshIdentityError(
         "invalid_public_key",
         "Invalid SSH public key. Provide a single OpenSSH public key without authorized_keys options.",

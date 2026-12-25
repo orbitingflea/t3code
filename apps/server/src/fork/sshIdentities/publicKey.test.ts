@@ -116,6 +116,9 @@ describe("SSH public key validator", () => {
       expect(parsedSegments.keyType).toBe("ssh-ed25519");
       expect(parsedSegments.keyData).toBe(keyData);
       expect(parsedSegments.comment).toBe("laptop");
+
+      const comment = "frontend private key AAAA-team";
+      expect((yield* runParse(`${edKey} ${comment}`)).comment).toBe(comment);
     }),
   );
 
