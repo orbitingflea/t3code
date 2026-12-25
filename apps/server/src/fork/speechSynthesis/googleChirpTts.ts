@@ -155,13 +155,14 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
 
   const configuredProject = Effect.map(
     HostProcess.Environment,
-    (environment) =>
-      environment.GOOGLE_CLOUD_PROJECT?.trim() ||
-      environment.GCLOUD_PROJECT?.trim() ||
-      environment.CLOUDSDK_CORE_PROJECT?.trim(),
+    (environment) => environment.GOOGLE_CLOUD_PROJECT?.trim() || environment.GCLOUD_PROJECT?.trim(),
   );
   const resolveProject = Effect.fn("GoogleChirpTts.resolveProject")(function* () {
-    return (yield* configuredProject) || (yield* runGcloud(["config", "get-value", "project"]));
+    return (
+      (yield* configuredProject) ||
+      (yield* HostProcess.Environment).CLOUDSDK_CORE_PROJECT?.trim() ||
+      (yield* runGcloud(["config", "get-value", "project"]))
+    );
   });
 
   // Cached as one value: a token must never be paired with another account's project.

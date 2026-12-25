@@ -132,6 +132,7 @@ const makeSpeechSynthesisStreams = (
     SpeechSynthesisStreams.SpeechSynthesisStreams.of({
       start: () => Effect.succeed("stream-token"),
       read: () => Effect.undefined,
+      readPcm: () => Effect.undefined,
       timings: () => Effect.succeed({ words: [], done: true }),
       ...overrides,
     }),
