@@ -163,10 +163,37 @@ type RotationTrigger =
       readonly reason: string;
     };
 
+type RolloverPhase =
+  | { readonly _tag: "idle" }
+  | {
+      readonly _tag: "interrupting";
+      readonly fromGeneration: number;
+      readonly settled: Deferred.Deferred<RolloverInterruptOutcome>;
+      readonly abort: Deferred.Deferred<void>;
+      readonly done: Deferred.Deferred<void>;
+    }
+  | {
+      readonly _tag: "swapping";
+      readonly fromGeneration: number;
+      readonly abort: Deferred.Deferred<void>;
+      readonly done: Deferred.Deferred<void>;
+    };
+
+const IDLE_ROLLOVER: RolloverPhase = { _tag: "idle" };
+
+interface InnerGeneration {
+  readonly gen: number;
+  readonly innerScope: Scope.Closeable;
+  readonly prepared: LaunchHookPreparedSession | undefined;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
+  readonly forwarder: Fiber.Fiber<void, never>;
+}
+
 interface ActiveProxyTurn {
   readonly runId: RunId;
   readonly attemptId: RunAttemptId;
   readonly isCompact: boolean;
+  readonly startedViaResume: boolean;
   readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
   currentProviderTurnOrdinal: number;
   currentInnerProviderTurnId: ProviderTurnId | undefined;
@@ -186,12 +213,9 @@ interface ActiveProxyTurn {
     | Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_turn.updated" }>
     | undefined;
   rolloverCount: number;
-  rolloverState: "idle" | "interrupting" | "swapping";
+  rollover: RolloverPhase;
   userInterruptRequested: boolean;
   terminalEmitted: boolean;
-  rolloverInterruptSettled: Deferred.Deferred<RolloverInterruptOutcome> | undefined;
-  activeRolloverAbort: Deferred.Deferred<void> | undefined;
-  activeRolloverDone: Deferred.Deferred<void> | undefined;
   safepointWatcherFiber: Fiber.Fiber<void, never> | undefined;
   safepointWakeup: Queue.Queue<void> | undefined;
 }
@@ -203,6 +227,7 @@ export interface OpenSessionWithLaunchHookRolloverOptions<EOpen> {
   readonly threadId: ThreadId;
   readonly driver: ProviderDriverKind;
   readonly modelSelection: ModelSelection;
+  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
   readonly cwd: string;
   readonly initialNativeThreadId?: string | undefined;
   readonly openInnerSession: (input: {
@@ -210,6 +235,8 @@ export interface OpenSessionWithLaunchHookRolloverOptions<EOpen> {
     readonly launchHookSession: LaunchHookPreparedSession | undefined;
     readonly resumeNativeThreadId: string | undefined;
     readonly resumeItemIdentityVersion: 2 | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
+    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterSessionRuntime, EOpen>;
   readonly closeInnerScope?: (
     innerScope: Scope.Closeable,
@@ -220,6 +247,40 @@ export interface OpenSessionWithLaunchHookRolloverOptions<EOpen> {
 }
 
 const ABORTED = Symbol("launch-hook-rollover-aborted");
+
+function mergePendingRestart(
+  existing: LaunchHookRestartRequiredEvent | undefined,
+  incoming: LaunchHookRestartRequiredEvent,
+): LaunchHookRestartRequiredEvent {
+  if (
+    existing === undefined ||
+    existing.leaseId !== incoming.leaseId ||
+    existing.leaseEpoch !== incoming.leaseEpoch
+  ) {
+    return incoming;
+  }
+  return {
+    ...incoming,
+    deadlineAtMs:
+      existing.deadlineAtMs === undefined
+        ? incoming.deadlineAtMs
+        : incoming.deadlineAtMs === undefined
+          ? existing.deadlineAtMs
+          : Math.min(existing.deadlineAtMs, incoming.deadlineAtMs),
+  };
+}
+
+function matchesLease(
+  event: LaunchHookRestartRequiredEvent | undefined,
+  prepared: LaunchHookPreparedSession | undefined,
+): event is LaunchHookRestartRequiredEvent {
+  return (
+    event !== undefined &&
+    prepared !== undefined &&
+    event.leaseId === prepared.leaseId &&
+    event.leaseEpoch === prepared.leaseEpoch
+  );
+}
 
 export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessionWithRollover")(
   function* <EOpen>(
@@ -232,6 +293,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         launchHookSession: undefined,
         resumeNativeThreadId: options.initialNativeThreadId,
         resumeItemIdentityVersion: undefined,
+        modelSelection: options.modelSelection,
+        ...(options.runtimePolicy === undefined ? {} : { runtimePolicy: options.runtimePolicy }),
       });
     }
 
@@ -255,20 +318,18 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
     let closed = false;
     let generation = 0;
-    let currentInnerScope: Scope.Closeable | null = null;
-    let currentPrepared: LaunchHookPreparedSession | undefined = undefined;
-    let currentRuntime: ProviderAdapter.ProviderAdapterSessionRuntime | null = null;
+    let current: InnerGeneration | null = null;
     let lastProviderSessionSnapshot: ProviderAdapter.ProviderAdapterSessionRuntime["providerSession"];
-    let currentForwarderFiber: Fiber.Fiber<void, never> | null = null;
     let latestProviderThread: OrchestrationV2ProviderThread | undefined = undefined;
     let pendingRestart: LaunchHookRestartRequiredEvent | undefined = undefined;
-    const getPendingRestart = (): LaunchHookRestartRequiredEvent | undefined => pendingRestart;
-    const hasPendingRestartForCurrentLease = (): boolean =>
-      pendingRestart !== undefined &&
-      currentPrepared !== undefined &&
-      pendingRestart.leaseId === currentPrepared.leaseId &&
-      pendingRestart.leaseEpoch === currentPrepared.leaseEpoch;
+    let pendingDeadline: LaunchHookRestartRequiredEvent | undefined = undefined;
     let activeTurn: ActiveProxyTurn | null = null;
+
+    const currentPrepared = () => current?.prepared;
+    const currentRuntime = () => current?.runtime ?? null;
+    const hasPendingRestartForCurrentLease = () => matchesLease(pendingRestart, currentPrepared());
+    const isRolloverActive = (turn: ActiveProxyTurn | null = activeTurn) =>
+      turn !== null && turn.rollover._tag !== "idle";
 
     const emitEvent = (event: ProviderAdapter.ProviderAdapterEvent): Effect.Effect<void> =>
       Effect.sync(() => {
@@ -446,21 +507,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         turn.isCompact ||
         turn.userInterruptRequested ||
         turn.terminalEmitted ||
-        turn.rolloverState !== "idle" ||
+        turn.rollover._tag !== "idle" ||
         turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
         turn.currentInnerProviderTurnId === undefined
       ) {
         return false;
       }
-      const prepared = currentPrepared;
-      const runtime = currentRuntime;
-      if (
-        prepared === undefined ||
-        runtime === null ||
-        pendingRestart === undefined ||
-        pendingRestart.leaseId !== prepared.leaseId ||
-        pendingRestart.leaseEpoch !== prepared.leaseEpoch
-      ) {
+      const runtime = currentRuntime();
+      if (runtime === null || !matchesLease(pendingRestart, currentPrepared())) {
         return false;
       }
       if (
@@ -487,11 +541,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       if (runtime.isRolloverSafe === undefined) {
         return false;
       }
-      const safe = yield* runtime.isRolloverSafe.pipe(
-        Effect.catchCause(() => Effect.succeed(false)),
-      );
-      if (!safe) return false;
-      return true;
+      return yield* runtime.isRolloverSafe.pipe(Effect.catchCause(() => Effect.succeed(false)));
     });
 
     const wakeSafepointWatcher = (turn: ActiveProxyTurn) => {
@@ -500,6 +550,32 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       }
     };
 
+    const drainPendingDeadline = (turn: ActiveProxyTurn): Effect.Effect<boolean> =>
+      Effect.suspend(() => {
+        if (
+          closed ||
+          activeTurn !== turn ||
+          turn.terminalEmitted ||
+          turn.rollover._tag !== "idle" ||
+          !matchesLease(pendingDeadline, currentPrepared())
+        ) {
+          return Effect.succeed(false);
+        }
+        const deadline = pendingDeadline;
+        pendingDeadline = undefined;
+        if (
+          turn.isCompact ||
+          turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
+          currentRuntime()?.isRolloverSafe === undefined
+        ) {
+          return Effect.succeed(false);
+        }
+        return startRotation(turn, generation, {
+          kind: "restart_deadline",
+          reason: deadline.reason,
+        });
+      });
+
     const ensureSafepointWatcher = Effect.fnUntraced(function* (turn: ActiveProxyTurn) {
       if (
         closed ||
@@ -507,7 +583,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         turn.isCompact ||
         turn.userInterruptRequested ||
         turn.terminalEmitted ||
-        turn.rolloverState !== "idle" ||
+        turn.rollover._tag !== "idle" ||
         turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
       ) {
         return;
@@ -518,6 +594,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       }
       const wakeup = yield* Queue.unbounded<void>();
       turn.safepointWakeup = wakeup;
+      let waitedForTurnStart = false;
       const loop = Effect.gen(function* () {
         while (true) {
           if (
@@ -528,18 +605,19 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           ) {
             return;
           }
-          const prepared = currentPrepared;
+          const deadlineDue = matchesLease(pendingDeadline, currentPrepared());
           const restart = pendingRestart;
+          const hasRestart = matchesLease(restart, currentPrepared());
           const currentGen = generation;
-          if (
-            prepared === undefined ||
-            restart === undefined ||
-            restart.leaseId !== prepared.leaseId ||
-            restart.leaseEpoch !== prepared.leaseEpoch
-          ) {
+          if (!hasRestart && !deadlineDue) {
             return;
           }
-          if (turn.rolloverState === "idle" && (yield* isSafepointReady(turn))) {
+          if (deadlineDue && turn.rollover._tag === "idle") {
+            if (turn.currentInnerProviderTurnId !== undefined || waitedForTurnStart) {
+              if (yield* drainPendingDeadline(turn)) return;
+            }
+          }
+          if (hasRestart && turn.rollover._tag === "idle" && (yield* isSafepointReady(turn))) {
             if (currentGen !== generation) continue;
             const started = yield* startRotation(turn, currentGen, {
               kind: "restart_graceful",
@@ -547,13 +625,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             });
             if (started) return;
           }
-          // Wait for either an event-driven wakeup or the periodic safepoint poll interval.
           yield* Queue.take(wakeup).pipe(
             Effect.timeoutOption(Duration.millis(safepointPollMs)),
             Effect.ignore,
           );
-          // Drain coalesced wakeups without blocking when the queue is already empty.
           yield* Queue.clear(wakeup).pipe(Effect.ignore);
+          if (deadlineDue) {
+            waitedForTurnStart = true;
+          }
         }
       }).pipe(
         Effect.ensuring(
@@ -568,39 +647,16 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       turn.safepointWatcherFiber = yield* Effect.forkIn(loop, options.sessionScope);
     });
 
-    const mergePendingRestart = (
-      existing: LaunchHookRestartRequiredEvent | undefined,
-      incoming: LaunchHookRestartRequiredEvent,
-    ): LaunchHookRestartRequiredEvent =>
-      existing !== undefined &&
-      existing.leaseId === incoming.leaseId &&
-      existing.leaseEpoch === incoming.leaseEpoch
-        ? {
-            ...incoming,
-            deadlineAtMs:
-              existing.deadlineAtMs === undefined
-                ? incoming.deadlineAtMs
-                : incoming.deadlineAtMs === undefined
-                  ? existing.deadlineAtMs
-                  : Math.min(existing.deadlineAtMs, incoming.deadlineAtMs),
-          }
-        : incoming;
-
     const handleRestartRequired = Effect.fnUntraced(function* (
       expectedGeneration: number,
       event: LaunchHookRestartRequiredEvent,
     ) {
-      if (closed || expectedGeneration !== generation) return;
-      if (
-        currentPrepared === undefined ||
-        currentPrepared.leaseId !== event.leaseId ||
-        currentPrepared.leaseEpoch !== event.leaseEpoch
-      ) {
+      if (closed || expectedGeneration !== generation || !matchesLease(event, currentPrepared())) {
         return;
       }
       pendingRestart = mergePendingRestart(pendingRestart, event);
       const turn = activeTurn;
-      if (turn !== null && turn.rolloverState === "idle" && !turn.isCompact) {
+      if (turn !== null && turn.rollover._tag === "idle" && !turn.isCompact) {
         yield* ensureSafepointWatcher(turn);
       }
     });
@@ -609,20 +665,27 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       expectedGeneration: number,
       event: LaunchHookRestartRequiredEvent,
     ): Effect.fn.Return<boolean> {
-      if (closed || expectedGeneration !== generation) return true;
+      if (closed || expectedGeneration < generation) return true;
+      if (expectedGeneration > generation) return false;
+      if (!matchesLease(event, currentPrepared())) return true;
       const turn = activeTurn;
-      if (turn === null || turn.terminalEmitted) {
+      if (
+        turn === null ||
+        turn.terminalEmitted ||
+        turn.isCompact ||
+        turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
+        currentRuntime()?.isRolloverSafe === undefined
+      ) {
         return false;
       }
-      if (turn.rolloverState !== "idle" || turn.activeRolloverDone !== undefined) {
-        // A rollover is already actively tearing down or swapping this lease.
+      if (turn.rollover._tag !== "idle") {
+        // Already rotating out this exact generation: no extra work needed.
+        if (turn.rollover.fromGeneration === expectedGeneration) {
+          return true;
+        }
+        // New generation is still completing Step 4 continuation: record deadline and act right after.
+        pendingDeadline = event;
         return true;
-      }
-      if (turn.isCompact || turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN) {
-        return false;
-      }
-      if (currentRuntime?.isRolloverSafe === undefined) {
-        return false;
       }
       // Fork into sessionScope so closing innerScope inside executeRotation never interrupts it.
       return yield* startRotation(turn, expectedGeneration, {
@@ -641,11 +704,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
           if (event.type === "provider_session.updated") {
             lastProviderSessionSnapshot = event.providerSession;
-            if (
-              activeTurn !== null &&
-              activeTurn.rolloverState !== "idle" &&
-              event.providerSession.status === "stopped"
-            ) {
+            if (isRolloverActive() && event.providerSession.status === "stopped") {
               return;
             }
             yield* emitEvent(event);
@@ -665,11 +724,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           }
 
           const turn = activeTurn;
-          const isOutgoingRolloverActive =
-            hasPendingRestartForCurrentLease() || (turn !== null && turn.rolloverState !== "idle");
           if (
             options.driver === "antigravity" &&
-            isOutgoingRolloverActive &&
+            (hasPendingRestartForCurrentLease() || isRolloverActive(turn)) &&
             isSpuriousAntigravityProxyAuthEvent(event)
           ) {
             return;
@@ -697,6 +754,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 turn.lastForwardedRootProviderTurnId = event.providerTurn.id;
                 turn.activeForwardedRootProviderTurn = event.providerTurn;
                 yield* emitEvent(event);
+                if (yield* drainPendingDeadline(turn)) return;
                 wakeSafepointWatcher(turn);
                 return;
               }
@@ -704,7 +762,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 event.providerTurn.status === "failed" ||
                 ((event.providerTurn.status === "interrupted" ||
                   event.providerTurn.status === "cancelled") &&
-                  turn.rolloverState === "interrupting")
+                  turn.rollover._tag === "interrupting")
               ) {
                 // Hold terminal provider_turn.updated until turn.terminal clarifies whether we roll over.
                 turn.heldTerminalProviderTurnEvent = event;
@@ -803,58 +861,46 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             turn.lastObservedRootProviderTurnId = event.providerTurnId;
             turn.knownProviderTurnIds.add(event.providerTurnId);
 
-            if (turn.rolloverState === "interrupting") {
+            const emitRootTerminal = Effect.gen(function* () {
+              turn.terminalEmitted = true;
+              yield* flushHeldTerminalProviderTurn(turn);
+              yield* retireActiveForwardedRootProviderTurn(
+                turn,
+                event.providerTurnId,
+                "interrupted",
+              );
+              yield* emitEvent(event);
+              yield* clearActiveTurn(turn);
+            });
+
+            if (turn.rollover._tag === "interrupting") {
+              const { settled } = turn.rollover;
               if (event.status === "completed") {
-                turn.terminalEmitted = true;
-                yield* flushHeldTerminalProviderTurn(turn);
-                yield* retireActiveForwardedRootProviderTurn(
-                  turn,
-                  event.providerTurnId,
-                  "interrupted",
-                );
-                yield* emitEvent(event);
-                yield* clearActiveTurn(turn);
-                if (turn.rolloverInterruptSettled !== undefined) {
-                  Deferred.doneUnsafe(
-                    turn.rolloverInterruptSettled,
-                    Exit.succeed({ _tag: "completed" }),
-                  );
-                }
+                yield* emitRootTerminal;
+                Deferred.doneUnsafe(settled, Exit.succeed({ _tag: "completed" }));
                 return;
               }
               if (turn.userInterruptRequested) {
-                turn.terminalEmitted = true;
-                yield* flushHeldTerminalProviderTurn(turn);
-                yield* retireActiveForwardedRootProviderTurn(
-                  turn,
-                  event.providerTurnId,
-                  "interrupted",
-                );
-                yield* emitEvent(event);
-                yield* clearActiveTurn(turn);
-                if (turn.rolloverInterruptSettled !== undefined) {
-                  Deferred.doneUnsafe(
-                    turn.rolloverInterruptSettled,
-                    Exit.succeed({ _tag: "user_interrupted" }),
-                  );
-                }
+                yield* emitRootTerminal;
+                Deferred.doneUnsafe(settled, Exit.succeed({ _tag: "user_interrupted" }));
                 return;
               }
-              // Suppress Segment 1's interrupted/cancelled/failed terminal during active rollover.
               discardHeldTerminalProviderTurnForRollover(turn);
-              if (turn.rolloverInterruptSettled !== undefined) {
-                Deferred.doneUnsafe(
-                  turn.rolloverInterruptSettled,
-                  Exit.succeed({ _tag: "settled", event }),
-                );
-              }
+              Deferred.doneUnsafe(settled, Exit.succeed({ _tag: "settled", event }));
               return;
             }
 
+            const hasKnownNativeId =
+              (latestProviderThread ?? turn.turnInput.providerThread).nativeThreadRef?.nativeId !=
+              null;
+            const cannotReplayBrokenResume =
+              turn.startedViaResume && (event.threadDisposition === "broken" || !hasKnownNativeId);
+
             const shouldAutoContinueUsageLimit =
-              turn.rolloverState === "idle" &&
+              turn.rollover._tag === "idle" &&
               !turn.isCompact &&
               !turn.userInterruptRequested &&
+              !cannotReplayBrokenResume &&
               turn.rolloverCount < MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN &&
               event.status === "failed" &&
               event.failure.class === "usage_limit" &&
@@ -873,11 +919,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               }
             }
 
-            turn.terminalEmitted = true;
-            yield* flushHeldTerminalProviderTurn(turn);
-            yield* retireActiveForwardedRootProviderTurn(turn, event.providerTurnId, "interrupted");
-            yield* emitEvent(event);
-            yield* clearActiveTurn(turn);
+            yield* emitRootTerminal;
             return;
           }
 
@@ -889,18 +931,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           Effect.gen(function* () {
             if (closed || gen !== generation) return;
             const turn = activeTurn;
-            if (turn !== null && turn.rolloverState === "swapping") return;
-            if (turn !== null && turn.rolloverState === "interrupting") {
-              if (turn.rolloverInterruptSettled !== undefined) {
-                Deferred.doneUnsafe(
-                  turn.rolloverInterruptSettled,
-                  Exit.succeed(
-                    turn.userInterruptRequested
-                      ? { _tag: "user_interrupted" }
-                      : { _tag: "stream_closed" },
-                  ),
-                );
-              }
+            if (turn !== null && turn.rollover._tag === "swapping") return;
+            if (turn !== null && turn.rollover._tag === "interrupting") {
+              Deferred.doneUnsafe(turn.rollover.settled, Exit.succeed({ _tag: "stream_closed" }));
               return;
             }
             if (turn !== null) {
@@ -921,6 +954,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     const openGeneration = Effect.fnUntraced(function* (input: {
       readonly resumeNativeThreadId: string | undefined;
       readonly resumeItemIdentityVersion: 2 | undefined;
+      readonly modelSelection?: ModelSelection | undefined;
+      readonly cwd?: string | undefined;
+      readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined;
     }): Effect.fn.Return<
       {
         readonly gen: number;
@@ -928,19 +964,25 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         readonly prepared: LaunchHookPreparedSession | undefined;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
         readonly consumeBufferedRestart: () => LaunchHookRestartRequiredEvent | undefined;
+        readonly consumeBufferedDeadline: () => LaunchHookRestartRequiredEvent | undefined;
       },
       LaunchHookError | EOpen
     > {
       const nextGen = generation + 1;
       const innerScope = yield* Scope.fork(options.sessionScope);
       let bufferedRestart: LaunchHookRestartRequiredEvent | undefined = undefined;
+      let bufferedDeadline: LaunchHookRestartRequiredEvent | undefined = undefined;
+      const effectiveModelSelection = input.modelSelection ?? options.modelSelection;
+      const effectiveCwd = input.cwd ?? options.cwd;
+      const effectiveRuntimePolicy = input.runtimePolicy ?? options.runtimePolicy;
+
       return yield* Effect.gen(function* () {
         const prepared = yield* options.launchHook.prepareForSession({
           providerSessionId: options.providerSessionId,
           threadId: options.threadId,
           driver: options.driver,
-          modelSelection: options.modelSelection,
-          cwd: options.cwd,
+          modelSelection: effectiveModelSelection,
+          cwd: effectiveCwd,
           ...(input.resumeNativeThreadId === undefined
             ? {}
             : { initialNativeThreadId: input.resumeNativeThreadId }),
@@ -954,29 +996,83 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               bufferedRestart = mergePendingRestart(bufferedRestart, event);
               return Effect.void;
             }),
-          onRestartDeadline: (event) => handleRestartDeadline(nextGen, event),
+          onRestartDeadline: (event) =>
+            Effect.suspend(() => {
+              if (closed || generation > nextGen) return Effect.succeed(true);
+              if (generation === nextGen) {
+                return handleRestartDeadline(nextGen, event);
+              }
+              const turn = activeTurn;
+              if (
+                turn === null ||
+                turn.terminalEmitted ||
+                turn.isCompact ||
+                turn.rolloverCount + 1 >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
+              ) {
+                return Effect.succeed(false);
+              }
+              bufferedDeadline = event;
+              return Effect.succeed(true);
+            }),
         });
         const runtime = yield* options.openInnerSession({
           innerScope,
           launchHookSession: prepared,
           resumeNativeThreadId: input.resumeNativeThreadId,
           resumeItemIdentityVersion: input.resumeItemIdentityVersion,
+          modelSelection: effectiveModelSelection,
+          ...(effectiveRuntimePolicy === undefined
+            ? {}
+            : { runtimePolicy: effectiveRuntimePolicy }),
         });
         const consumeBufferedRestart = (): LaunchHookRestartRequiredEvent | undefined => {
           const buffered = bufferedRestart;
           bufferedRestart = undefined;
-          if (
-            buffered === undefined ||
-            prepared === undefined ||
-            buffered.leaseId !== prepared.leaseId ||
-            buffered.leaseEpoch !== prepared.leaseEpoch
-          ) {
-            return undefined;
-          }
-          return buffered;
+          return matchesLease(buffered, prepared) ? buffered : undefined;
         };
-        return { gen: nextGen, innerScope, prepared, runtime, consumeBufferedRestart };
+        const consumeBufferedDeadline = (): LaunchHookRestartRequiredEvent | undefined => {
+          const buffered = bufferedDeadline;
+          bufferedDeadline = undefined;
+          return matchesLease(buffered, prepared) ? buffered : undefined;
+        };
+        return {
+          gen: nextGen,
+          innerScope,
+          prepared,
+          runtime,
+          consumeBufferedRestart,
+          consumeBufferedDeadline,
+        };
       }).pipe(Effect.onError(() => closeScope(innerScope, "open_failed")));
+    });
+
+    const installGeneration = Effect.fnUntraced(function* (
+      opened: Effect.Success<ReturnType<typeof openGeneration>>,
+    ) {
+      generation = opened.gen;
+      lastProviderSessionSnapshot = opened.runtime.providerSession;
+      pendingRestart = opened.consumeBufferedRestart();
+      pendingDeadline = opened.consumeBufferedDeadline();
+      const forwarder = yield* startForwarder(opened.gen, opened.runtime);
+      current = {
+        gen: opened.gen,
+        innerScope: opened.innerScope,
+        prepared: opened.prepared,
+        runtime: opened.runtime,
+        forwarder,
+      };
+    });
+
+    const tearDownCurrentInner = Effect.fnUntraced(function* (reason: string) {
+      generation += 1;
+      const prev = current;
+      current = null;
+      pendingRestart = undefined;
+      pendingDeadline = undefined;
+      if (prev !== null) {
+        yield* closeScope(prev.innerScope, reason);
+        yield* Fiber.interrupt(prev.forwarder).pipe(Effect.forkDetach, Effect.asVoid);
+      }
     });
 
     const startRotation = (
@@ -992,25 +1088,29 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           turn.userInterruptRequested ||
           expectedGeneration !== generation ||
           turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN ||
-          turn.rolloverState !== "idle" ||
-          turn.activeRolloverDone !== undefined
+          turn.rollover._tag !== "idle"
         ) {
           return Effect.succeed(false);
         }
         // Claim the rotation synchronously before forking so racing triggers cannot queue twice.
-        turn.rolloverState = trigger.kind === "usage_limit" ? "swapping" : "interrupting";
-        const settled =
-          trigger.kind === "usage_limit"
-            ? undefined
-            : Deferred.makeUnsafe<RolloverInterruptOutcome>();
-        turn.rolloverInterruptSettled = settled;
+        const abort = Deferred.makeUnsafe<void>();
         const done = Deferred.makeUnsafe<void>();
-        turn.activeRolloverDone = done;
+        const phase: RolloverPhase =
+          trigger.kind === "usage_limit"
+            ? { _tag: "swapping", fromGeneration: expectedGeneration, abort, done }
+            : {
+                _tag: "interrupting",
+                fromGeneration: expectedGeneration,
+                settled: Deferred.makeUnsafe<RolloverInterruptOutcome>(),
+                abort,
+                done,
+              };
+        turn.rollover = phase;
         let succeeded = false;
         return stopSafepointWatcher(turn).pipe(
           Effect.andThen(
             Effect.forkIn(
-              executeRotation(turn, expectedGeneration, trigger, settled).pipe(
+              executeRotation(turn, expectedGeneration, trigger, phase).pipe(
                 Effect.tap((ok) =>
                   Effect.sync(() => {
                     succeeded = ok;
@@ -1018,15 +1118,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 ),
                 Effect.ensuring(
                   Effect.sync(() => {
-                    if (settled !== undefined && turn.rolloverInterruptSettled === settled) {
-                      turn.rolloverInterruptSettled = undefined;
-                    }
-                    turn.activeRolloverAbort = undefined;
-                    if (!turn.terminalEmitted) {
-                      turn.rolloverState = "idle";
-                    }
-                    if (turn.activeRolloverDone === done) {
-                      turn.activeRolloverDone = undefined;
+                    if (turn.rollover._tag !== "idle" && turn.rollover.done === done) {
+                      turn.rollover = IDLE_ROLLOVER;
                     }
                     Deferred.doneUnsafe(done, Exit.void);
                   }),
@@ -1036,13 +1129,15 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                     if (!succeeded || closed || activeTurn !== turn || turn.terminalEmitted) {
                       return Effect.void;
                     }
-                    const latestRestart = getPendingRestart();
-                    if (
-                      latestRestart !== undefined &&
-                      currentPrepared !== undefined &&
-                      latestRestart.leaseId === currentPrepared.leaseId &&
-                      latestRestart.leaseEpoch === currentPrepared.leaseEpoch
-                    ) {
+                    if (matchesLease(pendingDeadline, currentPrepared())) {
+                      if (turn.currentInnerProviderTurnId !== undefined) {
+                        return drainPendingDeadline(turn).pipe(Effect.asVoid);
+                      }
+                      // Wait for the replacement turn's running event (or one poll tick) before
+                      // interrupting so we do not tear down a turn that is still starting.
+                      return ensureSafepointWatcher(turn);
+                    }
+                    if (hasPendingRestartForCurrentLease()) {
                       return ensureSafepointWatcher(turn);
                     }
                     return Effect.void;
@@ -1060,7 +1155,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       turn: ActiveProxyTurn,
       expectedGeneration: number,
       trigger: RotationTrigger,
-      precreatedSettled: Deferred.Deferred<RolloverInterruptOutcome> | undefined,
+      initialPhase: Exclude<RolloverPhase, { readonly _tag: "idle" }>,
     ): Effect.fn.Return<boolean> {
       return yield* rotationPermit.withPermit(
         Effect.gen(function* () {
@@ -1068,30 +1163,11 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             closed ||
             activeTurn !== turn ||
             turn.terminalEmitted ||
-            expectedGeneration !== generation
+            expectedGeneration !== generation ||
+            turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
           ) {
             return false;
           }
-          if (turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN) {
-            return false;
-          }
-
-          const tearDownCurrentInner = Effect.fnUntraced(function* (reason: string) {
-            generation += 1;
-            const oldScope = currentInnerScope;
-            const oldForwarder = currentForwarderFiber;
-            currentInnerScope = null;
-            currentPrepared = undefined;
-            currentRuntime = null;
-            currentForwarderFiber = null;
-            pendingRestart = undefined;
-            if (oldScope !== null) {
-              yield* closeScope(oldScope, reason);
-            }
-            if (oldForwarder !== null) {
-              yield* Fiber.interrupt(oldForwarder).pipe(Effect.forkDetach, Effect.asVoid);
-            }
-          });
 
           const finishWithTerminalAndStop = Effect.fnUntraced(function* (
             outcome:
@@ -1101,23 +1177,18 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                   readonly failure: OrchestrationV2ProviderFailure;
                 },
           ) {
-            turn.activeRolloverAbort = undefined;
             yield* emitSyntheticTerminal(turn, outcome);
             yield* endProxyStreamWithStoppedSession();
           });
 
-          if (turn.userInterruptRequested) {
-            if (trigger.kind === "usage_limit") {
-              yield* options.launchHook.reportFailure(options.providerSessionId, trigger.failure);
-              options.launchHook.noteReleaseReason(options.providerSessionId, "quota_exhausted");
-              yield* tearDownCurrentInner("quota_exhausted");
-            }
+          if (turn.userInterruptRequested && trigger.kind === "usage_limit") {
+            yield* options.launchHook.reportFailure(options.providerSessionId, trigger.failure);
+            options.launchHook.noteReleaseReason(options.providerSessionId, "quota_exhausted");
+            yield* tearDownCurrentInner("quota_exhausted");
             yield* finishWithTerminalAndStop({ status: "interrupted" });
             return false;
           }
 
-          const abortDeferred = Deferred.makeUnsafe<void>();
-          turn.activeRolloverAbort = abortDeferred;
           yield* stopSafepointWatcher(turn);
 
           const raceAbort = <A, E>(
@@ -1125,7 +1196,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           ): Effect.Effect<typeof ABORTED | Exit.Exit<A, E>> =>
             Effect.raceFirst(
               Effect.exit(effect),
-              Deferred.await(abortDeferred).pipe(Effect.as(ABORTED)),
+              Deferred.await(initialPhase.abort).pipe(Effect.as(ABORTED)),
             );
 
           const stoppedSubagents: Array<StoppedLaunchHookSubagent> =
@@ -1143,24 +1214,21 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           let promptDropped =
             trigger.kind === "usage_limit"
               ? trigger.promptDropped
-              : turn.currentInnerProviderTurnId === undefined && turn.rolloverCount === 0;
+              : turn.currentInnerProviderTurnId === undefined && !turn.originalPromptPersisted;
           let threadDisposition: "reusable" | "broken" =
             trigger.kind === "usage_limit" ? trigger.threadDisposition : "reusable";
           let releaseReason =
             trigger.kind === "usage_limit" ? "quota_exhausted" : "credentials_changed";
 
           // Step 1: For mid-turn restart_required (graceful or deadline), cleanly interrupt the active turn first.
-          if (trigger.kind !== "usage_limit") {
-            const runtime = currentRuntime;
+          if (initialPhase._tag === "interrupting") {
+            const runtime = currentRuntime();
             const targetProviderTurnId = turn.currentInnerProviderTurnId;
             if (runtime === null) {
               return false;
             }
-            const settled = precreatedSettled ?? Deferred.makeUnsafe<RolloverInterruptOutcome>();
-            turn.rolloverInterruptSettled = settled;
-            const alreadySettled = yield* Deferred.isDone(settled);
+            const alreadySettled = yield* Deferred.isDone(initialPhase.settled);
             if (alreadySettled || targetProviderTurnId !== undefined) {
-              turn.rolloverState = "interrupting";
               const interruptFiber = alreadySettled
                 ? undefined
                 : yield* Effect.forkIn(
@@ -1174,7 +1242,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                   );
 
               const interruptOutcome = yield* raceAbort(
-                Deferred.await(settled).pipe(
+                Deferred.await(initialPhase.settled).pipe(
                   Effect.timeoutOrElse({
                     duration: Duration.millis(interruptTimeoutMs),
                     orElse: () => Effect.succeed("timeout" as const),
@@ -1187,8 +1255,18 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                     : Fiber.interrupt(interruptFiber).pipe(Effect.forkDetach, Effect.asVoid),
                 ),
               );
-              turn.rolloverInterruptSettled = undefined;
 
+              // Check clean inner terminal outcomes before userInterruptRequested so a clean user
+              // interrupt settles without tearing down the live session.
+              if (
+                interruptOutcome !== ABORTED &&
+                Exit.isSuccess(interruptOutcome) &&
+                interruptOutcome.value !== "timeout" &&
+                (interruptOutcome.value._tag === "completed" ||
+                  interruptOutcome.value._tag === "user_interrupted")
+              ) {
+                return false;
+              }
               if (interruptOutcome === ABORTED || turn.userInterruptRequested) {
                 options.launchHook.noteReleaseReason(options.providerSessionId, "manual_shutdown");
                 yield* tearDownCurrentInner("manual_shutdown");
@@ -1209,14 +1287,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 return false;
               }
               const resolved = interruptOutcome.value;
-              if (resolved._tag === "completed") {
-                turn.activeRolloverAbort = undefined;
-                return false;
-              }
-              if (resolved._tag === "user_interrupted") {
-                turn.activeRolloverAbort = undefined;
-                return false;
-              }
               if (resolved._tag === "settled" && resolved.event.status === "failed") {
                 if (
                   resolved.event.failure.class === "usage_limit" &&
@@ -1232,7 +1302,12 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           }
 
           // Step 2: Report failure / release reason and tear down the old inner scope (strict stop-before-write).
-          turn.rolloverState = "swapping";
+          turn.rollover = {
+            _tag: "swapping",
+            fromGeneration: expectedGeneration,
+            abort: initialPhase.abort,
+            done: initialPhase.done,
+          };
           if (effectiveFailure !== undefined) {
             yield* options.launchHook.reportFailure(options.providerSessionId, effectiveFailure);
           }
@@ -1242,6 +1317,23 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           const knownNativeId = knownProviderThread.nativeThreadRef?.nativeId ?? undefined;
           const canResumeNativeThread =
             knownNativeId !== undefined && threadDisposition !== "broken";
+
+          if (turn.startedViaResume && !canResumeNativeThread) {
+            yield* tearDownCurrentInner(releaseReason);
+            yield* finishWithTerminalAndStop({
+              status: "failed",
+              failure:
+                effectiveFailure ??
+                makeProviderFailure({
+                  class: "provider_error",
+                  retryable: true,
+                  message:
+                    "Launch hook rollover cannot replay a resumed turn after the native thread became unusable.",
+                }),
+            });
+            return false;
+          }
+
           if (!canResumeNativeThread) {
             turn.originalPromptPersisted = false;
             turn.needsInterruptedContinuationPrompt = false;
@@ -1255,7 +1347,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               turn.needsInterruptedContinuationPrompt = false;
             }
           }
-          const replayOriginalPrompt = !canResumeNativeThread || !turn.originalPromptPersisted;
+          const replayOriginalPrompt =
+            !turn.startedViaResume && (!canResumeNativeThread || !turn.originalPromptPersisted);
           const resumeNativeThreadId = canResumeNativeThread ? knownNativeId : undefined;
           const resumeItemIdentityVersion =
             knownProviderThread.nativeMetadata?.itemIdentityVersion === 2 ? 2 : undefined;
@@ -1267,11 +1360,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             return false;
           }
 
-          // Step 3: Prepare replacement lease and open replacement inner session.
+          // Step 3: Prepare replacement lease and open replacement inner session using active turn config.
           const opened = yield* raceAbort(
             openGeneration({
               resumeNativeThreadId,
               resumeItemIdentityVersion,
+              modelSelection: turn.turnInput.modelSelection,
+              cwd: turn.turnInput.runtimePolicy.cwd ?? options.cwd,
+              runtimePolicy: turn.turnInput.runtimePolicy,
             }),
           );
           if (opened === ABORTED || closed || turn.userInterruptRequested) {
@@ -1298,13 +1394,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           }
 
           const next = opened.value;
-          generation = next.gen;
-          currentInnerScope = next.innerScope;
-          currentPrepared = next.prepared;
-          currentRuntime = next.runtime;
-          lastProviderSessionSnapshot = next.runtime.providerSession;
-          pendingRestart = next.consumeBufferedRestart();
-          currentForwarderFiber = yield* startForwarder(next.gen, next.runtime);
+          yield* installGeneration(next);
 
           // Step 4: Resume (or recreate) the native thread and continue the turn seamlessly inside the same run.
           turn.rolloverCount += 1;
@@ -1318,41 +1408,35 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           turn.heldTerminalProviderTurnEvent = undefined;
 
           const continueEffect = Effect.gen(function* () {
-            let threadForSegment: OrchestrationV2ProviderThread;
+            const threadForSegment = canResumeNativeThread
+              ? yield* next.runtime.resumeThread({
+                  providerThread: knownProviderThread,
+                  threadId: turn.turnInput.threadId,
+                  modelSelection: turn.turnInput.modelSelection,
+                  runtimePolicy: turn.turnInput.runtimePolicy,
+                })
+              : yield* next.runtime.ensureThread({
+                  threadId: turn.turnInput.threadId,
+                  ...(turn.turnInput.appThread.title == null
+                    ? {}
+                    : { title: turn.turnInput.appThread.title }),
+                  modelSelection: turn.turnInput.modelSelection,
+                  runtimePolicy: turn.turnInput.runtimePolicy,
+                  providerSessionId: options.providerSessionId,
+                  existingProviderThread: knownProviderThread,
+                  ...(threadDisposition === "broken" ? { forceNewNativeThread: true } : {}),
+                });
+            latestProviderThread = threadForSegment;
+            yield* options.launchHook.observeProviderThread(
+              options.providerSessionId,
+              threadForSegment,
+            );
             if (!canResumeNativeThread) {
-              threadForSegment = yield* next.runtime.ensureThread({
-                threadId: turn.turnInput.threadId,
-                ...(turn.turnInput.appThread.title == null
-                  ? {}
-                  : { title: turn.turnInput.appThread.title }),
-                modelSelection: turn.turnInput.modelSelection,
-                runtimePolicy: turn.turnInput.runtimePolicy,
-                providerSessionId: options.providerSessionId,
-                existingProviderThread: knownProviderThread,
-                ...(threadDisposition === "broken" ? { forceNewNativeThread: true } : {}),
-              });
-              latestProviderThread = threadForSegment;
-              yield* options.launchHook.observeProviderThread(
-                options.providerSessionId,
-                threadForSegment,
-              );
               yield* emitEvent({
                 type: "provider_thread.updated",
                 driver: options.driver,
                 providerThread: threadForSegment,
               });
-            } else {
-              threadForSegment = yield* next.runtime.resumeThread({
-                providerThread: knownProviderThread,
-                threadId: turn.turnInput.threadId,
-                modelSelection: turn.turnInput.modelSelection,
-                runtimePolicy: turn.turnInput.runtimePolicy,
-              });
-              latestProviderThread = threadForSegment;
-              yield* options.launchHook.observeProviderThread(
-                options.providerSessionId,
-                threadForSegment,
-              );
             }
 
             if (replayOriginalPrompt) {
@@ -1418,8 +1502,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             return false;
           }
 
-          turn.rolloverState = "idle";
-          turn.activeRolloverAbort = undefined;
           return true;
         }),
       );
@@ -1430,13 +1512,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       resumeNativeThreadId: options.initialNativeThreadId,
       resumeItemIdentityVersion: undefined,
     });
-    generation = initial.gen;
-    currentInnerScope = initial.innerScope;
-    currentPrepared = initial.prepared;
-    currentRuntime = initial.runtime;
-    lastProviderSessionSnapshot = initial.runtime.providerSession;
-    pendingRestart = initial.consumeBufferedRestart();
-    currentForwarderFiber = yield* startForwarder(initial.gen, initial.runtime);
+    yield* installGeneration(initial);
 
     yield* Scope.addFinalizer(
       options.sessionScope,
@@ -1444,25 +1520,13 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         closed = true;
         const turn = activeTurn;
         if (turn !== null) {
-          if (turn.activeRolloverAbort !== undefined) {
-            Deferred.doneUnsafe(turn.activeRolloverAbort, Exit.void);
+          if (turn.rollover._tag !== "idle") {
+            Deferred.doneUnsafe(turn.rollover.abort, Exit.void);
           }
           yield* stopSafepointWatcher(turn);
           activeTurn = null;
         }
-        generation += 1;
-        const scopeToClose = currentInnerScope;
-        const forwarderToStop = currentForwarderFiber;
-        currentInnerScope = null;
-        currentPrepared = undefined;
-        currentRuntime = null;
-        currentForwarderFiber = null;
-        if (scopeToClose !== null) {
-          yield* closeScope(scopeToClose, "session_closed");
-        }
-        if (forwarderToStop !== null) {
-          yield* Fiber.interrupt(forwarderToStop).pipe(Effect.forkDetach, Effect.asVoid);
-        }
+        yield* tearDownCurrentInner("session_closed");
         yield* Queue.end(proxyEvents).pipe(Effect.ignore);
       }),
     );
@@ -1471,13 +1535,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       ProviderAdapter.ProviderAdapterSessionRuntime,
       ProviderAdapter.ProviderAdapterSessionStoppedError
     > =>
-      Effect.suspend(() =>
-        currentRuntime !== null
-          ? Effect.succeed(currentRuntime)
+      Effect.suspend(() => {
+        const runtime = currentRuntime();
+        return runtime !== null
+          ? Effect.succeed(runtime)
           : Effect.fail(
               new ProviderAdapter.ProviderAdapterSessionStoppedError({ driver: options.driver }),
-            ),
-      );
+            );
+      });
 
     const resolveProviderThread = (
       providerThread: OrchestrationV2ProviderThread,
@@ -1486,16 +1551,78 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         ? latestProviderThread
         : providerThread;
 
+    const observeThread = (
+      effect: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
+      updateLatest: (providerThread: OrchestrationV2ProviderThread) => boolean = (t) =>
+        t.ownerNodeId === null,
+    ) =>
+      effect.pipe(
+        Effect.tap((providerThread) =>
+          Effect.sync(() => {
+            if (updateLatest(providerThread)) {
+              latestProviderThread = providerThread;
+            }
+          }).pipe(
+            Effect.andThen(
+              options.launchHook.observeProviderThread(options.providerSessionId, providerThread),
+            ),
+          ),
+        ),
+      );
+
+    const targetsActiveTurn = (
+      turn: ActiveProxyTurn | null,
+      providerThread: OrchestrationV2ProviderThread,
+      providerTurnId: ProviderTurnId,
+    ): turn is ActiveProxyTurn =>
+      turn !== null &&
+      (turn.knownProviderTurnIds.has(providerTurnId) ||
+        providerThread.id === turn.turnInput.providerThread.id ||
+        (latestProviderThread !== undefined && providerThread.id === latestProviderThread.id));
+
+    const forwardOptionalThreadMethod = <
+      TInput extends { readonly providerThread: OrchestrationV2ProviderThread },
+      TResult,
+      TError,
+    >(
+      pick: (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+      ) => ((input: TInput) => Effect.Effect<TResult, TError>) | undefined,
+      fallback: () => Effect.Effect<NoInfer<TResult>, NoInfer<TError>>,
+    ) => {
+      return (input: TInput) =>
+        requireRuntime().pipe(
+          Effect.flatMap((runtime) => {
+            const method = pick(runtime);
+            return method === undefined
+              ? fallback()
+              : method({
+                  ...input,
+                  providerThread: resolveProviderThread(input.providerThread),
+                });
+          }),
+        );
+    };
+
+    const protocolUnsupported = (feature: string) => () =>
+      Effect.fail(
+        new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: options.driver,
+          detail: `Provider ${options.driver} does not support ${feature}.`,
+        }),
+      );
+
     const beginTurnTracking = (
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       isCompact: boolean,
-      originalPromptPersisted: boolean,
+      startedViaResume: boolean,
     ): ActiveProxyTurn => {
       latestProviderThread = turnInput.providerThread;
       const turn: ActiveProxyTurn = {
         runId: turnInput.runId,
         attemptId: turnInput.attemptId,
         isCompact,
+        startedViaResume,
         turnInput,
         currentProviderTurnOrdinal: turnInput.providerTurnOrdinal,
         currentInnerProviderTurnId: undefined,
@@ -1503,7 +1630,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         activeForwardedRootProviderTurn: undefined,
         lastObservedRootProviderTurn: undefined,
         lastObservedRootProviderTurnId: undefined,
-        originalPromptPersisted,
+        originalPromptPersisted: startedViaResume,
         needsInterruptedContinuationPrompt: false,
         knownProviderTurnIds: new Set(),
         openForegroundItems: new Set(),
@@ -1513,12 +1640,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         nativeSubagents: new Map(),
         heldTerminalProviderTurnEvent: undefined,
         rolloverCount: 0,
-        rolloverState: "idle",
+        rollover: IDLE_ROLLOVER,
         userInterruptRequested: false,
         terminalEmitted: false,
-        rolloverInterruptSettled: undefined,
-        activeRolloverAbort: undefined,
-        activeRolloverDone: undefined,
         safepointWatcherFiber: undefined,
         safepointWakeup: undefined,
       };
@@ -1545,13 +1669,15 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       driver: initialRuntime.driver,
       providerSessionId: initialRuntime.providerSessionId,
       get providerSession() {
-        return currentRuntime?.providerSession ?? lastProviderSessionSnapshot;
+        return currentRuntime()?.providerSession ?? lastProviderSessionSnapshot;
       },
       ...(initialRuntime.canResumeAfterRestart === undefined
         ? {}
         : {
             get canResumeAfterRestart() {
-              return currentRuntime?.canResumeAfterRestart ?? initialRuntime.canResumeAfterRestart;
+              return (
+                currentRuntime()?.canResumeAfterRestart ?? initialRuntime.canResumeAfterRestart
+              );
             },
           }),
       ...(initialRuntime.waitForCloseBeforeReopen === undefined
@@ -1559,7 +1685,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         : {
             get waitForCloseBeforeReopen() {
               return (
-                currentRuntime?.waitForCloseBeforeReopen ?? initialRuntime.waitForCloseBeforeReopen
+                currentRuntime()?.waitForCloseBeforeReopen ??
+                initialRuntime.waitForCloseBeforeReopen
               );
             },
           }),
@@ -1571,8 +1698,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         : { reportsSteerAcceptance: initialRuntime.reportsSteerAcceptance }),
       events,
       hasPendingBackgroundWork: Effect.gen(function* () {
-        if (activeTurn !== null && activeTurn.rolloverState !== "idle") return true;
-        const runtime = currentRuntime;
+        if (isRolloverActive()) return true;
+        const runtime = currentRuntime();
         if (runtime?.hasPendingBackgroundWork === undefined) return false;
         return yield* runtime.hasPendingBackgroundWork;
       }),
@@ -1583,28 +1710,28 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         ? {}
         : {
             hasRunningDetachedCommand: Effect.suspend(
-              () => currentRuntime?.hasRunningDetachedCommand ?? Effect.succeed(false),
+              () => currentRuntime()?.hasRunningDetachedCommand ?? Effect.succeed(false),
             ),
           }),
       ...(initialRuntime.idlePinState === undefined
         ? {}
         : {
             idlePinState: Effect.suspend(
-              () => currentRuntime?.idlePinState ?? Effect.succeed({ active: false }),
+              () => currentRuntime()?.idlePinState ?? Effect.succeed({ active: false }),
             ),
           }),
       ...(initialRuntime.accountChanged === undefined
         ? {}
         : {
             accountChanged: Effect.suspend(
-              () => currentRuntime?.accountChanged ?? Effect.succeed(false),
+              () => currentRuntime()?.accountChanged ?? Effect.succeed(false),
             ),
           }),
       isRolloverSafe: Effect.suspend(() => {
-        if (activeTurn === null || activeTurn.rolloverState !== "idle") {
+        if (activeTurn === null || activeTurn.rollover._tag !== "idle") {
           return Effect.succeed(false);
         }
-        return currentRuntime?.isRolloverSafe ?? Effect.succeed(false);
+        return currentRuntime()?.isRolloverSafe ?? Effect.succeed(false);
       }),
       ...(initialRuntime.hasPendingBackgroundWorkForThread === undefined
         ? {}
@@ -1614,14 +1741,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 const resolved = resolveProviderThread(providerThread);
                 if (
                   activeTurn !== null &&
-                  activeTurn.rolloverState !== "idle" &&
+                  activeTurn.rollover._tag !== "idle" &&
                   (resolved.id === activeTurn.turnInput.providerThread.id ||
                     (latestProviderThread !== undefined && resolved.id === latestProviderThread.id))
                 ) {
                   return Effect.succeed(true);
                 }
                 return (
-                  currentRuntime?.hasPendingBackgroundWorkForThread?.(resolved, opts) ??
+                  currentRuntime()?.hasPendingBackgroundWorkForThread?.(resolved, opts) ??
                   Effect.succeed(false)
                 );
               }),
@@ -1630,13 +1757,13 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         ? {}
         : {
             getModelContextWindow: (selection, cwd) =>
-              currentRuntime?.getModelContextWindow?.(selection, cwd),
+              currentRuntime()?.getModelContextWindow?.(selection, cwd),
           }),
       ...(initialRuntime.canReuseContextUsage === undefined
         ? {}
         : {
             canReuseContextUsage: (previous, next) =>
-              currentRuntime?.canReuseContextUsage?.(previous, next) ?? false,
+              currentRuntime()?.canReuseContextUsage?.(previous, next) ?? false,
           }),
       ...(initialRuntime.nativeTurnKept === undefined
         ? {}
@@ -1654,37 +1781,15 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         ? {}
         : {
             normalizeThreadLoadModelSelection: (selection) =>
-              currentRuntime?.normalizeThreadLoadModelSelection?.(selection) ?? selection,
+              currentRuntime()?.normalizeThreadLoadModelSelection?.(selection) ?? selection,
           }),
       ensureThread: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) => runtime.ensureThread(input)),
-          Effect.tap((providerThread) =>
-            Effect.sync(() => {
-              if (providerThread.ownerNodeId === null) {
-                latestProviderThread = providerThread;
-              }
-            }).pipe(
-              Effect.andThen(
-                options.launchHook.observeProviderThread(options.providerSessionId, providerThread),
-              ),
-            ),
-          ),
+        observeThread(
+          requireRuntime().pipe(Effect.flatMap((runtime) => runtime.ensureThread(input))),
         ),
       resumeThread: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) => runtime.resumeThread(input)),
-          Effect.tap((providerThread) =>
-            Effect.sync(() => {
-              if (providerThread.ownerNodeId === null) {
-                latestProviderThread = providerThread;
-              }
-            }).pipe(
-              Effect.andThen(
-                options.launchHook.observeProviderThread(options.providerSessionId, providerThread),
-              ),
-            ),
-          ),
+        observeThread(
+          requireRuntime().pipe(Effect.flatMap((runtime) => runtime.resumeThread(input))),
         ),
       ...(initialRuntime.injectHistory === undefined
         ? {}
@@ -1747,12 +1852,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               requireRuntime().pipe(
                 Effect.flatMap((runtime) => {
                   if (runtime.compactThread === undefined) {
-                    return Effect.fail(
-                      new ProviderAdapter.ProviderAdapterProtocolError({
-                        driver: options.driver,
-                        detail: `Provider ${options.driver} does not support thread compaction.`,
-                      }),
-                    );
+                    return protocolUnsupported("thread compaction")();
                   }
                   const turn = beginTurnTracking(input, true, false);
                   return runtime
@@ -1765,7 +1865,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         input: ProviderAdapter.ProviderAdapterSteerInput,
       ) {
         const turn = activeTurn;
-        if (turn !== null && turn.rolloverState !== "idle") {
+        if (isRolloverActive(turn)) {
           return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
             driver: options.driver,
             providerThreadId: input.providerThread.id,
@@ -1773,293 +1873,164 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           });
         }
         const runtime = yield* requireRuntime();
-        const targetsActiveTurn =
-          turn !== null &&
-          (turn.knownProviderTurnIds.has(input.providerTurnId) ||
-            input.providerThread.id === turn.turnInput.providerThread.id ||
-            (latestProviderThread !== undefined &&
-              input.providerThread.id === latestProviderThread.id));
-        const mappedTurnId =
-          targetsActiveTurn && turn.currentInnerProviderTurnId !== undefined
-            ? turn.currentInnerProviderTurnId
-            : input.providerTurnId;
-        const mappedThread = targetsActiveTurn
-          ? (latestProviderThread ?? input.providerThread)
-          : resolveProviderThread(input.providerThread);
+        const isTarget = targetsActiveTurn(turn, input.providerThread, input.providerTurnId);
         yield* runtime.steerTurn({
           ...input,
-          providerThread: mappedThread,
-          providerTurnId: mappedTurnId,
+          providerThread: isTarget
+            ? (latestProviderThread ?? input.providerThread)
+            : resolveProviderThread(input.providerThread),
+          providerTurnId:
+            isTarget && turn.currentInnerProviderTurnId !== undefined
+              ? turn.currentInnerProviderTurnId
+              : input.providerTurnId,
         });
       }),
       interruptTurn: Effect.fn("launchHook.interruptTurn")(function* (
         input: ProviderAdapter.ProviderAdapterInterruptInput,
       ) {
         const turn = activeTurn;
-        const targetsActiveTurn =
-          turn !== null &&
-          (turn.knownProviderTurnIds.has(input.providerTurnId) ||
-            input.providerThread.id === turn.turnInput.providerThread.id ||
-            (latestProviderThread !== undefined &&
-              input.providerThread.id === latestProviderThread.id));
-        if (targetsActiveTurn) {
+        const isTarget = targetsActiveTurn(turn, input.providerThread, input.providerTurnId);
+        if (isTarget) {
           turn.userInterruptRequested = true;
-          if (turn.activeRolloverAbort !== undefined) {
-            Deferred.doneUnsafe(turn.activeRolloverAbort, Exit.void);
+          if (turn.rollover._tag === "swapping") {
+            Deferred.doneUnsafe(turn.rollover.abort, Exit.void);
           }
-          if (turn.activeRolloverDone !== undefined || turn.rolloverState !== "idle") {
-            const done = turn.activeRolloverDone;
-            yield* (
-              done !== undefined ? Deferred.await(done) : rotationPermit.withPermit(Effect.void)
-            ).pipe(Effect.timeoutOption(Duration.millis(interruptTimeoutMs)), Effect.ignore);
-            return;
+          if (turn.rollover._tag !== "idle") {
+            yield* Deferred.await(turn.rollover.done).pipe(
+              Effect.timeoutOption(Duration.millis(interruptTimeoutMs + 1_000)),
+              Effect.ignore,
+            );
+            // Forward hard Stops (requestRuntimeRestart) if the rollover settled cleanly and left
+            // the inner session live so adapters stop native subagents and background work.
+            if (input.requestRuntimeRestart !== true || closed || currentRuntime() === null) {
+              return;
+            }
           }
         }
         const runtime = yield* requireRuntime();
-        const mappedTurnId =
-          targetsActiveTurn && turn.currentInnerProviderTurnId !== undefined
-            ? turn.currentInnerProviderTurnId
-            : input.providerTurnId;
-        const mappedThread =
-          targetsActiveTurn && latestProviderThread !== undefined
-            ? latestProviderThread
-            : input.providerThread;
         yield* runtime.interruptTurn({
           ...input,
-          providerThread: mappedThread,
-          providerTurnId: mappedTurnId,
+          providerThread:
+            isTarget && latestProviderThread !== undefined
+              ? latestProviderThread
+              : input.providerThread,
+          providerTurnId:
+            isTarget && turn.currentInnerProviderTurnId !== undefined
+              ? turn.currentInnerProviderTurnId
+              : input.providerTurnId,
         });
       }),
       ...(initialRuntime.applyModelSelection === undefined
         ? {}
         : {
-            applyModelSelection: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.applyModelSelection === undefined
-                    ? Effect.void
-                    : runtime.applyModelSelection({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            applyModelSelection: forwardOptionalThreadMethod(
+              (runtime) => runtime.applyModelSelection,
+              () => Effect.void,
+            ),
           }),
       ...(initialRuntime.applyThreadTitle === undefined
         ? {}
         : {
-            applyThreadTitle: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.applyThreadTitle === undefined
-                    ? Effect.void
-                    : runtime.applyThreadTitle({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            applyThreadTitle: forwardOptionalThreadMethod(
+              (runtime) => runtime.applyThreadTitle,
+              () => Effect.void,
+            ),
           }),
       ...(initialRuntime.stopTask === undefined
         ? {}
         : {
-            stopTask: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.stopTask === undefined
-                    ? Effect.void
-                    : runtime.stopTask({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            stopTask: forwardOptionalThreadMethod(
+              (runtime) => runtime.stopTask,
+              () => Effect.void,
+            ),
           }),
       ...(initialRuntime.awaitBackgroundTasks === undefined
         ? {}
         : {
-            awaitBackgroundTasks: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.awaitBackgroundTasks === undefined
-                    ? Effect.succeed({ matched: [] })
-                    : runtime.awaitBackgroundTasks({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            awaitBackgroundTasks: forwardOptionalThreadMethod(
+              (runtime) => runtime.awaitBackgroundTasks,
+              () => Effect.succeed({ matched: [] }),
+            ),
           }),
       ...(initialRuntime.stopSubagent === undefined
         ? {}
         : {
-            stopSubagent: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.stopSubagent === undefined
-                    ? Effect.void
-                    : runtime.stopSubagent({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            stopSubagent: forwardOptionalThreadMethod(
+              (runtime) => runtime.stopSubagent,
+              () => Effect.void,
+            ),
           }),
       ...(initialRuntime.unloadThread === undefined
         ? {}
         : {
-            unloadThread: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.unloadThread === undefined
-                    ? Effect.void
-                    : runtime.unloadThread({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            unloadThread: forwardOptionalThreadMethod(
+              (runtime) => runtime.unloadThread,
+              () => Effect.void,
+            ),
           }),
       respondToRuntimeRequest: (input) =>
         requireRuntime().pipe(Effect.flatMap((runtime) => runtime.respondToRuntimeRequest(input))),
-      readThreadSnapshot: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) =>
-            runtime.readThreadSnapshot({
-              ...input,
-              providerThread: resolveProviderThread(input.providerThread),
-            }),
-          ),
-        ),
+      readThreadSnapshot: forwardOptionalThreadMethod(
+        (runtime) => runtime.readThreadSnapshot,
+        protocolUnsupported("thread snapshots"),
+      ),
       ...(initialRuntime.uploadFeedback === undefined
         ? {}
         : {
-            uploadFeedback: (input) =>
-              requireRuntime().pipe(
-                Effect.flatMap((runtime) =>
-                  runtime.uploadFeedback === undefined
-                    ? Effect.fail(
-                        new ProviderAdapter.ProviderAdapterProtocolError({
-                          driver: options.driver,
-                          detail: `Provider ${options.driver} does not support feedback uploads.`,
-                        }),
-                      )
-                    : runtime.uploadFeedback({
-                        ...input,
-                        providerThread: resolveProviderThread(input.providerThread),
-                      }),
-                ),
-              ),
+            uploadFeedback: forwardOptionalThreadMethod(
+              (runtime) => runtime.uploadFeedback,
+              protocolUnsupported("feedback uploads"),
+            ),
           }),
       ...(initialRuntime.mcpApps === undefined
         ? {}
         : {
             mcpApps: {
-              listTools: (input) =>
-                requireRuntime().pipe(
-                  Effect.flatMap((runtime) =>
-                    runtime.mcpApps === undefined
-                      ? Effect.succeed([])
-                      : runtime.mcpApps.listTools({
-                          ...input,
-                          providerThread: resolveProviderThread(input.providerThread),
-                        }),
-                  ),
-                ),
-              callTool: (input) =>
-                requireRuntime().pipe(
-                  Effect.flatMap((runtime) =>
-                    runtime.mcpApps === undefined
-                      ? Effect.fail(
-                          new ProviderAdapter.ProviderAdapterProtocolError({
-                            driver: options.driver,
-                            detail: `Provider ${options.driver} does not support MCP apps.`,
-                          }),
-                        )
-                      : runtime.mcpApps.callTool({
-                          ...input,
-                          providerThread: resolveProviderThread(input.providerThread),
-                        }),
-                  ),
-                ),
-              readResource: (input) =>
-                requireRuntime().pipe(
-                  Effect.flatMap((runtime) =>
-                    runtime.mcpApps === undefined
-                      ? Effect.fail(
-                          new ProviderAdapter.ProviderAdapterProtocolError({
-                            driver: options.driver,
-                            detail: `Provider ${options.driver} does not support MCP apps.`,
-                          }),
-                        )
-                      : runtime.mcpApps.readResource({
-                          ...input,
-                          providerThread: resolveProviderThread(input.providerThread),
-                        }),
-                  ),
-                ),
+              listTools: forwardOptionalThreadMethod(
+                (runtime) => runtime.mcpApps?.listTools,
+                () => Effect.succeed([]),
+              ),
+              callTool: forwardOptionalThreadMethod(
+                (runtime) => runtime.mcpApps?.callTool,
+                protocolUnsupported("MCP apps"),
+              ),
+              readResource: forwardOptionalThreadMethod(
+                (runtime) => runtime.mcpApps?.readResource,
+                protocolUnsupported("MCP apps"),
+              ),
             },
           }),
       ...(initialRuntime.mcpSignIn === undefined
         ? {}
         : {
             mcpSignIn: {
-              start: (input) =>
-                requireRuntime().pipe(
-                  Effect.flatMap((runtime) =>
-                    runtime.mcpSignIn === undefined
-                      ? Effect.succeed({ authorizationUrl: null })
-                      : runtime.mcpSignIn.start({
-                          ...input,
-                          providerThread: resolveProviderThread(input.providerThread),
-                        }),
-                  ),
-                ),
-              complete: (input) =>
-                requireRuntime().pipe(
-                  Effect.flatMap((runtime) =>
-                    runtime.mcpSignIn === undefined
-                      ? Effect.void
-                      : runtime.mcpSignIn.complete({
-                          ...input,
-                          providerThread: resolveProviderThread(input.providerThread),
-                        }),
-                  ),
-                ),
+              start: forwardOptionalThreadMethod(
+                (runtime) => runtime.mcpSignIn?.start,
+                () => Effect.succeed({ authorizationUrl: null }),
+              ),
+              complete: forwardOptionalThreadMethod(
+                (runtime) => runtime.mcpSignIn?.complete,
+                () => Effect.void,
+              ),
             },
           }),
-      rollbackThread: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) =>
-            runtime.rollbackThread({
-              ...input,
-              providerThread: resolveProviderThread(input.providerThread),
-            }),
-          ),
-        ),
+      rollbackThread: forwardOptionalThreadMethod(
+        (runtime) => runtime.rollbackThread,
+        protocolUnsupported("thread rollback"),
+      ),
       forkThread: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) =>
-            runtime.forkThread({
-              ...input,
-              sourceProviderThread: resolveProviderThread(input.sourceProviderThread),
-            }),
-          ),
-          Effect.tap((providerThread) =>
-            Effect.sync(() => {
-              if (
-                providerThread.ownerNodeId === null &&
-                (latestProviderThread === undefined ||
-                  latestProviderThread.id === providerThread.id)
-              ) {
-                latestProviderThread = providerThread;
-              }
-            }).pipe(
-              Effect.andThen(
-                options.launchHook.observeProviderThread(options.providerSessionId, providerThread),
-              ),
+        observeThread(
+          requireRuntime().pipe(
+            Effect.flatMap((runtime) =>
+              runtime.forkThread({
+                ...input,
+                sourceProviderThread: resolveProviderThread(input.sourceProviderThread),
+              }),
             ),
           ),
+          (providerThread) =>
+            providerThread.ownerNodeId === null &&
+            (latestProviderThread === undefined || latestProviderThread.id === providerThread.id),
         ),
     } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
   },

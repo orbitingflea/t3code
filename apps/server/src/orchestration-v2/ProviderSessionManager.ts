@@ -4295,6 +4295,7 @@ export const layerWithOptions = (
                 threadId: input.threadId,
                 driver: adapter.driver,
                 modelSelection: input.modelSelection,
+                runtimePolicy: input.runtimePolicy,
                 cwd: input.runtimePolicy.cwd ?? process.cwd(),
                 ...(input.initialNativeThreadId === undefined
                   ? {}
@@ -4304,15 +4305,19 @@ export const layerWithOptions = (
                   launchHookSession,
                   resumeNativeThreadId,
                   resumeItemIdentityVersion,
-                }) =>
-                  installationGate
+                  modelSelection,
+                  runtimePolicy,
+                }) => {
+                  const effectiveModelSelection = modelSelection ?? input.modelSelection;
+                  const effectiveRuntimePolicy = runtimePolicy ?? input.runtimePolicy;
+                  return installationGate
                     .execute(
-                      input.modelSelection.instanceId,
+                      effectiveModelSelection.instanceId,
                       adapter.openSession({
                         threadId: input.threadId,
                         providerSessionId: input.providerSessionId,
-                        modelSelection: input.modelSelection,
-                        runtimePolicy: input.runtimePolicy,
+                        modelSelection: effectiveModelSelection,
+                        runtimePolicy: effectiveRuntimePolicy,
                         initialTurnAllowsPromptSuggestions:
                           input.initialTurnAllowsPromptSuggestions === true,
                         promptSuggestions: promptSuggestionsEnabled,
@@ -4339,7 +4344,8 @@ export const layerWithOptions = (
                     .pipe(
                       Effect.provideService(LaunchHookSessionContext, launchHookSession),
                       Effect.provideService(Scope.Scope, innerScope),
-                    ),
+                    );
+                },
                 closeInnerScope: (innerScope, reason) =>
                   closeScopeWithin(innerScope, {
                     providerSessionId: input.providerSessionId,
