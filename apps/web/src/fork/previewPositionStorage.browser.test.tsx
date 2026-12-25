@@ -169,8 +169,10 @@ describe("code preview persisted line-link reveal behavior", () => {
       // Cancel the reveal guard with a pointer interaction and scroll far below line 40
       scroller()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
       scroller()!.scrollTop = 4200;
-      await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
-      flushAllPersistedPreviewPositions();
+      await vi.waitFor(() => {
+        flushAllPersistedPreviewPositions();
+        expect(localStorage.getItem("t3code:fork:preview-positions:v1:code")).toContain("4200");
+      });
     }
 
     // Remount with the same persisted revealLine/revealRequestId (simulating a reload)
@@ -276,6 +278,9 @@ describe("code preview persisted line-link reveal behavior", () => {
       await vi.waitFor(() => {
         expect(revealedRow(40)?.hasAttribute("data-file-link-reveal")).toBe(true);
         expect(scroller()?.scrollTop).toBeGreaterThan(0);
+        flushAllPersistedPreviewPositions();
+        const saved = JSON.parse(localStorage.getItem(storageKey)!);
+        expect(saved.entries[0].v.scrollTop ?? saved.entries[0].v).toBe(scroller()?.scrollTop);
       });
       // End the reveal guard without scrolling (e.g. clicking into the pane while leaving scroll idle).
       scroller()!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));

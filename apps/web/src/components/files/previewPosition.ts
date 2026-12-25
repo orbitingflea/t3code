@@ -1,9 +1,4 @@
 import { createContext } from "react";
-import {
-  createPersistedPositionMemory,
-  type PersistedPositionOptions,
-  type PositionMemory,
-} from "~/fork/previewPositionStorage";
 
 /** Names the open workspace file per environment and thread, so viewers outlive remounts. */
 export const PreviewPositionKey = createContext<string | null>(null);
@@ -15,11 +10,7 @@ export function previewPositionKey(
 }
 
 /** Reading positions outlive the preview, which unmounts when the file or thread changes. */
-export function createPositionMemory<T>(
-  limit = 100,
-  persistence?: Omit<PersistedPositionOptions<T>, "limit">,
-): PositionMemory<T> {
-  if (persistence) return createPersistedPositionMemory({ ...persistence, limit });
+export function createPositionMemory<T>(limit = 100) {
   const positions = new Map<string, T>();
   return {
     get: (key: string | null) => (key === null ? undefined : positions.get(key)),

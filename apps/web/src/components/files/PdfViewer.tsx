@@ -29,10 +29,12 @@ import {
 } from "./fileSurfaceChrome";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { previewErrorText } from "./previewFailureMessages";
-import { previewPositionPersistence } from "~/fork/previewPositionStorage";
+import {
+  createPersistedPositionMemory,
+  previewPositionPersistence,
+} from "~/fork/previewPositionStorage";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
-import { createPositionMemory } from "./previewPosition";
 import {
   currentPdfPage,
   foldPdfPageText,
@@ -57,7 +59,10 @@ const MAX_FIND_TEXT = 4 * 1024 * 1024;
 const MAX_POSITIONS = 50;
 type PdfPosition = PdfViewState & { width: number; ratios: readonly number[] };
 // Thread switches unmount the preview; retain only the most recent documents.
-const positions = createPositionMemory<PdfPosition>(MAX_POSITIONS, previewPositionPersistence.pdf);
+const positions = createPersistedPositionMemory<PdfPosition>({
+  ...previewPositionPersistence.pdf,
+  limit: MAX_POSITIONS,
+});
 
 type PdfLink = { box: readonly [number, number, number, number] } & (
   | { url: string }
