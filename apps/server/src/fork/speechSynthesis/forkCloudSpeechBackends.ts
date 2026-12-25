@@ -62,8 +62,11 @@ export interface SynthesisBackendHelpers extends Pick<
   "execute" | "readSynthesisBody" | "synthesisErrorReason"
 > {
   readonly sampleRate: number;
-  /** False when the managed policy fixes the speech credentials, so the host's own stay unused. */
-  readonly hostCredentialsAllowed: boolean;
+  /**
+   * False when the managed policy fixes this credential, so the host's own stays unused. Google has
+   * no key in Settings, so only a lock on all speech credentials reaches it.
+   */
+  readonly hostCredentialsAllowed: (credential: "google" | "openai") => boolean;
   readonly resolveOptionalKey: (
     provider: CloudSpeechProvider,
     errorProvider: CloudSpeechSynthesisProvider,
@@ -144,7 +147,8 @@ export const makeForkCloudSpeechBackends = Effect.fn("ForkCloudSpeechBackends.ma
   const helpers: SynthesisBackendHelpers = {
     ...hooks,
     sampleRate: SAMPLE_RATE,
-    hostCredentialsAllowed: !isManagedSettingPath(hooks.managedPolicy, "cloudSpeechCredentials"),
+    hostCredentialsAllowed: (credential) =>
+      !isManagedSettingPath(hooks.managedPolicy, `cloudSpeechCredentials.${credential}`),
     resolveOptionalKey,
   };
   return {

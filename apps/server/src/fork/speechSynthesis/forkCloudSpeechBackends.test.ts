@@ -157,6 +157,8 @@ describe("resolveGoogleChirpVoice", () => {
     ["nb", "Hei", "nb-NO"],
     ["ar", "مرحبا", "ar-XA"],
     ["en-GB", "Hello", "en-GB"],
+    ["fa", "Hello", "en-US"],
+    ["xx", "你好", "cmn-CN"],
     ["auto", "今日は晴れです", "ja-JP"],
     ["auto", "你好，测试 T3 Code", "cmn-CN"],
     ["auto", "Запустите T3 Code ещё раз", "ru-RU"],
@@ -312,6 +314,26 @@ it.effect("leaves host credentials unused when the managed policy locks speech c
         lockedSettings: ["cloudSpeechCredentials"],
       }),
     ),
+    Effect.provideService(HostProcess.Environment, {
+      OPENAI_API_KEY: "sk-host",
+      GOOGLE_CLOUD_TTS_API_KEY: "host-key",
+    }),
+  ),
+);
+
+it.effect("keeps using host credentials when the managed policy locks another provider's key", () =>
+  Effect.gen(function* () {
+    const service = yield* CloudSpeech.CloudSpeech;
+    for (const provider of ["openai-realtime", "google-chirp"] as const)
+      expect(yield* service.synthesisModels(provider)).toMatchObject({ hostAuthAvailable: true });
+  }).pipe(
+    Effect.provide(
+      cloudSpeech(noGcloud, {
+        organization: "Example Corp",
+        lockedSettings: ["cloudSpeechCredentials.elevenlabs"],
+      }),
+    ),
+    Effect.provideService(FetchHttpClient.Fetch, async () => Response.json({ voices: [] })),
     Effect.provideService(HostProcess.Environment, {
       OPENAI_API_KEY: "sk-host",
       GOOGLE_CLOUD_TTS_API_KEY: "host-key",
