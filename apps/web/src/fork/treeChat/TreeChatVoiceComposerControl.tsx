@@ -450,23 +450,23 @@ function TreeChatVoiceComposerFields({
     },
   );
   const { target, threadRef } = voice;
-  const replyQuote =
+  const dictationContext =
     target.kind === "reply"
       ? (() => {
           const mode = readTreeChatViewState(scopeKey).composerByNodeId[target.nodeId];
-          return mode?.kind === "reply" ? mode.quote : null;
+          const replyQuote = mode?.kind === "reply" ? mode.quote : null;
+          return {
+            threadId: threadRef.threadId,
+            treeParentNodeId: target.nodeId,
+            ...(replyQuote ? { quotedText: replyQuote } : {}),
+          };
         })()
-      : null;
+      : undefined;
 
   const speech = useEnvironmentSpeechInput({
     environmentId: threadRef.environmentId,
     projectId: activeProjectId,
-    dictationContext: {
-      threadId: threadRef.threadId,
-      ...(activeProjectId ? { projectId: activeProjectId } : {}),
-      ...(target.kind === "reply" ? { treeParentNodeId: target.nodeId } : {}),
-      ...(replyQuote ? { quotedText: replyQuote } : {}),
-    },
+    dictationContext,
     acceptsAudio,
     ownerKey,
     label: threadShell?.title ?? (draftThread !== null ? "New thread" : null),
