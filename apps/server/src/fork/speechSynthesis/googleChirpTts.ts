@@ -31,6 +31,14 @@ export const GoogleChirpDispatcher = Context.Reference<() => Dispatcher>(
   { defaultValue: () => makeGrpcDispatcher },
 );
 
+/** Languages with a Chirp 3 HD voice: https://cloud.google.com/text-to-speech/docs/chirp3-hd */
+const CHIRP_LANGUAGES = new Set(
+  (
+    "ar bg bn cs da de el en es et fi fr gu he hi hr hu id it ja kn ko lt lv ml mr nb nl no pa " +
+    "pl pt ro ru sk sl sr sv sw ta te th tr uk ur vi yue zh"
+  ).split(" "),
+);
+
 /** Languages whose Chirp 3 HD locale is not their most likely region. */
 const CHIRP_LOCALES: Readonly<Record<string, string>> = {
   ar: "ar-XA",
@@ -49,6 +57,7 @@ const SCRIPT_LANGUAGES = [
   [/\p{Script=Devanagari}/gu, "hi"],
   [/\p{Script=Greek}/gu, "el"],
   [/\p{Script=Gujarati}/gu, "gu"],
+  [/\p{Script=Gurmukhi}/gu, "pa"],
   [/\p{Script=Hebrew}/gu, "he"],
   [/\p{Script=Kannada}/gu, "kn"],
   [/\p{Script=Malayalam}/gu, "ml"],
@@ -73,6 +82,7 @@ function chirpLocale(language: string): string | undefined {
     // Google has no Chirp 3 HD voice for Taiwan, so every Chinese tag uses the mainland one.
     if (locale.language === "zh") return CHIRP_LOCALES.zh;
     if (locale.region) return `${locale.language}-${locale.region}`;
+    if (!CHIRP_LANGUAGES.has(locale.language)) return undefined;
     return CHIRP_LOCALES[locale.language] ?? `${locale.language}-${locale.maximize().region}`;
   } catch {
     return undefined;
@@ -178,7 +188,7 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
   );
 
   const resolveAuth = Effect.fn("GoogleChirpTts.resolveAuth")(function* () {
-    if (!helpers.hostCredentialsAllowed) return yield* chirpError("missing-key");
+    if (!helpers.hostCredentialsAllowed("google")) return yield* chirpError("missing-key");
     const environment = yield* HostProcess.Environment;
     const apiKey = environment.GOOGLE_CLOUD_TTS_API_KEY?.trim();
     if (isApiKey(apiKey))

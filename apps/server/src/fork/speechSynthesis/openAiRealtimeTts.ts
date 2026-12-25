@@ -83,7 +83,7 @@ export const makeOpenAiRealtimeTts = Effect.fn("OpenAiRealtimeTts.make")(functio
   const openSocket = yield* OpenAiRealtimeWebSocketFactory;
 
   const hostKey = Effect.fn("OpenAiRealtimeTts.hostKey")(function* () {
-    if (!helpers.hostCredentialsAllowed) return undefined;
+    if (!helpers.hostCredentialsAllowed("openai")) return undefined;
     const environment = yield* HostProcess.Environment;
     const environmentKey = environment.OPENAI_API_KEY?.trim();
     if (isApiKey(environmentKey)) return environmentKey;
