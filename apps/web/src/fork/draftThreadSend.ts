@@ -1,4 +1,8 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  parseScopedProjectKey,
+  scopedProjectKey,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -11,7 +15,10 @@ import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { projectScriptCwd } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
+import { recallCheckoutIsRepo } from "../components/ChatView.logic";
 import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConfig";
 import { resolveComposerProviderModel } from "../components/chat/useComposerProviderModel";
 import {
@@ -26,8 +33,11 @@ import { draftSendGroup } from "../lib/draftThreadGroup";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject } from "../state/entities";
 import { readEnvironmentProviders } from "../state/environments";
+import { filesystemEnvironment } from "../state/filesystem";
+import { environmentProjects } from "../state/projects";
 import { serverEnvironment } from "../state/server";
-import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
+import { chatGitStatusAtom, vcsEnvironment } from "../state/vcs";
+import { DEFAULT_INTERACTION_MODE } from "../types";
 
 export interface ForkComposerSendConfig {
   readonly modelSelection: ModelSelection;
@@ -50,10 +60,44 @@ export function findLocalDraftThreadId(
   return null;
 }
 
+const projectHasRepositoryAtom = Atom.family((projectKey: string) =>
+  Atom.make((get) => {
+    const projectRef = parseScopedProjectKey(projectKey);
+    const project = projectRef ? get(environmentProjects.projectAtom(projectRef)) : null;
+    if (project === null) return true;
+    const { environmentId, workspaceRoot } = project;
+    const gitStatus = get(
+      chatGitStatusAtom(vcsEnvironment.status({ environmentId, input: { cwd: workspaceRoot } })),
+    );
+    const isGitRepo =
+      gitStatus?.isRepo ?? recallCheckoutIsRepo(environmentId, workspaceRoot) ?? true;
+    if (isGitRepo || !project.trackedFolders?.length) return isGitRepo;
+    const tracked = AsyncResult.getOrElse(
+      get(filesystemEnvironment.listFolders({ environmentId, input: { projectId: project.id } })),
+      () => null,
+    );
+    return tracked === null || tracked.folders.some((folder) => folder.state === "git");
+  }),
+);
+
+const NO_NEW_WORKTREE_ATOM = Atom.make(false);
+
+/** Whether the main composer would create a worktree for this draft; a project without a repository runs locally. */
+export function draftCreatesWorktreeAtom(
+  draftSession: DraftThreadState | null,
+): Atom.Atom<boolean> {
+  return draftSession?.envMode === "worktree" && !draftSession.worktreePath
+    ? projectHasRepositoryAtom(
+        scopedProjectKey(scopeProjectRef(draftSession.environmentId, draftSession.projectId)),
+      )
+    : NO_NEW_WORKTREE_ATOM;
+}
+
 export function getForkDraftCreateBlockReason(
-  draftSession: DraftThreadState | null | undefined,
+  draftSession: DraftThreadState | null,
+  createsWorktree: boolean,
 ): string | null {
-  if (draftSession?.envMode === "worktree" && !draftSession.worktreePath) {
+  if (createsWorktree) {
     return "Send a first message from the composer to create the worktree first.";
   }
   if (checkoutPullRequestUrlToLink(draftSession) !== null) {
@@ -120,7 +164,6 @@ export function resolveForkProviderModelSelection(input: {
     lockedInstanceId: input.threadModelSelection?.instanceId ?? input.threadProviderInstanceId,
   });
   return {
-    projectSettings,
     resolved,
     modelSelection: resolved.selectedProviderEntry
       ? createModelSelection(
@@ -161,14 +204,9 @@ export function resolveForkComposerSendConfig(input: {
   const settings = readEnvironmentSettings(input.environmentId);
 
   let modelSelection: ModelSelection;
-  let projectDefaultRuntimeMode: RuntimeMode | undefined;
   let supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   if (providers && providers.length > 0) {
-    const {
-      projectSettings,
-      resolved,
-      modelSelection: resolvedModel,
-    } = resolveForkProviderModelSelection({
+    const { resolved, modelSelection: resolvedModel } = resolveForkProviderModelSelection({
       providers,
       settings,
       projectId: input.projectId,
@@ -184,7 +222,6 @@ export function resolveForkComposerSendConfig(input: {
       return null;
     }
     modelSelection = resolvedModel;
-    projectDefaultRuntimeMode = projectSettings.defaultRuntimeMode;
     supportedRuntimeModes = resolved.selectedProviderEntry?.snapshot.supportedRuntimeModes;
   } else {
     const draftModelSelection =
@@ -202,10 +239,8 @@ export function resolveForkComposerSendConfig(input: {
   const rawRuntimeMode =
     input.draft?.runtimeMode ??
     input.threadRuntimeMode ??
-    input.draftSession?.runtimeMode ??
     input.fallbackRuntimeMode ??
-    projectDefaultRuntimeMode ??
-    DEFAULT_RUNTIME_MODE;
+    resolveProjectSettings(settings, input.projectId).settings.defaultRuntimeMode;
   const runtimeMode = resolveCompatibleRuntimeMode(rawRuntimeMode, supportedRuntimeModes).mode;
   const interactionMode =
     input.draft?.interactionMode ??
@@ -234,7 +269,10 @@ export function buildForkDraftCreateThread(input: {
   if (!input.projectId) {
     return { kind: "unavailable", reason: "No project is selected for this draft thread." };
   }
-  const blockReason = getForkDraftCreateBlockReason(input.draftSession);
+  const blockReason = getForkDraftCreateBlockReason(
+    input.draftSession,
+    appAtomRegistry.get(draftCreatesWorktreeAtom(input.draftSession)),
+  );
   if (blockReason !== null) {
     return {
       kind: "unavailable",
