@@ -18,7 +18,7 @@ export interface CreateSileroVadClientOptions {
   readonly onError: (message: string) => void;
 }
 
-let nextRequestId = 1;
+const INIT_TIMEOUT_MS = 160_000;
 
 export async function createSileroVadClient(
   options: CreateSileroVadClientOptions,
@@ -30,17 +30,15 @@ export async function createSileroVadClient(
   const worker = new Worker(new URL("./sileroVad.worker.ts", import.meta.url), {
     type: "module",
   });
-  const requestId = nextRequestId++;
   let generation = 0;
   let disposed = false;
   let initialized = false;
-  const pendingFlushes = new Map<number, () => void>();
+  const pendingFlushes = new Array<() => void>();
 
   const settlePendingFlushes = () => {
-    for (const resolveFlush of pendingFlushes.values()) {
+    for (const resolveFlush of pendingFlushes.splice(0)) {
       resolveFlush();
     }
-    pendingFlushes.clear();
   };
 
   const dispose = () => {
@@ -54,30 +52,32 @@ export async function createSileroVadClient(
 
   await new Promise<void>((resolve, reject) => {
     const failInit = (message: string) => {
+      clearTimeout(initTimer);
       dispose();
       reject(new Error(message));
     };
+    const initTimer = setTimeout(
+      () => failInit("Speech detection took too long to load."),
+      INIT_TIMEOUT_MS,
+    );
 
     worker.addEventListener("message", (event: MessageEvent<SileroVadWorkerResponse>) => {
       if (disposed) {
         return;
       }
       const response = event.data;
-      if (response.type === "ready" && response.requestId === requestId) {
+      if (response.type === "ready") {
         initialized = true;
+        clearTimeout(initTimer);
         resolve();
         return;
       }
       if (response.type === "flushed") {
-        const resolveFlush = pendingFlushes.get(response.requestId);
-        if (resolveFlush) {
-          pendingFlushes.delete(response.requestId);
-          resolveFlush();
-        }
+        pendingFlushes.shift()?.();
         return;
       }
       if (response.type === "error") {
-        if (!initialized && (response.requestId === requestId || response.requestId === null)) {
+        if (!initialized) {
           failInit(response.message);
           return;
         }
@@ -87,15 +87,16 @@ export async function createSileroVadClient(
         options.onError(response.message);
         return;
       }
-      if (response.type === "frames") {
+      if (response.type === "frame") {
         if (response.generation !== generation) {
           return;
         }
-        const frames: SileroVadFrame[] = response.frames.map((frame) => ({
-          pcm: new Float32Array(frame.pcm),
-          speechProbability: frame.speechProbability,
-        }));
-        options.onFrames(frames);
+        options.onFrames([
+          {
+            pcm: new Float32Array(response.pcm),
+            speechProbability: response.speechProbability,
+          },
+        ]);
       }
     });
 
@@ -126,7 +127,6 @@ export async function createSileroVadClient(
     const modelCopy = options.modelBytes.slice();
     const initRequest: SileroVadWorkerRequest = {
       type: "init",
-      requestId,
       modelBytes: modelCopy.buffer,
     };
     worker.postMessage(initRequest, [modelCopy.buffer]);
@@ -149,14 +149,9 @@ export async function createSileroVadClient(
       if (disposed) {
         return Promise.resolve();
       }
-      const flushRequestId = nextRequestId++;
       return new Promise<void>((resolveFlush) => {
-        pendingFlushes.set(flushRequestId, resolveFlush);
-        const request: SileroVadWorkerRequest = {
-          type: "flush",
-          requestId: flushRequestId,
-          generation,
-        };
+        pendingFlushes.push(resolveFlush);
+        const request: SileroVadWorkerRequest = { type: "flush", generation };
         worker.postMessage(request, []);
       });
     },
