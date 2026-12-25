@@ -152,12 +152,27 @@ export function searchTitleParts(title: string, query: string | undefined) {
 
 /** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
 export function HighlightedTitle(props: {
+  readonly prefix?: string | null | undefined;
   readonly parts: ReadonlyArray<SearchTextPart>;
   readonly color: string;
   readonly style?: { readonly opacity: number } | undefined;
 }) {
   return (
     <View layout={HIGHLIGHTED_TITLE_LAYOUT}>
+      {props.prefix ? (
+        <Text
+          fontSize={16}
+          lineHeight={TITLE_LINE_HEIGHT}
+          fontWeight="regular"
+          color={props.color}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={TITLE_PART_KEEP_LAYOUT}
+          {...(props.style === undefined ? {} : { style: props.style })}
+        >
+          {props.prefix}
+        </Text>
+      ) : null}
       {props.parts.map((part) => (
         <Text
           key={part.start}
@@ -191,6 +206,7 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly titlePrefix?: string | null;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
   /** The list's search; the title shows its matches bold. */
@@ -276,6 +292,7 @@ export function renderThreadRowToken(
       if (parts !== null) {
         return (
           <HighlightedTitle
+            prefix={content.titlePrefix}
             parts={parts}
             color={foreground}
             style={content.titleDimmed || fade ? FADE_STYLE : undefined}
@@ -293,7 +310,7 @@ export function renderThreadRowToken(
           {...(TITLE_TEXT_LAYOUT === undefined ? {} : { layout: TITLE_TEXT_LAYOUT })}
           style={content.titleDimmed || fade ? FADE_STYLE : undefined}
         >
-          {content.title}
+          {content.titlePrefix ? `${content.titlePrefix}${content.title}` : content.title}
         </Text>
       );
     }

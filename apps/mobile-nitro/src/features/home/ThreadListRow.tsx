@@ -109,6 +109,7 @@ import {
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
+import { useThreadTaskStatusPrefix } from "../../fork/taskboard/ThreadListTaskStatus.tsx";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
@@ -749,6 +750,7 @@ interface ThreadCardLive {
 
 interface ThreadCardProps {
   readonly thread: EnvironmentThreadShell;
+  readonly titlePrefix?: string | null;
   readonly wokeAt: string | null;
   readonly pinned: boolean;
   readonly hasQueuedMessages: boolean;
@@ -860,6 +862,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
+        titlePrefix: props.titlePrefix,
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
         searchQuery: context.titleQuery,
@@ -1079,11 +1082,12 @@ function defaultThreadCard(
               card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
             }
           >
-            {thread.title}
+            {props.titlePrefix ? `${props.titlePrefix}${thread.title}` : thread.title}
           </Text>
         ) : (
           <View layout={FLEX_ONE_LAYOUT}>
             <HighlightedTitle
+              prefix={props.titlePrefix}
               parts={cardTitleParts}
               color={card.muteTitle ? tone.muted : tone.foreground}
               style={
@@ -1593,6 +1597,7 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  const titlePrefix = useThreadTaskStatusPrefix(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     rememberActiveThreadSearch();
@@ -1709,6 +1714,7 @@ function ThreadListRowView(props: ThreadRowData) {
           {threadCardLines(
             {
               thread,
+              titlePrefix,
               wokeAt: item.item.wokeAt,
               pinned: item.item.pinned,
               hasQueuedMessages: item.hasQueuedMessages,
@@ -1731,6 +1737,7 @@ function ThreadListRowView(props: ThreadRowData) {
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
             thread,
+            titlePrefix,
             wokeAt: item.item.wokeAt,
             pinned: item.item.pinned,
             hasQueuedMessages: item.hasQueuedMessages,
@@ -1791,10 +1798,11 @@ function ThreadListRowView(props: ThreadRowData) {
               iosRenderer="core-text"
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             >
-              {thread.title}
+              {titlePrefix ? `${titlePrefix}${thread.title}` : thread.title}
             </Text>
           ) : (
             <HighlightedTitle
+              prefix={titlePrefix}
               parts={folderTitleParts}
               color={
                 tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)

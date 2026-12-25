@@ -56,6 +56,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { ThreadListAnytaskRollupSync } from "../../fork/taskboard/ThreadListTaskStatus";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -239,6 +240,8 @@ export function HomeRouteScreen() {
           ),
         }}
       />
+
+      <ThreadListAnytaskRollupSync visible={visible} />
 
       <HomeScreen
         bulkActions={threadListActions}
