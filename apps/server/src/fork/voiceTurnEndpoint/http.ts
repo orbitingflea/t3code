@@ -14,8 +14,8 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { withAuthenticatedRawRoute } from "../../auth/http.ts";
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";
+import { withAuthenticatedRawRoute } from "../authenticatedRoute.ts";
 import { decodeTurnEndpointAudio } from "./audioInput.ts";
 import * as SmartTurnService from "./SmartTurnService.ts";
 

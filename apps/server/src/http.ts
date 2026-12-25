@@ -2,7 +2,7 @@ import * as NodeZlib from "node:zlib";
 
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Mime from "effect/http/Mime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
@@ -53,6 +53,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
@@ -74,9 +75,15 @@ import {
 } from "./fork/filePagePolicy.ts";
 import { spaFrameHeaders } from "./fork/sameOriginFrame.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
-import { annotateEnvironmentRequest, withAuthenticatedRawRoute } from "./auth/http.ts";
+import {
+  annotateEnvironmentRequest,
+  failEnvironmentScopeRequired,
+  failEnvironmentAuthInvalid,
+  failEnvironmentInternal,
+} from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import {
   browserApiCorsAllowedHeaders,
@@ -710,6 +717,30 @@ function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
   return redirectUrl.toString();
 }
 
+const authenticateRawRouteWithScope =
+  /* Request instrumentation already owns the span; keep this helper in that context. */
+  Effect.fnUntraced(function* (
+    scope: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
+  ) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+      Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+        failEnvironmentAuthInvalid(
+          EnvironmentAuth.serverAuthCredentialReason(error),
+          EnvironmentAuth.serverAuthDpopFailureReason(error),
+          EnvironmentAuth.serverAuthCredentialFailureReason(error),
+        ),
+      ),
+      Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+        failEnvironmentInternal("internal_error", error),
+      ),
+    );
+    if (!session.scopes.includes(scope)) {
+      return yield* failEnvironmentScopeRequired(scope);
+    }
+  });
+
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "metadata",
@@ -757,53 +788,55 @@ class DecodeOtlpTraceRecordsError extends Schema.TaggedError<DecodeOtlpTraceReco
 export const layerOtlpTracesProxyRoute = HttpRouter.add(
   "POST",
   OTLP_TRACES_PROXY_PATH,
-  withAuthenticatedRawRoute(AuthOrchestrationOperateScope, () =>
-    Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const config = yield* ServerConfig.ServerConfig;
-      const otlpTracesUrl = config.otlpTracesUrl;
-      const otlpHeaders = config.otlpTracesExport.headers;
-      const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
-      const httpClient = yield* HttpClient.HttpClient;
-      const serialization = yield* OtlpSerialization.OtlpSerialization;
-      const bodyJson = Function.cast<unknown, OtlpTracer.TraceData>(yield* request.json);
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const config = yield* ServerConfig.ServerConfig;
+    const otlpTracesUrl = config.otlpTracesUrl;
+    const otlpHeaders = config.otlpTracesExport.headers;
+    const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
+    const httpClient = yield* HttpClient.HttpClient;
+    const serialization = yield* OtlpSerialization.OtlpSerialization;
+    const bodyJson = Function.cast<unknown, OtlpTracer.TraceData>(yield* request.json);
 
-      yield* Effect.try({
-        try: () => decodeOtlpTraceRecords(bodyJson),
-        catch: (cause) => new DecodeOtlpTraceRecordsError({ cause }),
-      }).pipe(
-        Effect.flatMap((records) => browserTraceCollector.record(records)),
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to decode browser OTLP traces", { cause }),
+    yield* Effect.try({
+      try: () => decodeOtlpTraceRecords(bodyJson),
+      catch: (cause) => new DecodeOtlpTraceRecordsError({ cause }),
+    }).pipe(
+      Effect.flatMap((records) => browserTraceCollector.record(records)),
+      Effect.catch((cause) => Effect.logWarning("Failed to decode browser OTLP traces", { cause })),
+    );
+
+    if (otlpTracesUrl === undefined) {
+      return HttpServerResponse.empty({ status: 204 });
+    }
+
+    return yield* httpClient
+      .post(otlpTracesUrl, {
+        body: serialization.traces(bodyJson),
+        headers: otlpHeaders,
+      })
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.as(HttpServerResponse.empty({ status: 204 })),
+        Effect.tapError((cause) =>
+          Effect.logWarning("Failed to export browser OTLP traces", {
+            cause,
+            otlpTracesUrl: HttpObservability.redactConfiguredUrl(otlpTracesUrl),
+          }),
         ),
+        // The configured URL can carry a collector key under any query name.
+        HttpObservability.redactingEveryUrlParam,
+        // The spans are already recorded locally; a failure here would pause the browser
+        // exporter and drop later spans from local diagnostics too.
+        Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 204 })),
       );
-
-      if (otlpTracesUrl === undefined) {
-        return HttpServerResponse.empty({ status: 204 });
-      }
-
-      return yield* httpClient
-        .post(otlpTracesUrl, {
-          body: serialization.traces(bodyJson),
-          headers: otlpHeaders,
-        })
-        .pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.as(HttpServerResponse.empty({ status: 204 })),
-          Effect.tapError((cause) =>
-            Effect.logWarning("Failed to export browser OTLP traces", {
-              cause,
-              otlpTracesUrl: HttpObservability.redactConfiguredUrl(otlpTracesUrl),
-            }),
-          ),
-          // The configured URL can carry a collector key under any query name.
-          HttpObservability.redactingEveryUrlParam,
-          // The spans are already recorded locally; a failure here would pause the browser
-          // exporter and drop later spans from local diagnostics too.
-          Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 204 })),
-        );
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
     }),
-  ).pipe(
     HttpMiddleware.decompression({ maxDecompressedSize: API_MAX_BODY_BYTES }),
     Effect.withTracerEnabled(false),
   ),
