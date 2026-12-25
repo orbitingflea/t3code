@@ -200,10 +200,14 @@ describe("Spec: Steering & Completion Races", () => {
         // Still on turn 1 while running, with the declined steer queued behind it.
         Story.runs(t1, ["running", "queued"]),
 
+        // A message for later does not offer the turn the steer it declined again.
+        Story.when(Thread.queue(t1, "later")),
+        Story.runs(t1, ["running", "queued", "queued"]),
+
         // Once turn 1 finishes, the queued steer starts automatically.
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "second"),
-        Story.runs(t1, ["completed", "running"]),
+        Story.runs(t1, ["completed", "running", "queued"]),
       );
     },
   );
