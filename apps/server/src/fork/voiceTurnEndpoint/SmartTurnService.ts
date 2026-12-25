@@ -159,21 +159,23 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
       try: (signal) => computeWhisperLogMelFeatures(audio, signal),
       catch: inferError,
     });
-    const runtime = yield* runningRuntime;
-    // The worker cannot drop a prediction, so a cancelled caller holds its turn until it settles.
-    const [elapsed, probability] = yield* Effect.tryPromise({
-      try: () => runtime.predict(features),
-      catch: inferError,
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: INFERENCE_TIMEOUT,
-        orElse: () =>
-          Effect.sync(() => void runtime.dispose().catch(() => undefined)).pipe(
-            Effect.andThen(Effect.fail(inferError("Smart Turn inference timed out."))),
-          ),
-      }),
-      Effect.timed,
-      Effect.uninterruptible,
+    // Waiting callers share one load here. The turn looks again, as the one before may have stopped it.
+    yield* runningRuntime;
+    const [elapsed, probability] = yield* runningRuntime.pipe(
+      Effect.flatMap((runtime) =>
+        Effect.tryPromise({ try: () => runtime.predict(features), catch: inferError }).pipe(
+          Effect.timeoutOrElse({
+            duration: INFERENCE_TIMEOUT,
+            orElse: () =>
+              Effect.sync(() => void runtime.dispose().catch(() => undefined)).pipe(
+                Effect.andThen(Effect.fail(inferError("Smart Turn inference timed out."))),
+              ),
+          }),
+          Effect.timed,
+          // The worker cannot drop a prediction, so a cancelled caller holds its turn until it settles.
+          Effect.uninterruptible,
+        ),
+      ),
       predicting.withPermit,
     );
     return {
