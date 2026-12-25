@@ -52,14 +52,8 @@ function resolveMemoryLimitSpec(spec: MemoryLimitSpec, totalBytes: number): numb
       return "infinity";
     case "bytes":
       return spec.bytes;
-    case "percent": {
-      if (spec.percent === 100) return Math.max(1, totalBytes);
-      const raw =
-        totalBytes <= Number.MAX_SAFE_INTEGER / 100
-          ? (totalBytes * spec.percent) / 100
-          : (totalBytes / 100) * spec.percent;
-      return Math.max(1, Math.min(totalBytes, Math.floor(raw)));
-    }
+    case "percent":
+      return Math.max(1, Math.min(totalBytes, Math.floor(totalBytes * (spec.percent / 100))));
   }
 }
 
@@ -71,7 +65,7 @@ const parseEnvOverride = Effect.fn("ForkAgentScopeMemoryLimits.parseEnvOverride"
   const parsed = parseMemoryLimitSpec(raw);
   if (parsed !== undefined) return parsed;
   yield* Effect.logWarning(
-    "Ignoring invalid agent memory limit override; use bytes, K/M/G/T (base 1024), 0-100%, or infinity",
+    "Ignoring invalid agent memory limit override; use bytes, K/M/G/T (base 1024), >0-100%, or infinity",
     { envName, value: raw },
   );
   return undefined;
@@ -96,6 +90,7 @@ export const readAgentScopeMemoryPolicy = Effect.fn("ForkAgentScopeMemoryLimits.
       scopeMemoryMax === undefined ? undefined : resolveMemoryLimitSpec(scopeMemoryMax, totalBytes);
 
     return {
+      hasSliceOverride: sliceMemoryMax !== undefined,
       resolveSliceLimits: (
         defaults: { readonly high: number | string; readonly max: number },
         totalBytes: number,
@@ -118,3 +113,55 @@ export const readAgentScopeMemoryPolicy = Effect.fn("ForkAgentScopeMemoryLimits.
     };
   },
 );
+
+export const createAgentSliceMemoryController = Effect.fn(
+  "ForkAgentScopeMemoryLimits.createController",
+)(function* ({
+  environment,
+  hasOtherLiveOwner,
+  totalMemoryBytes,
+  readHasSwap,
+  readSliceActiveState,
+  setSliceProperties,
+  defaultSliceLimits,
+}: {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly hasOtherLiveOwner: boolean;
+  readonly totalMemoryBytes: () => number;
+  readonly readHasSwap: Effect.Effect<boolean>;
+  readonly readSliceActiveState: Effect.Effect<string | undefined>;
+  readonly setSliceProperties: (properties: ReadonlyArray<string>) => Effect.Effect<boolean>;
+  readonly defaultSliceLimits: (
+    totalBytes: number,
+    hasSwap: boolean,
+  ) => { readonly high: number | string; readonly max: number };
+}) {
+  const policy = yield* readAgentScopeMemoryPolicy(environment);
+  const preserveSharedSlice =
+    !policy.hasSliceOverride && (hasOtherLiveOwner || (yield* readSliceActiveState) === "active");
+  let preApplied: { readonly total: number; readonly hasSwap: boolean } | undefined;
+
+  const sliceLimits = (total: number, hasSwap: boolean) =>
+    policy.resolveSliceLimits(defaultSliceLimits(total, hasSwap), total);
+
+  return {
+    preserveSharedSlice,
+    sliceLimits,
+    scopeMemoryMax: policy.scopeMemoryMax,
+    scopeProperties: policy.scopeProperties,
+    alreadyApplied: (total: number, hasSwap: boolean) =>
+      preApplied !== undefined && preApplied.total === total && preApplied.hasSwap === hasSwap,
+    applyBeforeProbe: Effect.gen(function* () {
+      if (preserveSharedSlice) return false;
+      const total = totalMemoryBytes();
+      const hasSwap = yield* readHasSwap;
+      const limits = sliceLimits(total, hasSwap);
+      const applied = yield* setSliceProperties([
+        `MemoryHigh=${limits.high}`,
+        `MemoryMax=${limits.max}`,
+      ]);
+      if (applied) preApplied = { total, hasSwap };
+      return applied;
+    }),
+  };
+});
