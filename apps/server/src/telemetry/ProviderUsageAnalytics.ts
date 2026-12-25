@@ -190,10 +190,7 @@ function counters(usage: TurnTokenUsage | undefined): Properties {
   });
 }
 
-export function providerTurnProperties(
-  report: ProviderTurnReport,
-  labeler: ModelLabeler,
-): Properties {
+function providerTurnProperties(report: ProviderTurnReport, labeler: ModelLabeler): Properties {
   const { providerTurn, context } = report;
   const usage = providerTurn.turnTokenUsage;
   const label = (model: string) => labeler(report.driver, model);

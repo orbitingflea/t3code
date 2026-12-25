@@ -404,7 +404,7 @@ export function threadListLayoutTime(input: {
 
 export { hasUnseenCompletion as threadHasUnseenCompletion };
 
-export function resolveThreadListWokeAt(
+function resolveThreadListWokeAt(
   thread: EnvironmentThreadShell,
   options: { readonly now: string },
 ): string | null {

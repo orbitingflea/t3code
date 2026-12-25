@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { useExternalBrowserThread } from "./ExternalBrowserApprovals";
 
 /** Which of the user's own browsers a thread uses, with the way back to the built-in preview. */
-export function ExternalBrowserBannerView({
+function ExternalBrowserBannerView({
   state,
   canOperate,
   onUseBuiltInPreview,

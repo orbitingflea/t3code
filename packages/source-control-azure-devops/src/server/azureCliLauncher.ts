@@ -18,7 +18,7 @@ const INSTALLERS_BY_LAUNCHER_DIRECTORY: Readonly<Record<string, AzureCliInstalle
 };
 
 /** The MSI and ZIP builds both launch the interpreter beside the install root, from `wbin` and `bin`. */
-export const azureCliInstall = (
+const azureCliInstall = (
   launcherPath: string,
   pathExists: (filePath: string) => boolean = NodeFS.existsSync,
 ): AzureCliInstall | undefined => {

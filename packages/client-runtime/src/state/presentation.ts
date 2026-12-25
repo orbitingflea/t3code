@@ -277,7 +277,7 @@ export interface EnvironmentConnectionSummary {
   readonly awaitingApproval?: true;
 }
 
-export function projectEnvironmentConnectionSummary(
+function projectEnvironmentConnectionSummary(
   environmentId: EnvironmentId,
   environment: EnvironmentPresentation,
 ): EnvironmentConnectionSummary {

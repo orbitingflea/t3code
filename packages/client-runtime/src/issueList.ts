@@ -135,7 +135,7 @@ export function applyIssueContinuations(
 }
 
 /** Reads the pages "Load more" had reached again under the newer first page, so they show what changed. */
-export async function rereadIssuePage(
+async function rereadIssuePage(
   page: HeldIssuePage & { readonly rereading: IssueListResult },
   load: (cursors: IssueListCursors) => Promise<IssueListResult | { readonly failure: string }>,
 ): Promise<HeldIssuePage> {

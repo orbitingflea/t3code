@@ -79,7 +79,7 @@ export class TriageAgentSpawnError extends Schema.TaggedError<TriageAgentSpawnEr
   }
 }
 
-export const matchAgentAnswer = <Agent extends { readonly id: string }>(
+const matchAgentAnswer = <Agent extends { readonly id: string }>(
   agents: ReadonlyArray<Agent>,
   answer: string,
 ) => {
@@ -90,7 +90,7 @@ export const matchAgentAnswer = <Agent extends { readonly id: string }>(
   );
 };
 
-export const pickAgent = <Agent extends { readonly id: string; readonly label: string }>(
+const pickAgent = <Agent extends { readonly id: string; readonly label: string }>(
   agents: ReadonlyArray<Agent>,
   input: NodeJS.ReadableStream = process.stdin,
   output: NodeJS.WritableStream = process.stdout,

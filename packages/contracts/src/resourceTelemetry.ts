@@ -87,7 +87,7 @@ export function worstHostPressureLevel(pressure: HostPressure): HostPressureLeve
 }
 
 /** Most actionable first: memory and disk failures end turns, overload only slows them. */
-export function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
+function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
   return HOST_PRESSURE_KINDS.filter((kind) => pressure[kind] === "severe");
 }
 

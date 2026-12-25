@@ -67,7 +67,7 @@ export class DesktopBrowserChannel extends Context.Service<
   }
 >()("t3/preview/DesktopBrowserChannel") {}
 
-export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(function* <E = never>(
+const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(function* <E = never>(
   input: Stream.Stream<Uint8Array, Error>,
   writeLine: (line: string) => Effect.Effect<void, E>,
 ) {

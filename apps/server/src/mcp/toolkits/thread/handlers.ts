@@ -45,7 +45,7 @@ function cutQueuedText(text: string, limit: number) {
   return { text: kept, truncated: kept.length < text.length };
 }
 
-export function queueEntry(
+function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
@@ -98,7 +98,7 @@ function unwrapQuotedQuestionId(key: string, questionIds: ReadonlySet<string>): 
  * When a key does not match a pending question ID directly, unwrap one pair of quotes if doing so
  * unambiguously matches a question ID not already answered directly.
  */
-export function normalizeAnswerKeys(
+function normalizeAnswerKeys(
   answers: ProviderUserInputAnswers,
   questionIds: ReadonlySet<string>,
 ): ProviderUserInputAnswers {

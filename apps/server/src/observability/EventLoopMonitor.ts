@@ -67,7 +67,7 @@ export interface EventLoopReadings {
  * `monitorEventLoopDelay` drops the first gap after every reset, so a stall spanning a sample,
  * including one a connecting client triggers, never showed in it.
  */
-export const makeLagTracker = (timerMs: number, startedAt: number) => {
+const makeLagTracker = (timerMs: number, startedAt: number) => {
   let previousAt = startedAt;
   let maxLagMs = 0;
   const tick = (now: number) => {

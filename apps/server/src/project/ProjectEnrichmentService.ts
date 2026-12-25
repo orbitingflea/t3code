@@ -104,7 +104,7 @@ interface EnrichmentWorkLane {
   readonly queue: Queue.Queue<string>;
 }
 
-export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
+const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   options: ProjectEnrichmentServiceOptions = {},
 ) {
   const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;

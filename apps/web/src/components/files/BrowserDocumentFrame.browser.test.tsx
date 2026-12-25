@@ -93,6 +93,7 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeInTheDocument();
 
+    await revenue.click();
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
@@ -111,6 +112,7 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
 
+    await revenue.click();
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
     await userEvent.keyboard("{Control>}{Shift>}{u>}");

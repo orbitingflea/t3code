@@ -418,7 +418,7 @@ async function buildCli({
   );
 }
 
-export const makeCli = (options?: {
+const makeCli = (options?: {
   readonly cloudEnabled?: boolean;
   readonly args?: ReadonlyArray<string>;
 }) => Effect.promise(() => buildCli(options));

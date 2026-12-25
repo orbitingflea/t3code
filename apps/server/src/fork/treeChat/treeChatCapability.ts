@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 
 export const TREE_CHAT_PANEL_ENV = "T3CODE_TREE_CHAT_PANEL" as const;
 
-export function parseTreeChatPanelEnabled(raw: string | undefined): boolean {
+function parseTreeChatPanelEnabled(raw: string | undefined): boolean {
   if (raw === undefined) return false;
   const normalized = raw.trim().toLowerCase();
   return normalized === "1" || normalized === "true";

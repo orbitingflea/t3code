@@ -24,7 +24,7 @@ export const Opener = Context.Reference<WindowsFolderOpener | undefined>(
  * start. Until the worker is ready, opens answer "failed" so the caller's PowerShell reveal runs.
  * A worker that misses the deadline is replaced; one that dies before it is ready is not retried.
  */
-export const makeWindowsFolderOpener = (
+const makeWindowsFolderOpener = (
   worker: {
     readonly command: string;
     readonly args: ReadonlyArray<string>;

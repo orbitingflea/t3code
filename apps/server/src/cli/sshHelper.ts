@@ -64,7 +64,7 @@ const pickPort = Command.make("pick-port", {
   ),
 );
 
-export const probe = (port: number, probeTimeoutMs: number, host = "127.0.0.1") =>
+const probe = (port: number, probeTimeoutMs: number, host = "127.0.0.1") =>
   new Promise<"ready" | "refused" | "not-ready">((resolve) => {
     const request = NodeHttp.get(
       { hostname: host, port, path: "/", timeout: probeTimeoutMs },
@@ -152,7 +152,7 @@ const decodeRunningServer = Schema.decodeUnknownOption(
 );
 
 /** True when the runtime file names `pid` and a server version at or above `ownVersion`. */
-export const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
+const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
   Option.match(decodeRunningServer(runtimeJson), {
     onNone: () => false,
     onSome: (runtime) =>

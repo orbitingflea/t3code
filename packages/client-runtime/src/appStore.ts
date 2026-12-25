@@ -47,7 +47,7 @@ function isNewerVersion(version: string, than: string): boolean {
 }
 
 /** The App Store version worth offering from an iTunes lookup response, or null. */
-export function appStoreUpdate(
+function appStoreUpdate(
   lookup: unknown,
   device: { readonly appVersion: string; readonly osVersion: string; readonly now: number },
 ): string | null {

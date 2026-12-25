@@ -1703,9 +1703,25 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
             creationSource: "web",
           },
         });
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("3 minutes");
-        const steerEndEvents = yield* sSteer.until((e) => e.type === "turn.terminal");
+        const untilWithClock = (
+          session: {
+            readonly until: (
+              predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
+            ) => Effect.Effect<Array<ProviderAdapter.ProviderAdapterEvent>>;
+          },
+          predicate: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const waiter = yield* session
+              .until(predicate)
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            for (let step = 0; step < 30 && waiter.pollUnsafe() === undefined; step += 1) {
+              yield* TestClock.adjust("10 seconds");
+            }
+            return yield* Fiber.join(waiter);
+          });
+
+        const steerEndEvents = yield* untilWithClock(sSteer, (e) => e.type === "turn.terminal");
         const steerTerminal = steerEndEvents.at(-1) as Extract<
           ProviderAdapter.ProviderAdapterEvent,
           { type: "turn.terminal" }
@@ -1776,9 +1792,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         }).pipe(Effect.forkChild);
         yield* Deferred.await(watchEntered);
         yield* Fiber.interrupt(steerFiber);
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("3 minutes");
-        const intEndEvents = yield* sInt.until((e) => e.type === "turn.terminal");
+        const intEndEvents = yield* untilWithClock(sInt, (e) => e.type === "turn.terminal");
         const intTerminal = intEndEvents.at(-1) as Extract<
           ProviderAdapter.ProviderAdapterEvent,
           { type: "turn.terminal" }

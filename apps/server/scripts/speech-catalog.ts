@@ -44,11 +44,7 @@ const RECOMMENDED = new Set([
 // Handy labels these weights MIT; Moonshine lists them under its Community License at https://huggingface.co/moonshine-ai/moonshine-models.
 const COMMUNITY_LICENSED_MOONSHINE = /^moonshine-(?:(?:base|tiny)-(?:ar|ja|ko|uk|vi|zh)|base-es)$/;
 
-export function generateSpeechCatalog(
-  data: CatalogData,
-  sourceVersion: string,
-  engineVersion: string,
-) {
+function generateSpeechCatalog(data: CatalogData, sourceVersion: string, engineVersion: string) {
   if (data.schema !== 2) throw new Error("Unsupported speech catalog schema.");
   if (engineVersion !== "0.6.0")
     throw new Error("Review speech catalog loader support for this engine.");

@@ -26,7 +26,7 @@ export type UptimeHistory = typeof UptimeHistory.Type;
 const slotOf = (nowMillis: number) => Math.floor(nowMillis / SLOT_MILLIS);
 
 /** Marks the current slot as answered. Returns `history` itself when it already is. */
-export function recordUptime(history: UptimeHistory | null, nowMillis: number): UptimeHistory {
+function recordUptime(history: UptimeHistory | null, nowMillis: number): UptimeHistory {
   const slot = slotOf(nowMillis);
   if (history !== null && history.slots.at(-1) === slot) return history;
   const oldest = slot - SLOTS_PER_DAY * HISTORY_DAYS;
@@ -41,7 +41,7 @@ export function recordUptime(history: UptimeHistory | null, nowMillis: number): 
  * one day of maintenance pass without a change. The current slot does not count: its check
  * may not have run yet, and the answer must not change when it does.
  */
-export function classifyAlwaysOn(history: UptimeHistory, nowMillis: number): boolean | undefined {
+function classifyAlwaysOn(history: UptimeHistory, nowMillis: number): boolean | undefined {
   const end = slotOf(nowMillis);
   let on = 0;
   let off = 0;

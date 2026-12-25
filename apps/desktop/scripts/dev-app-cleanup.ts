@@ -10,7 +10,7 @@ const termWait = Duration.millis(1_500);
 const killWait = Duration.seconds(1);
 const pollInterval = Duration.millis(100);
 
-export const devAppPattern = (desktopDir: string) =>
+const devAppPattern = (desktopDir: string) =>
   `(^| )--t3code-dev-root=${desktopDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`;
 
 // Every Electron main process for this checkout, including copies no child handle points at,

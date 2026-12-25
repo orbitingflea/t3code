@@ -38,7 +38,7 @@ export interface CheckoutCacheRetention {
   readonly current: string;
 }
 
-export const checkoutCacheRetention = (
+const checkoutCacheRetention = (
   settings: Pick<ServerSettings, FastCheckoutKey | "worktreesDirectory">,
   platform: NodeJS.Platform,
 ): CheckoutCacheRetention => ({
@@ -46,7 +46,7 @@ export const checkoutCacheRetention = (
   current: settings.worktreesDirectory,
 });
 
-export const sameCheckoutCacheRetention = (
+const sameCheckoutCacheRetention = (
   left: CheckoutCacheRetention,
   right: CheckoutCacheRetention,
 ): boolean => left.enabled === right.enabled && left.current === right.current;

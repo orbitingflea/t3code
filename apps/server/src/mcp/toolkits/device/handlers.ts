@@ -116,7 +116,7 @@ const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("dev
 const slicePrefix = (text: string, max: number) =>
   text.slice(0, splitsSurrogatePair(text, max) ? max - 1 : max);
 
-export const resolveHostId = Effect.fn("handlers.resolveHostId")(function* (
+const resolveHostId = Effect.fn("handlers.resolveHostId")(function* (
   hosts: ReadonlyArray<DeviceHostSummary>,
   hostId: string | undefined,
 ): Effect.fn.Return<DeviceHostId | undefined, DeviceToolUnavailableError> {

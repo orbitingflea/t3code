@@ -24,7 +24,7 @@ const NONE: Entries = [];
 const HIDDEN_BY_DEFAULT: Entries = ["pullRequests", "issues"];
 
 /** True once this device has chosen its own links, so the default-hidden ones follow that choice. */
-export const DEFAULTS_REPLACED_STORAGE_KEY = "t3code:fork:sidebar-pull-requests-and-issues-shown";
+const DEFAULTS_REPLACED_STORAGE_KEY = "t3code:fork:sidebar-pull-requests-and-issues-shown";
 
 /** Applies the fork's default-hidden links to the entries this device saved as hidden. */
 export function useNavigationEntriesWithDefaults(

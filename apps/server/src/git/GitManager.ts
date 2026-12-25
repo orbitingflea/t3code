@@ -462,7 +462,7 @@ interface BranchHeadContext {
   isCrossRepository: boolean;
 }
 
-export function pullRequestRepositoryKey(value: string): string | null {
+function pullRequestRepositoryKey(value: string): string | null {
   const repositoryUrl = sourceControlDefinitions.parseChangeRequestUrl(value)?.link.repositoryUrl;
   return repositoryUrl === undefined
     ? null
@@ -584,7 +584,7 @@ function resolvePullRequestHeadIdentity(pr: PullRequestInfo): PullRequestHeadIde
   };
 }
 
-export function matchesBranchHeadContext(
+function matchesBranchHeadContext(
   pr: PullRequestInfo,
   headContext: Pick<
     BranchHeadContext,

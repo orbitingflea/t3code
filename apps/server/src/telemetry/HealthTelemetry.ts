@@ -78,7 +78,7 @@ const readTimer = (
  * Count, median, 95th percentile and maximum of what ran between two readings, and the slowest
  * operations. Times are bucket upper bounds, so they are coarse. Undefined when nothing ran.
  */
-export function summarizeTimer(before: TimerReading | undefined, after: TimerReading) {
+function summarizeTimer(before: TimerReading | undefined, after: TimerReading) {
   const windows = Array.from(after.series, ([name, counts]) => {
     const earlier = before?.series.get(name);
     return { name, counts: counts.map((count, index) => count - (earlier?.[index] ?? 0)) };

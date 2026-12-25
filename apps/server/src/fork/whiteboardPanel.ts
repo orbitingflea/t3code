@@ -9,7 +9,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The value of `T3CODE_WHITEBOARD_PANEL`; undefined unless it is a JSON object. */
-export function parseWhiteboardPanel(raw: string): WhiteboardPanelCapability | undefined {
+function parseWhiteboardPanel(raw: string): WhiteboardPanelCapability | undefined {
   let value: unknown;
   try {
     value = JSON.parse(raw);

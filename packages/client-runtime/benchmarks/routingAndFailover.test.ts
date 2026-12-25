@@ -39,26 +39,6 @@ function formatValue(value: number, unit: "ms" | "count"): string {
   return unit === "ms" ? `${value.toLocaleString("en-US")} ms` : value.toLocaleString("en-US");
 }
 
-function renderMarkdownReport(metrics: ReadonlyArray<RoutingBenchmarkMetric>): string {
-  const lines = [
-    "### Client multi-route failover, anti-flapping & connection hygiene",
-    "",
-    "| Metric | Observed | Ceiling | Headroom | Status |",
-    "| --- | ---: | ---: | ---: | --- |",
-  ];
-  for (const m of metrics) {
-    const headroom = m.ceiling - m.observed;
-    const headroomText =
-      headroom >= 0 ? `+${formatValue(headroom, m.unit)}` : `-${formatValue(-headroom, m.unit)}`;
-    const status = m.observed <= m.ceiling ? "PASS" : "FAIL";
-    lines.push(
-      `| ${m.label} | ${formatValue(m.observed, m.unit)} | ${formatValue(m.ceiling, m.unit)} | ${headroomText} | ${status} |`,
-    );
-  }
-  lines.push("");
-  return lines.join("\n");
-}
-
 const countOpenSockets = (sockets: ReadonlyArray<FakeWebSocket>) =>
   sockets.filter(
     (s) => s.readyState === FakeWebSocket.OPEN || s.readyState === FakeWebSocket.CONNECTING,
@@ -699,19 +679,20 @@ const measureReconnectPastSilentLan = Effect.fn("routingBenchmark.reconnectPastS
 );
 
 describe("client multi-route failover, anti-flapping & connection hygiene benchmark", () => {
-  it.effect("measures routing failover, anti-flapping, resume, and disposal ceilings", () =>
+  const assertMetricsWithinCeilings = (metrics: ReadonlyArray<RoutingBenchmarkMetric>) => {
+    const violations = metrics
+      .filter((m) => m.observed > m.ceiling)
+      .map(
+        (m) =>
+          `${m.id}: observed ${formatValue(m.observed, m.unit)} > ceiling ${formatValue(m.ceiling, m.unit)}`,
+      );
+    expect(violations).toEqual([]);
+  };
+
+  it.effect("keeps 3-tier failover latency and open socket count within ceilings", () =>
     Effect.gen(function* () {
       const tier3 = yield* measureThreeTierFailover();
-      const flappingDrops = yield* measureFlappingLanOver10m();
-      const refusedLanHttp = yield* measureRefusedLanProbesIn30m();
-      const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
-      const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
-      const mobileResume = yield* measureMobileLongResumeDeadSocket();
-      const coldStart = yield* measureColdStartRouteMemory();
-      const silentLanMs = yield* measureReconnectPastSilentLan();
-      const disposal = yield* measureDisposalHygiene();
-
-      const metrics: ReadonlyArray<RoutingBenchmarkMetric> = [
+      assertMetricsWithinCeilings([
         {
           id: "failover-lan-to-tailnet-ms",
           label: "LAN -> Tailnet failover time on blackhole + network-changed",
@@ -733,6 +714,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: tier3.maxOpenSockets,
           ceiling: ROUTING_CEILINGS["failover-open-sockets"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps flapping LAN drop count over 10m within ceiling", () =>
+    Effect.gen(function* () {
+      const flappingDrops = yield* measureFlappingLanOver10m();
+      assertMetricsWithinCeilings([
         {
           id: "flapping-lan-drops-in-10m",
           label: "Flapping LAN connect/drop cycles over 10m (with healthy Relay)",
@@ -740,6 +729,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: flappingDrops,
           ceiling: ROUTING_CEILINGS["flapping-lan-drops-in-10m"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps 401-refused LAN HTTP probes over 30m within ceiling", () =>
+    Effect.gen(function* () {
+      const refusedLanHttp = yield* measureRefusedLanProbesIn30m();
+      assertMetricsWithinCeilings([
         {
           id: "refused-lan-http-requests-in-30m",
           label: "HTTP requests sent to 401-refused LAN over 30m Relay session",
@@ -747,6 +744,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: refusedLanHttp,
           ceiling: ROUTING_CEILINGS["refused-lan-http-requests-in-30m"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps silent LAN + Tailnet HTTP probes over 30m within ceiling", () =>
+    Effect.gen(function* () {
+      const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
+      assertMetricsWithinCeilings([
         {
           id: "silent-lan-tailnet-http-probes-in-30m",
           label: "HTTP probes sent to silent LAN + Tailnet over 30m Relay session",
@@ -754,6 +759,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: silentDirectProbes,
           ceiling: ROUTING_CEILINGS["silent-lan-tailnet-http-probes-in-30m"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps outage attempt duration and probes when Relay refuses within ceilings", () =>
+    Effect.gen(function* () {
+      const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
+      assertMetricsWithinCeilings([
         {
           id: "relay-refused-dead-direct-attempt-ms",
           label: "Outage attempt duration (silent LAN+Tailnet, Relay refused)",
@@ -768,6 +781,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: relayRefused.directHttpProbes,
           ceiling: ROUTING_CEILINGS["relay-refused-dead-direct-http-probes"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps mobile long-resume recovery latency and open sockets within ceilings", () =>
+    Effect.gen(function* () {
+      const mobileResume = yield* measureMobileLongResumeDeadSocket();
+      assertMetricsWithinCeilings([
         {
           id: "mobile-long-resume-dead-socket-ms",
           label: "Mobile long-resume recovery time against silently dead socket",
@@ -782,6 +803,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: mobileResume.openSocketsAfter,
           ceiling: ROUTING_CEILINGS["mobile-long-resume-open-sockets"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps cold-start route memory and dual-LAN latencies within ceilings", () =>
+    Effect.gen(function* () {
+      const coldStart = yield* measureColdStartRouteMemory();
+      assertMetricsWithinCeilings([
         {
           id: "cold-start-remembered-route-ms",
           label: "Cold-start connect latency at home with remembered Relay (dead work LAN)",
@@ -796,6 +825,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: coldStart.dualLanColdStartMs,
           ceiling: ROUTING_CEILINGS["cold-start-dual-lan-same-tier-ms"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps reconnect latency past silent LAN within ceiling", () =>
+    Effect.gen(function* () {
+      const silentLanMs = yield* measureReconnectPastSilentLan();
+      assertMetricsWithinCeilings([
         {
           id: "reconnect-silent-lan-answering-tailnet-ms",
           label: "Reconnect latency with [silent LAN, tailnet answering in 100 ms]",
@@ -803,6 +840,14 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: silentLanMs,
           ceiling: ROUTING_CEILINGS["reconnect-silent-lan-answering-tailnet-ms"],
         },
+      ]);
+    }),
+  );
+
+  it.effect("keeps disposal open sockets and idle requests within ceilings", () =>
+    Effect.gen(function* () {
+      const disposal = yield* measureDisposalHygiene();
+      assertMetricsWithinCeilings([
         {
           id: "disposal-open-sockets-after-disable",
           label: "Open sockets remaining after 3x toggle + disable",
@@ -817,17 +862,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           observed: disposal.idleRequestsIn5m,
           ceiling: ROUTING_CEILINGS["disposal-idle-requests-in-5m"],
         },
-      ];
-
-      process.stdout.write(`${renderMarkdownReport(metrics)}\n`);
-
-      const violations = metrics
-        .filter((m) => m.observed > m.ceiling)
-        .map(
-          (m) =>
-            `${m.id}: observed ${formatValue(m.observed, m.unit)} > ceiling ${formatValue(m.ceiling, m.unit)}`,
-        );
-      expect(violations).toEqual([]);
+      ]);
     }),
   );
 });

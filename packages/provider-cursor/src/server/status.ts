@@ -160,7 +160,7 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
   return createModelCapabilities({ optionDescriptors });
 }
 
-export function buildCursorDiscoveredModelsFromSdk(
+function buildCursorDiscoveredModelsFromSdk(
   models: ReadonlyArray<SDKModel>,
 ): ReadonlyArray<ServerProviderModel> {
   const seen = new Set<string>();

@@ -1,4 +1,4 @@
-export const RECENT_THREAD_LIMIT = 10;
+const RECENT_THREAD_LIMIT = 10;
 
 interface RecentThreadFillCandidate {
   readonly key: string;
