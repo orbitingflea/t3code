@@ -20750,10 +20750,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (command.type === "message.dispatch" && sentByUserFromClient(command))
           ? {
               userStarted: true,
-              userQueued:
-                command.type === "message.dispatch" &&
-                command.deliveryIntent === undefined &&
-                command.dispatchMode.type === "queue_after_active",
+              userQueued: committed.storedEvents.some(
+                ({ event }) =>
+                  event.type === "run.created" &&
+                  event.payload.status === "queued" &&
+                  event.payload.deliverNow !== true,
+              ),
             }
           : { latestRunEnded: true },
       ).pipe(

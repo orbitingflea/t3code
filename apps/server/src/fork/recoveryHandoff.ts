@@ -27,12 +27,14 @@ export function recoveryDeliveries(batch: ReadonlyArray<Handoff>): ReadonlyArray
     ]),
   );
   for (const id of delivered) omitted.delete(id);
-  // Each handoff counts the same oldest rows, so the largest count covers them all.
-  const unreadOmitted = Math.max(
+  const unreadOmitted = batch.reduce(
+    (sum, handoff) =>
+      sum +
+      Math.max(
+        0,
+        (handoff.history?.omittedItems ?? 0) - (handoff.history?.omittedItemIds?.length ?? 0),
+      ),
     0,
-    ...batch.map(
-      ({ history }) => (history?.omittedItems ?? 0) - (history?.omittedItemIds?.length ?? 0),
-    ),
   );
   return batch.map((handoff): Handoff => {
     const { delivery, recovery } = handoff;
