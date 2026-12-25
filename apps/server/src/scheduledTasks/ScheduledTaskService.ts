@@ -75,7 +75,6 @@ import {
   OrchestratorThreadMovedError,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
-import { isOrchestratorWorkerHistoryPrunedError } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -453,7 +452,6 @@ function errorMessage(error: unknown): string {
 
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
-  if (isOrchestratorWorkerHistoryPrunedError(failure)) return failure.message;
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
   if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
     return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
