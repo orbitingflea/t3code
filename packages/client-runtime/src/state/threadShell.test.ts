@@ -1278,6 +1278,131 @@ describe("v2 thread shell lists", () => {
       harness.registry.dispose();
     }
   });
+
+  it("keeps quiet shells stable across single-thread streaming updates and propagates real changes", () => {
+    const harness = makeHarness();
+    const runId = RunId.make("incremental-run");
+    const parent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("parent-thread"),
+      group: { id: "g1", name: "Group 1" },
+    };
+    const subagent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("asking-subagent"),
+      creationSource: "mcp",
+      status: "running",
+      activityRunStatus: "running",
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+      },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-1"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    };
+    const running: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("streaming-thread"),
+      latestRunId: runId,
+      activeRunId: runId,
+      activityRunStatus: "running",
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+      group: { id: "g1", name: "Group 1" },
+    };
+    let snapshot: OrchestrationV2ShellSnapshot = {
+      ...v2ShellSnapshot,
+      snapshotSequence: 1,
+      threads: [parent, subagent, running],
+    };
+    harness.registry.set(harness.threadGroupsEnabledAtom(environmentId), false);
+    harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
+
+    const parentRef = { environmentId, threadId: parent.id };
+    const runningRef = { environmentId, threadId: running.id };
+    const parentQuiet = harness.threads.quietThreadShellAtom(parentRef);
+    const runningQuiet = harness.threads.quietThreadShellAtom(runningRef);
+    const parentInputs = harness.threads.childThreadInputsAtom(parentRef);
+    const dispose = [
+      harness.registry.mount(parentQuiet),
+      harness.registry.mount(runningQuiet),
+      harness.registry.mount(parentInputs),
+      harness.registry.mount(harness.threads.navigationThreadShellsAtom),
+      harness.registry.mount(harness.threads.quietThreadShellsAtom),
+    ];
+    try {
+      const quietBefore = harness.registry.get(runningQuiet);
+      const navBefore = harness.registry.get(harness.threads.navigationThreadShellsAtom);
+      const inputsBefore = harness.registry.get(parentInputs);
+      expect(harness.registry.get(parentQuiet)?.group ?? null).toBeNull();
+      expect(harness.registry.get(parentQuiet)?.pendingSubagentRequest).toBe("approval");
+      expect(inputsBefore.map((t) => t.id)).toEqual([subagent.id]);
+
+      // Quiet streaming tick via replaceShellArrayAt preserves quiet shells and child inputs.
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 2,
+        thread: {
+          ...running,
+          itemCount: 5,
+          visibleItemCount: 5,
+          updatedAt: DateTime.add(v2Now, { seconds: 2 }),
+        },
+      });
+      harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
+      expect(harness.registry.get(runningQuiet)).toBe(quietBefore);
+      expect(harness.registry.get(harness.threads.navigationThreadShellsAtom)).toBe(navBefore);
+      expect(harness.registry.get(parentInputs)).toBe(inputsBefore);
+      expect(harness.registry.get(harness.threads.threadShellAtom(runningRef))?.itemCount).toBe(5);
+
+      // Non-quiet rename propagates to quiet shell and navigation while staying ungrouped.
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 3,
+        thread: { ...snapshot.threads[2]!, title: "Renamed while streaming" },
+      });
+      harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
+      expect(harness.registry.get(runningQuiet)?.title).toBe("Renamed while streaming");
+      expect(harness.registry.get(runningQuiet)?.group ?? null).toBeNull();
+      expect(
+        harness.registry
+          .get(harness.threads.navigationThreadShellsAtom)
+          .find((t) => t.id === running.id)?.title,
+      ).toBe("Renamed while streaming");
+
+      // Clearing the subagent's approval clears parent pendingSubagentRequest and childThreadInputs.
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.updated",
+        location: "active",
+        sequence: 4,
+        thread: { ...subagent, pendingRuntimeRequest: null },
+      });
+      harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
+      expect(harness.registry.get(parentQuiet)?.pendingSubagentRequest).toBeNull();
+      expect(harness.registry.get(parentInputs)).toEqual([]);
+
+      // Removing the streaming thread clears its point read to null.
+      snapshot = applyShellStreamEvent(snapshot, {
+        kind: "thread.removed",
+        location: "active",
+        sequence: 5,
+        threadId: running.id,
+      });
+      harness.registry.set(harness.snapshotAtom(environmentId), snapshot);
+      expect(harness.registry.get(runningQuiet)).toBeNull();
+      expect(harness.registry.get(harness.threads.threadShellAtom(runningRef))).toBeNull();
+    } finally {
+      for (const unmount of dispose) unmount();
+      harness.registry.dispose();
+    }
+  });
 });
 
 describe("filterVisibleThreadListThreads", () => {
