@@ -51,7 +51,7 @@ const processesAt = (
   cgroups: ReadonlyMap<string, number> = new Map(),
 ) => addProcesses(state, { monoMs, mounts: [], processes, cgroups }, START + monoMs);
 
-const warm = vitalsAt(vitalsAt(initialHostMonitorState, 0), 3_000);
+const warm = processesAt(vitalsAt(vitalsAt(initialHostMonitorState, 0), 3_000), 0, []);
 
 const snapshotOf = (state: HostMonitorState) =>
   toHostMonitorSnapshot(state, { sampleIntervalMs: 3_000, serverPid: 10 })!;
@@ -65,8 +65,10 @@ const unknown = { live: null, ewma30s: null, ewma5m: null };
 describe("host monitor state", () => {
   it("has a snapshot once rates have two readings to compare", () => {
     const first = processesAt(vitalsAt(initialHostMonitorState, 0), 0, []);
-    expect(toHostMonitorSnapshot(first, { sampleIntervalMs: 3_000, serverPid: 10 })).toBeNull();
-    const snapshot = snapshotOf(vitalsAt(first, 3_000));
+    const vitalsOnly = vitalsAt(first, 3_000);
+    expect(snapshotOf(first)).toBeNull();
+    expect(snapshotOf(vitalsOnly)).toBeNull();
+    const snapshot = snapshotOf(processesAt(vitalsOnly, 3_000, []));
     expect(snapshot.sampledAt).toBe(START + 3_000);
     expect(snapshot.cpuTotal).toEqual(steady(0.5));
     expect(snapshot.memoryUsedBytes).toEqual(steady(600));
@@ -111,7 +113,11 @@ describe("host monitor state", () => {
         ]),
       ),
     });
-    let state = vitalsAt(initialHostMonitorState, 0, disk({ sda: 0, usb: 9_000_000 }));
+    let state = processesAt(
+      vitalsAt(initialHostMonitorState, 0, disk({ sda: 0, usb: 9_000_000 })),
+      0,
+      [],
+    );
     state = processesAt(vitalsAt(state, 1_000, disk({ sda: 500, sdb: 7_000_000 })), 1_000, []);
     expect(snapshotOf(state)).toMatchObject({
       diskReadBytesPerSec: { live: 500 },

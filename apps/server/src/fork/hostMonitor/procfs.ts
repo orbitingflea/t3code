@@ -208,5 +208,5 @@ export function formatCommandLine(cmdline: string, comm: string): string {
   if (command === "") return comm;
   return command.length <= MAX_COMMAND_CHARS
     ? command
-    : `${command.slice(0, MAX_COMMAND_CHARS - 1)}…`;
+    : `${command.slice(0, MAX_COMMAND_CHARS - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }

@@ -101,6 +101,8 @@ interface ProcessState {
 }
 
 interface ProcessesState {
+  /** False for the first sample, which has no previous reading to compute CPU from. */
+  readonly compared: boolean;
   readonly sample: ProcessSample;
   readonly processes: ReadonlyMap<string, ProcessState>;
   readonly cgroups: ReadonlyMap<string, Metric>;
@@ -295,6 +297,7 @@ export function addProcesses(
     version: state.version + 1,
     sampledAt,
     processes: {
+      compared: previous !== null,
       sample,
       processes: new Map(
         deltas.map(({ key, raw, before, self, children }) => [
@@ -340,7 +343,7 @@ export function toHostMonitorSnapshot(
   context: { readonly sampleIntervalMs: number; readonly serverPid: number },
 ): HostMonitorSnapshot | null {
   const { vitals, processes } = state;
-  if (vitals === null || processes === null || vitals.history.length === 0) return null;
+  if (vitals === null || !processes?.compared || vitals.history.length === 0) return null;
   const { hostname, cpu, memory } = vitals.sample;
   const t3Pids = collectDescendants(processes.sample.processes, context.serverPid);
 

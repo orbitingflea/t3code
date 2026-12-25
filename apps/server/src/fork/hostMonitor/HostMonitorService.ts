@@ -82,7 +82,9 @@ export const makeWithSampler = Effect.fn("HostMonitorService.make")(function* (o
     sampleVitals,
     Effect.suspend(() =>
       sampleProcessesOlderThan(
-        nowMs() - lastRequestMs < ACTIVE_WINDOW_MS ? SAMPLE_INTERVAL_MS : IDLE_PROCESS_INTERVAL_MS,
+        state.processes?.compared && nowMs() - lastRequestMs >= ACTIVE_WINDOW_MS
+          ? IDLE_PROCESS_INTERVAL_MS
+          : SAMPLE_INTERVAL_MS,
       ),
     ),
   );

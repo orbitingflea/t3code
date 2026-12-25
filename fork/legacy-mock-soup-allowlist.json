@@ -14,7 +14,6 @@
   "apps/server/src/fork/extraUsageSources/extraUsageSources.test.ts",
   "apps/server/src/fork/generalRoleParity.test.ts",
   "apps/server/src/fork/hostFiles/http.test.ts",
-  "apps/server/src/fork/hostMonitor/hostMonitor.linux.test.ts",
   "apps/server/src/fork/idleCompaction/antigravityAutoCompactCaptureRace.test.ts",
   "apps/server/src/fork/idleCompaction/idleCompactionLevels.test.ts",
   "apps/server/src/fork/interruptKeepsFinishedResults.test.ts",

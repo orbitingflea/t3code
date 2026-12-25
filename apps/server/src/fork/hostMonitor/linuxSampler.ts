@@ -30,6 +30,7 @@ const monotonicMs = Effect.clockWith((clock) =>
 );
 const PROCESS_BATCH_SIZE = 64;
 const MOUNT_PROBE_TIMEOUT = "1 second";
+const MAX_HUNG_PROBES = 2;
 
 export interface HostSampler {
   readonly vitals: Effect.Effect<VitalsSample>;
@@ -58,13 +59,14 @@ async function statMount(entry: MountEntry): Promise<HostMonitorMount | null> {
   };
 }
 
-/** Skips a device whose last probe has not returned, so a dead disk holds one libuv thread at most. */
+/** Hung probes cannot be cancelled and each holds one of Node's four default libuv threads. */
 function makeMountReader() {
   const probing = new Set<string>();
   return Effect.fnUntraced(function* (entries: ReadonlyArray<MountEntry>) {
     const mounts = new Map<string, HostMonitorMount>();
     for (const entry of entries) {
       if (mounts.has(entry.deviceId) || probing.has(entry.deviceId)) continue;
+      if (probing.size >= MAX_HUNG_PROBES) break;
       probing.add(entry.deviceId);
       const mount = yield* Effect.promise(() =>
         statMount(entry)
@@ -127,7 +129,9 @@ export function makeLinuxSampler(options?: {
       user: uid === null ? null : (users.get(uid) ?? String(uid)),
       name: stat.name,
       command: formatCommandLine(readText(`${base}/cmdline`), stat.name),
-      uptimeSeconds: Math.max(0, Math.floor(systemUptimeSeconds - startedSeconds)),
+      uptimeSeconds: Number.isNaN(systemUptimeSeconds)
+        ? null
+        : Math.max(0, Math.floor(systemUptimeSeconds - startedSeconds)),
       cgroup: parseProcPidCgroup(readText(`${base}/cgroup`)),
       cpuSeconds: stat.cpuTicks / CLOCK_TICKS_PER_SECOND,
       childrenCpuSeconds: stat.childrenCpuTicks / CLOCK_TICKS_PER_SECOND,

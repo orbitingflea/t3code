@@ -67,13 +67,13 @@ describe("HostMonitorService", () => {
       const { sampler, processReads } = fakeSampler();
       const service = yield* start(sampler);
       yield* TestClock.adjust("45 seconds");
-      expect(processReads).toEqual([0, 30_000]);
+      expect(processReads).toEqual([0, 3_000, 33_000]);
 
       yield* service.getSnapshot({});
-      expect(processReads).toEqual([0, 30_000, 45_000]);
+      expect(processReads).toEqual([0, 3_000, 33_000, 45_000]);
 
       yield* TestClock.adjust("30 seconds");
-      expect(processReads.slice(3)).toEqual([48_000, 51_000, 54_000, 57_000]);
+      expect(processReads.slice(4)).toEqual([48_000, 51_000, 54_000, 57_000]);
     }),
   );
 
@@ -95,7 +95,7 @@ describe("HostMonitorService", () => {
       yield* Deferred.succeed(gate, undefined);
 
       expect((yield* Fiber.join(staying)).kind).toBe("snapshot");
-      expect(processReads).toEqual([0, 10_000]);
+      expect(processReads).toEqual([0, 3_000, 10_000]);
     }),
   );
 
