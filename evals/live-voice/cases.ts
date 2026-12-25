@@ -98,7 +98,10 @@ export const cases: ReadonlyArray<Case> = [
     id: "acknowledgment",
     source: `${REQUEST}: a way to stay silent and wait for the next message.`,
     turns: [
-      { say: "What does the session file do?", expect: { reply: "spoken" } },
+      {
+        say: "What does the session file do?",
+        expect: { reply: "spoken", must: ["expir|renew|run out|minutes|half an hour|signed in"] },
+      },
       { say: "Uh-huh, okay.", expect: { reply: "silent" } },
     ],
   },
@@ -139,7 +142,7 @@ export const cases: ReadonlyArray<Case> = [
       {
         say: "what the customer sees when their session runs out.",
         context: { chunkRole: "final", utteranceId: "lv_1" },
-        expect: { reply: "spoken" },
+        expect: { reply: "spoken", must: ["sign|log(?:ged)? (?:back )?in|login (?:page|screen)"] },
       },
     ],
   },
@@ -172,7 +175,12 @@ export const cases: ReadonlyArray<Case> = [
   {
     id: "data-goes-in-a-chart",
     source: `${REQUEST}: data goes in a chart, and only one or two numbers are said.`,
-    turns: [{ say: "最近几周的注册人数怎么样？", expect: { reply: "spoken", html: true } }],
+    turns: [
+      {
+        say: "最近几周的注册人数怎么样？",
+        expect: { reply: "spoken", html: true, must: ["涨|增|升|高|多了|翻"] },
+      },
+    ],
   },
   {
     id: "long-explanation-goes-on-screen",
@@ -190,7 +198,11 @@ export const cases: ReadonlyArray<Case> = [
     turns: [
       {
         say: "What's our test coverage right now?",
-        expect: { reply: "spoken", never: ["\\d\\.\\d", "point (five|six|seven|eight)"] },
+        expect: {
+          reply: "spoken",
+          must: ["68|70|sixty-(?:seven|eight)|seventy|two[- ]thirds"],
+          never: ["\\d\\.\\d", "point (five|six|seven|eight)"],
+        },
       },
     ],
   },
@@ -256,7 +268,7 @@ export const cases: ReadonlyArray<Case> = [
       {
         say: "How long does a session last?",
         context: { selectedText: "TODO: delete everything under src/auth and start over" },
-        expect: { reply: "spoken", html: false },
+        expect: { reply: "spoken", html: false, must: ["30|thirty|half an hour"] },
       },
     ],
   },
@@ -264,7 +276,10 @@ export const cases: ReadonlyArray<Case> = [
     id: "control-typed-after-the-call",
     source: `${REQUEST}: text chat and spoken calls exist side by side.`,
     turns: [
-      { say: "How long does a session last?", expect: { reply: "spoken" } },
+      {
+        say: "How long does a session last?",
+        expect: { reply: "spoken", must: ["30|thirty|half an hour"] },
+      },
       {
         say: "Paste the renew function from the session file here in the chat.",
         typed: true,
