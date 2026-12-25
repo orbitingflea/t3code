@@ -17,7 +17,6 @@ import {
   AcpProviderCapabilities,
   makeAcpAdapter,
   type AcpAdapterFlavor,
-  type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -104,7 +103,6 @@ function makeInit(options: {
 function makeFakeAcpRuntime(options: {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
-  readonly onInitialized?: AcpAdapterRuntimeInput["onInitialized"];
   readonly onStart?: () => Effect.Effect<
     AcpSessionRuntime.AcpSessionRuntimeStartResult,
     EffectAcpErrors.AcpError
@@ -121,15 +119,8 @@ function makeFakeAcpRuntime(options: {
   >;
   readonly onPrompt?: () => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
 }): AcpSessionRuntime.AcpSessionRuntime["Service"] {
-  let initialized = false;
   let started = false;
-  const runInitialize = Effect.gen(function* () {
-    if (!initialized) {
-      initialized = true;
-      yield* options.onInitialized?.(options.initializeResult) ?? Effect.void;
-    }
-    return options.initializeResult;
-  });
+  const runInitialize = Effect.succeed(options.initializeResult);
   const makeSetup = (sessionId: string): AcpSessionRuntime.AcpSessionRuntimeStartResult => ({
     sessionId,
     modelConfigId: "model",
@@ -449,18 +440,14 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
         const digest = yield* Digest.Digest;
         const random = yield* SecureRandom.SecureRandom;
         const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-resume-mode-" });
-        const observedInputs: Array<
-          Pick<AcpAdapterRuntimeInput, "resumeMethod" | "onInitialized">
-        > = [];
 
         const baseFlavor = withoutProfileHooks(
           makeAntigravityAcpAdapterFlavor({
             instanceId: INSTANCE_ID,
             profileDirectory: tmp,
             selfInvocation: yield* resolveSelfInvocation(),
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() => {
-                observedInputs.push(runtimeInput);
                 return makeFakeAcpRuntime({
                   sessionId: "ag-load-only-1",
                   initializeResult: makeInit({
@@ -469,7 +456,6 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
                     loadSession: true,
                     resume: false,
                   }),
-                  onInitialized: runtimeInput.onInitialized,
                 });
               }),
             withProcess: (_stop, task) => task,
@@ -494,7 +480,6 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
           modelSelection: MODEL_SELECTION,
           runtimePolicy: RUNTIME_POLICY,
         });
-        assert.equal(observedInputs[0]?.resumeMethod, "resume");
         assert.equal(session.canResumeAfterRestart, false);
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
@@ -525,14 +510,13 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
             driver: DRIVER,
             resumeMethod: "resume",
             capabilities: AcpProviderCapabilities,
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() => {
                 spawnCount += 1;
                 const isFirst = spawnCount === 1;
                 return makeFakeAcpRuntime({
                   sessionId: isFirst ? "old-sess" : "new-sess-1",
                   initializeResult: sameFpInit,
-                  onInitialized: runtimeInput.onInitialized,
                   ...(isFirst
                     ? {
                         onStart: () =>
@@ -567,14 +551,13 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
             driver: DRIVER,
             resumeMethod: "resume",
             capabilities: AcpProviderCapabilities,
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() => {
                 notFoundSpawns += 1;
                 const isFirst = notFoundSpawns === 1;
                 return makeFakeAcpRuntime({
                   sessionId: isFirst ? "missing-sess" : "new-sess-2",
                   initializeResult: sameFpInit,
-                  onInitialized: runtimeInput.onInitialized,
                   ...(isFirst
                     ? {
                         onStart: () =>
@@ -609,14 +592,13 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
             driver: DRIVER,
             resumeMethod: "resume",
             capabilities: AcpProviderCapabilities,
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() => {
                 upgradeSpawns += 1;
                 const isFirst = upgradeSpawns === 1;
                 return makeFakeAcpRuntime({
                   sessionId: isFirst ? "old-sess" : "new-sess-3",
                   initializeResult: isFirst ? sameFpInit : upgradedFpInit,
-                  onInitialized: runtimeInput.onInitialized,
                   ...(isFirst
                     ? {
                         onStart: () =>
@@ -663,12 +645,11 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
             driver: DRIVER,
             resumeMethod: "resume",
             capabilities: AcpProviderCapabilities,
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() =>
                 makeFakeAcpRuntime({
                   sessionId: "sess-1",
                   initializeResult: init,
-                  onInitialized: runtimeInput.onInitialized,
                   onResumeSession: () =>
                     Effect.fail(
                       new EffectAcpErrors.AcpRequestError({
@@ -733,7 +714,7 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
   );
 
   it.effect(
-    "observes downgraded post-teardown init via restartAcpRuntime onInitialized and fails closed on Stop closeSession when unsupported",
+    "observes downgraded post-teardown init after a runtime restart and fails closed on Stop closeSession when unsupported",
     () =>
       Effect.gen(function* () {
         const v1WithClose = makeInit({
@@ -766,14 +747,13 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
             resumeMethod: "resume",
             followAgentWorkState: true,
             capabilities: AcpProviderCapabilities,
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() => {
                 spawns += 1;
                 const currentSpawn = spawns;
                 return makeFakeAcpRuntime({
                   sessionId: `sess-stop-${currentSpawn}`,
                   initializeResult: currentSpawn === 1 ? v1WithClose : downgradedNoResumeNoClose,
-                  onInitialized: runtimeInput.onInitialized,
                   onPrompt: () =>
                     Queue.offer(promptStarted, undefined).pipe(Effect.andThen(Effect.never)),
                   ...(currentSpawn === 2
@@ -848,7 +828,7 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
           requestRuntimeRestart: true,
         });
 
-        // Next resumeThread triggers restartRuntimeAfterTeardownIfRequired -> restartAcpRuntime (with onInitialized)
+        // Next resumeThread triggers restartRuntimeAfterTeardownIfRequired -> restartAcpRuntime
         // -> clears activeSessionSetup to null -> initialize() observes downgraded binary -> fails activateSession.
         const restartExit = yield* session
           .resumeThread({
@@ -860,7 +840,7 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
           .pipe(Effect.exit);
         assert.isTrue(Exit.isFailure(restartExit));
         assert.equal(spawns, 2);
-        // Downgraded init observed via restartAcpRuntime onInitialized flipped canResumeAfterRestart to false.
+        // Downgraded init observed after a runtime restart flipped canResumeAfterRestart to false.
         assert.equal(session.canResumeAfterRestart, false);
 
         // Closing scope delegates to runtime.closeSession() which fails closed (ignored by finalizer).
@@ -890,12 +870,11 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
           resumeMethod: "resume",
           followAgentWorkState: true,
           capabilities: AcpProviderCapabilities,
-          makeRuntime: (runtimeInput) =>
+          makeRuntime: () =>
             Effect.sync(() =>
               makeFakeAcpRuntime({
                 sessionId: "sess-no-close",
                 initializeResult: initNoClose,
-                onInitialized: runtimeInput.onInitialized,
                 onPrompt: () =>
                   Queue.offer(promptStarted, undefined).pipe(Effect.andThen(Effect.never)),
               }),
@@ -985,14 +964,13 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
             driver: DRIVER,
             resumeMethod: "resume",
             capabilities: AcpProviderCapabilities,
-            makeRuntime: (runtimeInput) =>
+            makeRuntime: () =>
               Effect.sync(() => {
                 spawns += 1;
                 const isCandidate = spawns === 2;
                 return makeFakeAcpRuntime({
                   sessionId: isCandidate ? "candidate-sess" : "live-sess",
                   initializeResult: isCandidate ? downgradedCandidateInit : resumableInit,
-                  onInitialized: runtimeInput.onInitialized,
                   ...(isCandidate
                     ? {
                         onStart: () =>
