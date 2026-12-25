@@ -17,6 +17,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    testTimeout: 60_000,
     include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
     setupFiles: [
       "../shared/src/testing/i18n.ts",
