@@ -295,6 +295,72 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect(
+    "[#1468] restarts a starting turn once steerable for explicit steers while auto sends keep queuing",
+    () => {
+      const restartStory = Story.make({
+        name: "deferred-steer-interrupt-restart",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              turns: {
+                supportsActiveSteering: false,
+                supportsSteeringByInterruptRestart: true,
+              },
+            },
+          },
+        },
+      });
+      const explicit = Thread.ref("deferred-explicit-steer");
+      const promoted = Thread.ref("deferred-promoted-steer");
+      const automatic = Thread.ref("deferred-auto-send");
+      return restartStory(
+        Story.when(Thread.create(explicit)),
+        Story.when(Thread.send(explicit, "first")),
+        Story.call(Provider.startTurn, { threadId: explicit, text: "first" }),
+        Story.when(Thread.steer(explicit, "redirect", { deliveryIntent: "steer" })),
+        Story.runs(explicit, ["running", "queued"]),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(explicit)),
+        Story.turnInterrupts(explicit),
+        Story.turnStarts(explicit, "redirect"),
+        Story.runs(explicit, ["running", "cancelled"]),
+
+        Story.when(Thread.create(promoted)),
+        Story.when(Thread.send(promoted, "first")),
+        Story.call(Provider.startTurn, { threadId: promoted, text: "first" }),
+        Story.succeed(Provider.startTurn),
+        Story.when(Thread.queue(promoted, "promote-me")),
+        Story.when(Thread.promoteQueued(promoted, 0)),
+        Story.runs(promoted, ["running", "queued"]),
+        Story.emit(Provider.turnRunning(promoted)),
+        Story.turnInterrupts(promoted),
+        Story.turnStarts(promoted, "promote-me"),
+        Story.runs(promoted, ["running", "cancelled"]),
+
+        Story.when(Thread.create(automatic)),
+        Story.when(Thread.send(automatic, "first")),
+        Story.call(Provider.startTurn, { threadId: automatic, text: "first" }),
+        Story.when(Thread.send(automatic, "auto-wait", { deliveryIntent: "auto" })),
+        Story.runs(automatic, ["running", "queued"]),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(automatic)),
+        Story.runs(automatic, ["running", "queued"]),
+        Story.emit(Provider.turnCompleted(automatic)),
+        Story.turnStarts(automatic, "auto-wait"),
+        Story.when(Thread.send(automatic, "auto-after-running", { deliveryIntent: "auto" })),
+        Story.when(Thread.steer(automatic, "explicit-over-auto", { deliveryIntent: "steer" })),
+        Story.turnInterrupts(automatic),
+        Story.turnStarts(automatic, "explicit-over-auto"),
+        Story.runs(automatic, ["completed", "running", "queued"]),
+        Story.emit(Provider.turnCompleted(automatic)),
+        Story.turnStarts(automatic, "auto-after-running"),
+        Story.runs(automatic, ["completed", "completed", "running"]),
+      );
+    },
+  );
+
   it.effect("drains queued messages in FIFO order after each turn completes", () => {
     const t1 = Thread.ref("fifo-queue");
     return story(
