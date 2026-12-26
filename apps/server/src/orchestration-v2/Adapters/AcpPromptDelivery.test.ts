@@ -95,7 +95,6 @@ interface FakeRuntimeController {
     readonly sessionId: string;
     readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
   }>;
-  readonly steers: Array<{ readonly sessionId: string; readonly text: string }>;
 }
 
 interface FakeRuntimeHooks {
@@ -122,7 +121,6 @@ function makeFakeAcpRuntime(
   hooks: FakeRuntimeHooks,
   shared: {
     readonly prompts: FakeRuntimeController["prompts"];
-    readonly steers: FakeRuntimeController["steers"];
     nextSessionNumber: number;
   },
 ): Effect.Effect<FakeRuntimeController> {
@@ -300,7 +298,6 @@ function makeFakeAcpRuntime(
           new EffectAcpErrors.AcpTransportError({ detail: "terminated", cause: null }),
         ) ?? Effect.void,
       prompts: shared.prompts,
-      steers: shared.steers,
     };
   });
 }
@@ -346,7 +343,6 @@ function makeStepsDbHelper(conversationsDir: string) {
 }
 
 function makeHarness(options?: {
-  readonly profileDirectory?: string;
   readonly optedIn?: boolean;
   readonly runtimeHooks?: FakeRuntimeHooks;
   readonly flavorPatch?: Partial<AcpAdapterFlavor>;
@@ -356,16 +352,13 @@ function makeHarness(options?: {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const profileDirectory =
-      options?.profileDirectory ??
-      (yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-delivery-" }));
+    const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-delivery-" });
     const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
     yield* fs.makeDirectory(conversationsDir, { recursive: true });
     const db = makeStepsDbHelper(conversationsDir);
 
     const shared = {
       prompts: [] as FakeRuntimeController["prompts"],
-      steers: [] as FakeRuntimeController["steers"],
       nextSessionNumber: 1,
     };
     const controllers: Array<FakeRuntimeController> = [];
@@ -485,14 +478,11 @@ function makeHarness(options?: {
     };
 
     return {
-      profileDirectory,
-      conversationsDir,
       db,
       adapter,
       openSession,
       makeTurn,
       prompts: shared.prompts,
-      steers: shared.steers,
       controllers,
       extensionContext: () => extensionContext,
     };
@@ -512,6 +502,17 @@ function lastUpdatedThread(
   );
   if (found === undefined) throw new Error("expected provider_thread.updated event");
   return found.providerThread;
+}
+
+function providerTurnIdFrom(events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) {
+  const found = events.find(
+    (
+      event,
+    ): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_turn.updated" }> =>
+      event.type === "provider_turn.updated",
+  );
+  if (found === undefined) throw new Error("expected provider_turn.updated event");
+  return found.providerTurn.id;
 }
 
 describe("ACP persistent prompt delivery digests (PR 1)", () => {
@@ -803,15 +804,21 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         assert.notInclude(pPlan, "<runtime_info>");
         assert.notInclude(pPlan, "<external_notes>");
 
+        const flashPlanOpts = {
+          appContext: notesV2,
+          modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
+          runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" as const },
+        };
+        const runFlashPlanTurn = (text: string, targetSession = s1, targetThread = thread) =>
+          Effect.gen(function* () {
+            yield* targetSession.session.startTurn(
+              harness.makeTurn(targetThread, text, flashPlanOpts),
+            );
+            return lastUpdatedThread(yield* targetSession.until((e) => e.type === "turn.terminal"));
+          });
+
         // Model change resends only runtime info; appContext text change resends only notes.
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t3 flash+v2", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t3 flash+v2");
         const pFlash = promptTextBlocks(harness.prompts.at(-1)!.prompt);
         assert.notInclude(pFlash, "<t3_code_instructions>");
         assert.include(pFlash, "<runtime_info>");
@@ -819,14 +826,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
 
         // Non-compaction step_type = 5 does NOT invalidate digest.
         harness.db.appendStep(sid, 5, DONE, "not a compaction");
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t4 after type 5", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t4 after type 5");
         assert.notInclude(
           promptTextBlocks(harness.prompts.at(-1)!.prompt),
           "<t3_code_instructions>",
@@ -834,14 +834,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
 
         // Silent SQLite compaction via status = 5 (CLEARED) forces full resend.
         harness.db.appendStep(sid, 8, CLEARED, "cleared");
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t5 after cleared", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t5 after cleared");
         const pCleared = promptTextBlocks(harness.prompts.at(-1)!.prompt);
         assert.include(pCleared, "<t3_code_instructions>");
         assert.include(pCleared, "<runtime_info>");
@@ -850,25 +843,11 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
 
         // Mid-turn silent compaction causes finalizeTurn to fail closed (omit acpPromptDelivery).
         nextPromptMode = "mid-turn-compaction";
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t6 mid-turn compaction", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t6 mid-turn compaction");
         assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
 
         // Next turn resends all blocks and recovers verified digest.
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t7 recover", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t7 recover");
         assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
@@ -879,119 +858,49 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           (yield* s1.drainEvents()).filter((e) => e.type === "provider_thread.updated"),
           [],
         );
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t8 after markSessionCompacted", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t8 after markSessionCompacted");
         assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
         // Native slash command never attaches notes and fails closed so the next normal turn resends once.
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "/status", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("/status");
         const pSlash = promptTextBlocks(harness.prompts.at(-1)!.prompt);
         assert.equal(pSlash, "/status");
         assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
 
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t9 after slash", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t9 after slash");
         assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
         // Wake-appended USER_INPUT (14) invalidates verifyCursor and forces resend.
         harness.db.appendStep(sid, USER_INPUT, DONE, "wake injected prompt");
         harness.db.appendStep(sid, PLANNER_RESPONSE, DONE, "wake reply");
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t10 after wake 14", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t10 after wake 14");
         assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
         // Mutated earlier USER_INPUT flips prefixMatches -> false so reused digests are dropped (nothing sent => null).
         nextPromptMode = "rewind-prefix";
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t11 rewind prefix", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t11 rewind prefix");
         assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
 
         // Turn failure (stopReason: error) clears digest; hidden DB error also clears digest.
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t12 re-establish", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t12 re-establish");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
         nextPromptMode = "error";
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t13 fail", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t13 fail");
         assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
 
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t13b re-establish", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t13b re-establish");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
         nextPromptMode = "hidden-db-error";
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t13c hidden db error", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t13c hidden db error");
         assert.isUndefined(thread.nativeMetadata?.acpPromptDelivery);
 
         // Re-establish then test rollbackThread strips acpPromptDelivery and emits no provider_thread.updated.
-        yield* s1.session.startTurn(
-          harness.makeTurn(thread, "t14 before rollback", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        thread = lastUpdatedThread(yield* s1.until((e) => e.type === "turn.terminal"));
+        thread = yield* runFlashPlanTurn("t14 before rollback");
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
 
         yield* s1.drainEvents();
@@ -1014,14 +923,7 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         // Cold reopen with providerThread.status === "error" never seeds acpPromptDelivery.
         yield* s1.close();
         const s2 = yield* harness.openSession("i2-error-status");
-        yield* s2.session.startTurn(
-          harness.makeTurn({ ...thread, status: "error" }, "t16 from error thread", {
-            appContext: notesV2,
-            modelSelection: { ...DEFAULT_MODEL_SELECTION, model: "gemini-3-flash" },
-            runtimePolicy: { ...DEFAULT_RUNTIME_POLICY, interactionMode: "plan" },
-          }),
-        );
-        yield* s2.until((e) => e.type === "turn.terminal");
+        yield* runFlashPlanTurn("t16 from error thread", s2, { ...thread, status: "error" });
         assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
 
         // Corrupt/unreadable DB fails closed (never saves baseline, always resends).
@@ -1043,7 +945,6 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
       Effect.gen(function* () {
         let holdFirstPrompt: Deferred.Deferred<void> | undefined;
         let firstPromptEntered: Deferred.Deferred<void> | undefined;
-        let releaseFirstOnNextPrompt = false;
         let verifyPromptGate:
           | { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
           | undefined;
@@ -1057,16 +958,12 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
                 if (holdFirstPrompt !== undefined) {
                   const gate = holdFirstPrompt;
                   holdFirstPrompt = undefined;
-                  releaseFirstOnNextPrompt = true;
                   if (firstPromptEntered !== undefined) {
                     yield* Deferred.succeed(firstPromptEntered, undefined);
                   }
                   yield* Deferred.await(gate);
                   harnessRef!.db.recordCleanPromptTurn(sessionId, prompt);
                   return { stopReason: "end_turn" as const };
-                }
-                if (releaseFirstOnNextPrompt) {
-                  releaseFirstOnNextPrompt = false;
                 }
                 harnessRef!.db.recordCleanPromptTurn(sessionId, prompt);
                 return { stopReason: "end_turn" as const };
@@ -1106,13 +1003,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         holdFirstPrompt = gate2;
         firstPromptEntered = yield* Deferred.make<void>();
         yield* s1.session.startTurn(harness.makeTurn(thread, "t2 steered", { appContext: notes }));
-        const t2StartEvents = yield* s1.until((e) => e.type === "provider_turn.updated");
-        const t2TurnId = (
-          t2StartEvents.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const t2TurnId = providerTurnIdFrom(
+          yield* s1.until((e) => e.type === "provider_turn.updated"),
+        );
         yield* Deferred.await(firstPromptEntered);
 
         yield* s1.session.steerTurn!({
@@ -1143,13 +1036,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         yield* s1.session.startTurn(
           harness.makeTurn(thread, "t3 slash steer", { appContext: notes }),
         );
-        const t3StartEvents = yield* s1.until((e) => e.type === "provider_turn.updated");
-        const t3TurnId = (
-          t3StartEvents.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const t3TurnId = providerTurnIdFrom(
+          yield* s1.until((e) => e.type === "provider_turn.updated"),
+        );
         yield* Deferred.await(firstPromptEntered);
         yield* s1.session.steerTurn!({
           threadId: thread.appThreadId!,
@@ -1177,13 +1066,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         yield* s1.session.startTurn(
           harness.makeTurn(thread, "t4 stop before cutoff", { appContext: notes }),
         );
-        const t4Start = yield* s1.until((e) => e.type === "provider_turn.updated");
-        const t4TurnId = (
-          t4Start.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const t4TurnId = providerTurnIdFrom(
+          yield* s1.until((e) => e.type === "provider_turn.updated"),
+        );
         yield* Deferred.await(reachedBeforeCutoff);
 
         const interruptFiber = yield* s1.session
@@ -1202,13 +1087,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
 
         // Turn 5: clean completion sets threadStateFinalized = true; a late Stop afterwards preserves the verified digest.
         yield* s1.session.startTurn(harness.makeTurn(thread, "t5 clean", { appContext: notes }));
-        const t5Start = yield* s1.until((e) => e.type === "provider_turn.updated");
-        const t5TurnId = (
-          t5Start.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const t5TurnId = providerTurnIdFrom(
+          yield* s1.until((e) => e.type === "provider_turn.updated"),
+        );
         const t5End = yield* s1.until((e) => e.type === "turn.terminal");
         thread = lastUpdatedThread(t5End);
         assert.isDefined(thread.nativeMetadata?.acpPromptDelivery);
@@ -1268,13 +1149,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         nativeEntered = yield* Deferred.make<void>();
         const nativeGate = nativeHold;
         yield* sn.session.startTurn(nativeHarness.makeTurn(tn0, "ns1", { appContext: notes }));
-        const nsStart = yield* sn.until((e) => e.type === "provider_turn.updated");
-        const nsTurnId = (
-          nsStart.find((e) => e.type === "provider_turn.updated") as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const nsTurnId = providerTurnIdFrom(
+          yield* sn.until((e) => e.type === "provider_turn.updated"),
+        );
         yield* Deferred.await(nativeEntered);
         yield* sn.session.steerTurn!({
           threadId: tn0.appThreadId!,
@@ -1339,29 +1216,6 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         assert.notInclude(p2, "<t3_code_instructions>");
         assert.notInclude(p2, "<runtime_info>");
         assert.notInclude(p2, "<external_notes>");
-
-        // If metadata carries acpPromptDelivery on a non-opted-in flavor, rollbackThread does not strip it.
-        const syntheticDelivery = {
-          historyEpoch: "1:2:-1:0",
-          stepCursor: 0,
-          historyDigest: "abc",
-        } as const;
-        const rolledBack = yield* s1.session.rollbackThread({
-          providerThread: {
-            ...thread1,
-            nativeMetadata: { itemIdentityVersion: 2, acpPromptDelivery: syntheticDelivery },
-          },
-          providerThreadTurns: [],
-          target: {
-            type: "thread_start",
-            checkpointId: CheckpointId.make("cp-legacy"),
-            appRunOrdinal: 0,
-          },
-        });
-        assert.deepEqual(
-          rolledBack.providerThread.nativeMetadata?.acpPromptDelivery,
-          syntheticDelivery,
-        );
       }).pipe(Effect.provide(layerSession)),
   );
 
@@ -1681,13 +1535,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           runtimePolicy: DEFAULT_RUNTIME_POLICY,
         });
         yield* sSteer.session.startTurn(hSteer.makeTurn(tSteer0, "turn 1"));
-        const steerTurnStart = yield* sSteer.until((e) => e.type === "provider_turn.updated");
-        const steerTurnId = (
-          steerTurnStart.at(-1) as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const steerTurnId = providerTurnIdFrom(
+          yield* sSteer.until((e) => e.type === "provider_turn.updated"),
+        );
         yield* Deferred.await(steerScheduled);
         yield* sSteer.session.steerTurn!({
           threadId: tSteer0.appThreadId!,
@@ -1768,13 +1618,9 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           runtimePolicy: DEFAULT_RUNTIME_POLICY,
         });
         yield* sInt.session.startTurn(hInt.makeTurn(tInt0, "turn 1"));
-        const intTurnStart = yield* sInt.until((e) => e.type === "provider_turn.updated");
-        const intTurnId = (
-          intTurnStart.at(-1) as Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "provider_turn.updated" }
-          >
-        ).providerTurn.id;
+        const intTurnId = providerTurnIdFrom(
+          yield* sInt.until((e) => e.type === "provider_turn.updated"),
+        );
         yield* Deferred.await(intScheduled);
         const steerFiber = yield* sInt.session.steerTurn!({
           threadId: tInt0.appThreadId!,

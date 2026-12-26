@@ -51,8 +51,6 @@ describe("reapAgentScope", () => {
                 sigkills.push(unit);
                 return true;
               }),
-            pollIntervalMs: 50,
-            defaultTimeoutMs: 5_000,
           },
           "t3code-acp-1.scope",
         ),
@@ -162,10 +160,9 @@ describe("reapAgentScope", () => {
               readScope: () => Effect.undefined,
               writeCgroupKill: () => Effect.succeed(false),
               sendSigkill: () => Effect.succeed(false),
-              pollIntervalMs: 50,
-              defaultTimeoutMs: 200,
             },
             "t3code-acp-3.scope",
+            200,
           ),
         );
 

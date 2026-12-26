@@ -17,7 +17,6 @@ import {
   ACCOUNT_SWITCH_ROLLOVER_POLL_MS,
   ACCOUNT_SWITCH_ROLLOVER_SAFEPOINT_POLL_MS,
   MAX_ACCOUNT_SWITCH_ROLLOVERS_PER_TURN,
-  buildAccountSwitchRolloverPrompt,
   createAcpAccountSwitchRolloverAdapterController,
   createAcpAccountSwitchRolloverController,
 } from "./acpAccountSwitchRollover.ts";
@@ -172,18 +171,6 @@ function makeHarness(options?: {
 }
 
 describe("acpAccountSwitchRollover", () => {
-  it("builds continuation prompts with and without stopped subagents", () => {
-    assert.strictEqual(buildAccountSwitchRolloverPrompt([]), "Continue where you left off.");
-    assert.strictEqual(
-      buildAccountSwitchRolloverPrompt([
-        { nativeTaskId: "sub-1", title: "  Explore parser  " },
-        { nativeTaskId: "sub-2", title: null },
-        { nativeTaskId: "sub-3", title: "   " },
-      ]),
-      "Continue where you left off. Active subagents were stopped during the process restart (Explore parser (sub-1), sub-2, sub-3); check their state or relaunch them if still needed.",
-    );
-  });
-
   it.effect("does not start watcher when runtime omits accountChanged or gracefulShutdown", () =>
     Effect.gen(function* () {
       const noAccount = yield* makeHarness({

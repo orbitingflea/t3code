@@ -77,7 +77,7 @@ export interface AcpForegroundIdleSummary {
   readonly stepCount: number;
 }
 
-export interface AcpPendingWakeFailure {
+interface AcpPendingWakeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   readonly threadDisposition: "reusable" | "broken";
 }
@@ -146,7 +146,7 @@ export class AcpForegroundIdleContainmentError extends Schema.TaggedError<AcpFor
 
 const isContainmentError = Schema.is(AcpForegroundIdleContainmentError);
 
-export type ForegroundIdleWireState =
+type ForegroundIdleWireState =
   | { readonly _tag: "Idle" }
   | { readonly _tag: "Open"; readonly slot: OpenPromptSlot }
   | {
@@ -265,7 +265,6 @@ export interface AcpForegroundIdleHost<Turn extends AcpForegroundIdleTurnView> {
   readonly publishProviderThreadState: (
     sessionId: string,
     options?: {
-      readonly sessionScoped?: boolean;
       readonly status?: OrchestrationV2ProviderThread["status"];
       readonly clearPendingBackgroundTasks?: boolean;
     },
@@ -323,7 +322,6 @@ export interface AcpForegroundIdlePromptSettlementTracker {
 
 export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnView> {
   readonly isSupported: () => boolean;
-  readonly getWireState: () => ForegroundIdleWireState;
   readonly isWireOpenOrStopping: () => boolean;
   readonly getOpenSlot: (sessionId: string) => OpenPromptSlot | undefined;
   readonly isOpenRwake: (turn: Turn | null) => boolean;
@@ -335,15 +333,6 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     sessionId: string,
     providerThread: OrchestrationV2ProviderThread,
   ) => OrchestrationV2ProviderThread;
-  readonly readPendingWakeFailure: (
-    sessionId: string,
-    persistedMetadata?: OrchestrationV2ProviderThreadNativeMetadata | null,
-  ) => AcpPendingWakeFailure | null;
-  readonly rememberPendingWakeFailure: (sessionId: string, pending: AcpPendingWakeFailure) => void;
-  readonly consumePendingWakeFailure: (
-    sessionId: string,
-    persistedMetadata?: OrchestrationV2ProviderThreadNativeMetadata | null,
-  ) => AcpPendingWakeFailure | null;
   readonly consumePendingWakeFailureForTurnStart: (
     sessionId: string,
     persistedMetadata: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
@@ -374,23 +363,11 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     providerThread: OrchestrationV2ProviderThread,
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<OrchestrationV2ProviderThread | undefined>;
-  readonly clearPendingWakeFailure: (sessionId: string) => void;
   readonly awaitStoppingTeardown: () => Effect.Effect<void, AcpForegroundIdleContainmentError>;
   readonly countUserInputsBeforePrompt: (
     sessionId: string,
     runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<number | undefined>;
-  readonly prepareFenceBeforeUserPrompt: (input: {
-    readonly sessionId: string;
-    readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
-  }) => Effect.Effect<
-    | { readonly kind: "proceed"; readonly preSupersededIdx: number | undefined }
-    | {
-        readonly kind: "failed";
-        readonly failure: OrchestrationV2ProviderFailure;
-        readonly threadDisposition: "reusable" | "broken";
-      }
-  >;
   readonly prepareUserTurnStart: (input: {
     readonly sessionId: string;
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
@@ -401,15 +378,6 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     prepared: AcpForegroundIdlePreparedUserTurn,
     isContinuationTurn: boolean,
   ) => Effect.Effect<boolean>;
-  readonly registerTurn: (
-    turn: Turn,
-    input: {
-      readonly turnKind: "user" | "rwake";
-      readonly expectedUserInputs?: number | undefined;
-      readonly preSupersededIdx?: number | undefined;
-      readonly inheritedBackgroundHold?: boolean | undefined;
-    },
-  ) => void;
   readonly onSteerCommitted: (
     turn: Turn,
     userInputCountBeforeSteer: number | undefined,
@@ -422,19 +390,12 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
     notification: EffectAcpSchema.SessionNotification,
   ) => Effect.Effect<void>;
   readonly onRequestHoldExit: () => Effect.Effect<void>;
-  readonly armQuietProbe: (turn: Turn) => Effect.Effect<void>;
   readonly handleContinuationOnOpenSlot: (
     turn: Turn,
     attachedToOpenSlot: boolean,
   ) => Effect.Effect<boolean>;
   readonly clearIdleRwakeReplyOpenIfNeeded: (turn: Turn, hasDeferredWork: boolean) => void;
   readonly cancelTurnProbe: (turn: Turn) => Effect.Effect<void>;
-  readonly getReleasedSlotForSequence: (turn: Turn, sequence: number) => OpenPromptSlot | undefined;
-  readonly readB1OutcomeIfSuperseded: (turn: Turn) => Effect.Effect<AcpForegroundIdleOutcomeResult>;
-  readonly handleReleasedPromptSettlement: (
-    slot: OpenPromptSlot,
-    exit: Exit.Exit<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
-  ) => Effect.Effect<void>;
   readonly trackPromptSettlement: (
     turn: Turn,
     sequence: number,
@@ -545,7 +506,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     yield* host.cancelPendingRuntimeRequests();
     yield* host.idleCarryoverSubagents(slot.sessionId);
     yield* host.publishProviderThreadState(slot.sessionId, {
-      sessionScoped: true,
       clearPendingBackgroundTasks: true,
     });
   });
@@ -585,7 +545,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     }
     pendingWakeFailureBySessionId.set(slot.sessionId, { failure, threadDisposition });
     yield* host.publishProviderThreadState(slot.sessionId, {
-      sessionScoped: true,
       status: "idle",
       clearPendingBackgroundTasks: true,
     });
@@ -670,20 +629,17 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
 
           // Step (2) off CB: readOutcome + conversation_summaries.db (<= 1s)
           const targetRuntime = host.getRuntime();
-          const recordedOutcome =
-            host.flavor === undefined
-              ? ({ kind: "clean" } as const)
-              : yield* host.flavor.readOutcome({
-                  sessionId: slot.sessionId,
-                  idleIdx: slot.idleIdx,
-                  stopReason: "end_turn",
-                  retired: true,
-                  runtime: targetRuntime,
-                });
-          const summary =
-            host.flavor === undefined
-              ? undefined
-              : yield* host.flavor.readConversationSummary(slot.sessionId, targetRuntime);
+          const recordedOutcome = yield* host.flavor!.readOutcome({
+            sessionId: slot.sessionId,
+            idleIdx: slot.idleIdx,
+            stopReason: "end_turn",
+            retired: true,
+            runtime: targetRuntime,
+          });
+          const summary = yield* host.flavor!.readConversationSummary(
+            slot.sessionId,
+            targetRuntime,
+          );
 
           // Step (3) under CB: re-verify Open && !superseded && wireSeq===seq0 && unpaused
           const phase3 = yield* host.runCallbackAtGeneration(
@@ -783,7 +739,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     }
   });
 
-  // CB helper: checks all §1.2 eligibility preconditions.
   const isTurnEligibleForEarlyRelease = Effect.fnUntraced(function* (
     turn: Turn,
     state: TurnForegroundIdleState,
@@ -838,13 +793,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     );
   });
 
-  const releaseUserTurnIntoOpenSlot = Effect.fnUntraced(function* (
-    turn: Turn,
-    state: TurnForegroundIdleState,
-    runtimeGeneration: number,
-    idleIdx: number,
-  ) {
-    // Mark running awaited tools as unawaited so finalizeTurn detaches them.
+  const markRunningAwaitedToolsUnawaited = (turn: Turn): void => {
     for (const tool of turn.tools.values()) {
       if (
         !host.isDaemonTool(tool) &&
@@ -855,6 +804,16 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
         turn.unawaitedToolCallIds.add(tool.toolCallId);
       }
     }
+  };
+
+  const releaseUserTurnIntoOpenSlot = Effect.fnUntraced(function* (
+    turn: Turn,
+    state: TurnForegroundIdleState,
+    runtimeGeneration: number,
+    idleIdx: number,
+  ) {
+    // Mark running awaited tools as unawaited so finalizeTurn detaches them.
+    markRunningAwaitedToolsUnawaited(turn);
     const now = yield* Clock.currentTimeMillis;
     const slotId = yield* host.allocateSlotId;
     const slot: OpenPromptSlot = {
@@ -1031,7 +990,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           return;
         }
 
-        // Step E (CB commit)
         yield* host.runCallbackAtGeneration(
           runtimeGeneration,
           Effect.gen(function* () {
@@ -1048,16 +1006,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
               return;
             }
             state.probeFiber = undefined;
-            for (const tool of turn.tools.values()) {
-              if (
-                !host.isDaemonTool(tool) &&
-                !host.isSubagentTool(tool) &&
-                host.isAwaitedTool(tool) &&
-                host.normalizeToolStatus(tool.status) === "running"
-              ) {
-                turn.unawaitedToolCallIds.add(tool.toolCallId);
-              }
-            }
+            markRunningAwaitedToolsUnawaited(turn);
             if (wireState._tag === "Open" && !wireState.slot.superseded) {
               wireState.slot.idleIdx = diskResult.idleIdx;
               wireState.slot.lastActivityAt = yield* Clock.currentTimeMillis;
@@ -1079,93 +1028,272 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     void,
     AcpForegroundIdleContainmentError
   > {
-    while (true) {
-      const current = readWireState();
-      if (current._tag !== "Stopping") return;
-      if (current.inFlight !== null) {
-        yield* Deferred.await(current.inFlight);
-        return;
-      }
-      const closeDone = yield* Deferred.make<void, AcpForegroundIdleContainmentError>();
-      current.inFlight = closeDone;
-      const containExit = yield* Effect.exit(
-        closeRuntimeAndContain(current.targetScope, current.targetRuntime),
-      );
-      if (Exit.isFailure(containExit)) {
-        const error = containmentError(Cause.squash(containExit.cause));
-        yield* host.runtimeCallbackPermit.withPermit(
-          Effect.gen(function* () {
-            if (wireState._tag === "Stopping" && wireState.slot === current.slot) {
-              wireState.inFlight = null;
-            }
-            yield* Deferred.fail(closeDone, error).pipe(Effect.ignore);
-          }),
-        );
-        return yield* error;
-      }
-      yield* host.runtimeCallbackPermit.withPermit(
-        Effect.gen(function* () {
-          if (wireState._tag !== "Stopping" || wireState.slot !== current.slot) {
-            yield* Deferred.succeed(closeDone, undefined).pipe(Effect.ignore);
-            return;
-          }
-          if (current.needsPostContainAbort) {
-            yield* abortSlot(current.slot);
-            yield* host.quarantineStoppedRun();
-            const live = yield* Ref.get(host.activeTurn);
-            if (live !== null && !live.finalized) {
-              yield* cancelTurnProbe(live);
-              yield* host.finalizeTurn(live, "interrupted");
-            } else {
-              yield* host.publishProviderThreadState(current.slot.sessionId, {
-                sessionScoped: true,
-                clearPendingBackgroundTasks: true,
-              });
-            }
-            yield* host.requireRuntimeRestart;
-          }
-          wireState = { _tag: "Idle" };
-          yield* Deferred.succeed(closeDone, undefined).pipe(Effect.ignore);
-        }),
-      );
+    const current = readWireState();
+    if (current._tag !== "Stopping") return;
+    if (current.inFlight !== null) {
+      yield* Deferred.await(current.inFlight);
       return;
     }
+    const closeDone = yield* Deferred.make<void, AcpForegroundIdleContainmentError>();
+    current.inFlight = closeDone;
+    const containExit = yield* Effect.exit(
+      closeRuntimeAndContain(current.targetScope, current.targetRuntime),
+    );
+    if (Exit.isFailure(containExit)) {
+      const error = containmentError(Cause.squash(containExit.cause));
+      yield* host.runtimeCallbackPermit.withPermit(
+        Effect.gen(function* () {
+          if (wireState._tag === "Stopping" && wireState.slot === current.slot) {
+            wireState.inFlight = null;
+          }
+          yield* Deferred.fail(closeDone, error).pipe(Effect.ignore);
+        }),
+      );
+      return yield* error;
+    }
+    yield* host.runtimeCallbackPermit.withPermit(
+      Effect.gen(function* () {
+        if (wireState._tag !== "Stopping" || wireState.slot !== current.slot) {
+          yield* Deferred.succeed(closeDone, undefined).pipe(Effect.ignore);
+          return;
+        }
+        if (current.needsPostContainAbort) {
+          yield* abortSlot(current.slot);
+          yield* host.quarantineStoppedRun();
+          const live = yield* Ref.get(host.activeTurn);
+          if (live !== null && !live.finalized) {
+            yield* cancelTurnProbe(live);
+            yield* host.finalizeTurn(live, "interrupted");
+          } else {
+            yield* host.publishProviderThreadState(current.slot.sessionId, {
+              clearPendingBackgroundTasks: true,
+            });
+          }
+          yield* host.requireRuntimeRestart;
+        }
+        wireState = { _tag: "Idle" };
+        yield* Deferred.succeed(closeDone, undefined).pipe(Effect.ignore);
+      }),
+    );
   });
 
-  const baseController: Pick<
-    AcpForegroundIdleController<Turn>,
-    | "isSupported"
-    | "getWireState"
-    | "isWireOpenOrStopping"
-    | "getOpenSlot"
-    | "isOpenRwake"
-    | "inheritsHold"
-    | "overlayProviderThread"
-    | "readPendingWakeFailure"
-    | "rememberPendingWakeFailure"
-    | "consumePendingWakeFailure"
-    | "clearPendingWakeFailure"
-    | "abandonRefusedTurnStart"
-    | "awaitStoppingTeardown"
-    | "countUserInputsBeforePrompt"
-    | "prepareFenceBeforeUserPrompt"
-    | "registerTurn"
-    | "onSteerCommitted"
-    | "beforeSessionUpdate"
-    | "releaseCompactionBeforeWakeRequest"
-    | "onSessionUpdate"
-    | "onRequestHoldExit"
-    | "armQuietProbe"
-    | "cancelTurnProbe"
-    | "getReleasedSlotForSequence"
-    | "readB1OutcomeIfSuperseded"
-    | "handleReleasedPromptSettlement"
-    | "handleHardStopIfOpenOrStopping"
-    | "handleRollback"
-    | "handleSessionFinalizer"
-  > = {
+  const readPendingWakeFailure = (
+    sessionId: string,
+    persistedMetadata?: OrchestrationV2ProviderThreadNativeMetadata | null,
+  ): AcpPendingWakeFailure | null => {
+    const inMemory = pendingWakeFailureBySessionId.get(sessionId);
+    if (inMemory !== undefined) return inMemory;
+    const persisted = persistedMetadata?.pendingWakeFailure ?? null;
+    return persisted === null
+      ? null
+      : {
+          failure: persisted.failure,
+          threadDisposition: persisted.threadDisposition,
+        };
+  };
+
+  const consumePendingWakeFailure = (
+    sessionId: string,
+    persistedMetadata?: OrchestrationV2ProviderThreadNativeMetadata | null,
+  ): AcpPendingWakeFailure | null => {
+    const found = readPendingWakeFailure(sessionId, persistedMetadata);
+    if (found === null) return null;
+    pendingWakeFailureBySessionId.delete(sessionId);
+    host.clearPersistedPendingWakeFailureInCache(sessionId);
+    return found;
+  };
+
+  const countUserInputsBeforePrompt = (
+    sessionId: string,
+    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  ) =>
+    !isSupported() || host.flavor === undefined
+      ? Effect.undefined
+      : host.flavor.countUserInputs(sessionId, runtime);
+
+  const prepareFenceBeforeUserPrompt = Effect.fnUntraced(function* ({
+    sessionId,
+    runtime,
+  }: {
+    readonly sessionId: string;
+    readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+  }) {
+    const slot = getOpenSlot(sessionId);
+    if (slot === undefined || host.flavor === undefined) {
+      return { kind: "proceed" as const, preSupersededIdx: undefined };
+    }
+    // Off CB: check whether P1 already recorded a hidden failure after idleIdx.
+    const outcome = yield* host.flavor.readOutcome({
+      sessionId,
+      idleIdx: slot.idleIdx,
+      stopReason: "end_turn",
+      runtime,
+    });
+    return yield* host.runtimeCallbackPermit.withPermit(
+      Effect.gen(function* () {
+        if (wireState._tag !== "Open" || wireState.slot !== slot || slot.superseded) {
+          return { kind: "proceed" as const, preSupersededIdx: undefined };
+        }
+        if (outcome.kind === "failed") {
+          wireState = { _tag: "Idle" };
+          yield* host.requireRuntimeRestart;
+          yield* abortSlot(slot);
+          pendingWakeFailureBySessionId.delete(sessionId);
+          host.clearPersistedPendingWakeFailureInCache(sessionId);
+          return {
+            kind: "failed" as const,
+            failure: outcome.failure,
+            threadDisposition: outcome.threadDisposition,
+          };
+        }
+        slot.superseded = true;
+        yield* cancelSlotWatchdog(slot);
+        wireState = { _tag: "Idle" };
+        return { kind: "proceed" as const, preSupersededIdx: slot.idleIdx };
+      }),
+    );
+  });
+
+  const registerTurn = (
+    turn: Turn,
+    input: {
+      readonly turnKind: "user" | "rwake";
+      readonly expectedUserInputs?: number | undefined;
+      readonly preSupersededIdx?: number | undefined;
+      readonly inheritedBackgroundHold?: boolean | undefined;
+    },
+  ) => {
+    turnStates.set(turn, {
+      turnKind: input.turnKind,
+      expectedUserInputs: input.expectedUserInputs,
+      preSupersededIdx: input.preSupersededIdx,
+      inheritedBackgroundHold: input.inheritedBackgroundHold === true,
+      steered: false,
+      compactionWakeReadsLeft: MAX_COMPACTION_WAKE_CHECKPOINT_READS,
+      wireSeq: 0,
+      probeGeneration: 0,
+      probeFiber: undefined,
+      dispatchProbeFiber: undefined,
+      releasedSlotBySequence: new Map(),
+    });
+  };
+
+  const getReleasedSlotForSequence = (turn: Turn, sequence: number): OpenPromptSlot | undefined =>
+    turnStates.get(turn)?.releasedSlotBySequence.get(sequence);
+
+  const readB1OutcomeIfSuperseded = (turn: Turn): Effect.Effect<AcpForegroundIdleOutcomeResult> => {
+    const preSupersededIdx = turnStates.get(turn)?.preSupersededIdx;
+    if (preSupersededIdx === undefined || host.flavor === undefined) {
+      return Effect.succeed({ kind: "clean" as const });
+    }
+    return host.flavor.readB1Outcome({
+      sessionId: turn.nativeThreadId,
+      preSupersededIdx,
+      runtime: turn.runtime,
+    });
+  };
+
+  const handleReleasedPromptSettlement = (
+    slot: OpenPromptSlot,
+    exit: Exit.Exit<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>,
+  ) =>
+    host.runtimeTransitionPermit.withPermit(
+      Effect.gen(function* () {
+        if (wireState._tag !== "Open" || wireState.slot !== slot || slot.superseded) {
+          return;
+        }
+        if ((yield* Ref.get(host.runtimeCallbackGeneration)) !== slot.generation) {
+          return;
+        }
+
+        type SettlementOutcome =
+          | { readonly kind: "clean" }
+          | { readonly kind: "cancelled" }
+          | {
+              readonly kind: "failed";
+              readonly failure: OrchestrationV2ProviderFailure;
+              readonly threadDisposition: "reusable" | "broken";
+            };
+
+        let outcome: SettlementOutcome;
+        if (Exit.isFailure(exit)) {
+          outcome = {
+            kind: "failed",
+            failure: host.classifyPromptError(Cause.squash(exit.cause)),
+            threadDisposition: "reusable",
+          };
+        } else {
+          const result = exit.value;
+          if (result.stopReason === "cancelled") {
+            outcome = { kind: "cancelled" };
+          } else if (result.stopReason === "error") {
+            outcome = {
+              kind: "failed",
+              failure:
+                host.classifyStopReasonError(result.stopReason, result.error) ??
+                makeProviderFailure({ class: "provider_error" }),
+              threadDisposition: "reusable",
+            };
+          } else {
+            // Off CB: run readOutcome on EVERY RPC response (including end_turn).
+            const diskOutcome = yield* host.flavor!.readOutcome({
+              sessionId: slot.sessionId,
+              idleIdx: slot.idleIdx,
+              stopReason: result.stopReason,
+              runtime: host.getRuntime(),
+            });
+            if (diskOutcome.kind === "failed") {
+              outcome = diskOutcome;
+            } else {
+              const stopFailure = host.classifyStopReasonError(result.stopReason, result.error);
+              outcome =
+                stopFailure !== undefined
+                  ? { kind: "failed", failure: stopFailure, threadDisposition: "reusable" }
+                  : { kind: "clean" };
+            }
+          }
+        }
+
+        yield* host.runCallbackAtGeneration(
+          slot.generation,
+          Effect.gen(function* () {
+            if (wireState._tag !== "Open" || wireState.slot !== slot || slot.superseded) {
+              return;
+            }
+            if (outcome.kind === "failed") {
+              yield* failOpenSlot(slot, outcome.failure, outcome.threadDisposition);
+              return;
+            }
+            if (outcome.kind === "cancelled") {
+              wireState = { _tag: "Idle" };
+              yield* abortSlot(slot);
+              const active = yield* Ref.get(host.activeTurn);
+              if (
+                active !== null &&
+                !active.finalized &&
+                active.nativeThreadId === slot.sessionId
+              ) {
+                yield* cancelTurnProbe(active);
+                yield* host.terminalizeOpenRunOwnedItems(active, {
+                  terminalizeSubagents: true,
+                });
+                yield* host.finalizeTurn(active, "cancelled");
+              } else {
+                yield* host.publishProviderThreadState(slot.sessionId, {
+                  clearPendingBackgroundTasks: true,
+                });
+              }
+              return;
+            }
+            wireState = { _tag: "Idle" };
+            yield* completeSlot(slot);
+          }),
+        );
+      }),
+    );
+
+  return {
     isSupported,
-    getWireState: () => wireState,
     isWireOpenOrStopping: () => wireState._tag !== "Idle",
     getOpenSlot,
     isOpenRwake: (turn) => {
@@ -1231,125 +1359,14 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       };
     },
 
-    readPendingWakeFailure: (sessionId, persistedMetadata) => {
-      const inMemory = pendingWakeFailureBySessionId.get(sessionId);
-      if (inMemory !== undefined) return inMemory;
-      const persisted = persistedMetadata?.pendingWakeFailure ?? null;
-      return persisted === null
-        ? null
-        : {
-            failure: persisted.failure,
-            threadDisposition: persisted.threadDisposition,
-          };
-    },
-
-    rememberPendingWakeFailure: (sessionId, pending) => {
-      pendingWakeFailureBySessionId.set(sessionId, pending);
-    },
-
-    consumePendingWakeFailure: (sessionId, persistedMetadata) => {
-      const inMemory = pendingWakeFailureBySessionId.get(sessionId);
-      const persisted = persistedMetadata?.pendingWakeFailure ?? null;
-      const found =
-        inMemory ??
-        (persisted === null
-          ? null
-          : {
-              failure: persisted.failure,
-              threadDisposition: persisted.threadDisposition,
-            });
-      if (found === null) return null;
-      pendingWakeFailureBySessionId.delete(sessionId);
-      host.clearPersistedPendingWakeFailureInCache(sessionId);
-      return found;
-    },
-
-    clearPendingWakeFailure: (sessionId) => {
-      pendingWakeFailureBySessionId.delete(sessionId);
-      host.clearPersistedPendingWakeFailureInCache(sessionId);
-    },
-
     awaitStoppingTeardown: () => runOrRetryStoppingTeardown(),
-
-    countUserInputsBeforePrompt: (sessionId, runtime) =>
-      !isSupported() || host.flavor === undefined
-        ? Effect.undefined
-        : host.flavor.countUserInputs(sessionId, runtime),
-
-    prepareFenceBeforeUserPrompt: Effect.fnUntraced(function* ({ sessionId, runtime }) {
-      const slot = getOpenSlot(sessionId);
-      if (slot === undefined || host.flavor === undefined) {
-        return { kind: "proceed" as const, preSupersededIdx: undefined };
-      }
-      // Off CB: check whether P1 already recorded a hidden failure after idleIdx.
-      const outcome = yield* host.flavor.readOutcome({
-        sessionId,
-        idleIdx: slot.idleIdx,
-        stopReason: "end_turn",
-        runtime,
-      });
-      return yield* host.runtimeCallbackPermit.withPermit(
-        Effect.gen(function* () {
-          if (wireState._tag !== "Open" || wireState.slot !== slot || slot.superseded) {
-            return { kind: "proceed" as const, preSupersededIdx: undefined };
-          }
-          if (outcome.kind === "failed") {
-            wireState = { _tag: "Idle" };
-            yield* host.requireRuntimeRestart;
-            yield* abortSlot(slot);
-            pendingWakeFailureBySessionId.delete(sessionId);
-            host.clearPersistedPendingWakeFailureInCache(sessionId);
-            return {
-              kind: "failed" as const,
-              failure: outcome.failure,
-              threadDisposition: outcome.threadDisposition,
-            };
-          }
-          slot.superseded = true;
-          yield* cancelSlotWatchdog(slot);
-          wireState = { _tag: "Idle" };
-          return { kind: "proceed" as const, preSupersededIdx: slot.idleIdx };
-        }),
-      );
-    }),
-
-    registerTurn: (turn, input) => {
-      turnStates.set(turn, {
-        turnKind: input.turnKind,
-        expectedUserInputs: input.expectedUserInputs,
-        preSupersededIdx: input.preSupersededIdx,
-        inheritedBackgroundHold: input.inheritedBackgroundHold === true,
-        steered: false,
-        compactionWakeReadsLeft: MAX_COMPACTION_WAKE_CHECKPOINT_READS,
-        wireSeq: 0,
-        probeGeneration: 0,
-        probeFiber: undefined,
-        dispatchProbeFiber: undefined,
-        releasedSlotBySequence: new Map(),
-      });
-    },
+    countUserInputsBeforePrompt,
 
     onSteerCommitted: Effect.fnUntraced(function* (turn, userInputCountBeforeSteer) {
-      let state = turnStates.get(turn);
-      if (state === undefined) {
-        state = {
-          turnKind: "user",
-          expectedUserInputs: undefined,
-          preSupersededIdx: undefined,
-          inheritedBackgroundHold: false,
-          steered: true,
-          compactionWakeReadsLeft: 0,
-          wireSeq: 0,
-          probeGeneration: 0,
-          probeFiber: undefined,
-          dispatchProbeFiber: undefined,
-          releasedSlotBySequence: new Map(),
-        };
-        turnStates.set(turn, state);
-      } else {
-        state.steered = true;
-        state.compactionWakeReadsLeft = 0;
-      }
+      const state = turnStates.get(turn);
+      if (state === undefined) return;
+      state.steered = true;
+      state.compactionWakeReadsLeft = 0;
       const openSlot = getOpenSlot(turn.nativeThreadId);
       if (openSlot !== undefined) {
         openSlot.superseded = true;
@@ -1440,123 +1457,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       }
     }),
 
-    armQuietProbe: (turn) => restartQuietProbe(turn),
     cancelTurnProbe,
-
-    getReleasedSlotForSequence: (turn, sequence) =>
-      turnStates.get(turn)?.releasedSlotBySequence.get(sequence),
-
-    readB1OutcomeIfSuperseded: (turn) => {
-      const preSupersededIdx = turnStates.get(turn)?.preSupersededIdx;
-      if (preSupersededIdx === undefined || host.flavor === undefined) {
-        return Effect.succeed({ kind: "clean" as const });
-      }
-      return host.flavor.readB1Outcome({
-        sessionId: turn.nativeThreadId,
-        preSupersededIdx,
-        runtime: turn.runtime,
-      });
-    },
-
-    handleReleasedPromptSettlement: (slot, exit) =>
-      host.runtimeTransitionPermit.withPermit(
-        Effect.gen(function* () {
-          if (wireState._tag !== "Open" || wireState.slot !== slot || slot.superseded) {
-            return;
-          }
-          if ((yield* Ref.get(host.runtimeCallbackGeneration)) !== slot.generation) {
-            return;
-          }
-
-          type SettlementOutcome =
-            | { readonly kind: "clean" }
-            | { readonly kind: "cancelled" }
-            | {
-                readonly kind: "failed";
-                readonly failure: OrchestrationV2ProviderFailure;
-                readonly threadDisposition: "reusable" | "broken";
-              };
-
-          let outcome: SettlementOutcome;
-          if (Exit.isFailure(exit)) {
-            outcome = {
-              kind: "failed",
-              failure: host.classifyPromptError(Cause.squash(exit.cause)),
-              threadDisposition: "reusable",
-            };
-          } else {
-            const result = exit.value;
-            if (result.stopReason === "cancelled") {
-              outcome = { kind: "cancelled" };
-            } else if (result.stopReason === "error") {
-              outcome = {
-                kind: "failed",
-                failure:
-                  host.classifyStopReasonError(result.stopReason, result.error) ??
-                  makeProviderFailure({ class: "provider_error" }),
-                threadDisposition: "reusable",
-              };
-            } else {
-              // Off CB: run readOutcome on EVERY RPC response (including end_turn).
-              const diskOutcome =
-                host.flavor === undefined
-                  ? ({ kind: "clean" } as const)
-                  : yield* host.flavor.readOutcome({
-                      sessionId: slot.sessionId,
-                      idleIdx: slot.idleIdx,
-                      stopReason: result.stopReason,
-                      runtime: host.getRuntime(),
-                    });
-              if (diskOutcome.kind === "failed") {
-                outcome = diskOutcome;
-              } else {
-                const stopFailure = host.classifyStopReasonError(result.stopReason, result.error);
-                outcome =
-                  stopFailure !== undefined
-                    ? { kind: "failed", failure: stopFailure, threadDisposition: "reusable" }
-                    : { kind: "clean" };
-              }
-            }
-          }
-
-          yield* host.runCallbackAtGeneration(
-            slot.generation,
-            Effect.gen(function* () {
-              if (wireState._tag !== "Open" || wireState.slot !== slot || slot.superseded) {
-                return;
-              }
-              if (outcome.kind === "failed") {
-                yield* failOpenSlot(slot, outcome.failure, outcome.threadDisposition);
-                return;
-              }
-              if (outcome.kind === "cancelled") {
-                wireState = { _tag: "Idle" };
-                yield* abortSlot(slot);
-                const active = yield* Ref.get(host.activeTurn);
-                if (
-                  active !== null &&
-                  !active.finalized &&
-                  active.nativeThreadId === slot.sessionId
-                ) {
-                  yield* cancelTurnProbe(active);
-                  yield* host.terminalizeOpenRunOwnedItems(active, {
-                    terminalizeSubagents: true,
-                  });
-                  yield* host.finalizeTurn(active, "cancelled");
-                } else {
-                  yield* host.publishProviderThreadState(slot.sessionId, {
-                    sessionScoped: true,
-                    clearPendingBackgroundTasks: true,
-                  });
-                }
-                return;
-              }
-              wireState = { _tag: "Idle" };
-              yield* completeSlot(slot);
-            }),
-          );
-        }),
-      ),
 
     handleHardStopIfOpenOrStopping: Effect.fnUntraced(function* () {
       const initial = readWireState();
@@ -1638,7 +1539,6 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
             yield* host.finalizeTurn(live, "interrupted");
           } else {
             yield* host.publishProviderThreadState(slot.sessionId, {
-              sessionScoped: true,
               clearPendingBackgroundTasks: true,
             });
           }
@@ -1735,14 +1635,10 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       yield* closeRuntimeAndContain(targetScope, targetRuntime).pipe(Effect.ignore);
       return true;
     }),
-  };
-
-  return {
-    ...baseController,
 
     consumePendingWakeFailureForTurnStart: Effect.fnUntraced(
       function* (sessionId, persistedMetadata, isContinuationTurn) {
-        const consumed = baseController.consumePendingWakeFailure(sessionId, persistedMetadata);
+        const consumed = consumePendingWakeFailure(sessionId, persistedMetadata);
         if (consumed === null) return null;
         yield* host.continuationPermit.withPermit(
           Effect.gen(function* () {
@@ -1868,12 +1764,9 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
 
     tryShortCircuitResume: Effect.fnUntraced(
       function* (sessionId, providerThread, providerSessionId) {
-        const pending = baseController.readPendingWakeFailure(
-          sessionId,
-          providerThread.nativeMetadata,
-        );
+        const pending = readPendingWakeFailure(sessionId, providerThread.nativeMetadata);
         if (pending === null) return undefined;
-        baseController.rememberPendingWakeFailure(sessionId, pending);
+        pendingWakeFailureBySessionId.set(sessionId, pending);
         const now = yield* DateTime.now;
         return {
           ...providerThread,
@@ -1893,11 +1786,8 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           inheritedBackgroundHold: false,
         };
       }
-      const userInputCountBeforePrompt = yield* baseController.countUserInputsBeforePrompt(
-        sessionId,
-        runtime,
-      );
-      const fence = yield* baseController.prepareFenceBeforeUserPrompt({ sessionId, runtime });
+      const userInputCountBeforePrompt = yield* countUserInputsBeforePrompt(sessionId, runtime);
+      const fence = yield* prepareFenceBeforeUserPrompt({ sessionId, runtime });
       if (fence.kind === "failed") {
         return {
           earlyFailure: {
@@ -1923,7 +1813,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
 
     attachStartedTurn: Effect.fnUntraced(function* (turn, prepared, isContinuationTurn) {
       const attachedToOpenSlot =
-        isContinuationTurn && baseController.getOpenSlot(turn.nativeThreadId) !== undefined;
+        isContinuationTurn && getOpenSlot(turn.nativeThreadId) !== undefined;
       const hasRunningSubagent = [...host.subagentStatuses(turn)].some(
         (status) => status === "running" || status === "pending",
       );
@@ -1931,7 +1821,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
         !isContinuationTurn &&
         isSupported() &&
         (prepared.inheritedBackgroundHold || hasRunningSubagent);
-      baseController.registerTurn(turn, {
+      registerTurn(turn, {
         turnKind: isContinuationTurn ? "rwake" : "user",
         expectedUserInputs:
           prepared.userInputCountBeforePrompt === undefined
@@ -1968,23 +1858,19 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
     }),
 
     handleContinuationOnOpenSlot: Effect.fnUntraced(function* (turn, attachedToOpenSlot) {
-      if (!attachedToOpenSlot || baseController.getOpenSlot(turn.nativeThreadId) === undefined) {
+      if (!attachedToOpenSlot || getOpenSlot(turn.nativeThreadId) === undefined) {
         return false;
       }
       yield* host.runtimeCallbackPermit.withPermit(host.reconcileOutlivingSubagents(turn));
-      if (!turn.finalized && baseController.getOpenSlot(turn.nativeThreadId) !== undefined) {
-        yield* host.runtimeCallbackPermit.withPermit(baseController.armQuietProbe(turn));
+      if (!turn.finalized && getOpenSlot(turn.nativeThreadId) !== undefined) {
+        yield* host.runtimeCallbackPermit.withPermit(restartQuietProbe(turn));
         return true;
       }
       return false;
     }),
 
     clearIdleRwakeReplyOpenIfNeeded: (turn, hasDeferredWork) => {
-      if (
-        baseController.isSupported() &&
-        baseController.getOpenSlot(turn.nativeThreadId) === undefined &&
-        !hasDeferredWork
-      ) {
+      if (isSupported() && getOpenSlot(turn.nativeThreadId) === undefined && !hasDeferredWork) {
         turn.replyOpen = false;
       }
     },
@@ -1994,13 +1880,10 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
       let b1Outcome: AcpForegroundIdleOutcomeResult = { kind: "clean" };
       return {
         onSuccess: Effect.fnUntraced(function* (result, superseded) {
-          const releasedSlot = baseController.getReleasedSlotForSequence(turn, sequence);
+          const releasedSlot = getReleasedSlotForSequence(turn, sequence);
           if (releasedSlot !== undefined) {
             handledReleased = true;
-            yield* baseController.handleReleasedPromptSettlement(
-              releasedSlot,
-              Exit.succeed(result),
-            );
+            yield* handleReleasedPromptSettlement(releasedSlot, Exit.succeed(result));
             return;
           }
           if (
@@ -2010,14 +1893,14 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
             result.stopReason !== "cancelled" &&
             result.stopReason !== "error"
           ) {
-            b1Outcome = yield* baseController.readB1OutcomeIfSuperseded(turn);
+            b1Outcome = yield* readB1OutcomeIfSuperseded(turn);
           }
         }),
         onCause: (cause) => {
-          const releasedSlot = baseController.getReleasedSlotForSequence(turn, sequence);
+          const releasedSlot = getReleasedSlotForSequence(turn, sequence);
           return releasedSlot === undefined
             ? Effect.failCause(cause)
-            : baseController.handleReleasedPromptSettlement(releasedSlot, Exit.failCause(cause));
+            : handleReleasedPromptSettlement(releasedSlot, Exit.failCause(cause));
         },
         wasHandledReleased: () => handledReleased,
         mergeHiddenFailure: (outcome) =>

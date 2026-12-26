@@ -42,7 +42,7 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
   const tracked = new Map<string, AcpToolCallState>();
   const ended = new Set<string>();
   const endedDaemons = new Set<string>();
-  let lastActivityAtMs: number | null = null;
+  let lastActivityAtMs = 0;
 
   const syncSession = (sessionId: string): void => {
     if (currentSessionId === sessionId) return;
@@ -50,16 +50,13 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
     tracked.clear();
     ended.clear();
     endedDaemons.clear();
-    lastActivityAtMs = null;
   };
 
   const recordBounded = (target: Set<string>, toolCallId: string): void => {
     if (target.has(toolCallId)) return;
     target.add(toolCallId);
-    while (target.size > ACP_IDLE_PIN_ENDED_CAP) {
-      const oldest = target.values().next().value;
-      if (oldest === undefined) break;
-      target.delete(oldest);
+    if (target.size > ACP_IDLE_PIN_ENDED_CAP) {
+      target.delete(target.values().next().value!);
     }
   };
 
@@ -72,31 +69,21 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
       if (ended.has(toolCallId)) return;
 
       const existing = tracked.get(toolCallId);
-      if (existing !== undefined) {
-        const incomingRawInput = input.toolCall.data.rawInput;
-        if (incomingRawInput === undefined || incomingRawInput === null) {
-          lastActivityAtMs = input.nowMs;
-          return;
-        }
-        const merged = mergeToolCallState(existing, input.toolCall);
-        const normalized = input.normalizeToolCall?.(merged) ?? merged;
-        if (input.toolKeepsSessionAlive(normalized)) {
-          tracked.set(toolCallId, normalized);
-          lastActivityAtMs = input.nowMs;
-        } else {
-          tracked.delete(toolCallId);
-          if (tracked.size === 0) {
-            lastActivityAtMs = null;
-          }
-        }
+      if (
+        existing !== undefined &&
+        (input.toolCall.data.rawInput === undefined || input.toolCall.data.rawInput === null)
+      ) {
+        lastActivityAtMs = input.nowMs;
         return;
       }
 
-      const merged = mergeToolCallState(input.existingTurnTool, input.toolCall);
+      const merged = mergeToolCallState(existing ?? input.existingTurnTool, input.toolCall);
       const normalized = input.normalizeToolCall?.(merged) ?? merged;
       if (input.toolKeepsSessionAlive(normalized)) {
         tracked.set(toolCallId, normalized);
         lastActivityAtMs = input.nowMs;
+      } else {
+        tracked.delete(toolCallId);
       }
     },
 
@@ -106,9 +93,6 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
       recordBounded(ended, toolCallId);
       if (wasTracked) {
         recordBounded(endedDaemons, toolCallId);
-      }
-      if (tracked.size === 0) {
-        lastActivityAtMs = null;
       }
     },
 
@@ -130,7 +114,6 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
         recordBounded(endedDaemons, toolCallId);
       }
       tracked.clear();
-      lastActivityAtMs = null;
     },
 
     reset() {
@@ -138,14 +121,13 @@ export function createAcpIdlePinTracker(): AcpIdlePinTracker {
       tracked.clear();
       ended.clear();
       endedDaemons.clear();
-      lastActivityAtMs = null;
     },
 
     readState(activeSessionId) {
       if (activeSessionId === null || currentSessionId !== activeSessionId || tracked.size === 0) {
         return { active: false };
       }
-      return lastActivityAtMs === null ? { active: true } : { active: true, lastActivityAtMs };
+      return { active: true, lastActivityAtMs };
     },
   };
 }

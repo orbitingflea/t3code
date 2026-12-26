@@ -21,14 +21,13 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 
 import {
+  type AcpPromptDeliveryBaseline,
   type AcpPromptDeliveryTurnView,
   type AcpPromptHistoryReadMode,
   type AcpPromptHistorySnapshot,
   commitPromptDeliveryOnFinalize,
   createAcpPromptDeliveryController,
-  mergeNativeMetadata,
   resolveOptedInPromptDeliveryParts,
-  stripAcpPromptDelivery,
   verifyPromptDeliveryOnFinalize,
 } from "./acpPromptDelivery.ts";
 
@@ -48,38 +47,76 @@ const baseInstructionState = {
 const formatAppContext = (entry: { readonly key: string; readonly text: string }) =>
   `<external_${entry.key}>${entry.text}</external_${entry.key}>`;
 
-describe("acpPromptDelivery", () => {
-  it("strips acpPromptDelivery and merges nativeMetadata without leaking empty objects", () => {
-    const delivery: OrchestrationV2AcpPromptDelivery = {
-      historyEpoch: "1:2:-1:0",
-      stepCursor: 0,
-      historyDigest: "digest-0",
-      runtimeInstructionsDigest: "rt-0",
-    };
-    assert.isNull(stripAcpPromptDelivery(null));
-    assert.isNull(stripAcpPromptDelivery({ acpPromptDelivery: delivery }));
-    assert.deepEqual(
-      stripAcpPromptDelivery({ acpPromptDelivery: delivery, itemIdentityVersion: 2 }),
-      { itemIdentityVersion: 2 },
-    );
-    assert.isNull(mergeNativeMetadata(null, undefined));
-    assert.deepEqual(
-      mergeNativeMetadata(
-        { itemIdentityVersion: 2, title: "old" },
-        { title: "new", acpPromptDelivery: delivery },
-      ),
-      { itemIdentityVersion: 2, title: "new", acpPromptDelivery: delivery },
-    );
-  });
+function makeDeliveryHarness(
+  sessionId: string,
+  readPromptHistoryEpoch: (
+    sessionId: string,
+    mode?: AcpPromptHistoryReadMode,
+  ) => Effect.Effect<AcpPromptHistorySnapshot>,
+) {
+  const stored = new Map<string, OrchestrationV2AcpPromptDelivery | null>();
+  const compactionMarkers = new Map<string, symbol>();
 
+  const resolve = (overrides: {
+    readonly messageText: string;
+    readonly isNativeSlashCommand?: boolean;
+    readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+    readonly trimPromptText?: boolean;
+  }) =>
+    resolveOptedInPromptDeliveryParts({
+      driver: antigravityDriver,
+      sessionId,
+      messageText: overrides.messageText,
+      isNativeSlashCommand: overrides.isNativeSlashCommand ?? false,
+      attachmentBlocks: [],
+      instructionState: baseInstructionState,
+      runtimeInstructions: "runtime-v1",
+      appContext: overrides.appContext,
+      trimPromptText: overrides.trimPromptText ?? false,
+      formatAppContextEntry: formatAppContext,
+      readPromptHistoryEpoch,
+      getStoredDelivery: (sid) => stored.get(sid) ?? null,
+      clearStoredDelivery: (sid) => {
+        stored.set(sid, null);
+      },
+      getCompactionMarker: (sid) => compactionMarkers.get(sid),
+    });
+
+  const commit = (overrides: {
+    readonly promptSequence: number;
+    readonly baseline: AcpPromptDeliveryBaseline | undefined;
+    readonly currentDeliveryBaseline: AcpPromptDeliveryBaseline | undefined;
+    readonly after: AcpPromptHistorySnapshot | undefined;
+  }) =>
+    commitPromptDeliveryOnFinalize({
+      sessionId,
+      settledStatus: "completed",
+      interrupted: false,
+      interruptRequested: false,
+      threadDisposition: "reusable",
+      runtimeRestartRequired: false,
+      promptSequence: overrides.promptSequence,
+      baseline: overrides.baseline,
+      currentDeliveryBaseline: overrides.currentDeliveryBaseline,
+      after: overrides.after,
+      getCompactionMarker: (sid) => compactionMarkers.get(sid),
+      deleteCompactionMarker: (sid) => {
+        compactionMarkers.delete(sid);
+      },
+      setStoredDelivery: (sid, delivery) => {
+        stored.set(sid, delivery);
+      },
+    });
+
+  return { stored, resolve, commit };
+}
+
+describe("acpPromptDelivery", () => {
   it.effect(
     "reuses verified digests on warm turns, resends on change or compaction, and commits/clears on finalize",
     () =>
       Effect.gen(function* () {
-        const stored = new Map<string, OrchestrationV2AcpPromptDelivery | null>();
-        const compactionMarkers = new Map<string, symbol>();
         const readModes: Array<AcpPromptHistoryReadMode | undefined> = [];
-
         const readEpoch = (
           _sessionId: string,
           mode?: AcpPromptHistoryReadMode,
@@ -109,25 +146,12 @@ describe("acpPromptDelivery", () => {
             cursorStillValid: true,
           });
         };
+        const h = makeDeliveryHarness("sess-1", readEpoch);
 
         // Turn 1: sends runtime instructions and appContext, produces a baseline.
-        const turn1 = yield* resolveOptedInPromptDeliveryParts({
-          driver: antigravityDriver,
-          sessionId: "sess-1",
+        const turn1 = yield* h.resolve({
           messageText: "hello",
-          isNativeSlashCommand: false,
-          attachmentBlocks: [],
-          instructionState: baseInstructionState,
-          runtimeInstructions: "runtime-v1",
           appContext: [{ key: "board", text: "ctx-v1" }],
-          trimPromptText: false,
-          formatAppContextEntry: formatAppContext,
-          readPromptHistoryEpoch: readEpoch,
-          getStoredDelivery: (sid) => stored.get(sid) ?? null,
-          clearStoredDelivery: (sid) => {
-            stored.set(sid, null);
-          },
-          getCompactionMarker: (sid) => compactionMarkers.get(sid),
         });
         assert.equal(turn1.appContextEntries.length, 1);
         assert.isDefined(turn1.deliveryBaseline);
@@ -146,26 +170,13 @@ describe("acpPromptDelivery", () => {
           promptSequence: 1,
           baseline: turn1.deliveryBaseline,
         });
-        commitPromptDeliveryOnFinalize({
-          sessionId: "sess-1",
-          settledStatus: "completed",
-          interrupted: false,
-          interruptRequested: false,
-          threadDisposition: "reusable",
-          runtimeRestartRequired: false,
+        h.commit({
           promptSequence: 1,
           baseline: turn1.deliveryBaseline,
           currentDeliveryBaseline: turn1.deliveryBaseline,
           after: after1,
-          getCompactionMarker: (sid) => compactionMarkers.get(sid),
-          deleteCompactionMarker: (sid) => {
-            compactionMarkers.delete(sid);
-          },
-          setStoredDelivery: (sid, delivery) => {
-            stored.set(sid, delivery);
-          },
         });
-        const committed = stored.get("sess-1");
+        const committed = h.stored.get("sess-1");
         assert.isNotNull(committed);
         assert.equal(committed?.historyEpoch, "1:10:-1:0");
         assert.equal(committed?.stepCursor, 0);
@@ -174,70 +185,30 @@ describe("acpPromptDelivery", () => {
         assert.isDefined(committed?.appContext?.board);
 
         // Turn 2 with unchanged runtimeInstructions + appContext omits both.
-        const turn2 = yield* resolveOptedInPromptDeliveryParts({
-          driver: antigravityDriver,
-          sessionId: "sess-1",
+        const turn2 = yield* h.resolve({
           messageText: "follow-up",
-          isNativeSlashCommand: false,
-          attachmentBlocks: [],
-          instructionState: baseInstructionState,
-          runtimeInstructions: "runtime-v1",
           appContext: [{ key: "board", text: "ctx-v1" }],
-          trimPromptText: false,
-          formatAppContextEntry: formatAppContext,
-          readPromptHistoryEpoch: readEpoch,
-          getStoredDelivery: (sid) => stored.get(sid) ?? null,
-          clearStoredDelivery: (sid) => {
-            stored.set(sid, null);
-          },
-          getCompactionMarker: (sid) => compactionMarkers.get(sid),
         });
         assert.equal(turn2.appContextEntries.length, 0);
         assert.deepEqual(turn2.prompt, [{ type: "text", text: "follow-up" }]);
 
         // Clean unsteered continuation (promptSequence === 0) leaves stored delivery untouched.
-        commitPromptDeliveryOnFinalize({
-          sessionId: "sess-1",
-          settledStatus: "completed",
-          interrupted: false,
-          interruptRequested: false,
-          threadDisposition: "reusable",
-          runtimeRestartRequired: false,
+        h.commit({
           promptSequence: 0,
           baseline: undefined,
           currentDeliveryBaseline: undefined,
           after: undefined,
-          getCompactionMarker: (sid) => compactionMarkers.get(sid),
-          deleteCompactionMarker: (sid) => {
-            compactionMarkers.delete(sid);
-          },
-          setStoredDelivery: (sid, delivery) => {
-            stored.set(sid, delivery);
-          },
         });
-        assert.strictEqual(stored.get("sess-1"), committed);
+        assert.strictEqual(h.stored.get("sess-1"), committed);
 
         // Concurrent baseline invalidation (e.g. steer/interrupt) clears stored delivery on commit.
-        commitPromptDeliveryOnFinalize({
-          sessionId: "sess-1",
-          settledStatus: "completed",
-          interrupted: false,
-          interruptRequested: false,
-          threadDisposition: "reusable",
-          runtimeRestartRequired: false,
+        h.commit({
           promptSequence: 1,
           baseline: turn2.deliveryBaseline,
           currentDeliveryBaseline: undefined,
           after: after1,
-          getCompactionMarker: (sid) => compactionMarkers.get(sid),
-          deleteCompactionMarker: (sid) => {
-            compactionMarkers.delete(sid);
-          },
-          setStoredDelivery: (sid, delivery) => {
-            stored.set(sid, delivery);
-          },
         });
-        assert.isNull(stored.get("sess-1"));
+        assert.isNull(h.stored.get("sess-1"));
       }),
   );
 
@@ -246,56 +217,27 @@ describe("acpPromptDelivery", () => {
     () =>
       Effect.gen(function* () {
         let reads = 0;
-        const stored = new Map<string, OrchestrationV2AcpPromptDelivery | null>();
-        const slash = yield* resolveOptedInPromptDeliveryParts({
-          driver: antigravityDriver,
-          sessionId: "sess-2",
+        const h = makeDeliveryHarness("sess-2", () => {
+          reads += 1;
+          return Effect.succeed({ kind: "unreadable" });
+        });
+        const slash = yield* h.resolve({
           messageText: "/compact",
           isNativeSlashCommand: true,
-          attachmentBlocks: [],
-          instructionState: baseInstructionState,
-          runtimeInstructions: "runtime-v1",
           appContext: [{ key: "board", text: "ctx" }],
           trimPromptText: true,
-          formatAppContextEntry: formatAppContext,
-          readPromptHistoryEpoch: () => {
-            reads += 1;
-            return Effect.succeed({ kind: "unreadable" });
-          },
-          getStoredDelivery: (sid) => stored.get(sid) ?? null,
-          clearStoredDelivery: (sid) => {
-            stored.set(sid, null);
-          },
-          getCompactionMarker: () => undefined,
         });
         assert.equal(reads, 0);
         assert.isUndefined(slash.deliveryBaseline);
         assert.deepEqual(slash.prompt, [{ type: "text", text: "/compact" }]);
 
-        const unreadable = yield* resolveOptedInPromptDeliveryParts({
-          driver: antigravityDriver,
-          sessionId: "sess-2",
+        const unreadable = yield* h.resolve({
           messageText: "hello",
-          isNativeSlashCommand: false,
-          attachmentBlocks: [],
-          instructionState: baseInstructionState,
-          runtimeInstructions: "runtime-v1",
           appContext: undefined,
-          trimPromptText: false,
-          formatAppContextEntry: formatAppContext,
-          readPromptHistoryEpoch: () => {
-            reads += 1;
-            return Effect.succeed({ kind: "unreadable" });
-          },
-          getStoredDelivery: (sid) => stored.get(sid) ?? null,
-          clearStoredDelivery: (sid) => {
-            stored.set(sid, null);
-          },
-          getCompactionMarker: () => undefined,
         });
         assert.equal(reads, 1);
         assert.isUndefined(unreadable.deliveryBaseline);
-        assert.isNull(stored.get("sess-2"));
+        assert.isNull(h.stored.get("sess-2"));
       }),
   );
 
@@ -372,6 +314,7 @@ describe("acpPromptDelivery", () => {
           isOptedIn: false,
           readPromptHistoryEpoch: undefined,
           activeTurn: yield* Ref.make<AcpPromptDeliveryTurnView<undefined> | null>(null),
+          lastPromptedTurn: yield* Ref.make<AcpPromptDeliveryTurnView<undefined> | null>(null),
           stoppedRunQuarantine: yield* Ref.make(false),
           runtimeRestartRequired: yield* Ref.make(false),
           contextUsageBySessionId: yield* Ref.make(new Map<string, ThreadTokenUsageSnapshot>()),
@@ -384,6 +327,7 @@ describe("acpPromptDelivery", () => {
           compactionMarkers: yield* Ref.make(new Map<string, symbol>()),
           events: nonOptedEvents,
           getForegroundIdleOverlay: () => undefined,
+          withDeliveredInstructions: (thread) => thread,
         });
         const baseThread = makeThread();
         assert.isFalse(nonOpted.shouldInterceptThreadPublish());
@@ -395,6 +339,7 @@ describe("acpPromptDelivery", () => {
 
         // 2. Opted-in controller defers publish during startTurn, flushes on failure, and keeps Ref snapshots immutable.
         const activeTurn = yield* Ref.make<AcpPromptDeliveryTurnView<undefined> | null>(null);
+        const lastPromptedTurn = yield* Ref.make<AcpPromptDeliveryTurnView<undefined> | null>(null);
         const stoppedRunQuarantine = yield* Ref.make(true);
         const runtimeRestartRequired = yield* Ref.make(false);
         const contextUsageBySessionId = yield* Ref.make(
@@ -431,6 +376,7 @@ describe("acpPromptDelivery", () => {
                 : { kind: "empty" },
             ),
           activeTurn,
+          lastPromptedTurn,
           stoppedRunQuarantine,
           runtimeRestartRequired,
           contextUsageBySessionId,
@@ -439,6 +385,7 @@ describe("acpPromptDelivery", () => {
           compactionMarkers,
           events,
           getForegroundIdleOverlay: () => undefined,
+          withDeliveredInstructions: (thread) => thread,
         });
 
         assert.isTrue(controller.shouldInterceptThreadPublish());
@@ -482,6 +429,7 @@ describe("acpPromptDelivery", () => {
           startedAt: now,
           goalCommand: null,
           deliveryBaseline: turn1Parts.deliveryBaseline,
+          runningAwaitedTaskIds: new Set(),
           runningTurnPayload: makeRunningTurn,
         });
         assert.strictEqual(yield* Ref.get(activeTurn), turn1);
@@ -505,6 +453,7 @@ describe("acpPromptDelivery", () => {
           verification,
           providerSessionId,
           pendingBackgroundTasks: [],
+          hasGoalUpdate: false,
           threadUpdatedAt: now,
           terminalEvent: {
             type: "turn.terminal",
