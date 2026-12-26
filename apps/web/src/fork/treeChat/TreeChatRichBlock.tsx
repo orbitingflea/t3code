@@ -9,6 +9,7 @@ import {
 import { TreeChatRichInteractionContext } from "./TreeChatImageLightbox";
 import {
   computeNiceAxisMax,
+  computeNiceAxisRange,
   richColorCssVar,
   type TreeChatArchitectureBlock,
   type TreeChatBarChartBlock,
@@ -77,8 +78,9 @@ function truncateSvgLabel(label: string, maxChars: number): string {
 }
 
 function formatAxisTick(value: number): string {
-  if (Number.isInteger(value)) return String(value);
-  return Number(value.toFixed(2)).toString();
+  const clean = Object.is(value, -0) ? 0 : value;
+  if (Number.isInteger(clean)) return String(clean);
+  return Number(clean.toFixed(2)).toString();
 }
 
 function BarChartView(props: {
@@ -86,15 +88,21 @@ function BarChartView(props: {
   readonly callbacks: RichItemCallbacks;
 }) {
   const { block, callbacks } = props;
+  const hasNegative = block.series.some((item) => item.value < 0);
   const total = block.series.reduce((sum, item) => sum + item.value, 0) || 1;
-  const maxVal = Math.max(1, ...block.series.map((item) => item.value));
+  const minVal = hasNegative ? Math.min(0, ...block.series.map((item) => item.value)) : 0;
+  const maxVal = hasNegative
+    ? Math.max(0, ...block.series.map((item) => item.value))
+    : Math.max(1, ...block.series.map((item) => item.value));
+  const span = maxVal - minVal || 1;
 
   const W = 388;
   const rowH = 30;
   const padTop = 3;
   const labelW = 144;
   const valueW = 58;
-  const barAreaW = W - labelW - valueW;
+  const trackW = W - labelW - valueW - 8;
+  const zeroX = labelW + ((0 - minVal) / span) * trackW;
   const H = padTop + block.series.length * rowH + 4;
 
   return (
@@ -104,11 +112,21 @@ function BarChartView(props: {
         {block.series.map((item, idx) => {
           const y = padTop + idx * rowH;
           const pct = ((item.value / total) * 100).toFixed(1);
-          const barW = Math.max(4, (item.value / maxVal) * (barAreaW - 8));
+          const rawW = (Math.abs(item.value) / span) * trackW;
+          const barW = hasNegative
+            ? item.value === 0
+              ? 2
+              : Math.min(
+                  item.value < 0 ? zeroX - labelW : labelW + trackW - zeroX,
+                  Math.max(4, rawW),
+                )
+            : Math.max(4, (item.value / maxVal) * trackW);
+          const barX = hasNegative ? (item.value < 0 ? zeroX - barW : zeroX) : labelW;
           const color = richColorCssVar(item.color, idx);
-          const tooltip = `${item.label}: ${item.value}${block.unit} (${pct}%)`;
+          const suffix = hasNegative ? "" : ` (${pct}%)`;
+          const tooltip = `${item.label}: ${item.value}${block.unit}${suffix}`;
           const quotePrefix = block.title.length > 0 ? `${block.title} · ` : "";
-          const quoteText = `${quotePrefix}${item.label}: ${item.value}${block.unit} (${pct}%)`;
+          const quoteText = `${quotePrefix}${item.label}: ${item.value}${block.unit}${suffix}`;
 
           return (
             <g
@@ -123,12 +141,12 @@ function BarChartView(props: {
               <rect
                 x={labelW}
                 y={y + 7}
-                width={barAreaW - 8}
+                width={trackW}
                 height={14}
                 rx={4}
                 fill="var(--tree-rich-track)"
               />
-              <rect x={labelW} y={y + 7} width={barW} height={14} rx={4} fill={color} />
+              <rect x={barX} y={y + 7} width={barW} height={14} rx={4} fill={color} />
               <text
                 x={W - 2}
                 y={y + 19}
@@ -142,6 +160,17 @@ function BarChartView(props: {
             </g>
           );
         })}
+        {hasNegative ? (
+          <line
+            x1={zeroX}
+            y1={padTop + 4}
+            x2={zeroX}
+            y2={H - 6}
+            stroke="var(--muted-foreground)"
+            strokeOpacity={0.5}
+            strokeWidth={1}
+          />
+        ) : null}
       </svg>
       {block.note ? (
         <p className="mt-1.5 mb-0 text-xs leading-snug text-muted-foreground">{block.note}</p>
@@ -156,8 +185,10 @@ function LineChartView(props: {
 }) {
   const { block, callbacks } = props;
   const allVals = block.series.flatMap((series) => series.values);
-  const rawMax = Math.max(0, ...allVals);
-  const niceMax = computeNiceAxisMax(rawMax, 4);
+  const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
+  const rawMax = allVals.length > 0 ? Math.max(...allVals) : 0;
+  const axis = computeNiceAxisRange(rawMin, rawMax, 4);
+  const axisSpan = axis.max - axis.min || 1;
 
   const W = 388;
   const H = 156;
@@ -171,7 +202,7 @@ function LineChartView(props: {
   const xCount = block.xLabelItems.length;
   const xAt = (index: number) =>
     xCount <= 1 ? padL + plotW / 2 : padL + (index / (xCount - 1)) * plotW;
-  const yAt = (value: number) => padT + plotH - (Math.max(0, value) / niceMax) * plotH;
+  const yAt = (value: number) => padT + plotH - ((value - axis.min) / axisSpan) * plotH;
   const quotePrefix = block.title.length > 0 ? `${block.title} · ` : "";
 
   return (
@@ -189,12 +220,20 @@ function LineChartView(props: {
         ))}
       </div>
       <svg className={RICH_SVG_CLASS} viewBox={`0 0 ${W} ${H}`} height={H}>
-        {[0, 1, 2, 3, 4].map((step) => {
-          const val = (niceMax * step) / 4;
-          const y = padT + plotH - (step / 4) * plotH;
+        {axis.ticks.map((val) => {
+          const y = yAt(val);
+          const isZeroLine = axis.min < 0 && val === 0;
           return (
-            <g key={step}>
-              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--border)" strokeWidth={1} />
+            <g key={val}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={W - padR}
+                y2={y}
+                stroke={isZeroLine ? "var(--muted-foreground)" : "var(--border)"}
+                strokeOpacity={isZeroLine ? 0.5 : 1}
+                strokeWidth={1}
+              />
               <text
                 x={padL - 6}
                 y={y + 4}
@@ -269,18 +308,34 @@ function GroupedBarView(props: {
   readonly callbacks: RichItemCallbacks;
 }) {
   const { block, callbacks } = props;
-  const allVals = block.series.flatMap((series) => series.values);
-  const rawMax = Math.max(0, ...allVals);
-  const maxVal = block.max ?? computeNiceAxisMax(rawMax, 4);
+  const allVals = block.series
+    .flatMap((series) => series.values)
+    .filter((value): value is number => value !== null);
+  const rawMin = allVals.length > 0 ? Math.min(...allVals) : 0;
+  const rawMax = allVals.length > 0 ? Math.max(...allVals) : 0;
+  const hasNegative = rawMin < 0;
+  const axis = hasNegative
+    ? computeNiceAxisRange(
+        rawMin,
+        block.max !== undefined ? Math.max(block.max, rawMax) : rawMax,
+        4,
+      )
+    : (() => {
+        const maxVal = block.max ?? computeNiceAxisMax(Math.max(0, rawMax), 4);
+        return { min: 0, max: maxVal, ticks: [0, maxVal * 0.5, maxVal] };
+      })();
+  const axisSpan = axis.max - axis.min || 1;
 
   const W = 388;
   const H = 160;
-  const padL = 36;
+  const padL = hasNegative ? 42 : 36;
   const padR = 8;
   const padT = 10;
   const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  const yAt = (value: number) => padT + plotH - ((value - axis.min) / axisSpan) * plotH;
+  const zeroY = yAt(0);
 
   const catCount = Math.max(1, block.categoryItems.length);
   const groupW = plotW / catCount;
@@ -305,12 +360,20 @@ function GroupedBarView(props: {
         ))}
       </div>
       <svg className={RICH_SVG_CLASS} viewBox={`0 0 ${W} ${H}`} height={H}>
-        {[0, 0.5, 1].map((frac) => {
-          const tick = maxVal * frac;
-          const y = padT + plotH - frac * plotH;
+        {axis.ticks.map((tick) => {
+          const y = yAt(tick);
+          const isZeroLine = hasNegative && tick === 0;
           return (
-            <g key={frac}>
-              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--border)" strokeWidth={1} />
+            <g key={tick}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={W - padR}
+                y2={y}
+                stroke={isZeroLine ? "var(--muted-foreground)" : "var(--border)"}
+                strokeOpacity={isZeroLine ? 0.5 : 1}
+                strokeWidth={1}
+              />
               <text
                 x={padL - 6}
                 y={y + 4}
@@ -338,10 +401,11 @@ function GroupedBarView(props: {
                 {truncateSvgLabel(category.label, 12)}
               </text>
               {block.series.map((series, seriesIdx) => {
-                const val = series.values[category.index] ?? 0;
-                const bh = Math.max(2, (val / maxVal) * plotH);
+                const val = series.values[category.index] ?? null;
+                if (val === null) return null;
+                const bh = Math.max(2, (Math.abs(val) / axisSpan) * plotH);
                 const bx = gx + innerPad + seriesIdx * (barW + barGap);
-                const by = padT + plotH - bh;
+                const by = val < 0 ? zeroY : zeroY - bh;
                 const color = richColorCssVar(series.color, seriesIdx);
                 const suffix = block.max !== undefined ? ` / ${block.max}` : block.unit;
                 const tooltip = `${series.name} · ${category.label}: ${val}${suffix}`;
@@ -610,6 +674,14 @@ function CodeDiffView(props: {
               </div>
             );
           })}
+          {block.truncatedLineCount !== undefined && block.truncatedLineCount > 0 ? (
+            <div
+              data-slot="tree-chat-diff-truncated"
+              className="border-t border-border px-2 py-1 text-2xs text-muted-foreground"
+            >
+              {`… ${block.truncatedLineCount} more ${block.truncatedLineCount === 1 ? "line" : "lines"} omitted`}
+            </div>
+          ) : null}
         </div>
         <div data-slot="tree-chat-diff-fade" aria-hidden="true" />
       </div>

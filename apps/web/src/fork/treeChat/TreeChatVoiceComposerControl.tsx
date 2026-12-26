@@ -564,8 +564,9 @@ function TreeChatVoiceComposerFields({
       });
     },
   );
-  const attachAudio = useStableCallback((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) =>
-    runPendingVoice(wav, signal, readLiveVoiceSnapshot, submitVoice),
+  const attachAudio = useStableCallback(
+    (wav: Uint8Array<ArrayBuffer>, _addition: unknown, signal: AbortSignal) =>
+      runPendingVoice(wav, signal, readLiveVoiceSnapshot, submitVoice),
   );
   const dictationContext =
     target.kind === "reply"

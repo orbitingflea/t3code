@@ -13,7 +13,10 @@ interface SpawnRequest {
   };
 }
 
-type WorkerRequest = { readonly _tag: "Close" } | SpawnRequest;
+type WorkerRequest =
+  | { readonly _tag: "Close" }
+  | { readonly _tag: "Ref"; readonly id: number; readonly referenced: boolean }
+  | SpawnRequest;
 
 interface SocketWithHandle extends NodeNet.Socket {
   readonly _handle?: {
@@ -76,8 +79,11 @@ function runWorker(
       });
     });
 
-  // Each command that dies with the server, by pid, with the process or group that kills it.
-  const owned = new Map<number, { child: NodeChildProcess.ChildProcess; target: number }>();
+  // Each command that dies with the server, by request id, with the process or group that kills it.
+  const owned = new Map<
+    number,
+    { child: NodeChildProcess.ChildProcess; pid: number; target: number; referenced: boolean }
+  >();
   let closing = false;
   let disconnected = false;
 
@@ -87,9 +93,23 @@ function runWorker(
     } catch {}
   };
 
-  const release = (pid: number) => {
-    owned.get(pid)?.child.unref();
-    owned.delete(pid);
+  const releaseById = (id: number, referenced: boolean) => {
+    const entry = owned.get(id);
+    if (entry === undefined) return;
+    entry.referenced = referenced;
+    if (referenced) entry.child.ref();
+    else entry.child.unref();
+  };
+
+  const releaseByPid = (pid: number) => {
+    for (const [id, entry] of owned) {
+      if (entry.pid === pid) {
+        entry.referenced = false;
+        entry.child.unref();
+        owned.delete(id);
+        break;
+      }
+    }
   };
 
   const spawn = async (
@@ -123,12 +143,12 @@ function runWorker(
         const pid = child.pid!;
         const target = options.detached ? -pid : pid;
         if (disconnected && !closing) kill(target);
-        else owned.set(pid, { child, target });
+        else owned.set(id, { child, pid, target, referenced: true });
         send({ _tag: "Spawned", id, pid });
       });
       child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }));
       child.on("exit", (code, signal) => {
-        owned.delete(child.pid!);
+        owned.delete(id);
         send({ _tag: "Exit", id, code, signal });
       });
     } catch (error) {
@@ -146,15 +166,19 @@ function runWorker(
   process.on("disconnect", () => {
     disconnected = true;
     if (closing) return;
-    for (const { target } of owned.values()) kill(target);
+    for (const { target, referenced } of owned.values()) {
+      if (referenced) kill(target);
+    }
   });
 
   process.once("message", ({ socketPath, token }: InitMessage) => {
     process.on("message", (request: WorkerRequest) => {
       if (request._tag === "Close") {
         closing = true;
+      } else if (request._tag === "Ref") {
+        releaseById(request.id, request.referenced);
       } else if (request.command === RELEASE_COMMAND) {
-        release(Number(request.args[0]));
+        releaseByPid(Number(request.args[0]));
         send({ _tag: "Error", id: request.id, error: { message: "released", code: "ENOENT" } });
       } else {
         void spawn(socketPath, token, request);

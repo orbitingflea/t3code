@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -63,6 +64,7 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
@@ -307,6 +309,82 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     } finally {
       Reflect.deleteProperty(navigator, "userActivation");
       open.mockRestore();
+    }
+  });
+
+  it("connects and handles open-link inside a thread pop-out window", async () => {
+    const target = "https://app.t3.codes/threads/environment/other-thread";
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+addEventListener("message", (event) => {
+  if (event.data === "tap") parent.postMessage({ jsonrpc: "2.0", id: "link", method: "ui/open-link", params: { url: ${JSON.stringify(target)} } }, "*");
+  else if (event.data?.id === "init") ${sizeChanged(260)}
+  else if (event.data?.id === "link") parent.postMessage({ answered: event.data }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const popout = document.createElement("iframe");
+    document.body.append(popout);
+    using _popout = { [Symbol.dispose]: () => popout.remove() };
+    const popoutWindow = popout.contentWindow;
+    if (popoutWindow === null) throw new Error("expected pop-out iframe window");
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <McpAppFrame
+            environmentId={EnvironmentId.make("environment")}
+            threadId={ThreadId.make("thread")}
+            conversationThreadId={ThreadId.make("thread")}
+            itemId={TurnItemId.make("item")}
+            revision="1"
+            app={{
+              attachmentId: "attachment",
+              server: "Demo",
+              tool: "show",
+              resourceUri: "ui://demo/app",
+            }}
+            onSendMessage={undefined}
+          />
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+    );
+    const frame = popoutWindow.document.querySelector<HTMLIFrameElement>(
+      'iframe[title="Demo app"]',
+    );
+    if (frame === null) throw new Error("expected MCP app iframe in pop-out");
+    const row = frame.parentElement!.parentElement!;
+    await vi.waitFor(() => expect(row.style.height).toBe("260px"));
+
+    const answered = new Promise<{ readonly result?: unknown; readonly error?: unknown }>(
+      (resolve) => {
+        const onMessage = (event: MessageEvent) => {
+          if (!event.data?.answered) return;
+          popoutWindow.removeEventListener("message", onMessage);
+          resolve(event.data.answered);
+        };
+        popoutWindow.addEventListener("message", onMessage);
+      },
+    );
+    popout.focus();
+    frame.contentWindow!.focus();
+    expect(popoutWindow.document.activeElement).toBe(frame);
+    Object.defineProperty(popoutWindow.navigator, "userActivation", {
+      configurable: true,
+      value: { isActive: true, hasBeenActive: true },
+    });
+    expect(popoutWindow.navigator.userActivation?.isActive).toBe(true);
+    try {
+      frame.contentWindow!.postMessage("tap", "*");
+      const reply = await answered;
+      expect(reply.error).toBeUndefined();
+    } finally {
+      Reflect.deleteProperty(popoutWindow.navigator, "userActivation");
     }
   });
 });

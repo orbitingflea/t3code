@@ -606,6 +606,13 @@ export function WorkflowInbox({
     if (primary === null) return closeLinked();
     // The opener belonged to the row being left.
     openedFrom.current = null;
+    if (
+      row.runId === selectedRunId &&
+      showsReference(shownTab, primary) &&
+      !("thread" in shownTab && shownTab.env !== undefined)
+    ) {
+      return;
+    }
     onOpenReference(row.runId, primary, null);
   };
 

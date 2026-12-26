@@ -1,6 +1,7 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
+import { watchBack } from "./components/ui/open-popups";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 import { focusedThreadPopout } from "./threadPopoutStore";
 
@@ -304,6 +305,7 @@ export function showContextMenuFallback<T extends string>(
         : null;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
+    const backWatchStack: Array<() => void> = [];
     const safePolygonByLevel: Array<SubmenuSafePolygon | undefined> = [];
     let isDisposed = false;
     let canDismissFromPointer = false;
@@ -325,6 +327,7 @@ export function showContextMenuFallback<T extends string>(
         return;
       }
       isDisposed = true;
+      for (const stopWatchingBack of backWatchStack) stopWatchingBack();
       stopSafePolygonFromLevel(0);
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
@@ -392,14 +395,9 @@ export function showContextMenuFallback<T extends string>(
         case "ArrowLeft":
           if (level === 0) return;
         // Fall through to cancel this submenu only.
-        case "Escape": {
-          const parent = submenuTriggerStack[level];
-          if (parent) {
-            parent.focus({ preventScroll: true });
-            closeMenusFromLevel(level);
-          } else cleanup(null);
+        case "Escape":
+          closeMenu(level);
           break;
-        }
         case "Tab":
           // Tab closes the menu and continues from the element that opened it.
           cleanup(null);
@@ -446,8 +444,17 @@ export function showContextMenuFallback<T extends string>(
       }
       while (menuStack.length > level) {
         submenuTriggerStack.pop()?.setAttribute("aria-expanded", "false");
+        backWatchStack.pop()?.();
         menuStack.pop()?.remove();
       }
+    };
+
+    const closeMenu = (level: number) => {
+      const parent = submenuTriggerStack[level];
+      if (parent) {
+        parent.focus({ preventScroll: true });
+        closeMenusFromLevel(level);
+      } else cleanup(null);
     };
 
     const openMenu = (
@@ -765,6 +772,7 @@ export function showContextMenuFallback<T extends string>(
       ownerDocument.body.appendChild(menu);
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
+      backWatchStack[level] = watchBack(() => closeMenu(level));
 
       requestAnimationFrame(() => {
         if (!parentTrigger) {

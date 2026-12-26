@@ -405,6 +405,22 @@ export function restoreCodeScroll(
   };
 }
 
+/** Saves the code view's current offset on unmount before a pending scroll event fires. */
+export function saveCodeScroll(
+  positionKey: string | null,
+  state: CodeScrollState,
+  revealLine: number | null,
+  revealRequestId: number,
+): void {
+  codeScrollPositions.set(positionKey, {
+    scrollTop: state.scrollTop,
+    handledRevealKey:
+      state.handledRequestId === revealRequestId && state.revealedScrollTop !== state.scrollTop
+        ? codeRevealKey(revealLine, revealRequestId)
+        : null,
+  });
+}
+
 const pendingCodeRestores = new WeakMap<CodeScrollState, number>();
 
 /** Saves the mounted code view's offset on scroll and retries streamed restores until content fits. */

@@ -782,6 +782,33 @@ it.effect("reads the project's own repository when the server inherited GIT_DIR"
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("hands a worktree created ahead to the next thread, or deletes it", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    const options = { worktreesDirectory: yield* makeTmpDir() };
+    const { initialBranch: refName } = yield* initRepoWithCommit(cwd);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const createAhead = Effect.gen(function* () {
+      const ready = yield* Deferred.make<string>();
+      const progress = { onWorktreeClaimed: (path: string) => Deferred.succeed(ready, path) };
+      const fiber = yield* driver
+        .createWorktree({ cwd, refName, path: null, ahead: true }, { ...options, progress })
+        .pipe(Effect.forkChild);
+      return { fiber, path: yield* Deferred.await(ready) };
+    });
+    const used = yield* createAhead;
+    const input = { cwd, refName, newRefName: "topic", path: null };
+    const { worktree } = yield* driver.createWorktree(input, options);
+    assert.isFalse(NodeFS.existsSync(used.path));
+    assert.equal(yield* git(worktree.path, ["status", "--porcelain", "--branch"]), "## topic");
+    yield* Fiber.join(used.fiber);
+
+    const unused = yield* createAhead;
+    yield* Fiber.interrupt(unused.fiber);
+    assert.isFalse(NodeFS.existsSync(unused.path));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
 it.effect("starts a worktree from a branch that shares its name with a tag", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1619,6 +1646,138 @@ it.effect("lists only current working tree roots of the requested repository", (
         [checkout],
       );
       assert.deepEqual(probed, [checkout]);
+    }),
+  ).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(36))(
+  "validates linked worktrees with newlines in their paths",
+  () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const linked = path.join(yield* makeTmpDir(), "linked\ncheckout");
+      yield* git(cwd, ["worktree", "add", "--detach", linked]);
+      assert.deepEqual(yield* driver.listWorktreePaths(cwd), [cwd, linked]);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, linked), linked);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const outside = yield* makeTmpDir();
+      const alias = path.join(outside, "alias");
+      yield* fileSystem.symlink(linked, alias);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, alias), linked);
+      assert.isNull(yield* driver.findWorktreePath(cwd, outside));
+      assert.isNull(yield* driver.findWorktreePath(cwd, path.join(outside, "missing")));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("reads worktrees from git that rejects worktree list -z", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // Git before 2.36 has no `worktree list -z` and exits with a usage error.
+      const oldGitSpawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return yield* Effect.die("expected a standard Git command");
+          }
+          if (command.args.includes("worktree") && command.args.includes("-z")) {
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(129)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(129),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr: Stream.encodeText(Stream.make("error: unknown switch `z'")),
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }
+          return yield* delegate.spawn(command);
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, oldGitSpawner),
+      );
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, driver));
+      const worktreePath = NodeFS.realpathSync.native(yield* makeTmpDir());
+      yield* git(cwd, ["worktree", "add", "-b", "feature/old-git", worktreePath]).pipe(
+        Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+      );
+
+      const refs = yield* driver.listRefs({ cwd, refresh: true });
+      const listedPath = refs.refs.find((ref) => ref.name === "feature/old-git")?.worktreePath;
+      assert.equal(listedPath && NodeFS.realpathSync.native(listedPath), worktreePath);
+
+      const paths = yield* driver.listWorktreePaths(cwd);
+      assert.include(
+        paths.map((listed) => NodeFS.realpathSync.native(listed)),
+        worktreePath,
+      );
+    }),
+  ).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("lists worktrees when git worktree list output exceeds 1 MB", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const pathService = yield* Path.Path;
+      const root = yield* makeTmpDir("git-worktrees-large-list-");
+      const metadata = pathService.join(root, "metadata");
+      const checkout = pathService.join(root, "checkout");
+      const adminDir = pathService.join(metadata, "worktrees", "checkout");
+      yield* fileSystem.makeDirectory(adminDir, { recursive: true });
+      yield* fileSystem.makeDirectory(checkout, { recursive: true });
+      yield* fileSystem.writeFileString(
+        pathService.join(adminDir, "gitdir"),
+        `${pathService.join(checkout, ".git")}\n`,
+      );
+      const paddingEntry = `worktree ${pathService.join(root, "p".repeat(200))}\0prunable gitdir file points to non-existent location`;
+      const largeList = `${Array.from({ length: 5_000 }, () => paddingEntry).join("\0\0")}\0\0worktree ${checkout}\0detached\0\0`;
+      assert.isAbove(Buffer.byteLength(largeList), 1_000_000);
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return Effect.die("expected a standard Git command");
+        }
+        if (command.args.includes("worktree")) {
+          return Effect.succeed(makeSuccessfulHandle(largeList));
+        }
+        if (command.args.includes("--show-toplevel")) {
+          return Effect.succeed(
+            makeSuccessfulHandle(`false\ntrue\n${checkout}\n${metadata}\n${adminDir}\n`),
+          );
+        }
+        if (command.args.includes("--git-common-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
+        }
+        return Effect.die("unexpected Git command");
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout]);
     }),
   ).pipe(
     Effect.provide(
@@ -3270,6 +3429,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["commit", "-m", "add source file"]);
         yield* git(cwd, ["config", "core.splitIndex", "true"]);
         yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
         yield* git(cwd, ["update-index", "--split-index"]);
         const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
         const indexHashBefore = yield* git(cwd, ["hash-object", indexPath]);
@@ -3280,6 +3440,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const sharedIndexesBefore = (yield* fileSystem.readDirectory(gitDir))
           .filter((entry) => entry.startsWith("sharedindex."))
           .sort();
+        assert.isNotEmpty(sharedIndexesBefore);
         yield* fileSystem.rename(
           pathService.join(cwd, "before.ts"),
           pathService.join(cwd, "after.ts"),
@@ -4612,6 +4773,145 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.equal(yield* packCount, "2");
         }),
+    );
+
+    it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        // A fetch of 100 objects or more leaves a pack, as each of these commits does.
+        const pileUpPacks = Effect.forEach(Array.from({ length: 51 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
+          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
+        );
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const repackStarted = yield* Deferred.make<void>();
+        const releaseRepack = yield* Deferred.make<void>();
+        const repackExits = yield* Queue.unbounded<number>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--geometric=2")
+            ) {
+              return yield* delegate.spawn(command);
+            }
+            yield* Deferred.succeed(repackStarted, undefined);
+            yield* Deferred.await(releaseRepack);
+            const handle = yield* delegate.spawn(command);
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* pileUpPacks;
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+
+        const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
+        yield* Deferred.await(repackStarted);
+        assert.equal((yield* Fiber.join(status)).behindCount, 1);
+        yield* Deferred.succeed(releaseRepack, undefined);
+        assert.equal(yield* Queue.take(repackExits), 0);
+        assert.isAtMost(yield* packCount, 2);
+
+        // A repack that cannot get under the limit must not run again on every poll.
+        yield* pileUpPacks;
+        yield* TestClock.adjust("1 minute");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.isAtLeast(yield* packCount, 51);
+        yield* TestClock.adjust("1 hour");
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(repackExits), 0);
+        assert.isAtMost(yield* packCount, 2);
+        yield* git(cwd, ["fsck", "--strict"]);
+      }),
+    );
+
+    // regression: #65257 comparing the versions of a large file took gigabytes and never finished
+    it.effect.each([
+      { name: "packs versions of a large file without comparing them", own: null, deltas: 1 },
+      { name: "keeps the user's own core.bigFileThreshold", own: "100m", deltas: 2 },
+    ])("background repack $name", ({ own, deltas }, ctx) =>
+      Effect.gen(function* () {
+        if (!gitAtLeast(41))
+          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* Effect.forEach(Array.from({ length: 51 }), () =>
+          git(cwd, ["commit", "--allow-empty", "-m", "fetched"]).pipe(
+            Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
+          ),
+        );
+        yield* git(cwd, ["push", "origin", "HEAD"]);
+        if (own !== null) yield* git(cwd, ["config", "core.bigFileThreshold", own]);
+
+        // Two versions each of a small and a large file, left as loose objects.
+        const file = NodePath.join(yield* makeTmpDir("git-versions-"), "version");
+        for (const size of [64 * 1024, 6 * 1024 * 1024]) {
+          for (const version of ["1", "2"]) {
+            NodeFS.writeFileSync(
+              file,
+              Buffer.alloc(size, "a line of the log\n").fill(version, 0, 1),
+            );
+            yield* git(cwd, ["hash-object", "-w", "--no-filters", file]);
+          }
+        }
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const repackExits = yield* Queue.unbounded<number>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--geometric=2")
+            ) {
+              return handle;
+            }
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(repackExits), 0);
+
+        assert.match(yield* git(cwd, ["count-objects", "-v"]), /^count: 0$/m);
+        const packDir = NodePath.join(cwd, ".git", "objects", "pack");
+        const packs = NodeFS.readdirSync(packDir).filter((name) => name.endsWith(".idx"));
+        const objects = yield* git(cwd, [
+          "verify-pack",
+          "-v",
+          ...packs.map((name) => NodePath.join(packDir, name)),
+        ]);
+        // Only an object stored as a delta lists its depth and base.
+        assert.lengthOf(objects.match(/^\w+ blob( +\d+){4} \w+$/gm) ?? [], deltas);
+      }),
     );
 
     // regression: #63378 the background index named a running repack's temporary pack
@@ -6409,7 +6709,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         yield* Effect.addFinalizer(() => Effect.sync(() => rmdir.mockRestore()));
 
-        assert.throws(() => removeWorktreeContents(worktreePath), /older copies are in/);
+        const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+        assert.throws(
+          () => removeWorktreeContents(worktreePath, mark, process.pid),
+          /older copies are in/,
+        );
 
         const read = (...parts: string[]) => fs.readFileSync(pathService.join(...parts), "utf8");
         assert.equal(fs.readFileSync(log, "utf8"), "newer\n");
@@ -6421,6 +6725,70 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(read(parent, aside, "logs", "dev.log"), "older\n");
         assert.equal(read(parent, aside, "logs", "cache", "entry"), "older\n");
       }),
+    );
+
+    it.effect("removes a worktree on a disk with no room for a new folder", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "finished");
+        const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+        const files = [".git", "README.md", "src/index.ts"];
+        for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const { mkdirSync, mkdtempSync } = fs;
+        // A new folder needs a free block, and there is none until a file is gone.
+        const needBlock = () => {
+          if (files.every((file) => fs.existsSync(pathService.join(worktreePath, file))))
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        };
+        const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
+          needBlock();
+          return mkdirSync(path, options);
+        });
+        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation((prefix) => {
+          needBlock();
+          return mkdtempSync(prefix);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mkdir.mockRestore();
+            mkdtemp.mockRestore();
+          }),
+        );
+
+        removeWorktreeContents(worktreePath, mark, process.pid);
+
+        assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+      }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "loses nothing when the disk fills during a removal that cannot finish",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          const files = [".git", "README.md", "build/out.txt", "src/index.ts"];
+          for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+          const fs = process.getBuiltinModule("node:fs");
+          const blocked = pathService.join(worktreePath, "build");
+          fs.chmodSync(blocked, 0o555);
+          const { mkdirSync } = fs;
+          const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
+            if (/removing-[^/]+\/./.test(String(path)))
+              throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+            return mkdirSync(path, options);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => mkdir.mockRestore()));
+
+          assert.throws(() => removeWorktreeContents(worktreePath, mark, process.pid), /EACCES/);
+          fs.chmodSync(blocked, 0o755);
+
+          for (const file of files)
+            assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
+          assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["busy"]);
+        }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>

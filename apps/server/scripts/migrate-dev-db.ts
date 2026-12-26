@@ -20,6 +20,7 @@ import * as Flag from "effect/cli/Flag";
 
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
+import { runForkSqliteStartup } from "../src/fork/sqliteStartup.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -779,7 +780,9 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
         const sql = yield* SqlClient.SqlClient;
         yield* sql.unsafe("PRAGMA foreign_keys = ON").unprepared;
         yield* forgetPeerLinksPreviewHistory();
-        return yield* runMigrations();
+        const executed = yield* runMigrations();
+        yield* runForkSqliteStartup();
+        return executed;
       }).pipe(
         Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
         wrapPhase("migrate", snapshotPath),

@@ -305,6 +305,7 @@ export interface AcpForegroundIdlePromptSettlementTracker {
     T extends {
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
+      readonly blankReply?: boolean;
       readonly resumeWith?: string;
     },
   >(
@@ -314,6 +315,7 @@ export interface AcpForegroundIdlePromptSettlementTracker {
     | {
         readonly failure: OrchestrationV2ProviderFailure;
         readonly threadDisposition: "reusable" | "broken";
+        readonly blankReply?: undefined;
         readonly resumeWith?: undefined;
       }
     | undefined;

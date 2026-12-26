@@ -98,13 +98,15 @@ export const readThreadEventSequence = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
 ) {
-  const rows = yield* sql<{ readonly max_sequence: number }>`
-    SELECT COALESCE(MAX(sequence), 0) AS max_sequence
+  const rows = yield* sql<{ readonly sequence: number }>`
+    SELECT sequence
     FROM orchestration_events
     WHERE aggregate_kind = 'thread'
       AND stream_id = ${threadId}
+    ORDER BY stream_version DESC
+    LIMIT 1
   `;
-  return rows[0]?.max_sequence ?? 0;
+  return rows[0]?.sequence ?? 0;
 });
 
 /** Returns true when no allowlist is set, or when the thread is listed at its current event sequence. */

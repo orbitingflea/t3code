@@ -131,15 +131,20 @@ export function selectQuotaForecast(
   preferences: QuotaForecastPreferences,
   { budgets, loading }: QuotaForecastBudgets,
 ) {
+  const horizon = HORIZON_BY_LABEL[preferences.horizon];
   const accounts = collectLimitAccounts(presentations);
-  const available = FORECAST_PROVIDERS.find((item) =>
+  const available = FORECAST_PROVIDERS.find(
+    (p) =>
+      extractLiveForecastAccounts(presentations, p.id, horizon.windowKind, undefined, 0).length > 0,
+  )?.id;
+  const anyProvider = FORECAST_PROVIDERS.find((item) =>
     accounts.some((account) => account.driver === item.driver && !account.limits.unavailable),
   )?.id;
   const { provider: saved } = preferences;
   const savedIsBudget = saved?.startsWith(BUDGET_KEY_PREFIX) === true;
   const savedBudget = savedIsBudget
     ? (budgets.find((entry) => budgetKey(entry) === saved) ??
-      budgets.find((entry) => legacyBudgetKey(entry.budget) === saved))
+      (loading ? undefined : budgets.find((entry) => legacyBudgetKey(entry.budget) === saved)))
     : undefined;
   const savedBudgetMissing = savedIsBudget && savedBudget === undefined;
   const savedBudgetEnvKey = savedIsBudget ? saved.slice(BUDGET_KEY_PREFIX.length) : "";
@@ -149,7 +154,7 @@ export function selectQuotaForecast(
       savedBudgetEnvKey.startsWith(`${encodeURIComponent(id)}:`),
     );
   const waitingForBudget = savedBudgetMissing && savedBudgetInScope && loading;
-  const firstKey = available ?? (budgets[0] ? budgetKey(budgets[0]) : null);
+  const firstKey = available ?? (anyProvider || !budgets[0] ? null : budgetKey(budgets[0]));
   const key =
     (savedBudget
       ? budgetKey(savedBudget)
@@ -157,6 +162,7 @@ export function selectQuotaForecast(
         ? null
         : saved) ??
     firstKey ??
+    anyProvider ??
     "claude";
   const duplicateBudgetLabels = new Set(
     budgets
@@ -168,7 +174,6 @@ export function selectQuotaForecast(
     const envLabel = presentations.get(entry.environmentId)?.entry.target.label;
     return envLabel ? `${entry.budget.label} · ${envLabel}` : entry.budget.label;
   };
-  const horizon = HORIZON_BY_LABEL[preferences.horizon];
   const environmentId = poolEnvironment(presentations);
   return {
     /** The provider or budget on screen; `waitingForBudget` when its budget has not loaded. */

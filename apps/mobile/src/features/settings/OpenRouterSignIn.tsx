@@ -6,7 +6,7 @@ import {
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppState, TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -35,6 +35,9 @@ export function OpenRouterSignIn({
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  const abort = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort in-flight sign-in requests on unmount.
+  useEffect(() => () => abort.current?.abort(), []);
 
   const start = async () => {
     setError("");
@@ -57,7 +60,8 @@ export function OpenRouterSignIn({
     // Asks about this sign-in, not whether a key exists, so replacing a saved key works too.
     const subscription = AppState.addEventListener("change", (appState) => {
       if (appState !== "active") return;
-      void runSpeech(getOpenRouterSignInStatus(prepared, waitingFor)).then(
+      const signal = (abort.current ?? (abort.current = new AbortController())).signal;
+      void runSpeech(getOpenRouterSignInStatus(prepared, waitingFor), signal).then(
         ({ status }) => {
           if (status === "signed-in") return onSignedIn();
           if (status === "pending") return;
@@ -80,8 +84,9 @@ export function OpenRouterSignIn({
 
   const finish = async (state: string) => {
     setError("");
+    const signal = (abort.current ?? (abort.current = new AbortController())).signal;
     try {
-      await runSpeech(finishOpenRouterSignIn(prepared, state, code.trim()));
+      await runSpeech(finishOpenRouterSignIn(prepared, state, code.trim()), signal);
       onSignedIn();
     } catch (cause) {
       if (isOpenRouterSignInError(cause)) {
