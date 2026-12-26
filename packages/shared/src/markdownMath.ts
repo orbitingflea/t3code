@@ -1,10 +1,14 @@
 /// <reference types="mdast-util-to-hast" />
-import type { Root } from "mdast";
+import type { Nodes, PhrasingContent, Root } from "mdast";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
-import { literalFileLinkLabel } from "./markdownLinks.ts";
+import {
+  decodeMarkdownString,
+  literalFileLinkLabel,
+  UNFINISHED_DRIVE_PATH,
+} from "./markdownLinks.ts";
 
 const mathParser = unified()
   .use(remarkParse)
@@ -12,13 +16,55 @@ const mathParser = unified()
   .use(remarkMath, { singleDollarTextMath: true })
   .freeze();
 
+const plainMarkdownParser = unified().use(remarkParse).use(remarkGfm).freeze();
+const ESCAPED_LABEL_CHAR = /\\([!-/:-@[-`{-~])/g;
+
+function restoreBracketMathInPhrasing(children: PhrasingContent[], markdown: string): boolean {
+  let changed = false;
+  const next: PhrasingContent[] = [];
+  for (const child of children) {
+    let replacement: PhrasingContent = child;
+    if (child.type === "inlineMath") {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      if (start !== undefined && end !== undefined) {
+        const authored = markdown.slice(start, end);
+        if (authored.startsWith("\\[") && authored.endsWith("\\]")) {
+          replacement = {
+            type: "text",
+            value: decodeMarkdownString(authored),
+            ...(child.position ? { position: child.position } : {}),
+          };
+          changed = true;
+        }
+      }
+    } else if ("children" in child && child.type !== "link" && child.type !== "linkReference") {
+      if (restoreBracketMathInPhrasing(child.children, markdown)) changed = true;
+    }
+    const previous = next.at(-1);
+    if (replacement.type === "text" && previous?.type === "text") {
+      previous.value += replacement.value;
+      if (previous.position && replacement.position) {
+        previous.position = { start: previous.position.start, end: replacement.position.end };
+      }
+      changed = true;
+    } else {
+      next.push(replacement);
+    }
+  }
+  if (changed) children.splice(0, children.length, ...next);
+  return changed;
+}
+
 export function parseMarkdownWithMath(
   source: string,
   parser: Pick<typeof mathParser, "parse"> = mathParser,
 ) {
   const tree = parser.parse(source);
   const hasReference = source.includes("]:");
-  if (!source.includes("$") || (!source.includes("](") && !hasReference)) return tree;
+  const hasDollar = source.includes("$");
+  const hasBracketMath = source.includes("\\[");
+  if ((!hasDollar && !hasBracketMath) || (!source.includes("](") && !hasReference)) return tree;
   // Remark positions start after the optional byte order mark.
   const markdown = source.startsWith("\uFEFF") ? source.slice(1) : source;
   const definitions = new Map<string, string>();
@@ -27,20 +73,80 @@ export function parseMarkdownWithMath(
       if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
     } else if ("children" in node) node.children.forEach(collectDefinitions);
   };
-  if (hasReference) collectDefinitions(tree);
+  if (hasDollar && hasReference) collectDefinitions(tree);
   const visit = (node: Root | Root["children"][number]) => {
     if (node.type === "link" || node.type === "linkReference") {
-      const url = node.type === "link" ? node.url : definitions.get(node.identifier);
-      const start = node.children[0]?.position?.start;
-      const end = node.children.at(-1)?.position?.end;
-      if (url !== undefined && start && end) {
-        const value = literalFileLinkLabel(markdown, url, node.children);
-        if (value !== null) node.children = [{ type: "text", value, position: { start, end } }];
+      if (hasBracketMath) restoreBracketMathInPhrasing(node.children, markdown);
+      if (hasDollar) {
+        const url = node.type === "link" ? node.url : definitions.get(node.identifier);
+        const start = node.children[0]?.position?.start;
+        const end = node.children.at(-1)?.position?.end;
+        if (url !== undefined && start && end) {
+          const value = literalFileLinkLabel(markdown, url, node.children);
+          if (value !== null) node.children = [{ type: "text", value, position: { start, end } }];
+        }
       }
     } else if ("children" in node) node.children.forEach(visit);
   };
   visit(tree);
   return tree;
+}
+
+/**
+ * Rewrites backslash-escaped square brackets inside Markdown link labels as numeric character
+ * references (`&#91;` / `&#93;`), so native md4c math parsing never reads them as `\[…\]` display
+ * math while keeping identical rendered text.
+ */
+export function escapeLinkLabelBrackets(markdown: string): string {
+  if (
+    (!markdown.includes("\\[") && !markdown.includes("\\]")) ||
+    (!markdown.includes("](") && !markdown.includes("]:"))
+  ) {
+    return markdown;
+  }
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const edits: Array<{ start: number; end: number; content: string }> = [];
+  const visit = (node: Nodes, inLink: boolean) => {
+    if (node.type === "code" || node.type === "inlineCode" || node.type === "html") return;
+    if (inLink && node.type === "text") {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (start !== undefined && end !== undefined) {
+        const raw = source.slice(start, end);
+        if (raw.includes("\\[") || raw.includes("\\]")) {
+          const rewritten = raw.replace(
+            ESCAPED_LABEL_CHAR,
+            (match, char: string, offset: number, text: string) => {
+              if (char !== "[" && char !== "]") return match;
+              if (UNFINISHED_DRIVE_PATH.test(text.slice(text.lastIndexOf(" ", offset) + 1, offset)))
+                return match;
+              return char === "[" ? "&#91;" : "&#93;";
+            },
+          );
+          if (rewritten !== raw) edits.push({ start, end, content: rewritten });
+        }
+      }
+      return;
+    }
+    const nextInLink =
+      inLink ||
+      node.type === "link" ||
+      (node.type === "linkReference" && node.referenceType === "full");
+    if ("children" in node) {
+      for (const child of node.children) visit(child, nextInLink);
+    }
+  };
+  visit(plainMarkdownParser.parse(source), false);
+  if (edits.length === 0) return markdown;
+  const parts: string[] = [bom];
+  let cursor = 0;
+  for (const edit of edits) {
+    parts.push(source.slice(cursor, edit.start), edit.content);
+    cursor = edit.end;
+  }
+  parts.push(source.slice(cursor));
+  return parts.join("");
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */

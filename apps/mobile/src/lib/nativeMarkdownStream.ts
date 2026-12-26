@@ -1,3 +1,4 @@
+import { escapeLinkLabelBrackets } from "@t3tools/shared/markdownMath";
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
@@ -45,7 +46,10 @@ export function wholeNativeMarkdown(
   );
   const files = markdownWithFileEmbeds(content, fileEmbedLabel);
   return {
-    markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), math),
+    markdown: markdownWithTextDirection(
+      escapeLinkLabelBrackets(markdownWithTableBreaks(files.markdown)),
+      math,
+    ),
     fileHrefs: files.fileHrefs,
   };
 }

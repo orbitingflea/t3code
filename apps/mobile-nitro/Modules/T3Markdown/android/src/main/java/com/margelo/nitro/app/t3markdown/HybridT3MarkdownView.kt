@@ -720,7 +720,9 @@ private constructor(
     private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
-    private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
+    private val LINK_LABEL_TOKEN_RE = Regex(
+      "\\\\([!-/:-@\\[-`{-~])|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});",
+    )
     private val SETEXT_RE = Regex("^ {0,3}(=+|-+)[ \\t]*$")
     // `[label]: destination`, with an optional title that is not shown.
     private val LINK_REF_DEF_RE = Regex("^ {0,3}\\[((?:\\\\.|[^\\]\\\\])+)]:[ \\t]*(?:<([^>\\n]*)>|(\\S+))(?:[ \\t]+(?:\"[^\"]*\"|'[^']*'|\\([^)]*\\)))?[ \\t]*$")
@@ -781,6 +783,13 @@ private constructor(
       "times" to "\u00d7", "middot" to "\u00b7", "bull" to "\u2022", "deg" to "\u00b0",
       "le" to "\u2264", "ge" to "\u2265", "ne" to "\u2260", "check" to "\u2713",
     )
+
+    private fun decodeLinkLabel(text: String): String {
+      if (!text.contains('\\') && !text.contains('&')) return text
+      return LINK_LABEL_TOKEN_RE.replace(text) { match ->
+        match.groups[1]?.value ?: decodeEntity(match.groups[2]!!.value) ?: match.value
+      }
+    }
 
     internal fun decodeEntity(name: String): String? {
       if (!name.startsWith("#")) return ENTITIES[name]
@@ -1786,8 +1795,7 @@ private constructor(
             )
           }
           linkLabel != null && linkUrl != null -> {
-            val label = if (linkLabel.contains('\\')) linkLabel.replace(ESCAPE_RE, "\$1") else linkLabel
-            appendLink(sb, label, linkUrl, context)
+            appendLink(sb, decodeLinkLabel(linkLabel), linkUrl, context)
           }
           bold != null -> {
             appendInline(sb, bold, context, false)

@@ -236,7 +236,7 @@ describe("thread links", () => {
 
   it("keeps a title's backslashes and markup characters as written", () => {
     const title = String.raw`C:\*draft [x] snake\_case *em* C:\draft*notes*&copy;[x]`;
-    const link = String.raw`[C:&#92;&#42;draft \[x\] snake\\\_case \*em\* C:&#92;draft&#42;notes&#42;&#38;copy;&#91;x&#93;](t3-thread://v2/there/t1)`;
+    const link = String.raw`[C:&#92;&#42;draft &#91;x&#93; snake\\\_case \*em\* C:&#92;draft&#42;notes&#42;&#38;copy;&#91;x&#93;](t3-thread://v2/there/t1)`;
     expect(formatThreadLink(ref("there", "t1"), title)).toBe(link);
     expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
     expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
@@ -244,8 +244,8 @@ describe("thread links", () => {
     expect(relabelThreadLinks(link, local, () => title)).toBe(link);
   });
 
-  it("keeps a title's pipes and dollar signs literal in a table cell with math on", () => {
-    const title = "Audit | Fix $x + 1$ bug";
+  it("keeps a title's pipes, brackets, and dollar signs literal in a table cell with math on", () => {
+    const title = "[perf-audit] Audit | Fix $x + 1$ bug";
     const link = formatThreadLink(ref("there", "t1"), title);
     const table = parseMarkdownWithMath(`| Thread | Status |\n| --- | --- |\n| ${link} | done |`);
     expect(table.children[0]).toMatchObject({
@@ -261,6 +261,15 @@ describe("thread links", () => {
       ],
     });
     expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
+    const unresolved = relabelThreadLinks(
+      String.raw`[\[perf-audit\] lean-fast](t3-thread://v2/there/t1)`,
+      local,
+      () => undefined,
+    );
+    expect(parseMarkdownWithMath(unresolved).children[0]).toMatchObject({
+      type: "paragraph",
+      children: [{ type: "text", value: "[perf-audit] lean-fast" }],
+    });
   });
 
   it("keeps a link whose title ends a drive path with a backslash", () => {
@@ -272,7 +281,7 @@ describe("thread links", () => {
   });
 
   it("escapes a written label once when it stands in for the title", () => {
-    const written = String.raw`[\*draft\* \[Data\] back\\slash](t3-thread://v2/there/t1)`;
+    const written = String.raw`[\*draft\* &#91;Data&#93; back\\slash](t3-thread://v2/there/t1)`;
     expect(relabelThreadLinks(written, local, (_ref, label) => label)).toBe(written);
     expect(relabelThreadLinks(written, local, () => "")).toBe(written);
   });
