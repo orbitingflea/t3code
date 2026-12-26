@@ -5434,6 +5434,173 @@ it.effect("keeps an ended run's unread steer ahead of a racing send and preserve
     const heldSteerRun = afterStop.runs.find((run) => run.userMessageId === stoppedSteerId);
     assert.equal(heldSteerRun?.status, "queued");
     assert.isTrue(heldSteerRun?.queueHeld);
+
+    // Case 3: stopped delegated child with an unread command notice cancels the dropped notice so
+    // later sends and queue resumes are not permanently blocked.
+    const parentThreadId = ThreadId.make("thread:m1-delegated-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:m1-delegated-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:m1-unread-steer"),
+      title: "Delegated parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start:m1-delegated-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("msg:m1-delegated-parent"),
+      text: "delegate",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate:m1-child"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "child task",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const delegatedChildId = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!
+      .childThreadId!;
+    const childRun = (yield* projections.getThreadRecords(delegatedChildId, ["runs"])).runs[0]!;
+    const noticeMsgId = MessageId.make("msg:m1-child-cmd-notice");
+    const noticeItemId = IdAllocator.derive.userTurnItem({ messageId: noticeMsgId });
+    yield* eventSink.write({
+      commandId: CommandId.make(`command:runtime-reconcile:${childRun.id}`),
+      events: [
+        {
+          id: EventId.make("event:m1-child-notice-msg"),
+          type: "message.updated",
+          threadId: delegatedChildId,
+          runId: childRun.id,
+          nodeId: childRun.rootNodeId!,
+          occurredAt: now,
+          payload: {
+            id: noticeMsgId,
+            threadId: delegatedChildId,
+            runId: childRun.id,
+            nodeId: childRun.rootNodeId!,
+            role: "user",
+            text: "Command finished",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Command finished",
+            },
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make("event:m1-child-notice-item"),
+          type: "turn-item.updated",
+          threadId: delegatedChildId,
+          runId: childRun.id,
+          nodeId: childRun.rootNodeId!,
+          occurredAt: now,
+          payload: {
+            id: noticeItemId,
+            threadId: delegatedChildId,
+            runId: childRun.id,
+            nodeId: childRun.rootNodeId!,
+            providerThreadId: childRun.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "pending",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "notification",
+            source: { kind: "command" },
+            outcome: "completed",
+            summary: "Command finished",
+          },
+        },
+        {
+          id: EventId.make("event:m1-child-stop"),
+          type: "turn-item.updated",
+          threadId: delegatedChildId,
+          runId: childRun.id,
+          nodeId: childRun.rootNodeId!,
+          occurredAt: now,
+          payload: {
+            id: IdAllocator.derive.runSignalTurnItem({
+              runId: childRun.id,
+              signal: "interrupt-request",
+            }),
+            threadId: delegatedChildId,
+            runId: childRun.id,
+            nodeId: childRun.rootNodeId!,
+            providerThreadId: childRun.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "run_interrupt_request",
+            message: "Stopped by user",
+          },
+        },
+        {
+          id: EventId.make("event:m1-child-end"),
+          type: "run.updated",
+          threadId: delegatedChildId,
+          runId: childRun.id,
+          nodeId: childRun.rootNodeId!,
+          occurredAt: now,
+          payload: { ...childRun, status: "interrupted", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+    const followUpMsgId = MessageId.make("msg:m1-child-followup");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:m1-child-followup"),
+      threadId: delegatedChildId,
+      messageId: followUpMsgId,
+      text: "follow up after stop",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const childAfter = yield* projections.getThreadRecords(delegatedChildId, ["runs", "turnItems"]);
+    assert.equal(
+      childAfter.turnItems.find((item) => item.id === noticeItemId)?.status,
+      "cancelled",
+    );
+    assert.equal(
+      childAfter.runs.find((run) => run.userMessageId === followUpMsgId)?.status,
+      "starting",
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

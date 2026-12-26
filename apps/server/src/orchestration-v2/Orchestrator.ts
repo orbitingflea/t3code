@@ -9267,13 +9267,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (yield* isHeldStop(command.notification.sourceRunId));
       const stoppedLatest = latestRun !== null && (yield* isHeldStop(latestRun.id));
       if (stoppedSource || stoppedLatest) {
+        const now = yield* DateTime.now;
+        if (command.steerFollowUpOfRunId !== undefined) {
+          const pendingItem = yield* projectionStore
+            .getTurnItem({
+              threadId: command.threadId,
+              itemId: idAllocator.derive.userTurnItem({ messageId: command.messageId }),
+            })
+            .pipe(mapDispatchError(command));
+          if (
+            pendingItem?.type === "notification" &&
+            pendingItem.runId === command.steerFollowUpOfRunId &&
+            pendingItem.status === "pending"
+          ) {
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "turn-item.updated",
+              threadId: command.threadId,
+              runId: pendingItem.runId,
+              ...(pendingItem.nodeId === null ? {} : { nodeId: pendingItem.nodeId }),
+              occurredAt: now,
+              payload: { ...pendingItem, status: "cancelled", completedAt: now, updatedAt: now },
+            });
+          }
+        }
         yield* emit(
           events,
           command,
         )({
           type: "thread.metadata-updated",
           threadId: command.threadId,
-          occurredAt: yield* DateTime.now,
+          occurredAt: now,
           payload: projection.thread,
         });
         return;
