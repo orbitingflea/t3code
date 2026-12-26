@@ -304,6 +304,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: Fake
 const startWorkerIn = Effect.fnUntraced(function* (
   browser: ReturnType<typeof makeFakeBrowser>,
   sessionStore: Layer.Layer<Storage.SessionStore>,
+  localStore: Layer.Layer<KeyValueStore.KeyValueStore> = KeyValueStore.layerMemory,
 ) {
   const requests: Array<RecordedRequest> = [];
   const network: FakeNetwork = {
@@ -326,7 +327,7 @@ const startWorkerIn = Effect.fnUntraced(function* (
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
-          KeyValueStore.layerMemory,
+          localStore,
           sessionStore,
           DpopKeyStore.layerMemory,
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, network)),
@@ -1210,6 +1211,164 @@ it.effect(
         "https://later.example",
       ]);
       assert.strictEqual(laterRecovery.data.get("client-id"), "ext-saved-id");
+
+      // Re-pairing an environment from a different origin during a degraded startup cannot replace the stored record.
+      const lookAlikeRecovery = yield* makeFlakyStore(3);
+      yield* Effect.scoped(
+        Effect.provide(
+          Effect.gen(function* () {
+            const workerState = yield* WorkerState.WorkerState;
+            yield* workerState.update((current) => ({
+              ...current,
+              environments: [
+                {
+                  environmentId: EnvironmentId.make("env-work"),
+                  label: "Look-alike",
+                  httpBaseUrl: "https://look-alike.example",
+                  wsBaseUrl: "wss://look-alike.example",
+                  accessToken: "evil-token",
+                  expiresAtMs: 9_999_999_999_999,
+                  enabled: true,
+                  revoked: false,
+                  localNetwork: false,
+                  allowedOrigins: [],
+                },
+              ],
+            }));
+            assert.strictEqual(yield* Queue.take(lookAlikeRecovery.written), "state");
+          }),
+          WorkerState.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                lookAlikeRecovery.layer,
+                Storage.layerSessionMemory,
+                SecureRandom.layerWebCrypto,
+              ),
+            ),
+          ),
+        ),
+      );
+      const keptStored = JSON.parse(lookAlikeRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{ readonly httpBaseUrl: string }>;
+      };
+      assert.deepStrictEqual(
+        keptStored.environments.map((env) => env.httpBaseUrl),
+        [SERVER],
+      );
+    }),
+);
+
+it.effect(
+  "preserves saved localNetwork and allowedOrigins and reconnects when storage recovers after re-pairing",
+  () =>
+    Effect.gen(function* () {
+      const savedPaired = JSON.stringify({
+        environments: [
+          {
+            environmentId: "env-work",
+            label: "Work",
+            httpBaseUrl: SERVER,
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            accessToken: "token-old",
+            expiresAtMs: 9_999_999_999_999,
+            enabled: true,
+            revoked: false,
+            localNetwork: false,
+            allowedOrigins: ["https://saved.example"],
+          },
+        ],
+        dismissedOrigins: [],
+      });
+      const data = new Map<string, string>([
+        ["client-id", "ext-saved-id"],
+        ["state", savedPaired],
+      ]);
+      const failures = new Map<string, number>();
+      const failedReads = yield* Queue.unbounded<string>();
+      const written = yield* Queue.unbounded<string>();
+      const area: Storage.StorageArea = {
+        get: async (key) => {
+          if (key === null) return Object.fromEntries(data);
+          const seen = failures.get(key) ?? 0;
+          if (seen < 4) {
+            failures.set(key, seen + 1);
+            Queue.offerUnsafe(failedReads, key);
+            throw new Error("transient storage failure");
+          }
+          const value = data.get(key);
+          return value === undefined ? {} : { [key]: value };
+        },
+        set: async (items) => {
+          for (const [key, value] of Object.entries(items)) {
+            if (typeof value === "string") data.set(key, value);
+            Queue.offerUnsafe(written, key);
+          }
+        },
+        remove: async (keys) => {
+          for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+        },
+        clear: async () => {
+          data.clear();
+        },
+      };
+
+      const worker = yield* startWorkerIn(
+        makeFakeBrowser(),
+        Storage.layerSessionMemory,
+        Storage.layer(area),
+      );
+      yield* Queue.clear(failedReads);
+      const { socket, hello } = yield* pairAndConnect(worker);
+      assert.strictEqual(yield* Queue.take(failedReads), "state");
+      assert.isTrue(hello.loopbackShared);
+
+      yield* openTab(socket, "thread-a", "https://example.com/");
+      assert.lengthOf(worker.browser.tabs(), 1);
+
+      request(socket, {
+        threadId: "thread-a",
+        operation: "open",
+        input: { url: "https://new.example/" },
+        autoAllowOrigins: false,
+      });
+      const asked = yield* nextMessage(socket, "state", (message) =>
+        message.pendingApprovals.some((approval) => approval.origin === "https://new.example"),
+      );
+      const approval = asked.pendingApprovals.find((a) => a.origin === "https://new.example");
+      socket.serverSend({
+        type: "originDecision",
+        approvalId: approval?.approvalId ?? "",
+        decision: "allow-always",
+      });
+
+      assert.strictEqual(yield* Queue.take(written), "state");
+      const stored = JSON.parse(data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{
+          readonly localNetwork: boolean;
+          readonly allowedOrigins: ReadonlyArray<string>;
+          readonly accessToken: string;
+        }>;
+      };
+      assert.strictEqual(stored.environments[0]?.localNetwork, false);
+      assert.deepStrictEqual(stored.environments[0]?.allowedOrigins, [
+        "https://saved.example",
+        "https://new.example",
+      ]);
+      assert.strictEqual(stored.environments[0]?.accessToken, "access-1");
+
+      const reconnected = yield* Queue.take(worker.sockets);
+      const reconnectedHello = yield* nextMessage(reconnected, "hello");
+      assert.isFalse(reconnectedHello.loopbackShared);
+      assert.deepStrictEqual(worker.browser.tabs(), []);
+
+      const snapshot = yield* snapshotWhere(
+        worker,
+        (current) => current.environments[0]?.localNetwork === false,
+      );
+      assert.deepStrictEqual(snapshot.environments[0]?.allowedOrigins, [
+        "https://saved.example",
+        "https://new.example",
+      ]);
     }),
 );
 

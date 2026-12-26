@@ -201,6 +201,29 @@ const retryStorageRead = <A, E extends { readonly _tag: string }>(
     }),
   );
 
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+
+const mergeEnvironment = (
+  stored: PairedEnvironment,
+  inMemory: PairedEnvironment,
+): PairedEnvironment => {
+  const storedOrigin = originOf(stored.httpBaseUrl);
+  if (storedOrigin !== null && storedOrigin !== originOf(inMemory.httpBaseUrl)) {
+    return stored;
+  }
+  return {
+    ...inMemory,
+    localNetwork: stored.localNetwork && inMemory.localNetwork,
+    allowedOrigins: [...new Set([...stored.allowedOrigins, ...inMemory.allowedOrigins])],
+  };
+};
+
 export const layer = Layer.effect(
   WorkerState,
   Effect.gen(function* () {
@@ -316,10 +339,16 @@ export const layer = Layer.effect(
             if (Option.isSome(probe.stored)) {
               const existing = probe.stored.value;
               const merged = yield* SubscriptionRef.modify(ref, (current) => {
-                const currentIds = new Set(current.environments.map((env) => env.environmentId));
+                const currentById = new Map(
+                  current.environments.map((env) => [env.environmentId, env]),
+                );
+                const existingIds = new Set(existing.environments.map((env) => env.environmentId));
                 const mergedEnvironments = [
-                  ...existing.environments.filter((env) => !currentIds.has(env.environmentId)),
-                  ...current.environments,
+                  ...existing.environments.map((stored) => {
+                    const inMemory = currentById.get(stored.environmentId);
+                    return inMemory === undefined ? stored : mergeEnvironment(stored, inMemory);
+                  }),
+                  ...current.environments.filter((env) => !existingIds.has(env.environmentId)),
                 ];
                 const mergedDismissed = [
                   ...new Set([...(existing.dismissedOrigins ?? []), ...current.dismissedOrigins]),
