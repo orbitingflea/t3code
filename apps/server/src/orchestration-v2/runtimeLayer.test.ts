@@ -1253,12 +1253,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
-      const scope = (yield* orchestrator.getThreadProjection(threadId)).checkpointScopes[0]!;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const scope = projection.checkpointScopes[0]!;
+      const run = projection.runs[0]!;
       const now = yield* DateTime.now;
       const checkpointId = CheckpointId.make(`${name}-checkpoint`);
       yield* eventSink.write({
         commandId: CommandId.make(`${name}-seed`),
         events: [
+          {
+            id: EventId.make(`${name}-run-completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
           {
             id: EventId.make(`${name}-checkpoint-event`),
             type: "checkpoint.captured",
@@ -1583,7 +1593,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const scope = projection.checkpointScopes[0]!;
+      const run = projection.runs[0]!;
       const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-rollback-readiness-complete"),
+        events: [
+          {
+            id: EventId.make("runtime-rollback-readiness-run-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
 
       for (const status of ["missing", "error", "stale", "ready"] as const) {
         const checkpointId = CheckpointId.make("runtime-rollback-checkpoint");
