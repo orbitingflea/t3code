@@ -121,7 +121,7 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
       Effect.provideService(HostProcess.Environment, {
         PATH: bin,
-        XDG_RUNTIME_DIR: "/run/user/1",
+        XDG_RUNTIME_DIR: bin,
       }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
@@ -136,8 +136,7 @@ const withFakeSystemd = <A, E>(
           }),
         remove: (path, options) =>
           Effect.sync(() => {
-            const target = path.replace("/run/user/1", NodePath.join(bin, "runtime"));
-            NodeFS.rmSync(target, {
+            NodeFS.rmSync(path, {
               recursive: options?.recursive ?? false,
               force: options?.force ?? false,
             });

@@ -24,7 +24,7 @@ function parseMemoryLimitSpec(raw: string): MemoryLimitSpec | undefined {
   const percentMatch = /^(\d+(?:\.\d+)?)%$/.exec(trimmed);
   if (percentMatch !== null) {
     const percent = Number(percentMatch[1]);
-    if (!Number.isFinite(percent) || percent <= 0 || percent > 100) return undefined;
+    if (percent <= 0 || percent > 100) return undefined;
     return { _tag: "percent", percent };
   }
 
@@ -53,7 +53,7 @@ function resolveMemoryLimitSpec(spec: MemoryLimitSpec, totalBytes: number): numb
     case "bytes":
       return spec.bytes;
     case "percent":
-      return Math.max(1, Math.min(totalBytes, Math.floor(totalBytes * (spec.percent / 100))));
+      return Math.max(1, Math.floor(totalBytes * (spec.percent / 100)));
   }
 }
 
@@ -90,6 +90,7 @@ export const readAgentScopeMemoryPolicy = Effect.fn("ForkAgentScopeMemoryLimits.
       scopeMemoryMax === undefined ? undefined : resolveMemoryLimitSpec(scopeMemoryMax, totalBytes);
 
     return {
+      hasSliceOverride: sliceMemoryMax !== undefined,
       resolveSliceLimits: (
         defaults: { readonly high: number | string; readonly max: number },
         totalBytes: number,

@@ -58,7 +58,6 @@ const runOutput = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => 
 const withMemoryEnv = <A, E>(
   options: {
     readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly total?: number;
     readonly swapKb?: number;
     readonly failProbeUntilSliceUpdated?: boolean;
   },
@@ -80,7 +79,7 @@ const withMemoryEnv = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
 
-    const memory = { total: options.total ?? 16 * GiB, swapKb: options.swapKb ?? 2 * 1024 ** 2 };
+    const memory = { total: 16 * GiB, swapKb: options.swapKb ?? 2 * 1024 ** 2 };
     const calls: Array<ReadonlyArray<string>> = [];
     const { logs, layer: loggerLayer } = collectLogs();
     let sliceUpdated = false;
@@ -218,29 +217,31 @@ describe("fork/agentScopeMemoryLimits", () => {
     },
   );
 
-  it.effect("keeps the default slice limits and omits the scope cap for blank overrides", () =>
-    withMemoryEnv(
-      {
-        env: {
-          T3CODE_AGENT_SLICE_MEMORY_MAX: "   ",
-          T3CODE_AGENT_SCOPE_MEMORY_MAX: "",
+  it.effect(
+    "keeps the default slice limits and omits the per-scope memory cap when both overrides are blank",
+    () =>
+      withMemoryEnv(
+        {
+          env: {
+            T3CODE_AGENT_SLICE_MEMORY_MAX: "   ",
+            T3CODE_AGENT_SCOPE_MEMORY_MAX: "",
+          },
         },
-      },
-      ({ scope, calls, logs }) =>
-        Effect.gen(function* () {
-          const launch = yield* scope.wrap({
-            command: "agent",
-            args: [],
-            name: "claude",
-            threadId: "a",
-          });
-          expect(sliceMemoryCalls(calls)).toEqual([
-            [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
-          ]);
-          expect(launch.args.some((arg) => arg.startsWith("--property=MemoryMax="))).toBe(false);
-          expect(logs.filter((entry) => entry.logLevel === "Warn")).toEqual([]);
-        }),
-    ),
+        ({ scope, calls, logs }) =>
+          Effect.gen(function* () {
+            const launch = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "claude",
+              threadId: "a",
+            });
+            expect(sliceMemoryCalls(calls)).toEqual([
+              [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
+            ]);
+            expect(launch.args.some((arg) => arg.startsWith("--property=MemoryMax="))).toBe(false);
+            expect(logs.filter((entry) => entry.logLevel === "Warn")).toEqual([]);
+          }),
+      ),
   );
 
   it.effect(
