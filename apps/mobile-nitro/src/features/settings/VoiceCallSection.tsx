@@ -84,9 +84,10 @@ export function VoiceCallSection() {
       ENGINES.map((value) => ({ title: engineLabel(value), selected: value === engine })),
     );
     const next = ENGINES[index];
-    if (next === undefined || next === engine) return;
+    if (next === undefined) return;
     engineAbortRef.current?.abort();
     engineAbortRef.current = null;
+    if (next === engine) return;
     if (isCloudEngine(next)) {
       const abort = new AbortController();
       engineAbortRef.current = abort;

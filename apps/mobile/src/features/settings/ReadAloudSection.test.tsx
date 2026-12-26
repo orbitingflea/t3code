@@ -40,9 +40,19 @@ vi.mock("../../state/preferences", () => ({
   saveMobilePreferences: {},
 }));
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => async (patch: { readAloud: ReadAloudSettings }) => {
-    mocks.settings = patch.readAloud;
-  },
+  useAtomCommand:
+    () =>
+    async (
+      patch:
+        | { readAloud: ReadAloudSettings }
+        | {
+            transform: (c: { readAloud?: ReadAloudSettings }) => { readAloud?: ReadAloudSettings };
+          },
+    ) => {
+      const next =
+        "transform" in patch ? patch.transform({ readAloud: mocks.settings ?? undefined }) : patch;
+      if (next.readAloud) mocks.settings = next.readAloud;
+    },
 }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({ environments: [{ environmentId: "voice-host", label: "Voice host" }] }),
@@ -121,9 +131,11 @@ vi.mock("../read-aloud/playback", () => ({
   readAloudController: { subscribe: () => () => {}, getSnapshot: () => mocks.playback, stop() {} },
 }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
+  downloadSpeechSynthesisModel: (_p: unknown, id: string) => `download:${id}`,
   getSpeechSynthesisModels: () => "catalog",
   getCloudSpeechKeys: () => "keys",
-  setCloudSpeechKey: () => "key",
+  setCloudSpeechKey: (_p: unknown, provider: string, value: string | null) =>
+    value === null ? "key" : `saveKey:${provider}`,
 }));
 // Confirms at once, as if the user accepted every dialog.
 vi.mock("../../components/ui/Dialog", () => ({
@@ -139,8 +151,25 @@ vi.mock("../voice-input/voiceDestination", () => ({
         ...mocks.catalogOverride,
       };
     if (operation === "keys") return mocks.keys;
+    if (operation.startsWith("download:")) {
+      const id = operation.slice(9);
+      const model = {
+        id,
+        name: id,
+        voices: ["v1"],
+        install: { state: "installed" as const, size: 100 },
+      };
+      return (mocks.catalogOverride = {
+        ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+        defaultModel: id,
+        models: [model],
+      });
+    }
     if (mocks.pendingKey) return mocks.pendingKey;
     if (mocks.failures-- > 0) throw new Error("key operation failed");
+    if (operation.startsWith("saveKey:")) {
+      mocks.keys = { ...mocks.keys, [operation.slice(8)]: true };
+    }
   },
 }));
 
@@ -180,29 +209,15 @@ async function click(host: HTMLElement, label: string) {
   await act(async () => button!.click());
 }
 
-function resetMocks(overrides: Partial<typeof mocks> = {}) {
-  Object.assign(mocks, {
-    settings: { ...DEFAULT_READ_ALOUD_SETTINGS },
-    failures: 0,
-    pendingKey: null,
-    catalogError: "",
-    catalogOverride: null,
-    keys: { openai: false, xai: true, elevenlabs: true },
-    connected: true,
-    canOperate: true,
-    ...overrides,
-  });
-}
-
 it.each(["retry", "source change"])("clears a failed key operation after %s", async (action) => {
-  resetMocks({
-    settings: {
-      ...DEFAULT_READ_ALOUD_SETTINGS,
-      provider: "xai",
-      environmentId: EnvironmentId.make("voice-host"),
-    },
-    failures: 1,
-  });
+  mocks.settings = {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "xai",
+    environmentId: EnvironmentId.make("voice-host"),
+  };
+  mocks.failures = 1;
+  mocks.pendingKey = null;
+  mocks.catalogError = "";
   await using screen = await mount();
   await click(screen.host, "Remove shared API key");
   expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain("Could not remove");
@@ -221,15 +236,15 @@ it.each(["retry", "source change"])("clears a failed key operation after %s", as
 it.each(["save", "remove"])(
   "ignores stale key %s completions after switching providers",
   async (operation) => {
+    mocks.settings = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "xai",
+      environmentId: EnvironmentId.make("voice-host"),
+    };
+    mocks.failures = 0;
+    mocks.catalogError = "";
     const pending = Promise.withResolvers<void>();
-    resetMocks({
-      settings: {
-        ...DEFAULT_READ_ALOUD_SETTINGS,
-        provider: "xai",
-        environmentId: EnvironmentId.make("voice-host"),
-      },
-      pendingKey: pending.promise,
-    });
+    mocks.pendingKey = pending.promise;
     await using screen = await mount();
     const draft = () =>
       screen.host.querySelector<HTMLInputElement>('input[aria-label="Read-aloud API key"]')!;
@@ -254,15 +269,22 @@ it.each(["save", "remove"])(
 );
 
 it("gates cloud providers on connection and credentials, and local on installed models", async () => {
-  resetMocks({
+  Object.assign(mocks, {
+    settings: { ...DEFAULT_READ_ALOUD_SETTINGS },
+    failures: 0,
+    pendingKey: null,
+    catalogError: "",
     catalogOverride: { hostAuthAvailable: false },
     keys: { openai: false, xai: false },
+    connected: true,
+    canOperate: true,
   });
   await using screen = await mount();
   const pick = async (label: string) => {
     await click(screen.host, "Speech provider");
     await click(screen.host, label);
   };
+  const alertText = () => screen.host.querySelector('[role="alert"]')?.textContent;
   const model = (id: string, state: "downloadable" | "installed") => ({
     id,
     name: id,
@@ -272,26 +294,36 @@ it("gates cloud providers on connection and credentials, and local on installed 
 
   await pick(READ_ALOUD_LABELS["openai-realtime"]);
   expect(mocks.settings?.provider).toBe("off");
-  expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain("No OpenAI");
+  expect(alertText()).toContain("No OpenAI");
+  const keyInput = screen.host.querySelector<HTMLInputElement>(
+    'input[aria-label="Read-aloud API key"]',
+  )!;
+  await act(async () => {
+    keyInput.value = "sk-test";
+    keyInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(screen.host, "Save key");
+  expect(mocks.settings).toMatchObject({ provider: "openai-realtime" });
 
+  mocks.settings = { ...DEFAULT_READ_ALOUD_SETTINGS };
+  mocks.keys = { openai: false, xai: false };
   await pick(READ_ALOUD_LABELS["google-chirp"]);
   expect(mocks.settings?.provider).toBe("off");
-  expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain("Google Cloud");
+  expect(alertText()).toContain("Google Cloud");
 
   mocks.connected = false;
   await pick(READ_ALOUD_LABELS["openai-realtime"]);
-  expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "Connect to Voice host",
-  );
+  expect(alertText()).toContain("Connect to Voice host");
 
   mocks.connected = true;
   mocks.catalogOverride = { defaultModel: "kokoro", models: [model("kokoro", "downloadable")] };
   await pick("Voice host");
   expect(mocks.settings?.provider).toBe("off");
-  expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "Download a local speech model",
-  );
+  expect(alertText()).toContain("Download a local speech model");
+  await click(screen.host, "Download kokoro");
+  expect(mocks.settings).toMatchObject({ provider: "local", model: "kokoro" });
 
+  mocks.settings = { ...DEFAULT_READ_ALOUD_SETTINGS };
   mocks.catalogOverride = {
     defaultModel: "kokoro",
     models: [model("kokoro", "downloadable"), model("supertonic", "installed")],

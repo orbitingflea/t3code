@@ -36,6 +36,22 @@ type SpeechReadinessIO = {
 export const selectableSpeechModels = (catalog: SpeechSynthesisCatalog) =>
   catalog.models.filter((model) => !model.install || model.install.state === "installed");
 
+export const speechProviderApiKey = (provider: string) =>
+  provider === "off" || provider === "system" || provider === "local"
+    ? null
+    : cloudSpeechSynthesisApiKeyProvider(provider as Exclude<SpeechSynthesisProvider, "local">);
+
+export const canConfigureSpeechProvider = (
+  readiness: ResolvedSpeechProviderReadiness,
+  provider: SpeechSynthesisProvider,
+  connected: boolean,
+  canManage: boolean,
+) =>
+  readiness.status === "unavailable" &&
+  connected &&
+  canManage &&
+  (provider === "local" || cloudSpeechSynthesisApiKeyProvider(provider) !== null);
+
 export function resolveInstalledLocalSpeechModel(catalog: SpeechSynthesisCatalog): string | null {
   const installed = selectableSpeechModels(catalog);
   return (

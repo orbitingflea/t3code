@@ -7,7 +7,11 @@ import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { checkSpeechProviderReadiness } from "@t3tools/client-runtime/fork/speech-provider-readiness";
+import {
+  canConfigureSpeechProvider,
+  checkSpeechProviderReadiness,
+  speechProviderApiKey,
+} from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import {
   cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
@@ -17,6 +21,7 @@ import {
 } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
 import {
   CloudSpeechSynthesisProvider,
+  DEFAULT_READ_ALOUD_SETTINGS,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
@@ -66,8 +71,14 @@ export function ReadAloudSection() {
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
-  const prepared = Option.getOrNull(usePreparedConnection(settings.environmentId));
-  const canManage = useEnvironmentScope(settings.environmentId, AuthSettingsWriteScope);
+  const [setupTarget, setSetupTarget] = useState<{
+    readonly provider: SpeechSynthesisProvider;
+    readonly environmentId: EnvironmentId;
+  } | null>(null);
+  const inspectedProvider = setupTarget?.provider ?? settings.provider;
+  const inspectedEnvironmentId = setupTarget?.environmentId ?? settings.environmentId;
+  const prepared = Option.getOrNull(usePreparedConnection(inspectedEnvironmentId));
+  const canManage = useEnvironmentScope(inspectedEnvironmentId, AuthSettingsWriteScope);
   const { environments } = useEnvironments();
 
   const [sheet, setSheet] = useState<"source" | "model" | "voice" | "speed" | null>(null);
@@ -81,7 +92,7 @@ export function ReadAloudSection() {
     [],
   );
   const [catalogVersion, setCatalogVersion] = useState(0);
-  const catalogKey = JSON.stringify([settings.environmentId, settings.provider]);
+  const catalogKey = JSON.stringify([inspectedEnvironmentId, inspectedProvider]);
   const [catalogState, setCatalogState] = useState<{
     key: string;
     version: number;
@@ -104,7 +115,7 @@ export function ReadAloudSection() {
         ? gt`Could not load speech models. Check the environment connection and speech server setup.`
         : catalog.error || ""
       : "";
-  const model = settings.model || catalog.defaultModel;
+  const model = setupTarget ? catalog.defaultModel : settings.model || catalog.defaultModel;
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
@@ -116,21 +127,26 @@ export function ReadAloudSection() {
   );
   const change = (patch: Partial<ReadAloudSettings>) => {
     readAloudController.stop();
-    const readAloud = { ...settings, ...patch };
-    if (
-      readAloud.provider !== settings.provider ||
-      readAloud.environmentId !== settings.environmentId
-    ) {
+    const providerChanged = patch.provider !== undefined && patch.provider !== settings.provider;
+    const envChanged =
+      patch.environmentId !== undefined && patch.environmentId !== settings.environmentId;
+    if (providerChanged || envChanged) {
       switchAbort.current?.abort();
       switchAbort.current = null;
+      setSetupTarget(null);
       keyRequestVersion.current++;
       installSourceVersion.current++;
       setKey("");
       setError("");
     }
-    void savePreferences({ readAloud });
+    void savePreferences({
+      transform: (current) => ({
+        readAloud: { ...(current.readAloud ?? DEFAULT_READ_ALOUD_SETTINGS), ...patch },
+      }),
+    });
   };
-  const cloud = catalog.apiKeyProvider !== null;
+  const apiKeyProvider = speechProviderApiKey(inspectedProvider) ?? catalog.apiKeyProvider;
+  const cloud = apiKeyProvider !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
   useEffect(() => {
     let mounted = true;
@@ -146,14 +162,14 @@ export function ReadAloudSection() {
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load models and invalidate speech requests when their environment or provider changes.
   useEffect(() => {
-    if (!prepared || settings.provider === "system" || settings.provider === "off") return;
+    if (!prepared || inspectedProvider === "system" || inspectedProvider === "off") return;
     const abort = new AbortController();
     const keys =
-      settings.provider === "local"
+      inspectedProvider === "local"
         ? null
         : runSpeech(getCloudSpeechKeys(prepared), abort.signal).catch(() => null);
     void Promise.all([
-      runSpeech(getSpeechSynthesisModels(prepared, settings.provider), abort.signal),
+      runSpeech(getSpeechSynthesisModels(prepared, inspectedProvider), abort.signal),
       keys,
     ]).then(
       ([value, keys]) => {
@@ -181,15 +197,17 @@ export function ReadAloudSection() {
       abort.abort();
       keyRequestVersion.current++;
     };
-  }, [prepared, settings.provider, catalogKey, catalogVersion]);
-  const selectedModel = catalog.models.find((entry) => entry.id === model);
-  const install = settings.provider === "local" ? selectedModel?.install : undefined;
+  }, [prepared, inspectedProvider, catalogKey, catalogVersion]);
+  const selectedModel =
+    catalog.models.find((entry) => entry.id === model) ??
+    (setupTarget ? catalog.models[0] : undefined);
+  const install = inspectedProvider === "local" ? selectedModel?.install : undefined;
   // Keyed by environment and model, so switching models mid-download doesn't move the spinner.
-  const installKey = JSON.stringify([settings.environmentId, selectedModel?.id]);
+  const installKey = JSON.stringify([inspectedEnvironmentId, selectedModel?.id]);
   const [installing, setInstalling] = useState<string | null>(null);
   const downloading =
     installing === installKey || install?.state === "downloading" || install?.state === "verifying";
-  const wordTiming = catalog.wordTimingModel;
+  const wordTiming = setupTarget === null ? catalog.wordTimingModel : undefined;
   const wordTimingKey = JSON.stringify([settings.environmentId, WORD_TIMING_MODEL_ID]);
   const timingDownloading =
     installing === wordTimingKey ||
@@ -208,6 +226,7 @@ export function ReadAloudSection() {
     if (!prepared || !target) return;
     const requestKey = target.key;
     const sourceVersion = installSourceVersion.current;
+    const pendingSetup = setupTarget;
     if (action === "download") setInstalling(requestKey);
     setError("");
     void runSpeech(
@@ -217,6 +236,21 @@ export function ReadAloudSection() {
           ? cancelSpeechSynthesisModelDownload(prepared, target.id)
           : removeSpeechSynthesisModel(prepared, target.id),
     )
+      .then((updated) => {
+        if (
+          action === "download" &&
+          pendingSetup?.provider === "local" &&
+          sourceVersion === installSourceVersion.current &&
+          updated?.models?.find((entry) => entry.id === target.id)?.install?.state === "installed"
+        ) {
+          change({
+            provider: "local",
+            environmentId: pendingSetup.environmentId,
+            model: target.id,
+            voice: "",
+          });
+        }
+      })
       .catch((cause) => {
         if (sourceVersion !== installSourceVersion.current) return;
         if (isSpeechModelBusyError(cause)) {
@@ -267,17 +301,22 @@ export function ReadAloudSection() {
       environments.find((entry) => entry.environmentId === environmentId)?.label ??
       gt`this environment`;
     setSheet(null);
-    if (settings.provider === provider && settings.environmentId === environmentId) return;
     switchAbort.current?.abort();
+    switchAbort.current = null;
+    setError("");
+    if (settings.provider === provider && settings.environmentId === environmentId) {
+      setSetupTarget(null);
+      return;
+    }
     const abort = new AbortController();
     switchAbort.current = abort;
-    setError("");
     const targetPrepared = Option.getOrNull(
       appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
     );
+    const canOperate = readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
     const readiness = await checkSpeechProviderReadiness({
       prepared: targetPrepared,
-      canUse: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+      canUse: canOperate,
       provider,
       environmentLabel: label,
       signal: abort.signal,
@@ -285,9 +324,23 @@ export function ReadAloudSection() {
     });
     if (abort.signal.aborted || switchAbort.current !== abort) return;
     if (readiness.status !== "ready") {
+      if (
+        canConfigureSpeechProvider(
+          readiness,
+          provider,
+          targetPrepared !== null && canOperate,
+          readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+        )
+      ) {
+        keyRequestVersion.current++;
+        installSourceVersion.current++;
+        setKey("");
+        setSetupTarget({ provider, environmentId });
+      } else setSetupTarget(null);
       setError(readiness.message);
       return;
     }
+    setSetupTarget(null);
     if (provider === "local") {
       change({ provider: "local", environmentId, model: readiness.model, voice: "" });
       return;
@@ -347,7 +400,8 @@ export function ReadAloudSection() {
         />
         {settings.provider !== "off" && (
           <>
-            {settings.provider !== "system" &&
+            {!setupTarget &&
+              settings.provider !== "system" &&
               catalog.supportsModelSelection &&
               catalog.models.length > 0 && (
                 <ListActionRow
@@ -357,7 +411,7 @@ export function ReadAloudSection() {
                 />
               )}
             {(settings.provider === "system" ||
-              (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
+              (!setupTarget && catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
               <ListActionRow
                 label={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
                 detail={
@@ -491,10 +545,14 @@ export function ReadAloudSection() {
           }
         >
           <View className="gap-3 p-4">
-            {catalog.apiKeyProvider === "openrouter" && (
+            {apiKeyProvider === "openrouter" && (
               <OpenRouterSignIn
                 prepared={prepared}
-                onSignedIn={() => setCatalogVersion((value) => value + 1)}
+                onSignedIn={() => {
+                  setCatalogVersion((value) => value + 1);
+                  if (setupTarget)
+                    void chooseEnvironmentProvider(setupTarget.provider, setupTarget.environmentId);
+                }}
               />
             )}
             <TextInput
@@ -514,17 +572,21 @@ export function ReadAloudSection() {
               size="compact"
               disabled={!key.trim()}
               onPress={() => {
-                if (!catalog.apiKeyProvider) return;
+                if (!apiKeyProvider) return;
                 const requestVersion = ++keyRequestVersion.current;
+                const pendingSetup = setupTarget;
                 setError("");
-                void runSpeech(
-                  setCloudSpeechKey(prepared, catalog.apiKeyProvider, key.trim()),
-                ).then(
+                void runSpeech(setCloudSpeechKey(prepared, apiKeyProvider, key.trim())).then(
                   () => {
                     if (requestVersion !== keyRequestVersion.current) return;
                     setError("");
                     setKey("");
                     setCatalogVersion((value) => value + 1);
+                    if (pendingSetup)
+                      void chooseEnvironmentProvider(
+                        pendingSetup.provider,
+                        pendingSetup.environmentId,
+                      );
                   },
                   () => {
                     if (requestVersion === keyRequestVersion.current)
@@ -595,6 +657,7 @@ export function ReadAloudSection() {
                       onPress={() => {
                         switchAbort.current?.abort();
                         switchAbort.current = null;
+                        setSetupTarget(null);
                         setError("");
                         change({ provider, model: "", voice: "", environmentId: null });
                         setSheet(null);
