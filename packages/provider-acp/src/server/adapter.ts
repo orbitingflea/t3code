@@ -7278,15 +7278,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             });
           }
+          // Clear retained CommandOutputHub output before persisting (including same-update exit).
+          if (
+            turnItem.type === "command_execution" &&
+            agentTerminalUpdate?.clearedOutput === true &&
+            context.liveCommandOutputSourceByToolId.has(toolCall.toolCallId)
+          ) {
+            context.liveCommandOutputSourceByToolId.set(
+              toolCall.toolCallId,
+              agentTerminalUpdate.terminalKey,
+            );
+            yield* emitProviderEvent({
+              type: "command_output.delta",
+              driver,
+              threadId: context.input.threadId,
+              itemId: turnItemId,
+              chunk: "",
+              replace: true,
+            });
+          }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (turnItem.type === "command_execution") {
             context.persistedCommandExecutionToolIds.add(toolCall.toolCallId);
             if (!isOrchestrationV2WorkActive(status)) {
               context.liveCommandOutputSourceByToolId.delete(toolCall.toolCallId);
             } else if (context.liveCommandOutputSourceByToolId.has(toolCall.toolCallId)) {
-              if (agentTerminalUpdate?.clearedOutput === true) {
-                context.liveCommandOutputSourceByToolId.set(toolCall.toolCallId, "");
-              } else if (
+              if (
                 agentTerminalUpdate?.delta !== undefined &&
                 agentTerminalUpdate.delta.chunk.length > 0
               ) {

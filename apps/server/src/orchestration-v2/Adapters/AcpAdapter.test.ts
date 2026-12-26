@@ -3410,10 +3410,72 @@ describe("AcpAdapter", () => {
           .map((e) => ({ chunk: e.chunk, ...(e.replace ? { replace: true } : {}) }));
         assert.deepEqual(syncDeltas, [
           { chunk: "from-a\n" },
-          { chunk: "after-clear\n", replace: true },
+          { chunk: "", replace: true },
+          { chunk: "after-clear\n" },
           { chunk: "from-b\n", replace: true },
           { chunk: "override-from-update\n", replace: true },
         ]);
+
+        // Clearing via output: null or empty snapshot followed by exit clears CommandOutputHub before completion.
+        const acpClear = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("clearExit.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.term("t-null", { command: "clear-null" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-null", "x".repeat(486)));
+              yield* ctrl.emitSessionUpdate(u.term("t-null", { output: null }));
+              yield* ctrl.emitSessionUpdate(u.term("t-null", { exitStatus: { exitCode: 0 } }));
+
+              yield* ctrl.emitSessionUpdate(u.term("t-empty", { command: "clear-empty" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-empty", "y".repeat(486)));
+              yield* ctrl.emitSessionUpdate(u.term("t-empty", { output: { data: "" } }));
+              yield* ctrl.emitSessionUpdate(u.term("t-empty", { exitStatus: { exitCode: 0 } }));
+
+              yield* ctrl.emitSessionUpdate(u.term("t-combined", { command: "clear-exit" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-combined", "z".repeat(486)));
+              yield* ctrl.emitSessionUpdate(
+                u.term("t-combined", { output: null, exitStatus: { exitCode: 0 } }),
+              );
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acpClear.thread.turn("run");
+        const clearEvents = acpClear.harness.events();
+        for (const [termId, char] of [
+          ["t-null", "x"],
+          ["t-empty", "y"],
+          ["t-combined", "z"],
+        ] as const) {
+          const items = acpClear
+            .items()
+            .filter((i) => i.nativeItemRef?.nativeId === `acp-agent-terminal:${termId}`);
+          const itemId = items[0]!.id;
+          const deltas = acpClear
+            .eventsOf("command_output.delta")
+            .filter((e) => e.itemId === itemId)
+            .map((e) => ({ chunk: e.chunk, ...(e.replace ? { replace: true } : {}) }));
+          assert.deepEqual(deltas, [{ chunk: char.repeat(486) }, { chunk: "", replace: true }]);
+          const clearDeltaIdx = clearEvents.findIndex(
+            (e) =>
+              e.type === "command_output.delta" &&
+              e.itemId === itemId &&
+              e.chunk === "" &&
+              e.replace === true,
+          );
+          const completedItemIdx = clearEvents.findIndex(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.id === itemId &&
+              e.turnItem.status === "completed",
+          );
+          assert.isAbove(completedItemIdx, clearDeltaIdx);
+          const lastItem = items.at(-1);
+          assert.equal(lastItem?.status, "completed");
+          assert.equal(
+            lastItem?.type === "command_execution" ? lastItem.output : "unexpected",
+            undefined,
+          );
+        }
       }).pipe(Effect.provide(layerTest)),
   );
 
