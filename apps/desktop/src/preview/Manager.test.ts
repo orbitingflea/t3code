@@ -1,4 +1,5 @@
 import * as NodeEvents from "node:events";
+import * as NodeZlib from "node:zlib";
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -35,6 +36,90 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+
+describe("flattenScreenshotOntoWhite", () => {
+  const uint32BE = (value: number) => {
+    const out = Buffer.alloc(4);
+    out.writeUInt32BE(value, 0);
+    return out;
+  };
+  const pngChunk = (type: string, data: Buffer = Buffer.alloc(0)) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    return Buffer.concat([uint32BE(data.length), body, uint32BE(NodeZlib.crc32(body))]);
+  };
+  const makePng = (
+    colorType: number,
+    options?: {
+      readonly preIdat?: ReadonlyArray<Buffer>;
+      readonly idatChunks?: ReadonlyArray<Buffer>;
+      readonly iend?: Buffer;
+    },
+  ) => {
+    const ihdr = pngChunk(
+      "IHDR",
+      Buffer.concat([uint32BE(1), uint32BE(1), Buffer.from([8, colorType, 0, 0, 0])]),
+    );
+    const idatData = NodeZlib.deflateSync(
+      Buffer.from(colorType === 6 ? [0, 0, 0, 255, 128] : [0, 0, 0, 255]),
+    );
+    const idats = options?.idatChunks ?? [pngChunk("IDAT", idatData)];
+    const iend = options?.iend ?? pngChunk("IEND");
+    return Buffer.concat([
+      Buffer.from("89504e470d0a1a0a", "hex"),
+      ihdr,
+      ...(options?.preIdat ?? []),
+      ...idats,
+      iend,
+    ]);
+  };
+
+  it("skips native decode for opaque RGB PNGs with adjacent IDAT and trailing IEND", () => {
+    createFromBuffer.mockClear();
+    createFromBitmap.mockClear();
+    const idat = NodeZlib.deflateSync(Buffer.from([0, 0, 0, 255]));
+    for (const png of [
+      makePng(2),
+      makePng(2, {
+        idatChunks: [pngChunk("IDAT", idat.subarray(0, 4)), pngChunk("IDAT", idat.subarray(4))],
+      }),
+    ]) {
+      const encoded = png.toString("base64");
+      expect(PreviewManager.flattenScreenshotOntoWhite(encoded)).toBe(encoded);
+    }
+    expect(createFromBuffer).not.toHaveBeenCalled();
+    expect(createFromBitmap).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["type-2 tRNS", makePng(2, { preIdat: [pngChunk("tRNS", Buffer.from([0, 0, 0, 0, 0, 255]))] })],
+    ["intervening metadata chunk", makePng(2, { preIdat: [pngChunk("gAMA", uint32BE(45455))] })],
+    ["RGBA", makePng(6)],
+    ["truncated after IDAT tag", makePng(2).subarray(0, 41)],
+    [
+      "IDAT length overruns IEND",
+      (() => {
+        const png = makePng(2);
+        png.writeUInt32BE(png.length, 33);
+        return png;
+      })(),
+    ],
+    ["zero-length IDAT", makePng(2, { idatChunks: [pngChunk("IDAT", Buffer.alloc(0))] })],
+    ["missing IEND", makePng(2, { iend: Buffer.alloc(0) })],
+    ["trailing bytes after IEND", Buffer.concat([makePng(2), Buffer.from([0])])],
+    ["non-PNG", Buffer.alloc(120, 0x42)],
+  ] as const)("falls back to native decode for %s", (_label, bytes) => {
+    createFromBuffer.mockClear();
+    createFromBitmap.mockClear();
+    const encoded = bytes.toString("base64");
+    const result = PreviewManager.flattenScreenshotOntoWhite(encoded);
+    expect(createFromBuffer).toHaveBeenCalledTimes(1);
+    expect(createFromBuffer).toHaveBeenCalledWith(bytes);
+    expect(createFromBitmap).toHaveBeenCalledTimes(1);
+    expect(result).toBe(
+      Buffer.concat([Buffer.from("flat:"), Buffer.from([137, 147, 157, 255])]).toString("base64"),
+    );
+  });
+});
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -85,6 +170,8 @@ describe("previewWindowOpenAction", () => {
 const {
   browserWindowConstructor,
   clipboardItemConstructor,
+  createFromBitmap,
+  createFromBuffer,
   createFromPath,
   fromId,
   getFocusedWebContents,
@@ -100,6 +187,14 @@ const {
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
   browserWindowConstructor: vi.fn(),
   clipboardItemConstructor: vi.fn(),
+  createFromBitmap: vi.fn((bitmap: Buffer) => ({
+    toPNG: () => Buffer.concat([Buffer.from("flat:"), bitmap]),
+  })),
+  createFromBuffer: vi.fn((_buffer: Buffer) => ({
+    toBitmap: () => Buffer.from([10, 20, 30, 128]),
+    getSize: () => ({ width: 1, height: 1 }),
+    toPNG: () => Buffer.from("raw"),
+  })),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
     isEmpty: () => false,
     toPNG: () => Buffer.from("png"),
@@ -127,6 +222,8 @@ vi.mock("electron", () => ({
     write: writeClipboard,
   },
   nativeImage: {
+    createFromBitmap,
+    createFromBuffer,
     createFromPath,
   },
   shell: {
@@ -578,6 +675,8 @@ describe("PreviewManager", () => {
     showMessageBoxSync.mockClear();
     clipboardItemConstructor.mockClear();
     writeClipboard.mockClear();
+    createFromBitmap.mockClear();
+    createFromBuffer.mockClear();
     createFromPath.mockClear();
     webviewSend.mockClear();
   });

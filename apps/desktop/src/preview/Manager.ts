@@ -64,7 +64,7 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
-import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
+import { flattenBitmapOntoWhite, isOpaqueRgbPng } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import {
@@ -245,8 +245,10 @@ const flattenOntoWhite = (image: Electron.NativeImage) => {
   return nativeImage.createFromBitmap(bitmap, { ...image.getSize(), scaleFactor: 1 });
 };
 
-const flattenScreenshotOntoWhite = (pngBase64: string) => {
-  const image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
+export const flattenScreenshotOntoWhite = (pngBase64: string) => {
+  const bytes = Buffer.from(pngBase64, "base64");
+  if (isOpaqueRgbPng(bytes)) return pngBase64;
+  const image = nativeImage.createFromBuffer(bytes);
   const flattened = flattenOntoWhite(image);
   return flattened === image ? pngBase64 : flattened.toPNG().toString("base64");
 };
