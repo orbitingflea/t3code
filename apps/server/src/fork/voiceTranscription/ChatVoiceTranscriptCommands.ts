@@ -1,6 +1,13 @@
-import type { MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  type MessageId,
+  type NodeId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
   OrchestrationV2InternalCommand,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
@@ -9,6 +16,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   applyVoiceTranscriptOutcome,
+  hasChatVoiceAttachments,
   hasVoiceTranscripts,
   retryVoiceTranscripts,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -24,27 +32,15 @@ type VoiceTranscriptCommand = Extract<
   { readonly type: "thread.voice-transcript.apply" | "thread.voice-transcript.retry" }
 >;
 
-type EmitEvent<EEmit> = (
-  event:
-    | {
-        readonly type: "message.updated";
-        readonly threadId: ThreadId;
-        readonly runId?: RunId;
-        readonly nodeId?: NodeId;
-        readonly providerInstanceId?: ProviderInstanceId;
-        readonly occurredAt: DateTime.Utc;
-        readonly payload: OrchestrationV2ConversationMessage;
-      }
-    | {
-        readonly type: "turn-item.updated";
-        readonly threadId: ThreadId;
-        readonly runId?: RunId;
-        readonly nodeId?: NodeId;
-        readonly providerInstanceId?: ProviderInstanceId;
-        readonly occurredAt: DateTime.Utc;
-        readonly payload: OrchestrationV2TurnItem;
-      },
-) => Effect.Effect<unknown, EEmit>;
+type EmitEvent<EEmit> = (event: {
+  readonly type: "message.updated";
+  readonly threadId: ThreadId;
+  readonly runId?: RunId;
+  readonly nodeId?: NodeId;
+  readonly providerInstanceId?: ProviderInstanceId;
+  readonly occurredAt: DateTime.Utc;
+  readonly payload: OrchestrationV2ConversationMessage;
+}) => Effect.Effect<unknown, EEmit>;
 
 const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoiceTranscripts")(
   function* <EEmit, EProj>(input: {
@@ -80,29 +76,146 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
           voiceTranscripts: updated,
         },
       });
-
-      const { turnItems } = yield* input.projectionStore
-        .getThreadRecords(threadId, ["turnItems"], {
-          firstUserMessageItemForMessageId: message.id,
-        })
-        .pipe(Effect.mapError(input.onProjectionError));
-      const userTurnItem = turnItems[0];
-      if (userTurnItem?.type === "user_message") {
-        yield* emit({
-          type: "turn-item.updated",
-          threadId,
-          ...(userTurnItem.runId === null ? {} : { runId: userTurnItem.runId }),
-          ...(userTurnItem.nodeId === null ? {} : { nodeId: userTurnItem.nodeId }),
-          occurredAt: now,
-          payload: {
-            ...userTurnItem,
-            voiceTranscripts: updated,
-          },
-        });
-      }
     }
   },
 );
+
+const isVoiceUserTurnItem = (
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+): boolean =>
+  hasVoiceTranscripts(item.voiceTranscripts) || hasChatVoiceAttachments(item.attachments);
+
+/** Mirrors committed voice transcripts onto user_message turn items inside the write transaction. */
+export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
+  "ChatVoiceTranscriptCommands.syncVoiceTranscriptTurnItemEvents",
+)(function* (
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  projectionStore: Pick<
+    ProjectionStore.ProjectionStoreV2["Service"],
+    "getThreadRecords" | "getMessagesById"
+  >,
+) {
+  let hasCandidate = false;
+  for (const event of events) {
+    if (
+      (event.type === "message.updated" &&
+        event.payload.role === "user" &&
+        hasVoiceTranscripts(event.payload.voiceTranscripts)) ||
+      (event.type === "turn-item.updated" &&
+        event.payload.type === "user_message" &&
+        isVoiceUserTurnItem(event.payload))
+    ) {
+      hasCandidate = true;
+      break;
+    }
+  }
+  if (!hasCandidate) return events;
+
+  const messageIdsInBatch = new Set<MessageId>();
+  const userTurnItemMessageIdsInBatch = new Set<MessageId>();
+  const standaloneVoiceMessageIdsByThread = new Map<ThreadId, Array<MessageId>>();
+  for (const event of events) {
+    if (event.type === "message.updated" && event.payload.role === "user") {
+      messageIdsInBatch.add(event.payload.id);
+    } else if (event.type === "turn-item.updated" && event.payload.type === "user_message") {
+      userTurnItemMessageIdsInBatch.add(event.payload.messageId);
+    }
+  }
+  for (const event of events) {
+    if (
+      event.type === "turn-item.updated" &&
+      event.payload.type === "user_message" &&
+      isVoiceUserTurnItem(event.payload) &&
+      !messageIdsInBatch.has(event.payload.messageId)
+    ) {
+      const ids = standaloneVoiceMessageIdsByThread.get(event.threadId) ?? [];
+      ids.push(event.payload.messageId);
+      standaloneVoiceMessageIdsByThread.set(event.threadId, ids);
+    }
+  }
+
+  const storedMessagesByThread = new Map<
+    ThreadId,
+    ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>
+  >();
+  for (const [threadId, messageIds] of standaloneVoiceMessageIdsByThread) {
+    storedMessagesByThread.set(
+      threadId,
+      yield* projectionStore.getMessagesById(threadId, messageIds),
+    );
+  }
+
+  let result: OrchestrationV2DomainEvent[] | undefined;
+  for (const [index, event] of events.entries()) {
+    if (
+      event.type === "message.updated" &&
+      event.payload.role === "user" &&
+      hasVoiceTranscripts(event.payload.voiceTranscripts) &&
+      !userTurnItemMessageIdsInBatch.has(event.payload.id)
+    ) {
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(event.threadId, ["turnItems"], {
+          firstUserMessageItemForMessageId: event.payload.id,
+        })
+        .pipe(
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ turnItems: [] }),
+          }),
+        );
+      const userTurnItem = turnItems[0];
+      if (userTurnItem?.type === "user_message") {
+        result ??= events.slice(0, index);
+        result.push(event);
+        const { runId: _runId, nodeId: _nodeId, ...baseEvent } = event;
+        result.push({
+          ...baseEvent,
+          id: EventId.make(`${event.id}:voice-transcript`),
+          type: "turn-item.updated",
+          ...(userTurnItem.runId === null ? {} : { runId: userTurnItem.runId }),
+          ...(userTurnItem.nodeId === null ? {} : { nodeId: userTurnItem.nodeId }),
+          payload: {
+            ...userTurnItem,
+            voiceTranscripts: event.payload.voiceTranscripts,
+          },
+        });
+        continue;
+      }
+    } else if (
+      event.type === "turn-item.updated" &&
+      event.payload.type === "user_message" &&
+      isVoiceUserTurnItem(event.payload) &&
+      !messageIdsInBatch.has(event.payload.messageId)
+    ) {
+      const storedMessage = storedMessagesByThread
+        .get(event.threadId)
+        ?.get(event.payload.messageId);
+      if (storedMessage?.role === "user") {
+        if (storedMessage.voiceTranscripts !== undefined) {
+          result ??= events.slice(0, index);
+          result.push({
+            ...event,
+            payload: {
+              ...event.payload,
+              voiceTranscripts: storedMessage.voiceTranscripts,
+            },
+          });
+          continue;
+        }
+        if (event.payload.voiceTranscripts !== undefined) {
+          result ??= events.slice(0, index);
+          const { voiceTranscripts: _stale, ...withoutVoiceTranscripts } = event.payload;
+          result.push({
+            ...event,
+            payload: withoutVoiceTranscripts,
+          });
+          continue;
+        }
+      }
+    }
+    result?.push(event);
+  }
+  return result ?? events;
+});
 
 export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscriptCommands.dispatch")(
   function* <EEmit, EProj>(input: {

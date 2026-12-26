@@ -21,6 +21,7 @@ import {
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import { recoveryRowEvents } from "../fork/recoveryHandoff.ts";
+import { syncVoiceTranscriptTurnItemEvents } from "../fork/voiceTranscription/ChatVoiceTranscriptCommands.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -731,7 +732,10 @@ const layerBase: Layer.Layer<
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
     ) {
-      const events = yield* recoveryRowEvents(inputEvents, projectionStore.getTurnItem);
+      const events = yield* syncVoiceTranscriptTurnItemEvents(
+        yield* recoveryRowEvents(inputEvents, projectionStore.getTurnItem),
+        projectionStore,
+      );
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -946,7 +950,7 @@ const layerBase: Layer.Layer<
         if (
           position ||
           event.type === "node.updated" ||
-          event.type === "message.updated" ||
+          (event.type === "message.updated" && event.payload.voiceTranscripts === undefined) ||
           event.type === "plan.updated" ||
           (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
         ) {
