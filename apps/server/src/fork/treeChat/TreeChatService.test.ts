@@ -11,7 +11,11 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type TreeChatStreamEvent, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { treeChatVoiceMessageId } from "@t3tools/shared/fork/voiceTranscription";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -53,12 +57,18 @@ function makeTestLayer(options?: {
   readonly dispatchToThread?: ThreadManagementService.ThreadManagementService["Service"]["dispatchToThread"];
   readonly readReceipt?: CommandReceiptStore.CommandReceiptStoreV2["Service"]["getByCommandId"];
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
+  readonly prepareRun?: ThreadLaunchService.ThreadLaunchService["Service"]["prepareRun"];
+  readonly runsByThread?: ReadonlyMap<
+    ThreadId,
+    ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">>
+  >;
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
   const createdThreads = options?.createdThreads ?? new Set<ThreadId>();
   const deletedThreads = options?.deletedThreads ?? new Set<ThreadId>();
   const archivedThreads = options?.archivedThreads ?? new Set<ThreadId>();
+  const runsByThread = options?.runsByThread;
   const now = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -81,13 +91,20 @@ function makeTestLayer(options?: {
             >)
           : null,
       ),
-    getThreadRecords: (id, _fields, _filter) =>
-      Effect.succeed({
+    getThreadRecords: (id, _fields, filter) => {
+      const allRuns = runsByThread?.get(id) ?? [];
+      const runs =
+        filter?.runStatuses === undefined
+          ? allRuns
+          : allRuns.filter((run) => filter.runStatuses!.includes(run.status));
+      return Effect.succeed({
         thread: { id, projectId },
+        runs,
         turnItems: id === threadId ? compactions : [],
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
-      >),
+      >);
+    },
     dispatchToThread: (input) => {
       if (options?.dispatchToThread !== undefined) {
         return options.dispatchToThread(input);
@@ -112,7 +129,7 @@ function makeTestLayer(options?: {
             isNonGitProject: () => Effect.die("unused"),
             resolveClientWorkspaceStrategy: () => Effect.die("unused"),
             retryPreparation: () => Effect.die("unused"),
-            prepareRun: () => Effect.die("unused"),
+            prepareRun: options.prepareRun ?? (() => Effect.die("unused")),
           }),
         );
 
@@ -993,6 +1010,11 @@ it.effect(
     const acceptedCommands = new Set<CommandId>();
     const sends: Array<RecordedSend> = [];
     const launched: Array<ThreadLaunchService.ThreadLaunchInput> = [];
+    const preparedRuns: Array<ThreadLaunchService.ThreadLaunchPreparationInput> = [];
+    const runsByThread = new Map<
+      ThreadId,
+      Array<Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">>
+    >();
     let failMode: "none" | "pre-commit" | "lost-race" | "post-commit" | "receipts-unreadable" =
       "none";
     const createThread = {
@@ -1104,6 +1126,43 @@ it.effect(
         created.node.id,
       ]);
 
+      const sendsBeforeRetry = sends.length;
+      const retriedWithoutCreateThread = yield* s.postUserNode({
+        threadId: draftThreadId,
+        parentIds: [],
+        text: "First card succeeds",
+        clientRequestId: "req-draft-ok",
+      });
+      expect(retriedWithoutCreateThread.node.id).toBe(created.node.id);
+      expect(launched).toHaveLength(5);
+      expect(sends).toHaveLength(sendsBeforeRetry);
+      expect(preparedRuns).toEqual([]);
+
+      const preparingRunId = RunId.make("run-draft-preparing");
+      runsByThread.set(draftThreadId, [
+        {
+          id: preparingRunId,
+          status: "preparing",
+          userMessageId: treeChatVoiceMessageId(created.node.id),
+        },
+      ]);
+      const retriedPreparingWithoutCreateThread = yield* s.postUserNode({
+        threadId: draftThreadId,
+        parentIds: [],
+        text: "First card succeeds",
+        clientRequestId: "req-draft-ok",
+      });
+      expect(retriedPreparingWithoutCreateThread.node.id).toBe(created.node.id);
+      expect(preparedRuns).toEqual([
+        {
+          commandId: launched[4]!.commandId,
+          threadId: draftThreadId,
+          runId: preparingRunId,
+        },
+      ]);
+      expect(launched).toHaveLength(5);
+      expect(sends).toHaveLength(sendsBeforeRetry);
+
       failMode = "receipts-unreadable";
       const unreadableInput = {
         threadId: ThreadId.make("thread-tree-draft-unreadable"),
@@ -1123,6 +1182,11 @@ it.effect(
           enabled: true,
           sends,
           createdThreads,
+          runsByThread,
+          prepareRun: (input) =>
+            Effect.sync(() => {
+              preparedRuns.push(input);
+            }),
           readReceipt: (commandId) =>
             failMode === "receipts-unreadable"
               ? Effect.fail(new CommandReceiptStore.CommandReceiptStoreReadError({ commandId }))
