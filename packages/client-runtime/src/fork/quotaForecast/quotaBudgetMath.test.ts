@@ -59,10 +59,9 @@ describe("buildBudgetForecastSeries", () => {
 
     expect(result.totalCap).toBe(160);
     expect(result.totalSpent).toBe(68);
-    expect(result.remainingUsd).toBe(92);
-    expect(result.resetGainUsd).toBeCloseTo(95, 1);
-    expect(result.currentRemainingPct).toBeCloseTo(57.5, 4);
-    expect(result.burnRateUsdPerDay).toBeCloseTo(3.0, 2);
+    expect(result.totalRemaining).toBe(92);
+    expect(result.nextRefill?.amount).toBeCloseTo(95, 1);
+    expect(result.burnRatePerDay).toBeCloseTo(3.0, 2);
     expect(result.burnRateWindowLabel).toBe("Last 7d average");
     expect(result.series.firstDepletionAtMs).toBeNull();
     expect(result.series.startMs).toBe(START_MS);
@@ -72,7 +71,7 @@ describe("buildBudgetForecastSeries", () => {
 
     const lastForecastPoint = result.series.forecastPoints.at(-1);
     expect(lastForecastPoint?.tsMs).toBe(END_MS);
-    expect(lastForecastPoint?.remainingPct).toBe(100);
+    expect(lastForecastPoint?.remaining).toBe(160);
     expect(lastForecastPoint?.resetEvents?.length).toBe(2);
   });
 
@@ -92,9 +91,9 @@ describe("buildBudgetForecastSeries", () => {
     });
     const result = buildBudgetForecastSeries(budget, nowMs);
 
-    expect(result.remainingUsd).toBe(40);
-    expect(result.resetGainUsd).toBe(160);
-    expect(result.burnRateUsdPerDay).toBeCloseTo(10.0, 2);
+    expect(result.totalRemaining).toBe(40);
+    expect(result.nextRefill?.amount).toBe(160);
+    expect(result.burnRatePerDay).toBeCloseTo(10.0, 2);
     expect(result.series.firstDepletionAtMs).toBeCloseTo(nowMs + 4 * DAY_MS, -3);
     expect(result.accounts.find((a) => a.id === "acct-1")?.atOrPastRotate).toBe(true);
   });
@@ -114,8 +113,8 @@ describe("buildBudgetForecastSeries", () => {
     );
 
     expect(firstWeek.burnRateWindowLabel).toBe("Month-to-date average");
-    expect(firstWeek.burnRateUsdPerDay).toBeCloseTo(5.0, 2);
-    expect(formatBudgetAmount(firstWeek.remainingUsd, "USD")).toBe("$65");
+    expect(firstWeek.burnRatePerDay).toBeCloseTo(5.0, 2);
+    expect(formatBudgetAmount(firstWeek.totalRemaining, "USD")).toBe("$65");
     expect(formatBudgetAmount(65.4, "USD")).toBe("$65.4");
     expect(formatBudgetAmount(160, "USD")).toBe("$160");
 
@@ -129,7 +128,7 @@ describe("buildBudgetForecastSeries", () => {
       singlePointNowMs,
     );
     expect(singlePoint.burnRateWindowLabel).toBe("Month-to-date average");
-    expect(singlePoint.burnRateUsdPerDay).toBeCloseTo(2.0, 2);
+    expect(singlePoint.burnRatePerDay).toBeCloseTo(2.0, 2);
   });
 
   it("ends history at the last sample and forecasts from there when billing data lags", () => {
@@ -147,9 +146,9 @@ describe("buildBudgetForecastSeries", () => {
     );
 
     expect(series.nowMs).toBe(nowMs);
-    expect(series.historyPoints.at(-1)).toMatchObject({ tsMs: sampledMs, remainingPct: 57.5 });
-    expect(series.forecastPoints[0]).toMatchObject({ tsMs: sampledMs, remainingPct: 57.5 });
-    expect(result.burnRateUsdPerDay).toBeCloseTo(3, 6);
+    expect(series.historyPoints.at(-1)).toMatchObject({ tsMs: sampledMs, remaining: 92 });
+    expect(series.forecastPoints[0]).toMatchObject({ tsMs: sampledMs, remaining: 92 });
+    expect(result.burnRatePerDay).toBeCloseTo(3, 6);
   });
 
   it("keeps over-cap accounts isolated, attributes reset only to used accounts, and honors stale checkedAt", () => {
@@ -171,13 +170,64 @@ describe("buildBudgetForecastSeries", () => {
       staleNowMs,
     );
 
-    expect(result.remainingUsd).toBe(80);
-    expect(result.resetGainUsd).toBe(80);
-    expect(result.burnRateUsdPerDay).toBe(0);
+    expect(result.totalRemaining).toBe(80);
+    expect(result.nextRefill?.amount).toBe(80);
+    expect(result.burnRatePerDay).toBe(0);
     expect(result.series.nowMs).toBe(checkedMs);
     const resetEvents = result.series.forecastPoints.at(-1)?.resetEvents ?? [];
     expect(resetEvents).toHaveLength(1);
     expect(resetEvents[0]?.accountId).toBe("acct-1");
-    expect(resetEvents[0]?.gainPct).toBeCloseTo(50, 2);
+    expect(resetEvents[0]?.gain).toBeCloseTo(80, 2);
+  });
+
+  it("projects only the scheduled refills and never spends an account's reserve", () => {
+    const nowMs = START_MS + 24 * DAY_MS;
+    const refillMs = START_MS + 34 * DAY_MS;
+    const endMs = START_MS + 40 * DAY_MS;
+    const budget = makeBudget({
+      checkedAt: toIso(nowMs),
+      forecastEndAt: toIso(endMs),
+      accounts: [
+        { id: "acct-1", label: "Primary", active: true, spent: 60, cap: 100, reserve: 10 },
+        { id: "acct-2", label: "Secondary", active: false, spent: 80, cap: 100, reserve: 10 },
+      ],
+      points: [
+        { ts: START_MS / 1000, spent: 0 },
+        { ts: (nowMs - 7 * DAY_MS) / 1000, spent: 105 },
+        { ts: nowMs / 1000, spent: 140 },
+      ],
+      refills: [
+        { at: toIso(nowMs - DAY_MS), amount: 50, accountId: "acct-2", accountLabel: "Secondary" },
+        { at: toIso(refillMs), amount: 100, accountId: "acct-1", accountLabel: "Primary" },
+      ],
+    });
+    const result = buildBudgetForecastSeries(budget, nowMs);
+
+    expect(result).toMatchObject({ totalRemaining: 60, totalUsable: 40, totalReserve: 20 });
+    expect(result.nextRefill).toEqual({ atMs: refillMs, amount: 100 });
+    expect(result.series.endMs).toBe(endMs);
+    expect(result.series.firstDepletionAtMs).toBe(nowMs + 8 * DAY_MS);
+    expect(
+      result.series.forecastPoints.map((point) => [
+        (point.tsMs - nowMs) / DAY_MS,
+        point.remaining,
+        point.resetEvents?.[0]?.gain,
+      ]),
+    ).toEqual([
+      [0, 60, undefined],
+      [8, 20, undefined],
+      [10, 20, undefined],
+      [10, 120, 100],
+      [16, 90, undefined],
+    ]);
+
+    // A cached snapshot keeps its refill, as its chart does, after the refill time passes.
+    const cached = buildBudgetForecastSeries(budget, refillMs + DAY_MS);
+    expect(cached.nextRefill).toEqual(result.nextRefill);
+    expect(cached.series.nowMs).toBe(nowMs);
+
+    const noRefills = buildBudgetForecastSeries({ ...budget, refills: [] }, nowMs);
+    expect(noRefills.nextRefill).toBeNull();
+    expect(noRefills.series.forecastPoints.at(-1)).toMatchObject({ tsMs: endMs, remaining: 20 });
   });
 });

@@ -80,6 +80,8 @@ export const QuotaForecastBudgetAccount = Schema.Struct({
   cap: Schema.Number.check(Schema.isGreaterThan(0)),
   credit: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
   rotateAt: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
+  /** Part of the remaining amount that must stay unspent on this account. */
+  reserve: Schema.optional(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type QuotaForecastBudgetAccount = typeof QuotaForecastBudgetAccount.Type;
 
@@ -89,6 +91,14 @@ export const QuotaForecastBudgetPoint = Schema.Struct({
 });
 export type QuotaForecastBudgetPoint = typeof QuotaForecastBudgetPoint.Type;
 
+export const QuotaForecastBudgetRefill = Schema.Struct({
+  at: IsoDateTime,
+  amount: Schema.Number.check(Schema.isGreaterThan(0)),
+  accountId: TrimmedNonEmptyString,
+  accountLabel: TrimmedNonEmptyString,
+});
+export type QuotaForecastBudgetRefill = typeof QuotaForecastBudgetRefill.Type;
+
 export const QuotaForecastBudgetSnapshot = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
@@ -96,9 +106,13 @@ export const QuotaForecastBudgetSnapshot = Schema.Struct({
   periodLabel: Schema.optional(TrimmedNonEmptyString),
   periodStartAt: IsoDateTime,
   periodEndAt: IsoDateTime,
+  /** Where the projection ends when it goes past `periodEndAt`. */
+  forecastEndAt: Schema.optional(IsoDateTime),
   checkedAt: IsoDateTime,
   billingEnabled: Schema.optional(Schema.Boolean),
   accounts: Schema.Array(QuotaForecastBudgetAccount),
+  /** Expected refills after `checkedAt`. Without this field, every account refills to its cap at `periodEndAt`. */
+  refills: Schema.optional(Schema.Array(QuotaForecastBudgetRefill)),
   points: Schema.Array(QuotaForecastBudgetPoint),
   error: Schema.optional(TrimmedNonEmptyString),
 });

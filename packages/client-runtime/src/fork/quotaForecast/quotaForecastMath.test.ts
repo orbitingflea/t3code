@@ -155,7 +155,7 @@ describe("quotaForecastMath", () => {
     // Sawtooth jump should appear as two points at NOW_MS + 2h (before and after refill)
     const jumpPoints = result.forecastPoints.filter((pt) => pt.tsMs === NOW_MS + 2 * HOUR_MS);
     expect(jumpPoints.length).toBe(2);
-    expect(jumpPoints[1]!.remainingPct).toBeGreaterThan(jumpPoints[0]!.remainingPct);
+    expect(jumpPoints[1]!.remaining).toBeGreaterThan(jumpPoints[0]!.remaining);
     expect(jumpPoints[1]!.resetEvents?.[0]?.accountLabel).toBe("Claude One");
   });
 
@@ -280,12 +280,9 @@ describe("quotaForecastMath", () => {
 
     expect(gemini.drainRatePctPerHour).toBe(0);
     expect(gemini.firstDepletionAtMs).toBeNull();
-    expect(gemini.historyPoints[0]?.remainingPct).toBeCloseTo(60, 1);
+    expect(gemini.historyPoints[0]?.remaining).toBeCloseTo(60, 1);
     expect(gemini.nextRefill?.atMs).toBe(NOW_MS + 2 * HOUR_MS);
-    expect(gemini.forecastPoints[gemini.forecastPoints.length - 1]?.remainingPct).toBeCloseTo(
-      100,
-      1,
-    );
+    expect(gemini.forecastPoints[gemini.forecastPoints.length - 1]?.remaining).toBeCloseTo(100, 1);
   });
 
   it("projects one weight-3 account like three identical accounts", () => {
@@ -346,10 +343,7 @@ describe("quotaForecastMath", () => {
     expect(weighted.drainRatePctPerHour).toBeCloseTo(split.drainRatePctPerHour, 6);
     expect(weighted.firstDepletionAtMs).toBeCloseTo(split.firstDepletionAtMs!, 0);
     expect(weighted.nextRefill?.gainPct).toBeCloseTo(split.nextRefill!.gainPct, 6);
-    expect(weighted.historyPoints[0]?.remainingPct).toBeCloseTo(
-      split.historyPoints[0]!.remainingPct,
-      6,
-    );
+    expect(weighted.historyPoints[0]?.remaining).toBeCloseTo(split.historyPoints[0]!.remaining, 6);
   });
 
   it("formats compact relative durations", () => {

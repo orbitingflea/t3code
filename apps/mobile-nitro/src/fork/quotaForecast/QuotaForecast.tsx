@@ -132,12 +132,7 @@ function Summary(props: {
       {view === null || waitingForHistory ? (
         <Placeholder height={256} />
       ) : (
-        <QuotaForecastChart
-          series={view.series}
-          formatRemaining={view.formatRemaining}
-          color={props.color}
-          width={props.chartWidth}
-        />
+        <QuotaForecastChart view={view} color={props.color} width={props.chartWidth} />
       )}
       {view?.note && !waitingForHistory ? (
         <Text fontSize={13} color={toneColor(theme, view.note.tone)} numberOfLines={0}>
@@ -175,7 +170,7 @@ function Accounts(props: { readonly view: QuotaForecastView; readonly color: str
               ) : null}
               <View layout={{ flex: 1 }} />
               <Text fontSize={15} fontWeight="medium" color={toneColor(theme, account.tone)}>
-                {`${account.remainingPct}%`}
+                {account.remaining}
               </Text>
             </View>
             <View

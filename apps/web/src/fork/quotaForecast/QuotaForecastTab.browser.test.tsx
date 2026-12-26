@@ -691,8 +691,8 @@ describe("QuotaForecastTab loading and shared history cache", () => {
     await screen.getByRole("button", { name: "GCP" }).click();
 
     await expect.element(screen.getByText("Budget remaining")).toBeVisible();
-    await expect.element(screen.getByText("58%")).toBeVisible();
-    await expect.element(screen.getByText("$92 of $160 cap")).toBeVisible();
+    await expect.element(screen.getByText("$92", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("of $160 cap")).toBeVisible();
     await expect.element(screen.getByText("$3/d")).toBeVisible();
     await expect.element(screen.getByText("+$92")).toBeVisible();
     await expect.element(screen.getByText("2030-06 (PT)")).toBeVisible();
@@ -829,11 +829,11 @@ describe("QuotaForecastTab loading and shared history cache", () => {
 
       await screen.getByRole("button", { name: "GCP · Local" }).click();
       await expect.element(screen.getByText("Local Billing")).toBeVisible();
-      await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
+      await expect.element(screen.getByText("$20 / $100 cap")).toBeVisible();
 
       await screen.getByRole("button", { name: "GCP · VPS" }).click();
       await expect.element(screen.getByText("VPS Billing")).toBeVisible();
-      await expect.element(screen.getByText("$40 of $100 cap")).toBeVisible();
+      await expect.element(screen.getByText("$60 / $100 cap")).toBeVisible();
 
       await screen.rerender(
         <RegistryContext.Provider value={registry}>
@@ -851,7 +851,7 @@ describe("QuotaForecastTab loading and shared history cache", () => {
 
       await screen.getByRole("button", { name: "GCP" }).click();
       await expect.element(screen.getByText("Local Billing")).toBeVisible();
-      await expect.element(screen.getByText("$80 of $100 cap")).toBeVisible();
+      await expect.element(screen.getByText("$20 / $100 cap")).toBeVisible();
 
       using refreshSpy = vi.spyOn(registry, "refresh");
       refreshRef.current?.();

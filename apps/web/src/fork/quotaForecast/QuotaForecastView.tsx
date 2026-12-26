@@ -88,12 +88,7 @@ export function QuotaForecastView({
           </div>
         </div>
       ) : (
-        <QuotaForecastChart
-          series={view.series}
-          color={color}
-          providerLabel={view.label}
-          formatHoverValue={view.formatRemaining}
-        />
+        <QuotaForecastChart view={view} color={color} />
       )}
 
       {view.note && !(waitingForHistory && view.note.tone === "muted") ? (
@@ -122,16 +117,17 @@ export function QuotaForecastView({
                   ) : null}
                 </div>
                 {account.detail ? (
-                  <div className="truncate text-muted-foreground tabular-nums">
-                    {account.detail}
-                  </div>
+                  <div className="text-muted-foreground tabular-nums">{account.detail}</div>
                 ) : null}
               </div>
               <div className="order-last col-span-full flex items-center gap-2.5 sm:order-none sm:col-span-1">
                 <span
-                  className={cn("w-12 shrink-0 font-medium tabular-nums", TONE_CLASS[account.tone])}
+                  className={cn(
+                    "min-w-12 shrink-0 font-medium tabular-nums",
+                    TONE_CLASS[account.tone],
+                  )}
                 >
-                  {account.remainingPct}%
+                  {account.remaining}
                 </span>
                 <div className="relative h-1.5 min-w-0 flex-1 rounded-sm bg-foreground/15">
                   <div

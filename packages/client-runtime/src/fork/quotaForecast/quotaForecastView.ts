@@ -7,7 +7,11 @@ import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
-import { buildBudgetForecastSeries, formatBudgetAmount } from "./quotaBudgetMath.ts";
+import {
+  budgetAxisTicks,
+  buildBudgetForecastSeries,
+  formatBudgetAmount,
+} from "./quotaBudgetMath.ts";
 import { formatForecastDate } from "./quotaForecastChart.ts";
 import {
   type AntigravityFamilyOption,
@@ -18,7 +22,7 @@ import {
   FIVE_HOUR_DURATION_MS,
   FIVE_HOUR_HORIZON,
   FORECAST_PROVIDERS,
-  type ForecastSeriesResult,
+  type ForecastTimeline,
   formatRelativeDuration,
   HORIZON_BY_LABEL,
   HORIZON_OPTIONS,
@@ -64,17 +68,28 @@ export interface ForecastAccountRow {
   readonly label: string;
   readonly active: boolean;
   readonly detail: string | null;
+  readonly remaining: string;
+  /** Fills the account's bar. */
   readonly remainingPct: number;
   readonly tone: ForecastTone;
   readonly status: string;
+}
+
+interface ForecastAxisMark {
+  readonly value: number;
+  readonly label: string;
 }
 
 export interface QuotaForecastView {
   readonly label: string;
   readonly warning: string | null;
   readonly stats: ReadonlyArray<ForecastStat>;
-  readonly series: ForecastSeriesResult;
-  readonly formatRemaining: (remainingPct: number) => string;
+  readonly series: ForecastTimeline;
+  /** From 0 to the top of the chart, in the unit of `series`. */
+  readonly yTicks: ReadonlyArray<ForecastAxisMark>;
+  readonly reserve: ForecastAxisMark | null;
+  readonly formatRemaining: (remaining: number) => string;
+  readonly formatGain: (gain: number) => string;
   readonly note: { readonly text: string; readonly tone: ForecastTone } | null;
   readonly accountsTitle: string;
   readonly accounts: ReadonlyArray<ForecastAccountRow>;
@@ -198,6 +213,8 @@ function selectForecastFamily(
 const remainingTone = (remainingPct: number, low = remainingPct <= 10): ForecastTone =>
   remainingPct === 0 ? "danger" : low ? "warning" : "default";
 
+const POOL_Y_TICKS = [0, 25, 50, 75, 100].map((value) => ({ value, label: `${value}%` }));
+
 const poolProblem = (history: GetQuotaForecastHistoryResult | null, historyError: string | null) =>
   historyError ??
   (history?.sources ?? [])
@@ -290,7 +307,10 @@ function buildPoolForecastView(input: {
       },
     ],
     series,
+    yTicks: POOL_Y_TICKS,
+    reserve: null,
     formatRemaining: (pct) => `${Math.round(pct)}% left`,
+    formatGain: (pct) => `+${Math.round(pct)}%`,
     note: problem
       ? { text: problem, tone: "warning" }
       : hasHistory
@@ -310,6 +330,7 @@ function buildPoolForecastView(input: {
         label: account.label,
         active: false,
         detail: showPlans ? (account.plan ?? null) : null,
+        remaining: `${remainingPct}%`,
         remainingPct,
         tone: remainingTone(remainingPct),
         status:
@@ -329,9 +350,16 @@ function buildBudgetForecastView(
 ): QuotaForecastView | null {
   const result = buildBudgetForecastSeries(budget, nowMs);
   if (result.accounts.length === 0) return null;
-  const { series, resetAtMs } = result;
+  const { series, nextRefill, totalRemaining, totalReserve } = result;
   const { firstDepletionAtMs } = series;
+  const resetsMonthly = budget.refills === undefined;
   const money = (amount: number) => formatBudgetAmount(amount, result.currency);
+  const top = Math.max(
+    result.totalCap,
+    totalReserve,
+    ...series.historyPoints.map((point) => point.remaining),
+    ...series.forecastPoints.map((point) => point.remaining),
+  );
   return {
     label: budget.label,
     warning:
@@ -339,20 +367,23 @@ function buildBudgetForecastView(
     stats: [
       {
         label: "Budget remaining",
-        value: `${Math.round(result.currentRemainingPct)}%`,
-        detail: `${money(result.remainingUsd)} of ${money(result.totalCap)} cap`,
+        value: money(totalRemaining),
+        detail:
+          totalReserve > 0
+            ? `${money(result.totalUsable)} usable · ${money(totalRemaining - result.totalUsable)} reserved`
+            : `of ${money(result.totalCap)} cap`,
         tone: "default",
         needsHistory: false,
       },
       {
         label: "Burn rate",
-        value: result.burnRateUsdPerDay >= 0.05 ? `${money(result.burnRateUsdPerDay)}/d` : "Idle",
+        value: result.burnRatePerDay >= 0.05 ? `${money(result.burnRatePerDay)}/d` : "Idle",
         detail: result.burnRateWindowLabel,
         tone: "default",
         needsHistory: false,
       },
       {
-        label: "First empty",
+        label: totalReserve > 0 ? "Reserve reached" : "First empty",
         value:
           firstDepletionAtMs === null
             ? "None"
@@ -361,7 +392,9 @@ function buildBudgetForecastView(
               : formatForecastDate(firstDepletionAtMs),
         detail:
           firstDepletionAtMs === null
-            ? `Before ${formatForecastDate(resetAtMs)} reset`
+            ? `Before ${formatForecastDate(series.endMs)}${
+                nextRefill?.atMs === series.endMs && resetsMonthly ? " reset" : ""
+              }`
             : firstDepletionAtMs <= nowMs
               ? "At current burn rate"
               : `In ${formatRelativeDuration(firstDepletionAtMs - nowMs)}`,
@@ -369,31 +402,49 @@ function buildBudgetForecastView(
         needsHistory: false,
       },
       {
-        label: "Monthly reset",
-        value: result.resetGainUsd > 0.05 ? `+${money(result.resetGainUsd)}` : "Full",
-        detail: resetAtMs > nowMs ? `In ${formatRelativeDuration(resetAtMs - nowMs)}` : "Resetting",
+        label: resetsMonthly ? "Monthly reset" : "Next refill",
+        value:
+          nextRefill === null
+            ? "None"
+            : nextRefill.amount > 0.05 || !resetsMonthly
+              ? `+${money(nextRefill.amount)}`
+              : "Full",
+        detail:
+          nextRefill === null
+            ? "None scheduled"
+            : nextRefill.atMs > nowMs
+              ? `In ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
+              : resetsMonthly
+                ? "Resetting"
+                : "Due now",
         tone: "default",
         needsHistory: false,
       },
     ],
     series,
-    formatRemaining: (pct) => `${Math.round(pct)}% left · ${money((pct / 100) * result.totalCap)}`,
+    yTicks: budgetAxisTicks(top).map((value) => ({ value, label: money(value) })),
+    reserve:
+      totalReserve > 0 ? { value: totalReserve, label: `${money(totalReserve)} reserve` } : null,
+    formatRemaining: (amount) => `${money(amount)} left`,
+    formatGain: (amount) => `+${money(amount)}`,
     note: budget.error ? { text: budget.error, tone: "warning" } : null,
     accountsTitle: "Billing accounts",
     accounts: result.accounts.map((account) => {
-      const remainingPct = Math.round(account.remainingPct);
+      const { remainingPct, reserve, cap } = account;
       return {
         id: account.id,
         label: account.label,
         active: account.active,
         detail: [
-          `${money(account.spent)} / ${money(account.cap)} cap`,
+          `${money(account.spent)} / ${money(cap)} cap`,
+          ...(reserve > 0 ? [`${money(reserve)} reserve`] : []),
           ...(account.rotateAt === undefined ? [] : [`rotate ${money(account.rotateAt)}`]),
           ...(account.credit === undefined ? [] : [`${money(account.credit)} credit`]),
         ].join(" · "),
+        remaining: money(account.remaining),
         remainingPct,
-        tone: remainingTone(remainingPct, account.atOrPastRotate || remainingPct <= 10),
-        status: `${money(account.remaining)} left`,
+        tone: remainingTone(remainingPct, account.atOrPastRotate || account.usable <= cap / 10),
+        status: reserve > 0 ? `${money(account.usable)} usable` : `of ${money(cap)} left`,
       };
     }),
   };
