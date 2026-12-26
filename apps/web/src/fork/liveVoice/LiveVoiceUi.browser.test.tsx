@@ -23,7 +23,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { render } from "../../../test/render";
@@ -649,6 +649,7 @@ describe("Live voice UI", () => {
         return Promise.resolve(
           Response.json({
             ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            supportsModelSelection: true,
             defaultModel: "kokoro",
             models: [
               { id: "kokoro", name: "Kokoro", voices: ["af"], install: install(false) },
@@ -743,11 +744,17 @@ describe("Live voice UI", () => {
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
       const engineSelect = screen.getByRole("combobox", { name: "Voice call speech engine" });
       await expect.element(engineSelect).toBeVisible();
+      const systemPauseMicSwitch = screen.getByRole("switch", { name: "Pause mic while speaking" });
+      await expect.element(systemPauseMicSwitch).toBeChecked();
+      await expect.element(systemPauseMicSwitch).toBeDisabled();
+      expect(getClientSettings().voiceCallPauseMicWhileSpeaking).toBe(false);
+
       await engineSelect.click();
       await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
       await expect
         .element(screen.getByText(/No OpenAI credentials or API key are configured/))
         .toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
       expect(screen.getByRole("button", { name: "Use OpenAI Realtime" }).query()).toBeNull();
       expect(getClientSettings().readAloud.provider).toBe("off");
 
@@ -759,9 +766,7 @@ describe("Live voice UI", () => {
       expect(getClientSettings().readAloud.provider).toBe("off");
 
       installedLocal = true;
-      await screen.getByRole("button", { name: "Cancel" }).click();
-      await engineSelect.click();
-      await screen.getByRole("option", { name: "Local model" }).click();
+      await screen.getByRole("button", { name: "Retry" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(1);
       });
@@ -770,11 +775,29 @@ describe("Live voice UI", () => {
         environmentId,
         model: "supertonic",
       });
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech model" }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call voice" }))
+        .toBeVisible();
 
       hostAuth = true;
       await engineSelect.click();
       await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
       expect(getClientSettings().readAloud.provider).toBe("local");
+      await expect
+        .element(screen.getByRole("button", { name: "Use OpenAI Realtime" }))
+        .toBeVisible();
+      expect(screen.getByRole("combobox", { name: "Voice call speech model" }).query()).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Voice call voice" }).query()).toBeNull();
+      await screen.getByRole("button", { name: "Cancel" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech model" }))
+        .toBeVisible();
+
+      await engineSelect.click();
+      await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
       await screen.getByRole("button", { name: "Use OpenAI Realtime" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(2);
@@ -793,6 +816,8 @@ describe("Live voice UI", () => {
 
       const pauseMicSwitch = screen.getByRole("switch", { name: "Pause mic while speaking" });
       await expect.element(pauseMicSwitch).toBeVisible();
+      await expect.element(pauseMicSwitch).not.toBeDisabled();
+      await expect.element(pauseMicSwitch).not.toBeChecked();
       await pauseMicSwitch.click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(4);
@@ -807,14 +832,11 @@ describe("Live voice UI", () => {
         error: null,
       });
       await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
-      const popupEsc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
-      window.dispatchEvent(popupEsc);
-      expect(popupEsc.defaultPrevented).toBe(false);
-      expect(interrupts).toBe(0);
-      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
+      await userEvent.keyboard("{Escape}");
       await expect
         .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
         .not.toBeInTheDocument();
+      expect(interrupts).toBe(0);
       await expect.element(screen.getByRole("button", { name: "Stop speaking" })).toBeVisible();
 
       // Clicking Stop speaking interrupts playback without hanging up.
@@ -1187,6 +1209,18 @@ describe("Live voice UI", () => {
         expect(getClientSettings().readAloud.voice).toBe("local-samantha");
       });
       expect(getClientSettings().readAloud.provider).toBe("off");
+
+      const voiceTriggerEl = voiceTrigger.element() as HTMLElement;
+      voiceTriggerEl.focus();
+      await userEvent.keyboard("a");
+      await vi.waitFor(() => {
+        expect(getClientSettings().readAloud.voice).toBe("local-amelie");
+      });
+      await voiceTrigger.click();
+      await screen.getByRole("option", { name: "Samantha" }).click();
+      await vi.waitFor(() => {
+        expect(getClientSettings().readAloud.voice).toBe("local-samantha");
+      });
 
       // Default Read Aloud Off fallback must explicitly bind a local voice instead of leaving utterance.voice null.
       const fallbackSettings = resolveSpokenCallSpeechSettings({
