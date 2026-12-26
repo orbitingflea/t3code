@@ -6,6 +6,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
+import { layoutForecastChart } from "./quotaForecastChart.ts";
 import {
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
   resolveQuotaForecast,
@@ -281,5 +282,30 @@ describe("selectQuotaForecast", () => {
       "$0.08",
       "$0.10",
     ]);
+
+    const zeroBudget = {
+      ...makeBudget("zero", "Zero"),
+      accounts: [{ id: "z", label: "Zero", active: true, spent: 0, cap: 0 }],
+    };
+    const zeroView = resolveQuotaForecast({
+      presentations,
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      selection: selectQuotaForecast(presentations, DEFAULT_QUOTA_FORECAST_PREFERENCES, {
+        envIds: [envId],
+        budgets: [{ environmentId: envId, budget: zeroBudget }],
+        loading: false,
+      }),
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    }).view!;
+    expect(zeroView.yTicks.map((tick) => tick.label)).toEqual(["$0", "$1"]);
+    const chart = layoutForecastChart(
+      zeroView.series,
+      { left: 40, right: 240, top: 20, bottom: 200 },
+      1,
+    );
+    expect(Number.isFinite(chart.toY(0))).toBe(true);
+    expect(chart.sampleAt(100)?.remaining).toBe(0);
   });
 });

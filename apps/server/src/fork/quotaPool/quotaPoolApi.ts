@@ -25,7 +25,7 @@ import { PoolHistory, PoolUsage, toHistoryPoints, toSourceAccounts } from "./quo
 
 const MAX_RESPONSE_MIB = 4;
 
-export interface QuotaPoolSourceTarget {
+interface QuotaPoolSourceTarget {
   readonly url: string;
   readonly bearerKey: string;
 }

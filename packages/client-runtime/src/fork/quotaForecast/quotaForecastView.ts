@@ -54,22 +54,20 @@ const legacyBudgetKey = (budget: QuotaForecastBudgetSnapshot) => `${BUDGET_KEY_P
 
 export type ForecastTone = "default" | "muted" | "warning" | "danger";
 
-export interface ForecastStat {
+interface ForecastStat {
   readonly label: string;
   readonly value: string;
   readonly detail: string;
   readonly tone: ForecastTone;
-  /** The value needs recorded history, so it stays a placeholder until that arrives. */
   readonly needsHistory: boolean;
 }
 
-export interface ForecastAccountRow {
+interface ForecastAccountRow {
   readonly id: string;
   readonly label: string;
   readonly active: boolean;
   readonly detail: string | null;
   readonly remaining: string;
-  /** Fills the account's bar. */
   readonly remainingPct: number;
   readonly tone: ForecastTone;
   readonly status: string;
@@ -85,7 +83,6 @@ export interface QuotaForecastView {
   readonly warning: string | null;
   readonly stats: ReadonlyArray<ForecastStat>;
   readonly series: ForecastTimeline;
-  /** From 0 to the top of the chart, in the unit of `series`. */
   readonly yTicks: ReadonlyArray<ForecastAxisMark>;
   readonly reserve: ForecastAxisMark | null;
   readonly formatRemaining: (remaining: number) => string;
@@ -123,9 +120,8 @@ function poolEnvironment(presentations: Presentations): EnvironmentId | null {
   return best;
 }
 
-export type QuotaForecastSelection = ReturnType<typeof selectQuotaForecast>;
+type QuotaForecastSelection = ReturnType<typeof selectQuotaForecast>;
 
-/** Resolves saved preferences against what is reported now, before pool history is loaded. */
 export function selectQuotaForecast(
   presentations: Presentations,
   preferences: QuotaForecastPreferences,
@@ -176,7 +172,6 @@ export function selectQuotaForecast(
   };
   const environmentId = poolEnvironment(presentations);
   return {
-    /** The provider or budget on screen; `waitingForBudget` when its budget has not loaded. */
     key,
     keyToSave: (savedBudget ? budgetKey(savedBudget) : saved) ?? firstKey,
     options: [
@@ -491,7 +486,6 @@ function forecastEmptyText(input: {
     .join(" ");
 }
 
-/** What a client draws for `selection`, given the state of its pool history query. */
 export function resolveQuotaForecast(input: {
   readonly presentations: Presentations;
   readonly preferences: QuotaForecastPreferences;
@@ -505,17 +499,14 @@ export function resolveQuotaForecast(input: {
   const { families, family } = selectForecastFamily(presentations, preferences, selection, history);
   const familyToSave = preferences.family ?? family ?? null;
   return {
-    /** The Antigravity model families to choose from; empty for other providers. */
     families,
     family,
-    /** Automatic picks to save, so a provider that reports later cannot replace the one shown. */
     preferencesToSave:
       keyToSave === preferences.provider && familyToSave === preferences.family
         ? null
         : { provider: keyToSave, family: familyToSave },
     waitingForHistory:
       budget === null && environmentId !== null && history === null && historyError === null,
-    /** Null when nothing reports this window yet; `emptyText` says so. */
     view: budget
       ? buildBudgetForecastView(budget, nowMs)
       : buildPoolForecastView({ presentations, selection, family, history, historyError, nowMs }),
