@@ -60,8 +60,7 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
     const details = appAtomRegistry.get(
       environmentThreadDetails.stateAtom({ environmentId, threadId }),
     );
-    const serverProjection = Option.getOrUndefined(details.data);
-    const serverThread = serverProjection?.thread;
+    const serverThread = Option.getOrUndefined(details.data)?.thread;
     const threadShell = readThreadShell(threadRef);
     const draftSession = store.getDraftThread(draftTarget);
     const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
@@ -90,14 +89,6 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
           : draftSession
             ? draftSession.worktreePath
             : draftSeed.worktreePath) ?? null;
-    const threadStarted =
-      threadHasStarted(threadShell) ||
-      (serverProjection !== undefined &&
-        (serverProjection.runs.length > 0 ||
-          serverProjection.visibleTurnItems.length > 0 ||
-          serverProjection.messages.length > 0 ||
-          serverProjection.providerSessions.length > 0 ||
-          serverProjection.thread.activeProviderThreadId !== null));
     const sameWorkspaceAsStart =
       activeProjectId === draftSeed.projectId && worktreePath === (draftSeed.worktreePath ?? null);
     const sendConfig = resolveForkComposerSendConfig({
@@ -110,7 +101,7 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
       threadProviderInstanceId: threadShell?.runtime?.providerInstanceId,
       threadRuntimeMode: serverThread?.runtimeMode ?? threadShell?.runtimeMode,
       threadInteractionMode: serverThread?.interactionMode ?? threadShell?.interactionMode,
-      threadStarted,
+      threadStarted: threadHasStarted(threadShell),
       fallbackModelSelection: sameWorkspaceAsStart ? initialSelection : null,
       fallbackRuntimeMode: initialRuntimeMode,
       lockedProvider,
