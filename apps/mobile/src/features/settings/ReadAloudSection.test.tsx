@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   catalogFailures: 0,
   pendingKey: null as Promise<void> | null,
   pendingDownload: null as Promise<void> | null,
+  pendingCatalog: null as Promise<void> | null,
   catalogError: "",
   catalogOverride: null as Partial<SpeechSynthesisCatalog> | null,
   keys: { openai: false, xai: true, elevenlabs: true } as CloudSpeechKeys,
@@ -156,6 +157,7 @@ vi.mock("../../components/ui/Dialog", () => ({
 vi.mock("../voice-input/voiceDestination", () => ({
   runSpeech: async (operation: string) => {
     if (operation === "catalog") {
+      if (mocks.pendingCatalog) await mocks.pendingCatalog;
       if (mocks.catalogFailures > 0) {
         mocks.catalogFailures--;
         throw new Error("catalog load failed");
@@ -494,7 +496,7 @@ it("ignores stale OpenRouter sign-in completions after switching away or unmount
   expect(mocks.settings?.provider).toBe("off");
 });
 
-it("keeps the last model list and keeps polling when a reload fails during download", async () => {
+it("keeps the last model list, error alert, and polling across failed reloads during download", async () => {
   vi.useFakeTimers();
   try {
     Object.assign(mocks, {
@@ -508,6 +510,7 @@ it("keeps the last model list and keeps polling when a reload fails during downl
       catalogFailures: 0,
       pendingKey: null,
       pendingDownload: null,
+      pendingCatalog: null,
       catalogError: "",
       catalogOverride: {
         defaultModel: "kokoro",
@@ -528,14 +531,29 @@ it("keeps the last model list and keeps polling when a reload fails during downl
     expect(buttons()).toContain("Cancel Kokoro download");
     expect(screen.host.querySelector('[role="alert"]')).toBeNull();
 
-    mocks.catalogFailures = 1;
+    mocks.catalogFailures = 2;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
+    const alert = screen.host.querySelector('[role="alert"]');
     expect(buttons()).toContain("Cancel Kokoro download");
-    expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain(
-      "Could not load speech models",
-    );
+    expect(alert?.textContent).toContain("Could not load speech models");
+
+    const pendingReload = Promise.withResolvers<void>();
+    mocks.pendingCatalog = pendingReload.promise;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(screen.host.querySelector('[role="alert"]')).toBe(alert);
+    expect(alert?.textContent).toContain("Could not load speech models");
+
+    mocks.pendingCatalog = null;
+    await act(async () => {
+      pendingReload.resolve();
+      await pendingReload.promise;
+    });
+    expect(buttons()).toContain("Cancel Kokoro download");
+    expect(screen.host.querySelector('[role="alert"]')).toBe(alert);
 
     mocks.catalogOverride = {
       defaultModel: "kokoro",
@@ -555,6 +573,7 @@ it("keeps the last model list and keeps polling when a reload fails during downl
     expect(screen.host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     mocks.catalogFailures = 0;
+    mocks.pendingCatalog = null;
     vi.useRealTimers();
   }
 });
