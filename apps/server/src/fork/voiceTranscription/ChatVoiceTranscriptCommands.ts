@@ -146,21 +146,23 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
 }) {
   const { manualContinuationOfRunId, projection, ...rest } = input;
   const source = unsentManualContinuationSource({ manualContinuationOfRunId }, projection);
-  const targetRun = projection.runs.find((run) => run.id === manualContinuationOfRunId);
-  const candidateMessageIds = new Set<MessageId>();
-  if (source !== undefined) candidateMessageIds.add(source.userMessageId);
-  if (targetRun !== undefined) {
-    candidateMessageIds.add(targetRun.userMessageId);
-    for (const earlier of recentUnansweredRuns(targetRun.ordinal, projection.runs)) {
-      candidateMessageIds.add(earlier.userMessageId);
-    }
-  }
-  if (candidateMessageIds.size === 0) return;
+  if (source === undefined) return;
+  const runIds = [
+    source.id,
+    ...recentUnansweredRuns(source.ordinal, projection.runs).map((run) => run.id),
+  ];
   const { messages } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["messages"], { messageIds: [...candidateMessageIds] })
+    .getThreadRecords(input.threadId, ["messages"], {
+      messageRunIds: runIds,
+      messageRoles: ["user"],
+    })
     .pipe(Effect.mapError(input.onProjectionError));
   const messageIds = Array.from(
-    new Set([...messages.flatMap(precedingVoiceMessageIds), ...candidateMessageIds]),
+    new Set([
+      ...messages.flatMap(precedingVoiceMessageIds),
+      ...messages.map((message) => message.id),
+      source.userMessageId,
+    ]),
   );
   yield* updateVoiceTranscripts({
     ...rest,

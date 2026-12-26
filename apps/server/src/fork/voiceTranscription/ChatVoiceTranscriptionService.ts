@@ -265,7 +265,8 @@ const make = Effect.gen(function* () {
         if (earlierRuns.some((run) => run.id === messageRunId)) {
           const earlierMessages = yield* projections
             .getThreadRecords(threadId, ["messages"], {
-              messageIds: earlierRuns.map((run) => run.userMessageId),
+              messageRunIds: earlierRuns.map((run) => run.id),
+              messageRoles: ["user"],
             })
             .pipe(Effect.option);
           waitedForMessage =

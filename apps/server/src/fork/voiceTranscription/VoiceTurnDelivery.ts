@@ -9,7 +9,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
-import { historicalMessage } from "@t3tools/provider-core/server/handoffBudget";
+import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasChatVoiceAttachments,
@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { withContextSources } from "../../orchestration-v2/ContextHandoffService.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
@@ -112,7 +113,7 @@ export function recentUnansweredRuns(
       source.ordinal > lastCompleted &&
       (source.status === "failed" ||
         source.status === "interrupted" ||
-        source.status === "cancelled"),
+        (source.status === "cancelled" && !cancelledBeforeStart(source))),
   );
 }
 
@@ -296,27 +297,35 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
   if (nativeAudio) return;
 
   const messageIds = new Set<MessageId>([run.userMessageId]);
-  const {
-    runs: threadRuns,
-    attempts,
-    providerTurns,
-  } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["runs", "attempts", "providerTurns"])
-    .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
   if (run.manualContinuationOfRunId !== undefined) {
-    const source = unsentManualContinuationSource(run, {
-      runs: threadRuns,
-      attempts,
-      providerTurns,
-    });
+    const continuation = yield* input.projectionStore
+      .getThreadRecords(input.threadId, ["runs", "attempts", "providerTurns"])
+      .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
+    const source = unsentManualContinuationSource(run, continuation);
     if (source !== undefined) messageIds.add(source.userMessageId);
   }
-  for (const earlier of recentUnansweredRuns(run.ordinal, threadRuns)) {
-    messageIds.add(earlier.userMessageId);
-  }
-  const { messages } = yield* input.projectionStore
+  const { runs: recentRuns } = yield* input.projectionStore
+    .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 8 })
+    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+  const earlierRunIds = recentUnansweredRuns(run.ordinal, recentRuns).map((source) => source.id);
+  const { messages: ownMessages } = yield* input.projectionStore
     .getThreadRecords(input.threadId, ["messages"], { messageIds: [...messageIds] })
     .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+  const { messages: earlierMessages } =
+    earlierRunIds.length === 0
+      ? { messages: [] }
+      : yield* input.projectionStore
+          .getThreadRecords(input.threadId, ["messages"], {
+            messageRunIds: earlierRunIds,
+            messageRoles: ["user"],
+          })
+          .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+  const seenMessageIds = new Set<MessageId>();
+  const messages = [...ownMessages, ...earlierMessages].filter((message) => {
+    if (seenMessageIds.has(message.id)) return false;
+    seenMessageIds.add(message.id);
+    return true;
+  });
 
   const isActive = input.projectionStore.getRun(input.threadId, run.id).pipe(
     Effect.map(
@@ -349,6 +358,7 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
       Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
     >;
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+    readonly attachmentsDir: string;
   },
 ): Effect.fn.Return<EarlierVoiceItemsResolution> {
   const seenItemIds = new Set<OrchestrationV2TurnItem["id"]>();
@@ -380,12 +390,19 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
     if (retryItemIds.has(item.id) && hasPendingVoiceTranscripts(item.voiceTranscripts)) {
       retryUpdated = true;
     }
-    const rendered = historicalMessage({
-      ...item,
-      ...(settled.voiceTranscripts === undefined
-        ? {}
-        : { voiceTranscripts: settled.voiceTranscripts }),
-    });
+    const rendered = historicalMessage(
+      limitCommandOutput(
+        withContextSources(
+          {
+            ...item,
+            ...(settled.voiceTranscripts === undefined
+              ? {}
+              : { voiceTranscripts: settled.voiceTranscripts }),
+          },
+          input.attachmentsDir,
+        ),
+      ),
+    );
     if (rendered !== null) {
       refreshedTextByItemId.set(item.id, rendered.text);
     }

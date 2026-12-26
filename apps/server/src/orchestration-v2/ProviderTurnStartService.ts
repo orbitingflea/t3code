@@ -532,6 +532,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3272,6 +3273,7 @@ export const layer: Layer.Layer<
           retryUserItems: retryHandoff.userItems,
           handedOffUserItems,
           handoffs: effectiveHandoffs,
+          attachmentsDir,
           eventSink,
           projectionStore,
           isActive: isStartingAttemptActive,

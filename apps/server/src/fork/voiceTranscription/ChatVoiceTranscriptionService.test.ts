@@ -1411,7 +1411,8 @@ function makeRecordingAdapter(input: {
             },
           },
         );
-      return {
+      const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
+        instanceId: adapterInstanceId,
         providerSessionId: session.providerSessionId,
         driver,
         providerSession: makeProviderSession(session.providerSessionId, now, {
@@ -1433,8 +1434,12 @@ function makeRecordingAdapter(input: {
         }),
         interruptTurn: () => Effect.void,
         steerTurn: () => Effect.void,
-        close: () => Queue.shutdown(events).pipe(Effect.asVoid),
-      } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
+        respondToRuntimeRequest: () => Effect.void,
+        readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+        rollbackThread: () => Effect.die("unused rollbackThread"),
+        forkThread: () => Effect.die("unused forkThread"),
+      };
+      return runtime;
     }),
   } as ProviderAdapter.ProviderAdapter["Service"];
 }
