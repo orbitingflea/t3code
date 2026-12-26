@@ -2,6 +2,7 @@ import "./treeChat.css";
 
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import {
   collectExclusiveSubtreeIds,
   collectSubtreeReachableIds,
@@ -31,6 +32,7 @@ import {
 } from "react";
 
 import { Button } from "../../components/ui/button";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
@@ -585,19 +587,6 @@ function canDescendantConsumeWheel(
   return false;
 }
 
-function extractFailureMessage(cause: unknown): string {
-  if (cause instanceof Error && cause.message.trim().length > 0) {
-    return cause.message;
-  }
-  if (typeof cause === "object" && cause !== null && "message" in cause) {
-    const msg = (cause as { readonly message?: unknown }).message;
-    if (typeof msg === "string" && msg.trim().length > 0) {
-      return msg;
-    }
-  }
-  return "";
-}
-
 function addIdsToSet(
   prev: ReadonlySet<TreeNodeId>,
   ids: Iterable<TreeNodeId>,
@@ -1028,7 +1017,7 @@ export function TreeChatPanel(props: {
       return true;
     }
     if (outcome._tag === "Failure") {
-      const detail = extractFailureMessage(outcome.cause);
+      const detail = atomCommandFailureMessage(outcome);
       if (detail.startsWith("Saved card ")) {
         setErrorMessage("Edit saved, but the assistant could not be notified.");
         return true;
@@ -1135,11 +1124,13 @@ export function TreeChatPanel(props: {
   };
 
   const handleCopyCardText = (node: TreeChatNode) => {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(formatTreeChatNodeText(node)).catch(() => {
+    const submitScopeKey = threadScopeKey;
+    setErrorMessage(null);
+    void writeTextToClipboard(formatTreeChatNodeText(node)).catch(() => {
+      if (activeScopeRef.current === submitScopeKey) {
         setErrorMessage("Could not copy card text.");
-      });
-    }
+      }
+    });
   };
 
   const handleDeleteUserNode = (nodeId: TreeNodeId) => {

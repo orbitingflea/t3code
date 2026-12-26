@@ -541,6 +541,16 @@ export const updateTreeChatUserNode = Effect.fn("TreeChatStore.updateUserNode")(
   };
 }, storeTransaction("update Tree Chat user card"));
 
+export const restoreTreeChatUserNodeText = Effect.fn("TreeChatStore.restoreUserNodeText")(
+  function* (sql: SqlClient.SqlClient, threadId: ThreadId, nodeId: TreeNodeId, text: string) {
+    yield* sql`
+      UPDATE fork_tree_chat_nodes SET text = ${text}
+      WHERE thread_id = ${threadId} AND id = ${nodeId} AND role = 'user'
+    `;
+  },
+  storeTransaction("restore Tree Chat user card text"),
+);
+
 export const updateTreeChatNode = Effect.fn("TreeChatStore.updateNode")(function* (
   sql: SqlClient.SqlClient,
   input: UpdateTreeChatNodeInput,
