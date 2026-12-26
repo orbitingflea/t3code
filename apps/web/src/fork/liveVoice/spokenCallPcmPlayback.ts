@@ -104,10 +104,12 @@ function createStreamingPcmPlayback(input: {
   readonly openAudioAt: (seconds: number, speed: number) => SpokenCallSpeechPlayback;
 }): SpokenCallSpeechPlayback {
   const { context, destination } = input.output;
-  const pendingChunks: Float32Array[] = [];
+  const pendingChunks: Array<
+    Float32Array | { readonly buffer: AudioBuffer; readonly offset: number }
+  > = [];
   const activeSources = new Map<
     AudioBufferSourceNode,
-    { readonly startAt: number; readonly duration: number }
+    { readonly startAt: number; readonly duration: number; readonly offset: number }
   >();
   let carryByte: number | null = null;
   let nextStartTime = 0;
@@ -120,14 +122,11 @@ function createStreamingPcmPlayback(input: {
   let settled = false;
   let isPlaying = false;
   let requestedSpeed = input.speed;
-  let continuation: {
-    readonly audio: SpokenCallSpeechPlayback;
-    readonly from: number;
-    readonly unsubscribe?: () => void;
-  } | null = null;
+  let continuation: { readonly audio: SpokenCallSpeechPlayback; readonly from: number } | null =
+    null;
   let pendingContinuation: {
     readonly audio: SpokenCallSpeechPlayback;
-    readonly unsubscribe?: () => void;
+    readonly abort: (resumePcm: boolean) => void;
   } | null = null;
 
   const finished = Promise.withResolvers<void>();
@@ -150,18 +149,9 @@ function createStreamingPcmPlayback(input: {
     if (typeof fn === "function") fn.call(context, "statechange", syncPcmPlaying);
   };
 
-  const cancelPendingContinuation = () => {
-    const pending = pendingContinuation;
-    if (!pending) return;
-    pendingContinuation = null;
-    pending.unsubscribe?.();
-    pending.audio.stop();
-  };
-
   const cleanupPlayback = () => {
     setContextListener(false);
-    cancelPendingContinuation();
-    continuation?.unsubscribe?.();
+    pendingContinuation?.abort(false);
   };
 
   const resolveFinished = () => {
@@ -183,7 +173,7 @@ function createStreamingPcmPlayback(input: {
       resolveFinished();
       return;
     }
-    if (!started || continuation) return;
+    if (!started || continuation || pendingContinuation) return;
     if (streamError && activeSources.size === 0) {
       rejectFinished(streamError);
       return;
@@ -223,49 +213,68 @@ function createStreamingPcmPlayback(input: {
     if (requestedSpeed === input.speed || !started || !streamDone || streamError || settled) return;
     if (continuation || pendingContinuation) return;
     const from = playedPcmSeconds();
+    const now = context.currentTime;
+    const remaining: Array<{ readonly buffer: AudioBuffer; readonly offset: number }> = [];
+    for (const [source, window] of activeSources) {
+      const played = now > window.startAt ? Math.min(window.duration, now - window.startAt) : 0;
+      if (window.duration - played > 0 && source.buffer) {
+        remaining.push({ buffer: source.buffer, offset: window.offset + played });
+      }
+    }
+    completedDuration = from;
+    stopSources();
+    setPlaying(false);
     const audio = input.openAudioAt(from, requestedSpeed);
     let audioPlaying = !audio.playingState;
     const unsubscribe = audio.playingState?.((playing) => {
       audioPlaying = playing;
       if (continuation?.audio === audio) setPlaying(playing);
     });
-    const pending = { audio, ...(unsubscribe ? { unsubscribe } : {}) };
-    pendingContinuation = pending;
-    const abortPending = () => {
-      if (pendingContinuation === pending) cancelPendingContinuation();
+    const abort = (resumePcm: boolean) => {
+      if (pendingContinuation !== pending) return;
+      pendingContinuation = null;
+      unsubscribe?.();
+      audio.stop();
+      if (!resumePcm || stopped || settled) return;
+      nextStartTime = 0;
+      pendingChunks.push(...remaining);
+      flushScheduled();
     };
-    void audio.finished.catch(abortPending);
-    try {
-      void audio.play().then(() => {
-        if (pendingContinuation !== pending) return;
-        pendingContinuation = null;
-        stopSources();
-        setContextListener(false);
-        continuation = { audio, from, ...(unsubscribe ? { unsubscribe } : {}) };
-        setPlaying(audioPlaying);
-        audio.finished.then(resolveFinished, rejectFinished);
-      }, abortPending);
-    } catch {
-      abortPending();
-    }
+    const pending = { audio, abort };
+    pendingContinuation = pending;
+    const failPending = () => abort(true);
+    void audio.finished.catch(failPending);
+    void audio.play().then(() => {
+      if (pendingContinuation !== pending) return;
+      pendingContinuation = null;
+      setContextListener(false);
+      continuation = { audio, from };
+      setPlaying(audioPlaying);
+      audio.finished.then(resolveFinished, rejectFinished);
+    }, failPending);
   };
 
   const flushScheduled = () => {
     if (!started || stopped) return;
     while (pendingChunks.length > 0) {
-      const samples = pendingChunks.shift()!;
-      if (samples.length === 0) continue;
-      const buffer = context.createBuffer(1, samples.length, input.sampleRate);
-      buffer.getChannelData(0).set(samples);
+      const next = pendingChunks.shift()!;
+      const isRaw = next instanceof Float32Array;
+      if (isRaw && next.length === 0) continue;
+      const buffer = isRaw ? context.createBuffer(1, next.length, input.sampleRate) : next.buffer;
+      if (isRaw) {
+        buffer.getChannelData(0).set(next);
+        totalScheduledDuration += buffer.duration;
+      }
+      const offset = isRaw ? 0 : next.offset;
+      const duration = buffer.duration - offset;
+      if (duration <= 0) continue;
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(destination);
       const now = context.currentTime;
       const startAt = nextStartTime > now ? nextStartTime : now + INITIAL_LEAD_SECONDS;
-      const duration = buffer.duration;
       nextStartTime = startAt + duration;
-      totalScheduledDuration += duration;
-      activeSources.set(source, { startAt, duration });
+      activeSources.set(source, { startAt, duration, offset });
       source.onended = () => {
         if (activeSources.delete(source)) {
           completedDuration += duration;
@@ -278,7 +287,7 @@ function createStreamingPcmPlayback(input: {
         }
         maybeFinish();
       };
-      source.start(startAt);
+      source.start(startAt, offset);
     }
     if (activeSources.size > 0) syncPcmPlaying();
     maybeFinish();
@@ -349,7 +358,7 @@ function createStreamingPcmPlayback(input: {
       }
       requestedSpeed = speed;
       if (pendingContinuation) {
-        if (speed === input.speed) cancelPendingContinuation();
+        if (speed === input.speed) pendingContinuation.abort(true);
         else pendingContinuation.audio.setSpeed?.(speed);
         return;
       }

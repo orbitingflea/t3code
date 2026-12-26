@@ -35,7 +35,7 @@ function makeFakeAudioContext(initialState: AudioContextState = "running") {
   let state: AudioContextState = initialState;
   let currentTime = 0;
   const stateEvents = new EventTarget();
-  const scheduled: Array<{ finish: () => void; stop: () => void }> = [];
+  const scheduled: Array<{ finish: () => void; stop: () => void; offset: number }> = [];
   const setState = (next: AudioContextState) => {
     if (state === next) return;
     state = next;
@@ -71,10 +71,11 @@ function makeFakeAudioContext(initialState: AudioContextState = "running") {
         connect: vi.fn(),
         disconnect: vi.fn(),
         stop: vi.fn(),
-        start: vi.fn(() => {
+        start: vi.fn((_when?: number, offset = 0) => {
           scheduled.push({
             finish: () => node.onended?.(),
             stop: node.stop,
+            offset,
           });
         }),
       };
@@ -255,6 +256,7 @@ describe("prepareSpokenCallPcmPlayback", () => {
     const audioTarget = new EventTarget();
     const opened: Array<{ url: string; speed: number }> = [];
     const setSpeed = vi.fn();
+    const continuationPlay = Promise.withResolvers<void>();
 
     const controller = new SpokenCallPlaybackController({
       getSettings: () => settings,
@@ -270,7 +272,7 @@ describe("prepareSpokenCallPcmPlayback", () => {
             options?.attachAudio?.(audioTarget as HTMLAudioElement);
             opened.push({ url: speech.url, speed });
             return {
-              play: async () => {},
+              play: () => continuationPlay.promise,
               pause: () => {},
               stop: () => {},
               setSpeed,
@@ -310,6 +312,10 @@ describe("prepareSpokenCallPcmPlayback", () => {
     });
     expect(audio.scheduled[0]!.stop).toHaveBeenCalledTimes(1);
     expect(controller.getSnapshot().status).toBe("synthesizing");
+    audio.setCurrentTime(0.565);
+    continuationPlay.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
     audioTarget.dispatchEvent(new Event("playing"));
     expect(controller.getSnapshot().status).toBe("speaking");
 
@@ -508,18 +514,11 @@ describe("prepareSpokenCallPcmPlayback", () => {
   });
 
   it("waits for a local system voice when getVoices initially contains only remote voices", async () => {
-    const voice = (voiceURI: string, localService: boolean) =>
-      ({
-        voiceURI,
-        name: voiceURI,
-        lang: "en-US",
-        localService,
-        default: false,
-      }) as SpeechSynthesisVoice;
-    let voices = [voice("remote", false)];
+    const mk = (voiceURI: string, localService: boolean) =>
+      ({ voiceURI, lang: "en-US", localService }) as SpeechSynthesisVoice;
+    let voices = [mk("remote", false)];
     let spoken: SpeechSynthesisUtterance | undefined;
-    const target = new EventTarget();
-    const speechSynthesis = Object.assign(target, {
+    const speechSynthesis = Object.assign(new EventTarget(), {
       getVoices: () => voices,
       resume: () => {},
       cancel: () => {},
@@ -530,52 +529,40 @@ describe("prepareSpokenCallPcmPlayback", () => {
     vi.stubGlobal("SpeechSynthesisUtterance", vi.fn());
     onTestFinished(() => void vi.unstubAllGlobals());
 
-    let resolved = false;
     const pending = prepareSpokenCallPcmPlayback({
       text: "Wait for local voice.",
       settings: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system", localSystemVoiceOnly: true },
       signal: new AbortController().signal,
       getPcmOutput: () => null,
       attachAudio: () => null,
-    }).then((p) => ((resolved = true), p));
+    });
+    speechSynthesis.dispatchEvent(new Event("voiceschanged"));
+    expect(await Promise.race([pending, Promise.resolve("pending")])).toBe("pending");
 
-    await Promise.resolve();
-    target.dispatchEvent(new Event("voiceschanged"));
-    await Promise.resolve();
-    expect(resolved).toBe(false);
-
-    voices = [voice("remote", false), voice("local-en", true)];
-    target.dispatchEvent(new Event("voiceschanged"));
+    voices = [mk("remote", false), mk("local-en", true)];
+    speechSynthesis.dispatchEvent(new Event("voiceschanged"));
     const playback = await pending;
     await playback.play();
     expect(spoken?.voice?.voiceURI).toBe("local-en");
     playback.stop();
   });
 
-  it("keeps playing buffered PCM and remaining sentences when a speed change fails to load", async () => {
+  it("resumes buffered PCM and plays remaining sentences when a speed change fails to load", async () => {
     const audio = makeFakeAudioContext("running");
     let settings = CLOUD_SETTINGS;
-    const pcmChunk = new Uint8Array(Int16Array.of(8192, -8192).buffer);
-    let firstStream!: ReadableStreamDefaultController<Uint8Array>;
-    let count = 0;
+    const pcmChunk = new Uint8Array(new Int16Array(24_000).buffer);
     const fallbackStops = vi.fn();
-    const onError = vi.fn();
-    const err = new Error("Could not play the generated speech.");
+    const err = new Error("offline");
     const controller = new SpokenCallPlaybackController({
       getSettings: () => settings,
-      onError,
-      preparePlayback: (text, currentSettings, signal) => {
-        const index = ++count;
-        const body = new ReadableStream<Uint8Array>({
-          start: (c) => (index === 1 ? void (firstStream = c) : (c.enqueue(pcmChunk), c.close())),
-        });
-        return prepareSpokenCallPcmPlayback({
+      preparePlayback: (text, currentSettings, signal) =>
+        prepareSpokenCallPcmPlayback({
           text,
           settings: currentSettings,
           signal,
           getPcmOutput: () => ({ context: audio.context, destination: audio.destination }),
           attachAudio: () => null,
-          startStream: async () => makeStartedStream(`tok-${index}`),
+          startStream: async () => makeStartedStream("tok-fail"),
           createAudioFallback: () => ({
             play: () => Promise.reject(err),
             pause: () => {},
@@ -583,29 +570,31 @@ describe("prepareSpokenCallPcmPlayback", () => {
             finished: Promise.reject(err),
           }),
           fetchImpl: (async () =>
-            new Response(body, { headers: { "x-audio-sample-rate": "24000" } })) as typeof fetch,
-        });
-      },
+            new Response(
+              new ReadableStream<Uint8Array>({ start: (c) => (c.enqueue(pcmChunk), c.close()) }),
+              { headers: { "x-audio-sample-rate": "24000" } },
+            )) as typeof fetch,
+        }),
     });
 
-    const utterance = controller.playUtterance(["First sentence.", "Second sentence."]);
-    await vi.waitFor(() => expect(firstStream).toBeDefined());
-    firstStream.enqueue(pcmChunk);
+    const utterance = controller.playUtterance(["First.", "Second."]);
     await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("speaking"));
 
+    audio.setCurrentTime(0.265);
     settings = { ...settings, speed: 1.25 };
     controller.notifySettingsChanged();
-    firstStream.close();
 
-    await vi.waitFor(() => expect(fallbackStops).toHaveBeenCalledTimes(1));
-    expect(audio.scheduled[0]!.stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(audio.scheduled).toHaveLength(2));
+    expect(fallbackStops).toHaveBeenCalledTimes(1);
+    expect(audio.scheduled[0]!.stop).toHaveBeenCalledTimes(1);
+    expect(audio.scheduled[1]!.offset).toBeCloseTo(0.25, 2);
     expect(controller.getSnapshot().status).toBe("speaking");
 
-    audio.scheduled[0]!.finish();
-    await vi.waitFor(() => expect(audio.scheduled).toHaveLength(2));
     audio.scheduled[1]!.finish();
+    await vi.waitFor(() => expect(audio.scheduled).toHaveLength(3));
+    audio.scheduled[2]!.finish();
     expect(await utterance).toEqual({ outcome: "completed", spokenSentenceCount: 2 });
-    expect(onError).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().error).toBeNull();
     controller.dispose();
   });
 });
