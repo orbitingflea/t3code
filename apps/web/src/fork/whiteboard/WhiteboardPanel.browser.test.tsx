@@ -3,6 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { postWhiteboardHover, showBoardRef } from "./boardChannel";
 import { WhiteboardPanel } from "./WhiteboardPanel";
@@ -92,6 +93,30 @@ describe("WhiteboardPanel", () => {
       expect((shownFrame(screen.container)?.contentWindow as BoardWindow | null)?.kept).toBe(true);
     }
     expect(shownFrame(screen.container)?.contentWindow).toBe(board);
+    closeWhiteboardTab(threadRef);
+  });
+
+  it("pauses the selected board while Settings covers the thread", async () => {
+    const threadRef = setup("settings");
+    const panel = (hidden: boolean) => (
+      <HiddenThreadContext value={hidden}>
+        <Panes at="left" threadRef={threadRef} />
+      </HiddenThreadContext>
+    );
+    await using screen = await render(panel(false));
+    const board = await loadedBoard(screen.container);
+    await expect.element(screen.getByText("Loading board...")).not.toBeInTheDocument();
+
+    await screen.rerender(panel(true));
+    expect(shownFrame(screen.container)).toBeNull();
+    await vi.waitFor(() =>
+      expect(board.received).toContainEqual({ type: "wb-visible", visible: false }),
+    );
+    await screen.rerender(panel(false));
+    expect(shownFrame(screen.container)?.contentWindow).toBe(board);
+    await vi.waitFor(() =>
+      expect(board.received).toContainEqual({ type: "wb-visible", visible: true }),
+    );
     closeWhiteboardTab(threadRef);
   });
 
