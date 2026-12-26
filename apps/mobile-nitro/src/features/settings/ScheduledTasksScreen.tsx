@@ -482,6 +482,7 @@ function ScheduledTaskEditor(props: {
   const locale = useLocale();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
+  const route = useRoute();
   const targets = useAtomValue(settingsTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const sessionKey = `${props.initialEnvironmentId}:${props.task?.id ?? props.template?.id ?? "new"}`;
@@ -610,9 +611,16 @@ function ScheduledTaskEditor(props: {
   const saved = activeSession?.saved === true;
   useEffect(() => {
     if (!saved) return;
-    leavingRef.current = true;
-    if (navigation.isFocused()) navigation.goBack();
-  }, [saved, navigation]);
+    const close = () => {
+      if (leavingRef.current) return;
+      const state = navigation.getState();
+      if (state.index <= 0 || state.routes[state.index]?.key !== route.key) return;
+      leavingRef.current = true;
+      navigation.goBack();
+    };
+    close();
+    return navigation.addListener("state", close);
+  }, [saved, navigation, route.key]);
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
@@ -675,7 +683,7 @@ function ScheduledTaskEditor(props: {
     RUNTIME_MODE_CHOICES.find((choice) => choice.mode === effectiveRuntimeMode)?.label ??
     effectiveRuntimeMode;
 
-  const disabled = !canOperate || saving || environmentUnavailable;
+  const disabled = !canOperate || saving || saved || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
@@ -862,8 +870,11 @@ function ScheduledTaskEditor(props: {
       return;
     }
     if (markScheduledTaskEditorSaved(sessionKey)) return;
-    leavingRef.current = true;
-    if (navigation.isFocused()) navigation.goBack();
+    const state = navigation.getState();
+    if (!leavingRef.current && state.index > 0 && state.routes[state.index]?.key === route.key) {
+      leavingRef.current = true;
+      navigation.goBack();
+    }
   };
 
   const scheduleOptions = [
@@ -924,9 +935,9 @@ function ScheduledTaskEditor(props: {
             label={m(msg("Runs on"))}
             value={environmentLabel}
             chevron="down"
-            disabled={task !== null || saving || !canMoveDraft}
+            disabled={task !== null || saving || saved || !canMoveDraft}
             menu={
-              task !== null || !canMoveDraft ? undefined : (
+              task !== null || saving || saved || !canMoveDraft ? undefined : (
                 <MenuOverlay
                   items={targets.map((target) => ({
                     id: target.environmentId,
