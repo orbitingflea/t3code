@@ -117,8 +117,9 @@ to WebAssembly, and it changes the same way. It alone decides which messages are
 they move. The [proofs](../../packages/transcript-order/rattle/transcript/proofs) cover every
 sequence of reports, also untrue ones, for these rules: what stands in its place never moves,
 everything is shown once and in order, no message waits longer than to the end of the next step, a
-new message has to wait exactly when output that came right after it would not have read it, and the
-end of a prompt keeps messages in send order.
+new message has to wait exactly when output that came right after it would not have read it, a
+message that had to be sent again moves when it is read, and the end of a prompt keeps messages in
+send order.
 That the screen equals the agent's own transcript needs true reports as well.
 
 The proof assumes these facts from outside our code:

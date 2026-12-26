@@ -1385,5 +1385,22 @@ describe("Antigravity forwarded child tool updates", () => {
     send(plan);
     send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Read it." } });
     expect(boundary.order.unread()).toBe(false);
+
+    // After the prompt, only a call that still runs tells what the agent does.
+    send({ sessionUpdate: "usage_update", used: 500, size: 1000 });
+    const call = { sessionUpdate: "tool_call", toolCallId: "call_late", title: "Run 4" } as const;
+    for (const [update, phase] of [
+      [plan, "between"],
+      [{ ...call, status: "completed" }, "between"],
+      [{ ...call, status: "in_progress" }, "tools"],
+    ] as const) {
+      boundary.onSessionUpdate({
+        notification: { sessionId, update },
+        ingestsOutput: true,
+        isKnownToolCall: false,
+        promptSettled: true,
+      });
+      expect(boundary.order.phase()).toBe(phase);
+    }
   });
 });

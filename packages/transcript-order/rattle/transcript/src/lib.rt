@@ -59,6 +59,24 @@ pub fn sent(turn: Turn) -> (Turn, bool)
     (Turn { sent: next, due, read: turn.read, buried: turn.buried, moved: turn.moved, phase: turn.phase }, waits)
 }
 
+/// A message that counts as read did not reach the agent and was sent again. It gets a new ticket,
+/// and moves when the agent reads it, wherever it stands.
+pub fn resent(turn: Turn) -> (Turn, bool)
+    ensures turn { turn.sent < specs.MaxU64 → result.0 ≡ specs.resent turn }
+    ensures waits { result.1 ≡ specs.busy turn }
+{
+    let (next, waits) = sent(turn);
+    let turn_after = Turn {
+        sent: next.sent,
+        due: next.due,
+        read: next.read,
+        buried: next.sent,
+        moved: next.sent,
+        phase: next.phase,
+    };
+    (turn_after, waits)
+}
+
 /// A step announced a tool call.
 pub fn called(turn: Turn) -> Turn
     ensures { result ≡ specs.called turn }
@@ -101,11 +119,11 @@ pub fn ended(turn: Turn) -> (Turn, bool)
     (turn_after, turn.read < turn.buried)
 }
 
-/// The prompt is over, and nobody can tell when the agent reads what it has not read. Those
-/// messages stay where they came, unless the second result says that they must move last, because
-/// an earlier message has moved below them.
-pub fn settled(turn: Turn) -> (Turn, bool)
-    ensures turn { result.0 ≡ specs.settled turn }
+/// Nobody can tell any more when the agent reads what it has not read, because the prompt is over
+/// or those messages were taken back. They stay where they came, unless the second result says that
+/// they must move last, because an earlier message has moved below them.
+pub fn settled(turn: Turn, over: bool) -> (Turn, bool)
+    ensures turn { result.0 ≡ specs.settled turn over }
     ensures moves { result.1 ≡ specs.overtaken turn }
 {
     let turn_after = Turn {
@@ -114,7 +132,7 @@ pub fn settled(turn: Turn) -> (Turn, bool)
         read: turn.sent,
         buried: turn.buried,
         moved: turn.moved,
-        phase: Phase::Between,
+        phase: if over { Phase::Between } else { turn.phase },
     };
     (turn_after, turn.read < turn.moved)
 }

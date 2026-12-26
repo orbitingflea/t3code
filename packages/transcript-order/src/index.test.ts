@@ -2,20 +2,32 @@ import { expect, it } from "@effect/vitest";
 
 import { createTranscriptOrder } from "./index.ts";
 
-type Act = "send" | "write" | "end" | "end-with-call" | "call" | "tools-done";
+const ACTS = [
+  "send",
+  "write",
+  "end",
+  "end-with-call",
+  "call",
+  "tools-done",
+  "send-again",
+  "take-back",
+] as const;
+type Act = (typeof ACTS)[number];
 type Doing = "resting" | "thinking" | "owing" | "using";
-
-const ACTS: ReadonlyArray<Act> = ["send", "write", "end", "end-with-call", "call", "tools-done"];
 
 /** An agent, and a screen that only learns the order's answers. */
 function play(acts: ReadonlyArray<Act>, running: boolean) {
   const order = createTranscriptOrder();
   order.start(running);
   let doing: Doing = running ? "thinking" : "resting";
-  const transcript: Array<string> = [];
+  let transcript: Array<string> = [];
+  let sent: Array<string> = [];
   let unseen: Array<string> = [];
   let screen: Array<{ readonly name: string; readonly ticket?: bigint }> = [];
   let shownRead = new Set<string>();
+  const again = new Set<string>();
+  const waiting = ({ ticket }: (typeof screen)[number]) =>
+    ticket !== undefined && !order.isRead(ticket);
 
   const step = () => {
     if (doing !== "resting" && doing !== "using") return;
@@ -23,12 +35,18 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
     transcript.push(...unseen);
     unseen = [];
   };
+  const inTicketOrder = (items: typeof screen) =>
+    items.toSorted((a, b) => Number(a.ticket! - b.ticket!));
+  const moveLast = (items: typeof screen) => {
+    screen = [...screen.filter((item) => !items.includes(item)), ...inTicketOrder(items)];
+  };
   const showReads = (reads: boolean) => {
     const read = screen.filter(
       ({ name, ticket }) => ticket !== undefined && order.isRead(ticket) && !shownRead.has(name),
     );
     expect(read.length > 0).toBe(reads);
-    if (order.moves()) screen = [...screen.filter((item) => !read.includes(item)), ...read];
+    if (read.some(({ name }) => again.has(name))) expect(order.moves()).toBe(true);
+    if (order.moves()) moveLast(read);
     shownRead = new Set([...shownRead, ...read.map(({ name }) => name)]);
   };
 
@@ -38,6 +56,7 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
       case "send": {
         const waits = order.sent();
         unseen.push(name);
+        sent.push(name);
         screen.push({ name, ticket: order.last() });
         const nextStepRunsWithout =
           doing === "thinking" || (doing === "resting" && unseen.length > 1);
@@ -72,18 +91,39 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
         step();
         order.began();
         break;
+      case "send-again": {
+        // It counts as read, but the agent never got it.
+        const lost = screen.find((item) => shownRead.has(item.name))?.name;
+        if (lost === undefined) return undefined;
+        const ticket = order.resent();
+        again.add(lost);
+        shownRead.delete(lost);
+        screen = screen.map((item) => (item.name === lost ? { name: lost, ticket } : item));
+        transcript = transcript.filter((item) => item !== lost);
+        sent = [...sent.filter((item) => item !== lost), lost];
+        unseen.push(lost);
+        if (doing === "resting") step();
+        break;
+      }
+      case "take-back":
+        if (unseen.length === 0 || screen.filter(waiting).length !== unseen.length)
+          return undefined;
+        sent = sent.filter((item) => !unseen.includes(item));
+        screen = screen.filter((item) => !waiting(item));
+        unseen = [];
+        order.settled(false);
+        expect(order.unread()).toBe(false);
+        break;
     }
   }
-  const waiting = ({ ticket }: (typeof screen)[number]) =>
-    ticket !== undefined && !order.isRead(ticket);
-  const display = [...screen.filter((item) => !waiting(item)), ...screen.filter(waiting)];
-
-  const sent = acts.flatMap((act, index) => (act === "send" ? [`send-${index}`] : []));
-  const messages = () => screen.flatMap(({ name, ticket }) => (ticket === undefined ? [] : [name]));
   const unread = screen.filter(waiting);
+  const display = [...screen.filter((item) => !waiting(item)), ...inTicketOrder(unread)];
+
+  const messages = () => screen.flatMap(({ name, ticket }) => (ticket === undefined ? [] : [name]));
   const overtaken = messages().join() !== sent.join();
-  expect(order.settled(), acts.join(" ")).toBe(overtaken);
-  if (overtaken) screen = [...screen.filter((item) => !unread.includes(item)), ...unread];
+  const moves = order.settled(true);
+  if (again.size === 0) expect(moves, acts.join(" ")).toBe(overtaken);
+  if (moves) moveLast(unread);
   expect(messages()).toEqual(sent);
   expect(order.unread() || order.sent()).toBe(false);
   return { display: display.map(({ name }) => name), transcript, unseen };

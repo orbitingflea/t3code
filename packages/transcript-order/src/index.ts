@@ -12,6 +12,11 @@ export interface TranscriptOrder {
   readonly start: (running: boolean) => void;
   /** A message was sent. Returns whether a step runs that began without it. */
   readonly sent: () => boolean;
+  /**
+   * A message that counts as read did not reach the agent and was sent again. Returns its new
+   * ticket.
+   */
+  readonly resent: () => bigint;
   /** The ticket of the message that was sent last. */
   readonly last: () => bigint;
   /** The last step announced a tool call. */
@@ -27,10 +32,10 @@ export interface TranscriptOrder {
   /** Whether the messages that the last report made read must move below everything else. */
   readonly moves: () => boolean;
   /**
-   * The prompt is over, and what it has not read by now counts as read. Returns whether those
-   * messages must move below everything else, because an earlier one did.
+   * Messages that are not read by now count as read, because the prompt is over or they were taken
+   * back. Returns whether they must move below everything else, because an earlier one did.
    */
-  readonly settled: () => boolean;
+  readonly settled: (promptOver: boolean) => boolean;
   readonly phase: () => "between" | "tools" | "step";
 }
 
@@ -47,11 +52,12 @@ type Marked = readonly [...turn: Turn, mark: number];
 interface Core {
   readonly start: (running: number) => Turn;
   readonly sent: (...turn: Turn) => Marked;
+  readonly resent: (...turn: Turn) => Marked;
   readonly called: (...turn: Turn) => Turn;
   readonly began: (...turn: Turn) => Turn;
   readonly wrote: (...turn: Turn) => Marked;
   readonly ended: (...turn: Turn) => Marked;
-  readonly settled: (...turn: Turn) => Marked;
+  readonly settled: (...turn: [...turn: Turn, over: number]) => Marked;
 }
 
 const PHASES = ["between", "tools", "step"] as const;
@@ -64,10 +70,11 @@ function loadCore(): Core {
 }
 
 export function createTranscriptOrder(): TranscriptOrder {
-  const { start, sent, called, began, wrote, ended, settled } = (core ??= loadCore());
+  const { start, sent, resent, called, began, wrote, ended, settled } = (core ??= loadCore());
   let turn: Turn | undefined;
   let moves = false;
   const now = () => (turn ??= start(1));
+  const last = () => now()[0] - 1n;
   const mark = ([sentTickets, due, read, buried, moved, phase, marked]: Marked) => {
     turn = [sentTickets, due, read, buried, moved, phase];
     return marked !== 0;
@@ -82,7 +89,11 @@ export function createTranscriptOrder(): TranscriptOrder {
       turn ??= start(running ? 1 : 0);
     },
     sent: () => mark(sent(...now())),
-    last: () => now()[0] - 1n,
+    resent: () => {
+      mark(resent(...now()));
+      return last();
+    },
+    last,
     called: () => {
       turn = called(...now());
     },
@@ -94,7 +105,7 @@ export function createTranscriptOrder(): TranscriptOrder {
     isRead: (ticket) => ticket < now()[2],
     unread: () => now()[2] < now()[0],
     moves: () => moves,
-    settled: () => mark(settled(...now())),
+    settled: (promptOver) => mark(settled(...now(), promptOver ? 1 : 0)),
     phase: () => PHASES[now()[5]]!,
   };
 }

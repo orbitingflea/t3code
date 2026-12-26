@@ -29,6 +29,9 @@ start running = record { sent = 0; due = 0; read = 0; buried = 0; moved = 0; pha
 abbrev pub sent : Turn → Turn
 sent t = record t { sent = t.sent + 1; due = cond (busy t) t.due (t.sent + 1) }
 
+abbrev pub resent : Turn → Turn
+resent t = record (sent t) { buried = t.sent + 1; moved = t.sent + 1 }
+
 abbrev pub called : Turn → Turn
 called t = record t { buried = t.sent; phase = Tools }
 
@@ -41,5 +44,5 @@ wrote t = record { sent = t.sent; due = due t; read = due t; buried = t.sent; mo
 abbrev pub ended : Turn → Turn
 ended t = record { sent = t.sent; due = t.sent; read = due t; buried = t.sent; moved = moved t; phase = Between }
 
-abbrev pub settled : Turn → Turn
-settled t = record t { due = t.sent; read = t.sent; phase = Between }
+abbrev pub settled : Turn → Bool → Turn
+settled t over = record t { due = t.sent; read = t.sent; phase = cond over Between t.phase }

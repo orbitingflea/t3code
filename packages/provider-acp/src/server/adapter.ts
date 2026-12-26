@@ -2115,8 +2115,6 @@ interface PendingPromptSteer {
   attemptDispatched: Deferred.Deferred<void, never> | null;
   /** Names it in the boundary's `order`. */
   ticket: bigint;
-  /** It went out again, so output that it did not cause can stand below it. */
-  resent: boolean;
   preSteerReply: ActiveTextSegment | null;
   pendingEmitted: boolean;
   released: boolean;
@@ -4686,7 +4684,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
         ) {
-          const moves = context.steerBoundary?.order.settled() ?? false;
+          const moves = context.steerBoundary?.order.settled(true) ?? false;
           for (const steer of context.pendingPromptSteers.splice(0)) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
@@ -4710,10 +4708,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         };
 
-        const sendPromptSteerAgain = (steer: PendingPromptSteer, order: TranscriptOrder) => {
-          order.sent();
-          steer.ticket = order.last();
-          steer.resent = true;
+        const takeBackPromptSteer = (context: ActiveAcpTurn, steer: PendingPromptSteer) => {
+          const idx = context.pendingPromptSteers.indexOf(steer);
+          if (idx === -1) return;
+          context.pendingPromptSteers.splice(idx, 1);
+          if (context.pendingPromptSteers.length === 0) context.steerBoundary?.order.settled(false);
         };
 
         const releaseReadPromptSteers = Effect.fnUntraced(function* (
@@ -4726,7 +4725,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const read = order.isRead(steer.ticket);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            if (read && !inFlight) sendPromptSteerAgain(steer, order);
+            if (read && !inFlight) steer.ticket = order.resent();
             (read && inFlight ? ready : remaining).push(steer);
           }
           if (ready.length === 0) return;
@@ -4754,7 +4753,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (!hasLaterInFlight) {
             ready.at(-1)?.receipt.outputArrived();
           }
-          const moves = order.moves() || ready.some((steer) => steer.resent);
+          const moves = order.moves();
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
             steer.released = true;
@@ -13319,7 +13318,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       dispatched,
                       attemptDispatched: null,
                       ticket: order.last(),
-                      resent: false,
                       preSteerReply: null,
                       pendingEmitted: false,
                       released: false,
@@ -13392,8 +13390,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           generation,
                           Effect.gen(function* () {
                             if (context.finalized) return;
-                            const idx = context.pendingPromptSteers.indexOf(trackedSteer);
-                            if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                            takeBackPromptSteer(context, trackedSteer);
                             if (yield* Deferred.isDone(trackedSteer.dispatched)) {
                               if (trackedSteer.released) {
                                 trackedSteer.released = false;
@@ -13442,12 +13439,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                         return;
                                       trackedSteer.released = false;
                                       trackedSteer.pendingEmitted = false;
-                                      if (context.steerBoundary !== undefined) {
-                                        sendPromptSteerAgain(
-                                          trackedSteer,
-                                          context.steerBoundary.order,
-                                        );
-                                      }
                                       if (!context.pendingPromptSteers.includes(trackedSteer)) {
                                         context.pendingPromptSteers.push(trackedSteer);
                                       }
@@ -13498,8 +13489,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       generation,
                       Effect.gen(function* () {
                         if (!accepted) {
-                          const idx = context.pendingPromptSteers.indexOf(steer);
-                          if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                          takeBackPromptSteer(context, steer);
                           return;
                         }
                         if (!context.finalized && context.pendingPromptSteers.includes(steer)) {

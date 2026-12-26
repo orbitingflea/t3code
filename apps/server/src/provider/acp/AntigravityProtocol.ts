@@ -1544,8 +1544,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyEndsInText = false;
   let answeredSteer = false;
   let awaitingOwnToolCall = false;
-  const beganTool = () => {
-    order.called();
+  // A call that is already done when it is reported after the prompt says nothing about a next step.
+  const beganTool = (doneAfterPrompt: boolean) => {
+    if (!doneAfterPrompt) order.called();
     answeredSteer = false;
     replyEndsInText = false;
     awaitingOwnToolCall = false;
@@ -1587,14 +1588,15 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         if (!ingestsOutput) return "none";
         const phase = order.phase();
         // A plan is a tool call that is done at once.
-        beganTool();
+        beganTool(promptSettled);
         if (phase !== "tools" && !promptSettled) order.began();
         return "none";
       }
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
         const isNew = !isKnownToolCall && ingestsOutput;
-        if (isNew) beganTool();
-        if (update.status === "completed" || update.status === "failed") {
+        const finished = update.status === "completed" || update.status === "failed";
+        if (isNew) beganTool(finished && promptSettled);
+        if (finished) {
           const removed = activeTools.delete(update.toolCallId);
           if ((removed || isNew) && activeTools.size === 0 && !promptSettled) order.began();
         } else if (isNew) {
