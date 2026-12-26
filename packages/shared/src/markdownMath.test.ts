@@ -1,7 +1,7 @@
 import type { Nodes } from "mdast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mathKind, mayContainMath } from "./markdownMath.ts";
+import { escapeLinkLabelBrackets, mathKind, mayContainMath } from "./markdownMath.ts";
 import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;
@@ -118,6 +118,14 @@ describe("chat math parsing", () => {
       [
         "Pay $10 to edit [page.tsx](/repo/routes/$id/page.tsx) and [the loader](/repo/routes/$id/loader.ts).",
         "Pay $10 to edit page.tsx and the loader.",
+      ],
+      [
+        "See [\\[perf-audit\\] lean-fast](t3-thread://v2/env-1/t1) and [**\\[verify\\]** t3code](https://example.com).",
+        "See [perf-audit] lean-fast and [verify] t3code.",
+      ],
+      [
+        "See [\\[perf-audit\\] lean-fast][r].\n\n[r]: t3-thread://v2/env-1/t1",
+        "See [perf-audit] lean-fast.",
       ],
     ] as const) {
       expect(formulas(markdown), markdown).toEqual([]);
@@ -295,6 +303,21 @@ describe("chat math parsing", () => {
       ["inline", "E = mc^2"],
       ["display", "\\sum_i x_i"],
     ]);
+  });
+  it("rewrites escaped brackets inside link labels without touching code or display math", () => {
+    expect(
+      escapeLinkLabelBrackets(
+        "See [\\[perf-audit\\] lean-fast](t3-thread://v2/env-1/t1), [`\\[code\\]`](https://example.com), [C:\\work\\[id\\]](file:///c), and \\[x^2\\].",
+      ),
+    ).toBe(
+      "See [&#91;perf-audit&#93; lean-fast](t3-thread://v2/env-1/t1), [`\\[code\\]`](https://example.com), [C:\\work\\[id\\]](file:///c), and \\[x^2\\].",
+    );
+    expect(escapeLinkLabelBrackets("[\\[a\\]](u1) and [\\[b\\]][r]\n\n[r]: u2")).toBe(
+      "[&#91;a&#93;](u1) and [&#91;b&#93;][r]\n\n[r]: u2",
+    );
+    expect(escapeLinkLabelBrackets("[\\[shortcut\\]]\n\n[\\[shortcut\\]]: u")).toBe(
+      "[\\[shortcut\\]]\n\n[\\[shortcut\\]]: u",
+    );
   });
 });
 

@@ -4,6 +4,7 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  escapeThreadLinkLabel,
   formatThreadLink,
   replaceThreadLinks,
   threadLinkCandidates,
@@ -45,6 +46,8 @@ export function relabelThreadLinks(
       );
     }
     if (label !== undefined && written.environmentId === null) return undefined;
-    return label?.trim() || unknownThreadLinkLabel(written, messageEnvironmentId, resolve);
+    return (
+      escapeThreadLinkLabel(text) || unknownThreadLinkLabel(written, messageEnvironmentId, resolve)
+    );
   });
 }

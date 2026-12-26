@@ -1,5 +1,9 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
+import {
+  escapeLinkLabelBrackets,
+  markdownMathRanges,
+  mayContainMath,
+} from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -1073,13 +1077,22 @@ const HTML_IMAGE = /<img\b/i;
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(text);
-  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
+  return nativeAutolinks
+    ? escapeLinkLabelBrackets(markdownWithNativeAutolinks(markdown))
+    : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const prepared = (block: string) => {
+    const result = multilineFileLinks(
+      nativeAutolinks ? wrapNativeAutolinks(block) : block,
+      fileLink,
+    );
+    return nativeAutolinks
+      ? { markdown: escapeLinkLabelBrackets(result.markdown), closed: result.closed }
+      : result;
+  };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
@@ -1104,10 +1117,11 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return markdownWithMultilineFileLinks(
+      const preparedWhole = markdownWithMultilineFileLinks(
         markdownWithoutFileLinks(text, nativeAutolinks),
         windowsDrivePaths,
       );
+      return nativeAutolinks ? escapeLinkLabelBrackets(preparedWhole) : preparedWhole;
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });

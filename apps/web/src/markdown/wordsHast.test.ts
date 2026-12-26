@@ -531,6 +531,7 @@ describe("wordsHast", () => {
     "Pay $5 for [\\_app.$id.tsx](/repo/_app.%24id.tsx).",
     "Open [route.$org.{-$tab}.tsx](/repo/route.$org.{-$tab}.tsx).",
     "Open [$org-$repo.ts](/repo/%24org-%24repo.ts:6).",
+    "See [\\[perf-audit\\] lean-fast](t3-thread://v2/env-1/t1) and [**\\[verify\\]** t3code](https://example.com).",
     "| Skill | Route |\n| --- | --- |\n| [$deploy](/deploy/SKILL.md) | [page.ts](/r/$id/page.ts) |",
   ])("keeps links identical with math on or off in %s", (source) => {
     const plain = wordsHtml(source);

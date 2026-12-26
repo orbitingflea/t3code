@@ -16,7 +16,12 @@ import {
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
-import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import {
+  escapeLinkLabelBrackets,
+  mathKind,
+  mayContainMath,
+  parseMarkdownWithMath,
+} from "@t3tools/shared/markdownMath";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -796,12 +801,14 @@ export function markdownForNativeRendering(
   fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
 ): string {
-  return transformNativeMarkdown(
-    markdownForNativeParsing(markdown),
-    fileLink,
-    true,
-    true,
-    documentChecks,
+  return escapeLinkLabelBrackets(
+    transformNativeMarkdown(
+      markdownForNativeParsing(markdown),
+      fileLink,
+      true,
+      true,
+      documentChecks,
+    ),
   );
 }
 

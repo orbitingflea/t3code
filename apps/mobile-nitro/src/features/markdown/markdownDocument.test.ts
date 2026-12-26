@@ -435,4 +435,12 @@ describe("a streaming reply", () => {
       "src/other.ts",
     ]);
   });
+
+  it("keeps escaped brackets in link labels from turning into display math", () => {
+    const source = String.raw`See [\[perf-audit\] lean-fast](t3-thread://v2/env-1/t1).`;
+    expect(androidMathJson(preparedMarkdown(source, false))).toBe("");
+    expect(preparedMarkdown(source, true)).toBe(
+      "See [&#91;perf-audit&#93; lean-fast](t3-thread://v2/env-1/t1).",
+    );
+  });
 });

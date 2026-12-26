@@ -7,6 +7,7 @@ import {
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
 } from "./markdownDocument";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
@@ -96,4 +97,22 @@ describe("ruby annotations inside emphasis", () => {
   ])("keep the closing delimiter able to close: %s", (markdown, expected) => {
     expect(render(markdown)).toBe(expected);
   });
+});
+
+it("keeps escaped brackets inside link labels from parsing as display math", async () => {
+  const rendered = render(
+    String.raw`See [\[perf-audit\] lean-fast](t3-thread://v2/env-1/t1) and \[x^2\].`,
+  );
+  const ast = await parseEnrichedMarkdown(rendered, { latexMath: true });
+  expect(ast.children?.[0]?.children).toEqual([
+    { type: "Text", content: "See " },
+    {
+      type: "Link",
+      attributes: { url: "t3-thread://v2/env-1/t1" },
+      children: [{ type: "Text", content: "[perf-audit] lean-fast" }],
+    },
+    { type: "Text", content: " and " },
+    { type: "LatexMathDisplay", children: [{ type: "Text", content: "x^2" }] },
+    { type: "Text", content: "." },
+  ]);
 });

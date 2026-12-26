@@ -22,7 +22,11 @@ import {
 } from "@t3tools/shared/markdownGithubAlerts";
 import { parseUrl } from "@t3tools/shared/url";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  decodeMarkdownString,
+  literalFileLinkLabel,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -569,6 +573,11 @@ function parseHtml(
   if (copiesPositions) {
     verifyPositions(positioned, tokenize(part(render(undefined, true)), offsetOf).positioned);
   }
+  if (options.math && options.texDelimiters && markdown.includes("\\[")) {
+    for (const node of positioned) {
+      if (node.tagName === "a" && node.position) restoreBracketMathInLink(node, markdown);
+    }
+  }
   if (options.math && markdown.includes("$")) {
     for (const node of positioned) {
       if (node.tagName !== "a" || !node.position || typeof node.properties.href !== "string")
@@ -578,6 +587,36 @@ function parseHtml(
     }
   }
   return root;
+}
+
+function restoreBracketMathInLink(node: Element, markdown: string): boolean {
+  let changed = false;
+  const next: ElementContent[] = [];
+  for (const child of node.children) {
+    let replacement: ElementContent = child;
+    if (child.type === "element" && child.tagName === "svg") {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      if (start !== undefined && end !== undefined) {
+        const authored = markdown.slice(start, end);
+        if (authored.startsWith("\\[") && authored.endsWith("\\]")) {
+          replacement = { type: "text", value: decodeMarkdownString(authored) };
+          changed = true;
+        }
+      }
+    } else if (child.type === "element" && child.tagName !== "a") {
+      if (restoreBracketMathInLink(child, markdown)) changed = true;
+    }
+    const previous = next.at(-1);
+    if (replacement.type === "text" && previous?.type === "text") {
+      previous.value += replacement.value;
+      changed = true;
+    } else {
+      next.push(replacement);
+    }
+  }
+  if (changed) node.children = next;
+  return changed;
 }
 
 function verifyPositions(positioned: Element[], escaped: Element[]) {
