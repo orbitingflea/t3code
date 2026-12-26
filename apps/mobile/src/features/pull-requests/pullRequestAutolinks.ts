@@ -44,7 +44,12 @@ export function nativePullRequestMarkdown(
   const [bom, source] = splitLeadingBom(markdown);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
+  if (
+    !mayLink &&
+    !(githubEmoji && /:[^:\s]+:/u.test(source) && githubEmojiAliases(source).length > 0)
+  ) {
+    return unchanged;
+  }
   const edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
