@@ -41,6 +41,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -50,7 +51,6 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as RunExecutionService from "../../orchestration-v2/RunExecutionService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
-import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityAccountSwitchRecoveryWorker from "../antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecoveryWorker.ts";
@@ -812,7 +812,7 @@ function routeAll(
 }
 
 describe("LaunchHookSessionProxy", () => {
-  it.live(
+  it.effect(
     "Capability 1 (Claude/Codex): mid-turn physical usage_limit rotates immediately with strict stop->release->prepare ordering and silent resumeTurn",
     () =>
       Effect.scoped(
@@ -927,7 +927,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "Capability 1 (Antigravity): usage_limit rotates via startTurn continuation and preserves itemIdentityVersion",
     () =>
       Effect.scoped(
@@ -1013,7 +1013,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "Capability 1 (promptDropped fallback): replays original prompt via startTurn instead of resumeTurn",
     () =>
       Effect.scoped(
@@ -1103,7 +1103,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "Capability 1 (boundedness): emits single no_available_account terminal when pool is exhausted and caps rollovers at MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN",
     () =>
       Effect.scoped(
@@ -1412,7 +1412,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "Capability 2 (Antigravity subagents + deadline forced rollover): lists stopped subagents on rollover prompt and forces rollover when deadline hits",
     () =>
       Effect.scoped(
@@ -1538,7 +1538,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "Capability 2 races: declines mid-swap steer, aborts cleanly on user Stop, and forwards natural completion without continuing",
     () =>
       Effect.scoped(
@@ -1644,7 +1644,12 @@ describe("LaunchHookSessionProxy", () => {
           }
 
           // User Stop aborts the rollover cleanly and never starts Segment 2!
-          yield* proxy.interruptTurn({ providerThread: pThread, providerTurnId: turn1Id });
+          const stopFiber = yield* Effect.forkIn(
+            proxy.interruptTurn({ providerThread: pThread, providerTurnId: turn1Id }),
+            sessionScope,
+          );
+          yield* TestClock.adjust(Duration.millis(500));
+          yield* Fiber.join(stopFiber);
           const events = yield* collectUntilMatch(observed, (list) =>
             list.some((e) => e.type === "turn.terminal"),
           );
@@ -1720,7 +1725,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "Unsafe exclusions: /compact turns never trigger rollover or usage_limit auto-continuation",
     () =>
       Effect.scoped(
@@ -1927,7 +1932,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "I06: promptDropped on Segment 2 after Segment 1 persisted prompt resumes without replaying original user message",
     () =>
       Effect.scoped(
@@ -2024,7 +2029,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "I02: emitSyntheticTerminal emits provider_turn.updated before turn.terminal when Segment 1 failed before running",
     () =>
       Effect.scoped(
@@ -2130,7 +2135,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "I10: rollover retires Segment 1 provider_turn as interrupted before Segment 2 running so no turn stays stuck running",
     () =>
       Effect.scoped(
@@ -2237,7 +2242,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "I08: proxy runtime methods only substitute latestProviderThread when providerThread.id matches",
     () =>
       Effect.scoped(
@@ -2655,7 +2660,7 @@ describe("LaunchHookSessionProxy", () => {
       ),
   );
 
-  it.live(
+  it.effect(
     "I13: restart_required delivered while openInnerSession is in flight is preserved on initial open and rollover",
     () =>
       Effect.scoped(
@@ -3187,11 +3192,10 @@ rl.on("close", () => process.exit(0));
               reason: "account_disabled",
               deadlineAtMs: (yield* Clock.currentTimeMillis) + 60_000,
             });
-            yield* Effect.yieldNow;
-            yield* Effect.yieldNow;
+            yield* TestClock.adjust(Duration.millis(1));
             assert.strictEqual(factory.handles.length, 1);
 
-            // Single completion wakeup BEFORE safepointPollMs elapses (no TestClock.adjust).
+            // Single completion wakeup BEFORE safepointPollMs elapses.
             factory.handles[0]!.safe = true;
             emit.item(factory.handles[0]!, turn1Id, {
               id: TurnItemId.make("item-sp-a"),
@@ -3318,7 +3322,7 @@ rl.on("close", () => process.exit(0));
           const workerLayer = AntigravityAccountSwitchRecoveryWorker.layer.pipe(
             Layer.provide(
               Layer.mergeAll(
-                SqlitePersistence.layerMemory,
+                Layer.succeed(SqlClient.SqlClient, {} as SqlClient.SqlClient),
                 Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
                 Layer.mock(ThreadManagement.ThreadManagementService)({}),
                 Layer.mock(Orchestrator.OrchestratorV2)({
@@ -3331,10 +3335,13 @@ rl.on("close", () => process.exit(0));
                       scheduled = true;
                     }),
                 }),
-                ServerSettings.layerTest(),
-                ServerConfig.layerTest("/tmp/workspace", { prefix: "t3-lh-agy-worker-" }).pipe(
-                  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                Layer.mock(ServerSettings.ServerSettingsService)({}),
+                Layer.succeed(
+                  ServerConfig.ServerConfig,
+                  {} as ServerConfig.ServerConfig["Service"],
                 ),
+                NodeServices.layer,
+                NodeCrypto.layer,
               ),
             ),
           );
@@ -3348,7 +3355,7 @@ rl.on("close", () => process.exit(0));
       ),
   );
 
-  it.live(
+  it.effect(
     "forwards idle stopped provider_session.updated events when no turn is active (#910)",
     () =>
       Effect.scoped(
@@ -4238,13 +4245,7 @@ rl.on("close", () => process.exit(0));
               reason: "pool_rebalance",
               deadlineAtMs: (yield* Clock.currentTimeMillis) + 300_000,
             });
-            for (let i = 0; i < 10; i += 1) {
-              yield* Effect.yieldNow;
-            }
             yield* TestClock.adjust(Duration.millis(120));
-            for (let i = 0; i < 10; i += 1) {
-              yield* Effect.yieldNow;
-            }
             assert.strictEqual(factory.handles.length, 1);
             assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 0);
 
@@ -4362,13 +4363,7 @@ rl.on("close", () => process.exit(0));
               reason: "pool_rebalance",
               deadlineAtMs,
             });
-            for (let i = 0; i < 10; i += 1) {
-              yield* Effect.yieldNow;
-            }
             yield* TestClock.adjust(Duration.millis(120));
-            for (let i = 0; i < 10; i += 1) {
-              yield* Effect.yieldNow;
-            }
             assert.strictEqual(factory.handles.length, 1);
             assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 0);
 
@@ -4563,7 +4558,7 @@ rl.on("close", () => process.exit(0));
     }).pipe(Effect.scoped),
   );
 
-  it.live(
+  it.effect(
     "issues #914, #915, #917, #920: clean Stop keeps session live, preserves opening/swapping deadlines, passes active turn config, and avoids empty resume replay",
     () =>
       Effect.scoped(
@@ -4988,8 +4983,7 @@ rl.on("close", () => process.exit(0));
               reason: "spurious_wakeup",
               deadlineAtMs: 0,
             });
-            yield* Effect.yieldNow;
-            yield* Effect.yieldNow;
+            yield* TestClock.adjust(Duration.millis(30));
             assert.strictEqual(factory.handles.length, 4);
             yield* Deferred.succeed(releaseGen4Running, undefined);
             yield* collectUntilMatch(observed, (list) =>
@@ -5216,9 +5210,7 @@ rl.on("close", () => process.exit(0));
               });
             }
 
-            for (let i = 0; i < 6; i += 1) {
-              yield* Effect.yieldNow;
-            }
+            yield* TestClock.adjust(Duration.millis(50));
             assert.isFalse(interruptedEarly);
             assert.isFalse(rig.timeline.includes("closeInner:lease-1"));
             assert.strictEqual(factory.handles[0]!.interruptedTurns.length, 0);
@@ -5321,11 +5313,9 @@ rl.on("close", () => process.exit(0));
             }),
             sessionScope,
           );
-          for (let i = 0; i < 6; i += 1) {
-            yield* Effect.yieldNow;
-          }
+          yield* TestClock.adjust(Duration.millis(50));
           if (mode === "timeout") {
-            yield* TestClock.adjust(Duration.millis(500));
+            yield* TestClock.adjust(Duration.millis(450));
           } else {
             yield* Fiber.interrupt(startFiber);
           }
