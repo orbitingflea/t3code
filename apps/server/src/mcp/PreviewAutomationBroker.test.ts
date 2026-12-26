@@ -213,42 +213,88 @@ it.effect.each([
 );
 
 it.effect.each([
-  { reason: 'No element matches ".definitely-no-such-t3-target".' },
-  { reason: longReason, displayedReason: reasonPrefix },
-])("preserves the reason when the server browser times out", ({ reason, displayedReason }) =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const clientId = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
-    const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
-    yield* Stream.runForEach(requests, (request) =>
-      broker.respond({
-        clientId,
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: false,
-        error: {
-          _tag: "PreviewAutomationTimeoutError",
-          message: "No element matches the target.",
-          detail: { reason },
-        },
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
+  {
+    clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+    detail: { reason: 'No element matches ".definitely-no-such-t3-target".' },
+    message: "No element matches the target.",
+    expectedReason: 'No element matches ".definitely-no-such-t3-target".',
+  },
+  {
+    clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+    detail: { reason: longReason },
+    message: "No element matches the target.",
+    expectedReason: reasonPrefix,
+  },
+  {
+    clientId: "ext-browser",
+    external: true,
+    detail: { timeoutMs: 15_000, reason: "No such element appeared in time." },
+    message: "No such element appeared in time.",
+    expectedReason: "No such element appeared in time.",
+  },
+  {
+    clientId: "ext-browser",
+    external: true,
+    detail: undefined,
+    message: "No such element appeared in time.",
+    expectedReason: "No such element appeared in time.",
+  },
+  {
+    clientId: "ext-browser",
+    external: true,
+    detail: { timeoutMs: 15_000 },
+    message: "click did not finish in time.",
+    expectedReason: undefined,
+  },
+  {
+    clientId: "client-1",
+    detail: { reason: "Desktop internal reason" },
+    message: "Desktop internal reason",
+    expectedReason: undefined,
+  },
+])(
+  "preserves timeout reasons only for server and external browsers ($clientId)",
+  ({ clientId, external, detail, message, expectedReason }) =>
+    Effect.gen(function* () {
+      const broker = yield* makeBroker;
+      const requests = requestsFrom(
+        yield* broker.connect(
+          makeHost({ clientId }),
+          external === true ? { external: EXTERNAL_HOST } : {},
+        ),
+      );
+      yield* Stream.runForEach(requests, (request) =>
+        broker.respond({
+          clientId,
+          connectionId: request.connectionId,
+          requestId: request.requestId,
+          ok: false,
+          error: {
+            _tag: "PreviewAutomationTimeoutError",
+            message,
+            ...(detail === undefined ? {} : { detail }),
+          },
+        }),
+      ).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
 
-    const error = yield* broker
-      .invoke<void>({
-        scope,
-        operation: "click",
-        input: { selector: ".definitely-no-such-t3-target", timeoutMs: 15_000 },
-      })
-      .pipe(Effect.flip);
+      const error = yield* broker
+        .invoke<void>({
+          scope,
+          operation: "click",
+          input: { selector: ".definitely-no-such-t3-target", timeoutMs: 15_000 },
+          ...(external === true ? { browserHostId: clientId } : {}),
+        })
+        .pipe(Effect.flip);
 
-    expect(error._tag).toBe("PreviewAutomationTimeoutError");
-    expect(error.message.isWellFormed()).toBe(true);
-    expect(error.message).toBe(
-      `Preview automation click timed out after 15000ms. ${displayedReason ?? reason}`,
-    );
-  }),
+      expect(error._tag).toBe("PreviewAutomationTimeoutError");
+      expect(error.message.isWellFormed()).toBe(true);
+      expect(error.message).toBe(
+        expectedReason === undefined
+          ? "Preview automation click timed out after 15000ms."
+          : `Preview automation click timed out after 15000ms. ${expectedReason}`,
+      );
+    }),
 );
 
 it.effect("never routes a provider session to a host from another environment", () =>
