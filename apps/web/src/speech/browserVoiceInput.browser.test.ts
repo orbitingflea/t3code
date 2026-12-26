@@ -386,16 +386,13 @@ it("splits long server-model dictation past 20 MiB and succeeds on retry without
   microphone.feed(new Float32Array(tailSamples));
   await controller.stop();
   expect(controller.currentState.phase).toBe("error");
-  expect(uploadedByteLengths).toEqual([maxSamples * 2, tailSamples * 2]);
+  expect(uploadedByteLengths).toHaveLength(2);
+  expect(uploadedByteLengths[0]! + uploadedByteLengths[1]!).toBe((maxSamples + tailSamples) * 2);
 
   await controller.start();
   expect(controller.currentState.phase).toBe("idle");
-  expect(uploadedByteLengths).toEqual([
-    maxSamples * 2,
-    tailSamples * 2,
-    maxSamples * 2,
-    tailSamples * 2,
-  ]);
+  expect(uploadedByteLengths).toHaveLength(4);
+  expect(uploadedByteLengths[2]! + uploadedByteLengths[3]!).toBe((maxSamples + tailSamples) * 2);
   expect(commitDraft).toHaveBeenCalledExactlyOnceWith(
     "Opening segment. Closing segment.",
     { start: 33, end: 33 },

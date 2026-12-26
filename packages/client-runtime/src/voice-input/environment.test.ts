@@ -40,83 +40,89 @@ function makePrepared(voicePcm16: boolean): PreparedConnection {
 }
 
 describe("transcribeServerModelPcm", () => {
-  it.effect("splits oversized PCM16 and Float32 audio into <= 20 MiB WAV uploads", () =>
-    Effect.gen(function* () {
-      const maxPcm16Bytes = SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44;
-      const tailBytes = 3_200;
-      const oversizedPcm16 = new Uint8Array(maxPcm16Bytes + tailBytes);
-      oversizedPcm16[0] = 11;
-      oversizedPcm16[maxPcm16Bytes - 1] = 22;
-      oversizedPcm16[maxPcm16Bytes] = 33;
-      oversizedPcm16[oversizedPcm16.byteLength - 1] = 44;
+  it.effect(
+    "splits oversized PCM16 and Float32 audio at a quiet pause into <= 20 MiB WAV uploads",
+    () =>
+      Effect.gen(function* () {
+        const maxSamples = (SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44) / 2;
+        const tailSamples = 1_600;
+        const pauseStart = maxSamples - 48_000;
+        const pauseEnd = pauseStart + 3_200;
+        const oversizedPcm16 = new Uint8Array((maxSamples + tailSamples) * 2);
+        const pcm16Samples = new Int16Array(oversizedPcm16.buffer);
+        pcm16Samples.fill(10_000);
+        pcm16Samples.fill(0, pauseStart, pauseEnd);
+        pcm16Samples[0] = 111;
+        pcm16Samples[pcm16Samples.length - 1] = 222;
 
-      const pcm16Requests: Array<{ encoding: string; bytes: Uint8Array }> = [];
-      const pcm16Replies = ["First part.", "Second part."];
-      const pcm16Result = yield* transcribeServerModelPcm(
-        makePrepared(true),
-        { s16le: oversizedPcm16 },
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        () => true,
-      ).pipe(
-        Effect.provide(
-          layerRemoteHttpClient(async (input, init) => {
-            const request = new Request(input, init);
-            const decoded = decodeServerModelDictationRequest(
-              new Uint8Array(await request.arrayBuffer()),
-            );
-            expect(decoded.encoding).toBe("pcm16");
-            expect(decoded.audio.byteLength % 2).toBe(0);
-            expect(44 + decoded.audio.byteLength).toBeLessThanOrEqual(
-              SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
-            );
-            const index = pcm16Requests.length;
-            pcm16Requests.push({ encoding: decoded.encoding, bytes: decoded.audio });
-            return Response.json({ text: pcm16Replies[index] ?? "" });
-          }),
-        ),
-      );
+        const pcm16Requests: Array<Uint8Array> = [];
+        const pcm16Replies = ["First part.", "Second part."];
+        const pcm16Result = yield* transcribeServerModelPcm(
+          makePrepared(true),
+          { s16le: oversizedPcm16 },
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          () => true,
+        ).pipe(
+          Effect.provide(
+            layerRemoteHttpClient(async (input, init) => {
+              const request = new Request(input, init);
+              const decoded = decodeServerModelDictationRequest(
+                new Uint8Array(await request.arrayBuffer()),
+              );
+              expect(decoded.encoding).toBe("pcm16");
+              expect(decoded.audio.byteLength % 2).toBe(0);
+              expect(44 + decoded.audio.byteLength).toBeLessThanOrEqual(
+                SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
+              );
+              const index = pcm16Requests.length;
+              pcm16Requests.push(decoded.audio);
+              return Response.json({ text: pcm16Replies[index] ?? "" });
+            }),
+          ),
+        );
 
-      expect(pcm16Requests.map((entry) => entry.bytes.byteLength)).toEqual([
-        maxPcm16Bytes,
-        tailBytes,
-      ]);
-      expect(pcm16Requests[0]?.bytes[0]).toBe(11);
-      expect(pcm16Requests[0]?.bytes[maxPcm16Bytes - 1]).toBe(22);
-      expect(pcm16Requests[1]?.bytes[0]).toBe(33);
-      expect(pcm16Requests[1]?.bytes[tailBytes - 1]).toBe(44);
-      expect(pcm16Result).toEqual({ text: "First part. Second part." });
+        expect(pcm16Requests).toHaveLength(2);
+        const cutSamples = pcm16Requests[0]!.byteLength / 2;
+        expect(cutSamples).toBeGreaterThanOrEqual(pauseStart);
+        expect(cutSamples).toBeLessThanOrEqual(pauseEnd);
+        expect(pcm16Requests[0]!.byteLength + pcm16Requests[1]!.byteLength).toBe(
+          oversizedPcm16.byteLength,
+        );
+        expect(new Int16Array(pcm16Requests[0]!.slice(0, 2).buffer)[0]).toBe(111);
+        expect(new Int16Array(pcm16Requests[1]!.slice(-2).buffer)[0]).toBe(222);
+        expect(pcm16Result).toEqual({ text: "First part. Second part." });
 
-      const maxFloat32Bytes = maxPcm16Bytes * 2;
-      const oversizedFloat32 = new Uint8Array(maxFloat32Bytes + 16);
-      const float32Requests: Array<number> = [];
-      const float32Replies = ["Spoken first.", ""];
-      const float32Result = yield* transcribeServerModelPcm(
-        makePrepared(false),
-        oversizedFloat32,
-        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        () => true,
-      ).pipe(
-        Effect.provide(
-          layerRemoteHttpClient(async (input, init) => {
-            const request = new Request(input, init);
-            const decoded = decodeServerModelDictationRequest(
-              new Uint8Array(await request.arrayBuffer()),
-            );
-            expect(decoded.encoding).toBe("float32");
-            expect(decoded.audio.byteLength % 4).toBe(0);
-            expect(44 + decoded.audio.byteLength / 2).toBeLessThanOrEqual(
-              SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
-            );
-            const index = float32Requests.length;
-            float32Requests.push(decoded.audio.byteLength);
-            return Response.json({ text: float32Replies[index] ?? "" });
-          }),
-        ),
-      );
+        const oversizedFloat32 = new Uint8Array((maxSamples + 4) * 4);
+        const float32Requests: Array<number> = [];
+        const float32Replies = ["Spoken first.", ""];
+        const float32Result = yield* transcribeServerModelPcm(
+          makePrepared(false),
+          oversizedFloat32,
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          () => true,
+        ).pipe(
+          Effect.provide(
+            layerRemoteHttpClient(async (input, init) => {
+              const request = new Request(input, init);
+              const decoded = decodeServerModelDictationRequest(
+                new Uint8Array(await request.arrayBuffer()),
+              );
+              expect(decoded.encoding).toBe("float32");
+              expect(decoded.audio.byteLength % 4).toBe(0);
+              expect(44 + decoded.audio.byteLength / 2).toBeLessThanOrEqual(
+                SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
+              );
+              const index = float32Requests.length;
+              float32Requests.push(decoded.audio.byteLength);
+              return Response.json({ text: float32Replies[index] ?? "" });
+            }),
+          ),
+        );
 
-      expect(float32Requests).toEqual([maxFloat32Bytes, 16]);
-      expect(float32Result).toEqual({ text: "Spoken first." });
-    }),
+        expect(float32Requests).toHaveLength(2);
+        expect(float32Requests[0]! + float32Requests[1]!).toBe(oversizedFloat32.byteLength);
+        expect(float32Result).toEqual({ text: "Spoken first." });
+      }),
   );
 
   it.effect("waits past 300s so server retries and teardown can finish", () =>

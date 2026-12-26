@@ -252,16 +252,27 @@ export const transcribeCloudPcm = (
 
 const splitServerModelPcm = (pcm: SpeechUpload): ReadonlyArray<SpeechUpload> => {
   if ("m4a" in pcm) return [pcm];
-  const bytes = "s16le" in pcm ? pcm.s16le : pcm;
-  const maxBytes = (SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44) * ("s16le" in pcm ? 1 : 2);
-  if (bytes.byteLength <= maxBytes) return [pcm];
-  return Array.from({ length: Math.ceil(bytes.byteLength / maxBytes) }, (_, i) => {
-    const slice = bytes.subarray(i * maxBytes, (i + 1) * maxBytes);
-    return "s16le" in pcm ? { s16le: slice } : slice;
-  });
+  const [bytes, step] = "s16le" in pcm ? [pcm.s16le, 2] : [pcm, 4];
+  const max = (SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44) / 2;
+  if (bytes.byteLength <= max * step) return [pcm];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const total = Math.floor(bytes.byteLength / step);
+  const chunks: Array<SpeechUpload> = [];
+  for (let start = 0, cut = 0; start < total; start = cut) {
+    cut = Math.min(total, start + max);
+    for (let p = cut - 1600, lo = cut - 480000, m = Infinity; cut < total && p >= lo; p -= 1600) {
+      let energy = 0;
+      for (let i = p; i < p + 1600; i += 4)
+        energy += (step === 2 ? view.getInt16(i * 2, true) : view.getFloat32(i * 4, true)) ** 2;
+      if (energy < m) [m, cut] = [energy, p + 800];
+    }
+    const slice = bytes.subarray(start * step, cut === total ? undefined : cut * step);
+    chunks.push(step === 2 ? { s16le: slice } : slice);
+  }
+  return chunks;
 };
 
-const transcribeServerModelChunk = (
+const sendServerModelChunk = (
   prepared: PreparedConnection,
   pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
@@ -295,20 +306,9 @@ const transcribeServerModelChunk = (
     ),
   );
 
-export const transcribeServerModelPcm: typeof transcribeServerModelChunk = (
-  prepared,
-  pcm,
-  ...rest
-) =>
-  Effect.forEach(splitServerModelPcm(pcm), (chunk) =>
-    transcribeServerModelChunk(prepared, chunk, ...rest),
-  ).pipe(
-    Effect.map((results) => ({
-      text: results
-        .map(({ text }) => text.trim())
-        .filter(Boolean)
-        .join(" "),
-    })),
+export const transcribeServerModelPcm: typeof sendServerModelChunk = (prepared, pcm, ...rest) =>
+  Effect.forEach(splitServerModelPcm(pcm), (c) => sendServerModelChunk(prepared, c, ...rest)).pipe(
+    Effect.map((parts) => ({ text: parts.flatMap(({ text }) => text.trim() || []).join(" ") })),
   );
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
