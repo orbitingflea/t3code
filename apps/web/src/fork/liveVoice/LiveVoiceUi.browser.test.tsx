@@ -37,6 +37,7 @@ import {
   getClientSettings,
   updateClientSettings,
 } from "../../hooks/useSettings";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
@@ -332,6 +333,15 @@ describe("Live voice UI", () => {
     }
     const liveThread = () => h.controller.getSnapshot().target?.threadId;
 
+    const popoutFrame = document.createElement("iframe");
+    document.body.appendChild(popoutFrame);
+    using _popoutFrame = {
+      [Symbol.dispose]() {
+        popoutFrame.remove();
+      },
+    };
+    const popoutWindow = popoutFrame.contentWindow!;
+
     await using screen = await render(<Pane id="a" />);
     const target = createLiveVoiceTarget(targetInput("a"));
     await h.controller.start(target!);
@@ -396,7 +406,91 @@ describe("Live voice UI", () => {
     ]);
     expect(liveThread()).toBe("d");
 
+    await screen.rerender([
+      <Pane key="main" id="d" />,
+      <Pane key="side" id="side" />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    await screen.getByRole("textbox", { name: "d" }).click();
+    expect(liveThread()).toBe("d");
+    const sentBeforeModal = h.sent.length;
+    h.emitSpeech(20);
+    await screen.rerender([
+      <Pane key="main" id="d" shown={false} />,
+      <Pane key="side" id="side" shown={false} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+    expect(h.sent).toHaveLength(sentBeforeModal);
+    await screen.rerender([
+      <Pane key="main" id="d" shown={true} />,
+      <Pane key="side" id="side" shown={true} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+    expect(h.sent).toHaveLength(sentBeforeModal);
+
+    await screen.rerender([
+      <Pane key="main" id="d" shown={false} />,
+      <Pane key="side" id="side" shown={false} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    await screen.getByRole("textbox", { name: "popout" }).click();
+    expect(liveThread()).toBe("popout");
+    await screen.rerender([
+      <Pane key="main" id="d" shown={true} />,
+      <Pane key="side" id="side" shown={true} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("popout");
+
+    await screen.rerender([
+      <Pane key="main" id="d" shown={true} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("popout");
+
+    await screen.getByRole("textbox", { name: "d" }).click();
+    expect(liveThread()).toBe("d");
+    await screen.rerender([
+      <Pane key="main" id="c" available={false} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+    await screen.rerender([
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+
+    await screen.rerender([<Pane key="main" id="d" />, <Pane key="side" id="side" />]);
+    expect(liveThread()).toBe("side");
+    await screen.rerender([
+      <Pane key="main" id="d" />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="side" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("side");
+
     // Pages without a composer, and threads that cannot take speech, leave it where it was.
+    await screen.rerender(<Pane id="d" />);
+    expect(liveThread()).toBe("d");
     await screen.rerender(<Pane id="c" available={false} />);
     expect(liveThread()).toBe("d");
     await screen.rerender(null);
