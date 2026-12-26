@@ -39,6 +39,7 @@ object ForkAndroidUpdater {
   )
   private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost")
   private val APK_FILENAME_REGEX = Regex("^update-(\\d+)\\.apk$")
+  private val TEMP_APK_FILENAME_REGEX = Regex("^update-\\d+\\.apk\\.tmp\\.-?\\d+$")
 
   private data class PendingInstall(
     val allowUserPrompt: Boolean,
@@ -47,6 +48,7 @@ object ForkAndroidUpdater {
   )
 
   private val pendingInstalls = ConcurrentHashMap<Int, PendingInstall>()
+  private val activeTempFiles = ConcurrentHashMap.newKeySet<String>()
 
   fun getUpdateInfoJson(context: Context, repository: String, feedUrlOverride: String?): String {
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -129,6 +131,7 @@ object ForkAndroidUpdater {
   ): String {
     val cacheDir = requireNotNull(targetFile.parentFile)
     val tempFile = File(cacheDir, "${targetFile.name}.tmp.${System.nanoTime()}")
+    activeTempFiles.add(tempFile.name)
     return runCatching {
       downloadToFile(initialUri, tempFile, onProgress)
       if (computeFileSha256(tempFile) != normalizedSha) {
@@ -142,14 +145,14 @@ object ForkAndroidUpdater {
         tempFile.delete()
       }
       cacheDir.listFiles()?.forEach {
-        if (it != targetFile && it.isFile && APK_FILENAME_REGEX.matches(it.name)) it.delete()
+        if (it != targetFile && it.isFile && isRemovableCacheFile(it.name)) it.delete()
       }
       onProgress(1.0)
       JSONObject().put("ok", true).put("cachedPath", targetFile.absolutePath).toString()
     }.getOrElse { error ->
       tempFile.delete()
       errorJson("ok", false, "error", error.message ?: "Could not download the update.")
-    }
+    }.also { activeTempFiles.remove(tempFile.name) }
   }
 
   fun installApkJson(
@@ -333,6 +336,12 @@ object ForkAndroidUpdater {
     }
   }
 
+  private fun isOrphanedTempApk(name: String): Boolean =
+    TEMP_APK_FILENAME_REGEX.matches(name) && name !in activeTempFiles
+
+  private fun isRemovableCacheFile(name: String): Boolean =
+    APK_FILENAME_REGEX.matches(name) || isOrphanedTempApk(name)
+
   private fun cleanupStaleCachedApks(context: Context, installedVersionCode: Long) {
     val dir = File(context.cacheDir, CACHE_DIR_NAME)
     if (!dir.isDirectory) return
@@ -340,7 +349,8 @@ object ForkAndroidUpdater {
       if (!file.isFile) return@forEach
       val code =
         APK_FILENAME_REGEX.matchEntire(file.name)?.groupValues?.getOrNull(1)?.toLongOrNull()
-      if (code != null && code <= installedVersionCode) file.delete()
+      val isStaleApk = code != null && code <= installedVersionCode
+      if (isStaleApk || isOrphanedTempApk(file.name)) file.delete()
     }
   }
 
