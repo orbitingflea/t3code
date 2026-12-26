@@ -20,6 +20,7 @@ import {
   type HoverOrigin,
 } from "./bridge";
 import { cameraForRegion } from "./camera";
+import { parseBoardRegion } from "./regionRef.mjs";
 
 type Region = { x: number; y: number; w: number; h: number };
 type RegionRef = Region & { page?: TLPageId };
@@ -55,17 +56,10 @@ function setDrawing(editor: Editor, on: boolean) {
 }
 
 export const REGION_TOOL = "region-ref";
-// A region on a page other than the first names its page: board://p/<page id without "page:">/r/x,y,w,h.
 const parseRegionRef = (ref: string): RegionRef | null => {
-  const match = /^board:\/\/(?:p\/([\w-]+)\/)?r\/(-?\d+),(-?\d+),(\d+),(\d+)$/.exec(ref);
-  return match
-    ? {
-        page: match[1] ? (`page:${match[1]}` as TLPageId) : undefined,
-        x: +match[2]!,
-        y: +match[3]!,
-        w: +match[4]!,
-        h: +match[5]!,
-      }
+  const parsed = parseBoardRegion(ref);
+  return parsed
+    ? { ...parsed, page: parsed.page ? (`page:${parsed.page}` as TLPageId) : undefined }
     : null;
 };
 const refPage = (editor: Editor, region: RegionRef) => region.page ?? editor.getPages()[0]!.id;

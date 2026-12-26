@@ -50,6 +50,33 @@ function corePercentTone(fraction: number | null) {
   return "text-foreground";
 }
 
+function PressureBar({
+  fraction,
+  className,
+  roundedFill = true,
+  children,
+}: {
+  fraction: number | null;
+  className: string;
+  roundedFill?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={cn("overflow-hidden rounded-full bg-foreground/8", className)} aria-hidden>
+      <div
+        className={cn(
+          "h-full transition-[width,background-color] duration-200 ease-out motion-reduce:transition-none",
+          roundedFill && "rounded-full",
+          pressureFill(fraction),
+          (fraction ?? 0) > 0 && "min-w-0.5",
+        )}
+        style={{ width: `${Math.min(100, Math.max(0, (fraction ?? 0) * 100))}%` }}
+      />
+      {children}
+    </div>
+  );
+}
+
 function RingGauge({ fraction }: { fraction: number | null }) {
   const clamped = fraction === null ? 0 : Math.max(0, Math.min(1, fraction));
   const offset = RING_CIRCUMFERENCE * (1 - clamped);
@@ -158,19 +185,7 @@ function CpuSection({ snapshot, mode }: { snapshot: HostMonitorSnapshot; mode: H
                 >
                   {core.id}
                 </span>
-                <div
-                  className="h-1.25 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/8"
-                  aria-hidden
-                >
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-[width,background-color] duration-200 ease-out motion-reduce:transition-none",
-                      pressureFill(value),
-                      (value ?? 0) > 0 && "min-w-0.5",
-                    )}
-                    style={{ width: `${Math.min(100, Math.max(0, (value ?? 0) * 100))}%` }}
-                  />
-                </div>
+                <PressureBar fraction={value} className="h-1.25 min-w-0 flex-1" />
                 {!compact ? (
                   <span
                     className={cn(
@@ -226,25 +241,14 @@ function MemorySection({
         </>
       }
     >
-      <div
-        className="hidden h-1.75 w-full overflow-hidden rounded-full bg-foreground/8 md:flex"
-        aria-hidden
-      >
-        <div
-          className={cn(
-            "h-full transition-[width,background-color] duration-200 ease-out motion-reduce:transition-none",
-            pressureFill(fraction),
-            (fraction ?? 0) > 0 && "min-w-0.5",
-          )}
-          style={{ width: `${Math.min(100, Math.max(0, (fraction ?? 0) * 100))}%` }}
-        />
+      <PressureBar fraction={fraction} roundedFill={false} className="hidden h-1.75 w-full md:flex">
         {cacheFraction > 0 ? (
           <div
             className="h-full bg-muted-foreground/30 transition-[width] duration-200 ease-out motion-reduce:transition-none"
             style={{ width: `${cacheFraction * 100}%` }}
           />
         ) : null}
-      </div>
+      </PressureBar>
     </VitalSection>
   );
 }
@@ -293,19 +297,7 @@ function DiskSection({ snapshot, mode }: { snapshot: HostMonitorSnapshot; mode: 
                     {`${formatBytes(mount.freeBytes)} free`}
                   </span>
                 </div>
-                <div
-                  className="h-1 w-full overflow-hidden rounded-full bg-foreground/8"
-                  aria-hidden
-                >
-                  <div
-                    className={cn(
-                      "h-full rounded-full transition-[width,background-color] duration-200 ease-out motion-reduce:transition-none",
-                      pressureFill(fraction),
-                      (fraction ?? 0) > 0 && "min-w-0.5",
-                    )}
-                    style={{ width: `${Math.min(100, Math.max(0, (fraction ?? 0) * 100))}%` }}
-                  />
-                </div>
+                <PressureBar fraction={fraction} className="h-1 w-full" />
               </div>
             );
           })}

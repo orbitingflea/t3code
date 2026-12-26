@@ -63,14 +63,12 @@ export function keepPendingFor(
 
 interface InsertCandidate {
   readonly threadKey: string;
-  /** The thread's own composer, not a sub-thread's. */
-  readonly main: boolean;
   readonly connected: boolean;
 }
 
 /**
  * The composers that can take a board reference, best first: the one last focused, then the
- * panel thread's main composer. The first that accepts it takes it, so exactly one does.
+ * panel thread's composer. The first that accepts it takes it, so exactly one does.
  */
 export function insertCandidates<C extends InsertCandidate>(
   composers: ReadonlyArray<C>,
@@ -78,7 +76,7 @@ export function insertCandidates<C extends InsertCandidate>(
   panelThreadKey: string,
 ): C[] {
   const main = composers.find(
-    (composer) => composer.connected && composer.main && composer.threadKey === panelThreadKey,
+    (composer) => composer.connected && composer.threadKey === panelThreadKey,
   );
   const focused =
     lastFocused !== null && lastFocused.connected && composers.includes(lastFocused)

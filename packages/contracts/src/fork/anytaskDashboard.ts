@@ -60,7 +60,6 @@ export const AnytaskSummary = Schema.Struct({
 export type AnytaskSummary = typeof AnytaskSummary.Type;
 
 export const AnytaskSnapshotStatus = Schema.Literals(["ready", "unavailable", "error"]);
-export type AnytaskSnapshotStatus = typeof AnytaskSnapshotStatus.Type;
 
 export const AnytaskSnapshot = Schema.Struct({
   status: AnytaskSnapshotStatus,
@@ -84,10 +83,8 @@ export const AnytaskTaskDetail = Schema.Struct({
   updatedAt: Schema.String,
   body: Schema.String,
 });
-export type AnytaskTaskDetail = typeof AnytaskTaskDetail.Type;
 
 export const AnytaskTaskReadStatus = Schema.Literals(["ok", "not_found", "error"]);
-export type AnytaskTaskReadStatus = typeof AnytaskTaskReadStatus.Type;
 
 export const AnytaskTaskReadResult = Schema.Struct({
   status: AnytaskTaskReadStatus,

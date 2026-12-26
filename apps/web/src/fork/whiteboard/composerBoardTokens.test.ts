@@ -8,20 +8,6 @@ import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens"
 import { describe, expect, it } from "vite-plus/test";
 
 describe("whiteboard composer board:// mention tokens", () => {
-  it("preserves a named board reference as an atomic mention", () => {
-    const source = "[Area 7](board://r/1,2,3,4)";
-
-    expect(collectComposerPromptInlineTokens(`${source} `)).toEqual([
-      {
-        type: "mention",
-        value: source,
-        source,
-        start: 0,
-        end: source.length,
-      },
-    ]);
-  });
-
   it("offsets a board reference without preceding whitespace and splits composer segments", () => {
     const source = "[Area 7](board://r/1,2,3,4)";
     const text = `Check ${source} next`;

@@ -382,16 +382,10 @@ export function buildOrderedTreeChatTopology(
         sortGroup(ch).map((c) => c.id),
       );
   }
-  const visited = new Set<TreeNodeId>();
-  const build = (id: TreeNodeId): OrderedTreeChatBranch => {
-    visited.add(id);
-    return {
-      node: byId.get(id)!,
-      extraParentIds: extraParents.get(id) ?? [],
-      children: (childrenByParent.get(id) ?? []).flatMap((cid) =>
-        !visited.has(cid) && byId.has(cid) ? [build(cid)] : [],
-      ),
-    };
-  };
-  return { roots: orderedRoots.filter((r) => !visited.has(r.id)).map((r) => build(r.id)) };
+  const build = (id: TreeNodeId): OrderedTreeChatBranch => ({
+    node: byId.get(id)!,
+    extraParentIds: extraParents.get(id) ?? [],
+    children: (childrenByParent.get(id) ?? []).map(build),
+  });
+  return { roots: orderedRoots.map((r) => build(r.id)) };
 }

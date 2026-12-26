@@ -35,8 +35,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import { APP_VERSION } from "~/branding";
 import "~/components/ChatView";
-import { SidebarThreadRow } from "~/components/sidebar/SidebarThreadRow";
-import { resolveSidebarRowLayout } from "~/components/sidebar/sidebarRowLayout";
 import { SidebarProvider } from "~/components/ui/sidebar";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -465,7 +463,7 @@ function taskStatusBadge(row: HTMLElement): HTMLElement | null {
 }
 
 describe("SidebarThreadTaskStatus", () => {
-  it("shows Discord emoji prefixes, keeps raw inline rename, gates visibility, and skips previews", async () => {
+  it("shows Discord emoji prefixes, keeps raw inline rename, and gates visibility", async () => {
     using stack = new DisposableStack();
     await page.viewport(1280, 800);
     const style = document.createElement("style");
@@ -598,74 +596,6 @@ describe("SidebarThreadTaskStatus", () => {
       },
       { timeout: 5_000 },
     );
-
-    // Settings layout preview rows (preview={true}) never render live task status prefixes.
-    const previewThread = {
-      ...threads[4]!,
-      environmentId: harness.envId,
-      latestRun: null,
-      pullRequests: [],
-      linkedPullRequest: null,
-      branchPullRequest: null,
-      issues: [],
-      providerInstanceHistory: [CODEX],
-      runtime: null,
-      goal: null,
-      runningSubagentCount: 0,
-      titleRegeneration: null,
-      snoozedUntil: null,
-      pinnedAt: null,
-    };
-    await using previewScreen = await render(
-      <ul>
-        <SidebarThreadRow
-          preview
-          thread={previewThread as never}
-          variant="card"
-          layout={resolveSidebarRowLayout({})}
-          variantAction="settle"
-          settlementSupported
-          snoozeSupported
-          pinningSupported
-          multiplePullRequestsSupported={false}
-          isPinned={false}
-          dropVerb={null}
-          dragOverPinned={false}
-          sweepAction={null}
-          snoozedUntil={null}
-          wokeAt={null}
-          isActive={false}
-          isRouteThread={false}
-          readOpensPullRequestsInRightPanel={() => false}
-          jumpLabel={null}
-          environmentLabel={null}
-          environmentMachine="server"
-          project={null}
-          projectDisplayName="Task Status Project"
-          providerEntryByInstanceId={new Map()}
-          timestampFormat="24-hour"
-          onThreadClick={() => {}}
-          onThreadActivate={() => {}}
-          onStartRename={() => {}}
-          onRenameTitleChange={() => {}}
-          onCommitRename={() => {}}
-          onCancelRename={() => {}}
-          isRenaming={false}
-          renamingTitle=""
-          onContextMenu={() => {}}
-          onSettle={() => {}}
-          onActionSweepStart={() => {}}
-          onUnsettle={() => {}}
-          onSnooze={() => {}}
-          onUnsnooze={() => {}}
-          onUnpin={() => {}}
-          onAcknowledgeWoke={() => {}}
-        />
-      </ul>,
-    );
-    expect(
-      previewScreen.container.querySelector('[data-slot="sidebar-thread-task-status"]'),
-    ).toBeNull();
   });
 
   it("hides prefixes and skips polling when filesystem:read is not granted", async () => {

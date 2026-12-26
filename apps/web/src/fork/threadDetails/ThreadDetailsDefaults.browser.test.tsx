@@ -1,5 +1,4 @@
 import { type AuthSessionState, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -97,39 +96,15 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => {
 });
 
 vi.mock(import("~/state/entities"), async (importOriginal) => {
-  const threadShell = () => ({
-    id: "thread-defaults",
+  const { createThreadDetailsEntitiesMock } = await import("./threadDetailsEntitiesMock");
+  return createThreadDetailsEntitiesMock(await importOriginal(), {
     environmentId: "env-defaults",
+    threadId: "thread-defaults",
     projectId: "proj-defaults",
+    projectName: "plain",
     worktreePath: "/work/plain",
-    branch: null,
-    runtime: null,
-    pullRequests: state.pullRequests,
+    getPullRequests: () => state.pullRequests,
   });
-  return {
-    ...(await importOriginal()),
-    useProject: (() => ({
-      id: "proj-defaults",
-      environmentId: "env-defaults",
-      title: "plain",
-      workspaceRoot: "/work/plain",
-      scripts: [],
-    })) as never,
-    useProjects: (() => []) as never,
-    useQuietThreadShell: threadShell as never,
-    readThreadShell: threadShell as never,
-    useServerConfigs: (() =>
-      new Map([
-        [
-          environmentId,
-          {
-            scratchWorkspaceRoot: "/home/user/.t3/scratch",
-            environment: { capabilities: { pullRequests: true } },
-          },
-        ],
-      ])) as never,
-    useServerConfigEnvironmentIds: () => new Set([environmentId]),
-  };
 });
 
 vi.mock(import("~/state/session"), async (importOriginal) => {
@@ -182,25 +157,15 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 });
 
 import { render } from "../../../test/render";
-import { ChatCanvasContext } from "../../components/chat/ChatCanvasContext";
-import { resolveChatCanvasLayout } from "../../components/chat/chatCanvasLayout";
 import { ThreadDetailsItemsMenuItems } from "../../components/chat/ThreadDetailsItemsMenu";
-import { ThreadDetailsPanel } from "../../components/chat/ThreadDetailsPanel";
 import { Menu, MenuPopup } from "../../components/ui/menu";
-import { PopoverCreateHandle } from "../../components/ui/popover";
-import {
-  __resetClientSettingsPersistenceForTests,
-  __setClientSettingsForTests,
-  getClientSettings,
-} from "../../hooks/useSettings";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { getClientSettings } from "../../hooks/useSettings";
+import { createThreadDetailsFixture, ThreadDetailsPanelHarness } from "./threadDetailsTestHarness";
 
 const threadRef: ScopedThreadRef = {
   environmentId,
   threadId: ThreadId.make("thread-defaults"),
 };
-const container = { width: 1200, height: 800 };
-const placement = { x: 908, y: 0, right: 12, width: 280, height: 600 } as const;
 
 function setup(threadDetailsItems?: Record<string, boolean>) {
   state.sample = {
@@ -210,77 +175,18 @@ function setup(threadDetailsItems?: Record<string, boolean>) {
     totalMemoryBytes: 16 * GiB,
     availableMemoryBytes: 8 * GiB,
   } as HostResourcesSnapshot;
-  useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
-  __resetClientSettingsPersistenceForTests();
-  if (threadDetailsItems) {
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      threadDetailsItems,
-    });
-  }
-  const anchor = document.createElement("div");
-  document.body.append(anchor);
-  return {
-    anchor: { current: anchor },
-    handle: PopoverCreateHandle(),
-    [Symbol.dispose]: () => {
-      __resetClientSettingsPersistenceForTests();
-      anchor.remove();
-    },
-  };
+  return createThreadDetailsFixture(threadDetailsItems ? { threadDetailsItems } : undefined);
 }
 
 function Panel({ fixture }: { fixture: ReturnType<typeof setup> }) {
-  const noop = () => {};
-  const scriptResult = async () => ({ ok: true }) as never;
   return (
-    <ChatCanvasContext
-      value={{
-        container,
-        lane: { padding: 48, minChatWidth: 640 },
-        layout: resolveChatCanvasLayout({ container, preview: null }),
-        previewKey: null,
-        measureDetailsCard: noop,
-        detailsCardTopInset: 0,
-        preferredDetailsCard: placement,
-        detailsCardPlacement: placement,
-      }}
-    >
-      <ThreadDetailsPanel
-        anchor={fixture.anchor}
-        handle={fixture.handle}
-        environmentId={threadRef.environmentId}
-        threadId={threadRef.threadId}
-        projectId={ProjectId.make("proj-defaults")}
-        composerDraftTarget={threadRef}
-        worktreePath="/work/plain"
-        isServerThread
-        activeProjectName="plain"
-        activeProjectScripts={[]}
-        preferredScriptId={null}
-        keybindings={[]}
-        availableEditors={[]}
-        showOpenInPicker={false}
-        openInShortcutEnabled={false}
-        gitCwd="/work/plain"
-        workspaceMutationId={null}
-        isGitRepo={false}
-        offersWorkspaceModes={false}
-        envLocked
-        availableEnvironments={[]}
-        onEnvModeChange={noop}
-        envMode="local"
-        startFromOrigin={false}
-        onStartFromOriginChange={noop}
-        onComposerFocusRequest={noop}
-        onRunProjectScript={noop}
-        onAddProjectScript={scriptResult}
-        onUpdateProjectScript={scriptResult}
-        onDeleteProjectScript={scriptResult}
-        usage={{} as never}
-        taskList={null}
-      />
-    </ChatCanvasContext>
+    <ThreadDetailsPanelHarness
+      fixture={fixture}
+      threadRef={threadRef}
+      projectId={ProjectId.make("proj-defaults")}
+      activeProjectName="plain"
+      gitCwd="/work/plain"
+    />
   );
 }
 

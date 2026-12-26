@@ -129,11 +129,20 @@ write_config_atomically() {
   mv "$tmp_file" "$target_path"
 }
 
+managed_block_start_marker() {
+  printf '# >>> t3code-remote-ssh %s >>>' "$1"
+}
+
+managed_block_end_marker() {
+  printf '# <<< t3code-remote-ssh %s <<<' "$1"
+}
+
 remove_managed_block() {
   local config_path="$1"
   local alias="$2"
-  local start_marker="# >>> t3code-remote-ssh ${alias} >>>"
-  local end_marker="# <<< t3code-remote-ssh ${alias} <<<"
+  local start_marker end_marker
+  start_marker="$(managed_block_start_marker "$alias")"
+  end_marker="$(managed_block_end_marker "$alias")"
 
   if [ ! -f "$config_path" ]; then
     printf 'No SSH config found at %s; nothing to remove.\n' "$config_path"
@@ -155,8 +164,9 @@ remove_managed_block() {
 has_unmanaged_host_alias() {
   local config_path="$1"
   local alias="$2"
-  local start_marker="# >>> t3code-remote-ssh ${alias} >>>"
-  local end_marker="# <<< t3code-remote-ssh ${alias} <<<"
+  local start_marker end_marker
+  start_marker="$(managed_block_start_marker "$alias")"
+  end_marker="$(managed_block_end_marker "$alias")"
   [ -f "$config_path" ] || return 1
 
   awk -v start="$start_marker" -v end="$end_marker" -v target="$alias" '
@@ -365,8 +375,8 @@ if [ -n "$proxy_command" ]; then
   validate_line_value "ProxyCommand" "$proxy_command"
 fi
 
-start_marker="# >>> t3code-remote-ssh ${alias_name} >>>"
-end_marker="# <<< t3code-remote-ssh ${alias_name} <<<"
+start_marker="$(managed_block_start_marker "$alias_name")"
+end_marker="$(managed_block_end_marker "$alias_name")"
 
 block_file="$(mktemp)"
 out_file="$(mktemp)"

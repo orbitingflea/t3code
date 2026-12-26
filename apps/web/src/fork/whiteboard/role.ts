@@ -78,21 +78,21 @@ export const useIsBoardHost = (): boolean => isBoardHost(useBoardHostRole());
 /** False inside the board page's chat slot, where the board already sits beside the chat. */
 export const isTopWindow = (): boolean => window.parent === window;
 
-/** Whether this thread can show the shared board in its right panel. */
-export function boardOfferedFor(threadRef: ScopedThreadRef | null) {
-  return isBoardOffered({
-    boardHost: isBoardHost(readBoardHostRole()),
+const offeredFor = (
+  threadRef: ScopedThreadRef | null,
+  role: BoardHostRole,
+  primaryEnvironmentId: EnvironmentId | null,
+) =>
+  isBoardOffered({
+    boardHost: isBoardHost(role),
     topWindow: isTopWindow(),
     threadEnvironmentId: threadRef?.environmentId ?? null,
-    primaryEnvironmentId: readPrimaryEnvironmentId(),
+    primaryEnvironmentId,
   });
-}
 
-export function useBoardOfferedFor(threadRef: ScopedThreadRef | null) {
-  return isBoardOffered({
-    boardHost: isBoardHost(useBoardHostRole()),
-    topWindow: isTopWindow(),
-    threadEnvironmentId: threadRef?.environmentId ?? null,
-    primaryEnvironmentId: usePrimaryEnvironmentId(),
-  });
-}
+/** Whether this thread can show the shared board in its right panel. */
+export const boardOfferedFor = (threadRef: ScopedThreadRef | null) =>
+  offeredFor(threadRef, readBoardHostRole(), readPrimaryEnvironmentId());
+
+export const useBoardOfferedFor = (threadRef: ScopedThreadRef | null) =>
+  offeredFor(threadRef, useBoardHostRole(), usePrimaryEnvironmentId());

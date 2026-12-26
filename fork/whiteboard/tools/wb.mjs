@@ -6,6 +6,8 @@ import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeUtil from "node:util";
 import { getIndexAbove, getIndexBelow } from "@tldraw/utils";
 import { config } from "../server/config.mjs";
+import { parseBoardRegion } from "../web/regionRef.mjs";
+import { CHROME_LAUNCH_OPTIONS } from "./chrome.mjs";
 
 const api = `http://${config.host}:${config.port}`;
 const web = `http://${config.host}:${config.webPort}`;
@@ -69,13 +71,9 @@ const point = (value, flag) => {
   return parts;
 };
 
-// A board link on a page other than the first names it: board://p/<page id without "page:">/r/x,y,w,h.
-const region = (value) => {
-  const match = /^(?:board:\/\/(?:p\/([\w-]+)\/)?r\/)?(-?\d+),(-?\d+),(\d+),(\d+)$/.exec(value);
-  if (!match) fail("region must be x,y,w,h or board://r/x,y,w,h");
-  const [x, y, w, h] = match.slice(2, 6).map(Number);
-  return { x, y, w, h, page: match[1] };
-};
+const region = (value) =>
+  parseBoardRegion(value, { allowBare: true }) ??
+  fail("region must be x,y,w,h or board://r/x,y,w,h");
 
 const pagesOf = (board) =>
   board.filter((record) => record.typeName === "page").sort((a, b) => (a.index < b.index ? -1 : 1));
@@ -553,11 +551,7 @@ async function pages() {
 // Opens url in headless Chrome, runs fn on the page, and closes the browser.
 async function withPage(url, fn) {
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({
-    executablePath: "/opt/google/chrome/chrome",
-    headless: true,
-    args: ["--no-sandbox"],
-  });
+  const browser = await chromium.launch(CHROME_LAUNCH_OPTIONS);
   try {
     const page = await browser.newPage();
     await page.goto(url);

@@ -1,4 +1,6 @@
+import { ok as assert } from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { CHROME_LAUNCH_OPTIONS } from "../tools/chrome.mjs";
 
 const baseUrl = process.env.WHITEBOARD_URL ?? "http://127.0.0.1:6061";
 const apiUrl = process.env.WHITEBOARD_API_URL ?? "http://127.0.0.1:6060";
@@ -8,10 +10,6 @@ const zooms = [
   { label: "90%", deltas: [100] },
   { label: "51%", deltas: [100, 100, 100, 100, 20, 10, 5, -2] },
 ];
-
-function assert(condition, message) {
-  if (!condition) throw new Error(message);
-}
 
 async function emptyPoints(page) {
   return page.evaluate(() => {
@@ -68,11 +66,7 @@ async function inspectFormula(locator) {
   });
 }
 
-const browser = await chromium.launch({
-  executablePath: "/opt/google/chrome/chrome",
-  headless: true,
-  args: ["--no-sandbox"],
-});
+const browser = await chromium.launch(CHROME_LAUNCH_OPTIONS);
 
 try {
   const startup = await browser.newPage({ viewport: { width: 1440, height: 900 } });

@@ -1,6 +1,4 @@
 import {
-  ANYTASK_BOARD_POLL_INTERVAL_MS,
-  ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS,
   createAnytaskBoardAtoms,
   EMPTY_ANYTASK_INPUT,
 } from "@t3tools/client-runtime/fork/anytask-thread-status";
@@ -22,10 +20,6 @@ import { create } from "zustand";
 import { connectionAtomRuntime } from "../../connection/runtime";
 
 export const DONE_DISPLAY_LIMIT = 10;
-export const BOARD_POLL_INTERVAL_MS = ANYTASK_BOARD_POLL_INTERVAL_MS;
-export const UNAVAILABLE_POLL_INTERVAL_MS = ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS;
-
-export { EMPTY_ANYTASK_INPUT };
 
 export const SECTION_DEFAULT_OPEN: Readonly<Record<AnytaskState, boolean>> = {
   blocked: true,
@@ -42,18 +36,16 @@ export function taskIdentityKey(task: Pick<AnytaskSummary, "id" | "createdAt">):
 interface TaskboardUiState {
   /** At most one open task per environment, keyed by `taskIdentityKey`. */
   readonly expandedTaskKeyByEnv: Readonly<Record<string, string | null>>;
-  readonly detailsExpandedTaskKeysByEnv: Readonly<Record<string, Readonly<Record<string, true>>>>;
+  readonly detailsExpandedByEnv: Readonly<Record<string, boolean>>;
   readonly sectionOpenByEnv: Readonly<
     Record<string, Readonly<Partial<Record<AnytaskState, boolean>>>>
   >;
   /** Opens `taskKey`, or closes it when it is already open. Either way Details starts collapsed. */
   readonly toggleTaskExpanded: (environmentId: EnvironmentId, taskKey: string) => void;
   readonly collapseTask: (environmentId: EnvironmentId) => void;
-  readonly toggleTaskDetailsExpanded: (environmentId: EnvironmentId, taskKey: string) => void;
+  readonly toggleTaskDetailsExpanded: (environmentId: EnvironmentId) => void;
   readonly toggleSectionOpen: (environmentId: EnvironmentId, state: AnytaskState) => void;
 }
-
-const EMPTY_DETAILS: Readonly<Record<string, true>> = {};
 
 /**
  * In-memory UI state scoped by environment so switching right-panel tabs or moving tasks between
@@ -61,7 +53,7 @@ const EMPTY_DETAILS: Readonly<Record<string, true>> = {};
  */
 export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
   expandedTaskKeyByEnv: {},
-  detailsExpandedTaskKeysByEnv: {},
+  detailsExpandedByEnv: {},
   sectionOpenByEnv: {},
   toggleTaskExpanded: (environmentId, taskKey) =>
     set((state) => ({
@@ -69,38 +61,26 @@ export const useTaskboardUiStore = create<TaskboardUiState>((set) => ({
         ...state.expandedTaskKeyByEnv,
         [environmentId]: state.expandedTaskKeyByEnv[environmentId] === taskKey ? null : taskKey,
       },
-      detailsExpandedTaskKeysByEnv: {
-        ...state.detailsExpandedTaskKeysByEnv,
-        [environmentId]: EMPTY_DETAILS,
+      detailsExpandedByEnv: {
+        ...state.detailsExpandedByEnv,
+        [environmentId]: false,
       },
     })),
   collapseTask: (environmentId) =>
     set((state) => ({
       expandedTaskKeyByEnv: { ...state.expandedTaskKeyByEnv, [environmentId]: null },
-      detailsExpandedTaskKeysByEnv: {
-        ...state.detailsExpandedTaskKeysByEnv,
-        [environmentId]: EMPTY_DETAILS,
+      detailsExpandedByEnv: {
+        ...state.detailsExpandedByEnv,
+        [environmentId]: false,
       },
     })),
-  toggleTaskDetailsExpanded: (environmentId, taskKey) =>
-    set((state) => {
-      const current = state.detailsExpandedTaskKeysByEnv[environmentId] ?? EMPTY_DETAILS;
-      if (current[taskKey]) {
-        const { [taskKey]: _removed, ...rest } = current;
-        return {
-          detailsExpandedTaskKeysByEnv: {
-            ...state.detailsExpandedTaskKeysByEnv,
-            [environmentId]: rest,
-          },
-        };
-      }
-      return {
-        detailsExpandedTaskKeysByEnv: {
-          ...state.detailsExpandedTaskKeysByEnv,
-          [environmentId]: { ...current, [taskKey]: true },
-        },
-      };
-    }),
+  toggleTaskDetailsExpanded: (environmentId) =>
+    set((state) => ({
+      detailsExpandedByEnv: {
+        ...state.detailsExpandedByEnv,
+        [environmentId]: !state.detailsExpandedByEnv[environmentId],
+      },
+    })),
   toggleSectionOpen: (environmentId, sectionState) =>
     set((state) => {
       const current = state.sectionOpenByEnv[environmentId] ?? {};
@@ -147,9 +127,7 @@ const taskDetailFamily = Atom.family((key: string) => {
     (get) => {
       const result = get(anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT }));
       const snapshot = AsyncResult.getOrElse(result, () => null);
-      const task = snapshot?.tasks.find(
-        (item) => item.id === id && (createdAt === "" || item.createdAt === createdAt),
-      );
+      const task = snapshot?.tasks.find((item) => item.id === id && item.createdAt === createdAt);
       if (task !== undefined) {
         const current = get.once(base);
         let seenByAtom = lastSeenTaskUpdatedAtByRegistry.get(get.registry);
@@ -180,10 +158,10 @@ const taskDetailFamily = Atom.family((key: string) => {
 export function anytaskTaskDetailAtom(target: {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly id: AnytaskTaskId };
-  readonly createdAt?: string;
+  readonly createdAt: string;
 }) {
   return taskDetailFamily(
-    `${target.environmentId}\u0000${target.input.id}\u0000${target.createdAt ?? ""}`,
+    `${target.environmentId}\u0000${target.input.id}\u0000${target.createdAt}`,
   );
 }
 
@@ -237,20 +215,6 @@ export function groupAnytaskSections(
       totalCount: items.length,
     };
   });
-}
-
-export function formatRelativeAge(isoTimestamp: string, nowMs: number = Date.now()): string {
-  const parsed = Date.parse(isoTimestamp);
-  if (!Number.isFinite(parsed)) return "";
-  const diffSeconds = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-  if (diffSeconds < 60) return "just now";
-  const diffMinutes = Math.floor(diffSeconds / 60);
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
-  const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 30) return `${diffDays}d ago`;
-  return new Date(parsed).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 /**

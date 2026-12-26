@@ -25,15 +25,6 @@ const room = new TLSocketRoom<TLRecord, undefined>({ storage, schema });
 let save = Promise.resolve();
 let savedClock: number | undefined;
 
-const legacySnapshots = (await NodeFSP.readdir(config.dataDir).catch(() => [])).filter(
-  (name) => name.startsWith("room-") && name.endsWith(".json") && name !== "room-main.json",
-);
-if (legacySnapshots.length > 0) {
-  console.warn(
-    `whiteboard sync: serving only room-main.json; ${legacySnapshots.length} legacy room snapshot(s) in ${config.dataDir} were left untouched on disk`,
-  );
-}
-
 function persist() {
   save = save
     .catch(() => undefined)

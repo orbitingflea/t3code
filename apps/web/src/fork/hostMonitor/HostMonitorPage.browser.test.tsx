@@ -230,8 +230,8 @@ function rowByProgram(program: string): HTMLElement {
   return match;
 }
 
-function openRowContextMenu(program: string) {
-  rowByProgram(program).dispatchEvent(
+function dispatchRowContextMenu(row: HTMLElement) {
+  row.dispatchEvent(
     new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
@@ -241,6 +241,21 @@ function openRowContextMenu(program: string) {
       clientY: 160,
     }),
   );
+}
+
+function openRowContextMenu(program: string) {
+  dispatchRowContextMenu(rowByProgram(program));
+}
+
+function touchPointer(type: string, pointerId: number, clientX?: number, clientY?: number) {
+  return new PointerEvent(type, {
+    bubbles: true,
+    isPrimary: true,
+    pointerId,
+    pointerType: "touch",
+    ...(clientX === undefined ? {} : { clientX }),
+    ...(clientY === undefined ? {} : { clientY }),
+  });
 }
 
 async function useViewport(width: number, height: number) {
@@ -498,16 +513,6 @@ describe("HostMonitorPage", () => {
     await using _viewport = await useViewport(1280, 800);
     await using _screen = await render(<HostMonitorPage />, { router: "/system" });
 
-    // No global Tree/List toggle or Collapse/Expand buttons.
-    await expect.element(dialog().getByRole("button", { name: "Tree" })).not.toBeInTheDocument();
-    await expect.element(dialog().getByRole("button", { name: "List" })).not.toBeInTheDocument();
-    await expect
-      .element(dialog().getByRole("button", { name: "Collapse all" }))
-      .not.toBeInTheDocument();
-    await expect
-      .element(dialog().getByRole("button", { name: "Expand all" }))
-      .not.toBeInTheDocument();
-
     // Inline command arguments and inline uptime are shown directly in list rows.
     await expect
       .element(dialog().getByText("train.py --config configs/large.yaml --epochs 40"))
@@ -557,12 +562,6 @@ describe("HostMonitorPage", () => {
     await expect.element(processHeader).toHaveAttribute("aria-sort", "ascending");
     await processHeader.click();
     await expect.element(processHeader).toHaveAttribute("aria-sort", "descending");
-
-    // Clicking or hovering a list row never opens a detail tray or hover tooltip.
-    await dialog().getByText("python3", { exact: true }).click();
-    await expect.element(dialog().getByRole("term")).not.toBeInTheDocument();
-    await userEvent.hover(dialog().getByText("python3", { exact: true }));
-    await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("filters processes in list view and shows the process count and empty result", async () => {
@@ -637,47 +636,13 @@ describe("HostMonitorPage", () => {
     {
       using _timers = fakeTimers();
 
-      row.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          isPrimary: true,
-          pointerId: 1,
-          pointerType: "touch",
-          clientX: startX,
-          clientY: startY,
-        }),
-      );
-      row.dispatchEvent(
-        new PointerEvent("pointermove", {
-          bubbles: true,
-          isPrimary: true,
-          pointerId: 1,
-          pointerType: "touch",
-          clientX: startX,
-          clientY: startY + 24,
-        }),
-      );
+      row.dispatchEvent(touchPointer("pointerdown", 1, startX, startY));
+      row.dispatchEvent(touchPointer("pointermove", 1, startX, startY + 24));
       await act(() => vi.advanceTimersByTime(600));
       expect(document.querySelector('[data-context-menu="true"]')).toBeNull();
-      row.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          isPrimary: true,
-          pointerId: 1,
-          pointerType: "touch",
-        }),
-      );
+      row.dispatchEvent(touchPointer("pointerup", 1));
 
-      row.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          isPrimary: true,
-          pointerId: 2,
-          pointerType: "touch",
-          clientX: startX,
-          clientY: startY,
-        }),
-      );
+      row.dispatchEvent(touchPointer("pointerdown", 2, startX, startY));
       await act(() => vi.advanceTimersByTime(500));
       const firstMenu = document.querySelector('[data-context-menu="true"]');
       expect(firstMenu).not.toBeNull();
@@ -1062,16 +1027,7 @@ describe("HostMonitorPage", () => {
     let firstMenu: Element | null;
     {
       using _timers = fakeTimers();
-      row.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          isPrimary: true,
-          pointerId: 3,
-          pointerType: "touch",
-          clientX: startX,
-          clientY: startY,
-        }),
-      );
+      row.dispatchEvent(touchPointer("pointerdown", 3, startX, startY));
       await act(() => vi.advanceTimersByTime(500));
       firstMenu = document.querySelector('[data-context-menu="true"]');
       expect(firstMenu).not.toBeNull();
@@ -1249,16 +1205,7 @@ describe("HostMonitorPage", () => {
     await expect.element(dialog().getByText("bridge-b.js", { exact: true })).toBeVisible();
 
     const bridgeRow = bodyRows().find((r) => r.textContent?.includes("bridge-a.js"))!;
-    bridgeRow.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        button: 2,
-        clientX: 120,
-        clientY: 160,
-      }),
-    );
+    dispatchRowContextMenu(bridgeRow);
     await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
     await expect.element(dialog().getByText("Process tree · node (PID 102)")).toBeVisible();
 

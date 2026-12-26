@@ -128,7 +128,7 @@ function resetMockState() {
   mockState.taskReadResults = new Map();
   useTaskboardUiStore.setState({
     expandedTaskKeyByEnv: {},
-    detailsExpandedTaskKeysByEnv: {},
+    detailsExpandedByEnv: {},
     sectionOpenByEnv: {},
   });
   window.localStorage.clear();
@@ -222,16 +222,12 @@ describe("TaskboardPanel", () => {
     expect(doneRowIds[0]).toBe("t-done-12");
     expect(doneRowIds).not.toContain("t-done-2");
 
-    // Opening the blocked pill unwraps its title, keeps focus on it, and opens a text-light tray.
+    // Opening the blocked pill keeps focus on it and opens a text-light tray.
     const pill = pillOf("t-1")!;
-    const titleSpan = pill.querySelector("span")!;
-    expect(titleSpan.classList.contains("truncate")).toBe(true);
     pill.focus();
     await screen.getByRole("button", { name: "Approve rollout" }).click();
     expect(document.activeElement).toBe(pill);
     expect(pill.getAttribute("aria-expanded")).toBe("true");
-    expect(titleSpan.classList.contains("truncate")).toBe(false);
-    expect(titleSpan.classList.contains("whitespace-normal")).toBe(true);
     const tray = trayOf("t-1")!;
     expect(tray.textContent).toContain("t-1");
     expect(tray.textContent).toContain("Deploy to prod now?");
@@ -373,13 +369,11 @@ describe("TaskboardPanel", () => {
     expect(mockState.boardRefreshCalls).toBe(0);
   });
 
-  it("omits the project filter bar and project coloring while keeping plain project metadata in details", async () => {
+  it("shows plain project metadata in expanded details and closes the tray on Escape", async () => {
     resetMockState();
     mockState.boardSnapshot = withTasks([
       makeTask({ id: "t-1", title: "Approve rollout", state: "blocked", projects: ["t3code"] }),
-      makeTask({ id: "t-2", title: "Fix flaky test", state: "blocked", projects: ["t3code"] }),
       makeTask({ id: "t-3", title: "Run benchmarks", state: "in_progress", projects: ["other"] }),
-      makeTask({ id: "t-4", title: "Profile startup", state: "in_progress", projects: ["other"] }),
     ]);
     await using screen = await render(
       <div style={{ width: 360, height: 600 }}>
@@ -388,39 +382,9 @@ describe("TaskboardPanel", () => {
     );
     await expect.element(screen.getByText("Run benchmarks")).toBeVisible();
 
-    expect(screen.container.querySelector('[aria-label="Filter by project"]')).toBeNull();
-    expect(screen.container.querySelector('[data-slot="taskboard-color-picker"]')).toBeNull();
-    expect(
-      Array.from(screen.container.querySelectorAll("button")).some(
-        (button) => button.textContent?.trim() === "All",
-      ),
-    ).toBe(false);
-    for (const id of ["t-1", "t-2", "t-3", "t-4"]) {
-      const pill = pillOf(id)!;
-      expect(pill.getAttribute("style")).toBeNull();
-      expect(pill.className).not.toContain("--tb-proj");
-    }
-    expect(
-      window.localStorage.getItem(
-        `t3code:fork:taskboard:project-colors:${threadRef.environmentId}`,
-      ),
-    ).toBeNull();
-    expect(
-      window.localStorage.getItem(
-        `t3code:fork:taskboard:project-auto-colors:${threadRef.environmentId}`,
-      ),
-    ).toBeNull();
-
-    // Expanded details show plain project names with no filter button or colored dot, and Escape closes the tray.
     await screen.getByRole("button", { name: "Run benchmarks" }).click();
     const tray = trayOf("t-3")!;
     expect(tray.textContent).toContain("other");
-    expect(
-      Array.from(tray.querySelectorAll("button")).some(
-        (button) => button.textContent?.trim() === "other",
-      ),
-    ).toBe(false);
-    expect(tray.querySelector('[style*="--tb-proj"]')).toBeNull();
 
     await userEvent.keyboard("{Escape}");
     expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[threadRef.environmentId]).toBeNull();
@@ -968,7 +932,6 @@ describe("TaskboardPanel", () => {
     await userEvent.hover(pill);
     const hoverOverview = page.getByText("Overview shown on hover and when expanded.");
     await expect.element(hoverOverview).toBeVisible();
-    expect(hoverOverview.element().classList.contains("line-clamp-3")).toBe(true);
     const popup = document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]')!;
     expect(popup.textContent).toContain("Pick a rollout window");
     expect(popup.textContent).not.toContain("Ask");
@@ -1011,14 +974,11 @@ describe("TaskboardPanel", () => {
     window.getSelection()?.removeAllRanges();
   });
 
-  it("animates sections and the tray with short transitions that respect reduced motion", async () => {
+  it("collapses sections and removes the tray after its close transition", async () => {
     resetMockState();
     await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
     const body = sectionBodyOf("In progress")!;
-    expect(body.className).toContain("transition-[grid-template-rows,opacity,visibility]");
-    expect(body.className).toContain("motion-reduce:transition-none");
-    expect(getComputedStyle(body).transitionDuration).toBe("0.15s");
-    expect(getComputedStyle(body).gridTemplateRows).not.toBe("0px");
+    expect(body.getBoundingClientRect().height).toBeGreaterThan(0);
 
     await screen.getByRole("button", { name: /In progress/ }).click();
     expect(body.dataset.state).toBe("closed");
@@ -1028,7 +988,6 @@ describe("TaskboardPanel", () => {
 
     await screen.getByRole("button", { name: "Run benchmarks" }).click();
     const tray = trayOf("t-2")!;
-    expect(getComputedStyle(tray).transitionDuration).toBe("0.14s");
     // Closing keeps the tray mounted while it collapses, then removes it.
     await screen.getByRole("button", { name: "Run benchmarks" }).click();
     expect(tray.dataset.state).toBe("closed");

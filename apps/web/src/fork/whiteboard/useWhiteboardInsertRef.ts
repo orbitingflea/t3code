@@ -46,6 +46,6 @@ export function useWhiteboardInsertRef(
     }
     const root = rootRef.current;
     if (!boardHost || !isTopWindow() || root === null) return;
-    return registerBoardComposer({ root, threadKey, main: true, insert });
+    return registerBoardComposer({ root, threadKey, insert });
   }, [applyPromptReplacement, boardHost, editorRef, promptRef, rootRef, threadKey]);
 }

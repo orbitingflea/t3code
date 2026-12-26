@@ -1,4 +1,6 @@
+import { ok as assert } from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { CHROME_LAUNCH_OPTIONS } from "../tools/chrome.mjs";
 
 const baseUrl = process.env.WHITEBOARD_URL ?? "http://127.0.0.1:6061";
 const screenshot = process.env.WHITEBOARD_PROBE_SCREENSHOT ?? "/tmp/whiteboard-board-reference.png";
@@ -6,19 +8,11 @@ const offscreenScreenshot =
   process.env.WHITEBOARD_PROBE_OFFSCREEN_SCREENSHOT ??
   "/tmp/whiteboard-board-reference-offscreen.png";
 
-function assert(condition, message) {
-  if (!condition) throw new Error(message);
-}
-
 function angleDifference(a, b) {
   return Math.abs(((a - b + 540) % 360) - 180);
 }
 
-const browser = await chromium.launch({
-  executablePath: "/opt/google/chrome/chrome",
-  headless: true,
-  args: ["--no-sandbox"],
-});
+const browser = await chromium.launch(CHROME_LAUNCH_OPTIONS);
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
 try {
