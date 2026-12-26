@@ -1,3 +1,4 @@
+import { selectableSpeechModels } from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import {
   filterLocalSystemVoices,
   resolveSpokenCallSpeechSettings,
@@ -35,10 +36,7 @@ import {
 } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import {
-  selectableSpeechModels,
-  useSpeechProviderReadiness,
-} from "../speechSynthesis/speechProviderReadiness";
+import { useSpeechProviderReadiness } from "../speechSynthesis/speechProviderReadiness";
 import type { WebLiveVoiceSession } from "./liveVoiceSession";
 
 type ActiveSpeechProvider = Exclude<ReadAloudSettings["provider"], "off">;

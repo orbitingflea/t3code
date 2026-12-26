@@ -5,8 +5,9 @@ import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
 import { ScrollView, TextInput, View } from "react-native";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { checkSpeechProviderReadiness } from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import {
   cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
@@ -22,6 +23,7 @@ import {
   WORD_TIMING_MODEL_ID,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
+  type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
 import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@t3tools/contracts/speech";
 import {
@@ -37,8 +39,14 @@ import {
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
-import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "../../state/session";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -63,9 +71,11 @@ export function ReadAloudSection() {
   const { environments } = useEnvironments();
 
   const [sheet, setSheet] = useState<"source" | "model" | "voice" | "speed" | null>(null);
+  const switchAbort = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The preview belongs to this screen, so leaving it stops the sample.
   useEffect(
     () => () => {
+      switchAbort.current?.abort();
       if (readAloudController.getSnapshot().id === "preview") readAloudController.stop();
     },
     [],
@@ -111,6 +121,8 @@ export function ReadAloudSection() {
       readAloud.provider !== settings.provider ||
       readAloud.environmentId !== settings.environmentId
     ) {
+      switchAbort.current?.abort();
+      switchAbort.current = null;
       keyRequestVersion.current++;
       installSourceVersion.current++;
       setKey("");
@@ -247,24 +259,52 @@ export function ReadAloudSection() {
       : "";
   // Only the preview's failure belongs here; a reply's shows where it was read.
   const previewError = state.id === "preview" ? state.error : undefined;
-  const chooseCloud = (provider: CloudSpeechSynthesisProvider, environmentId: EnvironmentId) => {
-    const label = environments.find((entry) => entry.environmentId === environmentId)?.label;
+  const chooseEnvironmentProvider = async (
+    provider: SpeechSynthesisProvider,
+    environmentId: EnvironmentId,
+  ) => {
+    const label =
+      environments.find((entry) => entry.environmentId === environmentId)?.label ??
+      gt`this environment`;
     setSheet(null);
     if (settings.provider === provider && settings.environmentId === environmentId) return;
+    switchAbort.current?.abort();
+    const abort = new AbortController();
+    switchAbort.current = abort;
+    setError("");
+    const targetPrepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+    );
+    const readiness = await checkSpeechProviderReadiness({
+      prepared: targetPrepared,
+      canUse: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+      provider,
+      environmentLabel: label,
+      signal: abort.signal,
+      run: runSpeech,
+    });
+    if (abort.signal.aborted || switchAbort.current !== abort) return;
+    if (readiness.status !== "ready") {
+      setError(readiness.message);
+      return;
+    }
+    if (provider === "local") {
+      change({ provider: "local", environmentId, model: readiness.model, voice: "" });
+      return;
+    }
     const company = cloudSpeechSynthesisCompanyName(provider);
     const supportsHostAuth = cloudSpeechSynthesisSupportsHostAuth(provider);
     const usesSharedApiKey = cloudSpeechSynthesisApiKeyProvider(provider) !== null;
     Dialog.confirm({
       title: gt`Read replies aloud with ${{ name: READ_ALOUD_LABELS[provider] }}?`,
       message: supportsHostAuth
-        ? cloudSpeechSynthesisHostAuthSummary(
-            company,
-            label ?? gt`this environment`,
-            usesSharedApiKey,
-          )
-        : gt`Replies you play are sent to ${{ company }} through ${{ environment: label ?? gt`this environment` }}, which bills its API key. The key is shared with dictation.`,
+        ? cloudSpeechSynthesisHostAuthSummary(company, label, usesSharedApiKey)
+        : gt`Replies you play are sent to ${{ company }} through ${{ environment: label }}, which bills its API key. The key is shared with dictation.`,
       confirmText: gt`Use ${{ provider: READ_ALOUD_LABELS[provider] }}`,
-      onConfirm: () => change({ provider, environmentId, model: "", voice: "" }),
+      onConfirm: () => {
+        if (abort.signal.aborted || switchAbort.current !== abort) return;
+        change({ provider, environmentId, model: "", voice: "" });
+      },
     });
   };
   const removeKey = () => {
@@ -553,6 +593,9 @@ export function ReadAloudSection() {
                       }
                       selected={settings.provider === provider}
                       onPress={() => {
+                        switchAbort.current?.abort();
+                        switchAbort.current = null;
+                        setError("");
                         change({ provider, model: "", voice: "", environmentId: null });
                         setSheet(null);
                       }}
@@ -576,15 +619,9 @@ export function ReadAloudSection() {
                           settings.provider === "local" &&
                           settings.environmentId === environment.environmentId
                         }
-                        onPress={() => {
-                          change({
-                            provider: "local",
-                            environmentId: environment.environmentId,
-                            model: "",
-                            voice: "",
-                          });
-                          setSheet(null);
-                        }}
+                        onPress={() =>
+                          void chooseEnvironmentProvider("local", environment.environmentId)
+                        }
                       />
                     ))}
                   </ListSection>
@@ -602,7 +639,9 @@ export function ReadAloudSection() {
                           settings.provider === provider &&
                           settings.environmentId === environment.environmentId
                         }
-                        onPress={() => chooseCloud(provider, environment.environmentId)}
+                        onPress={() =>
+                          void chooseEnvironmentProvider(provider, environment.environmentId)
+                        }
                       />
                     ))}
                   </ListSection>
