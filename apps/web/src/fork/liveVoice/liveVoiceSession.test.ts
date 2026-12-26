@@ -675,7 +675,7 @@ describe("LiveVoiceSessionController", () => {
     }
   });
 
-  it("drops queued preliminary clips after Escape cancels the utterance (#1390)", async () => {
+  it("drafts queued preliminary clips instead of sending them after Escape cancels the utterance (#1390)", async () => {
     const dispatched: Array<
       Parameters<LiveVoiceSessionDeps<LiveVoiceTarget>["dispatchVoiceTurn"]>[0]
     > = [];
@@ -702,14 +702,15 @@ describe("LiveVoiceSessionController", () => {
       h.emitSpeech(8, 0.05);
       h.emitSpeech(12, 0.9);
       expect(h.controller.cancelUtteranceToDraft()).toBe(true);
-      expect(h.drafted).toHaveLength(1);
 
       pendingDispatches.shift()?.();
       await vi.waitFor(() => {
         for (const settle of pendingDispatches.splice(0)) settle();
         expect(h.controller.getSnapshot().pendingSends).toBe(0);
+        expect(h.drafted).toHaveLength(2);
       });
       expect(dispatched).toHaveLength(1);
+      expect(h.drafted[0]!.wav.byteLength).toBeGreaterThan(h.drafted[1]!.wav.byteLength);
 
       h.emitSpeech(380, 0.9);
       h.emitSpeech(8, 0.05);
@@ -725,8 +726,10 @@ describe("LiveVoiceSessionController", () => {
       await vi.waitFor(() => {
         for (const settle of pendingDispatches.splice(0)) settle();
         expect(h.controller.getSnapshot().pendingSends).toBe(0);
+        expect(h.drafted).toHaveLength(4);
       });
       expect(dispatched).toHaveLength(2);
+      expect(h.drafted[2]!.wav.byteLength).toBeGreaterThan(h.drafted[3]!.wav.byteLength);
     } finally {
       for (const settle of pendingDispatches.splice(0)) settle();
       await h.controller.hangUp();

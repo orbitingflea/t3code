@@ -199,8 +199,6 @@ export function isLiveVoiceActiveIn(
   );
 }
 
-type SplitUtteranceState = ReadonlyArray<MessageId> | "failed" | "cancelled";
-
 /** One hands-free voice conversation at a time, with its microphone, pause checks and sends. */
 export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoiceTarget> {
   private readonly deps: LiveVoiceSessionDeps<Target>;
@@ -236,7 +234,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private pendingSends = 0;
   private readonly sendChains = new Map<string, Promise<void>>();
   /** Messages sent for each unfinished split utterance, or "failed" once one could not be sent. */
-  private readonly splitUtterances = new Map<string, SplitUtteranceState>();
+  private readonly splitUtterances = new Map<string, ReadonlyArray<MessageId> | "failed">();
 
   constructor(deps: LiveVoiceSessionDeps<Target>) {
     this.deps = deps;
@@ -626,7 +624,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     if (muted || (phase !== "speaking" && phase !== "checking_pause")) return false;
     const generation = this.sessionGeneration;
     this.abortPauseCheck();
-    if (activeUtteranceId !== null) this.recordSplitUtterance(activeUtteranceId, "cancelled");
+    if (activeUtteranceId !== null) this.recordSplitUtterance(activeUtteranceId, "failed");
     const actions = fsm.cancelToDraft();
     this.capture?.pause();
     if (!this.micGatedForPlayback && !fsm.isPendingMute()) {
@@ -634,10 +632,11 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     }
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
+    const pending = activeUtteranceId ? this.sendChains.get(scopedThreadKey(target)) : undefined;
     for (const action of actions) {
-      if (action.type === "draft") {
-        void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
-      }
+      if (action.type !== "draft") continue;
+      const draft = () => this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
+      void (pending ? pending.then(draft) : draft());
     }
     return true;
   }
@@ -871,8 +870,11 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       );
   }
 
-  private recordSplitUtterance(utteranceId: string, state: SplitUtteranceState): void {
-    if (this.splitUtterances.get(utteranceId) === "cancelled") return;
+  private recordSplitUtterance(
+    utteranceId: string,
+    state: ReadonlyArray<MessageId> | "failed",
+  ): void {
+    if (this.splitUtterances.get(utteranceId) === "failed") return;
     this.splitUtterances.set(utteranceId, state);
     if (this.splitUtterances.size > 32) {
       const oldest = this.splitUtterances.keys().next().value;
@@ -914,7 +916,6 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         if (utteranceId !== undefined && chunkRole === "final") {
           this.splitUtterances.delete(utteranceId);
         }
-        if (preceding === "cancelled") return;
         if (preceding === "failed") {
           if (wav !== null) await this.attachDraftOrNotify(target, wav);
           return;
