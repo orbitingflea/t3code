@@ -1976,7 +1976,7 @@ export function useComposerSend(input: ComposerSendInput) {
         const retryComposerImages = restoreComposerDraft(
           composerDraftTarget,
           sendSnapshot,
-          draftBeforePreparation,
+          isLocalDraftThread ? draftBeforePreparation : null,
         );
         if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
         const cursor = collapseExpandedComposerCursor(
