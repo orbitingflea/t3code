@@ -51,9 +51,6 @@ type AcpForegroundIdleDiskProbeResult = Effect.Success<
 type AcpForegroundIdleOutcomeResult = Effect.Success<
   ReturnType<ForegroundIdleFlavor["readOutcome"]>
 >;
-type AcpForegroundIdleSummary = NonNullable<
-  Effect.Success<ReturnType<ForegroundIdleFlavor["readConversationSummary"]>>
->;
 type AcpForegroundIdleCompactionCheckpointResult = Effect.Success<
   ReturnType<ForegroundIdleFlavor["readCompactionCheckpoint"]>
 >;
@@ -82,50 +79,19 @@ const defaultModelSelection = {
   model: "gemini-test",
 } as const;
 
-interface PromptHandle {
-  readonly payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">;
-  readonly response: Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
-  readonly released: Deferred.Deferred<void> | undefined;
-}
+type PromptHandle = Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
 
-function makeHarness(options?: {
-  readonly sessionId?: string;
-  readonly probeDiskSandwich?: (input: {
-    readonly sessionId: string;
-    readonly turnKind: "user" | "rwake";
-    readonly compaction?: boolean | undefined;
-    readonly expectedUserInputs?: number | undefined;
-    readonly slotIdleIdx?: number | undefined;
-    readonly preSupersededIdx?: number | undefined;
-  }) => Effect.Effect<AcpForegroundIdleDiskProbeResult>;
-  readonly readOutcome?: (input: {
-    readonly sessionId: string;
-    readonly idleIdx: number;
-    readonly stopReason: EffectAcpSchema.StopReason;
-    readonly retired?: boolean | undefined;
-  }) => Effect.Effect<AcpForegroundIdleOutcomeResult>;
-  readonly readB1Outcome?: (input: {
-    readonly sessionId: string;
-    readonly preSupersededIdx: number;
-  }) => Effect.Effect<AcpForegroundIdleOutcomeResult>;
-  readonly readConversationSummary?: (
-    sessionId: string,
-  ) => Effect.Effect<AcpForegroundIdleSummary | undefined>;
-  readonly readCompactionCheckpoint?: (input: {
-    readonly sessionId: string;
-    readonly expectedUserInputs: number;
-    readonly preSupersededIdx?: number | undefined;
-  }) => Effect.Effect<AcpForegroundIdleCompactionCheckpointResult>;
-  readonly countUserInputs?: (sessionId: string) => Effect.Effect<number | undefined>;
-  readonly containAfterClose?: () => Effect.Effect<void, EffectAcpErrors.AcpError>;
-  readonly onCancel?: () => Effect.Effect<void>;
-  readonly onResumeSession?: (sessionId: string) => Effect.Effect<void>;
-  readonly onTurnRuntimeReady?: () => Effect.Effect<
-    void,
-    ProviderAdapter.ProviderAdapterProtocolError
-  >;
-  readonly supportsCompaction?: boolean;
-}) {
+function makeHarness(
+  options?: Partial<Omit<ForegroundIdleFlavor, "supported">> & {
+    readonly sessionId?: string;
+    readonly containAfterClose?: () => Effect.Effect<void, EffectAcpErrors.AcpError>;
+    readonly onTurnRuntimeReady?: () => Effect.Effect<
+      void,
+      ProviderAdapter.ProviderAdapterProtocolError
+    >;
+    readonly supportsCompaction?: boolean;
+  },
+) {
   const sessionId = options?.sessionId ?? "sess-1";
   const prompts: Array<PromptHandle> = [];
   const promptWaiters: Array<Deferred.Deferred<PromptHandle>> = [];
@@ -140,7 +106,6 @@ function makeHarness(options?: {
   let runtimeSpawnCount = 0;
   let cancelCount = 0;
   let resumeSessionCount = 0;
-  let closeSessionCount = 0;
   let containCount = 0;
 
   const initializeResult: EffectAcpSchema.InitializeResponse = {
@@ -187,38 +152,30 @@ function makeHarness(options?: {
           }),
         loadSession: (sid) => Effect.succeed(makeStart(sid)),
         resumeSession: (sid) =>
-          Effect.gen(function* () {
+          Effect.sync(() => {
             resumeSessionCount += 1;
-            if (options?.onResumeSession !== undefined) yield* options.onResumeSession(sid);
             return makeStart(sid);
           }),
         forkSession: () => Effect.succeed(makeStart(`${currentSid}-fork`)),
-        closeSession: () =>
-          Effect.sync(() => {
-            closeSessionCount += 1;
-            return {};
-          }),
-        prompt: (payload, promptOptions) =>
+        prompt: (_payload, promptOptions) =>
           Effect.gen(function* () {
             const response = yield* Deferred.make<
               EffectAcpSchema.PromptResponse,
               EffectAcpErrors.AcpError
             >();
-            const handle: PromptHandle = { payload, response, released: promptOptions?.released };
             const idx = prompts.length;
-            prompts.push(handle);
+            prompts.push(response);
             const waiter = promptWaiters[idx];
             if (waiter !== undefined) {
-              yield* Deferred.succeed(waiter, handle).pipe(Effect.ignore);
+              yield* Deferred.succeed(waiter, response);
             }
             if (promptOptions?.dispatched !== undefined) {
               yield* Deferred.succeed(promptOptions.dispatched, undefined);
             }
             return yield* Deferred.await(response);
           }),
-        cancel: Effect.gen(function* () {
+        cancel: Effect.sync(() => {
           cancelCount += 1;
-          if (options?.onCancel !== undefined) yield* options.onCancel();
         }),
         containAfterClose: Effect.gen(function* () {
           containCount += 1;
@@ -269,24 +226,23 @@ function makeHarness(options?: {
       : { onTurnRuntimeReady: () => options.onTurnRuntimeReady!() }),
     foregroundIdleEarlyRelease: {
       supported: () => true,
-      countUserInputs: (sid) => options?.countUserInputs?.(sid) ?? Effect.succeed(0),
-      probeDiskSandwich: (input) =>
-        options?.probeDiskSandwich?.(input) ?? Effect.succeed({ kind: "ready", idleIdx: 3 }),
-      readOutcome: (input) => options?.readOutcome?.(input) ?? Effect.succeed({ kind: "clean" }),
-      readB1Outcome: (input) =>
-        options?.readB1Outcome?.(input) ?? Effect.succeed({ kind: "clean" }),
-      readConversationSummary: (sid) => options?.readConversationSummary?.(sid) ?? Effect.undefined,
-      readCompactionCheckpoint: (input) =>
-        options?.readCompactionCheckpoint?.(input) ?? Effect.succeed({ kind: "missing" }),
+      countUserInputs: options?.countUserInputs ?? (() => Effect.succeed(0)),
+      probeDiskSandwich:
+        options?.probeDiskSandwich ?? (() => Effect.succeed({ kind: "ready", idleIdx: 3 })),
+      readOutcome: options?.readOutcome ?? (() => Effect.succeed({ kind: "clean" })),
+      readB1Outcome: options?.readB1Outcome ?? (() => Effect.succeed({ kind: "clean" })),
+      readConversationSummary: options?.readConversationSummary ?? (() => Effect.undefined),
+      readCompactionCheckpoint:
+        options?.readCompactionCheckpoint ?? (() => Effect.succeed({ kind: "missing" })),
     },
   };
 
-  const emitUpdate = (update: EffectAcpSchema.SessionUpdate, sid = sessionId) =>
+  const emitUpdate = (update: EffectAcpSchema.SessionUpdate) =>
     updateHandler === undefined
       ? Effect.die("session update handler not registered")
-      : updateHandler({ sessionId: sid, update }).pipe(Effect.asVoid, Effect.orDie);
+      : updateHandler({ sessionId, update }).pipe(Effect.asVoid, Effect.orDie);
 
-  const open = (initialNativeThreadId?: string) =>
+  const open = () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
       const adapter = yield* makeAcpAdapter({
@@ -305,7 +261,6 @@ function makeHarness(options?: {
         providerSessionId: ProviderSessionId.make("psess-1"),
         modelSelection: defaultModelSelection,
         runtimePolicy: defaultPolicy,
-        ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
       });
       const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       yield* session.events.pipe(
@@ -448,7 +403,6 @@ function makeHarness(options?: {
       runtimeSpawnCount,
       cancelCount,
       resumeSessionCount,
-      closeSessionCount,
       containCount,
     }),
     open,
@@ -552,7 +506,7 @@ describe("ACP foreground-idle early release", () => {
         assert.strictEqual(h.prompts.length, 2);
 
         // Late P1 end_turn settlement MUST be a no-op (superseded!)
-        yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(h.prompts[0]!, { stopReason: "end_turn" });
 
         // Text-only P2 emits closing text while cmd-bg still runs -> ALSO early-releases.
         yield* h.emitUpdate({
@@ -565,7 +519,7 @@ describe("ACP foreground-idle early release", () => {
         assert.strictEqual(term2.status, "completed");
 
         // Now P2's wire prompt settles cleanly -> completes detached cmd-bg & clears marker!
-        yield* Deferred.succeed(p2Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p2Prompt, { stopReason: "end_turn" });
         yield* TestClock.adjust("50 millis");
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
         const finalThread = h.eventsLog.findLast(
@@ -625,7 +579,7 @@ describe("ACP foreground-idle early release", () => {
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
         // Now P1 settles with silent error (stopReason: "end_turn", DB has broken error)!
-        yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(h.prompts[0]!, { stopReason: "end_turn" });
         yield* TestClock.adjust("50 millis");
 
         // Failure persisted in provider_thread.updated with sessionScoped: true and continuation offered once!
@@ -697,7 +651,7 @@ describe("ACP foreground-idle early release", () => {
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
         // Wire settles cleanly -> idles carryover subagent & clears marker!
-        yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(h.prompts[0]!, { stopReason: "end_turn" });
         yield* TestClock.adjust("50 millis");
         const finalSub = h.eventsLog.findLast(
           (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
@@ -883,7 +837,7 @@ describe("ACP foreground-idle early release", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Done with identical tokens." },
         });
-        yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(h.prompts[0]!, { stopReason: "end_turn" });
         yield* TestClock.adjust("10 millis");
         // Buffered wake still pins hasPendingBackgroundWork until R_wake drains it.
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
@@ -924,7 +878,7 @@ describe("ACP foreground-idle early release", () => {
           threadDisposition: "reusable",
         };
         const t2 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(p2Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p2Prompt, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(t2)).status, "failed");
 
         // Re-open slot and test rollbackThread clears Open & contains runtime
@@ -1020,7 +974,7 @@ describe("ACP foreground-idle early release", () => {
           rawInput: {},
         });
         const rwake2TermFiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "cancelled" });
+        yield* Deferred.succeed(h.prompts[0]!, { stopReason: "cancelled" });
         const rwake2Term = yield* Fiber.join(rwake2TermFiber);
         assert.strictEqual(rwake2Term.status, "cancelled");
         const fgToolLast = h.eventsLog.findLast(
@@ -1072,9 +1026,9 @@ describe("ACP foreground-idle early release", () => {
         });
         const steerPrompt = yield* h.awaitPrompt(2);
         // Superseded p4 wire settlement must be a no-op; steerPrompt settles rwake5 cleanly.
-        yield* Deferred.succeed(p4Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p4Prompt, { stopReason: "end_turn" });
         const rwake5TermFiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(steerPrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(steerPrompt, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(rwake5TermFiber)).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );
@@ -1121,7 +1075,7 @@ describe("ACP foreground-idle early release", () => {
         used: 1000,
         size: 100000,
       });
-      yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+      yield* Deferred.succeed(p1Prompt, { stopReason: "end_turn" });
       assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
     }).pipe(Effect.provide(layerSession)),
   );
@@ -1185,7 +1139,7 @@ describe("ACP foreground-idle early release", () => {
         yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
         const compactPrompt = yield* h.awaitPrompt(1);
         // P1 settles end_turn immediately when /compact supersedes it.
-        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p1Prompt, { stopReason: "end_turn" });
         yield* h.emitUpdate({
           sessionUpdate: "usage_update",
           used: 40_000,
@@ -1219,7 +1173,7 @@ describe("ACP foreground-idle early release", () => {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Schedule wake reply." },
         });
-        yield* Deferred.succeed(compactPrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt, { stopReason: "end_turn" });
         yield* TestClock.adjust("10 millis");
         const wakeTerm = yield* Effect.forkChild(h.takeTerminal(eventQueue));
         yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
@@ -1240,7 +1194,7 @@ describe("ACP foreground-idle early release", () => {
         probeIdx = 11;
         yield* session.startTurn(h.makeTurnInput(thread, 5, "/compact"));
         const compactSubPrompt = yield* h.awaitPrompt(3);
-        yield* Deferred.succeed(p3Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p3Prompt, { stopReason: "end_turn" });
         yield* h.emitUpdate({
           sessionUpdate: "usage_update",
           used: 35_000,
@@ -1257,7 +1211,7 @@ describe("ACP foreground-idle early release", () => {
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
         // Subagent finishes and wire settles cleanly.
-        yield* Deferred.succeed(compactSubPrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactSubPrompt, { stopReason: "end_turn" });
         yield* TestClock.adjust("10 millis");
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
         assert.deepEqual(observedCompactionFlags, [false, true, false, true]);
@@ -1293,7 +1247,7 @@ describe("ACP foreground-idle early release", () => {
         probeResult = { kind: "lagging" };
         yield* session.startTurn(h.makeTurnInput(thread, 2, "status check"));
         const p2Prompt = yield* h.awaitPrompt(1);
-        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p1Prompt, { stopReason: "end_turn" });
         yield* h.emitUpdate({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Still waiting." },
@@ -1317,7 +1271,7 @@ describe("ACP foreground-idle early release", () => {
         yield* TestClock.adjust("15 minutes");
         const term2 = yield* Fiber.join(t2);
         assert.strictEqual(term2.status, "failed");
-        assert.isFalse(yield* Deferred.isDone(p2Prompt.response));
+        assert.isFalse(yield* Deferred.isDone(p2Prompt));
 
         // Also verify /compact after 5 structural probe errors (e.g., >256 inbox files) stays paused while schedule runs.
         probeResult = { kind: "ready", idleIdx: 9 };
@@ -1337,7 +1291,7 @@ describe("ACP foreground-idle early release", () => {
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 4, "/compact"));
         const p4Prompt = yield* h.awaitPrompt(3);
-        yield* Deferred.succeed(p3Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p3Prompt, { stopReason: "end_turn" });
         yield* h.emitUpdate({
           sessionUpdate: "usage_update",
           used: 30_000,
@@ -1355,7 +1309,7 @@ describe("ACP foreground-idle early release", () => {
           status: "completed",
         });
         const t4 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(p4Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p4Prompt, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(t4)).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );
@@ -1388,7 +1342,7 @@ describe("ACP foreground-idle early release", () => {
         probeIdx = 5;
         yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
         const compactPrompt = yield* h.awaitPrompt(1);
-        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p1Prompt, { stopReason: "end_turn" });
 
         yield* TestClock.adjust("300 millis");
         const compactTerminal = h.eventsLog.find(
@@ -1422,7 +1376,7 @@ describe("ACP foreground-idle early release", () => {
 
         yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
         const wakeTerm = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(compactPrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(wakeTerm)).status, "completed");
         assert.isTrue(
@@ -1475,7 +1429,7 @@ describe("ACP foreground-idle early release", () => {
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
         const compactPrompt1 = yield* h.awaitPrompt(1);
-        yield* Deferred.succeed(p1Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p1Prompt, { stopReason: "end_turn" });
         yield* TestClock.adjust("10 seconds");
         assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 2));
 
@@ -1537,7 +1491,7 @@ describe("ACP foreground-idle early release", () => {
         yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
         yield* h.takeTurnStarted(eventQueue, 3);
         const wake1Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(compactPrompt1.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt1, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(wake1Term)).status, "completed");
         assert.isTrue(
@@ -1572,7 +1526,7 @@ describe("ACP foreground-idle early release", () => {
         probeResult = { kind: "lagging" };
         yield* session.startTurn(h.makeTurnInput(thread, 5, "/compact"));
         const compactPrompt2 = yield* h.awaitPrompt(3);
-        yield* Deferred.succeed(p4Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p4Prompt, { stopReason: "end_turn" });
 
         // First wake frame is a thought chunk (not normally a continuation-offer trigger), followed by in-progress tool_call.
         yield* h.emitUpdate({
@@ -1600,7 +1554,7 @@ describe("ACP foreground-idle early release", () => {
         yield* session.startTurn(h.makeTurnInput(thread, 6, "continue", { continuation: true }));
         yield* h.takeTurnStarted(eventQueue, 6);
         const wake2Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(compactPrompt2.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt2, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(wake2Term)).status, "completed");
         assert.isTrue(
@@ -1632,7 +1586,7 @@ describe("ACP foreground-idle early release", () => {
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 8, "/compact"));
         const compactPrompt3 = yield* h.awaitPrompt(5);
-        yield* Deferred.succeed(p7Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p7Prompt, { stopReason: "end_turn" });
 
         const permissionHandler = h.getPermissionHandler();
         assert.isDefined(permissionHandler);
@@ -1667,7 +1621,7 @@ describe("ACP foreground-idle early release", () => {
           outcome: { outcome: "selected", optionId: "allow-once" },
         });
         const wake3Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(compactPrompt3.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt3, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(wake3Term)).status, "completed");
         // Verify each wake slot used the CHECKPOINT step index (5, 11, 17), not preSupersededIdx (3, 9, 15) or -1.
@@ -1694,7 +1648,7 @@ describe("ACP foreground-idle early release", () => {
           awaited: false,
         });
         const t10 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(p10Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p10Prompt, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(t10)).status, "completed");
 
@@ -1711,7 +1665,7 @@ describe("ACP foreground-idle early release", () => {
         yield* session.startTurn(h.makeTurnInput(thread, 12, "continue", { continuation: true }));
         yield* h.takeTurnStarted(eventQueue, 12);
         const wake4Term = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(compactPrompt4.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt4, { stopReason: "end_turn" });
         yield* TestClock.adjust("3 seconds");
         assert.strictEqual((yield* Fiber.join(wake4Term)).status, "completed");
         assert.strictEqual(readOutcomeIdleIdxs.at(-1), 21);
@@ -1740,7 +1694,7 @@ describe("ACP foreground-idle early release", () => {
         assert.isFalse(h.eventsLog.some((e) => e.type === "turn.terminal" && e.runOrdinal === 1));
         assert.strictEqual(h.continuations.length, 0);
         const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(standalonePrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(standalonePrompt, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
 
         // 2) Inherited-hold /compact ignores non-terminal detached progress and daemon completions,
@@ -1774,7 +1728,7 @@ describe("ACP foreground-idle early release", () => {
         yield* session.startTurn(h.makeTurnInput(thread, 3, "/compact"));
         const compactPrompt = yield* h.awaitPrompt(2);
         const compactStarted = yield* h.takeTurnStarted(eventQueue, 3);
-        yield* Deferred.succeed(p2Prompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(p2Prompt, { stopReason: "end_turn" });
 
         yield* h.emitUpdate({
           sessionUpdate: "tool_call_update",
@@ -1806,7 +1760,7 @@ describe("ACP foreground-idle early release", () => {
           },
         });
         const steerPrompt = yield* h.awaitPrompt(3);
-        yield* Deferred.succeed(compactPrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(compactPrompt, { stopReason: "end_turn" });
         yield* h.emitUpdate({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Steered reply stays on turn 3." },
@@ -1815,7 +1769,7 @@ describe("ACP foreground-idle early release", () => {
         assert.strictEqual(h.continuations.length, 0);
 
         const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* Deferred.succeed(steerPrompt.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(steerPrompt, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
         assert.isTrue(
           h.eventsLog.some(
@@ -1857,7 +1811,7 @@ describe("ACP foreground-idle early release", () => {
           hMissing.makeTurnInput(missingOpened.thread, 2, "/compact"),
         );
         const pmCompact = yield* hMissing.awaitPrompt(1);
-        yield* Deferred.succeed(pm1.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(pm1, { stopReason: "end_turn" });
         for (let i = 0; i < 8; i++) {
           yield* hMissing.emitUpdate({
             sessionUpdate: "agent_message_chunk",
@@ -1871,7 +1825,7 @@ describe("ACP foreground-idle early release", () => {
         );
         assert.strictEqual(hMissing.continuations.length, 0);
         const tm2 = yield* Effect.forkChild(hMissing.takeTerminal(missingOpened.eventQueue));
-        yield* Deferred.succeed(pmCompact.response, { stopReason: "end_turn" });
+        yield* Deferred.succeed(pmCompact, { stopReason: "end_turn" });
         assert.strictEqual((yield* Fiber.join(tm2)).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );

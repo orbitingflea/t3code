@@ -8,6 +8,13 @@ function isAntigravityDaemonInput(rawInput: unknown): boolean {
   return Predicate.isObject(rawInput) && rawInput.IsDaemon === true;
 }
 
+function isCommandOrSchedule(toolCall: AcpToolCallState): boolean {
+  return (
+    toolCall.kind === "execute" ||
+    (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title))
+  );
+}
+
 /**
  * Awaited Antigravity tools that outlive foreground idle-wait and hold `session/prompt` open:
  * - `run_command` (`kind === "execute"`) with `IsDaemon !== true`
@@ -18,10 +25,7 @@ export function antigravityAwaitedToolOutlivesPrompt(toolCall: AcpToolCallState)
   if (toolCall.title !== undefined && ANTIGRAVITY_WORKFLOW_TITLES.has(toolCall.title)) {
     return true;
   }
-  if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) {
-    return !isAntigravityDaemonInput(toolCall.data.rawInput);
-  }
-  return toolCall.kind === "execute" && !isAntigravityDaemonInput(toolCall.data.rawInput);
+  return isCommandOrSchedule(toolCall) && !isAntigravityDaemonInput(toolCall.data.rawInput);
 }
 
 /**
@@ -29,9 +33,5 @@ export function antigravityAwaitedToolOutlivesPrompt(toolCall: AcpToolCallState)
  * Excluded from open foreground tools, `terminalizeOpenForegroundTools`, and awaited counts.
  */
 export function antigravityToolDaemonOutlivesPrompt(toolCall: AcpToolCallState): boolean {
-  if (!isAntigravityDaemonInput(toolCall.data.rawInput)) return false;
-  if (toolCall.title !== undefined && ANTIGRAVITY_SCHEDULE_TITLES.has(toolCall.title)) {
-    return true;
-  }
-  return toolCall.kind === "execute";
+  return isCommandOrSchedule(toolCall) && isAntigravityDaemonInput(toolCall.data.rawInput);
 }
