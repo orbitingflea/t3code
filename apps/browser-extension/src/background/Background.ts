@@ -124,6 +124,18 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
+        Effect.tapError(() =>
+          state.update((current) =>
+            current.pairingOffers.some((offer) => offer.link === link && !offer.failed)
+              ? {
+                  ...current,
+                  pairingOffers: current.pairingOffers.map((offer) =>
+                    offer.link === link ? { ...offer, failed: true } : offer,
+                  ),
+                }
+              : current,
+          ),
+        ),
       );
       const origin = new URL(paired.httpBaseUrl).origin;
       yield* state.update((current) => ({
@@ -234,20 +246,7 @@ const layerPopup = PopupRpcs.toLayer(
       // The offer stays until it pairs, so the user can try again. Its page hears either way.
       yield* pair(link).pipe(
         Effect.tapError(({ message }) =>
-          offer.link === null
-            ? Effect.void
-            : state
-                .update((current) => ({
-                  ...current,
-                  pairingOffers: current.pairingOffers.map((known) =>
-                    known.origin === origin &&
-                    known.tabId === offer.tabId &&
-                    known.link === offer.link
-                      ? { ...known, failed: true }
-                      : known,
-                  ),
-                }))
-                .pipe(Effect.andThen(showPairResult(offer.tabId, origin, message))),
+          offer.link === null ? Effect.void : showPairResult(offer.tabId, origin, message),
         ),
       );
       attempted.add(origin);
@@ -284,17 +283,20 @@ const layerPopup = PopupRpcs.toLayer(
         attempted.add(origin);
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
-      yield* state.update((current) =>
-        link === null && hasUnusedLinkOffer(current, origin)
-          ? current
-          : {
-              ...current,
-              pairingOffers: [
-                ...current.pairingOffers.filter((offer) => offer.origin !== origin),
-                { origin, tabId: tab.id, link },
-              ],
-            },
-      );
+      yield* state.update((current) => {
+        const existing = current.pairingOffers.find((offer) => offer.origin === origin);
+        if (link === null && existing !== undefined && existing.link !== null && !existing.failed) {
+          return current;
+        }
+        const failed = link !== null && existing?.link === link && existing.failed === true;
+        return {
+          ...current,
+          pairingOffers: [
+            ...current.pairingOffers.filter((offer) => offer.origin !== origin),
+            failed ? { origin, tabId: tab.id, link, failed } : { origin, tabId: tab.id, link },
+          ],
+        };
+      });
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>

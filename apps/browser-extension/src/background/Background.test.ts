@@ -972,10 +972,9 @@ it.effect("a T3 Code page keeps an unused pairing link, but replaces one that fa
     );
 
     const failed = yield* startWorker;
+    const deadLink = `${origin}/pair-browser#token=dead-secret`;
     failed.browser.offering.set(origin, `${origin}/pair#token=fresh-secret`);
-    const deadTab = yield* Effect.promise(() =>
-      failed.browser.api.tabs.create({ url: `${origin}/pair-browser#token=dead-secret` }),
-    );
+    const deadTab = yield* Effect.promise(() => failed.browser.api.tabs.create({ url: deadLink }));
     yield* snapshotWhere(failed, (snapshot) =>
       snapshot.pairingOffers.some((offer) => offer.origin === origin),
     );
@@ -987,12 +986,31 @@ it.effect("a T3 Code page keeps an unused pairing link, but replaces one that fa
     );
 
     failed.network.up = true;
+    yield* Effect.promise(() => failed.browser.api.tabs.create({ url: deadLink }));
     yield* loadPage(failed, "https://two.example");
     yield* failed.popup.AcceptPairingOffer({ origin });
     yield* snapshotWhere(failed, (snapshot) => snapshot.environments.length === 1);
     assert.include(
       failed.requests.findLast((request) => request.path === "/oauth/token")?.body,
       "fresh-secret",
+    );
+
+    const directFailed = yield* startWorker;
+    directFailed.browser.offering.set(origin, `${origin}/pair#token=direct-fresh`);
+    yield* Effect.promise(() => directFailed.browser.api.tabs.create({ url: deadLink }));
+    yield* snapshotWhere(directFailed, (snapshot) =>
+      snapshot.pairingOffers.some((offer) => offer.origin === origin),
+    );
+    directFailed.network.up = false;
+    yield* Effect.flip(directFailed.popup.PairFromLink({ link: deadLink }));
+
+    directFailed.network.up = true;
+    yield* loadPage(directFailed, "https://three.example");
+    yield* directFailed.popup.AcceptPairingOffer({ origin });
+    yield* snapshotWhere(directFailed, (snapshot) => snapshot.environments.length === 1);
+    assert.include(
+      directFailed.requests.findLast((request) => request.path === "/oauth/token")?.body,
+      "direct-fresh",
     );
   }),
 );
