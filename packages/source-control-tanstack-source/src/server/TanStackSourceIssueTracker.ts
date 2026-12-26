@@ -344,20 +344,34 @@ export const make = Effect.gen(function* () {
         Created,
       );
       const key = String(created.number);
-      // Source takes labels and assignees on their own routes.
+      const url = issueUrl(input.host, input.scope, key);
+      // Source takes labels and assignees on their own routes; name the created issue on failure
+      // so callers do not retry and file a duplicate.
+      const setField = (field: "labels" | "assignees", route: string, body: unknown) =>
+        send("create", input, { method: "PUT", path: route, body }).pipe(
+          Effect.mapError(
+            (error) =>
+              new IssueTrackerError({
+                tracker: error.tracker,
+                operation: error.operation,
+                // Keep IssueService on IssueOperationError so the created issue detail is preserved.
+                reason:
+                  error.reason === "unauthenticated" || error.reason === "missing-tool"
+                    ? "failed"
+                    : error.reason,
+                detail: `Issue #${key} (${url}) was created, but setting ${field} failed: ${error.detail}`,
+                ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+                ...(error.cause === undefined ? {} : { cause: error.cause }),
+              }),
+          ),
+        );
       if (input.labels.length > 0)
-        yield* send("create", input, {
-          method: "PUT",
-          path: `${path}/issues/${key}/labels`,
-          body: { labels: input.labels },
-        });
+        yield* setField("labels", `${path}/issues/${key}/labels`, { labels: input.labels });
       if (input.assignees.length > 0)
-        yield* send("create", input, {
-          method: "PUT",
-          path: `${path}/issues/${key}/assignees`,
-          body: { assignees: input.assignees },
+        yield* setField("assignees", `${path}/issues/${key}/assignees`, {
+          assignees: input.assignees,
         });
-      return { key, displayKey: `#${key}`, url: issueUrl(input.host, input.scope, key) };
+      return { key, displayKey: `#${key}`, url };
     }),
 
     comment: Effect.fn("TanStackSourceIssueTracker.comment")(function* (input) {

@@ -1648,31 +1648,39 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint } = yield* api.credential(host);
+    const { token, fingerprint, source, account } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
-    const response = yield* api
-      .rest({
-        host,
-        operation: input.operation,
-        path: input.path,
-        ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
-      })
-      .pipe(
-        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
-          host,
-          token,
-          credentialFingerprint: fingerprint,
-        }),
-      );
+    const rest = api.rest({
+      host,
+      operation: input.operation,
+      path: input.path,
+      ...(input.allowReserve && { allowReserve: true }),
+      ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
+    });
+    // Pin non-app credentials so revalidation stays on one account; the app keeps its fallback.
+    const response = yield* source === "app"
+      ? rest
+      : rest.pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host,
+            token,
+            credentialFingerprint: fingerprint,
+            ...(source === undefined ? {} : { source }),
+            ...(account === undefined ? {} : { account }),
+          }),
+        );
+    const answeredByKey = source !== "app" || response.credentialSource === "app";
     if (response.status === 304 && Option.isSome(previous)) {
-      yield* Cache.set(validators, key, previous);
+      yield* answeredByKey
+        ? Cache.set(validators, key, previous)
+        : Cache.invalidate(validators, key);
       // Each operation has one decoder, and the key includes the operation.
       return previous.value.value as A;
     }
     const decoded = yield* decodeWith(input.cwd, input.operation, input.decode, response.body);
     const etag = response.headers["etag"]?.trim();
-    yield* etag
+    yield* etag && answeredByKey
       ? Cache.set(validators, key, Option.some({ etag, value: decoded }))
       : Cache.invalidate(validators, key);
     return decoded;
@@ -2287,7 +2295,7 @@ export const make = Effect.gen(function* () {
           operation: "listWorkflowRunsRequiringApproval",
           path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&branch=${encodeURIComponent(input.headBranch)}&event=pull_request&status=action_required&per_page=100&page=${page}`,
           decode: decodeWorkflowRunsJson,
-        }).pipe(Effect.mapError((error) => workflowApprovalReadError(input.cwd, error)));
+        });
         runs.push(...read.runs);
         if (read.rawCount < 100) break;
       }

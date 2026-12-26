@@ -181,6 +181,34 @@ describe("RelayClient", () => {
     }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "replaces an install lock from an earlier boot even when its PID is alive again",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-cloudflared-test-",
+        });
+        const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
+        yield* fileSystem.makeDirectory(lockPath.slice(0, lockPath.lastIndexOf("/")), {
+          recursive: true,
+        });
+        yield* fileSystem.makeDirectory(lockPath);
+        yield* fileSystem.writeFileString(`${lockPath}/${process.pid}.1000-previous-boot`, "");
+        const manager = yield* RelayClient.makeCloudflaredRelayClient({
+          baseDir,
+          releaseAsset: testReleaseAsset,
+        });
+
+        expect(
+          yield* manager.install.pipe(
+            Effect.provideService(HostProcess.BootEpochSeconds, () => 2000),
+          ),
+        ).toMatchObject({ status: "available" });
+        expect(yield* fileSystem.exists(lockPath)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("linux"))),
+  );
+
   it.effect("releases the install lock when a download is cancelled", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
