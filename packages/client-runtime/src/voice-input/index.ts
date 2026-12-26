@@ -24,6 +24,7 @@ export {
   startOpenRouterSignIn,
   finishOpenRouterSignIn,
   getOpenRouterSignInStatus,
+  isOpenRouterSignInError,
   transcribeCloudPcm,
   transcribeServerModelPcm,
   getEnvironmentSpeechStatus,

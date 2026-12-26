@@ -53,7 +53,7 @@ const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidErro
 const isCloudSpeechError = Schema.is(CloudSpeechError);
 const isServerModelDictationError = Schema.is(ServerModelDictationError);
 const isSpeechSynthesisError = Schema.is(SpeechSynthesisError);
-const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
+export const isOpenRouterSignInError = Schema.is(OpenRouterSignInError);
 type EnvironmentApiClient<G extends "voice" | "auth"> = Effect.Success<
   ReturnType<typeof makeEnvironmentHttpApiGroupClient<G>>
 >;

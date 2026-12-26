@@ -183,7 +183,7 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
   const codes: unknown[] = [];
   let startCount = 0;
-  let rejectFirstCode = true;
+  let codeAttempt = 0;
   using _tab = vi
     .spyOn(window, "open")
     .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
@@ -204,8 +204,9 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
         return Promise.resolve(new Response(null, { status: 404 }));
       return new Request(request, init).json().then((body) => {
         codes.push(body);
-        if (rejectFirstCode) {
-          rejectFirstCode = false;
+        codeAttempt += 1;
+        if (codeAttempt === 1) return Promise.reject(new TypeError("Failed to fetch"));
+        if (codeAttempt === 2) {
           return Response.json(
             { _tag: "OpenRouterSignInError", reason: "rejected" },
             { status: 422 },
@@ -223,6 +224,9 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       await dialog.getByLabelText("Code from OpenRouter").fill("bad-code");
       await dialog.getByRole("button", { name: "Finish" }).click();
       await expect.element(dialog.getByRole("alert")).toBeVisible();
+      await expect.element(dialog.getByLabelText("Code from OpenRouter")).toHaveValue("bad-code");
+      await dialog.getByRole("button", { name: "Finish" }).click();
+      await expect.element(dialog.getByRole("alert")).toBeVisible();
       await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
       const codeInput = dialog.getByLabelText("Code from OpenRouter");
       await expect.element(codeInput).toHaveValue("");
@@ -230,6 +234,7 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       await dialog.getByRole("button", { name: "Finish" }).click();
       await expect.element(dialog).not.toBeInTheDocument();
       expect(codes).toEqual([
+        { state: "test-state-1", code: "bad-code" },
         { state: "test-state-1", code: "bad-code" },
         { state: "test-state-2", code: "test-code" },
       ]);
