@@ -111,6 +111,7 @@ export function holdTimelineReaderLine({
   // The scrollTop this module last read or wrote, and when anything else last moved it.
   let knownTop = scrollNode.scrollTop;
   let movedAt = Number.NEGATIVE_INFINITY;
+  let movedSinceRefresh = false;
   // A quiet-spell timer, set while the timeline's own scroll owns the scroll.
   let ownScrollQuiet: ReturnType<typeof setTimeout> | null = null;
   // The thread whose last hold ended inside the end band.
@@ -123,7 +124,11 @@ export function holdTimelineReaderLine({
   const isMoving = () => performance.now() - movedAt < MOVING_MS;
   const sampleScrollTop = () => {
     const top = scrollNode.scrollTop;
-    if (isMoving() && Math.abs(top - knownTop) >= MIN_MOVE_PX) movedAt = performance.now();
+    if (miss !== null && Math.abs(top - miss.at) >= PROBE_AGAIN_AFTER_PX) miss = null;
+    if (isMoving() && Math.abs(top - knownTop) >= MIN_MOVE_PX) {
+      movedAt = performance.now();
+      movedSinceRefresh = true;
+    }
     knownTop = top;
   };
   const markRect = (mark: Mark) => {
@@ -173,6 +178,7 @@ export function holdTimelineReaderLine({
     endHold();
     if (observedRow) observer?.unobserve(observedRow);
     observedRow = null;
+    movedSinceRefresh = false;
     state = { kind: "none" };
   };
   const watch = (line: ReaderLine) => {
@@ -299,6 +305,12 @@ export function holdTimelineReaderLine({
     if (scrollOwner() === "follow") {
       offEndThread = null;
       return drop();
+    }
+    const moved = movedSinceRefresh;
+    movedSinceRefresh = false;
+    // Skip re-probing while scrolling keeps moving; acquire on the first quiet frame before MOVING_MS elapses.
+    if (moved && !force && isMoving() && scrollOwner() === "reader" && state.kind === "none") {
+      return scheduleRefresh();
     }
     const line = state.kind === "watching" && isValid(state.line) ? state.line : null;
     // The text already rewrapped and the observer has not reported it yet.
@@ -438,6 +450,7 @@ export function holdTimelineReaderLine({
     movedAt = performance.now();
     offEndThread = null;
     drop();
+    movedSinceRefresh = true;
     scheduleRefresh();
   });
 
