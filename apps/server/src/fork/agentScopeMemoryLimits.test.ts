@@ -73,8 +73,7 @@ const withMemoryEnv = <A, E>(
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-memory-limits-"));
     const bin = NodePath.join(tmp, "bin");
     const runtimeDir = NodePath.join(tmp, "runtime");
-    NodeFS.mkdirSync(bin);
-    NodeFS.mkdirSync(runtimeDir);
+    NodeFS.mkdirSync(bin, { recursive: true });
     for (const name of ["systemd-run", "systemctl", "agent", "sh"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
@@ -304,34 +303,6 @@ describe("fork/agentScopeMemoryLimits", () => {
             expect(resized.args).toContain(`--property=MemoryMax=${8 * GiB}`);
           }),
       ),
-  );
-
-  it.effect("preserves another server's slice override until that server exits", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const env = { XDG_RUNTIME_DIR: yield* fs.makeTempDirectoryScoped() };
-      yield* withMemoryEnv({ env: { ...env, T3CODE_AGENT_SLICE_MEMORY_MAX: "8G" } }, ({ calls }) =>
-        Effect.gen(function* () {
-          expect(sliceMemoryCalls(calls)).toEqual([
-            [`MemoryHigh=${8 * GiB}`, `MemoryMax=${8 * GiB}`],
-          ]);
-          yield* withMemoryEnv({ env }, ({ scope, calls, memory }) =>
-            Effect.gen(function* () {
-              memory.total = 32 * GiB;
-              yield* scope.wrap({ command: "agent", args: [], name: "claude" });
-              expect(sliceMemoryCalls(calls)).toEqual([]);
-            }),
-          );
-        }),
-      );
-      yield* withMemoryEnv({ env }, ({ calls }) =>
-        Effect.sync(() => {
-          expect(sliceMemoryCalls(calls)).toEqual([
-            [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
-          ]);
-        }),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(

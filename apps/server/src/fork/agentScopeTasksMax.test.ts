@@ -50,8 +50,7 @@ const runAgentScopeInit = (options: RunOptions = {}) =>
     const staleDropInPath = NodePath.join(dropInDir, "50-TasksMaxScale.conf");
     const siblingDropInPath = NodePath.join(dropInDir, "50-CPUWeight.conf");
 
-    NodeFS.mkdirSync(bin);
-    NodeFS.mkdirSync(runtimeDir);
+    NodeFS.mkdirSync(bin, { recursive: true });
     for (const name of ["systemd-run", "systemctl", "sh"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }

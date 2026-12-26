@@ -90,7 +90,6 @@ export const readAgentScopeMemoryPolicy = Effect.fn("ForkAgentScopeMemoryLimits.
       scopeMemoryMax === undefined ? undefined : resolveMemoryLimitSpec(scopeMemoryMax, totalBytes);
 
     return {
-      hasSliceOverride: sliceMemoryMax !== undefined,
       resolveSliceLimits: (
         defaults: { readonly high: number | string; readonly max: number },
         totalBytes: number,

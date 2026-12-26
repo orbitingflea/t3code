@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
-import * as NodeSqlite from "node:sqlite";
 
 import {
   type AgentControlGroups,
@@ -18,7 +17,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
@@ -300,75 +298,34 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
     const memoryPolicy = yield* readAgentScopeMemoryPolicy(hostEnvironment);
-    const sliceLock = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => new NodeSqlite.DatabaseSync(path.join(runtimeDir, `${AGENT_SLICE}.sqlite`)),
-        catch: () => "Could not open the agent slice lock",
-      }),
-      (db) => Effect.sync(() => db.close()),
-    ).pipe(
-      Scope.provide(layerScope),
-      Effect.catch((message) => Effect.logWarning(message).pipe(Effect.as(undefined))),
-    );
-    let ownsOverride = false;
-    const withSliceLock = (write: Effect.Effect<boolean>) => {
-      if (sliceLock === undefined) return Effect.succeed(false);
-      if (ownsOverride) return write;
-      return Effect.acquireUseRelease(
-        Effect.try({
-          try: () => sliceLock.exec("BEGIN EXCLUSIVE"),
-          catch: (cause) =>
-            cause instanceof Error && "errcode" in cause && cause.errcode === 5 ? "busy" : "failed",
-        }),
-        () => write,
-        (_, exit) =>
-          Effect.sync(() => {
-            ownsOverride = memoryPolicy.hasSliceOverride && exit._tag === "Success" && exit.value;
-            if (!ownsOverride) sliceLock.exec("ROLLBACK");
-          }),
-      ).pipe(
-        Effect.catch((reason) =>
-          reason === "busy"
-            ? Effect.succeed(false)
-            : Effect.logWarning("Could not lock the agent slice").pipe(Effect.as(false)),
-        ),
-      );
-    };
-    let applied:
-      | {
-          total: number;
-          hasSwap: boolean;
-          limits: ReturnType<typeof memoryPolicy.resolveSliceLimits>;
-        }
-      | undefined;
+    const sliceLimits = (total: number, hasSwap: boolean) =>
+      memoryPolicy.resolveSliceLimits(agentSliceMemoryLimits(total, hasSwap), total);
+    let appliedTotal: number | undefined;
+    let appliedHasSwap: boolean | undefined;
     const memoryLimitsLock = yield* Semaphore.make(1);
     const syncMemoryLimits = (warn: boolean) =>
       memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
           const total = totalMemoryBytes();
           const hasSwap = yield* readHasSwap;
-          if (total === applied?.total && hasSwap === applied.hasSwap) return true;
-          const limits = memoryPolicy.resolveSliceLimits(
-            agentSliceMemoryLimits(total, hasSwap),
-            total,
+          if (total === appliedTotal && hasSwap === appliedHasSwap) return true;
+          const limits = sliceLimits(total, hasSwap);
+          const applied = yield* setProperties(
+            AGENT_SLICE,
+            [`MemoryHigh=${limits.high}`, `MemoryMax=${limits.max}`],
+            warn,
           );
-          const updated = yield* withSliceLock(
-            setProperties(
-              AGENT_SLICE,
-              [`MemoryHigh=${limits.high}`, `MemoryMax=${limits.max}`],
-              warn,
-            ),
-          );
-          if (!updated) return false;
-          if (applied !== undefined) {
+          if (!applied) return false;
+          if (appliedTotal !== undefined) {
             yield* Effect.logInfo("Agent memory limits follow a memory change", {
               slice: AGENT_SLICE,
-              previousTotal: applied.total,
+              previousTotal: appliedTotal,
               total,
               ...limits,
             });
           }
-          applied = { total, hasSwap, limits };
+          appliedTotal = total;
+          appliedHasSwap = hasSwap;
           return true;
         }),
       );
@@ -404,10 +361,11 @@ export const make = Effect.gen(function* () {
       [applyMemoryLimits, setProperties(AGENTS_PARENT_SLICE, parentSliceProperties)],
       { concurrency: 2, discard: true },
     );
-    const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(totalMemoryBytes());
+    const initialTotal = totalMemoryBytes();
+    const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(initialTotal);
     yield* Effect.logInfo("Agent scopes are on", {
       slice: AGENT_SLICE,
-      ...applied?.limits,
+      ...sliceLimits(initialTotal, yield* readHasSwap),
       ...(initialScopeMemoryMax === undefined ? {} : { scopeMemoryMax: initialScopeMemoryMax }),
       oomPolicy: supportsOomPolicy,
     });
