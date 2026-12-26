@@ -117,9 +117,7 @@ export function QuotaForecastView({
                   ) : null}
                 </div>
                 {account.detail ? (
-                  <div className="truncate text-muted-foreground tabular-nums">
-                    {account.detail}
-                  </div>
+                  <div className="text-muted-foreground tabular-nums">{account.detail}</div>
                 ) : null}
               </div>
               <div className="order-last col-span-full flex items-center gap-2.5 sm:order-none sm:col-span-1">
