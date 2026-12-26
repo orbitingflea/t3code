@@ -6,11 +6,14 @@ import {
   parseAndroidNativeInstallResult,
   parseAndroidNativeUpdateInfo,
 } from "@t3tools/client-runtime/fork/android-app-update";
+import { hasUnsavedVoiceInput } from "@t3tools/client-runtime/voice-input";
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import { AppState, Platform } from "react-native";
 
+import { voiceInputAtom } from "../../features/voice-input/VoiceInputProvider";
 import { isForegroundHandoffActive } from "../../lib/foreground-handoff";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { flushThreadOutbox } from "../../state/thread-outbox";
 import { flushComposerDrafts } from "../../state/use-composer-drafts";
 
@@ -82,7 +85,9 @@ export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
       if (failed) throw failed.reason;
     },
     isSafeToInstallInBackground: () =>
-      !isForegroundHandoffActive() && AppState.currentState === "background",
+      !hasUnsavedVoiceInput(appAtomRegistry.get(voiceInputAtom).session.getSnapshot().state) &&
+      !isForegroundHandoffActive() &&
+      AppState.currentState === "background",
   });
   return controller;
 }

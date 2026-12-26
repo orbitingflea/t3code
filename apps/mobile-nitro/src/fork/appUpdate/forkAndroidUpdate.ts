@@ -6,8 +6,10 @@ import {
   parseAndroidNativeInstallResult,
   parseAndroidNativeUpdateInfo,
 } from "@t3tools/client-runtime/fork/android-app-update";
+import { hasUnsavedVoiceInput } from "@t3tools/client-runtime/voice-input";
 import { Platform } from "nitro-ui-core";
 
+import { globalVoiceSession } from "../../features/voice/voiceSession.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { platformFetch } from "../../platform/globals.ts";
 import { t3Platform } from "../../platform/native.ts";
@@ -46,6 +48,7 @@ export function getForkAndroidUpdateController(): AndroidSelfUpdateController {
     },
     flushPendingWrites: saveComposerDrafts,
     isSafeToInstallInBackground: () =>
+      !hasUnsavedVoiceInput(globalVoiceSession.getSnapshot().state) &&
       !hasUnsavedComposerContent() &&
       appAtomRegistry.get(launchingChatsAtom).length === 0 &&
       currentAppState() === "background",
