@@ -437,6 +437,51 @@ describe("YourBrowsersView", () => {
       { name: "Helium", local: true, environments: [local, nucbox] },
     ]);
   });
+
+  it("prefers appName over overlapping custom names and merges mixed-version remote hosts", () => {
+    const envsOf = (list: ReturnType<typeof groupBrowsers>) =>
+      list.map((e) => [e.name, e.connections.map((c) => c.environmentId)]);
+    const env = (environmentId: EnvironmentId, ...hosts: Array<ExternalBrowserHostSummary>) => ({
+      environmentId,
+      local: environmentId === local,
+      hosts,
+    });
+    const chrome = { browserId: "bc", browserName: "Research", appName: "Google Chrome" };
+    const helium = { browserId: "bh", browserName: "Personal Chrome", appName: "Helium" };
+    const localRenamed = env(
+      local,
+      host("lc", { ...chrome, loopbackShared: true }),
+      host("lh", { ...helium, loopbackShared: true }),
+    );
+    const remoteRenamed = env(nucbox, host("rc", chrome), host("rh", helium));
+    expect(
+      envsOf(
+        groupBrowsers(
+          [source("chrome", "Chrome"), source("arc", "Arc"), source("helium", "Helium")],
+          [localRenamed, remoteRenamed],
+        ),
+      ),
+    ).toEqual([
+      ["Chrome", [local, nucbox]],
+      ["Arc", []],
+      ["Helium", [local, nucbox]],
+    ]);
+
+    const work = { label: "Work laptop", browserName: "Chrome", os: "Windows" };
+    const updated = env(nucbox, host("u", { browserId: "bw", ...work }));
+    const legacy = env(cups, host("o", work));
+    const merged = groupBrowsers([], [updated, legacy]);
+    expect(envsOf(merged)).toEqual([["Chrome", [nucbox, cups]]]);
+    expect(envsOf(groupBrowsers([], [legacy, updated]))).toEqual([["Chrome", [cups, nucbox]]]);
+    expect(merged[0]?.key).toBe(groupBrowsers([], [legacy])[0]?.key);
+    const localB1 = env(local, host("lh", { browserId: "b1", loopbackShared: true }));
+    const twoIds = env(
+      nucbox,
+      host("a", { browserId: "b1", ...work }),
+      host("b", { browserId: "b2", ...work }),
+    );
+    expect(groupBrowsers([source("helium", "Helium")], [localB1, twoIds, legacy])).toHaveLength(3);
+  });
 });
 
 describe("OtherWaysToPair", () => {
