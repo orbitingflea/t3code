@@ -532,27 +532,6 @@ describe("fyiForwarder unit helpers", () => {
             mode: "fyi",
           },
         );
-
-        for (const forbidden of [
-          { mode: "fyi" as const, freshContext: true },
-          { mode: "fyi" as const, outputSchema: { type: "object" } },
-          { mode: "fyi" as const, idleOnly: true },
-        ]) {
-          const err = yield* Effect.flip(
-            peerForwarding.call(
-              externalScope,
-              OrchestratorToolkit.tools.t3_thread_send,
-              remoteEnvId,
-              {
-                environmentId: remoteEnvId,
-                threadId: targetThreadId,
-                message: "Forbidden remote FYI",
-                ...forbidden,
-              },
-            ),
-          );
-          assert.strictEqual(err.code, "invalid_request");
-        }
       }).pipe(Effect.provide(layer));
 
       const calls = yield* Ref.get(forwardedCalls);

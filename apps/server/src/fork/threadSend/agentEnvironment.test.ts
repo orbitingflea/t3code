@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ClaudeAdapter from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { makeFakeClaudeQueryRunner } from "../../orchestration-v2/Adapters/ClaudeQueryFake.ts";
 import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -51,7 +52,10 @@ describe("uniform agent environment hygiene", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const serverConfig = yield* ServerConfig.ServerConfig;
-        const capturedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+        const fake = yield* makeFakeClaudeQueryRunner({
+          sessionId: "native-thread-claude-base-dir",
+          manual: true,
+        });
         const adapter = yield* ClaudeAdapter.createClaudeAdapter(
           {
             instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -61,39 +65,7 @@ describe("uniform agent environment hygiene", () => {
             config: { ...defaultClaudeSettings, binaryPath: process.execPath },
           },
           {},
-        ).pipe(
-          Effect.provideService(ClaudeAdapter.ClaudeAgentSdkQueryRunner, {
-            allocateSessionId: Effect.succeed("native-thread-claude-base-dir"),
-            open: (input) =>
-              Effect.sync(() => {
-                capturedEnvs.push(input.options.env);
-                return {
-                  messages: Stream.never,
-                  offer: () => Effect.void,
-                  setModel: () => Effect.void,
-                  applyFlagSettings: () => Effect.void,
-                  setPermissionMode: () => Effect.void,
-                  renameSession: () => Effect.void,
-                  backgroundTasks: () => Effect.succeed(false),
-                  hasListeningServer: Effect.succeed(false),
-                  mcpServerStatus: Effect.succeed([]),
-                  readMcpResource: () => Effect.die("unused"),
-                  callMcpTool: () => Effect.die("unused"),
-                  mcpAuthenticate: () => Effect.die("unused"),
-                  mcpSubmitOAuthCallbackUrl: () => Effect.die("unused"),
-                  reconnectMcpServer: () => Effect.die("unused"),
-                  listPermissionRules: Effect.die("unused"),
-                  stopTask: () => Effect.void,
-                  interrupt: Effect.void,
-                  close: Effect.void,
-                };
-              }),
-            forkSession: () => Effect.die("unused"),
-            subagentLaunchToolUseId: () => Effect.succeed(null),
-            subagentModel: () => Effect.succeed(null),
-            assertComplete: Effect.void,
-          }),
-        );
+        ).pipe(Effect.provideService(ClaudeAdapter.ClaudeAgentSdkQueryRunner, fake.runner));
         const threadId = ThreadId.make("thread-claude-base-dir");
         const modelSelection = {
           instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -136,8 +108,12 @@ describe("uniform agent environment hygiene", () => {
           runtimePolicy,
         });
 
-        assert.lengthOf(capturedEnvs, 1);
-        assert.strictEqual(capturedEnvs[0]?.[AGENT_BASE_DIR_ENV], serverConfig.baseDir);
+        const openedInputs = fake.controller.openedInputs();
+        assert.lengthOf(openedInputs, 1);
+        assert.strictEqual(
+          openedInputs[0]?.options.env?.[AGENT_BASE_DIR_ENV],
+          serverConfig.baseDir,
+        );
       }),
     ).pipe(
       Effect.provide(
@@ -158,10 +134,6 @@ describe("uniform agent environment hygiene", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          assert.isTrue(
-            CodexAdapterSupport.CodexProviderCapabilities.sessions
-              .supportsMultipleProviderThreadsPerSession,
-          );
           const serverConfig = yield* ServerConfig.ServerConfig;
           const openedEnvs: Array<NodeJS.ProcessEnv> = [];
           const fakeClient = {

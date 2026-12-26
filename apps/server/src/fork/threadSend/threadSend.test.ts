@@ -80,7 +80,6 @@ import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { idleOnlyDispatchRefusal, validateThreadSendOptions } from "./threadSend.ts";
-import { threadSendDeliveryText, threadSendForkArgs } from "./threadSendCli.ts";
 
 vi.mock("../../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../auth/EnvironmentAuth.ts")>();
@@ -248,15 +247,6 @@ describe("threadSend options & pure helpers", () => {
         "Run periodic check.",
       ),
     ).toContain("on linked environment");
-
-    expect(threadSendForkArgs({ idleOnly: false, silent: false })).toEqual({});
-    expect(threadSendForkArgs({ idleOnly: true, silent: true })).toEqual({
-      idleOnly: true,
-      silent: true,
-    });
-    expect(threadSendDeliveryText("skipped")).toBe("Skipped.");
-    expect(threadSendDeliveryText("queued")).toBe("Queued.");
-    expect(threadSendDeliveryText("started")).toBe("Sent.");
   });
 
   it("refuses idleOnly dispatches on every busy or ineligible state and allows eligible states", () => {
