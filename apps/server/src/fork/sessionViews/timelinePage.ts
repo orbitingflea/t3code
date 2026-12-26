@@ -625,7 +625,6 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   const limit = Math.max(0, options.limit);
   const { afterPosition = -1, beforePosition } = options;
   const canUseLocalTimeline =
-    options.attachmentId === undefined &&
     Number.isSafeInteger(options.limit) &&
     options.limit >= 0 &&
     Number.isSafeInteger(afterPosition) &&

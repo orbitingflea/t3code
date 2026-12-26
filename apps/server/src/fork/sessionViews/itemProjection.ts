@@ -340,43 +340,41 @@ export function formatTraceTurnItemText(
   fallbackText: (item: OrchestrationV2TurnItem) => string | null,
 ): string | null {
   const { isError, errorText } = toolErrorInfo(item);
+  let head: string;
   switch (item.type) {
-    case "command_execution": {
-      const head = `$ ${item.input}`;
-      return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
-    }
+    case "command_execution":
+      head = `$ ${item.input}`;
+      break;
     case "file_change": {
       const counts =
         item.additions === undefined && item.deletions === undefined
           ? ""
           : ` (+${item.additions ?? 0} -${item.deletions ?? 0})`;
-      const head = `${item.fileName}${counts}`;
-      return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
+      head = `${item.fileName}${counts}`;
+      break;
     }
-    case "file_search": {
-      const head = `file_search(${item.pattern ?? ""})`;
-      return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
-    }
-    case "web_search": {
-      const head = `web_search(${(item.patterns ?? []).join(", ")})`;
-      return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
-    }
-    case "subagent": {
-      const head = item.prompt;
-      return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
-    }
+    case "file_search":
+      head = `file_search(${item.pattern ?? ""})`;
+      break;
+    case "web_search":
+      head = `web_search(${(item.patterns ?? []).join(", ")})`;
+      break;
+    case "subagent":
+      head = item.prompt;
+      break;
     case "dynamic_tool": {
       const unwrapped = unwrapProxyToolCall(item.toolName, item.input);
       const args = compactValue(unwrapped.args, null);
       const serializedArgs = JSON.stringify(args) ?? "";
       const name = unwrapped.toolName ?? "dynamic_tool";
       const prefix = unwrapped.proxyName === null ? "" : `[via ${unwrapped.proxyName}] `;
-      const head = `${prefix}${name}(${serializedArgs})`;
-      return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
+      head = `${prefix}${name}(${serializedArgs})`;
+      break;
     }
     default:
       return fallbackText(item);
   }
+  return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
 }
 
 export interface SessionViewItemMetadata {
@@ -405,96 +403,54 @@ export function sessionViewItemMetadata(
     MAX_ARG_UNCLIPPED_CHARS,
   );
 
+  const toolMeta = (
+    toolName: string | null,
+    getArgs: () => unknown,
+    proxyName: string | null = null,
+  ): SessionViewItemMetadata => ({
+    kind,
+    toolName,
+    proxyName,
+    callId,
+    isError,
+    ...(omitContinuationArgs ? {} : { args: getArgs() }),
+    ...(view === "trace" ? { output: isError ? errorText : null } : {}),
+  });
+
   switch (item.type) {
     case "dynamic_tool": {
       const unwrapped = unwrapProxyToolCall(item.toolName, item.input);
-      return {
-        kind,
-        toolName: unwrapped.toolName,
-        proxyName: unwrapped.proxyName,
-        callId,
-        isError,
-        ...(omitContinuationArgs ? {} : { args: compactValue(unwrapped.args, null, maxArgChars) }),
-        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
-      };
+      return toolMeta(
+        unwrapped.toolName,
+        () => compactValue(unwrapped.args, null, maxArgChars),
+        unwrapped.proxyName,
+      );
     }
     case "command_execution":
-      return {
-        kind,
-        toolName: "command_execution",
-        proxyName: null,
-        callId,
-        isError,
-        ...(omitContinuationArgs
-          ? {}
-          : { args: { command: clipArgString(withoutWebhookUrlToken(item.input), maxArgChars) } }),
-        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
-      };
+      return toolMeta("command_execution", () => ({
+        command: clipArgString(withoutWebhookUrlToken(item.input), maxArgChars),
+      }));
     case "file_change":
-      return {
-        kind,
-        toolName: "file_change",
-        proxyName: null,
-        callId,
-        isError,
-        ...(omitContinuationArgs
-          ? {}
-          : {
-              args: {
-                fileName: withoutWebhookUrlToken(item.fileName),
-                ...(item.additions === undefined ? {} : { additions: item.additions }),
-                ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
-                ...(item.changes === undefined ? {} : { changes: redactSecrets(item.changes) }),
-              },
-            }),
-        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
-      };
+      return toolMeta("file_change", () => ({
+        fileName: withoutWebhookUrlToken(item.fileName),
+        ...(item.additions === undefined ? {} : { additions: item.additions }),
+        ...(item.deletions === undefined ? {} : { deletions: item.deletions }),
+        ...(item.changes === undefined ? {} : { changes: redactSecrets(item.changes) }),
+      }));
     case "file_search":
-      return {
-        kind,
-        toolName: "file_search",
-        proxyName: null,
-        callId,
-        isError,
-        ...(omitContinuationArgs
-          ? {}
-          : {
-              args: {
-                pattern: item.pattern === undefined ? null : withoutWebhookUrlToken(item.pattern),
-              },
-            }),
-        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
-      };
+      return toolMeta("file_search", () => ({
+        pattern: item.pattern === undefined ? null : withoutWebhookUrlToken(item.pattern),
+      }));
     case "web_search":
-      return {
-        kind,
-        toolName: "web_search",
-        proxyName: null,
-        callId,
-        isError,
-        ...(omitContinuationArgs
-          ? {}
-          : { args: { patterns: (item.patterns ?? []).map(withoutWebhookUrlToken) } }),
-        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
-      };
+      return toolMeta("web_search", () => ({
+        patterns: (item.patterns ?? []).map(withoutWebhookUrlToken),
+      }));
     case "subagent":
-      return {
-        kind,
-        toolName: "subagent",
-        proxyName: null,
-        callId,
-        isError,
-        ...(omitContinuationArgs
-          ? {}
-          : {
-              args: {
-                prompt: clipArgString(withoutWebhookUrlToken(item.prompt), maxArgChars),
-                ...(item.childThreadId === null ? {} : { childThreadId: item.childThreadId }),
-                providerInstanceId: item.providerInstanceId,
-              },
-            }),
-        ...(view === "trace" ? { output: isError ? errorText : null } : {}),
-      };
+      return toolMeta("subagent", () => ({
+        prompt: clipArgString(withoutWebhookUrlToken(item.prompt), maxArgChars),
+        ...(item.childThreadId === null ? {} : { childThreadId: item.childThreadId }),
+        providerInstanceId: item.providerInstanceId,
+      }));
     case "error":
       return { kind, isError: true };
     default:

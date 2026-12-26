@@ -5,18 +5,16 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
-  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -40,29 +38,14 @@ import {
   sessionViewItemMetadata,
   unwrapProxyToolCall,
 } from "./itemProjection.ts";
+import {
+  makeSessionViewAppThread,
+  makeSessionViewBaseTurnItem as baseTurnItem,
+  SESSION_VIEW_TEST_INSTANCE_ID as instanceId,
+  SESSION_VIEW_TEST_NOW as now,
+} from "./sessionView.testkit.ts";
 
-const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
-const projectId = ProjectId.make("project:session-views");
-const instanceId = ProviderInstanceId.make("codex");
-const modelSelection = { instanceId, model: "gpt-5.4" };
 const environmentId = EnvironmentId.make("env:session-views");
-
-const baseTurnItem = (threadId: ThreadId, runId: RunId, ordinal: number, id: string) => ({
-  id: TurnItemId.make(id),
-  threadId,
-  runId,
-  nodeId: null,
-  providerThreadId: null,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
-  ordinal,
-  status: "completed" as const,
-  title: null,
-  startedAt: now,
-  completedAt: now,
-  updatedAt: now,
-});
 
 it("unwraps nested proxy tool calls, preserves delegation briefs and heredocs, and formats errors structurally", () => {
   const longBrief = `Brief line: ${"a".repeat(1_200)}`;
@@ -211,33 +194,7 @@ it.effect(
         },
       };
       const projection = {
-        thread: {
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          id: threadId,
-          projectId,
-          title: `Thread ${threadId}`,
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access" as const,
-          interactionMode: "default" as const,
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId: null,
-            relationshipToParent: null,
-            rootThreadId: threadId,
-          },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
+        thread: makeSessionViewAppThread({ id: threadId }),
         runs: [],
         visibleTurnItems: [toolRow],
         providerTurns: [],

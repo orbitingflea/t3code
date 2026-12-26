@@ -8,15 +8,9 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts/orchestrationV2";
-import * as DateTime from "effect/DateTime";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -28,11 +22,13 @@ import {
   withDelegatedRootContextForProvider,
   withRemoteDelegatedRootContext,
 } from "./delegatedRootContext.ts";
+import {
+  makeSessionViewAppThread,
+  makeSessionViewBaseTurnItem as baseTurnItem,
+  SESSION_VIEW_TEST_NOW as now,
+} from "./sessionView.testkit.ts";
 
-const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
 const projectId = ProjectId.make("project:root-ctx");
-const instanceId = ProviderInstanceId.make("codex");
-const modelSelection = { instanceId, model: "gpt-5.4" };
 
 let counter = 0;
 const nextEventId = () => EventId.make(`event:root-ctx:${++counter}`);
@@ -43,60 +39,8 @@ const makeProjectionLayer = () =>
     Layer.provide(NodeCrypto.layerDigest),
   );
 
-const makeThread = (input: {
-  readonly id: ThreadId;
-  readonly tags?: ReadonlyArray<string>;
-  readonly parentThreadId?: ThreadId | null;
-  readonly relationshipToParent?: "fork" | "subagent" | null;
-  readonly rootThreadId?: ThreadId;
-  readonly createdBy?: "user" | "agent";
-  readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
-}): OrchestrationV2AppThread => ({
-  createdBy: input.createdBy ?? "user",
-  creationSource: input.createdBy === "agent" ? "mcp" : "web",
-  id: input.id,
-  projectId,
-  title: `Thread ${input.id}`,
-  providerInstanceId: instanceId,
-  modelSelection,
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  activeProviderThreadId: null,
-  lineage: {
-    parentThreadId: input.parentThreadId ?? null,
-    relationshipToParent: input.relationshipToParent ?? null,
-    rootThreadId: input.rootThreadId ?? input.id,
-  },
-  forkedFrom: null,
-  ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-  ...(input.tags === undefined ? {} : { tags: input.tags }),
-  createdAt: now,
-  updatedAt: now,
-  archivedAt: null,
-  settledOverride: null,
-  settledAt: null,
-  lastVisitedAt: null,
-  deletedAt: null,
-});
-
-const baseTurnItem = (threadId: ThreadId, runId: RunId, ordinal: number, id: string) => ({
-  id: TurnItemId.make(id),
-  threadId,
-  runId,
-  nodeId: null,
-  providerThreadId: null,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
-  ordinal,
-  status: "completed" as const,
-  title: null,
-  startedAt: now,
-  completedAt: now,
-  updatedAt: now,
-});
+const makeThread = (input: Parameters<typeof makeSessionViewAppThread>[0]) =>
+  makeSessionViewAppThread({ projectId, ...input });
 
 const makeDelegatedMessage = (
   threadId: ThreadId,

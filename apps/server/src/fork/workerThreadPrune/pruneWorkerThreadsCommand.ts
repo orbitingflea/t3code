@@ -27,6 +27,9 @@ import {
 const formatRows = (rows: WorkerContentRows) =>
   WORKER_CONTENT_TABLES.map((table) => `  ${table}: ${rows[table]}`).join("\n");
 
+const formatPlanSummary = (plan: Effect.Success<ReturnType<typeof planWorkerThreadPrune>>) =>
+  `Worker threads idle ${plan.idleDays} days with content: ${plan.threadIds.length} of ${plan.workerThreadCount} worker threads; ${plan.keptThreadCount} more kept for recovery, holds, schedules, a child or a fork.\n${formatRows(plan.rows)}\nRow data: ${formatMiB(plan.rowBytes)}; indexes free more.`;
+
 const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (options: {
   readonly dryRun: boolean;
   readonly idleDays: number;
@@ -43,9 +46,7 @@ const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (opti
   };
   if (options.dryRun) {
     const plan = yield* planWorkerThreadPrune(planOptions);
-    yield* Console.log(
-      `Worker threads idle ${plan.idleDays} days with content: ${plan.threadIds.length} of ${plan.workerThreadCount} worker threads; ${plan.keptThreadCount} more kept for recovery, holds, schedules, a child or a fork.\n${formatRows(plan.rows)}\nRow data: ${formatMiB(plan.rowBytes)}; indexes free more.`,
-    );
+    yield* Console.log(formatPlanSummary(plan));
     yield* Console.log("Dry run: nothing changed.");
     return;
   }
@@ -58,9 +59,7 @@ const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (opti
     ({ beforeEachTransaction }) =>
       Effect.gen(function* () {
         const plan = yield* planWorkerThreadPrune(planOptions);
-        yield* Console.log(
-          `Worker threads idle ${plan.idleDays} days with content: ${plan.threadIds.length} of ${plan.workerThreadCount} worker threads; ${plan.keptThreadCount} more kept for recovery, holds, schedules, a child or a fork.\n${formatRows(plan.rows)}\nRow data: ${formatMiB(plan.rowBytes)}; indexes free more.`,
-        );
+        yield* Console.log(formatPlanSummary(plan));
         if (plan.threadIds.length === 0) {
           yield* Console.log("Nothing to delete.");
           return;

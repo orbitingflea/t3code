@@ -6,12 +6,10 @@ import {
   MessageId,
   NodeId,
   PlanId,
-  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/threadSendOptions";
 import { WHILE_IDLE_COMPACTION_ID_PREFIX } from "@t3tools/contracts/fork/idleCompactionLevels";
 import type {
@@ -25,11 +23,11 @@ import * as Statement from "effect/sql/Statement";
 
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-
-const now = DateTime.makeUnsafe("2026-08-04T12:00:00.000Z");
-const projectId = ProjectId.make("project:session-views");
-const instanceId = ProviderInstanceId.make("codex");
-const modelSelection = { instanceId, model: "gpt-5.4" };
+import {
+  makeSessionViewAppThread as makeThreadPayload,
+  makeSessionViewBaseTurnItem as baseTurnItem,
+  SESSION_VIEW_TEST_NOW as now,
+} from "./sessionView.testkit.ts";
 
 const makeProjectionLayer = () =>
   ProjectionStore.layer.pipe(
@@ -40,57 +38,86 @@ const makeProjectionLayer = () =>
 let eventCounter = 0;
 const nextEventId = () => EventId.make(`event:sv:${++eventCounter}`);
 
-const makeThreadPayload = (input: {
-  readonly id: ThreadId;
-  readonly tags?: ReadonlyArray<string>;
-  readonly parentThreadId?: ThreadId | null;
-  readonly relationshipToParent?: "fork" | "subagent" | null;
-  readonly rootThreadId?: ThreadId;
-}) => ({
-  createdBy: "user" as const,
-  creationSource: "web" as const,
-  id: input.id,
-  projectId,
-  title: `Thread ${input.id}`,
-  providerInstanceId: instanceId,
-  modelSelection,
-  runtimeMode: "full-access" as const,
-  interactionMode: "default" as const,
-  branch: null,
-  worktreePath: null,
-  activeProviderThreadId: null,
-  lineage: {
-    parentThreadId: input.parentThreadId ?? null,
-    relationshipToParent: input.relationshipToParent ?? null,
-    rootThreadId: input.rootThreadId ?? input.id,
+const applyMessagePair = (
+  store: ProjectionStore.ProjectionStoreV2["Service"],
+  input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly ordinal: number;
+    readonly itemId: string;
+    readonly messageId: MessageId;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+    readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"];
+    readonly creationSource?: OrchestrationV2ConversationMessage["creationSource"];
+    readonly senderThreadId?: ThreadId;
+    readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
+    readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
+    readonly occurredAt?: DateTime.Utc;
   },
-  forkedFrom: null,
-  ...(input.tags === undefined ? {} : { tags: input.tags }),
-  createdAt: now,
-  updatedAt: now,
-  archivedAt: null,
-  settledOverride: null,
-  settledAt: null,
-  lastVisitedAt: null,
-  deletedAt: null,
-});
-
-const baseTurnItem = (threadId: ThreadId, runId: RunId, ordinal: number, id: string) => ({
-  id: TurnItemId.make(id),
-  threadId,
-  runId,
-  nodeId: null,
-  providerThreadId: null,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
-  ordinal,
-  status: "completed" as const,
-  title: null,
-  startedAt: now,
-  completedAt: now,
-  updatedAt: now,
-});
+) => {
+  const createdBy = input.createdBy ?? (input.role === "assistant" ? "agent" : "user");
+  const creationSource = input.creationSource ?? (input.role === "assistant" ? "provider" : "web");
+  const at = input.occurredAt ?? now;
+  const message: OrchestrationV2ConversationMessage = {
+    id: input.messageId,
+    threadId: input.threadId,
+    runId: input.runId,
+    nodeId: null,
+    role: input.role,
+    text: input.text,
+    attachments: [],
+    streaming: false,
+    createdBy,
+    creationSource,
+    ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+    ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
+    ...(input.delegatedCompletion === undefined
+      ? {}
+      : { delegatedCompletion: input.delegatedCompletion }),
+    createdAt: at,
+    updatedAt: at,
+  };
+  const turnItem: OrchestrationV2TurnItem =
+    input.role === "assistant"
+      ? {
+          ...baseTurnItem(input.threadId, input.runId, input.ordinal, input.itemId),
+          type: "assistant_message",
+          messageId: input.messageId,
+          text: input.text,
+          streaming: false,
+        }
+      : {
+          ...baseTurnItem(input.threadId, input.runId, input.ordinal, input.itemId),
+          type: "user_message",
+          messageId: input.messageId,
+          inputIntent: "turn_start",
+          text: input.text,
+          attachments: [],
+          createdBy,
+          creationSource,
+          ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+          ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
+        };
+  return Effect.gen(function* () {
+    yield* store.apply({
+      id: nextEventId(),
+      type: "message.updated",
+      threadId: input.threadId,
+      runId: input.runId,
+      occurredAt: at,
+      payload: message,
+    });
+    yield* store.apply({
+      id: nextEventId(),
+      type: "turn-item.updated",
+      threadId: input.threadId,
+      runId: input.runId,
+      occurredAt: at,
+      payload: turnItem,
+    });
+  });
+};
 
 it.effect(
   "Classic messages view filters internal noise while preserving subagent initial opener and unified positions",
@@ -110,60 +137,15 @@ it.effect(
         payload: makeThreadPayload({ id: classicId }),
       });
 
-      const applyMessageAndItem = (
-        threadId: ThreadId,
-        runId: RunId,
-        message: OrchestrationV2ConversationMessage,
-        turnItem: OrchestrationV2TurnItem,
-      ) =>
-        Effect.gen(function* () {
-          yield* store.apply({
-            id: nextEventId(),
-            type: "message.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: message,
-          });
-          yield* store.apply({
-            id: nextEventId(),
-            type: "turn-item.updated",
-            threadId,
-            runId,
-            occurredAt: now,
-            payload: turnItem,
-          });
-        });
-
-      const humanMsgId = MessageId.make("msg:human-1");
-      yield* applyMessageAndItem(
-        classicId,
-        run1,
-        {
-          id: humanMsgId,
-          threadId: classicId,
-          runId: run1,
-          nodeId: null,
-          role: "user",
-          text: "Keep 5-minute polling.",
-          attachments: [],
-          streaming: false,
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          ...baseTurnItem(classicId, run1, 10, "item:human-1"),
-          type: "user_message",
-          messageId: humanMsgId,
-          inputIntent: "turn_start",
-          text: "Keep 5-minute polling.",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
-      );
+      yield* applyMessagePair(store, {
+        threadId: classicId,
+        runId: run1,
+        ordinal: 10,
+        itemId: "item:human-1",
+        messageId: MessageId.make("msg:human-1"),
+        role: "user",
+        text: "Keep 5-minute polling.",
+      });
 
       yield* store.apply({
         id: nextEventId(),
@@ -194,129 +176,56 @@ it.effect(
         },
       });
 
-      const silentId = MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}wake-1`);
-      yield* applyMessageAndItem(
-        classicId,
-        run1,
-        {
-          id: silentId,
-          threadId: classicId,
-          runId: run1,
-          nodeId: null,
-          role: "user",
-          text: "Unread inbox wake.",
-          attachments: [],
-          streaming: false,
-          createdBy: "agent",
-          creationSource: "mcp",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          ...baseTurnItem(classicId, run1, 40, "item:silent-1"),
-          type: "user_message",
-          messageId: silentId,
-          inputIntent: "turn_start",
-          text: "Unread inbox wake.",
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "mcp",
-        },
-      );
+      yield* applyMessagePair(store, {
+        threadId: classicId,
+        runId: run1,
+        ordinal: 40,
+        itemId: "item:silent-1",
+        messageId: MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}wake-1`),
+        role: "user",
+        text: "Unread inbox wake.",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
 
-      const compactId = MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}1`);
-      yield* applyMessageAndItem(
-        classicId,
-        run1,
-        {
-          id: compactId,
-          threadId: classicId,
-          runId: run1,
-          nodeId: null,
-          role: "user",
-          text: "/compact",
-          attachments: [],
-          streaming: false,
-          idleCompaction: "onReturn",
-          createdBy: "system",
-          creationSource: "server",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          ...baseTurnItem(classicId, run1, 50, "item:compact-1"),
-          type: "user_message",
-          messageId: compactId,
-          inputIntent: "turn_start",
-          text: "/compact",
-          attachments: [],
-          idleCompaction: "onReturn",
-          createdBy: "system",
-          creationSource: "server",
-        },
-      );
+      yield* applyMessagePair(store, {
+        threadId: classicId,
+        runId: run1,
+        ordinal: 50,
+        itemId: "item:compact-1",
+        messageId: MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}1`),
+        role: "user",
+        text: "/compact",
+        idleCompaction: "onReturn",
+        createdBy: "system",
+        creationSource: "server",
+      });
 
-      const completionId = MessageId.make("msg:delegated-done-1");
-      yield* applyMessageAndItem(
-        classicId,
-        run1,
-        {
-          id: completionId,
-          threadId: classicId,
-          runId: run1,
-          nodeId: null,
-          role: "user",
-          text: "Delegated task finished.",
-          attachments: [],
-          streaming: false,
-          createdBy: "user",
-          creationSource: "server",
-          delegatedCompletion: {
-            parentRunId: run1,
-            generation: 1,
-            taskIds: [NodeId.make("node:child-1")],
-          },
-          createdAt: now,
-          updatedAt: now,
+      yield* applyMessagePair(store, {
+        threadId: classicId,
+        runId: run1,
+        ordinal: 60,
+        itemId: "item:completion-1",
+        messageId: MessageId.make("msg:delegated-done-1"),
+        role: "user",
+        text: "Delegated task finished.",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: run1,
+          generation: 1,
+          taskIds: [NodeId.make("node:child-1")],
         },
-        {
-          ...baseTurnItem(classicId, run1, 60, "item:completion-1"),
-          type: "user_message",
-          messageId: completionId,
-          inputIntent: "turn_start",
-          text: "Delegated task finished.",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "server",
-        },
-      );
+      });
 
-      const asstMsgId = MessageId.make("msg:asst-1");
-      yield* applyMessageAndItem(
-        classicId,
-        run1,
-        {
-          id: asstMsgId,
-          threadId: classicId,
-          runId: run1,
-          nodeId: null,
-          role: "assistant",
-          text: "Understood, keeping 5-minute polling.",
-          attachments: [],
-          streaming: false,
-          createdBy: "agent",
-          creationSource: "provider",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          ...baseTurnItem(classicId, run1, 70, "item:asst-1"),
-          type: "assistant_message",
-          messageId: asstMsgId,
-          text: "Understood, keeping 5-minute polling.",
-          streaming: false,
-        },
-      );
+      yield* applyMessagePair(store, {
+        threadId: classicId,
+        runId: run1,
+        ordinal: 70,
+        itemId: "item:asst-1",
+        messageId: MessageId.make("msg:asst-1"),
+        role: "assistant",
+        text: "Understood, keeping 5-minute polling.",
+      });
 
       const messagesPage = yield* store.getTimelinePage(classicId, {
         view: "messages",
@@ -361,67 +270,30 @@ it.effect(
         }),
       });
 
-      const openerMsgId = MessageId.make(`${DELEGATED_TASK_MESSAGE_ID_PREFIX}cmd-1`);
-      yield* applyMessageAndItem(
-        subagentId,
-        subRun1,
-        {
-          id: openerMsgId,
-          threadId: subagentId,
-          runId: subRun1,
-          nodeId: null,
-          role: "user",
-          text: "Implement feature X.",
-          attachments: [],
-          streaming: false,
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: classicId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          ...baseTurnItem(subagentId, subRun1, 10, "item:sub-opener"),
-          type: "user_message",
-          messageId: openerMsgId,
-          inputIntent: "turn_start",
-          text: "Implement feature X.",
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: classicId,
-        },
-      );
+      yield* applyMessagePair(store, {
+        threadId: subagentId,
+        runId: subRun1,
+        ordinal: 10,
+        itemId: "item:sub-opener",
+        messageId: MessageId.make(`${DELEGATED_TASK_MESSAGE_ID_PREFIX}cmd-1`),
+        role: "user",
+        text: "Implement feature X.",
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: classicId,
+      });
 
-      const subSilentId = MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}sub-wake`);
-      yield* applyMessageAndItem(
-        subagentId,
-        subRun1,
-        {
-          id: subSilentId,
-          threadId: subagentId,
-          runId: subRun1,
-          nodeId: null,
-          role: "user",
-          text: "Silent wake",
-          attachments: [],
-          streaming: false,
-          createdBy: "agent",
-          creationSource: "mcp",
-          createdAt: now,
-          updatedAt: now,
-        },
-        {
-          ...baseTurnItem(subagentId, subRun1, 20, "item:sub-silent"),
-          type: "user_message",
-          messageId: subSilentId,
-          inputIntent: "turn_start",
-          text: "Silent wake",
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "mcp",
-        },
-      );
+      yield* applyMessagePair(store, {
+        threadId: subagentId,
+        runId: subRun1,
+        ordinal: 20,
+        itemId: "item:sub-silent",
+        messageId: MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}sub-wake`),
+        role: "user",
+        text: "Silent wake",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
 
       const subMessages = yield* store.getTimelinePage(subagentId, {
         view: "messages",
@@ -450,44 +322,14 @@ it.effect(
         payload: makeThreadPayload({ id: tid }),
       });
 
-      const userMsgId = MessageId.make("msg:sv-todo-user");
-      yield* store.apply({
-        id: nextEventId(),
-        type: "message.updated",
+      yield* applyMessagePair(store, {
         threadId: tid,
         runId: run1,
-        occurredAt: now,
-        payload: {
-          id: userMsgId,
-          threadId: tid,
-          runId: run1,
-          nodeId: null,
-          role: "user",
-          text: "Do the checklist",
-          attachments: [],
-          streaming: false,
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: tid,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(tid, run1, 10, "item:todo-user"),
-          type: "user_message",
-          messageId: userMsgId,
-          inputIntent: "turn_start",
-          text: "Do the checklist",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-        },
+        ordinal: 10,
+        itemId: "item:todo-user",
+        messageId: MessageId.make("msg:sv-todo-user"),
+        role: "user",
+        text: "Do the checklist",
       });
       yield* store.apply({
         id: nextEventId(),
@@ -504,41 +346,14 @@ it.effect(
           steps: [{ id: "step-1", text: "Pending step", status: "running" }],
         },
       });
-      const asstMsgId = MessageId.make("msg:sv-todo-asst");
-      yield* store.apply({
-        id: nextEventId(),
-        type: "message.updated",
+      yield* applyMessagePair(store, {
         threadId: tid,
         runId: run1,
-        occurredAt: now,
-        payload: {
-          id: asstMsgId,
-          threadId: tid,
-          runId: run1,
-          nodeId: null,
-          role: "assistant",
-          text: "Done.",
-          attachments: [],
-          streaming: false,
-          createdBy: "agent",
-          creationSource: "provider",
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* store.apply({
-        id: nextEventId(),
-        type: "turn-item.updated",
-        threadId: tid,
-        runId: run1,
-        occurredAt: now,
-        payload: {
-          ...baseTurnItem(tid, run1, 30, "item:todo-asst"),
-          type: "assistant_message",
-          messageId: asstMsgId,
-          text: "Done.",
-          streaming: false,
-        },
+        ordinal: 30,
+        itemId: "item:todo-asst",
+        messageId: MessageId.make("msg:sv-todo-asst"),
+        role: "assistant",
+        text: "Done.",
       });
 
       const tracePage = yield* store.getTimelinePage(tid, { view: "trace", limit: 20 });
@@ -621,45 +436,15 @@ it.effect(
         [2, run2, "second"],
         [3, run3, "third"],
       ] as const) {
-        const uMsg = MessageId.make(`msg:${label}-u`);
-        const aMsg = MessageId.make(`msg:${label}-a`);
-        yield* store.apply({
-          id: nextEventId(),
-          type: "message.updated",
+        yield* applyMessagePair(store, {
           threadId: tid,
           runId,
+          ordinal: ordinal * 100 + 1,
+          itemId: `item:${label}-user`,
+          messageId: MessageId.make(`msg:${label}-u`),
+          role: "user",
+          text: `${label} prompt`,
           occurredAt: now,
-          payload: {
-            id: uMsg,
-            threadId: tid,
-            runId,
-            nodeId: null,
-            role: "user",
-            text: `${label} prompt`,
-            attachments: [],
-            streaming: false,
-            createdBy: "user",
-            creationSource: "web",
-            createdAt: now,
-            updatedAt: now,
-          },
-        });
-        yield* store.apply({
-          id: nextEventId(),
-          type: "turn-item.updated",
-          threadId: tid,
-          runId,
-          occurredAt: now,
-          payload: {
-            ...baseTurnItem(tid, runId, ordinal * 100 + 1, `item:${label}-user`),
-            type: "user_message",
-            messageId: uMsg,
-            inputIntent: "turn_start",
-            text: `${label} prompt`,
-            attachments: [],
-            createdBy: "user",
-            creationSource: "web",
-          },
         });
         yield* store.apply({
           id: nextEventId(),
@@ -674,40 +459,15 @@ it.effect(
             streaming: false,
           },
         });
-        yield* store.apply({
-          id: nextEventId(),
-          type: "message.updated",
+        yield* applyMessagePair(store, {
           threadId: tid,
           runId,
+          ordinal: ordinal * 100 + 3,
+          itemId: `item:${label}-asst`,
+          messageId: MessageId.make(`msg:${label}-a`),
+          role: "assistant",
+          text: `${label} reply`,
           occurredAt: now,
-          payload: {
-            id: aMsg,
-            threadId: tid,
-            runId,
-            nodeId: null,
-            role: "assistant",
-            text: `${label} reply`,
-            attachments: [],
-            streaming: false,
-            createdBy: "agent",
-            creationSource: "provider",
-            createdAt: now,
-            updatedAt: now,
-          },
-        });
-        yield* store.apply({
-          id: nextEventId(),
-          type: "turn-item.updated",
-          threadId: tid,
-          runId,
-          occurredAt: now,
-          payload: {
-            ...baseTurnItem(tid, runId, ordinal * 100 + 3, `item:${label}-asst`),
-            type: "assistant_message",
-            messageId: aMsg,
-            text: `${label} reply`,
-            streaming: false,
-          },
         });
       }
 

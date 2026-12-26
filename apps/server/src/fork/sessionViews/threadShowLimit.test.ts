@@ -14,7 +14,11 @@ import type {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { makeSessionViewThreadDetail, makeSessionViewTimelineItem } from "./sessionView.testkit.ts";
+import {
+  makeSessionViewReadPage,
+  makeSessionViewThreadDetail,
+  makeSessionViewTimelineItem,
+} from "./sessionView.testkit.ts";
 import { threadShowForkFlagError } from "./sessionViewCli.ts";
 import { readSessionView, type SessionViewThreadReader } from "./sessionViewReader.ts";
 
@@ -49,6 +53,12 @@ const makeTimeline = (count: number): ReadonlyArray<OrchestratorMcpThreadTimelin
     }),
   );
 
+const readPage = (
+  thread: OrchestratorMcpThreadDetail,
+  items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
+  overrides: Parameters<typeof makeSessionViewReadPage>[2] = {},
+) => Effect.succeed(makeSessionViewReadPage(thread, items, overrides));
+
 const makeForwardReader = (
   timeline: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
   calls: Array<OrchestratorMcpThreadReadInput>,
@@ -59,11 +69,7 @@ const makeForwardReader = (
     const limit = input.limit ?? 100;
     const matching = timeline.filter((item) => item.position > afterPosition);
     const page = matching.slice(0, limit);
-    return Effect.succeed({
-      thread: threadDetail(timeline.length),
-      recentRuns: [],
-      items: page,
-      nextPosition: page.at(-1)?.position ?? null,
+    return readPage(threadDetail(timeline.length), page, {
       hasMore: matching.length > page.length,
       earlierPosition: null,
     });
@@ -157,39 +163,24 @@ it.effect("resolves the latest run error backward across pages with environment 
 
     const activityCalls: Array<OrchestratorMcpThreadReadInput> = [];
     const reader: SessionViewThreadReader = (input) => {
-      if (input.view !== "activity") {
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [],
-          nextPosition: null,
-          hasMore: false,
-        });
-      }
+      if (input.view !== "activity") return readPage(failedThread, []);
       activityCalls.push(input);
       if (input.itemId === errId) {
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [
-            {
-              ...baseItem,
-              position: 5,
-              itemId: errId,
-              type: "error",
-              status: "failed",
-              text: fullError.slice(input.textOffset ?? 0),
-            },
-          ],
-          nextPosition: 5,
-          hasMore: false,
-        });
+        return readPage(failedThread, [
+          {
+            ...baseItem,
+            position: 5,
+            itemId: errId,
+            type: "error",
+            status: "failed",
+            text: fullError.slice(input.textOffset ?? 0),
+          },
+        ]);
       }
       if (input.beforePosition === undefined) {
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [
+        return readPage(
+          failedThread,
+          [
             {
               ...baseItem,
               position: 10,
@@ -198,15 +189,12 @@ it.effect("resolves the latest run error backward across pages with environment 
               text: "trailing notice",
             },
           ],
-          nextPosition: 10,
-          earlierPosition: 10,
-          hasMore: false,
-        });
+          { earlierPosition: 10 },
+        );
       }
-      return Effect.succeed({
-        thread: failedThread,
-        recentRuns: [],
-        items: [
+      return readPage(
+        failedThread,
+        [
           {
             ...baseItem,
             position: 5,
@@ -218,10 +206,8 @@ it.effect("resolves the latest run error backward across pages with environment 
             nextTextOffset: 12,
           },
         ],
-        nextPosition: 5,
-        earlierPosition: 5,
-        hasMore: true,
-      });
+        { earlierPosition: 5, hasMore: true },
+      );
     };
 
     const output = yield* readSessionView(reader, {
@@ -255,29 +241,17 @@ it.effect(
           calls.push(input);
           if (input.afterPosition !== undefined) {
             const isFirst = input.afterPosition < 0;
-            return Effect.succeed({
-              thread: detail,
-              recentRuns: [],
-              items: [
-                { ...baseItem, position: isFirst ? 0 : 1, runId: isFirst ? olderRun : runId },
-              ],
-              nextPosition: isFirst ? 0 : 1,
-              hasMore: isFirst,
-              earlierPosition: null,
-            });
+            return readPage(
+              detail,
+              [{ ...baseItem, position: isFirst ? 0 : 1, runId: isFirst ? olderRun : runId }],
+              { hasMore: isFirst, earlierPosition: null },
+            );
           }
           const scoped = [
             { ...baseItem, position: 298, itemId: TurnItemId.make("old-item"), runId: olderRun },
             { ...baseItem, position: 299, itemId: TurnItemId.make("new-item"), runId },
           ].filter((item) => input.runId === undefined || item.runId === input.runId);
-          return Effect.succeed({
-            thread: detail,
-            recentRuns: [],
-            items: scoped,
-            nextPosition: scoped.at(-1)?.position ?? null,
-            earlierPosition: null,
-            hasMore: false,
-          });
+          return readPage(detail, scoped, { earlierPosition: null });
         };
 
       const midPage = yield* readSessionView(makeReader(failedThread), {
@@ -314,154 +288,92 @@ it.effect(
     }),
 );
 
-it.effect("reads latest run error across forward-only peers omitting earlierPosition", () =>
-  Effect.gen(function* () {
-    const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
-    const baseItem = makeTimeline(1)[0]!;
-    const calls: Array<OrchestratorMcpThreadReadInput> = [];
+it.effect(
+  "reads latest run error across forward-only peers omitting or nulling earlierPosition",
+  () =>
+    Effect.gen(function* () {
+      const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
+      const baseItem = makeTimeline(1)[0]!;
 
-    const reader: SessionViewThreadReader = (input) => {
-      if (input.view !== "activity") {
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [],
-          nextPosition: null,
-          hasMore: false,
-        });
-      }
-      calls.push(input);
-      if (input.afterPosition === undefined) {
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [{ ...baseItem, position: 0, text: "older" }],
-          nextPosition: 0,
-          hasMore: true,
-        });
-      }
-      return Effect.succeed({
-        thread: failedThread,
-        recentRuns: [],
-        items: [
-          {
-            ...baseItem,
-            position: 1,
-            itemId: TurnItemId.make("err-forward"),
-            type: "error",
-            status: "failed",
-            text: "forward-only boom",
-          },
-        ],
-        nextPosition: 1,
-        hasMore: false,
-      });
-    };
+      for (const earlierOverride of [{}, { earlierPosition: null }] as const) {
+        const calls: Array<OrchestratorMcpThreadReadInput> = [];
+        const reader: SessionViewThreadReader = (input) => {
+          if (input.view !== "activity") return readPage(failedThread, []);
+          calls.push(input);
+          if (input.afterPosition === undefined) {
+            return readPage(failedThread, [{ ...baseItem, position: 0, text: "older" }], {
+              hasMore: true,
+              ...earlierOverride,
+            });
+          }
+          return readPage(
+            failedThread,
+            [
+              {
+                ...baseItem,
+                position: 1,
+                itemId: TurnItemId.make("err-forward"),
+                type: "error",
+                status: "failed",
+                text: "forward-only boom",
+              },
+            ],
+            earlierOverride,
+          );
+        };
 
-    const output = yield* readSessionView(reader, {
-      threadId,
-      view: "messages",
-      messagesLimit: 0,
-    });
-    assert.strictEqual(output.error, "forward-only boom");
-    assert.deepStrictEqual(
-      calls.map((c) => c.afterPosition),
-      [undefined, 0],
-    );
-  }),
+        const output = yield* readSessionView(reader, {
+          threadId,
+          view: "messages",
+          messagesLimit: 0,
+        });
+        assert.strictEqual(output.error, "forward-only boom");
+        assert.deepStrictEqual(
+          calls.map((c) => c.afterPosition),
+          [undefined, 0],
+        );
+      }
+    }),
 );
 
 it("validates --limit and --run-id flag combinations cleanly", () => {
-  assert.strictEqual(
-    threadShowForkFlagError({
-      all: false,
-      afterPosition: Option.none(),
-      limit: Option.some(50),
-      itemId: undefined,
-      runId: undefined,
-    }),
-    "--limit requires --after-position.",
-  );
-  assert.strictEqual(
-    threadShowForkFlagError({
-      all: true,
-      afterPosition: Option.some(-1),
-      limit: Option.some(50),
-      itemId: undefined,
-      runId: undefined,
-    }),
-    "--limit cannot be combined with --all or --item-id.",
-  );
-  assert.strictEqual(
-    threadShowForkFlagError({
-      all: false,
-      afterPosition: Option.none(),
-      limit: Option.some(50),
-      itemId: "item-1",
-      runId: undefined,
-    }),
-    "--limit cannot be combined with --all or --item-id.",
-  );
-  assert.strictEqual(
+  const check = (
+    overrides: Partial<Parameters<typeof threadShowForkFlagError>[0]>,
+  ): string | null =>
     threadShowForkFlagError({
       all: false,
       afterPosition: Option.none(),
       limit: Option.none(),
-      itemId: "item-1",
-      runId: "run-1",
-    }),
-    "--item-id cannot be combined with --all, --after-position, or --run-id.",
+      itemId: undefined,
+      runId: undefined,
+      ...overrides,
+    });
+  assert.strictEqual(check({ limit: Option.some(50) }), "--limit requires --after-position.");
+  assert.strictEqual(
+    check({ all: true, afterPosition: Option.some(-1), limit: Option.some(50) }),
+    "--limit cannot be combined with --all or --item-id.",
   );
   assert.strictEqual(
-    threadShowForkFlagError({
-      all: false,
-      afterPosition: Option.some(-1),
-      limit: Option.some(50),
-      itemId: undefined,
-      runId: "run-1",
-    }),
-    null,
+    check({ limit: Option.some(50), itemId: "item-1" }),
+    "--limit cannot be combined with --all or --item-id.",
   );
+  assert.strictEqual(
+    check({ itemId: "item-1", runId: "run-1" }),
+    "--item-id cannot be combined with --all, --after-position, or --run-id.",
+  );
+  assert.isNull(check({ afterPosition: Option.some(-1), limit: Option.some(50), runId: "run-1" }));
 });
 
 it.effect(
-  "does not duplicate stalled text chunks, handles null earlierPosition forward fallback, scans past newer runs, and bounds error scan pages",
+  "does not duplicate stalled text chunks, scans past newer runs, and bounds error scan pages",
   () =>
     Effect.gen(function* () {
       const baseItem = makeTimeline(1)[0]!;
 
-      const stalledReader: SessionViewThreadReader = (input) => {
-        if (input.itemId !== undefined) {
-          return Effect.succeed({
-            thread: threadDetail(1),
-            recentRuns: [],
-            items: [
-              {
-                ...baseItem,
-                text: "part-1",
-                textTruncated: true,
-                nextTextOffset: 6,
-              },
-            ],
-            nextPosition: 0,
-            hasMore: false,
-          });
-        }
-        return Effect.succeed({
-          thread: threadDetail(1),
-          recentRuns: [],
-          items: [
-            {
-              ...baseItem,
-              text: "part-1",
-              textTruncated: true,
-              nextTextOffset: 6,
-            },
-          ],
-          nextPosition: 0,
-          hasMore: false,
-        });
-      };
+      const stalledReader: SessionViewThreadReader = () =>
+        readPage(threadDetail(1), [
+          { ...baseItem, text: "part-1", textTruncated: true, nextTextOffset: 6 },
+        ]);
       const stalledOut = yield* readSessionView(stalledReader, {
         threadId,
         view: "messages",
@@ -471,78 +383,21 @@ it.effect(
       assert.strictEqual(stalledOut.items[0]?.text, "part-1\n... [truncated]");
 
       const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
-      const nullEarlierReader: SessionViewThreadReader = (input) => {
-        if (input.view !== "activity") {
-          return Effect.succeed({
-            thread: failedThread,
-            recentRuns: [],
-            items: [],
-            nextPosition: null,
-            hasMore: false,
-          });
-        }
-        if (input.afterPosition === undefined) {
-          return Effect.succeed({
-            thread: failedThread,
-            recentRuns: [],
-            items: [{ ...baseItem, position: 0, text: "page-0" }],
-            nextPosition: 0,
-            earlierPosition: null,
-            hasMore: true,
-          });
-        }
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [
-            {
-              ...baseItem,
-              position: 1,
-              itemId: TurnItemId.make("err-null-earlier"),
-              type: "error",
-              status: "failed",
-              text: "found-with-null-earlier",
-            },
-          ],
-          nextPosition: 1,
-          earlierPosition: null,
-          hasMore: false,
-        });
-      };
-      const nullEarlierOut = yield* readSessionView(nullEarlierReader, {
-        threadId,
-        view: "messages",
-        messagesLimit: 0,
-      });
-      assert.strictEqual(nullEarlierOut.error, "found-with-null-earlier");
-
       const newerRun = RunId.make("run:show-limit-newer");
       let observedErrorRunId: RunId | undefined;
       const newerRunReader: SessionViewThreadReader = (input) => {
-        if (input.view !== "activity") {
-          return Effect.succeed({
-            thread: failedThread,
-            recentRuns: [],
-            items: [],
-            nextPosition: null,
-            hasMore: false,
-          });
-        }
+        if (input.view !== "activity") return readPage(failedThread, []);
         observedErrorRunId = input.runId;
         if (input.beforePosition === undefined) {
-          return Effect.succeed({
-            thread: failedThread,
-            recentRuns: [],
-            items: [{ ...baseItem, position: 20, runId: newerRun, text: "newer-run-item" }],
-            nextPosition: 20,
-            earlierPosition: 20,
-            hasMore: false,
-          });
+          return readPage(
+            failedThread,
+            [{ ...baseItem, position: 20, runId: newerRun, text: "newer-run-item" }],
+            { earlierPosition: 20 },
+          );
         }
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [
+        return readPage(
+          failedThread,
+          [
             {
               ...baseItem,
               position: 10,
@@ -553,10 +408,8 @@ it.effect(
               text: "older-failed-run-error",
             },
           ],
-          nextPosition: 10,
-          earlierPosition: 10,
-          hasMore: false,
-        });
+          { earlierPosition: 10 },
+        );
       };
       const newerRunOut = yield* readSessionView(newerRunReader, {
         threadId,
@@ -568,25 +421,17 @@ it.effect(
 
       let scanPages = 0;
       const hugeFailedReader: SessionViewThreadReader = (input) => {
-        if (input.view !== "activity") {
-          return Effect.succeed({
-            thread: failedThread,
-            recentRuns: [],
-            items: [],
-            nextPosition: null,
-            hasMore: false,
-          });
-        }
+        if (input.view !== "activity") return readPage(failedThread, []);
         scanPages += 1;
         const pos = (input.beforePosition ?? 1000) - 10;
-        return Effect.succeed({
-          thread: failedThread,
-          recentRuns: [],
-          items: [{ ...baseItem, position: pos, runId, text: `step-${pos}` }],
-          nextPosition: pos,
-          earlierPosition: pos,
-          hasMore: true,
-        });
+        return readPage(
+          failedThread,
+          [{ ...baseItem, position: pos, runId, text: `step-${pos}` }],
+          {
+            earlierPosition: pos,
+            hasMore: true,
+          },
+        );
       };
       const hugeOut = yield* readSessionView(hugeFailedReader, {
         threadId,
@@ -614,15 +459,7 @@ it.effect(
         text: "x".repeat(60_000),
       }));
       const latestTrimmed = yield* readSessionView(
-        () =>
-          Effect.succeed({
-            thread: threadDetail(30),
-            recentRuns: [],
-            items: manyItems,
-            nextPosition: 29,
-            earlierPosition: null,
-            hasMore: false,
-          }),
+        () => readPage(threadDetail(30), manyItems, { earlierPosition: null }),
         { threadId, view: "messages", messagesLimit: 30, maxResponseBytes: oneMiB },
       );
       assert.isBelow(latestTrimmed.items.length, 30);
@@ -635,10 +472,9 @@ it.effect(
       const oversizedLatest = yield* readSessionView(
         (input) => {
           if (input.view === "activity") {
-            return Effect.succeed({
-              thread: failedThread,
-              recentRuns: [],
-              items: [
+            return readPage(
+              failedThread,
+              [
                 {
                   ...baseItem,
                   position: 2,
@@ -648,15 +484,12 @@ it.effect(
                   text: "fatal crash",
                 },
               ],
-              nextPosition: 2,
-              earlierPosition: null,
-              hasMore: false,
-            });
+              { earlierPosition: null },
+            );
           }
-          return Effect.succeed({
-            thread: failedThread,
-            recentRuns: [],
-            items: [
+          return readPage(
+            failedThread,
+            [
               { ...baseItem, position: 0, itemId: TurnItemId.make("older"), text: "older" },
               {
                 ...baseItem,
@@ -666,10 +499,8 @@ it.effect(
                 text: "z".repeat(3_000_000),
               },
             ],
-            nextPosition: 1,
-            earlierPosition: null,
-            hasMore: false,
-          });
+            { earlierPosition: null },
+          );
         },
         { threadId, view: "messages", messagesLimit: 10, maxResponseBytes: oneMiB },
       );
@@ -683,10 +514,9 @@ it.effect(
       // before an item whose serialized JSON exceeds remaining budget instead of truncating it.
       const reasoningFit = yield* readSessionView(
         () =>
-          Effect.succeed({
-            thread: threadDetail(3),
-            recentRuns: [],
-            items: [
+          readPage(
+            threadDetail(3),
+            [
               {
                 ...baseItem,
                 position: 0,
@@ -709,10 +539,8 @@ it.effect(
                 text: "s".repeat(60_000),
               },
             ],
-            nextPosition: 2,
-            earlierPosition: null,
-            hasMore: false,
-          }),
+            { earlierPosition: null },
+          ),
         { threadId, view: "activity", afterPosition: -1, limit: 10, maxResponseBytes: oneMiB },
       );
       assert.strictEqual(reasoningFit.items.length, 3);
@@ -729,10 +557,9 @@ it.effect(
       });
       const toolEndPage = yield* readSessionView(
         () =>
-          Effect.succeed({
-            thread: threadDetail(3),
-            recentRuns: [],
-            items: [
+          readPage(
+            threadDetail(3),
+            [
               {
                 ...baseItem,
                 position: 0,
@@ -756,10 +583,8 @@ it.effect(
                 text: toolJson,
               },
             ],
-            nextPosition: 2,
-            earlierPosition: null,
-            hasMore: false,
-          }),
+            { earlierPosition: null },
+          ),
         { threadId, view: "activity", afterPosition: -1, limit: 10, maxResponseBytes: oneMiB },
       );
       assert.strictEqual(toolEndPage.items.length, 2);
@@ -770,10 +595,9 @@ it.effect(
       // Failed activity view with a large inline error still stays within 1 MiB.
       const largeInlineError = yield* readSessionView(
         () =>
-          Effect.succeed({
-            thread: threadDetail(3, { status: "failed", latestRunId: runId }),
-            recentRuns: [],
-            items: [
+          readPage(
+            threadDetail(3, { status: "failed", latestRunId: runId }),
+            [
               {
                 ...baseItem,
                 position: 0,
@@ -797,10 +621,8 @@ it.effect(
                 text: "e".repeat(400_000),
               },
             ],
-            nextPosition: 2,
-            earlierPosition: null,
-            hasMore: false,
-          }),
+            { earlierPosition: null },
+          ),
         { threadId, view: "activity", messagesLimit: 10, maxResponseBytes: oneMiB },
       );
       assert.isNotNull(largeInlineError.error);
@@ -824,29 +646,22 @@ it.effect(
 
       const reader: SessionViewThreadReader = (input) => {
         if (input.itemId === chunkedId) {
-          return Effect.succeed({
-            thread: threadDetail(3),
-            recentRuns: [],
-            items: [
-              {
-                ...baseItem,
-                position: 2,
-                itemId: chunkedId,
-                type: "command_execution",
-                text: `${chunkedPart2}\n${chunkedOutput}`,
-                commandInput: chunkedPart2,
-                commandOutput: chunkedOutput,
-                textTruncated: false,
-              },
-            ],
-            nextPosition: 2,
-            hasMore: false,
-          });
+          return readPage(threadDetail(3), [
+            {
+              ...baseItem,
+              position: 2,
+              itemId: chunkedId,
+              type: "command_execution",
+              text: `${chunkedPart2}\n${chunkedOutput}`,
+              commandInput: chunkedPart2,
+              commandOutput: chunkedOutput,
+              textTruncated: false,
+            },
+          ]);
         }
-        return Effect.succeed({
-          thread: threadDetail(3),
-          recentRuns: [],
-          items: [
+        return readPage(
+          threadDetail(3),
+          [
             {
               ...baseItem,
               position: 0,
@@ -876,10 +691,8 @@ it.effect(
               nextTextOffset: 2 + chunkedPart1.length,
             },
           ],
-          nextPosition: 2,
-          earlierPosition: null,
-          hasMore: false,
-        });
+          { earlierPosition: null },
+        );
       };
 
       const output = yield* readSessionView(reader, {

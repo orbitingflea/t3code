@@ -6,7 +6,6 @@ import {
   CommandId,
   EventId,
   GuestShareId,
-  MessageId,
   NodeId,
   ProjectId,
   ProviderSessionId,
@@ -16,19 +15,13 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -46,183 +39,55 @@ import {
   WorkerThreadPruneOwnershipError,
 } from "./workerThreadPrune.ts";
 import { getPrunedWorkerRecord } from "./sealedWorkerThreads.ts";
+import {
+  at,
+  childLineage as childOf,
+  makePruneBaseLayer,
+  makePruneMessageEvent as message,
+  makePruneThreadEvents as threadEvents,
+  PRUNE_TEST_OLD as OLD,
+  rootLineage as topLevel,
+  type PruneThreadEventsOptions,
+} from "./workerThreadPrune.testkit.ts";
 
-const layer = EventSink.layer.pipe(
-  Layer.provideMerge(
-    Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-      Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
-    ),
-  ),
-);
+const layer = makePruneBaseLayer();
 
-const at = (iso: string) => DateTime.makeUnsafe(iso);
 const NOW = "2026-11-06T12:00:00.000Z";
-const OLD = "2026-10-20T12:00:00.000Z";
 const THREE_DAYS_AGO = "2026-11-03T12:00:00.000Z";
 const RECENT = "2026-11-04T12:00:00.000Z";
-const provider = ProviderInstanceId.make("codex");
-
-type Lineage = OrchestrationV2AppThread["lineage"];
-const topLevel = (id: string): Lineage => ({
-  parentThreadId: null,
-  relationshipToParent: null,
-  rootThreadId: ThreadId.make(id),
-});
-const childOf = (parent: string, relationship: "subagent" | "fork"): Lineage => ({
-  parentThreadId: ThreadId.make(parent),
-  relationshipToParent: relationship,
-  rootThreadId: ThreadId.make(parent),
-});
-
-function threadEvents(
-  id: string,
-  options: {
-    readonly lineage: Lineage;
-    readonly creationSource: OrchestrationV2AppThread["creationSource"];
-    readonly lastActivity: string;
-    readonly runStatus: OrchestrationV2Run["status"];
-    readonly createdAt?: string;
-    readonly deletedAt?: string | null;
-    readonly archivedAt?: string | null;
-    readonly forkedFrom?: OrchestrationV2AppThread["forkedFrom"];
-    readonly threadOverrides?: Partial<OrchestrationV2AppThread>;
-  },
-): ReadonlyArray<OrchestrationV2DomainEvent> {
-  const threadId = ThreadId.make(id);
-  const created = at(options.createdAt ?? OLD);
-  const runId = RunId.make(`run:${id}`);
-  return [
-    {
-      type: "thread.created",
-      id: EventId.make(`event:${id}:created`),
-      threadId,
-      occurredAt: created,
-      payload: {
-        createdBy: options.lineage.parentThreadId === null ? "user" : "agent",
-        creationSource: options.creationSource,
-        id: threadId,
-        projectId: ProjectId.make("project:prune"),
-        title: id,
-        providerInstanceId: provider,
-        modelSelection: { instanceId: provider, model: "gpt-6.1" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: options.lineage,
-        forkedFrom: options.forkedFrom ?? null,
-        createdAt: created,
-        updatedAt: created,
-        archivedAt: options.archivedAt == null ? null : at(options.archivedAt),
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: options.deletedAt == null ? null : at(options.deletedAt),
-        ...options.threadOverrides,
-      },
-    },
-    {
-      type: "run.created",
-      id: EventId.make(`event:${id}:run`),
-      threadId,
-      runId,
-      occurredAt: created,
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId: provider,
-        modelSelection: { instanceId: provider, model: "gpt-6.1" },
-        providerThreadId: null,
-        userMessageId: MessageId.make(`message:${id}:1`),
-        rootNodeId: null,
-        activeAttemptId: null,
-        status: options.runStatus,
-        queuePosition: null,
-        requestedAt: created,
-        startedAt: created,
-        completedAt: options.runStatus === "running" ? null : created,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    },
-    message(id, 1, options.lastActivity),
-  ];
-}
-
-function message(id: string, ordinal: number, time: string): OrchestrationV2DomainEvent {
-  const threadId = ThreadId.make(id);
-  return {
-    type: "message.updated",
-    id: EventId.make(`event:${id}:message:${ordinal}`),
-    threadId,
-    providerInstanceId: provider,
-    occurredAt: at(time),
-    payload: {
-      createdBy: "agent",
-      creationSource: "provider",
-      id: MessageId.make(`message:${id}:${ordinal}`),
-      threadId,
-      runId: null,
-      nodeId: null,
-      role: "assistant",
-      text: `reply ${ordinal}`,
-      attachments: [],
-      streaming: false,
-      createdAt: at(time),
-      updatedAt: at(time),
-    },
-  };
-}
 
 const idle = { lastActivity: OLD, runStatus: "completed" } as const;
+const worker = (id: string, overrides: PruneThreadEventsOptions = {}) =>
+  threadEvents(id, {
+    lineage: childOf("root", "subagent"),
+    creationSource: "mcp",
+    ...idle,
+    ...overrides,
+  });
+
 const THREADS = {
   person: threadEvents("person", { lineage: topLevel("person"), creationSource: "web", ...idle }),
   bot: threadEvents("mcp:bot", { lineage: topLevel("mcp:bot"), creationSource: "mcp", ...idle }),
-  idleWorker: threadEvents("worker:idle", {
-    lineage: childOf("mcp:bot", "subagent"),
-    creationSource: "mcp",
-    ...idle,
-  }),
-  idleWorkerChild: threadEvents("worker:idle:child", {
-    lineage: childOf("worker:idle", "subagent"),
-    creationSource: "mcp",
-    ...idle,
-  }),
-  providerNativeWorker: threadEvents("worker:native", {
+  idleWorker: worker("worker:idle", { lineage: childOf("mcp:bot", "subagent") }),
+  idleWorkerChild: worker("worker:idle:child", { lineage: childOf("worker:idle", "subagent") }),
+  providerNativeWorker: worker("worker:native", {
     lineage: childOf("person", "subagent"),
     creationSource: "provider",
-    ...idle,
   }),
-  recentWorker: threadEvents("worker:recent", {
+  recentWorker: worker("worker:recent", {
     lineage: childOf("person", "subagent"),
-    creationSource: "mcp",
     lastActivity: RECENT,
-    runStatus: "completed",
   }),
-  runningWorker: threadEvents("worker:running", {
+  runningWorker: worker("worker:running", {
     lineage: childOf("person", "subagent"),
-    creationSource: "mcp",
-    lastActivity: OLD,
     runStatus: "running",
   }),
-  workerWithRecentChild: threadEvents("worker:parent", {
-    lineage: childOf("mcp:bot", "subagent"),
-    creationSource: "mcp",
-    ...idle,
-  }),
-  recentGrandchild: threadEvents("worker:grandchild", {
+  workerWithRecentChild: worker("worker:parent", { lineage: childOf("mcp:bot", "subagent") }),
+  recentGrandchild: worker("worker:grandchild", {
     lineage: childOf("worker:parent", "subagent"),
-    creationSource: "mcp",
     lastActivity: RECENT,
-    runStatus: "completed",
   }),
-  forkedWorker: threadEvents("worker:forked", {
-    lineage: childOf("person", "subagent"),
-    creationSource: "mcp",
-    ...idle,
-  }),
+  forkedWorker: worker("worker:forked", { lineage: childOf("person", "subagent") }),
   personFork: threadEvents("person:fork", {
     lineage: childOf("worker:forked", "fork"),
     creationSource: "web",
@@ -480,10 +345,7 @@ describe("fork/workerThreadPrune", () => {
         yield* sink.write({
           events: [
             ...threadEvents("root", { lineage: topLevel("root"), creationSource: "web", ...idle }),
-            ...threadEvents("w:handoff", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
+            ...worker("w:handoff", {
               threadOverrides: {
                 handoff: {
                   state: "pending",
@@ -495,10 +357,7 @@ describe("fork/workerThreadPrune", () => {
                 },
               },
             }),
-            ...threadEvents("w:guest", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
+            ...worker("w:guest", {
               threadOverrides: {
                 guestShare: {
                   id: GuestShareId.make("share-1"),
@@ -510,10 +369,7 @@ describe("fork/workerThreadPrune", () => {
                 },
               },
             }),
-            ...threadEvents("w:title-regen", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
+            ...worker("w:title-regen", {
               threadOverrides: {
                 titleRegeneration: {
                   requestId: CommandId.make("cmd:title-regen"),
@@ -521,10 +377,7 @@ describe("fork/workerThreadPrune", () => {
                 },
               },
             }),
-            ...threadEvents("w:pr-watch", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
+            ...worker("w:pr-watch", {
               threadOverrides: {
                 pullRequests: [
                   {
@@ -553,31 +406,11 @@ describe("fork/workerThreadPrune", () => {
                 ],
               },
             }),
-            ...threadEvents("w:merge-back", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
-            ...threadEvents("w:sched-enabled", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
-            ...threadEvents("w:sched-running", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
-            ...threadEvents("w:sched-pending-outcome", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
-            ...threadEvents("w:sched-disabled-only", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
+            ...worker("w:merge-back"),
+            ...worker("w:sched-enabled"),
+            ...worker("w:sched-running"),
+            ...worker("w:sched-pending-outcome"),
+            ...worker("w:sched-disabled-only"),
           ],
         });
 
@@ -631,39 +464,15 @@ describe("fork/workerThreadPrune", () => {
         yield* sink.write({
           events: [
             ...threadEvents("root", { lineage: topLevel("root"), creationSource: "web", ...idle }),
-            ...threadEvents("w:queued", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              lastActivity: OLD,
-              runStatus: "queued",
-            }),
-            ...threadEvents("w:steer", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
-            ...threadEvents("w:deliv", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
-            }),
-            ...threadEvents("w:sub-res", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              ...idle,
+            ...worker("w:queued", { runStatus: "queued" }),
+            ...worker("w:restart", { runStatus: "starting" }),
+            ...worker("w:steer"),
+            ...worker("w:deliv"),
+            ...worker("w:sub-res", {
               forkedFrom: { type: "node", nodeId: NodeId.make("node:parent:1") },
             }),
-            ...threadEvents("w:limit-dormant-archived", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              lastActivity: OLD,
-              runStatus: "failed",
-              archivedAt: OLD,
-            }),
-            ...threadEvents("w:limit-optout", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              lastActivity: OLD,
+            ...worker("w:limit-dormant-archived", { runStatus: "failed", archivedAt: OLD }),
+            ...worker("w:limit-optout", {
               runStatus: "failed",
               threadOverrides: {
                 limitRecovery: {
@@ -675,10 +484,7 @@ describe("fork/workerThreadPrune", () => {
                 },
               },
             }),
-            ...threadEvents("w:limit-optout-snoozed", {
-              lineage: childOf("root", "subagent"),
-              creationSource: "mcp",
-              lastActivity: OLD,
+            ...worker("w:limit-optout-snoozed", {
               runStatus: "failed",
               threadOverrides: {
                 snoozedUntil: at("2026-11-08T00:00:00.000Z"),
@@ -694,6 +500,12 @@ describe("fork/workerThreadPrune", () => {
           ],
         });
 
+        // Restart continuation on w:restart
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET payload_json = json_set(payload_json, '$.restartContinuationOfRunId', 'run:prev')
+          WHERE run_id = 'run:w:restart'
+        `;
         // Unread steer item on w:steer
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -727,16 +539,19 @@ describe("fork/workerThreadPrune", () => {
           `;
         }
 
-        const kinds = [
-          "queued-runs",
-          "runtime",
-          "restart-continuations",
-          "subagent-results",
-          "delegated-completions",
-          "unread-steers",
-        ] as const;
-        for (const kind of kinds) {
+        const expectedByKind = {
+          "queued-runs": [ThreadId.make("w:queued")],
+          runtime: [ThreadId.make("w:queued"), ThreadId.make("w:restart")],
+          "restart-continuations": [ThreadId.make("w:restart")],
+          "subagent-results": [ThreadId.make("w:sub-res")],
+          "delegated-completions": [ThreadId.make("w:deliv")],
+          "unread-steers": [ThreadId.make("w:steer")],
+        } as const;
+        for (const [kind, expectedIds] of Object.entries(expectedByKind) as ReadonlyArray<
+          readonly [keyof typeof expectedByKind, ReadonlyArray<ThreadId>]
+        >) {
           const ids = yield* projections.getRecoveryThreadIds(kind);
+          assert.deepStrictEqual([...ids].sort(), [...expectedIds].sort(), kind);
           for (const tid of ids) {
             assert.isTrue(
               yield* isThreadInRecovery(sql, tid, now),
@@ -753,67 +568,78 @@ describe("fork/workerThreadPrune", () => {
   );
 
   it.effect(
-    "EXPLAIN QUERY PLAN confirms zero table scans on single-thread indexed prune queries",
+    "EXPLAIN QUERY PLAN confirms zero table scans on real single-thread indexed prune queries",
     () =>
       Effect.gen(function* () {
+        yield* seed;
         const sql = yield* SqlClient.SqlClient;
-        const queries: ReadonlyArray<{ readonly name: string; readonly sqlText: string }> = [
+        const plan = yield* planWorkerThreadPrune();
+        const captured: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        yield* pruneWorkerThreads(plan).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const [text, params] = statement.compile();
+            captured.push([text, params]);
+            return Effect.succeed(statement);
+          }),
+          TestClock.withLive,
+        );
+
+        const checks: ReadonlyArray<{
+          readonly expectedIndex: string | null;
+          readonly label: string;
+          readonly match: (text: string) => boolean;
+        }> = [
           {
-            name: "fork_threads_parent_idx",
-            sqlText: `
-              SELECT thread_id, deleted_at
-              FROM orchestration_v2_projection_threads
-              WHERE json_valid(payload_json)
-                AND json_extract(payload_json, '$.lineage.parentThreadId') IS NOT NULL
-                AND json_extract(payload_json, '$.lineage.parentThreadId') = 'worker:idle'
-            `,
+            label: "fork_threads_parent_idx",
+            expectedIndex: "fork_threads_parent_idx",
+            match: (t) =>
+              t.includes("orchestration_v2_projection_threads") &&
+              t.includes("$.lineage.parentThreadId") &&
+              t.includes("= ?"),
           },
           {
-            name: "fork_threads_fork_source_idx",
-            sqlText: `
-              SELECT thread_id, deleted_at
-              FROM orchestration_v2_projection_threads
-              WHERE json_valid(payload_json)
-                AND json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
-                AND json_extract(payload_json, '$.forkedFrom.threadId') = 'worker:idle'
-            `,
+            label: "fork_threads_fork_source_idx",
+            expectedIndex: "fork_threads_fork_source_idx",
+            match: (t) =>
+              t.includes("orchestration_v2_projection_threads") &&
+              t.includes("$.forkedFrom.threadId") &&
+              t.includes("= ?"),
           },
           {
-            name: "idx_fork_scheduled_tasks_thread",
-            sqlText: `
-              SELECT 1 FROM scheduled_tasks
-              WHERE thread_id IS NOT NULL
-                AND thread_id = 'worker:idle'
-                AND (enabled = 1 OR last_run_status = 'running')
-              LIMIT 1
-            `,
+            label: "idx_fork_scheduled_tasks_thread",
+            expectedIndex: "idx_fork_scheduled_tasks_thread",
+            match: (t) => t.includes("scheduled_tasks") && t.includes("thread_id = ?"),
           },
           {
-            name: "idx_fork_scheduled_tasks_pending_outcome",
-            sqlText: `
-              SELECT 1 FROM scheduled_tasks
-              WHERE pending_outcome_thread_id IS NOT NULL
-                AND pending_outcome_thread_id = 'worker:idle'
-              LIMIT 1
-            `,
+            label: "idx_fork_scheduled_tasks_pending_outcome",
+            expectedIndex: "idx_fork_scheduled_tasks_pending_outcome",
+            match: (t) =>
+              t.includes("scheduled_tasks") && t.includes("pending_outcome_thread_id = ?"),
           },
           {
-            name: "fork_pruned_worker_threads_pk",
-            sqlText: `
-              SELECT thread_id, pruned_at FROM fork_pruned_worker_threads
-              WHERE thread_id = 'worker:idle' LIMIT 1
-            `,
+            label: "fork_pruned_worker_threads_pk",
+            expectedIndex: null,
+            match: (t) =>
+              t.includes("SELECT thread_id, pruned_at") && t.includes("fork_pruned_worker_threads"),
           },
         ];
 
-        for (const q of queries) {
+        for (const check of checks) {
+          const entry = captured.find(([text]) => check.match(text));
+          assert.isDefined(entry, `Expected pruneWorkerThreads to execute ${check.label} query`);
+          const [text, params] = entry!;
           const rows = yield* sql.unsafe<{ readonly detail: string }>(
-            `EXPLAIN QUERY PLAN ${q.sqlText}`,
+            `EXPLAIN QUERY PLAN ${text}`,
+            params,
           );
           const planText = rows.map((r) => r.detail).join(" | ");
-          assert.notMatch(planText, /\bSCAN\b/, `${q.name} unexpectedly scanned: ${planText}`);
-          if (q.name !== "fork_pruned_worker_threads_pk") {
-            assert.include(planText, q.name, `${q.name} did not use expected index: ${planText}`);
+          assert.notMatch(planText, /\bSCAN\b/, `${check.label} unexpectedly scanned: ${planText}`);
+          if (check.expectedIndex !== null) {
+            assert.include(
+              planText,
+              check.expectedIndex,
+              `${check.label} did not use expected index: ${planText}`,
+            );
           }
         }
       }).pipe(Effect.provide(layer)),

@@ -533,13 +533,9 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
   readThread: SessionViewThreadReader<E>,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
   environmentId?: EnvironmentId,
-  runId?: RunId,
 ) {
   const { status, latestRunId } = thread;
   if (latestRunId === null || status !== "failed") {
-    return null;
-  }
-  if (runId !== undefined && runId !== latestRunId) {
     return null;
   }
 
@@ -799,7 +795,7 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       ? null
       : inlineError !== undefined
         ? inlineError
-        : yield* readLatestRunError(readThread, thread, environmentId, request.runId).pipe(
+        : yield* readLatestRunError(readThread, thread, environmentId).pipe(
             Effect.orElseSucceed(() => null),
           );
 
