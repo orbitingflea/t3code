@@ -1,4 +1,4 @@
-import { TrimmedString } from "@t3tools/contracts/baseSchemas";
+import { trimAsciiWhitespace, TrimmedString } from "@t3tools/contracts/baseSchemas";
 import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -69,6 +69,14 @@ function namesBitbucket(hostname: string): boolean {
 function httpUrl(value: string | undefined): URL | null {
   const url = parseUrl(value ?? "");
   return url?.protocol === "https:" || url?.protocol === "http:" ? url : null;
+}
+
+/** The server URL as saved, tolerating a missing scheme and trailing slashes. */
+export function normalizeBaseUrl(value: string): string | null {
+  const written = trimAsciiWhitespace(value);
+  if (written === "") return null;
+  const url = httpUrl(/^[a-z][a-z0-9+.-]*:\/\//iu.test(written) ? written : `https://${written}`);
+  return url ? `${url.origin}${url.pathname.replace(/\/+$/u, "")}` : null;
 }
 
 /** The repository's browser URL, which the server resolves from the configured server URL. */
