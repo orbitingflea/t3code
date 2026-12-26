@@ -1634,6 +1634,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         : []),
     ],
   };
+  const hasTopBanner = Boolean(replacingDraftId || viewed.error || staleDiff);
   return (
     <View className="flex-1 android:bg-header ios:bg-screen">
       <AppBar
@@ -1668,55 +1669,56 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         onBack={() => navigation.goBack()}
         menus={verticalControls ? undefined : [diffMenu]}
       />
-      {replacingDraftId ? (
-        <Text className="px-4 py-2 text-xs text-foreground-muted">
-          <T>Select a current line, then choose “Move draft to this line” from its menu.</T>
-        </Text>
-      ) : null}
-      {viewed.error ? (
-        <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
-      ) : null}
-      {staleDiff ? (
-        <View
-          className="flex-row items-center gap-2 px-4 py-2"
-          style={{ paddingTop: contentTopInset + 8 }}
-        >
-          <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-            <T>The branch changed. Reload before adding line comments.</T>
-          </Text>
-          <Button
-            label={gt`Reload changes`}
-            onPress={() => {
-              if (resetOnReload) navigation.setParams(resetOnReload);
-              const target = requestTarget(route.params);
-              // The host keeps answers from before the push, viewed marks among them.
-              void runAtomCommand(
-                registry,
-                composerPullRequests.invalidate,
-                { environmentId: target.environmentId, input: { reference: target.input } },
-                { reportFailure: false },
-              ).finally(() => {
-                result.refresh();
-                registry.refresh(composerPullRequests.filesViewed(target));
-                // Set with the diff refresh, not before it: until then the old rows are on screen
-                // and must stay stale so a line comment cannot anchor to them under the new head.
-                const head = AsyncResult.getOrElse(
-                  registry.get(composerPullRequests.detail(target)),
-                  () => null,
-                )?.headSha;
-                setDiffHead({ scopeKey, sha: head ?? null });
-                jumpedUnder.current = null;
-                setSelectedRowId(null);
-                setFoldChoices(new Map());
-              });
-            }}
-          />
+      {hasTopBanner ? (
+        <View style={{ paddingTop: contentTopInset }}>
+          {replacingDraftId ? (
+            <Text className="px-4 py-2 text-xs text-foreground-muted">
+              <T>Select a current line, then choose “Move draft to this line” from its menu.</T>
+            </Text>
+          ) : null}
+          {viewed.error ? (
+            <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
+          ) : null}
+          {staleDiff ? (
+            <View className="flex-row items-center gap-2 px-4 py-2">
+              <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
+                <T>The branch changed. Reload before adding line comments.</T>
+              </Text>
+              <Button
+                label={gt`Reload changes`}
+                onPress={() => {
+                  if (resetOnReload) navigation.setParams(resetOnReload);
+                  const target = requestTarget(route.params);
+                  // The host keeps answers from before the push, viewed marks among them.
+                  void runAtomCommand(
+                    registry,
+                    composerPullRequests.invalidate,
+                    { environmentId: target.environmentId, input: { reference: target.input } },
+                    { reportFailure: false },
+                  ).finally(() => {
+                    result.refresh();
+                    registry.refresh(composerPullRequests.filesViewed(target));
+                    // Set with the diff refresh, not before it: until then the old rows are on screen
+                    // and must stay stale so a line comment cannot anchor to them under the new head.
+                    const head = AsyncResult.getOrElse(
+                      registry.get(composerPullRequests.detail(target)),
+                      () => null,
+                    )?.headSha;
+                    setDiffHead({ scopeKey, sha: head ?? null });
+                    jumpedUnder.current = null;
+                    setSelectedRowId(null);
+                    setFoldChoices(new Map());
+                  });
+                }}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
       <ScreenContent>
         <View className="flex-1" collapsable={false}>
           {loadingDiff || result.error ? (
-            <View style={{ paddingTop: staleDiff ? 0 : contentTopInset }}>
+            <View style={{ paddingTop: hasTopBanner ? 0 : contentTopInset }}>
               <PullRequestReadStatus
                 pending={loadingDiff}
                 error={result.error}
@@ -1802,7 +1804,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                 appearanceScheme={themeAppearance}
                 rowHeight={nativeReviewDiffStyle.rowHeight}
                 contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
-                contentInsetTop={staleDiff ? 0 : contentTopInset}
+                contentInsetTop={hasTopBanner ? 0 : contentTopInset}
                 contentInsetBottom={Platform.OS === "android" ? toolbarHeight : insets.bottom}
                 contentResetKey={`pull-request:${route.params.environmentId}:${route.params.repository}:${route.params.number}:${commit ?? "all"}`}
               />
@@ -1812,7 +1814,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             !result.isPending &&
             !result.error &&
             !seekingFile ? (
-            <View style={{ paddingTop: contentTopInset }}>
+            <View style={{ paddingTop: hasTopBanner ? 0 : contentTopInset }}>
               <EmptyState
                 title={gt`All files are hidden`}
                 detail={gt`Viewed files are hidden from this review.`}
@@ -1831,7 +1833,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             !result.isPending &&
             !result.error &&
             !seekingFile ? (
-            <View style={{ paddingTop: contentTopInset }}>
+            <View style={{ paddingTop: hasTopBanner ? 0 : contentTopInset }}>
               <EmptyState
                 title={gt`Only test files changed`}
                 detail={gt`Test files are hidden from this review.`}

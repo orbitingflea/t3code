@@ -12883,6 +12883,100 @@
   "0bbbf11cb77ddc50": [
     ["status", "select", { "completed": "Pesquisou ferramentas do T3", "declined": "Recusou-se a pesquisar ferramentas do T3", "failed": "Falha ao pesquisar ferramentas do T3", "inProgress": "Pesquisando ferramentas do T3", "other": "Pesquisando ferramentas do T3", "stopped": "Parou de pesquisar ferramentas do T3" }]
   ],
+  "9b7e541a53e21785": [["status", "select", { "completed": "Leu um pull request", "declined": "Recusou-se a ler um pull request", "failed": "Falha ao ler um pull request", "inProgress": "Lendo um pull request", "other": "Lendo um pull request", "stopped": "Parou de ler um pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Listou pull requests", "declined": "Recusou-se a listar pull requests", "failed": "Falha ao listar pull requests", "inProgress": "Listando pull requests", "other": "Listando pull requests", "stopped": "Parou de listar pull requests" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Abriu um pull request", "declined": "Recusou-se a abrir um pull request", "failed": "Falha ao abrir um pull request", "inProgress": "Abrindo um pull request", "other": "Abrindo um pull request", "stopped": "Parou de abrir um pull request" }]],
+  "420a16c86b9de959": [
+    ["status", "select", { "completed": "Atualizou um pull request", "declined": "Recusou-se a atualizar um pull request", "failed": "Falha ao atualizar um pull request", "inProgress": "Atualizando um pull request", "other": "Atualizando um pull request", "stopped": "Parou de atualizar um pull request" }]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      { "completed": "Respondeu em um pull request", "declined": "Recusou-se a responder em um pull request", "failed": "Falha ao responder em um pull request", "inProgress": "Respondendo em um pull request", "other": "Respondendo em um pull request", "stopped": "Parou de responder em um pull request" }
+    ]
+  ],
+  "2476ab7e3e2ff862": [["status", "select", { "completed": "Revisou um pull request", "declined": "Recusou-se a revisar um pull request", "failed": "Falha ao revisar um pull request", "inProgress": "Revisando um pull request", "other": "Revisando um pull request", "stopped": "Parou de revisar um pull request" }]],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Leu logs de CI", "declined": "Recusou-se a ler logs de CI", "failed": "Falha ao ler logs de CI", "inProgress": "Lendo logs de CI", "other": "Lendo logs de CI", "stopped": "Parou de ler logs de CI" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Executou a CI novamente", "declined": "Recusou-se a executar a CI novamente", "failed": "Falha ao executar a CI novamente", "inProgress": "Executando a CI novamente", "other": "Executando a CI novamente", "stopped": "Parou de executar a CI novamente" }]],
+  "fe96da435ad76e35": [["status", "select", { "completed": "Mesclou um pull request", "declined": "Recusou-se a mesclar um pull request", "failed": "Falha ao mesclar um pull request", "inProgress": "Mesclando um pull request", "other": "Mesclando um pull request", "stopped": "Parou de mesclar um pull request" }]],
+  "d0e07449e1c50984": [
+    ["status", "select", { "completed": "Usou execuções de workflow", "declined": "Recusou-se a usar execuções de workflow", "failed": "Falha ao usar execuções de workflow", "inProgress": "Usando execuções de workflow", "other": "Usando execuções de workflow", "stopped": "Parou de usar execuções de workflow" }]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Enviou o resultado", "declined": "Recusou-se a enviar o resultado", "failed": "Falha ao enviar o resultado", "inProgress": "Enviando o resultado", "other": "Enviando o resultado", "stopped": "Parou de enviar o resultado" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pediu para mover esta thread para outro ambiente",
+        "declined": "Recusou-se a pedir para mover esta thread para outro ambiente",
+        "failed": "Falha ao pedir para mover esta thread para outro ambiente",
+        "inProgress": "Pedindo para mover esta thread para outro ambiente",
+        "other": "Pedindo para mover esta thread para outro ambiente",
+        "stopped": "Parou de pedir para mover esta thread para outro ambiente"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Definiu um widget da Tela de Início",
+        "declined": "Recusou-se a definir um widget da Tela de Início",
+        "failed": "Falha ao definir um widget da Tela de Início",
+        "inProgress": "Definindo um widget da Tela de Início",
+        "other": "Definindo um widget da Tela de Início",
+        "stopped": "Parou de definir um widget da Tela de Início"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listou widgets da Tela de Início",
+        "declined": "Recusou-se a listar widgets da Tela de Início",
+        "failed": "Falha ao listar widgets da Tela de Início",
+        "inProgress": "Listando widgets da Tela de Início",
+        "other": "Listando widgets da Tela de Início",
+        "stopped": "Parou de listar widgets da Tela de Início"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Excluiu um widget da Tela de Início",
+        "declined": "Recusou-se a excluir um widget da Tela de Início",
+        "failed": "Falha ao excluir um widget da Tela de Início",
+        "inProgress": "Excluindo um widget da Tela de Início",
+        "other": "Excluindo um widget da Tela de Início",
+        "stopped": "Parou de excluir um widget da Tela de Início"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importou uma thread de outro ambiente",
+        "declined": "Recusou-se a importar uma thread de outro ambiente",
+        "failed": "Falha ao importar uma thread de outro ambiente",
+        "inProgress": "Importando uma thread de outro ambiente",
+        "other": "Importando uma thread de outro ambiente",
+        "stopped": "Parou de importar uma thread de outro ambiente"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Falou em voz alta", "declined": "Recusou-se a falar em voz alta", "failed": "Falha ao falar em voz alta", "inProgress": "Falando em voz alta", "other": "Falando em voz alta", "stopped": "Parou de falar em voz alta" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Leu o Painel", "declined": "Recusou-se a ler o Painel", "failed": "Falha ao ler o Painel", "inProgress": "Lendo o Painel", "other": "Lendo o Painel", "stopped": "Parou de ler o Painel" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "Atualizou o Painel", "declined": "Recusou-se a atualizar o Painel", "failed": "Falha ao atualizar o Painel", "inProgress": "Atualizando o Painel", "other": "Atualizando o Painel", "stopped": "Parou de atualizar o Painel" }]],
   "b4ed5e8267765416": [["count", "plural", { "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"], "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"] }]],
   "47aa325158f38dbc": [["count", "plural", { "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"], "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"], "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"] }]],

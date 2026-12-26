@@ -13177,6 +13177,150 @@
   "0bbbf11cb77ddc50": [
     ["status", "select", { "completed": "T3-Tools durchsucht", "declined": "Durchsuchen von T3-Tools abgelehnt", "failed": "T3-Tools konnten nicht durchsucht werden", "inProgress": "T3-Tools werden durchsucht", "other": "T3-Tools werden durchsucht", "stopped": "Durchsuchen von T3-Tools abgebrochen" }]
   ],
+  "9b7e541a53e21785": [
+    ["status", "select", { "completed": "Pull Request gelesen", "declined": "Lesen eines Pull Requests abgelehnt", "failed": "Pull Request konnte nicht gelesen werden", "inProgress": "Pull Request wird gelesen", "other": "Pull Request wird gelesen", "stopped": "Lesen eines Pull Requests abgebrochen" }]
+  ],
+  "4cabceacf2d85167": [
+    [
+      "status",
+      "select",
+      { "completed": "Pull Requests aufgelistet", "declined": "Auflisten von Pull Requests abgelehnt", "failed": "Pull Requests konnten nicht aufgelistet werden", "inProgress": "Pull Requests werden aufgelistet", "other": "Pull Requests werden aufgelistet", "stopped": "Auflisten von Pull Requests abgebrochen" }
+    ]
+  ],
+  "02eb7667dcb3668d": [
+    ["status", "select", { "completed": "Pull Request geöffnet", "declined": "Öffnen eines Pull Requests abgelehnt", "failed": "Pull Request konnte nicht geöffnet werden", "inProgress": "Pull Request wird geöffnet", "other": "Pull Request wird geöffnet", "stopped": "Öffnen eines Pull Requests abgebrochen" }]
+  ],
+  "420a16c86b9de959": [
+    [
+      "status",
+      "select",
+      { "completed": "Pull Request aktualisiert", "declined": "Aktualisieren eines Pull Requests abgelehnt", "failed": "Pull Request konnte nicht aktualisiert werden", "inProgress": "Pull Request wird aktualisiert", "other": "Pull Request wird aktualisiert", "stopped": "Aktualisieren eines Pull Requests abgebrochen" }
+    ]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Auf einen Pull Request geantwortet",
+        "declined": "Antworten auf einen Pull Request abgelehnt",
+        "failed": "Antwort auf den Pull Request fehlgeschlagen",
+        "inProgress": "Antwortet auf einen Pull Request",
+        "other": "Antwortet auf einen Pull Request",
+        "stopped": "Antworten auf einen Pull Request abgebrochen"
+      }
+    ]
+  ],
+  "2476ab7e3e2ff862": [
+    [
+      "status",
+      "select",
+      { "completed": "Pull Request überprüft", "declined": "Überprüfen eines Pull Requests abgelehnt", "failed": "Pull Request konnte nicht überprüft werden", "inProgress": "Pull Request wird überprüft", "other": "Pull Request wird überprüft", "stopped": "Überprüfen eines Pull Requests abgebrochen" }
+    ]
+  ],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "CI-Logs gelesen", "declined": "Lesen der CI-Logs abgelehnt", "failed": "CI-Logs konnten nicht gelesen werden", "inProgress": "CI-Logs werden gelesen", "other": "CI-Logs werden gelesen", "stopped": "Lesen der CI-Logs abgebrochen" }]],
+  "40527fc0b6dd4500": [
+    ["status", "select", { "completed": "CI erneut ausgeführt", "declined": "Erneutes Ausführen von CI abgelehnt", "failed": "CI konnte nicht erneut ausgeführt werden", "inProgress": "CI wird erneut ausgeführt", "other": "CI wird erneut ausgeführt", "stopped": "Erneutes Ausführen von CI abgebrochen" }]
+  ],
+  "fe96da435ad76e35": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pull Request zusammengeführt",
+        "declined": "Zusammenführen eines Pull Requests abgelehnt",
+        "failed": "Pull Request konnte nicht zusammengeführt werden",
+        "inProgress": "Pull Request wird zusammengeführt",
+        "other": "Pull Request wird zusammengeführt",
+        "stopped": "Zusammenführen eines Pull Requests abgebrochen"
+      }
+    ]
+  ],
+  "d0e07449e1c50984": [
+    [
+      "status",
+      "select",
+      { "completed": "Workflow-Läufe verwendet", "declined": "Verwenden von Workflow-Läufen abgelehnt", "failed": "Workflow-Läufe konnten nicht verwendet werden", "inProgress": "Workflow-Läufe werden verwendet", "other": "Workflow-Läufe werden verwendet", "stopped": "Verwenden von Workflow-Läufen abgebrochen" }
+    ]
+  ],
+  "5ea0dddc41fe7f38": [
+    ["status", "select", { "completed": "Ergebnis übermittelt", "declined": "Übermitteln des Ergebnisses abgelehnt", "failed": "Ergebnis konnte nicht übermittelt werden", "inProgress": "Ergebnis wird übermittelt", "other": "Ergebnis wird übermittelt", "stopped": "Übermitteln des Ergebnisses abgebrochen" }]
+  ],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Gefragt, ob dieser Thread in eine andere Umgebung verschoben werden soll",
+        "declined": "Anfrage zum Verschieben dieses Threads in eine andere Umgebung abgelehnt",
+        "failed": "Anfrage zum Verschieben dieses Threads in eine andere Umgebung fehlgeschlagen",
+        "inProgress": "Fragt nach Verschieben dieses Threads in eine andere Umgebung",
+        "other": "Fragt nach Verschieben dieses Threads in eine andere Umgebung",
+        "stopped": "Anfrage zum Verschieben dieses Threads in eine andere Umgebung abgebrochen"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Home-Bildschirm-Widget festgelegt",
+        "declined": "Festlegen eines Home-Bildschirm-Widgets abgelehnt",
+        "failed": "Home-Bildschirm-Widget konnte nicht festgelegt werden",
+        "inProgress": "Home-Bildschirm-Widget wird festgelegt",
+        "other": "Home-Bildschirm-Widget wird festgelegt",
+        "stopped": "Festlegen eines Home-Bildschirm-Widgets abgebrochen"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Home-Bildschirm-Widgets aufgelistet",
+        "declined": "Auflisten von Home-Bildschirm-Widgets abgelehnt",
+        "failed": "Home-Bildschirm-Widgets konnten nicht aufgelistet werden",
+        "inProgress": "Home-Bildschirm-Widgets werden aufgelistet",
+        "other": "Home-Bildschirm-Widgets werden aufgelistet",
+        "stopped": "Auflisten von Home-Bildschirm-Widgets abgebrochen"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Home-Bildschirm-Widget gelöscht",
+        "declined": "Löschen eines Home-Bildschirm-Widgets abgelehnt",
+        "failed": "Home-Bildschirm-Widget konnte nicht gelöscht werden",
+        "inProgress": "Home-Bildschirm-Widget wird gelöscht",
+        "other": "Home-Bildschirm-Widget wird gelöscht",
+        "stopped": "Löschen eines Home-Bildschirm-Widgets abgebrochen"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Thread aus einer anderen Umgebung importiert",
+        "declined": "Importieren eines Threads aus einer anderen Umgebung abgelehnt",
+        "failed": "Thread konnte nicht aus einer anderen Umgebung importiert werden",
+        "inProgress": "Thread wird aus einer anderen Umgebung importiert",
+        "other": "Thread wird aus einer anderen Umgebung importiert",
+        "stopped": "Importieren eines Threads aus einer anderen Umgebung abgebrochen"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Vorgelesen", "declined": "Vorlesen abgelehnt", "failed": "Vorlesen fehlgeschlagen", "inProgress": "Liest vor", "other": "Liest vor", "stopped": "Vorlesen abgebrochen" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Dashboard gelesen", "declined": "Lesen des Dashboards abgelehnt", "failed": "Dashboard konnte nicht gelesen werden", "inProgress": "Dashboard wird gelesen", "other": "Dashboard wird gelesen", "stopped": "Lesen des Dashboards abgebrochen" }]],
+  "061e95b96fbb3548": [
+    ["status", "select", { "completed": "Dashboard aktualisiert", "declined": "Aktualisieren des Dashboards abgelehnt", "failed": "Dashboard konnte nicht aktualisiert werden", "inProgress": "Dashboard wird aktualisiert", "other": "Dashboard wird aktualisiert", "stopped": "Aktualisieren des Dashboards abgebrochen" }]
+  ],
   "b4ed5e8267765416": [["count", "plural", { "one": ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"], "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"] }]],
   "47aa325158f38dbc": [["count", "plural", { "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"], "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"], "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"] }]],

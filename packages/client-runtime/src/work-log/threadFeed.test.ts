@@ -18,9 +18,14 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  resolveT3McpToolDefinition,
+  T3_MCP_TOOL_NAMES,
+} from "@t3tools/shared/t3McpToolPresentation";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
+import { t3ToolSentence } from "./t3ToolSentences.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
@@ -4214,3 +4219,16 @@ it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
     expect(noticeIndex).toBeGreaterThan(replyIndex);
   },
 );
+
+it("provides a translatable sentence for every T3 MCP tool definition", () => {
+  const variants: ReadonlyArray<readonly [string, unknown?]> = [
+    ...[...T3_MCP_TOOL_NAMES].map((name) => [name] as const),
+    ["pull_request_list", { query: "bug" }],
+    ["t3_mcp_server_update", { server: null }],
+  ];
+  const missing = variants.flatMap(([name, input]) => {
+    const definition = resolveT3McpToolDefinition(name, input);
+    return definition !== null && t3ToolSentence(definition.labels) === undefined ? [name] : [];
+  });
+  expect(missing).toEqual([]);
+});

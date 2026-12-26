@@ -144,7 +144,7 @@ export function Host() {
         choiceList={presented.request.choiceList === true}
         dismissable={presented.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
-          dismiss(presented.id);
+          if (!dismiss(presented.id)) return;
           action.onPress?.();
         }}
         onCancel={handleCancel}

@@ -338,15 +338,28 @@ function ProjectOverviewContent(props: {
     setIsSaving(true);
     void (async () => {
       const results = await Promise.all(
-        props.members.map((member) =>
-          updateProject({
+        props.members.map(async (member) => ({
+          member,
+          result: await updateProject({
             environmentId: member.environmentId,
             input: { projectId: member.id, title: nextName },
           }),
-        ),
+        })),
       );
       setIsSaving(false);
-      if (results.every((result) => result._tag !== "Failure")) setDraftName(null);
+      const failure = results.find(
+        (entry) => entry.result._tag === "Failure" && !isAtomCommandInterrupted(entry.result),
+      );
+      if (failure && failure.result._tag === "Failure") {
+        const error = squashAtomCommandFailure(failure.result);
+        Dialog.alert(
+          gt`Failed to update "${{ project: failure.member.title }}"`,
+          error instanceof Error
+            ? (errorDisplayMessage(error, m) ?? error.message)
+            : gt`An error occurred.`,
+        );
+      }
+      if (results.every((entry) => entry.result._tag !== "Failure")) setDraftName(null);
     })();
   };
 

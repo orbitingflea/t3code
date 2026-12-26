@@ -7781,6 +7781,127 @@
   "7691b8f075264bbf": [["count", "plural", { "one": ["Outils T3 recherchés ", ["count"], " fois"], "other": ["Outils T3 recherchés ", ["count"], " fois"] }]],
   "8da6d26f2524bdc3": [["count", "plural", { "one": ["Tentative de recherche d’outils T3 ", ["count"], " fois"], "other": ["Tentative de recherche d’outils T3 ", ["count"], " fois"] }]],
   "0bbbf11cb77ddc50": [["status", "select", { "completed": "Outils T3 recherchés", "declined": "Refus de rechercher des outils T3", "failed": "Impossible de rechercher des outils T3", "inProgress": "Recherche d’outils T3", "other": "Recherche d’outils T3", "stopped": "Arrêt de la recherche d’outils T3" }]],
+  "9b7e541a53e21785": [["status", "select", { "completed": "Pull request lue", "declined": "Refus de lire une pull request", "failed": "Impossible de lire une pull request", "inProgress": "Lecture d’une pull request", "other": "Lecture d’une pull request", "stopped": "Arrêt de la lecture d’une pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Pull requests listées", "declined": "Refus de lister les pull requests", "failed": "Impossible de lister les pull requests", "inProgress": "Listage des pull requests", "other": "Listage des pull requests", "stopped": "Arrêt du listage des pull requests" }]],
+  "02eb7667dcb3668d": [
+    ["status", "select", { "completed": "Pull request ouverte", "declined": "Refus d’ouvrir une pull request", "failed": "Impossible d’ouvrir une pull request", "inProgress": "Ouverture d’une pull request", "other": "Ouverture d’une pull request", "stopped": "Arrêt de l’ouverture d’une pull request" }]
+  ],
+  "420a16c86b9de959": [
+    [
+      "status",
+      "select",
+      { "completed": "Pull request mise à jour", "declined": "Refus de mettre à jour une pull request", "failed": "Impossible de mettre à jour une pull request", "inProgress": "Mise à jour d’une pull request", "other": "Mise à jour d’une pull request", "stopped": "Arrêt de la mise à jour d’une pull request" }
+    ]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      { "completed": "Réponse publiée sur une pull request", "declined": "Refus de répondre sur une pull request", "failed": "Impossible de répondre sur une pull request", "inProgress": "Réponse sur une pull request", "other": "Réponse sur une pull request", "stopped": "Arrêt de la réponse sur une pull request" }
+    ]
+  ],
+  "2476ab7e3e2ff862": [
+    ["status", "select", { "completed": "Pull request relue", "declined": "Refus de relire une pull request", "failed": "Impossible de relire une pull request", "inProgress": "Relecture d’une pull request", "other": "Relecture d’une pull request", "stopped": "Arrêt de la relecture d’une pull request" }]
+  ],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Journaux CI lus", "declined": "Refus de lire les journaux CI", "failed": "Impossible de lire les journaux CI", "inProgress": "Lecture des journaux CI", "other": "Lecture des journaux CI", "stopped": "Arrêt de la lecture des journaux CI" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "CI relancée", "declined": "Refus de relancer la CI", "failed": "Impossible de relancer la CI", "inProgress": "Relance de la CI", "other": "Relance de la CI", "stopped": "Arrêt de la relance de la CI" }]],
+  "fe96da435ad76e35": [
+    ["status", "select", { "completed": "Pull request fusionnée", "declined": "Refus de fusionner une pull request", "failed": "Impossible de fusionner une pull request", "inProgress": "Fusion d’une pull request", "other": "Fusion d’une pull request", "stopped": "Arrêt de la fusion d’une pull request" }]
+  ],
+  "d0e07449e1c50984": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Exécutions de workflow utilisées",
+        "declined": "Refus d’utiliser les exécutions de workflow",
+        "failed": "Impossible d’utiliser les exécutions de workflow",
+        "inProgress": "Utilisation des exécutions de workflow",
+        "other": "Utilisation des exécutions de workflow",
+        "stopped": "Arrêt de l’utilisation des exécutions de workflow"
+      }
+    ]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Résultat envoyé", "declined": "Refus d’envoyer le résultat", "failed": "Impossible d’envoyer le résultat", "inProgress": "Envoi du résultat", "other": "Envoi du résultat", "stopped": "Arrêt de l’envoi du résultat" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Déplacement de ce fil vers un autre environnement demandé",
+        "declined": "Refus de demander le déplacement de ce fil vers un autre environnement",
+        "failed": "Impossible de demander le déplacement de ce fil vers un autre environnement",
+        "inProgress": "Demande de déplacement de ce fil vers un autre environnement",
+        "other": "Demande de déplacement de ce fil vers un autre environnement",
+        "stopped": "Arrêt de la demande de déplacement de ce fil vers un autre environnement"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Widget de l’écran d’accueil défini",
+        "declined": "Refus de définir un widget de l’écran d’accueil",
+        "failed": "Impossible de définir un widget de l’écran d’accueil",
+        "inProgress": "Définition d’un widget de l’écran d’accueil",
+        "other": "Définition d’un widget de l’écran d’accueil",
+        "stopped": "Arrêt de la définition d’un widget de l’écran d’accueil"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Widgets de l’écran d’accueil listés",
+        "declined": "Refus de lister les widgets de l’écran d’accueil",
+        "failed": "Impossible de lister les widgets de l’écran d’accueil",
+        "inProgress": "Listage des widgets de l’écran d’accueil",
+        "other": "Listage des widgets de l’écran d’accueil",
+        "stopped": "Arrêt du listage des widgets de l’écran d’accueil"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Widget de l’écran d’accueil supprimé",
+        "declined": "Refus de supprimer un widget de l’écran d’accueil",
+        "failed": "Impossible de supprimer un widget de l’écran d’accueil",
+        "inProgress": "Suppression d’un widget de l’écran d’accueil",
+        "other": "Suppression d’un widget de l’écran d’accueil",
+        "stopped": "Arrêt de la suppression d’un widget de l’écran d’accueil"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Fil importé depuis un autre environnement",
+        "declined": "Refus d’importer un fil depuis un autre environnement",
+        "failed": "Impossible d’importer un fil depuis un autre environnement",
+        "inProgress": "Importation d’un fil depuis un autre environnement",
+        "other": "Importation d’un fil depuis un autre environnement",
+        "stopped": "Arrêt de l’importation d’un fil depuis un autre environnement"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Lu à voix haute", "declined": "Refus de lire à voix haute", "failed": "Impossible de lire à voix haute", "inProgress": "Lecture à voix haute", "other": "Lecture à voix haute", "stopped": "Arrêt de la lecture à voix haute" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Tableau de bord lu", "declined": "Refus de lire le tableau de bord", "failed": "Impossible de lire le tableau de bord", "inProgress": "Lecture du tableau de bord", "other": "Lecture du tableau de bord", "stopped": "Arrêt de la lecture du tableau de bord" }]],
+  "061e95b96fbb3548": [
+    [
+      "status",
+      "select",
+      { "completed": "Tableau de bord mis à jour", "declined": "Refus de mettre à jour le tableau de bord", "failed": "Impossible de mettre à jour le tableau de bord", "inProgress": "Mise à jour du tableau de bord", "other": "Mise à jour du tableau de bord", "stopped": "Arrêt de la mise à jour du tableau de bord" }
+    ]
+  ],
   "5743338afcf5b9ca": "Demandez à un agent dans T3 Code de créer un widget",
   "16c8e9fab922a117": "Ce widget a été supprimé",
   "78ec8705c8d14b46": "Mis à jour {time}",

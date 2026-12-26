@@ -12389,6 +12389,59 @@
   "7691b8f075264bbf": [["count", "plural", { "one": ["Searched T3 tools ", ["count"], " time"], "other": ["Searched T3 tools ", ["count"], " times"] }]],
   "8da6d26f2524bdc3": [["count", "plural", { "one": ["Tried to search T3 tools ", ["count"], " time"], "other": ["Tried to search T3 tools ", ["count"], " times"] }]],
   "0bbbf11cb77ddc50": [["status", "select", { "completed": "Searched T3 tools", "declined": "Declined to search T3 tools", "failed": "Failed to search T3 tools", "inProgress": "Searching T3 tools", "other": "Searching T3 tools", "stopped": "Stopped searching T3 tools" }]],
+  "9b7e541a53e21785": [["status", "select", { "completed": "Read a pull request", "declined": "Declined to read a pull request", "failed": "Failed to read a pull request", "inProgress": "Reading a pull request", "other": "Reading a pull request", "stopped": "Stopped reading a pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Listed pull requests", "declined": "Declined to list pull requests", "failed": "Failed to list pull requests", "inProgress": "Listing pull requests", "other": "Listing pull requests", "stopped": "Stopped listing pull requests" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Opened a pull request", "declined": "Declined to open a pull request", "failed": "Failed to open a pull request", "inProgress": "Opening a pull request", "other": "Opening a pull request", "stopped": "Stopped opening a pull request" }]],
+  "420a16c86b9de959": [["status", "select", { "completed": "Updated a pull request", "declined": "Declined to update a pull request", "failed": "Failed to update a pull request", "inProgress": "Updating a pull request", "other": "Updating a pull request", "stopped": "Stopped updating a pull request" }]],
+  "f5399cd769457a72": [
+    ["status", "select", { "completed": "Responded on a pull request", "declined": "Declined to respond on a pull request", "failed": "Failed to respond on a pull request", "inProgress": "Responding on a pull request", "other": "Responding on a pull request", "stopped": "Stopped responding on a pull request" }]
+  ],
+  "2476ab7e3e2ff862": [["status", "select", { "completed": "Reviewed a pull request", "declined": "Declined to review a pull request", "failed": "Failed to review a pull request", "inProgress": "Reviewing a pull request", "other": "Reviewing a pull request", "stopped": "Stopped reviewing a pull request" }]],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Read CI logs", "declined": "Declined to read CI logs", "failed": "Failed to read CI logs", "inProgress": "Reading CI logs", "other": "Reading CI logs", "stopped": "Stopped reading CI logs" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Re-ran CI", "declined": "Declined to re-run CI", "failed": "Failed to re-run CI", "inProgress": "Re-running CI", "other": "Re-running CI", "stopped": "Stopped re-running CI" }]],
+  "fe96da435ad76e35": [["status", "select", { "completed": "Merged a pull request", "declined": "Declined to merge a pull request", "failed": "Failed to merge a pull request", "inProgress": "Merging a pull request", "other": "Merging a pull request", "stopped": "Stopped merging a pull request" }]],
+  "d0e07449e1c50984": [["status", "select", { "completed": "Used workflow runs", "declined": "Declined to use workflow runs", "failed": "Failed to use workflow runs", "inProgress": "Using workflow runs", "other": "Using workflow runs", "stopped": "Stopped using workflow runs" }]],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Submitted the result", "declined": "Declined to submit the result", "failed": "Failed to submit the result", "inProgress": "Submitting the result", "other": "Submitting the result", "stopped": "Stopped submitting the result" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Asked to move this thread to another environment",
+        "declined": "Declined to ask to move this thread to another environment",
+        "failed": "Failed to ask to move this thread to another environment",
+        "inProgress": "Asking to move this thread to another environment",
+        "other": "Asking to move this thread to another environment",
+        "stopped": "Stopped asking to move this thread to another environment"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    ["status", "select", { "completed": "Set a Home Screen widget", "declined": "Declined to set a Home Screen widget", "failed": "Failed to set a Home Screen widget", "inProgress": "Setting a Home Screen widget", "other": "Setting a Home Screen widget", "stopped": "Stopped setting a Home Screen widget" }]
+  ],
+  "d9942401035785f8": [
+    ["status", "select", { "completed": "Listed Home Screen widgets", "declined": "Declined to list Home Screen widgets", "failed": "Failed to list Home Screen widgets", "inProgress": "Listing Home Screen widgets", "other": "Listing Home Screen widgets", "stopped": "Stopped listing Home Screen widgets" }]
+  ],
+  "7d81e12c573ee3cc": [
+    ["status", "select", { "completed": "Deleted a Home Screen widget", "declined": "Declined to delete a Home Screen widget", "failed": "Failed to delete a Home Screen widget", "inProgress": "Deleting a Home Screen widget", "other": "Deleting a Home Screen widget", "stopped": "Stopped deleting a Home Screen widget" }]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Imported a thread from another environment",
+        "declined": "Declined to import a thread from another environment",
+        "failed": "Failed to import a thread from another environment",
+        "inProgress": "Importing a thread from another environment",
+        "other": "Importing a thread from another environment",
+        "stopped": "Stopped importing a thread from another environment"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Spoke aloud", "declined": "Declined to speak aloud", "failed": "Failed to speak aloud", "inProgress": "Speaking aloud", "other": "Speaking aloud", "stopped": "Stopped speaking aloud" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Read the Dashboard", "declined": "Declined to read the Dashboard", "failed": "Failed to read the Dashboard", "inProgress": "Reading the Dashboard", "other": "Reading the Dashboard", "stopped": "Stopped reading the Dashboard" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "Updated the Dashboard", "declined": "Declined to update the Dashboard", "failed": "Failed to update the Dashboard", "inProgress": "Updating the Dashboard", "other": "Updating the Dashboard", "stopped": "Stopped updating the Dashboard" }]],
   "b4ed5e8267765416": [["count", "plural", { "one": ["Set a Home Screen widget ", ["count"], " time"], "other": ["Set Home Screen widgets ", ["count"], " times"] }]],
   "47aa325158f38dbc": [["count", "plural", { "one": ["Tried to set a Home Screen widget ", ["count"], " time"], "other": ["Tried to set Home Screen widgets ", ["count"], " times"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Listed Home Screen widgets ", ["count"], " time"], "other": ["Listed Home Screen widgets ", ["count"], " times"] }]],

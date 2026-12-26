@@ -1,6 +1,11 @@
+import { AssetAttachmentNotFoundError } from "@t3tools/contracts/assets";
 import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -11,16 +16,19 @@ const state = vi.hoisted(() => ({
   assetQuery: vi.fn(),
   executeQuery: vi.fn(),
   preparedConnectionAtom: null as unknown,
+  lastAtom: null as unknown,
 }));
 
 vi.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
 vi.mock("@effect/atom-react", () => ({
   useAtomMount: () => undefined,
   useAtomSubscribe: () => undefined,
-  useAtomValue: (atom: unknown) =>
-    atom === state.assetAtom
+  useAtomValue: (atom: unknown) => {
+    state.lastAtom = atom;
+    return atom === state.assetAtom
       ? AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 })
-      : AsyncResult.initial(false),
+      : AsyncResult.initial(false);
+  },
 }));
 vi.mock("./session", () => ({
   environmentSession: {
@@ -57,7 +65,8 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { useAssetUrlState } from "./assets";
+import { appAtomRegistry } from "./atom-registry";
+import { useAssetUrlState, useFreshAssetUrl } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -96,4 +105,30 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
+});
+
+it("surfaces server refusal errors from useFreshAssetUrl instead of asking to reconnect", async () => {
+  const attachment = { _tag: "attachment", attachmentId: "missing" } as const;
+  state.preparedConnectionAtom = Atom.make(Option.some({ httpBaseUrl: "https://host.test" }));
+  state.executeQuery.mockResolvedValue(
+    AsyncResult.failure(Cause.fail(new AssetAttachmentNotFoundError({ resource: attachment }))),
+  );
+  useFreshAssetUrl(environmentId, attachment, 0);
+  const atom = state.lastAtom as Atom.Atom<AsyncResult.AsyncResult<unknown, Error>>;
+  const registry = AtomRegistry.make();
+  const result = await new Promise<AsyncResult.AsyncResult<unknown, Error>>((resolve) => {
+    const cancel = registry.subscribe(
+      atom,
+      (value) => {
+        if (!AsyncResult.isInitial(value)) {
+          cancel();
+          resolve(value);
+        }
+      },
+      { immediate: true },
+    );
+  });
+  expect(AsyncResult.isFailure(result)).toBe(true);
+  expect(Option.getOrNull(AsyncResult.error(result))?.message).toBe("Attachment was not found.");
+  appAtomRegistry.reset();
 });
