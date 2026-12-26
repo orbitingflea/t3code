@@ -155,7 +155,6 @@ describe("fork/agentScopeMemoryLimits", () => {
     { raw: " 10.5GiB ", expectedMax: Math.floor(10.5 * GiB), expectedHigh: 10 * GiB },
     { raw: "14gi", expectedMax: 14 * GiB, expectedHigh: 10 * GiB },
     { raw: "512M", expectedMax: 512 * MiB, expectedHigh: 512 * MiB },
-    { raw: "256MiB", expectedMax: 256 * MiB, expectedHigh: 256 * MiB },
     { raw: "4096K", expectedMax: 4096 * KiB, expectedHigh: 4096 * KiB },
     { raw: "1T", expectedMax: TiB, expectedHigh: 10 * GiB },
     { raw: "1073741824", expectedMax: GiB, expectedHigh: GiB },

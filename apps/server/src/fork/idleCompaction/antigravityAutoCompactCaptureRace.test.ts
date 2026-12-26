@@ -350,6 +350,44 @@ const claimAndSettleCapture = Effect.fn("test.claimAndSettleCapture")(function* 
   }
 });
 
+const commitCaptureRunUpdate = Effect.fn("test.commitCaptureRunUpdate")(function* (input: {
+  readonly threadId: ThreadId;
+  readonly run: NonNullable<
+    Effect.Success<
+      ReturnType<Orchestrator.OrchestratorV2["Service"]["getThreadProjection"]>
+    >["runs"][number]
+  >;
+  readonly now: DateTime.Utc;
+  readonly eventIdPrefix: string;
+  readonly status: "completed" | "interrupted";
+}) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  yield* eventSink.commitCommand({
+    commandId: CommandId.make(`command:effect:checkpoint.capture:${input.run.id}`),
+    threadId: input.threadId,
+    commandType: "checkpoint.capture",
+    acceptedAt: input.now,
+    effects: [],
+    events: [
+      {
+        id: EventId.make(`${input.eventIdPrefix}:${input.run.id}`),
+        type: "run.updated",
+        threadId: input.threadId,
+        runId: input.run.id,
+        providerInstanceId: instanceId,
+        occurredAt: input.now,
+        payload: {
+          ...input.run,
+          status: input.status,
+          startedAt: input.now,
+          completedAt: input.now,
+          checkpointId: CheckpointId.make(`cp:${input.run.id}`),
+        },
+      },
+    ],
+  });
+});
+
 it.layer(layerTest)("Antigravity auto-compact window vs turn-end checkpoint capture", (it) => {
   it.effect(
     "dispatches /compact once turn-end checkpoint capture commits run.updated with checkpointId",
@@ -359,31 +397,12 @@ it.layer(layerTest)("Antigravity auto-compact window vs turn-end checkpoint capt
           "capture-succeeds",
           ({ threadId, run, captureEffectId, now }) =>
             Effect.gen(function* () {
-              const eventSink = yield* EventSink.EventSinkV2;
-              const checkpointId = CheckpointId.make(`cp:${run.id}`);
-              yield* eventSink.commitCommand({
-                commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
+              yield* commitCaptureRunUpdate({
                 threadId,
-                commandType: "checkpoint.capture",
-                acceptedAt: now,
-                effects: [],
-                events: [
-                  {
-                    id: EventId.make(`run-captured:${run.id}`),
-                    type: "run.updated",
-                    threadId,
-                    runId: run.id,
-                    providerInstanceId: instanceId,
-                    occurredAt: now,
-                    payload: {
-                      ...run,
-                      status: "completed",
-                      startedAt: now,
-                      completedAt: now,
-                      checkpointId,
-                    },
-                  },
-                ],
+                run,
+                now,
+                eventIdPrefix: "run-captured",
+                status: "completed",
               });
               yield* claimAndSettleCapture(captureEffectId, "succeed");
               return { emitsSecondCompletedRunUpdate: true };
@@ -430,30 +449,12 @@ it.layer(layerTest)("Antigravity auto-compact window vs turn-end checkpoint capt
           "stop-during-capture",
           ({ threadId, run, captureEffectId, now }) =>
             Effect.gen(function* () {
-              const eventSink = yield* EventSink.EventSinkV2;
-              yield* eventSink.commitCommand({
-                commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
+              yield* commitCaptureRunUpdate({
                 threadId,
-                commandType: "checkpoint.capture",
-                acceptedAt: now,
-                effects: [],
-                events: [
-                  {
-                    id: EventId.make(`run-interrupted:${run.id}`),
-                    type: "run.updated",
-                    threadId,
-                    runId: run.id,
-                    providerInstanceId: instanceId,
-                    occurredAt: now,
-                    payload: {
-                      ...run,
-                      status: "interrupted",
-                      startedAt: now,
-                      completedAt: now,
-                      checkpointId: CheckpointId.make(`cp:${run.id}`),
-                    },
-                  },
-                ],
+                run,
+                now,
+                eventIdPrefix: "run-interrupted",
+                status: "interrupted",
               });
               yield* claimAndSettleCapture(captureEffectId, "succeed");
               return { emitsSecondCompletedRunUpdate: false };
@@ -474,7 +475,6 @@ it.layer(layerTest)("Antigravity auto-compact window vs turn-end checkpoint capt
           ({ threadId, run, captureEffectId, now }) =>
             Effect.gen(function* () {
               const orchestrator = yield* Orchestrator.OrchestratorV2;
-              const eventSink = yield* EventSink.EventSinkV2;
               yield* orchestrator.dispatch({
                 type: "message.dispatch",
                 commandId: CommandId.make(`follow-up:${run.id}`),
@@ -486,29 +486,12 @@ it.layer(layerTest)("Antigravity auto-compact window vs turn-end checkpoint capt
                 creationSource: "web",
                 dispatchMode: { type: "queue_after_active" },
               });
-              yield* eventSink.commitCommand({
-                commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
+              yield* commitCaptureRunUpdate({
                 threadId,
-                commandType: "checkpoint.capture",
-                acceptedAt: now,
-                effects: [],
-                events: [
-                  {
-                    id: EventId.make(`run-captured-queued:${run.id}`),
-                    type: "run.updated",
-                    threadId,
-                    runId: run.id,
-                    providerInstanceId: instanceId,
-                    occurredAt: now,
-                    payload: {
-                      ...run,
-                      status: "completed",
-                      startedAt: now,
-                      completedAt: now,
-                      checkpointId: CheckpointId.make(`cp:${run.id}`),
-                    },
-                  },
-                ],
+                run,
+                now,
+                eventIdPrefix: "run-captured-queued",
+                status: "completed",
               });
               yield* claimAndSettleCapture(captureEffectId, "succeed");
               return { emitsSecondCompletedRunUpdate: true };

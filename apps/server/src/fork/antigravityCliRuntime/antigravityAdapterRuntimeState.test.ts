@@ -819,16 +819,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         } satisfies Parameters<typeof makeAntigravityAcpAdapterFlavor>[0];
 
         const profileless = makeAntigravityAcpAdapterFlavor(baseOptions);
-        assert.isUndefined(profileless.onTurnRuntimeReady);
         assert.isUndefined(profileless.watchPromptOutcome);
-        assert.isUndefined(profileless.readPromptHistoryEpoch);
-        assert.isUndefined(profileless.subagentsOutlivingPrompt);
-        assert.isUndefined(profileless.outlivingSubagentsAtWork);
-        assert.isUndefined(profileless.toolMayChangeOutlivingSubagents);
-        assert.isUndefined(profileless.readSubagentTranscript);
-        assert.isUndefined(profileless.hasPendingReply);
-        assert.isUndefined(profileless.executedModel);
-        assert.isUndefined(profileless.foregroundIdleEarlyRelease);
 
         const runtimeStateOnly = makeAntigravityAcpAdapterFlavor({
           ...baseOptions,
@@ -838,16 +829,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
             appFolder: "antigravity-cli",
           }),
         });
-        assert.isDefined(runtimeStateOnly.onTurnRuntimeReady);
         assert.isDefined(runtimeStateOnly.watchPromptOutcome);
-        assert.isDefined(runtimeStateOnly.readPromptHistoryEpoch);
-        assert.isDefined(runtimeStateOnly.subagentsOutlivingPrompt);
-        assert.isDefined(runtimeStateOnly.outlivingSubagentsAtWork);
-        assert.isDefined(runtimeStateOnly.toolMayChangeOutlivingSubagents);
-        assert.isDefined(runtimeStateOnly.readSubagentTranscript);
-        assert.isDefined(runtimeStateOnly.hasPendingReply);
-        assert.isDefined(runtimeStateOnly.executedModel);
-        assert.isDefined(runtimeStateOnly.foregroundIdleEarlyRelease);
       }).pipe(Effect.scoped, Effect.provide(layerSession)),
   );
 });

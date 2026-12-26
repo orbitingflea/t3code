@@ -83,7 +83,6 @@ interface ManagedCodeServer {
 
 export interface MakeCodeServerManagerOptions {
   readonly readyTimeoutMs?: number;
-  readonly readyPollIntervalMs?: number;
 }
 
 const configuredBinary = (env: NodeJS.ProcessEnv): string => {
@@ -106,7 +105,6 @@ const drainOutput = (child: ChildProcessSpawner.ChildProcessHandle) =>
 const probeCodeServerReady = Effect.fn("CodeServerManager.probeReady")(function* (
   httpClient: HttpClient.HttpClient,
   origin: string,
-  pollIntervalMs: number,
   timeoutMs: number,
 ): Effect.fn.Return<void, CodeServerStartError> {
   const probeUrl = `${origin}/healthz`;
@@ -132,7 +130,7 @@ const probeCodeServerReady = Effect.fn("CodeServerManager.probeReady")(function*
         message: `code-server did not become ready within ${timeoutMs} ms.`,
       });
     }
-    yield* Effect.sleep(Duration.millis(pollIntervalMs));
+    yield* Effect.sleep(Duration.millis(READY_POLL_INTERVAL_MS));
   }
 });
 
@@ -149,7 +147,6 @@ const make = Effect.fn("CodeServerManager.make")(function* (
   const runningRef = yield* Ref.make<ManagedCodeServer | null>(null);
 
   const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
-  const readyPollIntervalMs = options.readyPollIntervalMs ?? READY_POLL_INTERVAL_MS;
 
   const resolveBinary = (binary: string, env: NodeJS.ProcessEnv) =>
     resolveCommandPath(binary, { env }).pipe(
@@ -213,15 +210,10 @@ const make = Effect.fn("CodeServerManager.make")(function* (
         )
         .pipe(
           Effect.provideService(Scope.Scope, childScope),
-          Effect.catchReason("PlatformError", "NotFound", () =>
-            Effect.fail(new CodeServerNotInstalledError({ binary })),
-          ),
-          Effect.catchReason("PlatformError", "PermissionDenied", () =>
-            Effect.fail(new CodeServerNotInstalledError({ binary })),
-          ),
           Effect.mapError((cause) =>
-            cause._tag === "CodeServerNotInstalledError"
-              ? cause
+            cause._tag === "PlatformError" &&
+            (cause.reason._tag === "NotFound" || cause.reason._tag === "PermissionDenied")
+              ? new CodeServerNotInstalledError({ binary })
               : new CodeServerStartError({
                   message: "Failed to start code-server.",
                   cause,
@@ -247,10 +239,7 @@ const make = Effect.fn("CodeServerManager.make")(function* (
           ),
         ),
       );
-      yield* Effect.raceFirst(
-        probeCodeServerReady(httpClient, origin, readyPollIntervalMs, readyTimeoutMs),
-        earlyExit,
-      );
+      yield* Effect.raceFirst(probeCodeServerReady(httpClient, origin, readyTimeoutMs), earlyExit);
       const managed: ManagedCodeServer = { origin, child, scope: childScope, exited };
       yield* Ref.set(runningRef, managed);
       yield* Effect.forkIn(
@@ -305,8 +294,6 @@ const make = Effect.fn("CodeServerManager.make")(function* (
       );
     },
   );
-
-  yield* Effect.addFinalizer(() => Ref.set(runningRef, null));
 
   return CodeServerManager.of({ status, ensureUpstreamBaseUrl });
 });
