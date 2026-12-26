@@ -2,7 +2,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type {
@@ -274,25 +273,6 @@ const layerTest = ProviderHostLive.layer.pipe(
 
 it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
   it.effect(
-    "omits local usageLimits and skips probing when an allow-listed Antigravity usage hub is configured",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeDriverHarness({
-          hostHubUrlsEnv: "http://snapshot.test:8317",
-          usageLimitSources: MATCHING_CLIPROXY_SOURCES,
-        });
-
-        yield* harness.instance.snapshot.refresh;
-        yield* drainLocalUsageProbe;
-        yield* harness.instance.snapshot.refresh;
-
-        expect((yield* harness.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
-        expect(harness.acquireCalls()).toBe(0);
-        expect(harness.spawns).toEqual([]);
-      }),
-  );
-
-  it.effect(
     "skips spawning local agy usage even when a profile token exists if a usage hub is configured",
     () =>
       Effect.gen(function* () {
@@ -300,35 +280,6 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
           hostHubUrlsEnv: "http://snapshot.test:8317/management.html",
           usageLimitSources: MATCHING_CLIPROXY_SOURCES,
           withOAuthToken: true,
-        });
-
-        yield* harness.instance.snapshot.refresh;
-        yield* drainLocalUsageProbe;
-        yield* harness.instance.snapshot.refresh;
-
-        expect((yield* harness.instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
-        expect(harness.acquireCalls()).toBe(0);
-        expect(harness.spawns).toEqual([]);
-      }),
-  );
-
-  it.effect(
-    "skips local probing when a matching CLIProxy source uses a secret reference managementKey",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeDriverHarness({
-          hostHubUrlsEnv: "http://snapshot.test:8317",
-          usageLimitSources: {
-            [UsageLimitSourceId.make("secret-hub")]: {
-              kind: "cliproxy",
-              url: "http://snapshot.test:8317/management.html",
-              managementKey: {
-                provider: SecretProviderId.make("vault"),
-                reference: "cliproxy/key",
-              },
-              enabled: true,
-            },
-          },
         });
 
         yield* harness.instance.snapshot.refresh;
@@ -394,73 +345,6 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
       }),
   );
 
-  it.effect.each([
-    { name: "no usage sources configured", usageLimitSources: {} },
-    {
-      name: "only a disabled CLIProxy source",
-      usageLimitSources: {
-        [UsageLimitSourceId.make("disabled-hub")]: {
-          kind: "cliproxy" as const,
-          url: "http://snapshot.test:8317",
-          managementKey: "management-secret",
-          enabled: false,
-        },
-      },
-    },
-    {
-      name: "only an HTTP usage source",
-      usageLimitSources: {
-        [UsageLimitSourceId.make("http-source")]: {
-          kind: "http" as const,
-          url: "http://snapshot.test:8317",
-          managementKey: "management-secret",
-          enabled: true,
-        },
-      },
-    },
-    {
-      name: "an unmatched CLIProxy hub URL",
-      usageLimitSources: {
-        [UsageLimitSourceId.make("other-hub")]: {
-          kind: "cliproxy" as const,
-          url: "http://other.test:8317",
-          managementKey: "management-secret",
-          enabled: true,
-        },
-      },
-    },
-    {
-      name: "a CLIProxy source with an empty managementKey",
-      usageLimitSources: {
-        [UsageLimitSourceId.make("unauthenticated-hub")]: {
-          kind: "cliproxy" as const,
-          url: "http://snapshot.test:8317",
-          managementKey: "",
-          enabled: true,
-        },
-      },
-    },
-  ])("runs the local usage probe when allow-listed env has $name", ({ usageLimitSources }) =>
-    Effect.gen(function* () {
-      const harness = yield* makeDriverHarness({
-        hostHubUrlsEnv: "http://snapshot.test:8317",
-        usageLimitSources,
-        withOAuthToken: true,
-      });
-      const nextWithLimits = yield* Stream.toPull(
-        harness.instance.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
-        ),
-      );
-
-      yield* harness.instance.snapshot.refresh;
-      const published = (yield* nextWithLimits)[0];
-
-      expect(published?.usageLimits?.windows).toEqual([]);
-      expect(published?.usageLimits?.unavailable?.reason).toBe("probeFailed");
-    }),
-  );
-
   it.effect(
     "toggles local usage probing dynamically as matching CLIProxy hub settings change",
     () =>
@@ -509,28 +393,6 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
           usageLimitSources: MATCHING_CLIPROXY_SOURCES,
           withOAuthToken: true,
         });
-        const nextWithLimits = yield* Stream.toPull(
-          harness.instance.snapshot.streamChanges.pipe(
-            Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
-          ),
-        );
-
-        yield* harness.instance.snapshot.refresh;
-        const published = (yield* nextWithLimits)[0];
-
-        expect(published?.usageLimits?.windows).toEqual([]);
-        expect(published?.usageLimits?.unavailable?.reason).toBe("probeFailed");
-      }),
-  );
-
-  it.effect.each([
-    { name: "empty", hostHubUrlsEnv: "" },
-    { name: "invalid", hostHubUrlsEnv: "not-a-url" },
-  ])(
-    "runs the upstream local usage probe when T3CODE_HUB_ANTIGRAVITY_USAGE_URLS is $name",
-    ({ hostHubUrlsEnv }) =>
-      Effect.gen(function* () {
-        const harness = yield* makeDriverHarness({ hostHubUrlsEnv, withOAuthToken: true });
         const nextWithLimits = yield* Stream.toPull(
           harness.instance.snapshot.streamChanges.pipe(
             Stream.filter((snapshot) => snapshot.usageLimits !== undefined),

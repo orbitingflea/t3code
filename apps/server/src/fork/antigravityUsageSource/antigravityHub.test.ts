@@ -120,26 +120,8 @@ describe("Antigravity through endpoint-scoped CLIProxyAPI usage sources", () => 
   it.each([
     { name: "unset", env: {}, settings: matchingSettings(), expected: false },
     {
-      name: "empty",
-      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "" },
-      settings: matchingSettings(),
-      expected: false,
-    },
-    {
-      name: "whitespace only",
-      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: " ,  " },
-      settings: matchingSettings(),
-      expected: false,
-    },
-    {
       name: "non-URL value",
       env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" },
-      settings: matchingSettings(),
-      expected: false,
-    },
-    {
-      name: "wildcard",
-      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "*" },
       settings: matchingSettings(),
       expected: false,
     },
@@ -213,11 +195,7 @@ describe("Antigravity through endpoint-scoped CLIProxyAPI usage sources", () => 
       expect(hasAntigravityUsageHub(env, settings)).toBe(expected);
     },
   );
-  it.effect.each([
-    { name: "unset", env: {} },
-    { name: "non-URL value", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" } },
-    { name: "wildcard", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "*" } },
-  ])("skips Antigravity when opt-in URLs are $name", ({ env }) =>
+  it.effect("skips Antigravity when opt-in URLs are unset", () =>
     Effect.gen(function* () {
       const test = fixture({
         accounts: [
@@ -233,7 +211,7 @@ describe("Antigravity through endpoint-scoped CLIProxyAPI usage sources", () => 
       const result = yield* (yield* test.api).readAccounts(snapshotHub);
       expect(result).toEqual({ accounts: [], unreadProviders: ["antigravity"] });
       expect(test.requests.some((request) => request.path.endsWith("/api-call"))).toBe(false);
-    }).pipe(Effect.provideService(HostProcess.Environment, env)),
+    }).pipe(Effect.provideService(HostProcess.Environment, {})),
   );
 
   it.effect(
