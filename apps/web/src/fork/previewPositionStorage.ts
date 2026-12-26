@@ -396,7 +396,6 @@ export function restoreCodeScroll(
 }
 
 const pendingCodeRestores = new WeakMap<CodeScrollState, number>();
-const observedCodeScrollTops = new WeakMap<CodeScrollState, number>();
 
 /** Saves the code view's current offset on unmount before a pending scroll event fires. */
 export function saveCodeScroll(
@@ -404,16 +403,15 @@ export function saveCodeScroll(
   state: CodeScrollState,
   revealLine: number | null,
   revealRequestId: number,
+  previousScrollTop: number,
 ): void {
   const pendingScrollTop = pendingCodeRestores.get(state);
-  const observedScrollTop = observedCodeScrollTops.get(state);
   pendingCodeRestores.delete(state);
-  observedCodeScrollTops.delete(state);
   if (pendingScrollTop !== undefined && state.scrollTop === 0) {
     state.scrollTop = pendingScrollTop;
     return;
   }
-  if (observedScrollTop === undefined || state.scrollTop === observedScrollTop) return;
+  if (state.scrollTop === previousScrollTop) return;
   codeScrollPositions.set(positionKey, {
     scrollTop: state.scrollTop,
     handledRevealKey:
@@ -445,7 +443,6 @@ export function trackCodeScroll(
     const revealPending = revealLine !== null && state.handledRequestId !== revealRequestId;
     if (revealPending || container.scrollTop !== 0) {
       pendingCodeRestores.delete(state);
-      if (revealPending) observedCodeScrollTops.set(state, container.scrollTop);
     } else {
       state.scrollTop = savedScrollTop;
       const restoreScroll = (attempt: number) => {
@@ -458,7 +455,6 @@ export function trackCodeScroll(
             pendingCodeRestores.delete(state);
             container.scrollTop = savedScrollTop;
             state.scrollTop = container.scrollTop;
-            observedCodeScrollTops.set(state, state.scrollTop);
           } else if (attempt < RESTORE_MAX_ATTEMPTS) {
             restoreScroll(attempt + 1);
           }
@@ -468,15 +464,10 @@ export function trackCodeScroll(
     }
   }
 
-  if (!observedCodeScrollTops.has(state)) {
-    observedCodeScrollTops.set(state, pendingCodeRestores.get(state) ?? container.scrollTop);
-  }
-
   container.onscroll = () => {
     const { scrollTop } = container;
     if (state.scrollContainer !== container || state.restoreFrameId !== null) return;
     pendingCodeRestores.delete(state);
-    observedCodeScrollTops.set(state, scrollTop);
     if (scrollTop === state.scrollTop) return;
     state.scrollTop = scrollTop;
     codeScrollPositions.set(positionKey, {

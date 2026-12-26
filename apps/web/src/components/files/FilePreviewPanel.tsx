@@ -815,13 +815,14 @@ function useFileLineReveal(
       // A view torn down before its restore ran never showed the saved offset, so keep it.
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
+      const previousScrollTop = state.scrollTop;
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
       }
-      saveCodeScroll(positionKey, state, revealLine, revealRequestId);
+      saveCodeScroll(positionKey, state, revealLine, revealRequestId, previousScrollTop);
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
