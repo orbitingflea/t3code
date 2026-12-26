@@ -9,7 +9,6 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { TreeChatCreateThreadInput } from "@t3tools/contracts/fork/treeChat";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
@@ -24,7 +23,6 @@ import { resolveCompatibleRuntimeMode } from "../components/chat/runtimeModeConf
 import { resolveComposerProviderModel } from "../components/chat/useComposerProviderModel";
 import {
   checkoutPullRequestUrlToLink,
-  DraftId,
   type ComposerThreadDraftState,
   type DraftThreadState,
 } from "../composerDraftStore";
@@ -48,21 +46,6 @@ export interface ForkComposerSendConfig {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-}
-
-export function findLocalDraftThreadId(
-  draftThreadsByThreadKey: Record<string, DraftThreadState>,
-  threadRef: ScopedThreadRef,
-): DraftId | null {
-  for (const [draftId, draftThread] of Object.entries(draftThreadsByThreadKey)) {
-    if (
-      draftThread.environmentId === threadRef.environmentId &&
-      draftThread.threadId === threadRef.threadId
-    ) {
-      return DraftId.make(draftId);
-    }
-  }
-  return null;
 }
 
 const projectHasRepositoryAtom = Atom.family((projectKey: string) =>

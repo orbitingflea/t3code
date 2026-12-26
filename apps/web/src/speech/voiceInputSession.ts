@@ -270,7 +270,11 @@ export class VoiceInputSession {
       prepareToRecordAsync: (signal?: AbortSignal) =>
         platform.recorder.prepareToRecordAsync(signal),
       record: () => platform.recorder.record(),
-      stop: () => platform.recorder.stop().finally(() => this.releaseMicrophone()),
+      stop: () => {
+        const claim = this.microphone;
+        this.microphone = null;
+        return platform.recorder.stop().finally(() => this.releaseMicrophone(claim));
+      },
     };
     this.controller = new VoiceInputController({
       retryFailedRecording: true,
@@ -488,8 +492,9 @@ export class VoiceInputSession {
     this.activityListeners.clear();
   }
 
-  private releaseMicrophone(): void {
-    void this.microphone?.then((release) => release?.());
+  private releaseMicrophone(claim = this.microphone): void {
+    if (this.microphone === claim) this.microphone = null;
+    void claim?.then((release) => release?.());
   }
 
   private publish(snapshot: VoiceInputSessionSnapshot): void {
