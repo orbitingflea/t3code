@@ -103,7 +103,27 @@ describe("selectQuotaForecast", () => {
       DEFAULT_QUOTA_FORECAST_PREFERENCES,
       noBudgets,
     );
+    expect(beforeWeekly.key).toBe("claude");
     expect(beforeWeekly.keyToSave).toBeNull();
+
+    const codexFiveHourOnly = makeProvider("codex", [FIVE_HOUR_WINDOW]);
+    const onlyCodexFiveHour = new Map([[envId, makePresentation("Local", [codexFiveHourOnly])]]);
+    const gcpBudget = { environmentId: envId, budget: makeBudget("gcp", "Local Billing") };
+    const codexBeforeWeekly = selectQuotaForecast(
+      onlyCodexFiveHour,
+      DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      { envIds: [envId], budgets: [gcpBudget], loading: false },
+    );
+    expect(codexBeforeWeekly.key).toBe("codex");
+    expect(codexBeforeWeekly.keyToSave).toBeNull();
+
+    const budgetOnly = selectQuotaForecast(
+      new Map([[envId, makePresentation("Local", [])]]),
+      DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      { envIds: [envId], budgets: [gcpBudget], loading: false },
+    );
+    expect(budgetOnly.key).toBe("budget:env-1:gcp");
+    expect(budgetOnly.keyToSave).toBe("budget:env-1:gcp");
 
     const fiveHourSelected = selectQuotaForecast(
       onlyFiveHour,

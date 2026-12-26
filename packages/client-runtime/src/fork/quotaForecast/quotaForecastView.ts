@@ -3,6 +3,7 @@ import type {
   GetQuotaForecastHistoryResult,
   QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
@@ -131,10 +132,13 @@ export function selectQuotaForecast(
   { budgets, loading }: QuotaForecastBudgets,
 ) {
   const horizon = HORIZON_BY_LABEL[preferences.horizon];
+  const accounts = collectLimitAccounts(presentations);
   const available = FORECAST_PROVIDERS.find(
-    (item) =>
-      extractLiveForecastAccounts(presentations, item.id, horizon.windowKind, undefined, 0).length >
-      0,
+    (p) =>
+      extractLiveForecastAccounts(presentations, p.id, horizon.windowKind, undefined, 0).length > 0,
+  )?.id;
+  const anyProvider = FORECAST_PROVIDERS.find((item) =>
+    accounts.some((account) => account.driver === item.driver && !account.limits.unavailable),
   )?.id;
   const { provider: saved } = preferences;
   const savedIsBudget = saved?.startsWith(BUDGET_KEY_PREFIX) === true;
@@ -150,7 +154,7 @@ export function selectQuotaForecast(
       savedBudgetEnvKey.startsWith(`${encodeURIComponent(id)}:`),
     );
   const waitingForBudget = savedBudgetMissing && savedBudgetInScope && loading;
-  const firstKey = available ?? (budgets[0] ? budgetKey(budgets[0]) : null);
+  const firstKey = available ?? (anyProvider || !budgets[0] ? null : budgetKey(budgets[0]));
   const key =
     (savedBudget
       ? budgetKey(savedBudget)
@@ -158,6 +162,7 @@ export function selectQuotaForecast(
         ? null
         : saved) ??
     firstKey ??
+    anyProvider ??
     "claude";
   const duplicateBudgetLabels = new Set(
     budgets

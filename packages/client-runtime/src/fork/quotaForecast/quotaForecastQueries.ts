@@ -94,13 +94,12 @@ export function createQuotaForecastQueries<R, ER>(
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
   ) => {
-    const poolSources = Object.entries(
+    const sources = Object.entries(
       presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
     )
       .filter(([, s]) => s.enabled && s.kind === "pool")
-      .map(([id, s]) => JSON.stringify([id, s.url]))
-      .sort();
-    return historyQueryAtom({ environmentId, input: { ...input, poolSources } });
+      .map(([id, s]) => JSON.stringify([id, s.url]));
+    return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
   };
 
   const environmentBudgetsAtom = createEnvironmentQueryAtomFamily(runtime, {
@@ -125,13 +124,16 @@ export function createQuotaForecastQueries<R, ER>(
     return Atom.make((get): QuotaForecastBudgets => {
       const envIds: EnvironmentId[] = [];
       const disconnected: EnvironmentId[] = [];
+      let loading = false;
       for (const [environmentId, presentation] of get(presentationsAtom)) {
         if (allowed !== null && !allowed.has(environmentId)) continue;
+        const { phase } = presentation.connection;
+        loading ||=
+          phase === "connecting" || (phase === "connected" && presentation.serverConfig === null);
         if (presentation.serverConfig === null) continue;
-        (presentation.connection.phase === "connected" ? envIds : disconnected).push(environmentId);
+        (phase === "connected" ? envIds : disconnected).push(environmentId);
       }
       const budgets: QuotaForecastBudgetEntry[] = [];
-      let loading = false;
       for (const environmentId of [...envIds, ...disconnected]) {
         const result = get(environmentBudgetsAtom({ environmentId, input: environmentId }));
         const data = AsyncResult.getOrElse(result, () => null);

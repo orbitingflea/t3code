@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   QUOTA_FORECAST_WS_METHODS,
+  type GetQuotaForecastBudgetsResult,
   type GetQuotaForecastHistoryResult,
 } from "@t3tools/contracts/fork/quotaForecast";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
@@ -12,6 +13,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
@@ -29,6 +31,7 @@ import type { EnvironmentPresentationWithProviders } from "../../state/presentat
 import { EnvironmentQueryStore } from "../../state/queryPersistence.ts";
 import { awaitAtomResult } from "../../state/runtime.ts";
 import { createQuotaForecastQueries } from "./quotaForecastQueries.ts";
+import { DEFAULT_QUOTA_FORECAST_PREFERENCES, selectQuotaForecast } from "./quotaForecastView.ts";
 
 const ENV_ID = EnvironmentId.make("env-forecast");
 const QUERY_INPUT = { lookbackSeconds: 172_800, stepSeconds: 1_800 } as const;
@@ -308,4 +311,101 @@ describe("quotaForecastQueries", () => {
         }
       }),
   );
+
+  it("treats connecting or config-less environments as loading for legacy budget keys", () => {
+    const firstEnvId = EnvironmentId.make("env-first");
+    const secondEnvId = EnvironmentId.make("env-second");
+    const makeBudgetResult = (label: string): GetQuotaForecastBudgetsResult => ({
+      now: NOW_SECONDS,
+      budgets: [
+        {
+          id: "gcp",
+          label: "GCP",
+          currency: "USD",
+          periodLabel: "2030-06 (PT)",
+          periodStartAt: "2030-06-01T07:00:00Z",
+          periodEndAt: "2030-07-01T07:00:00Z",
+          checkedAt: "2030-06-15T12:00:00Z",
+          billingEnabled: true,
+          accounts: [{ id: "acct", label, active: true, spent: 10, cap: 100 }],
+          points: [],
+        },
+      ],
+    });
+    const makeEnvPresentation = (
+      label: string,
+      phase: SupervisorConnectionState["phase"],
+      withConfig: boolean,
+    ) =>
+      ({
+        entry: { target: { _tag: "PrimaryConnectionTarget", label } },
+        connection: { phase },
+        serverConfig: withConfig ? { providers: [], settings: { usageLimitSources: {} } } : null,
+        refusedRouteIds: [],
+      }) as unknown as EnvironmentPresentationWithProviders;
+
+    const connectingMap = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [firstEnvId, makeEnvPresentation("First", "connecting", false)],
+      [secondEnvId, makeEnvPresentation("Second", "connected", true)],
+    ]);
+    const presentationsAtom =
+      Atom.make<ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>>(connectingMap);
+    const runtime = Atom.runtime(
+      Layer.empty as unknown as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const queries = createQuotaForecastQueries(runtime, presentationsAtom);
+    const firstBudgetsAtom = queries.environmentBudgetsAtom({
+      environmentId: firstEnvId,
+      input: firstEnvId,
+    });
+    const secondBudgetsAtom = queries.environmentBudgetsAtom({
+      environmentId: secondEnvId,
+      input: secondEnvId,
+    });
+    const registry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(firstBudgetsAtom, AsyncResult.success(makeBudgetResult("First"))),
+        Atom.initialValue(secondBudgetsAtom, AsyncResult.success(makeBudgetResult("Second"))),
+      ],
+    });
+    try {
+      registry.mount(firstBudgetsAtom);
+      registry.mount(secondBudgetsAtom);
+      const legacyPrefs = { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, provider: "budget:gcp" };
+
+      const whileConnecting = registry.get(queries.budgetsAtom);
+      expect(whileConnecting.loading).toBe(true);
+      const selConnecting = selectQuotaForecast(connectingMap, legacyPrefs, whileConnecting);
+      expect(selConnecting.waitingForBudget).toBe(true);
+      expect(selConnecting.keyToSave).toBe("budget:gcp");
+
+      const connectedWithoutConfig = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+        [firstEnvId, makeEnvPresentation("First", "connected", false)],
+        [secondEnvId, makeEnvPresentation("Second", "connected", true)],
+      ]);
+      registry.set(presentationsAtom, connectedWithoutConfig);
+      expect(registry.get(queries.budgetsAtom).loading).toBe(true);
+
+      const connectedMap = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+        [firstEnvId, makeEnvPresentation("First", "connected", true)],
+        [secondEnvId, makeEnvPresentation("Second", "connected", true)],
+      ]);
+      registry.set(presentationsAtom, connectedMap);
+      const afterConnected = registry.get(queries.budgetsAtom);
+      expect(afterConnected.loading).toBe(false);
+      const selConnected = selectQuotaForecast(connectedMap, legacyPrefs, afterConnected);
+      expect(selConnected.waitingForBudget).toBe(false);
+      expect(selConnected.key).toBe("budget:env-first:gcp");
+      expect(selConnected.keyToSave).toBe("budget:env-first:gcp");
+
+      const offlineMap = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+        [firstEnvId, makeEnvPresentation("First", "offline", false)],
+        [secondEnvId, makeEnvPresentation("Second", "connected", true)],
+      ]);
+      registry.set(presentationsAtom, offlineMap);
+      expect(registry.get(queries.budgetsAtom).loading).toBe(false);
+    } finally {
+      registry.dispose();
+    }
+  });
 });
