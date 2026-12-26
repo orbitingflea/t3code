@@ -162,6 +162,15 @@ function makeTestLayer(options?: {
   return Layer.provideMerge(serviceLayer, sqliteLayer);
 }
 
+it.effect("rejects tree reads, outlines, and exports when Tree Chat is disabled", () =>
+  Effect.gen(function* () {
+    const service = yield* TreeChatService.TreeChatService;
+    expect((yield* Effect.flip(service.getTree(threadId))).code).toBe("disabled");
+    expect((yield* Effect.flip(service.getOutline({ threadId }))).code).toBe("disabled");
+    expect((yield* Effect.flip(service.exportMarkdown({ threadId }))).code).toBe("disabled");
+  }).pipe(Effect.provide(makeTestLayer({ enabled: false }))),
+);
+
 it.effect(
   "persists roots, siblings, edit-as-sibling, multi-parent merge, and dispatches silent user triggers",
   () => {
