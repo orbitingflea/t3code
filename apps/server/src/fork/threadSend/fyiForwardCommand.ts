@@ -11,9 +11,7 @@ export const FyiForwardCommand = Context.Reference<string | undefined>(
 );
 
 /** Captures the trimmed forwarder command and strips every case-variant key from `env`. */
-export function captureAndStripFyiForwardCommandFromEnv(
-  env: NodeJS.ProcessEnv,
-): string | undefined {
+function captureAndStripFyiForwardCommandFromEnv(env: NodeJS.ProcessEnv): string | undefined {
   let exact: string | undefined;
   let fallback: string | undefined;
   for (const key of Object.keys(env)) {

@@ -1,4 +1,5 @@
 import {
+  isHiddenSilentUserMessage,
   isSilentTriggerMessageId,
   SILENT_TRIGGER_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts/fork/threadSendOptions";
@@ -13,12 +14,9 @@ import type * as SqlClient from "effect/sql/SqlClient";
 export const isSilentTriggerUserItem = (item: OrchestrationV2TurnItem): boolean =>
   item.type === "user_message" && isSilentTriggerMessageId(item.messageId);
 
-const isSilentTriggerUserMessage = (message: OrchestrationV2ConversationMessage): boolean =>
-  message.role === "user" && isSilentTriggerMessageId(message.id);
-
 export const isGuestVisibleStoredEvent = (stored: OrchestrationV2StoredEvent): boolean => {
   const { event } = stored;
-  if (event.type === "message.updated") return !isSilentTriggerUserMessage(event.payload);
+  if (event.type === "message.updated") return !isHiddenSilentUserMessage(event.payload);
   if (event.type === "turn-item.updated") return !isSilentTriggerUserItem(event.payload);
   return true;
 };
@@ -27,7 +25,7 @@ export function filterGuestOpeningSnapshot<
   Snapshot extends { readonly projection: OrchestrationV2ThreadProjection },
 >(snapshot: Snapshot): Snapshot {
   const { projection } = snapshot;
-  const messages = projection.messages.filter((message) => !isSilentTriggerUserMessage(message));
+  const messages = projection.messages.filter((message) => !isHiddenSilentUserMessage(message));
   const turnItems = projection.turnItems.filter((item) => !isSilentTriggerUserItem(item));
   const visibleTurnItems = projection.visibleTurnItems
     .filter((row) => !isSilentTriggerUserItem(row.item))
@@ -59,7 +57,7 @@ export function filterGuestHistoryItems<Row extends { readonly item: Orchestrati
 export function visibleGuestMessages(
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
 ): ReadonlyArray<OrchestrationV2ConversationMessage> {
-  return messages.filter((message) => !isSilentTriggerUserMessage(message));
+  return messages.filter((message) => !isHiddenSilentUserMessage(message));
 }
 
 export const silentTriggerIndexedMessageGuardSql = (sql: SqlClient.SqlClient, row = "messages") =>

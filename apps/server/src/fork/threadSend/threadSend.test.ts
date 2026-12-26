@@ -374,72 +374,51 @@ describe("threadSend options & pure helpers", () => {
     expect(
       idleOnlyDispatchRefusal(cmd, baseProjection(), { ...okCtx, providerEnabled: false }),
     ).toBe("provider_disabled");
+    const makeUsageLimitProjection = (runId: string, resetAt: string) =>
+      baseProjection({
+        runs: [makeRun(runId, "failed")],
+        turnItems: [
+          {
+            id: TurnItemId.make(`err-${runId}`),
+            threadId: ThreadId.make("thread:idle-only"),
+            runId: RunId.make(runId),
+            nodeId: NodeId.make(`node:${runId}`),
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            type: "error",
+            status: "failed",
+            title: "Rate limit",
+            startedAt: baseNow,
+            completedAt: baseNow,
+            updatedAt: baseNow,
+            message: "Rate limited",
+            failure: { class: "usage_limit", retryable: true, resetAt },
+          } as never,
+        ],
+      });
+    const activeUsageLimit = makeUsageLimitProjection("r-limit", "2026-12-04T13:00:00.000Z");
+    expect(idleOnlyDispatchRefusal(cmd, activeUsageLimit, okCtx)).toBe("usage_limit");
+    // Switching away from the rate-limited provider via modelSelection is not blocked.
     expect(
       idleOnlyDispatchRefusal(
-        cmd,
-        baseProjection({
-          runs: [makeRun("r-limit", "failed")],
-          turnItems: [
-            {
-              id: TurnItemId.make("err-1"),
-              threadId: ThreadId.make("thread:idle-only"),
-              runId: RunId.make("r-limit"),
-              nodeId: NodeId.make("node:r-limit"),
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              type: "error",
-              status: "failed",
-              title: "Rate limit",
-              startedAt: baseNow,
-              completedAt: baseNow,
-              updatedAt: baseNow,
-              message: "Rate limited",
-              failure: {
-                class: "usage_limit",
-                retryable: true,
-                resetAt: "2026-12-04T13:00:00.000Z",
-              },
-            } as never,
-          ],
+        baseDispatchCommand({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-sonnet-4-6",
+          },
         }),
+        activeUsageLimit,
         okCtx,
       ),
-    ).toBe("usage_limit");
+    ).toBeUndefined();
     // Expired usage limit no longer blocks.
     expect(
       idleOnlyDispatchRefusal(
         cmd,
-        baseProjection({
-          runs: [makeRun("r-limit-old", "failed")],
-          turnItems: [
-            {
-              id: TurnItemId.make("err-old"),
-              threadId: ThreadId.make("thread:idle-only"),
-              runId: RunId.make("r-limit-old"),
-              nodeId: NodeId.make("node:r-limit-old"),
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              type: "error",
-              status: "failed",
-              title: "Rate limit",
-              startedAt: baseNow,
-              completedAt: baseNow,
-              updatedAt: baseNow,
-              message: "Rate limited",
-              failure: {
-                class: "usage_limit",
-                retryable: true,
-                resetAt: "2026-12-04T11:00:00.000Z",
-              },
-            } as never,
-          ],
-        }),
+        makeUsageLimitProjection("r-limit-old", "2026-12-04T11:00:00.000Z"),
         okCtx,
       ),
     ).toBeUndefined();

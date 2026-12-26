@@ -59,11 +59,8 @@ import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { forkParked } from "../../serverActivation.ts";
-import {
-  canForwardFyiToThread,
-  forwardFyi,
-  FyiForwardCommand,
-} from "../threadSend/fyiForwarder.ts";
+import { FyiForwardCommand } from "../threadSend/fyiForwardCommand.ts";
+import { canForwardFyiToThread, forwardFyi } from "../threadSend/fyiForwarder.ts";
 import { isTreeChatPanelEnvEnabled } from "./treeChatCapability.ts";
 import {
   buildTreeChatOutline,
