@@ -441,7 +441,7 @@ describe("YourBrowsersView", () => {
     ]);
   });
 
-  it("prefers appName over overlapping custom names and merges mixed-version remote hosts", () => {
+  it("prefers appName over overlapping custom names and never guesses ids across hosts", () => {
     const envsOf = (list: ReturnType<typeof groupBrowsers>) =>
       list.map((e) => [e.name, e.connections.map((c) => c.environmentId)]);
     const env = (environmentId: EnvironmentId, ...hosts: Array<ExternalBrowserHostSummary>) => ({
@@ -470,29 +470,54 @@ describe("YourBrowsersView", () => {
       ["Helium", [local, nucbox]],
     ]);
 
+    const localB1 = env(local, host("lh", { browserId: "b1", loopbackShared: true }));
+    const forwarded = env(
+      nucbox,
+      host("rf", {
+        browserId: "b1",
+        label: "Chrome on macOS",
+        browserName: "Chrome",
+        loopbackShared: true,
+      }),
+    );
+    expect(envsOf(groupBrowsers([source("helium", "Helium")], [localB1, forwarded]))).toEqual([
+      ["Helium", [local, nucbox]],
+    ]);
+
     const work = { label: "Work laptop", browserName: "Chrome", os: "Windows" };
     const updated = env(nucbox, host("u", { browserId: "bw", ...work }));
     const legacy = env(cups, host("o", work));
-    const merged = groupBrowsers([], [updated, legacy]);
-    expect(envsOf(merged)).toEqual([["Chrome", [nucbox, cups]]]);
-    expect(envsOf(groupBrowsers([], [legacy, updated]))).toEqual([["Chrome", [cups, nucbox]]]);
-    expect(merged[0]?.key).toBe("host:bw");
-    const localB1 = env(local, host("lh", { browserId: "b1", loopbackShared: true }));
-    const oneId = env(nucbox, host("a", { browserId: "b1", ...work }));
-    expect(envsOf(groupBrowsers([source("helium", "Helium")], [localB1, oneId, legacy]))).toEqual([
-      ["Helium", [local, nucbox, cups]],
+    const alone = groupBrowsers([], [legacy]);
+    const withUpdated = groupBrowsers([], [legacy, updated]);
+    expect(envsOf(withUpdated)).toEqual([
+      ["Chrome", [cups]],
+      ["Chrome", [nucbox]],
     ]);
+    expect(withUpdated[0]?.key).toBe(alone[0]?.key);
+    expect(withUpdated[1]?.key).toBe("host:bw");
+
+    const oneId = env(nucbox, host("a", { browserId: "b1", ...work }));
+    const mixedLocal = groupBrowsers([source("helium", "Helium")], [localB1, oneId, legacy]);
+    expect(envsOf(mixedLocal)).toEqual([
+      ["Helium", [local, nucbox]],
+      ["Chrome", [cups]],
+    ]);
+    expect(mixedLocal[1]?.key).toBe(alone[0]?.key);
+
     const localLegacy = env(local, host("ll", { ...work, loopbackShared: true }));
-    expect(envsOf(groupBrowsers([source("chrome", "Chrome")], [localLegacy, updated]))).toEqual([
+    const remoteLoopbackLegacy = env(nucbox, host("rl", { ...work, loopbackShared: true }));
+    expect(
+      envsOf(groupBrowsers([source("chrome", "Chrome")], [localLegacy, legacy, updated])),
+    ).toEqual([
+      ["Chrome", [local, cups]],
+      ["Chrome", [nucbox]],
+    ]);
+    expect(
+      envsOf(groupBrowsers([source("chrome", "Chrome")], [localLegacy, remoteLoopbackLegacy])),
+    ).toEqual([
       ["Chrome", [local]],
       ["Chrome", [nucbox]],
     ]);
-    const twoIds = env(
-      nucbox,
-      host("a", { browserId: "b1", ...work }),
-      host("b", { browserId: "b2", ...work }),
-    );
-    expect(groupBrowsers([source("helium", "Helium")], [localB1, twoIds, legacy])).toHaveLength(3);
   });
 
   it("keeps the manage dialog open across renames and peer connects, and closed after disconnect", async () => {
