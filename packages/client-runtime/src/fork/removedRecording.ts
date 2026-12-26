@@ -11,19 +11,14 @@ export function restoreInlineContextReference(
     (reference) => reference.contextId === contextId,
   );
   if (!removed) return prompt;
-  const rawLead = before.slice(0, removed.start);
-  const rawTail = before.slice(removed.end);
-  const lead = rawLead.endsWith(" ") ? rawLead.slice(0, -1) : rawLead;
-  const tail = rawTail.startsWith(" ") ? rawTail.slice(1) : rawTail;
-  const hasTail = tail.trim() !== "";
-  const atSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
-  const tailAt = prompt.length - tail.length;
-  let offset = prompt.length;
-  if (hasTail && prompt.endsWith(rawTail)) offset = prompt.length - rawTail.length;
-  else if (hasTail && prompt.endsWith(tail) && atSpace(prompt[tailAt - 1])) offset = tailAt;
-  else if ((lead.trim() || hasTail) && prompt.startsWith(rawLead)) offset = rawLead.length;
-  else if (lead.trim() && prompt.startsWith(lead) && atSpace(prompt[lead.length]))
-    offset = lead.length;
+  const lead = before.slice(0, removed.start);
+  const tail = before.slice(before[removed.end] === " " ? removed.end + 1 : removed.end);
+  const offset =
+    tail.trim() && prompt.endsWith(tail)
+      ? prompt.length - tail.length
+      : prompt.startsWith(lead)
+        ? lead.length
+        : prompt.length;
   return insertInlineContextReference(prompt, offset, removed).prompt;
 }
 
