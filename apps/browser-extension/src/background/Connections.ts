@@ -145,7 +145,10 @@ export const layer = Layer.effect(
     const webSocket = yield* Socket.WebSocketConstructor;
     const browser = yield* describeBrowser;
     const scope = yield* Effect.scope;
-    const sockets = new Map<EnvironmentId, Fiber.Fiber<void>>();
+    const sockets = new Map<
+      EnvironmentId,
+      { readonly current: Fiber.Fiber<void>; readonly previous?: Fiber.Fiber<void> }
+    >();
 
     const setConnection = (environmentId: EnvironmentId, connection: PopupConnection) =>
       state.update((current) =>
@@ -181,11 +184,20 @@ export const layer = Layer.effect(
       }
     };
 
-    const saveToken = (environment: PairedEnvironment) =>
-      patchEnvironment(environment.environmentId, {
-        accessToken: environment.accessToken,
-        expiresAtMs: environment.expiresAtMs,
-      });
+    const saveToken = (previousAccessToken: string, environment: PairedEnvironment) =>
+      state.update((current) => ({
+        ...current,
+        environments: current.environments.map((paired) =>
+          paired.environmentId === environment.environmentId &&
+          paired.accessToken === previousAccessToken
+            ? {
+                ...paired,
+                accessToken: environment.accessToken,
+                expiresAtMs: environment.expiresAtMs,
+              }
+            : paired,
+        ),
+      }));
 
     /** Keeps the session's token ahead of its end for as long as the socket is open. */
     const keepRenewed = Effect.fnUntraced(function* (paired: PairedEnvironment) {
@@ -205,7 +217,7 @@ export const layer = Layer.effect(
             () => Effect.succeed(environment),
           ),
         );
-        if (renewed !== environment) yield* saveToken(renewed);
+        if (renewed !== environment) yield* saveToken(environment.accessToken, renewed);
         environment = renewed;
       }
     });
@@ -348,7 +360,7 @@ export const layer = Layer.effect(
       const open = Effect.fnUntraced(function* (newToken: boolean) {
         const saved = (yield* find) ?? paired;
         const environment = yield* Pairing.renew(saved, newToken);
-        if (environment !== saved) yield* saveToken(environment);
+        if (environment !== saved) yield* saveToken(saved.accessToken, environment);
         const url = yield* Pairing.socketUrl(environment);
         return { environment, socket: yield* Socket.makeWebSocket(url) };
       });
@@ -372,16 +384,23 @@ export const layer = Layer.effect(
         : yield* serve(opened.socket, opened.environment, options.onWelcome);
     }, Effect.scoped);
 
-    const run = (environmentId: EnvironmentId, previous: Fiber.Fiber<void> | undefined) =>
+    const run = (environmentId: EnvironmentId) =>
       Effect.withFiber((self) => {
-        const isCurrent = () => sockets.get(environmentId) === self;
-        let handover = previous;
+        const isCurrent = () => sockets.get(environmentId)?.current === self;
         const closePrevious = Effect.suspend(() => {
-          const old = handover;
-          handover = undefined;
-          return old === undefined ? Effect.void : Fiber.interrupt(old);
+          const entry = sockets.get(environmentId);
+          if (entry?.current !== self || entry.previous === undefined) return Effect.void;
+          sockets.set(environmentId, { current: entry.current });
+          return Fiber.interrupt(entry.previous);
         });
-        const previousAlive = () => handover !== undefined && handover.pollUnsafe() === undefined;
+        const previousAlive = () => {
+          const entry = sockets.get(environmentId);
+          return (
+            entry?.current === self &&
+            entry.previous !== undefined &&
+            entry.previous.pollUnsafe() === undefined
+          );
+        };
 
         return Effect.suspend(() =>
           dial(environmentId, { quiet: previousAlive(), onWelcome: closePrevious }),
@@ -390,7 +409,7 @@ export const layer = Layer.effect(
             isCurrent() && !previousAlive() ? setConnection(environmentId, "offline") : Effect.void,
           ),
           // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
-          Effect.retry(REDIAL),
+          Effect.retry({ schedule: REDIAL, while: () => isCurrent() }),
           Effect.tap((outcome) =>
             closePrevious.pipe(
               Effect.andThen(
@@ -435,15 +454,26 @@ export const layer = Layer.effect(
 
     const connect = Effect.fn("Connections.connect")(function* (environmentId: EnvironmentId) {
       const connected = (yield* state.get).connections[environmentId] === "connected";
-      const previous = sockets.get(environmentId);
-      if (!connected && previous !== undefined) {
+      const existing = sockets.get(environmentId);
+      const live = existing?.previous ?? existing?.current;
+      const keep =
+        connected && live !== undefined && live.pollUnsafe() === undefined ? live : undefined;
+      if (keep === undefined) {
         sockets.delete(environmentId);
-        yield* Fiber.interrupt(previous);
+      } else {
+        sockets.set(environmentId, { current: keep });
       }
-      const fiber = yield* run(environmentId, connected ? previous : undefined).pipe(
-        Effect.forkIn(scope),
+      if (existing !== undefined && existing.current !== keep) {
+        yield* Fiber.interrupt(existing.current);
+      }
+      if (existing?.previous !== undefined && existing.previous !== keep) {
+        yield* Fiber.interrupt(existing.previous);
+      }
+      const fiber = yield* run(environmentId).pipe(Effect.forkIn(scope));
+      sockets.set(
+        environmentId,
+        keep === undefined ? { current: fiber } : { current: fiber, previous: keep },
       );
-      sockets.set(environmentId, fiber);
     });
 
     yield* Effect.forEach(
@@ -455,9 +485,13 @@ export const layer = Layer.effect(
     return Connections.of({
       connect,
       disconnect: Effect.fn("Connections.disconnect")(function* (environmentId) {
-        const current = sockets.get(environmentId);
+        const existing = sockets.get(environmentId);
         sockets.delete(environmentId);
-        if (current !== undefined) yield* Fiber.interrupt(current);
+        if (existing !== undefined) {
+          yield* Fiber.interrupt(existing.current);
+          if (existing.previous !== undefined) yield* Fiber.interrupt(existing.previous);
+        }
+        yield* setConnection(environmentId, "offline");
       }),
     });
   }),

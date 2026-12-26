@@ -60,9 +60,12 @@ class FakeWebSocket implements Socket.WebSocketLike {
   private readonly listeners = new Map<string, Set<(event: Socket.WebSocketEvent) => void>>();
 
   readonly url: URL;
-  readonly sent: Queue.Queue<ClientMessage>;
+  readonly sent: Queue.Queue<{ readonly socket: FakeWebSocket; readonly message: ClientMessage }>;
 
-  constructor(url: URL, sent: Queue.Queue<ClientMessage>) {
+  constructor(
+    url: URL,
+    sent: Queue.Queue<{ readonly socket: FakeWebSocket; readonly message: ClientMessage }>,
+  ) {
     this.url = url;
     this.sent = sent;
   }
@@ -81,7 +84,7 @@ class FakeWebSocket implements Socket.WebSocketLike {
     const text = typeof data === "string" ? data : new TextDecoder().decode(data);
     const message = decodeClientMessage(text);
     this.history.push(message);
-    Queue.offerUnsafe(this.sent, message);
+    Queue.offerUnsafe(this.sent, { socket: this, message });
   }
 
   close(code = 1000, reason?: string) {
@@ -311,8 +314,10 @@ const startWorkerIn = Effect.fnUntraced(function* (
     refused: yield* Queue.unbounded<void>(),
   };
   const sockets = yield* Queue.unbounded<FakeWebSocket>();
-  // Every socket's frames land here; a test only reads them while one socket is open.
-  const sent = yield* Queue.unbounded<ClientMessage>();
+  const sent = yield* Queue.unbounded<{
+    readonly socket: FakeWebSocket;
+    readonly message: ClientMessage;
+  }>();
   const dials: Array<FakeWebSocket> = [];
   const webSocketConstructor = Layer.succeed(Socket.WebSocketConstructor)((url) => {
     const socket = new FakeWebSocket(new URL(url), sent);
@@ -358,8 +363,8 @@ const nextMessage = <T extends ClientMessage["type"]>(
     const seen = socket.history.find(isMatch);
     if (seen !== undefined) return seen;
     for (;;) {
-      const message = yield* Queue.take(socket.sent);
-      if (isMatch(message)) return message;
+      const entry = yield* Queue.take(socket.sent);
+      if (entry.socket === socket && isMatch(entry.message)) return entry.message;
     }
   });
 
@@ -1000,6 +1005,29 @@ it.effect(
       yield* TestClock.adjust("5 seconds");
       assert.strictEqual(worker.dials.length, 3);
       assert.strictEqual(connectionOf(yield* snapshotWhere(worker, () => true)), "connected");
+
+      // Repeated renames during an outage cancel the superseded replacement without dropping the active socket.
+      worker.network.up = false;
+      yield* worker.popup.SetBrowserName({ name: "Draft" });
+      yield* Queue.take(worker.network.refused);
+      yield* worker.popup.SetBrowserName({ name: "Final" });
+      yield* Queue.take(worker.network.refused);
+      assert.strictEqual(third.readyState, 1);
+
+      worker.network.up = true;
+      yield* TestClock.adjust("2 seconds");
+      const fourth = yield* Queue.take(worker.sockets);
+      assert.strictEqual((yield* nextMessage(fourth, "hello")).browserName, "Final");
+      assert.strictEqual(worker.dials.length, 4);
+
+      // Disconnecting while a replacement is pending closes both the active and pending sockets.
+      yield* worker.popup.SetEnvironmentEnabled({
+        environmentId: EnvironmentId.make("env-work"),
+        enabled: false,
+      });
+      assert.strictEqual(third.readyState, 3);
+      assert.strictEqual(fourth.readyState, 3);
+      assert.strictEqual(connectionOf(yield* snapshotWhere(worker, () => true)), "offline");
     }),
 );
 
