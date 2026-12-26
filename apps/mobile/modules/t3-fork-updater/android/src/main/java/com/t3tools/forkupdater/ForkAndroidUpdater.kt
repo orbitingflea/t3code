@@ -14,6 +14,8 @@ import androidx.core.content.IntentCompat
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -259,7 +261,7 @@ object ForkAndroidUpdater {
         val confirmIntent =
           IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
         if (pending.allowUserPrompt && confirmIntent != null) {
-          if (!launchConfirmIntent(context, pending.activityProvider(), confirmIntent)) {
+          if (!launchConfirmIntent(context, pending.activityProvider, confirmIntent)) {
             abandonPendingInstall(context, sessionId)
             pending.future.complete("error" to "Could not open Android update confirmation.")
           }
@@ -286,8 +288,13 @@ object ForkAndroidUpdater {
     }
   }
 
-  private fun launchConfirmIntent(context: Context, activity: Activity?, intent: Intent): Boolean =
+  private fun launchConfirmIntent(
+    context: Context,
+    activityProvider: () -> Activity?,
+    intent: Intent
+  ): Boolean =
     runCatching {
+      val activity = activityProvider()
       if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
         activity.startActivity(intent)
       } else {
@@ -388,30 +395,38 @@ object ForkAndroidUpdater {
   ) {
     val totalBytes = connection.contentLengthLong
     if (totalBytes > MAX_APK_BYTES) error("Update package exceeds maximum allowed size.")
+    val readBytes = connection.inputStream.use { input ->
+      FileOutputStream(destFile).use { output ->
+        copyBoundedStream(input, output, totalBytes, onProgress)
+      }
+    }
+    if (readBytes <= 0L) error("Downloaded update file was empty.")
+  }
+
+  private fun copyBoundedStream(
+    input: InputStream,
+    output: OutputStream,
+    totalBytes: Long,
+    onProgress: (Double) -> Unit
+  ): Long {
     var readBytes = 0L
     var lastEmitMs = 0L
-    val input = connection.inputStream
-    var output: FileOutputStream? = null
-    try {
-      output = FileOutputStream(destFile)
-      val buffer = ByteArray(64 * 1024)
-      while (true) {
-        val read = input.read(buffer)
-        if (read <= 0) break
-        readBytes += read
-        if (readBytes > MAX_APK_BYTES) error("Update package exceeds maximum allowed size.")
-        output.write(buffer, 0, read)
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+      val read = input.read(buffer)
+      if (read <= 0) break
+      readBytes += read
+      if (readBytes > MAX_APK_BYTES) error("Update package exceeds maximum allowed size.")
+      output.write(buffer, 0, read)
+      if (totalBytes > 0L) {
         val nowMs = SystemClock.elapsedRealtime()
-        if (totalBytes > 0L && nowMs - lastEmitMs >= 150L) {
+        if (nowMs - lastEmitMs >= 150L) {
           lastEmitMs = nowMs
           onProgress((readBytes.toDouble() / totalBytes.toDouble()).coerceIn(0.0, 1.0))
         }
       }
-    } finally {
-      runCatching { output?.close() }
-      runCatching { input.close() }
     }
-    if (readBytes <= 0L) error("Downloaded update file was empty.")
+    return readBytes
   }
 
   private fun computeFileSha256(file: File): String {
