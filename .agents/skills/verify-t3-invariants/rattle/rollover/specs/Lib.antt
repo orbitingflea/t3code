@@ -5,14 +5,16 @@ from Rattle.rollover.types use
     AdvancedToStep2, AdvancedToStep3, AdvancedToStep4, ChainedRollover, CloseSession, ContinueFailed,
     ContinueOutcome, ContinueRaceWakeup, ContinueSucceeded, DroppedStale, EmittedTerminal, Event, ExecIdle,
     ExecStage, ExecStep1Resolve, ExecStep2Teardown, ExecStep3Open, ExecStep4Finish, ForwardSessionStopped,
-    ForwardStreamClosed, ForwardTurnTerminal, ForwardedSessionStopped, Idle, Ignored, IntCompleted, IntPending,
-    IntSettled, IntStreamClosed, IntUserInterrupted, InterruptSettledVal, Interrupting, MAX_GEN, MAX_ROLLOVERS,
-    NoTrigger, ProxyState, ProxyStreamEnded, Reply, RestartDeadline, RestartGraceful, RolloverAbortedInterrupted,
-    RolloverFailed, RolloverKeptLiveSession, RolloverSettled, RolloverStoppedStreamClosed, RolloverSucceeded,
-    RolloverTag, RotationStarted, SessionClosed, SigPending, SigStreamClosed, SigUsageLimit, StartRotation,
-    Step1Interrupt, Step2Teardown, Step3Open, Step4Continue, Step4SignalVal, Step4UsageLimitDeferred, Suppressed,
-    Swapping, TermCompleted, TermFailedNoAvailableAccount, TermFailedOther, TermFailedUsageLimit, TermInterrupted,
-    TerminalKind, TriggerKind, UsageLimit, UserInterrupt, UserInterruptRecorded
+    ForwardStreamClosed, ForwardTurnTerminal, ForwardedAfterTurnCleared, ForwardedSessionStopped, Idle, Ignored,
+    InnerTurnObserved, IntCompleted, IntPending, IntSettled, IntStreamClosed, IntUserInterrupted,
+    InterruptSettledVal, Interrupting, MAX_GEN, MAX_ROLLOVERS, MarkTurnStartCompleted, NoTrigger,
+    ObserveInnerTurnRunning, ProxyState, ProxyStreamEnded, Reply, RestartDeadline, RestartGraceful,
+    RolloverAbortedInterrupted, RolloverFailed, RolloverKeptLiveSession, RolloverSettled,
+    RolloverStoppedStreamClosed, RolloverSucceeded, RolloverTag, RotationStarted, SessionClosed, SigPending,
+    SigStreamClosed, SigUsageLimit, StartRotation, Step1Interrupt, Step2Teardown, Step3Open, Step4Continue,
+    Step4SignalVal, Step4UsageLimitDeferred, Suppressed, Swapping, TermCompleted, TermFailedNoAvailableAccount,
+    TermFailedOther, TermFailedUsageLimit, TermInterrupted, TerminalKind, TriggerKind, TurnStartMarked, UsageLimit,
+    UserInterrupt, UserInterruptRecorded
 
 abbrev pub is_swapping : RolloverTag → Bool
 is_swapping Swapping = true
@@ -42,18 +44,20 @@ abbrev pub is_completed_terminal : TerminalKind → Bool
 is_completed_terminal TermCompleted = true
 is_completed_terminal _ = false
 
--- `step4ForGeneration(turn, gen) !== undefined` (launchHookSessionProxy.ts:439-445).
+-- `step4ForGeneration(turn, gen) !== undefined` (launchHookSessionProxy.ts:383-391).
+-- Requires `turn !== null` (`s.has_active_turn`).
 abbrev pub step4_matches : ProxyState → ℕ → Bool
-step4_matches s gen = is_swapping s.phase && s.has_step4 && eqb s.step4_expected_gen gen
+step4_matches s gen =
+  s.has_active_turn && is_swapping s.phase && s.has_step4 && eqb s.step4_expected_gen gen
 
--- `isRolloverSuppressingGeneration(turn, gen)` (launchHookSessionProxy.ts:446-450).
+-- `isRolloverSuppressingGeneration(turn, gen)` (launchHookSessionProxy.ts:392-395).
 abbrev pub suppressing : ProxyState → ℕ → Bool
 suppressing s gen =
   s.has_active_turn
     && ((not (is_idle_phase s.phase) && eqb s.from_generation gen)
         || (step4_matches s gen && s.step4_usage_limit_deferred))
 
--- `eligibleForUsageLimitRollover` (launchHookSessionProxy.ts:976-983).
+-- `eligibleForUsageLimitRollover` (launchHookSessionProxy.ts:984-992).
 abbrev pub eligible_usage_limit : ProxyState → TerminalKind → Bool → Bool → Bool
 eligible_usage_limit s kind broken has_native =
   not s.is_compact
@@ -76,16 +80,16 @@ rollover_rank s = stage_rank s.exec_stage s.rollover_count
 -- Core inductive invariant preserved by every reachable state.
 abbrev pub WellFormed : ProxyState → Type 0
 WellFormed s =
-  -- 1. Generation starts at 1 and never resets.
+  -- 0. Generation starts at 1 and never resets.
   (1 ≤ s.generation)
-    -- 2. Rollover budget bound: `rolloverCount <= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN` (3).
+    -- 1. Rollover budget bound: `rolloverCount <= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN` (3).
     × (s.rollover_count ≤ 3)
-    -- 3. Single active generation: whenever `current` is installed, its gen equals `generation`.
+    -- 2. Single active generation: whenever `current` is installed, its gen equals `generation`.
     × ((g : ℕ) → s.current_gen ≡ Some g → g ≡ s.generation)
-    -- 4. Terminal emitted at most once.
-    × (s.terminal_emitted ≡ false → s.terminals_emitted_count ≡ 0)
-    × (s.terminal_emitted ≡ true → s.terminals_emitted_count ≡ 1)
-    -- 5. Phase & stage consistency + retire-before-swap discipline.
+    -- 3-4. Active-turn terminal emitted at most once (while `activeTurn !== null`).
+    × (s.terminal_emitted ≡ false → s.active_turn_terminals_emitted ≡ 0)
+    × (s.terminal_emitted ≡ true → s.active_turn_terminals_emitted ≡ 1)
+    -- 5-9. Phase & stage consistency + retire-before-swap discipline.
     × (s.phase ≡ Idle
         → (s.has_step4 ≡ false)
             × (s.exec_stage ≡ ExecIdle)
@@ -101,15 +105,17 @@ WellFormed s =
             × (s.current_gen ≡ None)
             × (s.from_generation < s.generation))
     × (s.exec_stage ≡ Step4Continue → (s.phase ≡ Swapping) × (s.has_step4 ≡ true))
-    -- 6. Step-4 replacement generation is strictly newer than `fromGeneration`.
+    -- 10. Step-4 replacement generation is strictly newer than `fromGeneration`.
     × (s.has_step4 ≡ true
         → (s.phase ≡ Swapping)
             × (s.from_generation < s.step4_expected_gen)
             × (s.step4_expected_gen ≤ s.generation))
-    -- 7. Step-4 deferred usage_limit implies budget remains and signal is set.
+    -- 11-13. Step-4 write-once signal consistency.
     × (s.step4_usage_limit_deferred ≡ true
         → (s.has_step4 ≡ true) × (s.rollover_count < 3) × (s.step4_signal ≡ SigUsageLimit))
-    × (s.step4_signal ≡ SigUsageLimit → (s.has_step4 ≡ true) × (s.rollover_count < 3))
+    × (s.step4_signal ≡ SigUsageLimit
+        → (s.has_step4 ≡ true) × (s.rollover_count < 3) × (s.step4_usage_limit_deferred ≡ true))
+    × (s.step4_signal ≡ SigStreamClosed → s.has_active_turn ≡ false)
 
 -- Monotonicity across every step.
 abbrev pub Monotonic : ProxyState → ProxyState → Type 0
@@ -122,6 +128,13 @@ Monotonic s m =
 
 -- Per-event behavioral guarantees (the exact promises checked by mutation proofs).
 abbrev pub EffectOf : ProxyState → Event → Reply → ProxyState → Type 0
+EffectOf s MarkTurnStartCompleted rep m =
+  (s.has_active_turn ≡ false → (rep ≡ Ignored) × (m ≡ s))
+    × (s.has_active_turn ≡ true → (rep ≡ TurnStartMarked) × (m.turn_start_completed ≡ true))
+EffectOf s (ObserveInnerTurnRunning gen) rep m =
+  (((s.closed ≡ true) ⊎ (gen ≢ s.generation) ⊎ (s.has_active_turn ≡ false)) → (rep ≡ DroppedStale) × (m ≡ s))
+    × ((s.closed ≡ false) × (gen ≡ s.generation) × (s.has_active_turn ≡ true)
+        → (rep ≡ InnerTurnObserved) × (m.has_inner_turn_id ≡ true))
 EffectOf s (StartRotation expected_gen _) rep m =
   -- User-stop priority & rollover budget bound: cannot start rotation if user stopped or budget full.
   (s.user_interrupt_requested ≡ true → (rep ≡ Ignored) × (m ≡ s))
@@ -141,13 +154,27 @@ EffectOf s (ForwardSessionStopped gen) rep m =
     × ((s.closed ≡ false) × (gen ≡ s.generation) × (suppressing s gen ≡ false)
         → rep ≡ ForwardedSessionStopped)
 EffectOf s (ForwardTurnTerminal gen kind broken has_native) rep m =
-  -- Stale / closed / no active turn dropped.
-  (((s.closed ≡ true) ⊎ (gen ≢ s.generation) ⊎ (s.has_active_turn ≡ false)) → (rep ≡ DroppedStale) × (m ≡ s))
-    -- User-stop priority: never start or defer rollover once user requested interrupt.
+  -- 0. Stale or closed dropped.
+  (((s.closed ≡ true) ⊎ (gen ≢ s.generation)) → (rep ≡ DroppedStale) × (m ≡ s))
+    -- 1. When `activeTurn === null` (not closed, current gen), proxy forwards verbatim (lines 825-828).
+    × ((s.closed ≡ false) × (gen ≡ s.generation) × (s.has_active_turn ≡ false)
+        → (rep ≡ ForwardedAfterTurnCleared) × (m ≡ s))
+    -- 2. User-stop priority: never start or defer rollover once user requested interrupt.
     × (s.user_interrupt_requested ≡ true → (rep ≢ RotationStarted) × (rep ≢ Step4UsageLimitDeferred))
-    -- Rollover budget bound: never start or defer rollover once budget is exhausted.
+    -- 3. Rollover budget bound: never start or defer rollover once budget is exhausted.
     × (3 ≤ s.rollover_count → (rep ≢ RotationStarted) × (rep ≢ Step4UsageLimitDeferred))
-    -- Step-4 replacement usage_limit deferral.
+    -- 4. Eligible usage_limit in Idle starts rotation even if `turn_start_completed == false` (lines 994-1003).
+    × ((s.closed ≡ false)
+        × (gen ≡ s.generation)
+        × (s.has_active_turn ≡ true)
+        × (s.phase ≡ Idle)
+        × (s.terminal_emitted ≡ false)
+        × (eligible_usage_limit s kind broken has_native ≡ true)
+        → (rep ≡ RotationStarted)
+            × (m.phase ≡ Swapping)
+            × (m.exec_stage ≡ Step2Teardown)
+            × (m.from_generation ≡ gen))
+    -- 5. Step-4 replacement usage_limit deferral.
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (s.has_active_turn ≡ true)
@@ -168,7 +195,7 @@ EffectOf s (ForwardTurnTerminal gen kind broken has_native) rep m =
             × (m.rollover_aborted ≡ s.rollover_aborted)
             × (m.user_interrupt_requested ≡ s.user_interrupt_requested)
             × (m.exec_stage ≡ s.exec_stage))
-    -- Exhausted budget usage_limit in Step 4 emits terminal instead of deferring.
+    -- 6. Exhausted budget usage_limit in Step 4 emits terminal instead of deferring.
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (s.has_active_turn ≡ true)
@@ -176,22 +203,22 @@ EffectOf s (ForwardTurnTerminal gen kind broken has_native) rep m =
         × (3 ≤ s.rollover_count)
         → (rep ≡ EmittedTerminal) × (m.terminal_emitted ≡ true))
 EffectOf s (ForwardStreamClosed gen) rep m =
-  -- Stale or closed dropped.
+  -- 0. Stale or closed dropped.
   (((s.closed ≡ true) ⊎ (gen ≢ s.generation)) → (rep ≡ DroppedStale) × (m ≡ s))
-    -- Old swapping generation suppressed.
+    -- 1. Old swapping generation suppressed.
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (s.has_active_turn ≡ true)
         × (s.phase ≡ Swapping)
         × (s.from_generation ≡ gen)
         → (rep ≡ Suppressed) × (m ≡ s))
-    -- Step-4 replacement generation with deferred usage_limit suppressed.
+    -- 2. Step-4 replacement generation with deferred usage_limit suppressed.
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (step4_matches s gen ≡ true)
         × (s.step4_usage_limit_deferred ≡ true)
         → (rep ≡ Suppressed) × (m ≡ s))
-    -- Step-4 replacement generation WITHOUT deferred usage_limit MUST end proxy stream & signal stream_closed (liveness!).
+    -- 3. Step-4 replacement generation (while turn active) WITHOUT deferred usage_limit MUST end proxy stream & signal stream_closed.
     × ((s.closed ≡ false)
         × (gen ≡ s.generation)
         × (step4_matches s gen ≡ true)
@@ -205,6 +232,20 @@ EffectOf s (ForwardStreamClosed gen) rep m =
             × (m.user_interrupt_requested ≡ s.user_interrupt_requested)
             × (m.exec_stage ≡ s.exec_stage)
             × (m.has_step4 ≡ s.has_step4))
+    -- 4. Write-once Deferred: stream closure during interrupting does not overwrite an already-settled outcome.
+    × ((s.closed ≡ false)
+        × (gen ≡ s.generation)
+        × (s.has_active_turn ≡ true)
+        × (s.phase ≡ Interrupting)
+        × (s.from_generation ≡ gen)
+        × (s.interrupt_settled ≢ IntPending)
+        → (rep ≡ RolloverSettled) × (m.interrupt_settled ≡ s.interrupt_settled))
+    -- 5. When `activeTurn === null` (`has_active_turn == false`), `step4ForGeneration(null, gen)` is undefined:
+    --    stream closure ends proxy stream without signaling `step4.signal` (lines 387, 1044, 1062).
+    × ((s.closed ≡ false)
+        × (gen ≡ s.generation)
+        × (s.has_active_turn ≡ false)
+        → (rep ≡ ProxyStreamEnded) × (m.proxy_stream_ended ≡ true) × (m.step4_signal ≡ s.step4_signal))
 EffectOf s (UserInterrupt grace_expired) rep m =
   (s.has_active_turn ≡ false → (rep ≡ Ignored) × (m ≡ s))
     × (s.has_active_turn ≡ true
@@ -213,14 +254,33 @@ EffectOf s (UserInterrupt grace_expired) rep m =
             × (s.phase ≡ Swapping → m.rollover_aborted ≡ true)
             × ((s.phase ≡ Interrupting) × (grace_expired ≡ true) → m.rollover_aborted ≡ true))
 EffectOf s (ExecStep1Resolve _) rep m =
+  -- 0. Progress.
   (rep ≢ Ignored → rollover_rank m < rollover_rank s)
+    -- 1. Clean inner terminal (`IntCompleted` / `IntUserInterrupted`) keeps the live session (lines 1357-1371).
+    × ((s.exec_stage ≡ Step1Interrupt)
+        × ((s.interrupt_settled ≡ IntCompleted) ⊎ (s.interrupt_settled ≡ IntUserInterrupted))
+        → (rep ≡ RolloverKeptLiveSession) × (m.phase ≡ Idle) × (m.current_gen ≡ s.current_gen))
+    -- 2. Deadline/restart rollover with no inner turn ID and unsettled Deferred skips interrupt wait to Step 2 (line 1332).
     × ((s.exec_stage ≡ Step1Interrupt)
         × (s.interrupt_settled ≡ IntPending)
+        × (s.has_inner_turn_id ≡ false)
         × (s.closed ≡ false)
         × (s.has_active_turn ≡ true)
         × (s.terminal_emitted ≡ false)
         × (s.exec_expected_gen ≡ s.generation)
         × (s.rollover_count < 3)
+        × (s.current_gen ≢ None)
+        → (rep ≡ AdvancedToStep2) × (m.phase ≡ Swapping) × (m.exec_stage ≡ Step2Teardown))
+    -- 3. User stop during Step 1 when waiting on an inner turn ID tears down & stops.
+    × ((s.exec_stage ≡ Step1Interrupt)
+        × (s.interrupt_settled ≡ IntPending)
+        × (s.has_inner_turn_id ≡ true)
+        × (s.closed ≡ false)
+        × (s.has_active_turn ≡ true)
+        × (s.terminal_emitted ≡ false)
+        × (s.exec_expected_gen ≡ s.generation)
+        × (s.rollover_count < 3)
+        × (s.current_gen ≢ None)
         × (s.user_interrupt_requested ≡ true)
         → (rep ≡ RolloverAbortedInterrupted)
             × (m.phase ≡ Idle)
@@ -257,6 +317,7 @@ EffectOf s (ExecStep3Open _) rep m =
         → (s.current_gen ≡ None)
             × (m.exec_stage ≡ Step4Continue)
             × (m.has_step4 ≡ true)
+            × (m.has_inner_turn_id ≡ false)
             × (m.generation ≡ s.generation + 1)
             × (m.current_gen ≡ Some m.generation)
             × (m.step4_expected_gen ≡ m.generation)

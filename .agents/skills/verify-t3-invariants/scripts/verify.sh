@@ -15,6 +15,19 @@ CHECK_SYNC=0
 ONLY=""
 CUSTOM_CRATE_DIR=""
 
+COVERED_PATHS=(
+  "apps/server/src/fork/launchHook/launchHookSessionProxy.ts"
+  "packages/message-line/rattle"
+  "packages/message-line/src/index.ts"
+  "packages/message-line/src/lineWasm.generated.ts"
+  ".agents/skills/verify-t3-invariants/rattle/rollover"
+  "apps/server/src/orchestration-v2/ProviderSessionManager.ts"
+  "apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts"
+  "apps/server/src/orchestration-v2/IdleCompaction.ts"
+  "apps/server/src/orchestration-v2/CheckpointCaptureService.ts"
+  "apps/server/src/orchestration-v2/CheckpointRollbackService.ts"
+)
+
 usage() {
   cat <<'EOF'
 Usage: verify.sh [options]
@@ -22,18 +35,19 @@ Usage: verify.sh [options]
 Verify T3 Code formal invariants (Rattle proofs) and optional boundary glue tests.
 
 Options:
-  --no-cache           Force fresh Rattle proof checking for target crates (no stale crate cache)
+  --no-cache           Force fresh Rattle proof checking for target crates (fails if any target proof hits cache)
   --only <crate>       Run only one Rattle crate: message-line | rollover
   --crate-dir <path>   Run Rattle proof check against a specific Bazel crate directory
   --glue               Run lightweight boundary unit/integration tests (vp test run) only
   --all                Run both Rattle proofs and lightweight boundary tests
-  --check-sync         Show git diff of covered runtime files since the recorded sync commit
+  --check-sync         Show committed and uncommitted changes in all covered runtime, WASM, and proof files since sync_commit
   -h, --help           Show this help
 
 Environment variables:
   RATTLE_MODULE_DIR    Path to local Rattle Bazel module (default: $HOME/rattle-tc/tc/rattle/rattle if present)
   RATTLE_DISK_CACHE    Optional Bazel disk cache directory (default: $HOME/rattle-tc/cache if present)
   BAZEL_BIN            Optional path to bazel binary (default: bazel in PATH or $HOME/rattle-tc/bin/bazel)
+  VP_BIN               Optional path to vp binary (default: vp in PATH or node_modules/.bin/vp)
 EOF
 }
 
@@ -132,6 +146,7 @@ _ACTIVE_WORK_DIR=""
 _ACTIVE_OUT_BASE=""
 _ACTIVE_TMP_ROOT=""
 _ACTIVE_LOG_FILE=""
+_ACTIVE_EXEC_LOG=""
 
 cleanup_active() {
   if [[ -n "$_ACTIVE_OUT_BASE" && -n "$_ACTIVE_WORK_DIR" && -d "$_ACTIVE_WORK_DIR" ]]; then
@@ -146,13 +161,72 @@ cleanup_active() {
   if [[ -n "$_ACTIVE_LOG_FILE" && -f "$_ACTIVE_LOG_FILE" ]]; then
     rm -f "$_ACTIVE_LOG_FILE"
   fi
+  if [[ -n "$_ACTIVE_EXEC_LOG" && -f "$_ACTIVE_EXEC_LOG" ]]; then
+    rm -f "$_ACTIVE_EXEC_LOG"
+  fi
   _ACTIVE_BAZEL_BIN=""
   _ACTIVE_WORK_DIR=""
   _ACTIVE_OUT_BASE=""
   _ACTIVE_TMP_ROOT=""
   _ACTIVE_LOG_FILE=""
+  _ACTIVE_EXEC_LOG=""
 }
 trap cleanup_active EXIT INT TERM
+
+# Inspects Bazel's --execution_log_json_file for target-workspace Rattle proof actions ONLY
+# (mnemonic in RattleContracts/RattleTheorem/RattleTyping/RattleVerdict and targetLabel starting with //).
+report_target_proof_cache_status() {
+  local exec_log="$1"
+  local require_fresh="$2"
+  python3 - "$exec_log" "$require_fresh" <<'PY'
+import json
+import sys
+
+exec_log_path = sys.argv[1]
+require_fresh = sys.argv[2] == "1"
+proof_mnemonics = {"RattleContracts", "RattleTheorem", "RattleTyping", "RattleVerdict"}
+
+with open(exec_log_path, "r", encoding="utf-8") as fh:
+    content = fh.read()
+
+dec = json.JSONDecoder()
+idx = 0
+fresh_actions = []
+cached_actions = []
+
+while idx < len(content):
+    while idx < len(content) and content[idx].isspace():
+        idx += 1
+    if idx >= len(content):
+        break
+    obj, idx = dec.raw_decode(content, idx)
+    lbl = obj.get("targetLabel", "")
+    mn = obj.get("mnemonic", "")
+    if not lbl.startswith("//") or mn not in proof_mnemonics:
+        continue
+    cache_hit = bool(obj.get("cacheHit", False))
+    runner = obj.get("runner", "")
+    if cache_hit or "cache" in runner.lower():
+        cached_actions.append((lbl, mn, runner or "cache"))
+    else:
+        fresh_actions.append((lbl, mn, runner or "local"))
+
+total = len(fresh_actions) + len(cached_actions)
+if total == 0:
+    print("  target proof actions (//...): 0 fresh, all served from Bazel action cache (CACHE HIT ONLY)")
+    if require_fresh:
+        print("error: --no-cache requested, but zero target proof actions executed fresh.", file=sys.stderr)
+        sys.exit(1)
+elif cached_actions:
+    print(f"  target proof actions (//...): {len(fresh_actions)} fresh, {len(cached_actions)} cached (CACHE HIT OCCURRED)")
+    if require_fresh:
+        for lbl, mn, runner in cached_actions:
+            print(f"error: --no-cache target proof action hit cache: {lbl} {mn} ({runner})", file=sys.stderr)
+        sys.exit(1)
+else:
+    print(f"  target proof actions (//...): {len(fresh_actions)} fresh, 0 cached (all target proofs executed fresh)")
+PY
+}
 
 run_rattle_crate() {
   local label="$1"
@@ -170,13 +244,16 @@ run_rattle_crate() {
   local tmp_root=""
   local out_base=""
   local log_file=""
+  local exec_log=""
 
   log_file="$(mktemp /tmp/t3-verify-rattle-log.XXXXXX)"
+  exec_log="$(mktemp /tmp/t3-verify-rattle-exec.XXXXXX)"
   _ACTIVE_BAZEL_BIN="$bazel_bin"
   _ACTIVE_WORK_DIR="$work_dir"
   _ACTIVE_OUT_BASE=""
   _ACTIVE_TMP_ROOT=""
   _ACTIVE_LOG_FILE="$log_file"
+  _ACTIVE_EXEC_LOG="$exec_log"
 
   if [[ "$NO_CACHE" -eq 1 ]]; then
     tmp_root="$(mktemp -d /tmp/t3-verify-rattle.XXXXXX)"
@@ -191,12 +268,38 @@ run_rattle_crate() {
     rm -f "$work_dir"/bazel-* "$work_dir"/MODULE.bazel.lock
     local nonce
     nonce="fresh-verify-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-    while IFS= read -r -d '' rt_file; do
-      printf '\n// %s\n' "$nonce" >> "$rt_file"
-    done < <(find "$work_dir" -type f -name '*.rt' -print0)
-    while IFS= read -r -d '' antt_file; do
-      printf '\n-- %s\n' "$nonce" >> "$antt_file"
-    done < <(find "$work_dir" -type f -name '*.antt' -print0)
+    # Inject a unique crate_env nonce into target rattle_library/rattle_binary rules so EVERY
+    # workspace proof action (RattleContracts, RattleTheorem, RattleTyping, RattleVerdict) runs
+    # fresh without altering .rt/.antt source text or invalidating @rattle//library/*.
+    python3 - "$work_dir" "$nonce" <<'PY'
+import os
+import re
+import sys
+
+work_dir, nonce = sys.argv[1], sys.argv[2]
+for root, _, files in os.walk(work_dir):
+    for name in files:
+        if name != "BUILD.bazel":
+            continue
+        path = os.path.join(root, name)
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        if "crate_env" in text:
+            updated = re.sub(
+                r"(crate_env\s*=\s*\{)",
+                rf'\1"T3_VERIFY_NONCE": "{nonce}", ',
+                text,
+            )
+        else:
+            updated = re.sub(
+                r"(rattle_(?:library|binary)\s*\()",
+                rf'\1\n    crate_env = {{"T3_VERIFY_NONCE": "{nonce}"}},',
+                text,
+            )
+        if updated != text:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(updated)
+PY
   fi
 
   local -a startup_args=()
@@ -207,6 +310,7 @@ run_rattle_crate() {
   local -a build_args=(
     "--symlink_prefix=/"
     "--lockfile_mode=off"
+    "--execution_log_json_file=$exec_log"
   )
   if [[ -n "$rattle_dir" ]]; then
     build_args+=("--override_module=rattle=$rattle_dir")
@@ -235,16 +339,15 @@ run_rattle_crate() {
   proc_line="$(grep -E '^INFO: [0-9]+ processes:' "$log_file" | tail -n 1 || true)"
   local elapsed_line
   elapsed_line="$(grep -E '^INFO: Elapsed time:' "$log_file" | tail -n 1 || true)"
-  cleanup_active
   echo "  ${elapsed_line:-INFO: Elapsed time: unknown}"
   echo "  ${proc_line:-INFO: processes summary unavailable}"
 
-  if echo "$proc_line" | grep -qE 'processwrapper-sandbox|linux-sandbox'; then
-    echo "  cache status: fresh prover actions executed (sandboxed)"
-  elif echo "$proc_line" | grep -qE 'action cache hit|disk cache hit'; then
-    echo "  cache status: CACHE HIT ONLY (re-run with --no-cache to prove target crate fresh)"
-  else
-    echo "  cache status: completed"
+  local cache_rc=0
+  report_target_proof_cache_status "$exec_log" "$NO_CACHE" || cache_rc=$?
+  cleanup_active
+  if [[ "$cache_rc" -ne 0 ]]; then
+    echo "=== [Rattle] FAILED: $label (cache verification failed) ===" >&2
+    return "$cache_rc"
   fi
   echo "=== [Rattle] PASSED: $label ==="
 }
@@ -259,27 +362,10 @@ run_sync_check() {
   echo "=== [Sync Check] Comparing $sync_sha..HEAD on covered files ==="
   (
     cd "$REPO_ROOT"
-    git diff --stat "$sync_sha..HEAD" -- \
-      apps/server/src/fork/launchHook/launchHookSessionProxy.ts \
-      packages/message-line/rattle/line/src/lib.rt \
-      packages/message-line/rattle/line/specs/Lib.antt \
-      packages/message-line/rattle/line/proofs/Story.antt \
-      packages/message-line/src/index.ts \
-      apps/server/src/orchestration-v2/ProviderSessionManager.ts \
-      apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts \
-      apps/server/src/orchestration-v2/IdleCompaction.ts \
-      apps/server/src/orchestration-v2/CheckpointCaptureService.ts \
-      apps/server/src/orchestration-v2/CheckpointRollbackService.ts
+    git diff --stat "$sync_sha..HEAD" -- "${COVERED_PATHS[@]}"
   )
   local dirty
-  dirty="$(cd "$REPO_ROOT" && git status --porcelain -- \
-    apps/server/src/fork/launchHook/launchHookSessionProxy.ts \
-    packages/message-line/ \
-    apps/server/src/orchestration-v2/ProviderSessionManager.ts \
-    apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts \
-    apps/server/src/orchestration-v2/IdleCompaction.ts \
-    apps/server/src/orchestration-v2/CheckpointCaptureService.ts \
-    apps/server/src/orchestration-v2/CheckpointRollbackService.ts)"
+  dirty="$(cd "$REPO_ROOT" && git status --porcelain -- "${COVERED_PATHS[@]}")"
   if [[ -n "$dirty" ]]; then
     echo "Uncommitted edits in covered files:"
     echo "$dirty"

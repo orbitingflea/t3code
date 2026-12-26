@@ -4,10 +4,11 @@ from RattleGenerated.Prelude use
 from Rattle.rollover.specs use
     EffectOf, Monotonic, Rules, WellFormed, eligible_usage_limit, rollover_rank, step4_matches, suppressing
 from Rattle.rollover.types use
-    ChainedRollover, ContinueOutcome, Event, ExecIdle, ExecStep4Finish, ForwardSessionStopped,
-    ForwardStreamClosed, ForwardTurnTerminal, ForwardedSessionStopped, Idle, Ignored, IntPending,
-    NoTrigger, ProxyState, ProxyStreamEnded, Reply, RolloverAbortedInterrupted, RolloverStoppedStreamClosed,
-    RotationStarted, SigPending, SigStreamClosed, SigUsageLimit, StartRotation, Step2Teardown, Step3Open,
+    AdvancedToStep2, ChainedRollover, ContinueOutcome, Event, ExecIdle, ExecStep1Resolve, ExecStep4Finish,
+    ForwardSessionStopped, ForwardStreamClosed, ForwardTurnTerminal, ForwardedSessionStopped, Idle, Ignored,
+    IntCompleted, IntPending, IntUserInterrupted, NoTrigger, ProxyState, ProxyStreamEnded, Reply,
+    RolloverAbortedInterrupted, RolloverKeptLiveSession, RolloverStoppedStreamClosed, RotationStarted,
+    SigPending, SigStreamClosed, SigUsageLimit, StartRotation, Step1Interrupt, Step2Teardown, Step3Open,
     Step4Continue, Step4UsageLimitDeferred, Suppressed, Swapping, TermFailedUsageLimit, TerminalKind,
     TriggerKind, UsageLimit
 from std.Path use subst, sym, ◌∙◌
@@ -20,13 +21,14 @@ init_state is_compact started_via_resume =
     current_gen = Some 1;
     proxy_stream_ended = false;
     has_active_turn = true;
-    turn_start_completed = true;
+    turn_start_completed = false;
+    has_inner_turn_id = false;
     is_compact = is_compact;
     started_via_resume = started_via_resume;
     rollover_count = 0;
     user_interrupt_requested = false;
     terminal_emitted = false;
-    terminals_emitted_count = 0;
+    active_turn_terminals_emitted = 0;
     phase = Idle;
     from_generation = 0;
     rollover_aborted = false;
@@ -40,7 +42,8 @@ init_state is_compact started_via_resume =
     exec_trigger = NoTrigger;
   }
 
--- Every reachable state of the rollover state machine starting from `init_state`.
+-- Every reachable state of the rollover state machine starting from `init_state`
+-- (starts with `turn_start_completed = false` and `has_inner_turn_id = false`).
 pub data History : ProxyState → Type 0 where
   start : (is_compact started_via_resume : Bool) → History (init_state is_compact started_via_resume)
   step : {s : ProxyState} → History s → (ev : Event) (rep : Reply) (m : ProxyState)
@@ -67,9 +70,10 @@ retire_before_swap h is_step3 =
   let (_, _, none_cur, newer) = wf.8 is_step3 in
   (none_cur, newer)
 
--- 5. At-most-once terminal emission across all reachable states.
-pub terminal_at_most_once : {s : ProxyState} → History s → s.terminals_emitted_count ≤ 1
-terminal_at_most_once h =
+-- 5. At-most-once active-turn terminal emission across all reachable states
+--    (while `activeTurn !== null`; post-clear passthrough is governed by the inner provider assumption).
+pub active_turn_terminal_at_most_once : {s : ProxyState} → History s → s.active_turn_terminals_emitted ≤ 1
+active_turn_terminal_at_most_once h =
   let wf = history_well_formed h in
   grind (wf.3, wf.4)
 
@@ -91,8 +95,7 @@ replacement_stopped_not_suppressed {s} {g = g} h not_closed cur_gen matches not_
   let not_sup : suppressing s g ≡ false = grind only (matches, not_def, strict_lt) in
   eff.3 (not_closed, cur_gen, not_sup)
 
--- 7. Replacement `stream_closed` liveness (no permanent hang):
---    In any reachable Step-4 state on replacement generation `g` without deferred usage_limit,
+-- 7. Replacement `stream_closed` liveness while turn is active (`step4_matches` requires `has_active_turn = true`):
 --    `ForwardStreamClosed g` ends the proxy stream and delivers `SigStreamClosed`, and the
 --    following `ExecStep4Finish` tears down and returns rollover cleanly to `Idle`.
 pub replacement_stream_closed_no_hang : {s m1 m2 : ProxyState} {rep1 rep2 : Reply} {g : ℕ} {outcome : ContinueOutcome}
@@ -124,9 +127,6 @@ replacement_stream_closed_no_hang {s} h not_closed not_aborted not_user_int in_s
   (r1, ended1, sig1, r2, ph2, st2, none2)
 
 -- 8. Step-4 `usage_limit` chaining across ANY `ContinueOutcome`:
---    In any reachable Step-4 state with eligible `TermFailedUsageLimit`, `ForwardTurnTerminal`
---    defers it, and `ExecStep4Finish` chains directly to `Step2Teardown` with `from_generation = g`
---    regardless of `outcome`.
 pub step4_usage_limit_chains : {s m : ProxyState} {rep : Reply} (outcome : ContinueOutcome)
     → History s
     → s.exec_stage ≡ Step4Continue
@@ -176,9 +176,9 @@ step4_usage_limit_end_to_end {s} {m1} {m2} {m3} {g = g} _ h not_cl not_ab not_ui
   let wf0 = history_well_formed h in
   let (wf1, _, eff1) = r1 wf0 in
   let (rep1, def1, sig1, _, cl1, gen1, act1, ph1, h41, exp1, ab1, ui1, st1) =
-    eff1.3 (not_cl, cur_gen, act, ph, matches, not_def, elig) in
+    eff1.5 (not_cl, cur_gen, act, ph, matches, not_def, elig) in
   let h4_0 : s.has_step4 ≡ true = grind only (matches) in
-  let m1_matches : step4_matches m1 g ≡ true = grind only (matches, ph1, h41, exp1) in
+  let m1_matches : step4_matches m1 g ≡ true = grind only (matches, act1, act, ph1, h41, exp1) in
   let m1_sup : suppressing m1 g ≡ true = grind only (act1, act, m1_matches, def1) in
   let (wf2, _, eff2) = r2 wf1 in
   let rep2 = eff2.2 (cl1 ∙ not_cl, cur_gen ∙ sym gen1, m1_sup) in
@@ -200,7 +200,8 @@ step4_usage_limit_end_to_end {s} {m1} {m2} {m3} {g = g} _ h not_cl not_ab not_ui
       subst (λ x. x.step4_signal ≡ SigUsageLimit) (sym m3_eq_m1) sig1) in
   (rep1, rep2, rep3, rep4, ph4, st4, from4 ∙ subst (λ x. x.step4_expected_gen ≡ s.step4_expected_gen) (sym m3_eq_m1) exp1)
 
--- 9. User-stop priority beats Step-4 `usage_limit` chaining and blocks new rotations.
+-- 9. User-stop priority beats Step-4 `usage_limit` chaining and blocks new rotations,
+--    while a clean Step-1 inner completion/user-interrupt keeps the live session.
 pub user_stop_beats_step4_usage_limit : {s m : ProxyState} {rep : Reply} (outcome : ContinueOutcome)
     → History s
     → s.exec_stage ≡ Step4Continue
@@ -227,7 +228,50 @@ user_stop_blocks_start_rotation _ _ h user_int rules =
   let wf = history_well_formed h in
   (rules wf).2.0 user_int
 
--- 10. Progress: every non-ignored `ExecStep4Finish` strictly decreases `rollover_rank`.
+pub step1_clean_settlement_keeps_live_session : {s m : ProxyState} {rep : Reply} (timed_out : Bool)
+    → History s
+    → s.exec_stage ≡ Step1Interrupt
+    → ((s.interrupt_settled ≡ IntCompleted) ⊎ (s.interrupt_settled ≡ IntUserInterrupted))
+    → Rules s (ExecStep1Resolve timed_out) rep m
+    → (rep ≡ RolloverKeptLiveSession) × (m.phase ≡ Idle) × (m.current_gen ≡ s.current_gen)
+step1_clean_settlement_keeps_live_session _ h in_step1 clean rules =
+  let wf = history_well_formed h in
+  (rules wf).2.1 (in_step1, clean)
+
+-- 10. Step-1 deadline skip (when no inner turn ID exists yet and interrupt is unsettled) advances directly to Step 2.
+pub step1_without_inner_turn_id_advances_to_step2 : {s m : ProxyState} {rep : Reply} (timed_out : Bool)
+    → History s
+    → s.exec_stage ≡ Step1Interrupt
+    → s.interrupt_settled ≡ IntPending
+    → s.has_inner_turn_id ≡ false
+    → s.closed ≡ false
+    → s.has_active_turn ≡ true
+    → s.terminal_emitted ≡ false
+    → s.exec_expected_gen ≡ s.generation
+    → s.rollover_count < 3
+    → s.current_gen ≢ None
+    → Rules s (ExecStep1Resolve timed_out) rep m
+    → (rep ≡ AdvancedToStep2) × (m.phase ≡ Swapping) × (m.exec_stage ≡ Step2Teardown)
+step1_without_inner_turn_id_advances_to_step2 _ h st pend no_id not_cl act not_term eq_gen under_cap has_cur rules =
+  let wf = history_well_formed h in
+  (rules wf).2.2 (st, pend, no_id, not_cl, act, not_term, eq_gen, under_cap, has_cur)
+
+-- 11. Early usage_limit (before startTurn completes) can start rotation in Idle.
+pub early_usage_limit_starts_rotation : {s m : ProxyState} {rep : Reply} {g : ℕ} {broken has_native : Bool}
+    → History s
+    → s.closed ≡ false
+    → g ≡ s.generation
+    → s.has_active_turn ≡ true
+    → s.phase ≡ Idle
+    → s.terminal_emitted ≡ false
+    → eligible_usage_limit s TermFailedUsageLimit broken has_native ≡ true
+    → Rules s (ForwardTurnTerminal g TermFailedUsageLimit broken has_native) rep m
+    → (rep ≡ RotationStarted) × (m.phase ≡ Swapping) × (m.exec_stage ≡ Step2Teardown) × (m.from_generation ≡ g)
+early_usage_limit_starts_rotation h not_cl cur_gen act is_idle not_term elig rules =
+  let wf = history_well_formed h in
+  (rules wf).2.4 (not_cl, cur_gen, act, is_idle, not_term, elig)
+
+-- 12. Progress: every non-ignored `ExecStep4Finish` strictly decreases `rollover_rank`.
 pub step4_exec_progress : {s m : ProxyState} {rep : Reply} (outcome : ContinueOutcome)
     → History s
     → Rules s (ExecStep4Finish outcome) rep m
