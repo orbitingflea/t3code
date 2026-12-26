@@ -29,7 +29,6 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -110,7 +109,6 @@ import {
   isLaunchHookEnabled,
   launchHookAntigravityRuntimeState,
   makeLaunchHookIsolatedProbeEnvironment,
-  mapDriverToLaunchHookProvider,
   persistLaunchHookHostConfigDir,
   pruneLaunchHookHostConfigDirs,
   readLaunchHookHostConfigDir,
@@ -152,9 +150,6 @@ function createTempDir(prefix: string): string {
 
 function writeMockHookScript(dir: string): {
   readonly scriptPath: string;
-  readonly logPath: string;
-  readonly statePath: string;
-  readonly watchControlPath: string;
   readonly hookCommand: string;
   readonly readLog: () => ReadonlyArray<Record<string, unknown>>;
   readonly pushWatchEvent: (event: Record<string, unknown>) => void;
@@ -298,9 +293,6 @@ if (sub === "watch") {
   NodeFS.writeFileSync(scriptPath, script, { mode: 0o755 });
   return {
     scriptPath,
-    logPath,
-    statePath,
-    watchControlPath,
     hookCommand: `${process.execPath} ${scriptPath}`,
     readLog: () => {
       if (!NodeFS.existsSync(logPath)) return [];
@@ -323,9 +315,6 @@ if (sub === "watch") {
 function makeSessionManagerTestLayer(options: {
   readonly env: NodeJS.ProcessEnv;
   readonly stateDir: string;
-  readonly driver?: ProviderDriverKind;
-  readonly instanceId?: ProviderInstanceId;
-  readonly idleTimeoutMs?: number;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly onOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
@@ -350,12 +339,9 @@ function makeSessionManagerTestLayer(options: {
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
   ) => Effect.Effect<void>;
 }) {
-  const driver = options.driver ?? CODEX_DRIVER;
-  const instanceId = options.instanceId ?? CODEX_INSTANCE_ID;
-  const capabilities =
-    driver === CODEX_DRIVER
-      ? codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, options.env)
-      : AcpProviderCapabilities;
+  const driver = CODEX_DRIVER;
+  const instanceId = CODEX_INSTANCE_ID;
+  const capabilities = codexCapabilitiesWithLaunchHook(CodexProviderCapabilities, options.env);
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
@@ -527,9 +513,7 @@ function makeSessionManagerTestLayer(options: {
     layerMcpRegistry,
     McpProviderSessions.layer,
     layerServerConfig,
-    ProviderSessionManager.layerWithOptions(
-      options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs },
-    ).pipe(
+    ProviderSessionManager.layerWithOptions({}).pipe(
       Layer.provide(
         Layer.mergeAll(
           layerAdapter,
@@ -552,24 +536,51 @@ function makeSessionManagerTestLayer(options: {
   ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
 }
 
+function makeProviderThread(input: {
+  readonly id: ProviderThreadId;
+  readonly providerSessionId: ProviderSessionId;
+  readonly appThreadId: ThreadId;
+  readonly now: DateTime.Utc;
+  readonly driver?: ProviderDriverKind;
+  readonly providerInstanceId?: ProviderInstanceId;
+  readonly nativeId?: string | undefined;
+}): OrchestrationV2ProviderThread {
+  const driver = input.driver ?? CODEX_DRIVER;
+  return {
+    id: input.id,
+    driver,
+    providerInstanceId: input.providerInstanceId ?? CODEX_INSTANCE_ID,
+    providerSessionId: input.providerSessionId,
+    appThreadId: input.appThreadId,
+    ownerNodeId: null,
+    nativeThreadRef:
+      input.nativeId === undefined
+        ? null
+        : { driver, nativeId: input.nativeId, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: input.now,
+    updatedAt: input.now,
+  };
+}
+
 const seedThread = Effect.fn("launchHook.test.seedThread")(function* (input: {
   readonly threadId: ThreadId;
-  readonly driver?: ProviderDriverKind;
-  readonly instanceId?: ProviderInstanceId;
-  readonly model?: string;
-  readonly relationshipToParent?: OrchestrationV2AppThread["lineage"]["relationshipToParent"];
   readonly extraEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
 }) {
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const now = yield* DateTime.now;
-  const instanceId = input.instanceId ?? CODEX_INSTANCE_ID;
   const thread: OrchestrationV2AppThread = {
     id: input.threadId,
     projectId: ProjectId.make("project:launch-hook-test"),
     title: "Launch Hook Test Thread",
-    providerInstanceId: instanceId,
-    modelSelection: { instanceId, model: input.model ?? "gpt-5-codex" },
+    providerInstanceId: CODEX_INSTANCE_ID,
+    modelSelection: CODEX_MODEL,
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
@@ -577,7 +588,7 @@ const seedThread = Effect.fn("launchHook.test.seedThread")(function* (input: {
     activeProviderThreadId: null,
     lineage: {
       parentThreadId: null,
-      relationshipToParent: input.relationshipToParent ?? null,
+      relationshipToParent: null,
       rootThreadId: input.threadId,
     },
     forkedFrom: null,
@@ -651,23 +662,6 @@ describe("launchHook core protocol and command shaping", () => {
         } finally {
           NodeFS.rmSync(spacedDir, { recursive: true, force: true });
         }
-
-        assert.strictEqual(
-          mapDriverToLaunchHookProvider(ProviderDriverKind.make("claudeAgent")),
-          "claude",
-        );
-        assert.strictEqual(
-          mapDriverToLaunchHookProvider(ProviderDriverKind.make("codex")),
-          "codex",
-        );
-        assert.strictEqual(
-          mapDriverToLaunchHookProvider(ProviderDriverKind.make("antigravity")),
-          "agy",
-        );
-        assert.strictEqual(
-          mapDriverToLaunchHookProvider(ProviderDriverKind.make("cursor")),
-          undefined,
-        );
       }),
   );
 
@@ -1220,27 +1214,13 @@ describe("launchHook mock-hook lifecycle integration", () => {
             const sourceSessionId = ProviderSessionId.make("psess:codex-source");
             const sourceRunId = RunId.make("run:source-1");
             const sourceProviderThreadId = ProviderThreadId.make("pthread:source-1");
-            const sourceProviderThread: OrchestrationV2ProviderThread = {
+            const sourceProviderThread = makeProviderThread({
               id: sourceProviderThreadId,
-              driver: CODEX_DRIVER,
-              providerInstanceId: CODEX_INSTANCE_ID,
               providerSessionId: sourceSessionId,
               appThreadId: sourceThreadId,
-              ownerNodeId: null,
-              nativeThreadRef: {
-                driver: CODEX_DRIVER,
-                nativeId: "codex-native-source-42",
-                strength: "strong",
-              },
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            };
+              nativeId: "codex-native-source-42",
+              now,
+            });
             const sourceRun: OrchestrationV2Run = {
               id: sourceRunId,
               threadId: sourceThreadId,
@@ -1470,7 +1450,6 @@ describe("launchHook mock-hook lifecycle integration", () => {
                   ).length >= 2,
             );
 
-            // Single process-wide watch subprocess!
             const watchStarts = mock.readLog().filter((e) => e.op === "watch_start");
             assert.strictEqual(watchStarts.length, 1);
 
@@ -1545,7 +1524,6 @@ describe("launchHook mock-hook lifecycle integration", () => {
               "release:2:manual_shutdown",
             ],
           );
-          // Process closed BEFORE epoch 2 opened!
           assert.isTrue(
             timeline.indexOf("process_closed:lease:psess_watch-1:1") <
               timeline.indexOf("open:lease:psess_watch-1:2"),
@@ -1599,6 +1577,12 @@ describe("launchHook mock-hook lifecycle integration", () => {
             const tBoundary = ThreadId.make("thread:boundary");
             const sBoundary = ProviderSessionId.make("psess:boundary");
             const ptBoundary = ProviderThreadId.make("pthread:boundary");
+            const boundaryProviderThread = makeProviderThread({
+              id: ptBoundary,
+              providerSessionId: sBoundary,
+              appThreadId: tBoundary,
+              now,
+            });
             yield* seedThread({
               threadId: tBoundary,
               extraEvents: [
@@ -1607,23 +1591,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
                   type: "provider-thread.updated",
                   threadId: tBoundary,
                   occurredAt: now,
-                  payload: {
-                    id: ptBoundary,
-                    driver: CODEX_DRIVER,
-                    providerInstanceId: CODEX_INSTANCE_ID,
-                    providerSessionId: sBoundary,
-                    appThreadId: tBoundary,
-                    ownerNodeId: null,
-                    nativeThreadRef: null,
-                    nativeConversationHeadRef: null,
-                    status: "idle",
-                    firstRunOrdinal: 1,
-                    lastRunOrdinal: 1,
-                    handoffIds: [],
-                    forkedFrom: null,
-                    createdAt: now,
-                    updatedAt: now,
-                  },
+                  payload: boundaryProviderThread,
                 },
               ],
             });
@@ -1645,23 +1613,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
               providerTurnOrdinal: 1,
               attemptId: "attempt:b1" as never,
               rootNodeId: "node:b1" as never,
-              providerThread: {
-                id: ptBoundary,
-                driver: CODEX_DRIVER,
-                providerInstanceId: CODEX_INSTANCE_ID,
-                providerSessionId: sBoundary,
-                appThreadId: tBoundary,
-                ownerNodeId: null,
-                nativeThreadRef: null,
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: 1,
-                lastRunOrdinal: 1,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-              },
+              providerThread: boundaryProviderThread,
               message: {
                 messageId: MessageId.make("msg:b1"),
                 text: "hi",
@@ -1768,6 +1720,12 @@ describe("launchHook mock-hook lifecycle integration", () => {
             const tDeadline = ThreadId.make("thread:deadline");
             const sDeadline = ProviderSessionId.make("psess:deadline");
             const ptDeadline = ProviderThreadId.make("pthread:deadline");
+            const deadlineProviderThread = makeProviderThread({
+              id: ptDeadline,
+              providerSessionId: sDeadline,
+              appThreadId: tDeadline,
+              now,
+            });
             yield* seedThread({
               threadId: tDeadline,
               extraEvents: [
@@ -1776,23 +1734,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
                   type: "provider-thread.updated",
                   threadId: tDeadline,
                   occurredAt: now,
-                  payload: {
-                    id: ptDeadline,
-                    driver: CODEX_DRIVER,
-                    providerInstanceId: CODEX_INSTANCE_ID,
-                    providerSessionId: sDeadline,
-                    appThreadId: tDeadline,
-                    ownerNodeId: null,
-                    nativeThreadRef: null,
-                    nativeConversationHeadRef: null,
-                    status: "idle",
-                    firstRunOrdinal: 1,
-                    lastRunOrdinal: 1,
-                    handoffIds: [],
-                    forkedFrom: null,
-                    createdAt: now,
-                    updatedAt: now,
-                  },
+                  payload: deadlineProviderThread,
                 },
               ],
             });
@@ -1813,23 +1755,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
               providerTurnOrdinal: 1,
               attemptId: "attempt:d1" as never,
               rootNodeId: "node:d1" as never,
-              providerThread: {
-                id: ptDeadline,
-                driver: CODEX_DRIVER,
-                providerInstanceId: CODEX_INSTANCE_ID,
-                providerSessionId: sDeadline,
-                appThreadId: tDeadline,
-                ownerNodeId: null,
-                nativeThreadRef: null,
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: 1,
-                lastRunOrdinal: 1,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-              },
+              providerThread: deadlineProviderThread,
               message: {
                 messageId: MessageId.make("msg:d1"),
                 text: "long task",
@@ -2156,27 +2082,15 @@ describe("launchHook mock-hook lifecycle integration", () => {
                 type: "provider-thread.updated",
                 threadId: sourceThreadId,
                 occurredAt: now,
-                payload: {
+                payload: makeProviderThread({
                   id: sourceProviderThreadId,
                   driver: claudeDriver,
                   providerInstanceId: claudeInstanceId,
                   providerSessionId: sourceSessionId,
                   appThreadId: sourceThreadId,
-                  ownerNodeId: null,
-                  nativeThreadRef: {
-                    driver: claudeDriver,
-                    nativeId: "claude-native-123",
-                    strength: "strong",
-                  },
-                  nativeConversationHeadRef: null,
-                  status: "idle",
-                  firstRunOrdinal: 1,
-                  lastRunOrdinal: 1,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                },
+                  nativeId: "claude-native-123",
+                  now,
+                }),
               },
               {
                 id: yield* idAllocator.allocate.event({ threadId: sourceThreadId }),
@@ -2405,10 +2319,6 @@ describe("provider startup status probes with external launch hook", () => {
         assert.isTrue(
           claudeProbeDir.includes("t3code-launch-hook-probe-claude-") &&
             claudeProbeDir.endsWith(`${NodePath.sep}empty`),
-        );
-        assert.notStrictEqual(
-          claudeProbeDir,
-          NodePath.join(NodeOS.tmpdir(), "t3code-launch-hook-probe-claude-empty"),
         );
         assert.strictEqual(draft.installed, true);
         assert.strictEqual(draft.version, "2.1.337");

@@ -24,6 +24,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -209,44 +210,6 @@ export function launchHookRetryDelayMs(cause: Cause.Cause<unknown>): number | un
   return Math.max(MIN_RETRY_DELAY_MS, Math.min(MAX_RETRY_DELAY_MS, rawMs));
 }
 
-function splitCommandTokens(raw: string): ReadonlyArray<string> {
-  const tokens: Array<string> = [];
-  let current = "";
-  let quote: "'" | '"' | null = null;
-  let escaping = false;
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]!;
-    if (escaping) {
-      current += ch;
-      escaping = false;
-      continue;
-    }
-    if (ch === "\\" && quote !== "'") {
-      escaping = true;
-      continue;
-    }
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-      else current += ch;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (current.length > 0) {
-        tokens.push(current);
-        current = "";
-      }
-      continue;
-    }
-    current += ch;
-  }
-  if (current.length > 0) tokens.push(current);
-  return tokens;
-}
-
 export type LaunchHookCommandSpec = readonly [
   command: string,
   ...prefixArgs: ReadonlyArray<string>,
@@ -273,8 +236,8 @@ export const resolveLaunchHookCommand = Effect.fn("launchHook.resolveCommand")(f
   if (existsAsLiteralPath) {
     return [raw];
   }
-  const tokens = splitCommandTokens(raw);
-  if (tokens.length === 0) return undefined;
+  const tokens = tokenizeCliArgs(raw);
+  if (tokens.length === 0 || tokens[0]!.length === 0) return undefined;
   const [command, ...prefixArgs] = tokens;
   return [command!, ...prefixArgs];
 });
@@ -282,7 +245,9 @@ export const resolveLaunchHookCommand = Effect.fn("launchHook.resolveCommand")(f
 export function isLaunchHookEnabled(env: NodeJS.ProcessEnv): boolean {
   const raw = readRawLaunchHookCommand(env);
   if (raw === undefined) return false;
-  return !/\s/.test(raw) || splitCommandTokens(raw).length > 0;
+  if (!/\s/.test(raw)) return true;
+  const tokens = tokenizeCliArgs(raw);
+  return tokens.length > 0 && tokens[0]!.length > 0;
 }
 
 /** Aligns per-instance env launch-hook variables to the host process environment. */
@@ -437,9 +402,8 @@ export const checkCodexProviderStatusWithLaunchHook = Effect.fn(
       Effect.result,
     ),
   );
-  if (Result.isFailure(versionResult)) {
-    const installed = !isCommandMissingCause(versionResult.failure);
-    return buildServerProvider({
+  const errorDraft = (installed: boolean, message: string): ServerProviderDraft =>
+    buildServerProvider({
       presentation: input.presentation,
       enabled: input.codexSettings.enabled,
       checkedAt: input.checkedAt,
@@ -450,47 +414,27 @@ export const checkCodexProviderStatusWithLaunchHook = Effect.fn(
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: installed
-          ? "Failed to execute Codex CLI version check."
-          : `Could not start Codex CLI (\`${input.codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+        message,
+      },
+    });
+  if (Result.isFailure(versionResult)) {
+    const installed = !isCommandMissingCause(versionResult.failure);
+    return errorDraft(
+      installed,
+      installed
+        ? "Failed to execute Codex CLI version check."
+        : `Could not start Codex CLI (\`${input.codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
             (input.codexSettings.binaryPath === "codex"
               ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
               : " Make sure the configured executable exists and can be run."),
-      },
-    });
+    );
   }
   if (Option.isNone(versionResult.success)) {
-    return buildServerProvider({
-      presentation: input.presentation,
-      enabled: input.codexSettings.enabled,
-      checkedAt: input.checkedAt,
-      models: input.models,
-      skills: [],
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Timed out while checking Codex CLI status.",
-      },
-    });
+    return errorDraft(true, "Timed out while checking Codex CLI status.");
   }
   const versionOutput = versionResult.success.value;
   if (versionOutput.code !== 0) {
-    return buildServerProvider({
-      presentation: input.presentation,
-      enabled: input.codexSettings.enabled,
-      checkedAt: input.checkedAt,
-      models: input.models,
-      skills: [],
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Codex CLI is installed but failed to run.",
-      },
-    });
+    return errorDraft(true, "Codex CLI is installed but failed to run.");
   }
   const version = CODEX_VERSION_PATTERN.exec(versionOutput.stdout)?.[1] ?? null;
   return buildServerProvider({
@@ -704,10 +648,7 @@ export const acquireEphemeralLaunchHookSession = Effect.fn("launchHook.acquireEp
     readonly provider: LaunchHookProvider;
     readonly cwd: string;
     readonly env: NodeJS.ProcessEnv | undefined;
-    readonly lane?: LaunchHookLane | undefined;
     readonly model?: string | undefined;
-    readonly runner?: LaunchHookSubprocessRunner | undefined;
-    readonly timeoutMs?: number | undefined;
   }): Effect.fn.Return<LaunchHookPreparedSession | undefined, LaunchHookError, Scope.Scope> {
     if (input.env === undefined) return undefined;
     const hookCommand = yield* resolveLaunchHookCommand(input.env);
@@ -725,15 +666,13 @@ export const acquireEphemeralLaunchHookSession = Effect.fn("launchHook.acquireEp
           v: 1,
           session_id: `t3code-ephemeral-${input.provider}-${ephemeralId}`,
           provider: input.provider,
-          lane: input.lane ?? "call",
+          lane: "call",
           ...(model ? { model } : {}),
           cwd: input.cwd,
           mode: "host",
           ephemeral: true,
         },
         env,
-        ...(input.runner === undefined ? {} : { runner: input.runner }),
-        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
       }),
       (prepared, exit) =>
         runLaunchHookRelease({
@@ -745,7 +684,6 @@ export const acquireEphemeralLaunchHookSession = Effect.fn("launchHook.acquireEp
             reason: Exit.isSuccess(exit) ? "normal" : "error",
           },
           env,
-          ...(input.runner === undefined ? {} : { runner: input.runner }),
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("launch-hook.ephemeral-release-failed", {
@@ -769,11 +707,8 @@ export const runWithEphemeralLaunchHookSession = Effect.fn("launchHook.runWithEp
     readonly provider: LaunchHookProvider;
     readonly cwd: string;
     readonly env: NodeJS.ProcessEnv;
-    readonly lane?: LaunchHookLane | undefined;
-    readonly model?: string | undefined;
     readonly timeoutMs: number;
     readonly run: () => Effect.Effect<A, E, R | Scope.Scope>;
-    readonly runner?: LaunchHookSubprocessRunner | undefined;
   }) {
     return yield* Effect.scoped(
       Effect.gen(function* () {
@@ -781,9 +716,6 @@ export const runWithEphemeralLaunchHookSession = Effect.fn("launchHook.runWithEp
           provider: input.provider,
           cwd: input.cwd,
           env: input.env,
-          ...(input.lane === undefined ? {} : { lane: input.lane }),
-          ...(input.model === undefined ? {} : { model: input.model }),
-          ...(input.runner === undefined ? {} : { runner: input.runner }),
         });
         if (launchHookSession === undefined) return undefined;
         return yield* input.run().pipe(
@@ -797,7 +729,7 @@ export const runWithEphemeralLaunchHookSession = Effect.fn("launchHook.runWithEp
       }),
     ).pipe(
       Effect.catchCause((cause) =>
-        Effect.logDebug("launch-hook.ephemeral-probe-failed", {
+        Effect.logWarning("launch-hook.ephemeral-probe-failed", {
           provider: input.provider,
           cause,
         }).pipe(Effect.as(undefined)),
@@ -836,7 +768,6 @@ export function applyLaunchHookCommand(input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly session: LaunchHookPreparedSession | undefined;
-  readonly bwrapCommand?: string | undefined;
 }): { readonly command: string; readonly args: ReadonlyArray<string> } {
   const { command, args, session } = input;
   if (session === undefined) return { command, args };
@@ -849,7 +780,7 @@ export function applyLaunchHookCommand(input: {
     mountArgs.push(mount.rw ? "--bind" : "--ro-bind", mount.src, mount.dst);
   }
   return {
-    command: input.bwrapCommand ?? "bwrap",
+    command: "bwrap",
     args: [
       "--dev-bind",
       "/",
@@ -1139,10 +1070,7 @@ export const pruneLaunchHookHostConfigDirs = Effect.fn("launchHook.pruneHostConf
         }
       }
       return removed;
-    }).pipe(
-      Effect.provide(NodePath.layer),
-      Effect.catchCause(() => Effect.succeed(0)),
-    );
+    }).pipe(Effect.provide(NodePath.layer));
   },
 );
 
@@ -1166,7 +1094,7 @@ export const persistLaunchHookHostConfigDir = Effect.fn("launchHook.persistHostC
         `session:${input.providerSessionId}`,
       );
       yield* writeFileStringAtomically({ filePath: sessionPath, contents });
-      if (input.nativeSessionId !== undefined && input.nativeSessionId.length > 0) {
+      if (input.nativeSessionId !== undefined) {
         const nativePath = yield* hostConfigDirRecordPath(
           input.stateDir,
           `native:${input.provider}:${input.nativeSessionId}`,
@@ -1182,30 +1110,39 @@ const touchRecordMtime = Effect.fnUntraced(function* (fs: FileSystem.FileSystem,
   yield* fs.utimes(filePath, now, now).pipe(Effect.ignore);
 });
 
+const readHostConfigDirRecord = Effect.fnUntraced(function* (
+  stateDir: string,
+  provider: LaunchHookProvider,
+  key: string,
+) {
+  return yield* Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const filePath = yield* hostConfigDirRecordPath(stateDir, key);
+    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
+    if (Option.isNone(raw)) return undefined;
+    const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
+      Option.filter((record) => record.provider === provider),
+      Option.map((record) => record.hostConfigDir),
+      Option.getOrUndefined,
+    );
+    if (hostConfigDir !== undefined) {
+      yield* touchRecordMtime(fs, filePath);
+    }
+    return hostConfigDir;
+  }).pipe(Effect.provide(NodePath.layer));
+});
+
 export const readLaunchHookHostConfigDir = Effect.fn("launchHook.readHostConfigDir")(
   function* (input: {
     readonly stateDir: string;
     readonly provider: LaunchHookProvider;
     readonly providerSessionId: string;
   }) {
-    return yield* Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const filePath = yield* hostConfigDirRecordPath(
-        input.stateDir,
-        `session:${input.providerSessionId}`,
-      );
-      const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-      if (Option.isNone(raw)) return undefined;
-      const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
-        Option.filter((record) => record.provider === input.provider),
-        Option.map((record) => record.hostConfigDir),
-        Option.getOrUndefined,
-      );
-      if (hostConfigDir !== undefined) {
-        yield* touchRecordMtime(fs, filePath);
-      }
-      return hostConfigDir;
-    }).pipe(Effect.provide(NodePath.layer));
+    return yield* readHostConfigDirRecord(
+      input.stateDir,
+      input.provider,
+      `session:${input.providerSessionId}`,
+    );
   },
 );
 
@@ -1216,22 +1153,9 @@ export const readLaunchHookHostConfigDirByNativeId = Effect.fn(
   readonly provider: LaunchHookProvider;
   readonly nativeSessionId: string;
 }) {
-  return yield* Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const filePath = yield* hostConfigDirRecordPath(
-      input.stateDir,
-      `native:${input.provider}:${input.nativeSessionId}`,
-    );
-    const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
-    if (Option.isNone(raw)) return undefined;
-    const hostConfigDir = decodePersistedHostConfigDir(raw.value).pipe(
-      Option.filter((record) => record.provider === input.provider),
-      Option.map((record) => record.hostConfigDir),
-      Option.getOrUndefined,
-    );
-    if (hostConfigDir !== undefined) {
-      yield* touchRecordMtime(fs, filePath);
-    }
-    return hostConfigDir;
-  }).pipe(Effect.provide(NodePath.layer));
+  return yield* readHostConfigDirRecord(
+    input.stateDir,
+    input.provider,
+    `native:${input.provider}:${input.nativeSessionId}`,
+  );
 });

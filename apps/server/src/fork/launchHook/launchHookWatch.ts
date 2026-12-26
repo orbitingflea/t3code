@@ -99,11 +99,8 @@ function parseDeadlineAtMs(value: string | number | null | undefined): number | 
 }
 
 function parseResetAtSeconds(value: string | null | undefined): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  const parsedMs = Date.parse(trimmed);
-  return Number.isFinite(parsedMs) && parsedMs > 0 ? parsedMs / 1_000 : undefined;
+  const parsedMs = parseDeadlineAtMs(value);
+  return parsedMs !== undefined && parsedMs > 0 ? parsedMs / 1_000 : undefined;
 }
 
 function encodeWatchTrack(lease: WatchTrackLease): string {
@@ -225,10 +222,6 @@ const waitWatchChildExited = (
     child.once("close", finish);
     child.once("exit", finish);
     child.once("error", finish);
-    if (child.exitCode !== null || child.signalCode !== null) {
-      finish();
-      return;
-    }
     return Effect.sync(() => {
       child.off("close", finish);
       child.off("exit", finish);
@@ -543,8 +536,6 @@ export interface MakeLaunchHookCoordinatorOptions {
     readonly onlyIfIdle: boolean;
   }) => Effect.Effect<void>;
   readonly runner?: LaunchHookSubprocessRunner | undefined;
-  readonly watchInitialBackoffMs?: number | undefined;
-  readonly watchMaxBackoffMs?: number | undefined;
 }
 
 function modelForPrepare(modelSelection: ModelSelection): string | undefined {
@@ -717,11 +708,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     }
     const existingPending = lease.pendingRestart;
     let pending: PendingRestartState;
-    if (
-      existingPending !== undefined &&
-      existingPending.leaseId === event.leaseId &&
-      existingPending.leaseEpoch === event.leaseEpoch
-    ) {
+    if (existingPending !== undefined) {
       existingPending.reason = event.reason;
       if (event.deadlineAtMs !== undefined) {
         existingPending.deadlineAtMs =
@@ -779,10 +766,6 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     env: options.env,
     scope: options.layerScope,
     onRestartRequired: handleRestartRequired,
-    ...(options.watchInitialBackoffMs === undefined
-      ? {}
-      : { initialBackoffMs: options.watchInitialBackoffMs }),
-    ...(options.watchMaxBackoffMs === undefined ? {} : { maxBackoffMs: options.watchMaxBackoffMs }),
   });
 
   const resolveThreadPrepareMetadata = Effect.fn("launchHook.resolveThreadPrepareMetadata")(
@@ -1180,11 +1163,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
         return;
       }
 
-      if (
-        event.type === "turn_item.updated" &&
-        event.turnItem.type === "error" &&
-        event.turnItem.failure !== undefined
-      ) {
+      if (event.type === "turn_item.updated" && event.turnItem.type === "error") {
         yield* reportFailureForLease(active, event.turnItem.failure);
       }
     }),
