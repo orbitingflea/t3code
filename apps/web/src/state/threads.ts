@@ -237,7 +237,7 @@ export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
 export const installIdleThreadPages = () =>
   startIdleThreadPageSaver({
     registry: appAtomRegistry,
-    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    threadsAtom: environmentThreadShells.navigationThreadShellsAtom,
     save: ({ environmentId, threadId }) =>
       void runAtomCommand(
         appAtomRegistry,
