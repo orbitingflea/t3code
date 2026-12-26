@@ -46,7 +46,7 @@ export interface TreeChatLineChartBlock {
 export interface TreeChatGroupedBarSeries {
   readonly key: string;
   readonly name: string;
-  readonly values: ReadonlyArray<number>;
+  readonly values: ReadonlyArray<number | null>;
   readonly color?: TreeChatRichColorToken | undefined;
 }
 
@@ -97,6 +97,7 @@ export interface TreeChatCodeDiffBlock {
   readonly title?: string | undefined;
   readonly filename?: string | undefined;
   readonly lines: ReadonlyArray<TreeChatCodeDiffLine>;
+  readonly truncatedLineCount?: number | undefined;
 }
 
 export interface TreeChatMetricCompareItem {
@@ -268,7 +269,7 @@ function parseBarChart(raw: Record<string, unknown>): TreeChatBarChartBlock | nu
     series.push({
       key: `bar-${series.length}-${label}`,
       label,
-      value: Math.max(0, value),
+      value,
       color: readColorToken(item.color),
     });
   }
@@ -365,11 +366,20 @@ function parseGroupedBar(raw: Record<string, unknown>): TreeChatGroupedBarBlock 
   const series: Array<TreeChatGroupedBarSeries> = [];
   for (const item of raw.series.slice(0, MAX_SERIES_ITEMS)) {
     if (!isRecord(item) || !Array.isArray(item.values)) continue;
-    const values: Array<number> = [];
+    const values: Array<number | null> = [];
+    let hasValue = false;
     for (let index = 0; index < categories.length; index += 1) {
-      const num = readFiniteNumber(item.values[index]);
-      values.push(num === null ? 0 : Math.max(0, num));
+      const entry = item.values[index];
+      if (entry === null || entry === undefined) {
+        values.push(null);
+        continue;
+      }
+      const num = readFiniteNumber(entry);
+      if (num === null) return null;
+      hasValue = true;
+      values.push(num);
     }
+    if (!hasValue) continue;
     const name =
       readTrimmedString(item.name) ??
       readTrimmedString(item.label) ??
@@ -447,8 +457,13 @@ function parseArchitecture(raw: Record<string, unknown>): TreeChatArchitectureBl
 function parseCodeDiffJson(raw: Record<string, unknown>): TreeChatCodeDiffBlock | null {
   if (!Array.isArray(raw.lines) || raw.lines.length === 0) return null;
   const lines: Array<TreeChatCodeDiffLine> = [];
-  for (const item of raw.lines.slice(0, MAX_DIFF_LINES)) {
+  let truncatedLineCount = 0;
+  for (const item of raw.lines) {
     if (!isRecord(item)) continue;
+    if (lines.length >= MAX_DIFF_LINES) {
+      truncatedLineCount += 1;
+      continue;
+    }
     const rawKind = typeof item.kind === "string" ? item.kind.trim().toLowerCase() : "ctx";
     const kind: TreeChatCodeDiffLine["kind"] =
       rawKind === "add" || rawKind === "+"
@@ -465,6 +480,7 @@ function parseCodeDiffJson(raw: Record<string, unknown>): TreeChatCodeDiffBlock 
     title: readTrimmedString(raw.title),
     filename: readTrimmedString(raw.filename) ?? readTrimmedString(raw.file),
     lines,
+    ...(truncatedLineCount > 0 ? { truncatedLineCount } : {}),
   };
 }
 
@@ -533,39 +549,58 @@ export function parseDiffFenceBlock(
   let filename = readTrimmedString(fenceTitle);
   const lines: Array<TreeChatCodeDiffLine> = [];
   let hasChange = false;
+  let inHeader = true;
+  let truncatedLineCount = 0;
 
-  for (const rawLine of rawLines) {
-    if (lines.length >= MAX_DIFF_LINES) break;
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const rawLine = rawLines[index]!;
     if (rawLine.startsWith("diff --git ")) {
       const match = /^diff --git a\/\S+\s+b\/(.+)$/.exec(rawLine);
       if (match?.[1] && filename === undefined) {
         filename = match[1].trim();
       }
+      inHeader = true;
       continue;
     }
-    if (rawLine.startsWith("index ") && /\.\./.test(rawLine)) {
-      continue;
-    }
-    if (rawLine.startsWith("--- ")) {
-      continue;
-    }
-    if (rawLine.startsWith("+++ ")) {
-      const path = rawLine.slice(4).trim().replace(/^b\//, "");
-      if (path.length > 0 && path !== "/dev/null" && filename === undefined) {
-        filename = path;
+    if (inHeader) {
+      if (rawLine.startsWith("index ") && /\.\./.test(rawLine)) {
+        continue;
       }
-      continue;
+      if (rawLine.startsWith("--- ") && rawLines[index + 1]?.startsWith("+++ ")) {
+        continue;
+      }
+      if (rawLine.startsWith("+++ ")) {
+        const path = rawLine.slice(4).trim().replace(/^b\//, "");
+        if (path.length > 0 && path !== "/dev/null" && filename === undefined) {
+          filename = path;
+        }
+        inHeader = false;
+        continue;
+      }
+      inHeader = false;
     }
     if (rawLine.startsWith("+")) {
       hasChange = true;
-      lines.push({ key: `dl-${lines.length}-add`, kind: "add", text: rawLine.slice(1) });
+      if (lines.length < MAX_DIFF_LINES) {
+        lines.push({ key: `dl-${lines.length}-add`, kind: "add", text: rawLine.slice(1) });
+      } else {
+        truncatedLineCount += 1;
+      }
     } else if (rawLine.startsWith("-")) {
       hasChange = true;
-      lines.push({ key: `dl-${lines.length}-del`, kind: "del", text: rawLine.slice(1) });
-    } else if (rawLine.startsWith(" ")) {
-      lines.push({ key: `dl-${lines.length}-ctx`, kind: "ctx", text: rawLine.slice(1) });
+      if (lines.length < MAX_DIFF_LINES) {
+        lines.push({ key: `dl-${lines.length}-del`, kind: "del", text: rawLine.slice(1) });
+      } else {
+        truncatedLineCount += 1;
+      }
+    } else if (lines.length < MAX_DIFF_LINES) {
+      lines.push({
+        key: `dl-${lines.length}-ctx`,
+        kind: "ctx",
+        text: rawLine.startsWith(" ") ? rawLine.slice(1) : rawLine,
+      });
     } else {
-      lines.push({ key: `dl-${lines.length}-ctx`, kind: "ctx", text: rawLine });
+      truncatedLineCount += 1;
     }
   }
 
@@ -574,7 +609,14 @@ export function parseDiffFenceBlock(
     type: "code-diff",
     filename,
     lines,
+    ...(truncatedLineCount > 0 ? { truncatedLineCount } : {}),
   };
+}
+
+interface NiceAxisRange {
+  readonly min: number;
+  readonly max: number;
+  readonly ticks: ReadonlyArray<number>;
 }
 
 export function computeNiceAxisMax(maxVal: number, ticks = 4): number {
@@ -585,6 +627,39 @@ export function computeNiceAxisMax(maxVal: number, ticks = 4): number {
   const niceNorm =
     normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
   return niceNorm * magnitude * ticks;
+}
+
+export function computeNiceAxisRange(minVal: number, maxVal: number, ticks = 4): NiceAxisRange {
+  const safeMin = Number.isFinite(minVal) ? minVal : 0;
+  const safeMax = Number.isFinite(maxVal) ? maxVal : 0;
+  if (safeMin >= 0) {
+    const max = computeNiceAxisMax(safeMax, ticks);
+    return {
+      min: 0,
+      max,
+      ticks: Array.from({ length: ticks + 1 }, (_, step) => (max * step) / ticks),
+    };
+  }
+  const lo = Math.min(0, safeMin);
+  const hi = Math.max(0, safeMax);
+  const span = hi - lo;
+  const rawStep = span / ticks;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const normalized = rawStep / magnitude;
+  const niceNorm =
+    normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+  const step = niceNorm * magnitude;
+  const minStep = Math.floor(lo / step + 1e-9);
+  const maxStep = Math.ceil(hi / step - 1e-9);
+  const tickValues: Array<number> = [];
+  for (let i = minStep; i <= maxStep; i += 1) {
+    tickValues.push(i === 0 ? 0 : i * step);
+  }
+  return {
+    min: minStep === 0 ? 0 : minStep * step,
+    max: maxStep === 0 ? 0 : maxStep * step,
+    ticks: tickValues,
+  };
 }
 
 const FENCE_OPEN_PATTERN = /^([ \t]{0,3})(`{3,}|~{3,})([^\n]*)$/;

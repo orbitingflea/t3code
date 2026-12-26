@@ -38,6 +38,10 @@ export interface TreeLayoutEdge {
   readonly y1: number;
   readonly x2: number;
   readonly y2: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
   readonly path: string;
 }
 
@@ -185,7 +189,13 @@ function routeEdgePath(
   allNodes: ReadonlyArray<TreeLayoutNode>,
   horizontalGap: number,
   verticalGap: number,
-): string {
+): {
+  readonly path: string;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+} {
   const minX = Math.min(x1, x2) - 8;
   const maxX = Math.max(x1, x2) + 8;
   const minY = Math.min(y1, y2);
@@ -200,7 +210,14 @@ function routeEdgePath(
   }
 
   if (!bezierCrossesAnyObstacle(x1, y1, x2, y2, obstacles)) {
-    return bezierEdgePath(x1, y1, x2, y2);
+    const dy = Math.max(24, (y2 - y1) * 0.5);
+    return {
+      path: bezierEdgePath(x1, y1, x2, y2),
+      minX: Math.min(x1, x2),
+      maxX: Math.max(x1, x2),
+      minY: Math.min(y1, y2, y2 - dy),
+      maxY: Math.max(y1, y2, y1 + dy),
+    };
   }
 
   // Route through clear inter-card gutters: drop below parent, travel vertically through a clear
@@ -243,22 +260,34 @@ function routeEdgePath(
   }
 
   if (corridorX === x1) {
-    return roundedOrthogonalPath([
-      { x: x1, y: y1 },
-      { x: x1, y: channelY },
-      { x: x2, y: channelY },
-      { x: x2, y: y2 },
-    ]);
+    return {
+      path: roundedOrthogonalPath([
+        { x: x1, y: y1 },
+        { x: x1, y: channelY },
+        { x: x2, y: channelY },
+        { x: x2, y: y2 },
+      ]),
+      minX: Math.min(x1, x2),
+      maxX: Math.max(x1, x2),
+      minY: Math.min(y1, y2, channelY),
+      maxY: Math.max(y1, y2, channelY),
+    };
   }
 
-  return roundedOrthogonalPath([
-    { x: x1, y: y1 },
-    { x: x1, y: stubY },
-    { x: corridorX, y: stubY },
-    { x: corridorX, y: channelY },
-    { x: x2, y: channelY },
-    { x: x2, y: y2 },
-  ]);
+  return {
+    path: roundedOrthogonalPath([
+      { x: x1, y: y1 },
+      { x: x1, y: stubY },
+      { x: corridorX, y: stubY },
+      { x: corridorX, y: channelY },
+      { x: x2, y: channelY },
+      { x: x2, y: y2 },
+    ]),
+    minX: Math.min(x1, x2, corridorX),
+    maxX: Math.max(x1, x2, corridorX),
+    minY: Math.min(y1, y2, stubY, channelY),
+    maxY: Math.max(y1, y2, stubY, channelY),
+  };
 }
 
 function resolveLayerOverlaps(targets: ReadonlyArray<number>, minStep: number): Array<number> {
@@ -921,6 +950,17 @@ export function computeTreeLayout(
           : 0;
       const x2 = Math.round(placed.x + placed.width / 2 + portSpread);
       const y2 = placed.y;
+      const routed = routeEdgePath(
+        parent,
+        placed,
+        x1,
+        y1,
+        x2,
+        y2,
+        layoutNodes,
+        horizontalGap,
+        verticalGap,
+      );
       edges.push({
         id: `${parent.node.id}->${placed.node.id}`,
         fromId: parent.node.id,
@@ -929,17 +969,11 @@ export function computeTreeLayout(
         y1,
         x2,
         y2,
-        path: routeEdgePath(
-          parent,
-          placed,
-          x1,
-          y1,
-          x2,
-          y2,
-          layoutNodes,
-          horizontalGap,
-          verticalGap,
-        ),
+        minX: routed.minX,
+        maxX: routed.maxX,
+        minY: routed.minY,
+        maxY: routed.maxY,
+        path: routed.path,
       });
     }
   }
