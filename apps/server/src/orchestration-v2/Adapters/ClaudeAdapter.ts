@@ -12066,12 +12066,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.pendingSteers.delete(uuid);
             // Claude now answers this steer, and that answer's result ends the turn.
             absorbHeldResult(context);
-            // A result echo arrives after the reply, too late to use as its start position.
+            const alreadyStreamed =
+              message.type === "assistant" &&
+              typeof message.message?.id === "string" &&
+              (context.assistant.nextBlockIndex.has(message.message.id) ||
+                context.reasoning.nextBlockIndex.has(message.message.id));
             yield* emitSteerStatus(
               context,
               steer.messageId,
               "completed",
-              message.type !== "result",
+              message.type !== "result" && !alreadyStreamed,
             );
           }
           // Claude removed the steer before reading it. Its item stays pending, so the orchestrator

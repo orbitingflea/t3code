@@ -1345,9 +1345,21 @@ function groupAdjacentActivities(
       continue;
     }
 
-    // An unread steer must not split a group of work the agent is still doing.
     if (entry.type === "message" && isPendingSteer(entry.message)) {
       pendingSteers.push(entry);
+      continue;
+    }
+    if (
+      entry.type === "activity" &&
+      isPendingSteerNotificationItem(entry.activity.projectedItem.item)
+    ) {
+      pendingSteers.push({
+        type: "activity-group",
+        id: entry.id,
+        createdAt: entry.createdAt,
+        runId: entry.runId,
+        activities: [entry.activity],
+      });
       continue;
     }
     if (entry.type !== "activity") {
@@ -2238,6 +2250,19 @@ function isPendingSteer(message: ThreadFeedMessage): boolean {
   return message.projectedItem?.item.status === "pending" && isSteerMessage(message);
 }
 
+function isPendingSteerNotificationItem(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "notification" && item.status === "pending";
+}
+
+function isPendingSteerFeedEntry(entry: ThreadFeedEntry): boolean {
+  if (entry.type === "message") return isPendingSteer(entry.message);
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.length === 1 &&
+    isPendingSteerNotificationItem(entry.activities[0]!.projectedItem.item)
+  );
+}
+
 function startsNewTurn(message: ThreadFeedMessage): boolean {
   return message.role === "user" && !isSteerMessage(message);
 }
@@ -2462,8 +2487,7 @@ export function deriveThreadFeedPresentation(
   resolve: M = mSource,
   locale?: string,
 ): ThreadFeedEntry[] {
-  const pendingStart =
-    feed.findLastIndex((entry) => entry.type !== "message" || !isPendingSteer(entry.message)) + 1;
+  const pendingStart = feed.findLastIndex((entry) => !isPendingSteerFeedEntry(entry)) + 1;
   const pendingSteers = pendingStart < feed.length ? feed.slice(pendingStart) : [];
   if (pendingSteers.length > 0) feed = feed.slice(0, pendingStart);
   const previous = cache?.presentation ?? null;

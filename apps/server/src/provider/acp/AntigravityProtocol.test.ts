@@ -1215,8 +1215,7 @@ describe("Antigravity forwarded child tool updates", () => {
           toolCall: { toolCallId: `${child}:perm_1`, title: "Run cmd", kind: "execute" },
           options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
         },
-        hasPendingSteers: true,
-        hasCompletedPreSteerReply: true,
+        hasReadySteers: true,
         isKnownToolCall: false,
       }),
     ).toBe("none");

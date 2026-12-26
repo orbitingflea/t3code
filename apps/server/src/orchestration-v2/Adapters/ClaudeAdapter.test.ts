@@ -4968,6 +4968,43 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 
   it.effect(
+    "omits atPromptStart when a steer's assistant echo arrives after its message already streamed",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const turn = yield* h.startTurn("Run the slow build.");
+        const steerId = MessageId.make("message-streamed-steer");
+        yield* h.steerTurn(turn, "Answer briefly", { messageId: steerId });
+        const steerUuid = h.claude.promptUuid(1);
+        const streamedId = "msg-steer-streamed";
+        yield* h.claude.emitAll([
+          F.streamDelta({ type: "message_start", message: { id: streamedId } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "Brief reply." },
+          }),
+          F.raw({
+            ...F.assistantText("Brief reply.", { messageId: streamedId }),
+            user_message_uuid: steerUuid,
+          }),
+          F.result({ result: "Brief reply.", userMessageUuid: steerUuid }),
+        ]);
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const completed = h.harness
+          .eventsOf("steer.updated")
+          .find((e) => e.messageId === steerId && e.status === "completed");
+        assert.isDefined(completed);
+        assert.isUndefined(completed!.atPromptStart);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "sends the model id Claude Code reported for the selected catalog model and pins alias custom models",
     () =>
       Effect.gen(function* () {
