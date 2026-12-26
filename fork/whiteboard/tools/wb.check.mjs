@@ -552,6 +552,40 @@ try {
     });
     NodeAssert.equal(crossSubdomain.status, 403, "cross-subdomain Origin is rejected");
 
+    const lanIpGet = await request("/api/board", {
+      headers: { host: `192.0.2.10:${port}` },
+    });
+    NodeAssert.equal(lanIpGet.status, 200, "non-loopback IPv4 Host on GET /api/board returns 200");
+
+    const lanIpEdit = await request("/api/board/edit", {
+      method: "POST",
+      headers: {
+        host: `192.0.2.10:${port}`,
+        origin: `http://192.0.2.10:${port}`,
+        "content-type": "application/json",
+      },
+      body: emptyEdit,
+    });
+    NodeAssert.equal(
+      lanIpEdit.status,
+      200,
+      "same-origin non-loopback IPv4 POST /api/board/edit returns 200",
+    );
+
+    const lanIpCrossOrigin = await request("/api/board", {
+      headers: { host: `192.0.2.10:${port}`, origin: "https://evil.example" },
+    });
+    NodeAssert.equal(
+      lanIpCrossOrigin.status,
+      403,
+      "cross-origin GET /api/board against non-loopback IPv4 returns 403",
+    );
+
+    const ipv6Get = await request("/api/board", {
+      headers: { host: `[2001:db8::1]:${port}` },
+    });
+    NodeAssert.equal(ipv6Get.status, 200, "non-loopback IPv6 Host on GET /api/board returns 200");
+
     await NodeAssert.rejects(
       tryWs({ origin: "https://evil.example" }),
       "cross-origin WS /connect is rejected",
@@ -566,6 +600,10 @@ try {
       "disallowed Host WS /connect is rejected",
     );
     await NodeAssert.rejects(
+      tryWs({ host: `192.0.2.10:${port}`, origin: "https://evil.example" }),
+      "cross-origin WS /connect against non-loopback IPv4 is rejected",
+    );
+    await NodeAssert.rejects(
       tryWs({ origin: "https://evil.example" }, "//"),
       "cross-origin malformed WS URL is rejected without crashing",
     );
@@ -574,6 +612,8 @@ try {
       "allowed-origin malformed WS URL is rejected without crashing",
     );
     await tryWs({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` });
+    await tryWs({ host: `192.0.2.10:${port}`, origin: `http://192.0.2.10:${port}` });
+    await tryWs({ host: `[2001:db8::1]:${port}`, origin: `http://[2001:db8::1]:${port}` });
     await tryWs({ host: "box.ts.net", origin: "https://box.ts.net" });
     checked++;
   }
