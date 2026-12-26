@@ -124,6 +124,7 @@ export function holdTimelineReaderLine({
   const isMoving = () => performance.now() - movedAt < MOVING_MS;
   const sampleScrollTop = () => {
     const top = scrollNode.scrollTop;
+    if (miss !== null && Math.abs(top - miss.at) >= PROBE_AGAIN_AFTER_PX) miss = null;
     if (isMoving() && Math.abs(top - knownTop) >= MIN_MOVE_PX) {
       movedAt = performance.now();
       movedSinceRefresh = true;
