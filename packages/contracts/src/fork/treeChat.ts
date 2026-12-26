@@ -391,5 +391,3 @@ export const TREE_CHAT_RPC_AGGREGATES = {
   [TREE_CHAT_WS_METHODS.reportViewport]: "treeChat",
   [TREE_CHAT_WS_METHODS.subscribe]: "treeChat",
 } as const;
-
-export * from "./treeChatTopology.ts";

@@ -25,21 +25,26 @@ export function failureReason(
   loadMethods: ReadonlySet<unknown>,
   fallback: "resume_failed" | "native_session_lost_on_start",
 ): Recovery["reason"] {
-  if (
-    (isCodexThreadNotFoundError(error) &&
-      Predicate.hasProperty(error, "method") &&
-      error.method === "thread/resume") ||
-    (isAcpRequestError(error) && loadMethods.has(error.method) && error.code === -32002) ||
-    Predicate.isTagged(error, "ClaudeConversationNotFoundError") ||
-    (isProtocolError(error) &&
-      error.driver === CLAUDE_PROVIDER &&
-      Predicate.hasProperty(error.payload, "nativeSessionNotFound") &&
-      error.payload.nativeSessionNotFound === true)
-  )
-    return "native_session_not_found";
-  return Predicate.hasProperty(error, "cause")
-    ? failureReason(error.cause, loadMethods, fallback)
-    : fallback;
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (!seen.has(current)) {
+    seen.add(current);
+    if (
+      (isCodexThreadNotFoundError(current) &&
+        Predicate.hasProperty(current, "method") &&
+        current.method === "thread/resume") ||
+      (isAcpRequestError(current) && loadMethods.has(current.method) && current.code === -32002) ||
+      Predicate.isTagged(current, "ClaudeConversationNotFoundError") ||
+      (isProtocolError(current) &&
+        current.driver === CLAUDE_PROVIDER &&
+        Predicate.hasProperty(current.payload, "nativeSessionNotFound") &&
+        current.payload.nativeSessionNotFound === true)
+    )
+      return "native_session_not_found";
+    if (!Predicate.hasProperty(current, "cause")) break;
+    current = current.cause;
+  }
+  return fallback;
 }
 
 export function uncovered(handoffs: ReadonlyArray<Handoff>, run: Run) {

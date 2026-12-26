@@ -26,7 +26,7 @@ import {
   makeAntigravityDiskFixture,
   makeStubAcpSessionRuntime,
   type AntigravityDiskStepRow,
-} from "./testkit.ts";
+} from "./antigravityForegroundIdle.testkit.ts";
 
 const layerSession = Layer.mergeAll(
   NodeServices.layer,

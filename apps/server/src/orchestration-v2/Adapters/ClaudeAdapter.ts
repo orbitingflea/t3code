@@ -12100,10 +12100,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             dropped.pdfReservation.refund();
             yield* persistAttachmentBudget(context.nativeThreadId);
           }
-          if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
+          const held =
+            context.pendingSteers.size === 0
+              ? ClaudeSteer.takeHeldResult(context, isClaudeActiveSteeringAbortResult)
+              : undefined;
+          if (held !== undefined) {
             yield* finalizeActiveTurn({
               context,
-              ...ClaudeSteer.takeHeldResult(context, isClaudeActiveSteeringAbortResult),
+              ...held,
               completedAt: yield* DateTime.now,
             });
           }

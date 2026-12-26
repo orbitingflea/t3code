@@ -38,7 +38,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeTurnInput as makeBaseTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
-import { makeStubAcpSessionRuntime } from "./testkit.ts";
+import { makeStubAcpSessionRuntime } from "./antigravityForegroundIdle.testkit.ts";
 import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,

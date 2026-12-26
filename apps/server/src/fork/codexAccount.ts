@@ -1,3 +1,4 @@
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -71,10 +72,11 @@ export const makeCodexAccountWatch = Effect.fnUntraced(function* (
     environment: NodeJS.ProcessEnv,
   ) {
     if ((yield* LaunchHookSessionContext) !== undefined) return Effect.succeed(false);
+    const codexHome = settings.homePath || environment.CODEX_HOME;
     const read = readCodexAccount(
       fileSystem,
       path.join(
-        settings.homePath || environment.CODEX_HOME || path.join(homeDirectory, ".codex"),
+        codexHome ? expandHomePath(codexHome, homeDirectory) : path.join(homeDirectory, ".codex"),
         "auth.json",
       ),
     );

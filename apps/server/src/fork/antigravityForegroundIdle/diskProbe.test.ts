@@ -15,7 +15,7 @@ import {
   readAntigravityConversationSummary,
   readAntigravityReleasedOutcome,
 } from "./diskProbe.ts";
-import { makeAntigravityDiskFixture } from "./testkit.ts";
+import { makeAntigravityDiskFixture } from "./antigravityForegroundIdle.testkit.ts";
 import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,

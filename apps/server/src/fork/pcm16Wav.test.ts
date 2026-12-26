@@ -21,6 +21,10 @@ const format = speech.subarray(12, 36);
 const data = speech.subarray(36);
 const stereo = Buffer.from(format);
 stereo.writeUInt16LE(2, 10);
+const zeroSampleRate = Buffer.from(format);
+zeroSampleRate.writeUInt32LE(0, 12);
+const zeroChannels = Buffer.from(format);
+zeroChannels.writeUInt16LE(0, 10);
 
 describe("readPcm16Wav", () => {
   it("reads the format and samples around other chunks and trailing bytes", () => {
@@ -43,6 +47,9 @@ describe("readPcm16Wav", () => {
     ["no samples", riff(format, chunk("data", Buffer.alloc(0)))],
     ["half a sample", riff(format, chunk("data", Buffer.alloc(3)))],
     ["half a stereo frame", riff(stereo, chunk("data", Buffer.alloc(2)))],
+    ["zero sample rate", riff(zeroSampleRate, data)],
+    ["zero channels", riff(zeroChannels, data)],
+    ["two format chunks", riff(format, format, data)],
     ["two data chunks", riff(format, data, data)],
     ["no format", riff(data)],
   ])("rejects %s", (_name, wav) => {

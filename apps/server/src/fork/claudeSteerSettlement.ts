@@ -13,11 +13,9 @@ export function shouldHoldAbortedSteer(
 export function takeHeldResult<TResult>(
   context: { heldResult: TResult | undefined },
   isAbortResult: (result: TResult) => boolean,
-): { readonly status: "completed" | "interrupted"; readonly result: TResult } {
+): { readonly status: "completed" | "interrupted"; readonly result: TResult } | undefined {
   const result = context.heldResult;
-  if (result === undefined) {
-    throw new Error("Expected heldResult to be defined");
-  }
+  if (result === undefined) return undefined;
   context.heldResult = undefined;
   return {
     status: isAbortResult(result) ? "interrupted" : "completed",

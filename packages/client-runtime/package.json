@@ -310,8 +310,6 @@
     "./fork/chat-voice-transcription": "./src/fork/chatVoiceTranscription.ts",
     "./fork/composer-voice-mode": "./src/fork/composerVoiceMode.ts",
     "./fork/voice-start-mode": "./src/fork/voiceStartMode.ts",
-    "./fork/voice-turn-endpoint": "./src/fork/voiceTurnEndpoint.ts",
-    "./fork/live-voice-state-machine": "./src/fork/liveVoiceStateMachine.ts",
     "./fork/live-voice-session": "./src/fork/liveVoiceSession.ts",
     "./fork/live-voice-environment": "./src/fork/liveVoiceEnvironment.ts",
     "./fork/quota-forecast-chart": "./src/fork/quotaForecast/quotaForecastChart.ts",

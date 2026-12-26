@@ -13,8 +13,6 @@ export interface SpokenCallCutoffResult {
   readonly heardCount: number;
   readonly totalSentences: number;
   readonly cutoffCharIndex: number;
-  readonly heardText: string;
-  readonly unheardText: string;
 }
 
 export interface SpokenCallMessageDisplayParts {
@@ -47,15 +45,16 @@ export function formatSpokenCallMessageDisplay(spokenMessage: {
   }
   const heardText = spokenMessage.text.slice(0, spokenMessage.cutoffCharIndex);
   const unheardText = spokenMessage.text.slice(spokenMessage.cutoffCharIndex);
+  const beforeMarker =
+    heardText.length === 0 ? "" : /\s$/.test(heardText) ? heardText : `${heardText} `;
+  const afterMarker =
+    unheardText.length === 0 || /^\s/.test(unheardText) ? unheardText : ` ${unheardText}`;
   return {
     hasCutoff: true,
     heardText,
     unheardText,
     markerLabel,
-    inlineDisplayText:
-      heardText.length > 0
-        ? `${heardText} [${markerLabel}] ${unheardText}`
-        : `[${markerLabel}] ${unheardText}`,
+    inlineDisplayText: `${beforeMarker}[${markerLabel}]${afterMarker}`,
   };
 }
 
@@ -156,14 +155,14 @@ export function resolveSpokenCallCutoff(
   rawHeardCount: number,
 ): SpokenCallCutoffResult {
   const totalSentences = sentences.length;
-  const heardCount = Math.max(0, Math.min(Math.trunc(rawHeardCount), totalSentences));
+  const heardCount = Number.isNaN(rawHeardCount)
+    ? 0
+    : Math.max(0, Math.min(Math.trunc(rawHeardCount), totalSentences));
   if (totalSentences === 0 || heardCount === 0) {
     return {
       heardCount: 0,
       totalSentences,
       cutoffCharIndex: 0,
-      heardText: "",
-      unheardText: text,
     };
   }
   if (heardCount >= totalSentences) {
@@ -171,16 +170,11 @@ export function resolveSpokenCallCutoff(
       heardCount: totalSentences,
       totalSentences,
       cutoffCharIndex: text.length,
-      heardText: text,
-      unheardText: "",
     };
   }
-  const cutoffCharIndex = sentences[heardCount - 1]!.end;
   return {
     heardCount,
     totalSentences,
-    cutoffCharIndex,
-    heardText: text.slice(0, cutoffCharIndex),
-    unheardText: text.slice(cutoffCharIndex),
+    cutoffCharIndex: sentences[heardCount - 1]!.end,
   };
 }

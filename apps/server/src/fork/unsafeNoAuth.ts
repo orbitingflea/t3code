@@ -28,7 +28,7 @@ export const UNSAFE_NO_AUTH_SESSION: AuthenticatedSession & { readonly audience?
 export const isUnsafeNoAuthSession = (sessionId: AuthSessionId) =>
   sessionId === UNSAFE_NO_AUTH_SESSION_ID;
 
-export type UnsafeNoAuthPolicy =
+type UnsafeNoAuthPolicy =
   | { readonly mode: "disabled" }
   | { readonly mode: "unrestricted" }
   | { readonly mode: "require-header"; readonly headerName: string };

@@ -12,14 +12,14 @@ import type * as Statement from "effect/sql/Statement";
 
 import {
   cjkSearchPairs,
-  createMessageSearchTriggers,
   plainSearchText,
   rebuildMessageSearch,
   recreateMessageSearchTriggers,
 } from "../orchestration-v2/messageSearchIndex.ts";
-import { expireLegacyChatGuestShares } from "./guestShare/legacyChatGuestShare.ts";
 import { ensureTreeChatSchema } from "./treeChat/TreeChatStore.ts";
 import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
+
+export const LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY = "legacy_chat_guest_shares_v1";
 
 interface CapturedTriggerDefinition {
   readonly name: string;
@@ -67,7 +67,7 @@ const captureCanonicalMessageSearchTriggers = Effect.fn(
       return result;
     },
   });
-  yield* createMessageSearchTriggers(capturingSql);
+  yield* recreateMessageSearchTriggers(capturingSql);
   return captured;
 });
 
@@ -79,12 +79,8 @@ const normalizeTriggerSql = (source: string): string =>
 
 export const syncMessageSearchTriggers = Effect.fn("ForkSqliteStartup.syncMessageSearchTriggers")(
   function* (sql: SqlClient.SqlClient) {
-    const index = yield* sql`
-      SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-    `;
-    if (index.length === 0) return;
-
     const expected = yield* captureCanonicalMessageSearchTriggers(sql);
+    if (expected.length === 0) return;
     const triggers = yield* sql<{ readonly name: string; readonly sql: string | null }>`
       SELECT name, sql FROM sqlite_schema
       WHERE type = 'trigger'
@@ -105,6 +101,55 @@ export const syncMessageSearchTriggers = Effect.fn("ForkSqliteStartup.syncMessag
         yield* recreateMessageSearchTriggers(sql);
         yield* rebuildMessageSearch(sql);
       }),
+    );
+  },
+);
+
+const runForkMigrationOnce = Effect.fn("ForkSqliteStartup.runForkMigrationOnce")(function* <E, R>(
+  sql: SqlClient.SqlClient,
+  name: string,
+  migrate: (now: string) => Effect.Effect<void, E, R>,
+) {
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS fork_migrations (
+      name TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    )
+  `;
+  const done = yield* sql`
+    SELECT 1 FROM fork_migrations
+    WHERE name = ${name}
+  `;
+  if (done.length > 0) return;
+
+  const now = DateTime.formatIso(yield* DateTime.now);
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* migrate(now);
+      yield* sql`
+        INSERT OR IGNORE INTO fork_migrations (name, applied_at)
+        VALUES (${name}, ${now})
+      `;
+    }),
+  );
+});
+
+/**
+ * Expires, once per database, the guest links made while Chat mode still hid thinking, tool calls
+ * and unsent replies, so they never start to show them. Chat threads kept the `t3:chat` tag.
+ * The share itself stays, because guest messages in it can still wait for the owner.
+ */
+const expireLegacyChatGuestShares = Effect.fn("ForkSqliteStartup.expireLegacyChatGuestShares")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* runForkMigrationOnce(sql, LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY, (now) =>
+      // The guest share id expression is the one its partial index covers.
+      sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.guestShare.expiresAt', ${now})
+        WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
+          AND json_extract(payload_json, '$.guestShare.expiresAt') > ${now}
+          AND EXISTS (SELECT 1 FROM json_each(payload_json, '$.tags') WHERE value = 't3:chat')
+      `.pipe(Effect.asVoid),
     );
   },
 );
@@ -143,41 +188,22 @@ const backfillSpokenInlineWorkOutput = Effect.fn(
   `;
   if (column.length === 0) return;
 
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_migrations (
-      name TEXT PRIMARY KEY,
-      applied_at TEXT NOT NULL
-    )
-  `;
-  const done = yield* sql`
-    SELECT 1 FROM fork_migrations
-    WHERE name = ${SPOKEN_INLINE_BACKFILL_NAME}
-  `;
-  if (done.length > 0) return;
-
-  const now = DateTime.formatIso(yield* DateTime.now);
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`
-        UPDATE orchestration_v2_projection_turn_items
-        SET inline_work_output = 1
-        WHERE thread_id IN (
-            SELECT thread_id FROM orchestration_v2_projection_threads
-            WHERE updated_at >= ${SPOKEN_INLINE_BACKFILL_SINCE}
-          )
-          AND updated_at >= ${SPOKEN_INLINE_BACKFILL_SINCE}
-          AND type = 'dynamic_tool'
-          AND inline_work_output = 0
-          AND (
-            payload_json LIKE '%spokenMessage%'
-            OR payload_json LIKE '%"toolName":"%voice_speak"%'
-          )
-      `;
-      yield* sql`
-        INSERT OR IGNORE INTO fork_migrations (name, applied_at)
-        VALUES (${SPOKEN_INLINE_BACKFILL_NAME}, ${now})
-      `;
-    }),
+  yield* runForkMigrationOnce(sql, SPOKEN_INLINE_BACKFILL_NAME, () =>
+    sql`
+      UPDATE orchestration_v2_projection_turn_items
+      SET inline_work_output = 1
+      WHERE thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          WHERE updated_at >= ${SPOKEN_INLINE_BACKFILL_SINCE}
+        )
+        AND updated_at >= ${SPOKEN_INLINE_BACKFILL_SINCE}
+        AND type = 'dynamic_tool'
+        AND inline_work_output = 0
+        AND (
+          payload_json LIKE '%spokenMessage%'
+          OR payload_json LIKE '%"toolName":"%voice_speak"%'
+        )
+    `.pipe(Effect.asVoid),
   );
 });
 
@@ -190,21 +216,8 @@ const backfillVoiceMessageSearchText = Effect.fn(
   `;
   if (columns.length < 2) return;
 
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS fork_migrations (
-      name TEXT PRIMARY KEY,
-      applied_at TEXT NOT NULL
-    )
-  `;
-  const done = yield* sql`
-    SELECT 1 FROM fork_migrations
-    WHERE name = ${VOICE_SEARCH_TEXT_BACKFILL_NAME}
-  `;
-  if (done.length > 0) return;
-
-  const now = DateTime.formatIso(yield* DateTime.now);
   const pageSize = 500;
-  yield* sql.withTransaction(
+  yield* runForkMigrationOnce(sql, VOICE_SEARCH_TEXT_BACKFILL_NAME, () =>
     Effect.gen(function* () {
       let afterRowid: string | undefined;
       while (true) {
@@ -246,10 +259,6 @@ const backfillVoiceMessageSearchText = Effect.fn(
         if (rows.length < pageSize) break;
         afterRowid = rows.at(-1)!.cursor;
       }
-      yield* sql`
-        INSERT OR IGNORE INTO fork_migrations (name, applied_at)
-        VALUES (${VOICE_SEARCH_TEXT_BACKFILL_NAME}, ${now})
-      `;
     }),
   );
 });

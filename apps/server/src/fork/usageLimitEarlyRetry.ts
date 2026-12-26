@@ -27,6 +27,14 @@ function nextRetry(failedAt: DateTime.Utc, resetMs: number, runMessageId?: strin
 
 /** Next attempt for a recovery candidate; refused-continuation backoffs wait for `usageLimitResetAt`. */
 export function nextThreadRetry(thread: LimitedThread) {
+  const recovery = thread.limitRecovery;
+  if (
+    recovery?.autoResume !== true ||
+    recovery.runId !== thread.latestRunId ||
+    recovery.resetAt !== thread.usageLimitResetAt
+  ) {
+    return { atMs: Infinity, kind: "limit-resume" as const };
+  }
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   const base =
     thread.refusedContinuationOfRunId !== undefined

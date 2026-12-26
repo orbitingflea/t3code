@@ -662,6 +662,9 @@ export function createAndroidSelfUpdateController(
         return;
       }
       if (nextState !== "active") return;
+      const elapsed =
+        backgroundedAtMs === null ? 0 : Effect.runSync(Clock.currentTimeMillis) - backgroundedAtMs;
+      backgroundedAtMs = null;
       if (resumeInstallOnForeground && state.phase === "permission-required") {
         if (adapter.getUpdateInfo()?.canRequestPackageInstalls) {
           resumeInstallOnForeground = false;
@@ -669,9 +672,6 @@ export function createAndroidSelfUpdateController(
           return;
         }
       }
-      const elapsed =
-        backgroundedAtMs === null ? 0 : Effect.runSync(Clock.currentTimeMillis) - backgroundedAtMs;
-      backgroundedAtMs = null;
       if (elapsed >= FOREGROUND_RECHECK_INTERVAL_MS) {
         void runSerialized(performCheck);
       }

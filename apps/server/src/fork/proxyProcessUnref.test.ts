@@ -246,6 +246,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             Effect.sync(() => killProcessGroupQuietly(referencedPid)),
           );
 
+          const rereferencedHandle = yield* spawner.spawn(detachedSleepCommand());
+          const rereferencedPid = Number(rereferencedHandle.pid);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => killProcessGroupQuietly(rereferencedPid)),
+          );
+          const reref = yield* rereferencedHandle.unref;
+          yield* reref;
+
           // Disconnect without sending Close to simulate unexpected parent death.
           helper.disconnect();
 
@@ -255,6 +263,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           );
           yield* assertProcessAliveWithoutSigkill(unreferencedPid);
           expect(["gone", "Z", "X"]).toContain(yield* readProcState(referencedPid));
+          expect(["gone", "Z", "X"]).toContain(yield* readProcState(rereferencedPid));
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
   },

@@ -40,12 +40,19 @@ describe("subagentSendToUserGuard", () => {
       );
       assert.strictEqual(topLevelRefusal._tag, "Success");
 
-      const subagentRefusal = yield* Effect.exit(
+      const subagentRefusal = yield* Effect.flip(
         refuseSendToUserForSubagent().pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope(true)),
         ),
       );
-      assert.strictEqual(subagentRefusal._tag, "Failure");
+      assert.include(subagentRefusal.message, "`send_to_user`");
+
+      const voiceRefusal = yield* Effect.flip(
+        refuseSendToUserForSubagent("voice_speak").pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, makeScope(true)),
+        ),
+      );
+      assert.include(voiceRefusal.message, "`voice_speak`");
     }),
   );
 });
