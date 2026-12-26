@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -122,7 +123,9 @@ export const exportOutput = Effect.fn("TreeChatTools.exportOutput")(function* (
           error._tag === "WorkspacePathOutsideRootError" ||
           error._tag === "WorkspaceFilePathEscapeError" ||
           (error._tag === "WorkspaceFileSystemOperationError" &&
-            error.operation === "realpath-target")
+            error.operation === "realpath-target" &&
+            Predicate.hasProperty(error.cause, "code") &&
+            (error.cause.code === "ENOENT" || error.cause.code === "ELOOP"))
             ? outside
             : failed,
         ),
