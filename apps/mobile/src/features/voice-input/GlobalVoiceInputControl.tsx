@@ -119,7 +119,7 @@ function EdgeDictationPill() {
                 accessibilityLabel={
                   openSettings
                     ? gt`Open microphone settings`
-                    : voice.rawAudio || retriesRecording
+                    : retriesRecording
                       ? gt`Retry`
                       : gt`Retry dictation`
                 }

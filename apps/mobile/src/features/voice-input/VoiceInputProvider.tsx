@@ -274,7 +274,7 @@ export function useGlobalVoiceInput() {
     state: resolveVoiceInputState(snapshot.state, m),
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
     isAvailable: isTranscriberAvailable,
-    canRetry: snapshot.rawAudio ? snapshot.state.retainsRecording === true : isTranscriberAvailable,
+    canRetry: !snapshot.rawAudio && isTranscriberAvailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

@@ -54,11 +54,11 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
   }, [draft.ownerKey, isFocused]);
 
   const isOwner = global.ownerKey === draft.ownerKey;
-  const { state } = resolveVoiceStartMode(global, {
+  const { state, rawAudio } = resolveVoiceStartMode(global, {
     ownerKey: draft.ownerKey,
     acceptsRawAudio: draft.recordingHandler !== null,
   });
-  const isAvailable = global.isBusy ? isOwner : global.isAvailable || !!draft.recordingHandler;
+  const isAvailable = global.isBusy ? isOwner : global.isAvailable || rawAudio;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {

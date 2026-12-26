@@ -321,7 +321,22 @@ describe("global voice input", () => {
       enabled = true;
       send.mockResolvedValue("spoken text");
       await session.retry();
-      expect(send).toHaveBeenCalledTimes(2);
+      if (rawAudio) {
+        expect(send).toHaveBeenCalledOnce();
+        expect(session.getSnapshot().state.phase).toBe("error");
+
+        const currentSend = vi.fn(async () => {});
+        await session.start({
+          ...target,
+          recordingHandler: async () => {
+            await currentSend();
+          },
+        });
+        expect(send).toHaveBeenCalledOnce();
+        expect(currentSend).toHaveBeenCalledOnce();
+      } else {
+        expect(send).toHaveBeenCalledTimes(2);
+      }
       expect(session.getSnapshot().state.phase).toBe("idle");
       expect(recorder.record).toHaveBeenCalledOnce();
     },
