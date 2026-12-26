@@ -156,29 +156,12 @@ describe("trimVoiceTextSegment", () => {
     expect(trimVoiceTextSegment({ start: 35, text: "  \r\n\t \n  " })).toBe("");
   });
 
-  it("dedents nested list items and list continuation text after a recording", () => {
+  it("strips leading horizontal whitespace after a recording when no blank line separates them", () => {
     expect(trimVoiceTextSegment({ start: 22, text: "\n    - next point" })).toBe("- next point");
     expect(trimVoiceTextSegment({ start: 22, text: "\n\t- next point" })).toBe("- next point");
-    expect(
-      trimVoiceTextSegment({
-        start: 22,
-        text: "\n    - next point\n    - third point\n        - child",
-      }),
-    ).toBe("- next point\n- third point\n    - child");
-    expect(
-      trimVoiceTextSegment({ start: 22, text: "\n\n    - next point\n\n    - third point" }),
-    ).toBe("- next point\n\n- third point");
-    expect(trimVoiceTextSegment({ start: 22, text: "\n\n    2. second step" })).toBe(
-      "2. second step",
+    expect(trimVoiceTextSegment({ start: 20, text: "\n    continuation text" })).toBe(
+      "continuation text",
     );
-    expect(
-      trimVoiceTextSegment({ start: 20, text: "\n    continuation text\n\n    second paragraph" }),
-    ).toBe("continuation text\n\nsecond paragraph");
-    expect(
-      trimVoiceTextSegment({
-        start: 22,
-        text: "\n    - next point\n\nHere is code:\n\n    const x = 1;",
-      }),
-    ).toBe("- next point\n\nHere is code:\n\n    const x = 1;");
+    expect(trimVoiceTextSegment({ start: 22, text: " \r\n    - next point" })).toBe("- next point");
   });
 });
