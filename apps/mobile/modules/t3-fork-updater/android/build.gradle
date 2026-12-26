@@ -13,7 +13,7 @@ android {
   }
   sourceSets {
     main {
-      java.srcDir file('../../../../../packages/client-runtime/android/src/main/java')
+      java.srcDir 'src/shared/java'
     }
   }
 }
