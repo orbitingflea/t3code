@@ -131,6 +131,8 @@ interface ActiveTurn {
   readonly ordinals: Map<string, number>;
   readonly started: Map<string, DateTime.Utc>;
   readonly dirty: Set<string>;
+  readonly commandOutputHubHasData: Set<string>;
+  readonly commandOutputHubPendingReplace: Set<string>;
   readonly settledRequests: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
@@ -372,6 +374,39 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       });
       const itemIdentity = (turn: ActiveTurn, nativeId: string) =>
         `${options.instanceId}:${turn.input.providerThread.id}:${turn.nativeId}:${nativeId}`;
+      const isCommandItem = (item: MuseItem) =>
+        item.kind !== "userMessage" &&
+        item.kind !== "reminderChild" &&
+        item.kind !== "subagent" &&
+        item.kind !== "agentMessage" &&
+        item.kind !== "reasoning" &&
+        item.kind !== "compaction" &&
+        !(
+          item.kind === "toolCall" &&
+          item.tool !== undefined &&
+          TOOLS_WITH_NATIVE_ROWS.has(item.tool) &&
+          item.status !== "failed"
+        ) &&
+        isMuseCommand(item);
+      const emitCommandOutputDelta = (
+        turn: ActiveTurn,
+        nativeId: string,
+        chunk: string,
+        replace = false,
+      ) =>
+        chunk.length === 0
+          ? Effect.void
+          : emit({
+              type: "command_output.delta",
+              driver: MUSE_PROVIDER,
+              threadId: turn.input.threadId,
+              itemId: idAllocator.derive.turnItemFromProviderItem({
+                driver: MUSE_PROVIDER,
+                nativeItemId: itemIdentity(turn, nativeId),
+              }),
+              chunk,
+              ...(replace ? { replace: true } : {}),
+            });
       const baseItem = (turn: ActiveTurn, nativeId: string, time: DateTime.Utc) => {
         if (!turn.ordinals.has(nativeId)) turn.ordinals.set(nativeId, turn.nextOrdinal++);
         if (!turn.started.has(nativeId)) turn.started.set(nativeId, time);
@@ -969,6 +1004,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             );
         }
         turn.dirty.clear();
+        turn.commandOutputHubHasData.clear();
+        turn.commandOutputHubPendingReplace.clear();
         // A failed turn has its own failure row; its retry rows only record that retrying stopped.
         yield* settleRetries(turn, status === "completed" ? "completed" : "interrupted");
         for (const entry of pending.values())
@@ -1430,9 +1467,39 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             if (method === "item/started" && MODEL_OUTPUT_KINDS.has(item.kind))
               yield* settleRetries(turn, "completed");
-            turn.items.set(item.itemId, item);
+            const isRunningCommand = item.status === "inProgress" && isCommandItem(item);
+            const storedItem =
+              isRunningCommand &&
+              item.visibleOutput === undefined &&
+              previous?.visibleOutput !== undefined
+                ? { ...item, visibleOutput: previous.visibleOutput }
+                : item;
+            turn.items.set(item.itemId, storedItem);
             turn.dirty.delete(item.itemId);
             yield* publishItem(turn, item);
+            if (isRunningCommand) {
+              const liveOutput = storedItem.visibleOutput;
+              if (liveOutput !== undefined && liveOutput.length > 0) {
+                const shouldSync =
+                  liveOutput !== previous?.visibleOutput ||
+                  !turn.commandOutputHubHasData.has(item.itemId) ||
+                  turn.commandOutputHubPendingReplace.has(item.itemId);
+                if (shouldSync) {
+                  yield* emitCommandOutputDelta(turn, item.itemId, liveOutput, true);
+                  turn.commandOutputHubHasData.add(item.itemId);
+                  turn.commandOutputHubPendingReplace.delete(item.itemId);
+                }
+              } else if (
+                item.visibleOutput === "" &&
+                turn.commandOutputHubHasData.has(item.itemId)
+              ) {
+                // CommandOutputHub ignores empty chunks; force replace on the next non-empty delta.
+                turn.commandOutputHubPendingReplace.add(item.itemId);
+              }
+            } else {
+              turn.commandOutputHubHasData.delete(item.itemId);
+              turn.commandOutputHubPendingReplace.delete(item.itemId);
+            }
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
                 turn,
@@ -1451,6 +1518,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             const previous = turn.items.get(delta.itemId);
             if (!previous || previous.status !== "inProgress") return;
             const field = delta.field ?? "text";
+            if ((field === "output" || field === "visibleOutput") && isCommandItem(previous)) {
+              if (delta.delta.length === 0) return;
+              const item = {
+                ...previous,
+                visibleOutput: (previous.visibleOutput ?? "") + delta.delta,
+              };
+              turn.items.set(item.itemId, item);
+              const replace = turn.commandOutputHubPendingReplace.delete(item.itemId);
+              yield* emitCommandOutputDelta(turn, item.itemId, delta.delta, replace);
+              turn.commandOutputHubHasData.add(item.itemId);
+              break;
+            }
             let item = previous;
             if (field === "text") item = { ...previous, text: (previous.text ?? "") + delta.delta };
             else if (field === "output" || field === "visibleOutput")
@@ -2093,6 +2172,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           ordinals: new Map(),
           started: new Map(),
           dirty: new Set(),
+          commandOutputHubHasData: new Set(),
+          commandOutputHubPendingReplace: new Set(),
           settledRequests: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),

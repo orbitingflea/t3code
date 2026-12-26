@@ -1241,4 +1241,407 @@ describe("MuseAdapter", () => {
         assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
+
+  it.effect(
+    "routes running command output deltas through command_output.delta while preserving other items and terminal outcomes",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { nativeId: turnId } = yield* startTurn(thread, fake);
+
+        yield* fake.emit("item/started", {
+          turnId,
+          item: {
+            itemId: "cmd-ok",
+            turnId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "pnpm test" }),
+            revision: 1,
+            status: "inProgress",
+          },
+        });
+        const started = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "command_execution" &&
+            event.turnItem.nativeItemRef?.nativeId === "cmd-ok",
+        );
+
+        // Non-command tool and assistant message must keep using turn_item.updated flushes.
+        yield* fake.emit("item/started", {
+          turnId,
+          item: {
+            itemId: "read-1",
+            turnId,
+            kind: "toolCall",
+            tool: "read_file",
+            args: JSON.stringify({ path: "README.md" }),
+            revision: 1,
+            status: "inProgress",
+          },
+        });
+        yield* fake.emit("item/started", {
+          turnId,
+          item: {
+            itemId: "msg-1",
+            turnId,
+            kind: "agentMessage",
+            revision: 1,
+            status: "inProgress",
+            text: "",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.nativeItemRef?.nativeId === "msg-1",
+        );
+
+        yield* fake.emit("item/delta", { itemId: "cmd-ok", field: "output", delta: "line 1\n" });
+        yield* fake.emit("item/delta", {
+          itemId: "cmd-ok",
+          field: "visibleOutput",
+          delta: "line 2\n",
+        });
+        yield* fake.emit("item/delta", { itemId: "cmd-ok", field: "output", delta: "" });
+        yield* fake.emit("item/delta", { itemId: "read-1", field: "output", delta: "file body" });
+        yield* fake.emit("item/delta", { itemId: "msg-1", field: "text", delta: "hello" });
+
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) => event.itemId === started.turnItem.id && event.chunk === "line 2\n",
+        );
+        yield* TestClock.adjust("100 millis");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.nativeItemRef?.nativeId === "read-1" &&
+            event.turnItem.output === "file body",
+        );
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.nativeItemRef?.nativeId === "msg-1" &&
+            event.turnItem.text === "hello",
+        );
+
+        const runningCmdUpdates = harness
+          .eventsOf("turn_item.updated")
+          .filter((event) => event.turnItem.id === started.turnItem.id);
+        assert.lengthOf(runningCmdUpdates, 1);
+        assert.deepStrictEqual(
+          harness
+            .eventsOf("command_output.delta")
+            .filter((event) => event.itemId === started.turnItem.id)
+            .map((event) => ({
+              threadId: event.threadId,
+              itemId: event.itemId,
+              chunk: event.chunk,
+              replace: event.replace,
+            })),
+          [
+            {
+              threadId: started.turnItem.threadId,
+              itemId: started.turnItem.id,
+              chunk: "line 1\n",
+              replace: undefined,
+            },
+            {
+              threadId: started.turnItem.threadId,
+              itemId: started.turnItem.id,
+              chunk: "line 2\n",
+              replace: undefined,
+            },
+          ],
+        );
+
+        // Authoritative completion output wins over streamed deltas.
+        yield* fake.emit("item/completed", {
+          turnId,
+          item: {
+            itemId: "cmd-ok",
+            turnId,
+            kind: "toolCall",
+            revision: 2,
+            status: "completed",
+            visibleOutput: "authoritative final\n",
+            exitCode: 0,
+          },
+        });
+        const completed = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.id === started.turnItem.id && event.turnItem.status === "completed",
+        );
+        assert.include(completed.turnItem, {
+          type: "command_execution",
+          input: "pnpm test",
+          output: "authoritative final\n",
+          exitCode: 0,
+        });
+
+        // Failed and cancelled commands settle with their authoritative output and status.
+        for (const terminalCase of [
+          {
+            itemId: "cmd-fail",
+            status: "failed",
+            expectedStatus: "failed",
+            failureReason: "Exit status 1",
+            visibleOutput: "stderr line\n",
+            exitCode: 1,
+            expectedOutput: "Exit status 1\nstderr line\n",
+          },
+          {
+            itemId: "cmd-cancel",
+            status: "cancelled",
+            expectedStatus: "cancelled",
+            visibleOutput: "stopped early\n",
+            expectedOutput: "stopped early\n",
+          },
+        ] as const) {
+          yield* fake.emit("item/started", {
+            turnId,
+            item: {
+              itemId: terminalCase.itemId,
+              turnId,
+              kind: "toolCall",
+              tool: "bash",
+              args: JSON.stringify({ command: "run" }),
+              revision: 1,
+              status: "inProgress",
+            },
+          });
+          const opened = yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "command_execution" &&
+              event.turnItem.nativeItemRef?.nativeId === terminalCase.itemId,
+          );
+          yield* fake.emit("item/delta", {
+            itemId: terminalCase.itemId,
+            field: "output",
+            delta: "live chunk\n",
+          });
+          yield* harness.awaitEventOf(
+            "command_output.delta",
+            (event) => event.itemId === opened.turnItem.id && event.chunk === "live chunk\n",
+          );
+          yield* fake.emit("item/completed", {
+            turnId,
+            item: {
+              itemId: terminalCase.itemId,
+              turnId,
+              kind: "toolCall",
+              revision: 2,
+              status: terminalCase.status,
+              visibleOutput: terminalCase.visibleOutput,
+              ...("failureReason" in terminalCase
+                ? { failureReason: terminalCase.failureReason }
+                : {}),
+              ...("exitCode" in terminalCase ? { exitCode: terminalCase.exitCode } : {}),
+            },
+          });
+          const settled = yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.id === opened.turnItem.id &&
+              event.turnItem.status === terminalCase.expectedStatus,
+          );
+          assert.include(settled.turnItem, {
+            type: "command_execution",
+            status: terminalCase.expectedStatus,
+            output: terminalCase.expectedOutput,
+          });
+        }
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "syncs initial command output and higher-revision replacement snapshots without duplication",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { nativeId: turnId } = yield* startTurn(thread, fake);
+
+        yield* fake.emit("item/started", {
+          turnId,
+          item: {
+            itemId: "cmd-snap",
+            turnId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "build" }),
+            revision: 1,
+            status: "inProgress",
+            visibleOutput: "initial\n",
+          },
+        });
+        const started = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "command_execution" &&
+            event.turnItem.nativeItemRef?.nativeId === "cmd-snap",
+        );
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) =>
+            event.itemId === started.turnItem.id &&
+            event.chunk === "initial\n" &&
+            event.replace === true,
+        );
+
+        yield* fake.emit("item/delta", { itemId: "cmd-snap", field: "output", delta: "delta 1\n" });
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) => event.itemId === started.turnItem.id && event.chunk === "delta 1\n",
+        );
+
+        // Metadata-only higher revision preserves accumulated output and emits no duplicate delta.
+        yield* fake.emit("item/updated", {
+          turnId,
+          item: {
+            itemId: "cmd-snap",
+            turnId,
+            kind: "toolCall",
+            revision: 2,
+            status: "inProgress",
+          },
+        });
+        // Non-empty replacement snapshot replaces the live tail cleanly.
+        yield* fake.emit("item/updated", {
+          turnId,
+          item: {
+            itemId: "cmd-snap",
+            turnId,
+            kind: "toolCall",
+            revision: 3,
+            status: "inProgress",
+            visibleOutput: "rewritten\n",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) =>
+            event.itemId === started.turnItem.id &&
+            event.chunk === "rewritten\n" &&
+            event.replace === true,
+        );
+
+        // Empty replacement forces replace: true on the next non-empty delta.
+        yield* fake.emit("item/updated", {
+          turnId,
+          item: {
+            itemId: "cmd-snap",
+            turnId,
+            kind: "toolCall",
+            revision: 4,
+            status: "inProgress",
+            visibleOutput: "",
+          },
+        });
+        yield* fake.emit("item/delta", {
+          itemId: "cmd-snap",
+          field: "output",
+          delta: "after clear\n",
+        });
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) =>
+            event.itemId === started.turnItem.id &&
+            event.chunk === "after clear\n" &&
+            event.replace === true,
+        );
+
+        assert.deepStrictEqual(
+          harness
+            .eventsOf("command_output.delta")
+            .filter((event) => event.itemId === started.turnItem.id)
+            .map((event) => ({ chunk: event.chunk, replace: event.replace })),
+          [
+            { chunk: "initial\n", replace: true },
+            { chunk: "delta 1\n", replace: undefined },
+            { chunk: "rewritten\n", replace: true },
+            { chunk: "after clear\n", replace: true },
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "preserves both ends of streamed command output when a turn ends without item/completed",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId: turnId } = yield* startTurn(thread, fake);
+
+        yield* fake.emit("item/started", {
+          turnId,
+          item: {
+            itemId: "cmd-interrupted",
+            turnId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "long-job" }),
+            revision: 1,
+            status: "inProgress",
+          },
+        });
+        const started = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "command_execution" &&
+            event.turnItem.nativeItemRef?.nativeId === "cmd-interrupted",
+        );
+
+        const head = "HEAD-MARKER-0001\n";
+        const middle = "m".repeat(80 * 1024);
+        const tail = "\nTAIL-MARKER-9999\n";
+        yield* fake.emit("item/delta", { itemId: "cmd-interrupted", field: "output", delta: head });
+        yield* fake.emit("item/delta", {
+          itemId: "cmd-interrupted",
+          field: "output",
+          delta: middle,
+        });
+        // Metadata-only update must not drop streamed output before turn fallback.
+        yield* fake.emit("item/updated", {
+          turnId,
+          item: {
+            itemId: "cmd-interrupted",
+            turnId,
+            kind: "toolCall",
+            revision: 2,
+            status: "inProgress",
+          },
+        });
+        yield* fake.emit("item/delta", { itemId: "cmd-interrupted", field: "output", delta: tail });
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) => event.itemId === started.turnItem.id && event.chunk === tail,
+        );
+
+        const interrupt = yield* turn.interrupt().pipe(Effect.forkScoped);
+        yield* fake.takeCall("turn/interrupt");
+        yield* fake.emit("turn/completed", { turnId, terminal: "cancelled" });
+        yield* Fiber.join(interrupt);
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+
+        const settled = harness
+          .eventsOf("turn_item.updated")
+          .findLast((event) => event.turnItem.id === started.turnItem.id);
+        assert.strictEqual(settled?.turnItem.status, "interrupted");
+        assert.strictEqual(settled?.turnItem.type, "command_execution");
+        if (settled?.turnItem.type === "command_execution") {
+          assert.isTrue(settled.turnItem.output?.startsWith(head));
+          assert.isTrue(settled.turnItem.output?.endsWith(tail));
+          assert.strictEqual(settled.turnItem.output, head + middle + tail);
+        }
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
 });
