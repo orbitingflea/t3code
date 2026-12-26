@@ -391,11 +391,17 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   if (claim._tag === "Failure") {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const messageCommandId = ThreadLaunch.initialMessageCommandId(input.commandId);
-    const hasMessageReceipt = yield* threads.hasAcceptedReceipt(messageCommandId);
+    const hasMessageReceipt = yield* threads.hasAcceptedReceipt(messageCommandId, {
+      threadId: input.threadId,
+      commandType: "message.dispatch",
+    });
     const hasCombinedReceipt =
       !hasMessageReceipt &&
       input.reuseExistingThread !== true &&
-      (yield* threads.hasAcceptedReceipt(input.commandId)) &&
+      (yield* threads.hasAcceptedReceipt(input.commandId, {
+        threadId: input.threadId,
+        commandType: "thread.create",
+      })) &&
       Option.isSome(
         yield* threads
           .streamStoredEventsFrom({
