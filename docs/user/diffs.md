@@ -4,7 +4,7 @@ Inspect changes, browse or edit workspace files, and send line-specific feedback
 
 ## Diff pane
 
-Open the Diff pane in the right panel (web and desktop) and choose a source from the source picker:
+Open the Diff pane in the right panel (web and desktop; if **Diff** is not listed, as in the desktop app by default, show it in **Settings → Right panel**) and choose a source from the source picker:
 
 - **Turn changes**: Files edited, committed, or conflict-resolved by a specific turn (excludes unrelated files brought in by `git pull`/`merge`/`rebase`).
 - **Uncommitted**: Current working-tree changes.

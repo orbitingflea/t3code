@@ -29,7 +29,7 @@ export function ReflinkWorktreesRow() {
       serverScoped
       {...setting("worktree-reflink")}
       settingKeys={["reflinkWorktrees"]}
-      description="Clone new worktrees copy-on-write from a checkout cached on their location’s drive, so they share disk space until files change. Other drives use Git’s checkout. Turning it off deletes the cache."
+      description="Clone new worktrees copy-on-write from a cached checkout to share disk space, or run git-worktree-add --dedupe-only after checkout when it is on PATH (no cache). Turning it off deletes any cache."
       resetAction={
         settings.reflinkWorktrees !== DEFAULT_UNIFIED_SETTINGS.reflinkWorktrees ? (
           <SettingResetButton
