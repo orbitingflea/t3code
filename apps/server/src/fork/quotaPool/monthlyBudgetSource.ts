@@ -6,6 +6,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -22,7 +23,14 @@ const ISO_TIMESTAMP_WITH_OFFSET_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function parseIsoTimestampMs(value: string): number {
-  return ISO_TIMESTAMP_WITH_OFFSET_RE.test(value) ? Date.parse(value) : Number.NaN;
+  if (!ISO_TIMESTAMP_WITH_OFFSET_RE.test(value)) return Number.NaN;
+  // Date.parse rolls impossible days into the next month. Check the day before applying the offset.
+  const day = value.slice(0, 10);
+  const validDay = Option.exists(
+    DateTime.make(day),
+    (date) => DateTime.formatIsoDateUtc(date) === day,
+  );
+  return validDay ? Date.parse(value) : Number.NaN;
 }
 
 const hasValidDates = Schema.makeFilter(
