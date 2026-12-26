@@ -166,7 +166,7 @@ it.effect.each([
   );
 });
 
-it.effect("recovery with overlapping provider switch", () => {
+it.effect.each([0, 300])("recovery with overlapping switch and %i commands", (commands) => {
   const codex = { instanceId: ProviderInstanceId.make("codex"), model: "codex-model" };
   const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-model" };
   const story = Story.make({
@@ -185,6 +185,15 @@ it.effect("recovery with overlapping provider switch", () => {
     Story.call(Provider.unloadThread),
     Story.succeed(Provider.unloadThread),
     Story.turnStarts(thread, /Q_ONE.*A_ONE.*Q_TWO/s),
+    ...Array.from({ length: commands }, (_, index) =>
+      Story.emit(
+        Provider.commandItem(thread, {
+          id: `command-${index}`,
+          command: `step ${index}`,
+          status: "completed",
+        }),
+      ),
+    ),
     Story.emit(Provider.assistantMessage(thread, "A_TWO")),
     Story.emit(Provider.turnCompleted(thread)),
     Story.when(Thread.switchProvider(thread, codex)),
@@ -200,14 +209,16 @@ it.effect("recovery with overlapping provider switch", () => {
       const handoffs = projection.contextHandoffs.filter((h) => h.targetRunId === runId);
       assert.lengthOf(handoffs, 2);
       const delivered = handoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []);
-      assert.equal(new Set(delivered).size, 4);
+      const deliveredItemCount = new Set(delivered).size;
+      assert.isAtLeast(deliveredItemCount, 4);
       const wire = projectThreadProjectionForWire(projection);
-      expect(wire.contextHandoffs).toContainEqual(
-        expect.objectContaining({
-          targetRunId: runId,
-          recovery: expect.objectContaining({ deliveredItemCount: 4, omittedItemCount: 0 }),
-        }),
-      );
+      const recovery = wire.contextHandoffs.find(
+        (h) => h.targetRunId === runId && h.recovery,
+      )?.recovery;
+      expect(recovery).toMatchObject({
+        deliveredItemCount,
+        omittedItemCount: commands + 4 - deliveredItemCount,
+      });
     }),
   );
 });
