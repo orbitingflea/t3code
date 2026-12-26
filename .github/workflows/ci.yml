@@ -35,7 +35,7 @@ jobs:
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
     steps:
-      # Only the package manifests the script reads to build the dependency graph.
+      # Only the package manifests and Vite configs the script reads to build the dependency graph.
       # Depth 2 brings the base commit the change is diffed against.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -48,6 +48,9 @@ jobs:
             /*/package.json
             /*/*/package.json
             /apps/mobile-nitro/Modules/*/package.json
+            /*/vite.config.*
+            /*/*/vite.config.*
+            /apps/mobile-nitro/Modules/*/vite.config.*
             !/.repos/
           sparse-checkout-cone-mode: false
 
