@@ -42,11 +42,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
   const withEarlyReleaseFixture = <A, E, R>(
     name: string,
     body: (fx: {
-      readonly sid: string;
       readonly threadId: ThreadId;
-      readonly session: Effect.Success<
-        ReturnType<Effect.Success<ReturnType<typeof makeAntigravityAdapter>>["openSession"]>
-      >;
       readonly eventsLog: Array<ProviderAdapter.ProviderAdapterEvent>;
       readonly promptResponses: Array<
         Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
@@ -254,9 +250,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
         });
 
         return yield* body({
-          sid,
           threadId,
-          session,
           eventsLog,
           promptResponses,
           promptDispatchedQueue,
