@@ -208,14 +208,14 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private target: Target | null = null;
   /** Where the session moves once the audio already recorded for `target` is sent there. */
   private nextTarget: Target | null = null;
-  private nextEarlyChunk: boolean | undefined;
+  private preparing: { readonly abort: AbortController; readonly target: Target } | null = null;
+  private readonly earlyChunk = new Map<EnvironmentId, boolean>();
   private pendingMove: Promise<void> | null = null;
   private fsm: LiveVoiceStateMachine | null = null;
   private vadClient: LiveVoiceDetector | null = null;
   private capture: LiveVoiceCapture | null = null;
   private releaseMicrophone: (() => void) | null = null;
   private sessionAbort: AbortController | null = null;
-  private prepareAbort: AbortController | null = null;
   private pauseCheckAbort: AbortController | null = null;
   private pendingHangUp: Promise<void> | null = null;
   private hangingUp = false;
@@ -242,7 +242,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private readonly translate: M = (message) => (this.deps.translate ?? mSource)(message);
 
   private get shownTarget(): Target | null {
-    return this.nextTarget ?? this.target;
+    return this.preparing?.target ?? this.nextTarget ?? this.target;
   }
 
   private errorText(error: unknown, fallback: string): string {
@@ -287,7 +287,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.mode = mode;
     this.target = target;
     this.nextTarget = null;
-    this.nextEarlyChunk = undefined;
+    this.preparing = null;
     this.assistantPlayback = "idle";
     this.assistantUsesSystemVoice = false;
     this.micGatedForPlayback = false;
@@ -331,6 +331,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         this.deps.fetchVadModel(target.environmentId, abort.signal),
       ]);
       abort.signal.throwIfAborted();
+      this.earlyChunk.set(target.environmentId, prepareResult?.earlyChunkSupported === true);
 
       const fsm = new LiveVoiceStateMachine({
         utteranceIdPrefix: `lv_${this.deps.randomUUID().slice(0, 8)}`,
@@ -366,10 +367,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         return;
       }
 
-      if (this.nextEarlyChunk !== undefined) {
-        fsm.setEarlyChunkEnabled(this.nextEarlyChunk);
-        this.nextEarlyChunk = undefined;
-      }
+      fsm.setEarlyChunkEnabled(this.earlyChunk.get(this.target.environmentId) === true);
       this.fsm = fsm;
       this.vadClient = vadClient;
 
@@ -423,6 +421,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           if (
             generation !== this.sessionGeneration ||
             this.micGatedForPlayback ||
+            this.preparing !== null ||
             this.fsm?.getSnapshot().muted
           ) {
             return;
@@ -431,7 +430,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         },
         onLevel: (level) => {
           if (generation !== this.sessionGeneration) return;
-          const suppressed = this.micGatedForPlayback || this.fsm?.getSnapshot().muted;
+          const suppressed =
+            this.micGatedForPlayback || this.preparing !== null || this.fsm?.getSnapshot().muted;
           this.pushLevel(suppressed ? 0 : level);
         },
         onError: (failure) => {
@@ -475,36 +475,43 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   async retarget(next: Target): Promise<void> {
     const current = this.shownTarget;
     if (this.mode !== "text" || !current || !isLiveVoiceActive(this.snapshot)) return;
-    this.prepareAbort?.abort();
-    this.prepareAbort = null;
     if (matchesLiveVoiceTarget(current, next.environmentId, next.threadId)) return;
 
     const generation = this.sessionGeneration;
-    let nextEarlyChunk: boolean | undefined;
-    if (next.environmentId !== current.environmentId) {
-      const abort = new AbortController();
-      this.prepareAbort = abort;
+    const needsPrepare =
+      next.environmentId !== this.target?.environmentId &&
+      next.environmentId !== this.nextTarget?.environmentId;
+    this.preparing?.abort.abort();
+    this.preparing = null;
+
+    if (needsPrepare) {
+      const prep = { abort: new AbortController(), target: next };
+      this.preparing = prep;
+      this.resetLevels();
+      if (this.capture) this.syncActiveSnapshot(generation);
+      else this.publish({ ...this.snapshot, target: next });
       try {
-        const prepared = await this.deps.prepareEndpoint(next.environmentId, abort.signal);
-        nextEarlyChunk = prepared?.earlyChunkSupported === true;
+        const prepared = await this.deps.prepareEndpoint(next.environmentId, prep.abort.signal);
+        if (this.preparing !== prep || generation !== this.sessionGeneration) return;
+        this.earlyChunk.set(next.environmentId, prepared?.earlyChunkSupported === true);
+        this.preparing = null;
       } catch {
-        if (this.prepareAbort === abort) this.prepareAbort = null;
+        if (this.preparing !== prep) return;
+        this.preparing = null;
+        if (this.capture) this.syncActiveSnapshot(generation);
+        else this.publish({ ...this.snapshot, target: this.shownTarget });
         return;
       }
-      if (this.prepareAbort !== abort || generation !== this.sessionGeneration) return;
-      this.prepareAbort = null;
     }
 
     const { fsm, vadClient } = this;
     if (!fsm || !vadClient) {
       this.target = next;
-      if (nextEarlyChunk !== undefined) this.nextEarlyChunk = nextEarlyChunk;
       this.publish({ ...this.snapshot, target: next, error: null });
       return;
     }
 
     this.nextTarget = next;
-    if (nextEarlyChunk !== undefined) this.nextEarlyChunk = nextEarlyChunk;
     this.publish({ ...this.snapshot, target: next, error: null });
     this.pendingMove ??= vadClient
       .flush()
@@ -512,18 +519,17 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       .then(() => {
         const previous = this.target;
         const target = this.nextTarget;
-        const earlyChunk = this.nextEarlyChunk;
         if (generation !== this.sessionGeneration || this.fsm !== fsm || !previous || !target) {
           return;
         }
         this.nextTarget = null;
-        this.nextEarlyChunk = undefined;
         this.pendingMove = null;
-        if (matchesLiveVoiceTarget(previous, target.environmentId, target.threadId)) return;
-        this.abortPauseCheck();
-        this.handleActions(fsm.finishUtterance(), generation);
-        this.target = target;
-        if (earlyChunk !== undefined) fsm.setEarlyChunkEnabled(earlyChunk);
+        if (!matchesLiveVoiceTarget(previous, target.environmentId, target.threadId)) {
+          this.abortPauseCheck();
+          this.handleActions(fsm.finishUtterance(), generation);
+          this.target = target;
+          fsm.setEarlyChunkEnabled(this.earlyChunk.get(target.environmentId) === true);
+        }
         if (this.capture) this.syncActiveSnapshot(generation);
       });
     await this.pendingMove;
@@ -648,8 +654,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       const vadClient = this.vadClient;
 
       this.abortPauseCheck();
-      this.prepareAbort?.abort();
-      this.prepareAbort = null;
+      this.preparing?.abort.abort();
+      this.preparing = null;
       this.clearMicGateResumeTimer();
       const pendingUtteranceId = this.activeUtteranceId;
       this.activeUtteranceId = null;
@@ -989,8 +995,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.sessionAbort?.abort();
     this.sessionAbort = null;
     this.abortPauseCheck();
-    this.prepareAbort?.abort();
-    this.prepareAbort = null;
+    this.preparing?.abort.abort();
+    this.preparing = null;
     this.clearMicGateResumeTimer();
     this.activeUtteranceId = null;
     this.playback?.dispose();
@@ -1006,7 +1012,6 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.capture = null;
     this.fsm = null;
     this.nextTarget = null;
-    this.nextEarlyChunk = undefined;
     this.pendingMove = null;
     this.releaseMicrophone?.();
     this.releaseMicrophone = null;
@@ -1029,13 +1034,15 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     const seg = this.fsm.getSnapshot();
     const phase: LiveVoiceSessionPhase = seg.muted
       ? "muted"
-      : seg.phase === "speaking"
-        ? "speaking"
-        : seg.phase === "checking_pause"
-          ? "checking_pause"
-          : this.pendingSends > 0
-            ? "sending"
-            : "listening";
+      : this.preparing !== null
+        ? "preparing"
+        : seg.phase === "speaking"
+          ? "speaking"
+          : seg.phase === "checking_pause"
+            ? "checking_pause"
+            : this.pendingSends > 0
+              ? "sending"
+              : "listening";
     this.publish({
       phase,
       mode: this.mode,

@@ -293,12 +293,21 @@ describe("LiveVoiceSessionController", () => {
       resolveSlowPrepare: (() => void) | null;
       slowSignal: AbortSignal | null;
       finishStartVad: ((bytes: Uint8Array) => void) | null;
+      emitPcm: ((pcm: Float32Array) => void) | null;
+      resolveFlush: (() => void) | null;
+      holdFlush: boolean;
+      fedPcm: number;
     } = {
       resolveSlowPrepare: null,
       slowSignal: null,
       finishStartVad: null,
+      emitPcm: null,
+      resolveFlush: null,
+      holdFlush: false,
+      fedPcm: 0,
     };
     const preparedEnvs: EnvironmentId[] = [];
+    let emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null = null;
     const h = createHarness({
       prepareEndpoint: async (environmentId, signal) => {
         preparedEnvs.push(environmentId);
@@ -313,7 +322,33 @@ describe("LiveVoiceSessionController", () => {
         }
         return { earlyChunkSupported: environmentId === EnvironmentId.make("env-1") };
       },
+      createVadClient: async (options) => {
+        emitFrames = options.onFrames;
+        return {
+          feedPcm: () => {
+            state.fedPcm += 1;
+          },
+          flush: async () => {
+            if (!state.holdFlush) return;
+            await new Promise<void>((resolve) => {
+              state.resolveFlush = resolve;
+            });
+          },
+          reset: () => {},
+          dispose: () => {},
+        };
+      },
+      startCapture: async (options) => {
+        state.emitPcm = options.onPcm;
+        return {
+          start: () => {},
+          pause: () => {},
+          stop: async () => {},
+          dispose: () => {},
+        };
+      },
     });
+    const speak = (count: number) => emitFrames?.(Array.from({ length: count }, () => frame(0.9)));
 
     const a = makeTarget("a", "env-1");
     const broken = makeTarget("broken", "env-broken");
@@ -321,7 +356,7 @@ describe("LiveVoiceSessionController", () => {
     const slow = makeTarget("slow", "env-slow");
 
     await h.controller.start(a);
-    h.emitSpeech(20, 0.9);
+    speak(20);
     await h.controller.retarget(broken);
     expect(h.controller.getSnapshot()).toMatchObject({
       phase: "speaking",
@@ -331,6 +366,20 @@ describe("LiveVoiceSessionController", () => {
     });
     expect(h.sent).toHaveLength(0);
     expect(h.captureStops()).toBe(0);
+
+    state.holdFlush = true;
+    const moveToOk = h.controller.retarget(ok);
+    await vi.waitFor(() => expect(state.resolveFlush).not.toBeNull());
+    const returnToA = h.controller.retarget(a);
+    state.holdFlush = false;
+    state.resolveFlush?.();
+    await Promise.all([moveToOk, returnToA]);
+    expect(h.sent).toHaveLength(0);
+    expect(h.controller.getSnapshot()).toMatchObject({
+      phase: "speaking",
+      target: a,
+      hasBufferedSpeech: true,
+    });
 
     await h.controller.retarget(ok);
     await vi.waitFor(() => {
@@ -344,11 +393,16 @@ describe("LiveVoiceSessionController", () => {
 
     const slowMove = h.controller.retarget(slow);
     await vi.waitFor(() => expect(state.resolveSlowPrepare).not.toBeNull());
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: "preparing", target: slow });
+    state.emitPcm?.(new Float32Array(FRAME_SAMPLES).fill(0.25));
+    expect(state.fedPcm).toBe(0);
     await h.controller.retarget(ok);
     expect(state.slowSignal?.aborted).toBe(true);
     state.resolveSlowPrepare?.();
     await slowMove;
-    expect(h.controller.getSnapshot().target).toEqual(ok);
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: "listening", target: ok });
+    state.emitPcm?.(new Float32Array(FRAME_SAMPLES).fill(0.25));
+    expect(state.fedPcm).toBe(1);
 
     await h.controller.hangUp();
 
@@ -378,6 +432,7 @@ describe("LiveVoiceSessionController", () => {
     expect(preparedEnvs).toEqual([
       a.environmentId,
       broken.environmentId,
+      ok.environmentId,
       ok.environmentId,
       slow.environmentId,
     ]);
