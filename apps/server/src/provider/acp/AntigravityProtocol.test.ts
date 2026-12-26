@@ -1366,6 +1366,13 @@ describe("Antigravity forwarded child tool updates", () => {
       }),
     ).toBe("none");
     expect(
+      boundary.onSteerQueued({
+        previousPromptSettled: false,
+        hasPendingSteers: false,
+        hasAssistantReply: false,
+      }),
+    ).toBe("defer");
+    expect(
       boundary.onPermissionRequest?.({
         request: {
           sessionId,

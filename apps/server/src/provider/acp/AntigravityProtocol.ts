@@ -1596,10 +1596,12 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         update.sessionUpdate === "plan_removed"
       ) {
         if (ingestsOutput) {
-          phase = "tools";
           answeredSteer = false;
           replyEndsInText = false;
           awaitingOwnToolCall = false;
+          if (phase !== "tools" && activeTools.size === 0 && !promptSettled) {
+            phase = "generating";
+          }
         }
         return "none";
       }
@@ -1647,30 +1649,24 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       answeringSteer = true;
       return "release_ready";
     },
-    onPermissionRequest: ({ request, hasReadySteers, isKnownToolCall }) => {
+    onPermissionRequest: ({ request, isKnownToolCall }) => {
       if (
         antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
       ) {
         return "none";
       }
-      const alreadyInTools = phase === "tools";
       activeTools.add(request.toolCall.toolCallId);
       phase = "tools";
       if (isKnownToolCall) return "none";
       answeredSteer = false;
       awaitingOwnToolCall = false;
-      if (alreadyInTools || !hasReadySteers) return "none";
-      answeringSteer = true;
-      return "release_ready";
+      return "none";
     },
-    onUserInputRequest: ({ hasReadySteers }) => {
-      const alreadyInTools = phase === "tools";
+    onUserInputRequest: () => {
       phase = "tools";
       answeredSteer = false;
       awaitingOwnToolCall = false;
-      if (alreadyInTools || !hasReadySteers) return "none";
-      answeringSteer = true;
-      return "release_ready";
+      return "none";
     },
     onReplyResumed: (answeredRequest) => {
       if (
