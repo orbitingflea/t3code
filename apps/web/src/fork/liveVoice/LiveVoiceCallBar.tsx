@@ -79,7 +79,9 @@ function useLiveVoiceEscapeListener(
       ) {
         return;
       }
-      if (controller.cancelUtteranceToDraft() || controller.stopAssistantPlayback()) {
+      const stoppedPlayback = controller.stopAssistantPlayback();
+      const canceledUtterance = controller.cancelUtteranceToDraft();
+      if (stoppedPlayback || canceledUtterance) {
         event.preventDefault();
         event.stopPropagation();
       }
