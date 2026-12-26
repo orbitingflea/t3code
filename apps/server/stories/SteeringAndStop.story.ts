@@ -110,6 +110,28 @@ describe("Spec: Steering & Completion Races", () => {
     );
   }
 
+  it.effect("keeps later steers behind a launch notice the provider dropped mid-turn", () =>
+    receipts(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.call(Provider.steerTurn, { threadId: caller }),
+      Story.emit(Provider.steerUpdated(caller, { status: "pending" })),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(caller, { status: "cancelled" })),
+
+      Story.when(Thread.steer(caller, "later user steer")),
+      Story.runs(caller, ["running", "queued"]),
+
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.turnStarts(caller, "launch completed"),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "later user steer" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(caller, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "cancelled", "completed"]),
+    ),
+  );
+
   it.effect("never interrupts tools to report a launch completion", () => {
     const interrupting = Story.make({
       name: "interrupting-steer",
@@ -1166,4 +1188,44 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.runs(t1, ["interrupted", "queued:held", "interrupted", "running"]),
     );
   });
+
+  it.effect(
+    "a dropped steer keeps later steers out of the running turn until it is retried",
+    () => {
+      const t1 = Thread.ref("dropped-steer-blocks-later");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "promoted")),
+        Story.when(Thread.steer(t1, "dropped")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "dropped" }),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "cancelled" })),
+
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.when(Thread.steer(t1, "later")),
+        Story.runs(t1, ["running", "queued", "queued"]),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "dropped"),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "promoted" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "cancelled", "cancelled", "completed"]),
+        Story.projection(t1, (p) => {
+          const dropped = p.turnItems.find(
+            (item) => item.type === "user_message" && item.text === "dropped",
+          );
+          assert.equal(
+            dropped?.type === "user_message" ? dropped.steerDropped : undefined,
+            undefined,
+          );
+        }),
+      );
+    },
+  );
 });
