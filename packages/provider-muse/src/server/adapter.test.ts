@@ -1533,7 +1533,7 @@ describe("MuseAdapter", () => {
             event.replace === true,
         );
 
-        // Empty replacement forces replace: true on the next non-empty delta.
+        // Empty replacement emits an immediate empty replace delta; a duplicate empty revision is skipped.
         yield* fake.emit("item/updated", {
           turnId,
           item: {
@@ -1541,6 +1541,22 @@ describe("MuseAdapter", () => {
             turnId,
             kind: "toolCall",
             revision: 4,
+            status: "inProgress",
+            visibleOutput: "",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "command_output.delta",
+          (event) =>
+            event.itemId === started.turnItem.id && event.chunk === "" && event.replace === true,
+        );
+        yield* fake.emit("item/updated", {
+          turnId,
+          item: {
+            itemId: "cmd-snap",
+            turnId,
+            kind: "toolCall",
+            revision: 5,
             status: "inProgress",
             visibleOutput: "",
           },
@@ -1555,7 +1571,7 @@ describe("MuseAdapter", () => {
           (event) =>
             event.itemId === started.turnItem.id &&
             event.chunk === "after clear\n" &&
-            event.replace === true,
+            event.replace === undefined,
         );
 
         assert.deepStrictEqual(
@@ -1567,7 +1583,8 @@ describe("MuseAdapter", () => {
             { chunk: "initial\n", replace: true },
             { chunk: "delta 1\n", replace: undefined },
             { chunk: "rewritten\n", replace: true },
-            { chunk: "after clear\n", replace: true },
+            { chunk: "", replace: true },
+            { chunk: "after clear\n", replace: undefined },
           ],
         );
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),

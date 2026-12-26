@@ -132,7 +132,6 @@ interface ActiveTurn {
   readonly started: Map<string, DateTime.Utc>;
   readonly dirty: Set<string>;
   readonly commandOutputHubHasData: Set<string>;
-  readonly commandOutputHubPendingReplace: Set<string>;
   readonly settledRequests: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
@@ -394,7 +393,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         chunk: string,
         replace = false,
       ) =>
-        chunk.length === 0
+        chunk.length === 0 && !replace
           ? Effect.void
           : emit({
               type: "command_output.delta",
@@ -1005,7 +1004,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         }
         turn.dirty.clear();
         turn.commandOutputHubHasData.clear();
-        turn.commandOutputHubPendingReplace.clear();
         // A failed turn has its own failure row; its retry rows only record that retrying stopped.
         yield* settleRetries(turn, status === "completed" ? "completed" : "interrupted");
         for (const entry of pending.values())
@@ -1480,25 +1478,22 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             if (isRunningCommand) {
               const liveOutput = storedItem.visibleOutput;
               if (liveOutput !== undefined && liveOutput.length > 0) {
-                const shouldSync =
+                if (
                   liveOutput !== previous?.visibleOutput ||
-                  !turn.commandOutputHubHasData.has(item.itemId) ||
-                  turn.commandOutputHubPendingReplace.has(item.itemId);
-                if (shouldSync) {
+                  !turn.commandOutputHubHasData.has(item.itemId)
+                ) {
                   yield* emitCommandOutputDelta(turn, item.itemId, liveOutput, true);
                   turn.commandOutputHubHasData.add(item.itemId);
-                  turn.commandOutputHubPendingReplace.delete(item.itemId);
                 }
               } else if (
                 item.visibleOutput === "" &&
+                previous?.visibleOutput !== "" &&
                 turn.commandOutputHubHasData.has(item.itemId)
               ) {
-                // CommandOutputHub ignores empty chunks; force replace on the next non-empty delta.
-                turn.commandOutputHubPendingReplace.add(item.itemId);
+                yield* emitCommandOutputDelta(turn, item.itemId, "", true);
               }
             } else {
               turn.commandOutputHubHasData.delete(item.itemId);
-              turn.commandOutputHubPendingReplace.delete(item.itemId);
             }
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
@@ -1525,8 +1520,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 visibleOutput: (previous.visibleOutput ?? "") + delta.delta,
               };
               turn.items.set(item.itemId, item);
-              const replace = turn.commandOutputHubPendingReplace.delete(item.itemId);
-              yield* emitCommandOutputDelta(turn, item.itemId, delta.delta, replace);
+              yield* emitCommandOutputDelta(turn, item.itemId, delta.delta);
               turn.commandOutputHubHasData.add(item.itemId);
               break;
             }
@@ -2173,7 +2167,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           started: new Map(),
           dirty: new Set(),
           commandOutputHubHasData: new Set(),
-          commandOutputHubPendingReplace: new Set(),
           settledRequests: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),

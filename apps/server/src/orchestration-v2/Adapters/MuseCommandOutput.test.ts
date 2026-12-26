@@ -361,7 +361,7 @@ layer("MuseAdapter with CommandOutputHub", (it) => {
         client = applyFrame(client, replaced);
         assert.strictEqual(client.text, "snapshot v2\n");
 
-        // Empty replacement followed by a delta resets the tail instead of appending to stale text.
+        // Empty replacement clears the hub immediately for existing viewers, late viewers, and live reads.
         yield* TestClock.adjust("1 second");
         yield* fake.emit("item/updated", {
           turnId,
@@ -375,6 +375,38 @@ layer("MuseAdapter with CommandOutputHub", (it) => {
           },
         });
         yield* awaitProcessed("turn_item.updated", (e) => e.turnItem.id === itemId);
+        yield* awaitProcessed(
+          "command_output.delta",
+          (e) => e.itemId === itemId && e.chunk === "" && e.replace === true,
+        );
+        const cleared = yield* takeFrame(frames);
+        assert.deepStrictEqual(cleared, {
+          kind: "replace",
+          text: "",
+          truncated: false,
+          running: true,
+        });
+        client = applyFrame(client, cleared);
+        assert.strictEqual(client.text, "");
+
+        const hub = yield* CommandOutputHub.CommandOutputHub;
+        const clearedRow = yield* projections.getTurnItem({ threadId, itemId });
+        assert.isNotNull(clearedRow);
+        const clearedLive = yield* hub.withLiveOutput(clearedRow!);
+        assert.strictEqual(clearedLive.type, "command_execution");
+        if (clearedLive.type === "command_execution") {
+          assert.strictEqual(clearedLive.output, "");
+        }
+        const lateAfterClear = yield* subscribeFrames(threadId, itemId);
+        assert.deepStrictEqual(yield* takeFrame(lateAfterClear), {
+          kind: "replace",
+          text: "",
+          truncated: false,
+          running: true,
+        });
+
+        // Subsequent delta appends cleanly onto the cleared tail.
+        yield* TestClock.adjust("1 second");
         yield* fake.emit("item/delta", {
           itemId: "cmd-1",
           field: "output",
@@ -382,16 +414,13 @@ layer("MuseAdapter with CommandOutputHub", (it) => {
         });
         yield* awaitProcessed(
           "command_output.delta",
-          (e) => e.itemId === itemId && e.chunk === "fresh line\n" && e.replace === true,
+          (e) => e.itemId === itemId && e.chunk === "fresh line\n" && e.replace === undefined,
         );
-        // Drain any snapshot frame emitted by rev 3 before the fresh replace lands.
-        let latest = yield* takeFrame(frames);
-        while (latest.text !== "fresh line\n") {
-          yield* TestClock.adjust("1 second");
-          latest = yield* takeFrame(frames);
-        }
-        assert.strictEqual(latest.kind, "replace");
-        assert.isTrue(latest.running);
+        const postClear = yield* takeFrame(frames);
+        assert.strictEqual(postClear.kind, "append");
+        assert.isTrue(postClear.running);
+        client = applyFrame(client, postClear);
+        assert.strictEqual(client.text, "fresh line\n");
 
         // Authoritative completion settles both CommandOutputHub and ProjectionStore.
         yield* TestClock.adjust("1 second");
