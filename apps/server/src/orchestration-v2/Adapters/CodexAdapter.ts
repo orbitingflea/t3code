@@ -257,7 +257,10 @@ import {
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
   enabledSkillNames,
+  isCodexThreadNotFoundError,
 } from "./CodexAdapterSupport.ts";
+
+export { isCodexThreadNotFoundError };
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 
@@ -485,14 +488,6 @@ function isCodexGoalsUnsupportedError(error: unknown): boolean {
       (error.code === -32600 &&
         (error.errorMessage === "goals feature is disabled" ||
           error.errorMessage.startsWith("Invalid request: unknown variant"))))
-  );
-}
-
-export function isCodexThreadNotFoundError(error: unknown): boolean {
-  return (
-    isCodexAppServerRequestError(error) &&
-    error.code === -32600 &&
-    error.errorMessage.startsWith("thread not found:")
   );
 }
 
