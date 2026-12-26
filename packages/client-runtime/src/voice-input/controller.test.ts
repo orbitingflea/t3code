@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  hasUnsavedVoiceInput,
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
   resolveVoiceInputState,
@@ -135,7 +136,9 @@ describe("environment voice input", () => {
     await controller.start();
     const stopped = controller.stop();
     controller.appMovedToBackground();
+    expect(hasUnsavedVoiceInput(controller.currentState)).toBe(true);
     await committed.promise;
+    expect(hasUnsavedVoiceInput(controller.currentState)).toBe(false);
     expect(releaseRecording).toHaveBeenCalledOnce();
     expect(deleted).toEqual([]);
     expect(controller.currentState.phase).toBe("idle");
@@ -192,7 +195,9 @@ describe("environment voice input", () => {
     });
     await harness.controller.start();
     await harness.controller.stop();
+    expect(hasUnsavedVoiceInput(harness.controller.currentState)).toBe(true);
     harness.controller.cancel();
+    expect(hasUnsavedVoiceInput(harness.controller.currentState)).toBe(false);
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 

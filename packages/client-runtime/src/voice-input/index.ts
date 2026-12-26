@@ -1,5 +1,6 @@
 export {
   VoiceInputController,
+  hasUnsavedVoiceInput,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,
