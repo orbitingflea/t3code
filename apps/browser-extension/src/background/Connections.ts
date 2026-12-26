@@ -12,7 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FiberMap from "effect/FiberMap";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -127,7 +127,7 @@ export const describeBrowser = Effect.gen(function* () {
 export class Connections extends Context.Service<
   Connections,
   {
-    /** Dials the environment, replacing any socket it has. */
+    /** Dials the environment, replacing any socket it has once welcomed. */
     readonly connect: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly disconnect: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
@@ -144,7 +144,8 @@ export const layer = Layer.effect(
     const httpClient = yield* HttpClient.HttpClient;
     const webSocket = yield* Socket.WebSocketConstructor;
     const browser = yield* describeBrowser;
-    const sockets = yield* FiberMap.make<EnvironmentId>();
+    const scope = yield* Effect.scope;
+    const sockets = new Map<EnvironmentId, Fiber.Fiber<void>>();
 
     const setConnection = (environmentId: EnvironmentId, connection: PopupConnection) =>
       state.update((current) =>
@@ -214,6 +215,7 @@ export const layer = Layer.effect(
     const serve = Effect.fnUntraced(function* (
       socket: Socket.Socket,
       environment: PairedEnvironment,
+      onWelcome: Effect.Effect<void>,
     ) {
       const { environmentId } = environment;
       const reader = yield* socket.reader;
@@ -274,6 +276,7 @@ export const layer = Layer.effect(
               return yield* new EnvironmentOutdated();
             }
             welcomed = true;
+            yield* onWelcome;
             yield* setConnection(environmentId, "connected");
             // Each state replaces the last, so only a change is worth a frame.
             yield* state.changes.pipe(
@@ -332,13 +335,16 @@ export const layer = Layer.effect(
     });
 
     /** One socket, from dialing to its end. It fails when it never connected. */
-    const dial = Effect.fn("Connections.dial")(function* (environmentId: EnvironmentId) {
+    const dial = Effect.fn("Connections.dial")(function* (
+      environmentId: EnvironmentId,
+      options: { readonly quiet: boolean; readonly onWelcome: Effect.Effect<void> },
+    ) {
       const find = Effect.map(state.get, (current) =>
         current.environments.find((candidate) => candidate.environmentId === environmentId),
       );
       const paired = yield* find;
       if (paired === undefined || !paired.enabled || paired.revoked) return "stopped" as const;
-      yield* setConnection(environmentId, "connecting");
+      if (!options.quiet) yield* setConnection(environmentId, "connecting");
       const open = Effect.fnUntraced(function* (newToken: boolean) {
         const saved = (yield* find) ?? paired;
         const environment = yield* Pairing.renew(saved, newToken);
@@ -361,38 +367,83 @@ export const layer = Layer.effect(
           () => Effect.succeed("revoked" as const),
         ),
       );
-      return opened === "revoked" ? opened : yield* serve(opened.socket, opened.environment);
+      return opened === "revoked"
+        ? opened
+        : yield* serve(opened.socket, opened.environment, options.onWelcome);
     }, Effect.scoped);
 
-    const run = (environmentId: EnvironmentId) =>
-      dial(environmentId).pipe(
-        Effect.tapError(() => setConnection(environmentId, "offline")),
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
-        Effect.retry(REDIAL),
-        Effect.tap((outcome) =>
-          outcome === "revoked"
-            ? patchEnvironment(environmentId, { revoked: true })
-            : setConnection(
-                environmentId,
-                outcome === "extensionOutdated" || outcome === "environmentOutdated"
-                  ? outcome
-                  : "offline",
+    const run = (environmentId: EnvironmentId, previous: Fiber.Fiber<void> | undefined) =>
+      Effect.withFiber((self) => {
+        const isCurrent = () => sockets.get(environmentId) === self;
+        let handover = previous;
+        const closePrevious = Effect.suspend(() => {
+          const old = handover;
+          handover = undefined;
+          return old === undefined ? Effect.void : Fiber.interrupt(old);
+        });
+        const previousAlive = () => handover !== undefined && handover.pollUnsafe() === undefined;
+
+        return Effect.suspend(() =>
+          dial(environmentId, { quiet: previousAlive(), onWelcome: closePrevious }),
+        ).pipe(
+          Effect.tapError(() =>
+            isCurrent() && !previousAlive() ? setConnection(environmentId, "offline") : Effect.void,
+          ),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
+          Effect.retry(REDIAL),
+          Effect.tap((outcome) =>
+            closePrevious.pipe(
+              Effect.andThen(
+                !isCurrent()
+                  ? Effect.void
+                  : outcome === "revoked"
+                    ? patchEnvironment(environmentId, { revoked: true })
+                    : setConnection(
+                        environmentId,
+                        outcome === "extensionOutdated" || outcome === "environmentOutdated"
+                          ? outcome
+                          : "offline",
+                      ),
               ),
-        ),
-        // A socket that had connected and dropped is dialed again, from a short wait.
-        Effect.repeat({
-          schedule: Schedule.spaced("1 second"),
-          while: (outcome) => outcome === "closed",
-        }),
-        Effect.repeat({
-          schedule: Schedule.spaced(OUTDATED_RECHECK),
-          while: (outcome) => outcome === "extensionOutdated" || outcome === "environmentOutdated",
-        }),
-        Effect.ensuring(setConnection(environmentId, "offline")),
-      );
+            ),
+          ),
+          // A socket that had connected and dropped is dialed again, from a short wait.
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            while: (outcome) => isCurrent() && outcome === "closed",
+          }),
+          Effect.repeat({
+            schedule: Schedule.spaced(OUTDATED_RECHECK),
+            while: (outcome) =>
+              isCurrent() && (outcome === "extensionOutdated" || outcome === "environmentOutdated"),
+          }),
+          Effect.ignore,
+          Effect.ensuring(
+            closePrevious.pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (isCurrent()) sockets.delete(environmentId);
+                  return sockets.has(environmentId)
+                    ? Effect.void
+                    : setConnection(environmentId, "offline");
+                }),
+              ),
+            ),
+          ),
+        );
+      });
 
     const connect = Effect.fn("Connections.connect")(function* (environmentId: EnvironmentId) {
-      yield* FiberMap.run(sockets, environmentId, run(environmentId));
+      const connected = (yield* state.get).connections[environmentId] === "connected";
+      const previous = sockets.get(environmentId);
+      if (!connected && previous !== undefined) {
+        sockets.delete(environmentId);
+        yield* Fiber.interrupt(previous);
+      }
+      const fiber = yield* run(environmentId, connected ? previous : undefined).pipe(
+        Effect.forkIn(scope),
+      );
+      sockets.set(environmentId, fiber);
     });
 
     yield* Effect.forEach(
@@ -404,7 +455,9 @@ export const layer = Layer.effect(
     return Connections.of({
       connect,
       disconnect: Effect.fn("Connections.disconnect")(function* (environmentId) {
-        yield* FiberMap.remove(sockets, environmentId);
+        const current = sockets.get(environmentId);
+        sockets.delete(environmentId);
+        if (current !== undefined) yield* Fiber.interrupt(current);
       }),
     });
   }),
