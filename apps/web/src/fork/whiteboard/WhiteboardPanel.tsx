@@ -1,7 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useState } from "react";
+import { use, useState } from "react";
 
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { showBoard } from "./boardChannel";
 import { useBoardHostRole, useBoardOfferedFor } from "./role";
 
@@ -9,7 +10,8 @@ import { useBoardHostRole, useBoardOfferedFor } from "./role";
 export function WhiteboardPanel(props: { readonly threadRef: ScopedThreadRef }) {
   const role = useBoardHostRole();
   const offered = useBoardOfferedFor(props.threadRef);
-  if (role === "unknown") return null;
+  const hidden = use(HiddenThreadContext);
+  if (hidden || role === "unknown") return null;
   if (!offered) {
     return (
       <p className="p-4 text-center text-muted-foreground text-sm">
