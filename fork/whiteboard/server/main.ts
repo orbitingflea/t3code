@@ -2,6 +2,7 @@
 import * as NodeHttp from "node:http";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
+import * as NodeNet from "node:net";
 import * as NodeStreamConsumers from "node:stream/consumers";
 import { InMemorySyncStorage, TLSocketRoom, type RoomSnapshot } from "@tldraw/sync-core";
 import type { TLRecord } from "@tldraw/tlschema";
@@ -56,16 +57,19 @@ function parseHost(raw: string | undefined, protocol: "http:" | "https:" = "http
   }
 }
 
-const configuredHost = parseHost(
-  config.host.includes(":") && !config.host.startsWith("[") ? `[${config.host}]` : config.host,
-)?.hostname;
+const configuredHost = parseHost(config.host)?.hostname;
+
+function isIpLiteral(hostname: string): boolean {
+  return hostname.startsWith("[") && hostname.endsWith("]")
+    ? NodeNet.isIPv6(hostname.slice(1, -1))
+    : NodeNet.isIPv4(hostname);
+}
 
 function isAllowedHostname(hostname: string): boolean {
   if (
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||
-    hostname === "127.0.0.1" ||
-    hostname === "[::1]" ||
+    isIpLiteral(hostname) ||
     (configuredHost !== undefined && hostname === configuredHost)
   )
     return true;
