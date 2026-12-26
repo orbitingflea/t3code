@@ -258,8 +258,8 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
 
 /**
  * Reclaims freelist pages in bounded batches on `auto_vacuum = INCREMENTAL` databases.
- * Uses `PRAGMA incremental_vacuum(1)` inside short transactions because `node:sqlite` steps
- * column-less pragmas once per statement. Stops early if `freelist_count` stops decreasing.
+ * `NodeSqliteClient` drains `PRAGMA incremental_vacuum(N)` only for literal counts `1..9999`.
+ * Stops early if `freelist_count` stops decreasing.
  */
 export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreelistPages")(
   function* (
@@ -295,13 +295,7 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
       if (deadlineNanos !== undefined && (yield* Clock.monotonicTimeNanos) >= deadlineNanos) break;
       const stepCount = Math.min(remaining, RECLAIM_BATCH_PAGES);
       const before = remaining;
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          for (let i = 0; i < stepCount; i += 1) {
-            yield* sql`PRAGMA incremental_vacuum(1)`;
-          }
-        }),
-      );
+      yield* sql.withTransaction(sql.unsafe(`PRAGMA incremental_vacuum(${stepCount})`));
       const [afterRow] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
       const after = afterRow?.freelist_count ?? 0;
       if (after >= before) {
