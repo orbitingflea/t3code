@@ -411,36 +411,56 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const cacheDir = yield* Effect.gen(function* () {
         const fixture = yield* setup;
         const stock = yield* fixture.create("stock", "main", false);
+        const sentinel = yield* fixture.create("sentinel", "main", false);
         // Ensure cacheDir does not exist before the first build starts.
         NodeFS.rmSync(fixture.cacheDir, { recursive: true, force: true });
         assert.isFalse(NodeFS.existsSync(fixture.cacheDir));
 
         const fingerprinting = yield* Deferred.make<void>();
         const releaseFingerprint = yield* Deferred.make<void>();
+        const sentinelAcquired = yield* Deferred.make<void>();
+        const releaseSentinel = yield* Deferred.make<void>();
         let blocked = false;
-        fixture.spawnHooks.before = (args) => {
-          if (!blocked && args.includes("config") && args.includes("--get-regexp")) {
+        let sawStockReadTree = false;
+        fixture.spawnHooks.before = (args, cwd) => {
+          if (
+            !blocked &&
+            cwd === stock &&
+            args.includes("config") &&
+            args.includes("--get-regexp")
+          ) {
             blocked = true;
             return Deferred.succeed(fingerprinting, undefined).pipe(
               Effect.andThen(Deferred.await(releaseFingerprint)),
+            );
+          }
+          if (cwd === stock && args.includes("read-tree")) {
+            sawStockReadTree = true;
+          }
+          if (cwd === sentinel && args.includes("rev-parse")) {
+            return Deferred.succeed(sentinelAcquired, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSentinel)),
             );
           }
           return Effect.void;
         };
 
         const gen0 = yield* fixture.cache.currentGeneration;
-        const spawnedBefore = fixture.spawned.length;
         yield* fixture.provide(fixture.cache.schedule(stock, gen0, "0"));
         yield* Deferred.await(fingerprinting);
         // Clear while cacheDir still does not exist on disk.
         yield* fixture.cache.clear;
-        yield* Deferred.succeed(releaseFingerprint, undefined);
-        // Wait for the serialized build + clear fibers by running a no-op build behind them.
+        // Schedule a sentinel build behind clear() on the FIFO build semaphore.
         const gen1 = yield* fixture.cache.currentGeneration;
-        yield* fixture.provide(fixture.cache.build(stock, gen1 + 1, "0"));
-        assert.isFalse(
-          fixture.spawned.slice(spawnedBefore).some((args) => args.includes("read-tree")),
-        );
+        yield* fixture.provide(fixture.cache.schedule(sentinel, gen1, "0"));
+        yield* Deferred.succeed(releaseFingerprint, undefined);
+        // Reaching sentinel's describe proves both the cancelled first build and clear() finished.
+        yield* Deferred.await(sentinelAcquired);
+        assert.isFalse(sawStockReadTree);
+        assert.isFalse(NodeFS.existsSync(fixture.cacheDir));
+        // Cancel the sentinel before it creates cacheDir so the folder remains absent on scope exit.
+        yield* fixture.cache.clear;
+        yield* Deferred.succeed(releaseSentinel, undefined);
         return fixture.cacheDir;
       }).pipe(Effect.scoped);
       assert.isFalse(NodeFS.existsSync(cacheDir));

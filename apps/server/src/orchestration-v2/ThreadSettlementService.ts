@@ -1001,19 +1001,27 @@ export const make = Effect.gen(function* () {
               primary.pendingWrites > 0 &&
               pendingSettleScripts.isQueued(threadId, settledAt);
             if (!actionStillValid()) return false;
-            const current = yield* projections.getThread(threadId);
-            if (
-              current.deletedAt !== null ||
-              current.settledOverride !== "settled" ||
-              current.worktreePath !== worktreePath ||
-              current.settledAt === null ||
-              !DateTime.Equivalence(current.settledAt, settledAt)
-            ) {
+            if (!(yield* pendingSettleScripts.isPersisted(threadId))) {
+              yield* pendingSettleScripts.settle(threadId, settledAt);
               return false;
             }
-            if (!(yield* pendingSettleScripts.isPersisted(threadId))) return false;
-            if (current.lineage.parentThreadId !== null) {
-              const parent = yield* projections.getThread(current.lineage.parentThreadId).pipe(
+            const currentWorktree = yield* projections.getShellSnapshot({ worktreePath });
+            const self = [...currentWorktree.threads, ...currentWorktree.archivedThreads].find(
+              (candidate) => candidate.id === threadId,
+            );
+            if (
+              self === undefined ||
+              self.deletedAt !== null ||
+              self.settledOverride !== "settled" ||
+              self.worktreePath !== worktreePath ||
+              self.settledAt === null ||
+              !DateTime.Equivalence(self.settledAt, settledAt)
+            ) {
+              yield* pendingSettleScripts.settle(threadId, settledAt);
+              return false;
+            }
+            if (self.lineage.parentThreadId !== null) {
+              const parent = yield* projections.getThread(self.lineage.parentThreadId).pipe(
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
                 }),
@@ -1023,10 +1031,10 @@ export const make = Effect.gen(function* () {
                 parent.deletedAt === null &&
                 parent.worktreePath === worktreePath
               ) {
+                yield* pendingSettleScripts.settle(threadId, settledAt);
                 return false;
               }
             }
-            const currentWorktree = yield* projections.getShellSnapshot({ worktreePath });
             if (worktreeUsedByOtherThread(threadId, currentWorktree)) {
               if (actionStillValid()) {
                 heldSettleScripts.set(threadId, { worktreePath, settledAt });

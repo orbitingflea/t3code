@@ -1141,6 +1141,13 @@ const make = Effect.gen(function* () {
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
+              if (
+                reused !== undefined &&
+                (yield* git.currentBranch(worktreeCwd).pipe(Effect.orElseSucceed(() => null))) !==
+                  oldBranch
+              ) {
+                return;
+              }
               // Finish the rename and all shared thread updates before cleanup or retry.
               // A reused task folder renames as a whole only when the thread owns all of it.
               const existingFolder =

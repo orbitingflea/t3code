@@ -509,26 +509,36 @@ it.effect(
         ProviderAdapterRegistry.layerFromAdapters([]),
         { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
       );
-      const launchLayer = Layer.succeed(
+      const launchLayer = Layer.effect(
         ThreadLaunch.ThreadLaunchService,
-        ThreadLaunch.ThreadLaunchService.of({
-          launch: (input) => {
-            launchCalls.push(input.commandId);
-            return Effect.succeed({
-              threadId: input.threadId!,
-              projection: {} as never,
-              resumed: true,
-            });
-          },
-          checkWorktreeBase: () => Effect.void,
-          isNonGitProject: () => Effect.succeed(false),
-          childWorktreeRepositories: () => Effect.undefined,
-          resolveClientWorkspaceStrategy: (input) =>
-            Effect.succeed(input.workspaceStrategy as never),
-          retryPreparation: () => Effect.die("unused"),
-          prepareRun: () => Effect.void,
+        Effect.gen(function* () {
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          return ThreadLaunch.ThreadLaunchService.of({
+            launch: (input) => {
+              launchCalls.push(input.commandId);
+              const threadId = input.threadId!;
+              return threads.getThreadProjection(threadId).pipe(
+                Effect.orDie,
+                Effect.map((projection) => ({ threadId, projection, resumed: true })),
+              );
+            },
+            checkWorktreeBase: () => Effect.void,
+            isNonGitProject: () => Effect.succeed(false),
+            childWorktreeRepositories: () => Effect.undefined,
+            resolveClientWorkspaceStrategy: (input) =>
+              Effect.succeed(
+                input.workspaceStrategy.type === "worktree"
+                  ? {
+                      ...input.workspaceStrategy,
+                      baseRef: input.workspaceStrategy.baseRef ?? "HEAD",
+                    }
+                  : input.workspaceStrategy,
+              ),
+            retryPreparation: () => Effect.die("unused"),
+            prepareRun: () => Effect.void,
+          });
         }),
-      );
+      ).pipe(Layer.provide(baseRuntime));
 
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
@@ -581,6 +591,40 @@ it.effect(
           baseInput(newCommandId, newThreadId),
         );
         expect(replayedNew.resumed).toBe(true);
+
+        // An empty thread.create followed by a run from a different command must NOT count as accepted.
+        const emptyLaunchId = ThreadId.make("thread-launch-empty-then-run");
+        const emptyLaunch = makeThread(emptyLaunchId, now);
+        const emptyLaunchCmd = CommandId.make("launch-empty-cmd");
+        yield* sink.commitCommand({
+          commandId: emptyLaunchCmd,
+          commandType: "thread.create",
+          threadId: emptyLaunchId,
+          acceptedAt: now,
+          effects: [],
+          events: [threadCreatedEvent("intake:empty-launch:thread", emptyLaunch, now)],
+        });
+        yield* sink.commitCommand({
+          commandId: CommandId.make("separate-send-cmd"),
+          commandType: "message.dispatch",
+          threadId: emptyLaunchId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            runEvent(
+              "intake:empty-launch:other-run",
+              "run.created",
+              makeRun(emptyLaunchId, RunId.make("run-separate"), now, {
+                userMessageId: MessageId.make("msg-separate"),
+              }),
+              now,
+            ),
+          ],
+        });
+        const emptyLaunchError = yield* ThreadMessageIntake.launchThread(
+          baseInput(emptyLaunchCmd, emptyLaunchId),
+        ).pipe(Effect.flip);
+        expect(emptyLaunchError._tag).toBe("AttachmentClaimError");
 
         // Reused draft with only thread.metadata.update accepted (message NOT accepted) must fail.
         const draftPartialId = ThreadId.make("thread-launch-draft-partial");
