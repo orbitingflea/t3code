@@ -587,10 +587,6 @@ function LocalFolderScreen(props: {
       return;
     }
     const lookupPath = await resolveHomePath(resolved.path);
-    if (!navigation.isFocused()) {
-      setSubmitting(false);
-      return;
-    }
     if (await openExistingProject(navigation, environment.environmentId, lookupPath)) {
       setSubmitting(false);
       return;
@@ -620,9 +616,7 @@ function LocalFolderScreen(props: {
       if (navigation.isFocused()) alert(mNow(msg("Project added")), mNow(NOT_ARRIVED_MESSAGE));
       return;
     }
-    if (navigation.isFocused()) {
-      openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
-    }
+    openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
   };
 
   return (
@@ -791,16 +785,17 @@ export function AddProjectDestinationScreen() {
       return;
     }
     setSubmitting(true);
-    if (!handoff) {
-      const lookupPath = await resolveHomePath(resolved.path);
-      if (!navigation.isFocused()) {
-        setSubmitting(false);
-        return;
-      }
-      if (await openExistingProject(navigation, environment.environmentId, lookupPath, remoteUrl)) {
-        setSubmitting(false);
-        return;
-      }
+    if (
+      !handoff &&
+      (await openExistingProject(
+        navigation,
+        environment.environmentId,
+        await resolveHomePath(resolved.path),
+        remoteUrl,
+      ))
+    ) {
+      setSubmitting(false);
+      return;
     }
     // The server can reuse a project whose earlier clone is still listed when the reply arrives.
     const earlierStarts = listedCloneStarts(environment.environmentId);
@@ -845,13 +840,11 @@ export function AddProjectDestinationScreen() {
       setError(mNow(NOT_ARRIVED_MESSAGE));
       return;
     }
-    if (navigation.isFocused()) {
-      openNewChatOnProject(navigation, {
-        environmentId: environment.environmentId,
-        projectId,
-        ...(params.prompt ? { prompt: params.prompt } : {}),
-      });
-    }
+    openNewChatOnProject(navigation, {
+      environmentId: environment.environmentId,
+      projectId,
+      ...(params.prompt ? { prompt: params.prompt } : {}),
+    });
   };
 
   return (
@@ -1006,9 +999,7 @@ export function AddProjectNewScreen() {
       setError(mNow(NOT_ARRIVED_MESSAGE));
       return;
     }
-    if (navigation.isFocused()) {
-      openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
-    }
+    openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
   };
 
   const machines = showMachines ? (

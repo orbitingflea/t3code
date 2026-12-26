@@ -314,6 +314,7 @@ export interface ForgeEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly connected: boolean;
+  readonly connecting: boolean;
   readonly pullRequests: boolean;
   readonly pullRequestChecks: boolean;
   readonly issues: boolean;
@@ -334,6 +335,7 @@ function sameForgeEnvironments(
       left.environmentId !== right.environmentId ||
       left.label !== right.label ||
       left.connected !== right.connected ||
+      left.connecting !== right.connecting ||
       left.pullRequests !== right.pullRequests ||
       left.pullRequestChecks !== right.pullRequestChecks ||
       left.issues !== right.issues ||
@@ -359,6 +361,7 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
         environmentId,
         label: presentation.entry.target.label,
         connected: presentation.connection.phase === "connected",
+        connecting: presentation.connection.phase === "connecting",
         pullRequests: capabilities?.pullRequests === true,
         pullRequestChecks: capabilities?.pullRequestChecks === true,
         issues: capabilities?.issues === true,
