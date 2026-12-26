@@ -304,6 +304,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: Fake
 const startWorkerIn = Effect.fnUntraced(function* (
   browser: ReturnType<typeof makeFakeBrowser>,
   sessionStore: Layer.Layer<Storage.SessionStore>,
+  keyValueStore: Layer.Layer<KeyValueStore.KeyValueStore> = KeyValueStore.layerMemory,
 ) {
   const requests: Array<RecordedRequest> = [];
   const network: FakeNetwork = {
@@ -326,7 +327,7 @@ const startWorkerIn = Effect.fnUntraced(function* (
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
-          KeyValueStore.layerMemory,
+          keyValueStore,
           sessionStore,
           DpopKeyStore.layerMemory,
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, network)),
@@ -1490,6 +1491,56 @@ it.effect(
         assert.strictEqual(keptStored.environments[0]?.httpBaseUrl, storedUrl);
         assert.strictEqual(keptStored.environments[0]?.accessToken, "token-1");
       }
+
+      const recoveredConnections = yield* makeFlakyStore(3);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            recoveredConnections.layer,
+          );
+          assert.strictEqual(worker.dials.length, 0);
+
+          yield* worker.popup.DismissPairingOffer({ origin: "https://later.example" });
+          assert.strictEqual(yield* Queue.take(recoveredConnections.written), "state");
+
+          const socket = yield* Queue.take(worker.sockets);
+          assert.strictEqual(socket.url.origin, "ws://127.0.0.1:3773");
+          yield* nextMessage(socket, "hello");
+          socket.serverSend({
+            type: "welcome",
+            protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+            environmentId: "env-work",
+            sessionId: "session-1",
+          });
+          yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+        }),
+      );
+
+      const conflictingConnected = yield* makeFlakyStore(4);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            conflictingConnected.layer,
+          );
+          yield* Queue.clear(conflictingConnected.failedReads);
+          yield* worker.popup.PairFromLink({
+            link: "https://look-alike.example/pair#token=other",
+          });
+          assert.strictEqual(yield* Queue.take(conflictingConnected.failedReads), "state");
+          const rogue = yield* Queue.take(worker.sockets);
+          assert.strictEqual(rogue.url.origin, "wss://look-alike.example");
+
+          yield* worker.popup.DismissPairingOffer({ origin: "https://later.example" });
+          assert.strictEqual(yield* Queue.take(conflictingConnected.written), "state");
+          const real = yield* Queue.take(worker.sockets);
+          assert.strictEqual(real.url.origin, "ws://127.0.0.1:3773");
+          assert.strictEqual(rogue.readyState, 3);
+        }),
+      );
     }),
 );
 

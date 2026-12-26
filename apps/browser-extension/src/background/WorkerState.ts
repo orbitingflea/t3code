@@ -1,6 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -180,6 +181,11 @@ export const approvalSummaries = (state: State, environmentId: EnvironmentId) =>
     .filter((approval) => approval.environmentId === environmentId)
     .map(({ environmentId: _environmentId, ...approval }) => approval);
 
+export interface RecoveredEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly reconnect: boolean;
+}
+
 export class WorkerState extends Context.Service<
   WorkerState,
   {
@@ -187,6 +193,7 @@ export class WorkerState extends Context.Service<
     readonly clientId: string;
     readonly get: Effect.Effect<State>;
     readonly changes: Stream.Stream<State>;
+    readonly recovered: Effect.Effect<ReadonlyArray<RecoveredEnvironment>>;
     readonly update: (change: (state: State) => State) => Effect.Effect<void>;
     readonly modify: <A>(change: (state: State) => readonly [A, State]) => Effect.Effect<A>;
   }
@@ -251,6 +258,10 @@ export const layer = Layer.effect(
       ),
     );
     let canSavePaired = initialCanSavePaired;
+    const recovered = yield* Deferred.make<ReadonlyArray<RecoveredEnvironment>>();
+    if (initialCanSavePaired) {
+      yield* Deferred.succeed(recovered, []);
+    }
     const { environments, dismissedOrigins = [] } = pairedState;
     const restored = yield* retryStorageRead(() => agents.get(AGENTS_KEY)).pipe(
       Effect.map(Option.getOrElse(() => NO_AGENTS)),
@@ -344,10 +355,27 @@ export const layer = Layer.effect(
                   current.environments.map((env) => [env.environmentId, env]),
                 );
                 const existingIds = new Set(existing.environments.map((env) => env.environmentId));
+                const recoveredEnvironments: Array<RecoveredEnvironment> = [];
                 const mergedEnvironments = [
                   ...existing.environments.map((stored) => {
                     const inMemory = currentById.get(stored.environmentId);
-                    return inMemory === undefined ? stored : mergeEnvironment(stored, inMemory);
+                    if (inMemory === undefined) {
+                      if (stored.enabled && !stored.revoked) {
+                        recoveredEnvironments.push({
+                          environmentId: stored.environmentId,
+                          reconnect: false,
+                        });
+                      }
+                      return stored;
+                    }
+                    const nextEnv = mergeEnvironment(stored, inMemory);
+                    if (nextEnv === stored || nextEnv.localNetwork !== inMemory.localNetwork) {
+                      recoveredEnvironments.push({
+                        environmentId: stored.environmentId,
+                        reconnect: true,
+                      });
+                    }
+                    return nextEnv;
                   }),
                   ...current.environments.filter((env) => !existingIds.has(env.environmentId)),
                 ];
@@ -355,7 +383,10 @@ export const layer = Layer.effect(
                   ...new Set([...(existing.dismissedOrigins ?? []), ...current.dismissedOrigins]),
                 ];
                 return [
-                  { environments: mergedEnvironments, dismissedOrigins: mergedDismissed },
+                  {
+                    paired: { environments: mergedEnvironments, dismissedOrigins: mergedDismissed },
+                    recovered: recoveredEnvironments,
+                  },
                   {
                     ...current,
                     environments: mergedEnvironments,
@@ -363,9 +394,11 @@ export const layer = Layer.effect(
                   },
                 ] as const;
               });
-              yield* savePaired(merged);
+              yield* Deferred.succeed(recovered, merged.recovered);
+              yield* savePaired(merged.paired);
               return;
             }
+            yield* Deferred.succeed(recovered, []);
           }
           yield* savePaired(next);
         }),
@@ -401,6 +434,9 @@ export const layer = Layer.effect(
       clientId,
       get: SubscriptionRef.get(ref),
       changes: SubscriptionRef.changes(ref),
+      recovered: Deferred.isDone(recovered).pipe(
+        Effect.flatMap((done) => (done ? Effect.succeed([]) : Deferred.await(recovered))),
+      ),
       // Untraced: both are called for every tab event and every request.
       update: Effect.fnUntraced(function* (change) {
         yield* SubscriptionRef.update(ref, change);
