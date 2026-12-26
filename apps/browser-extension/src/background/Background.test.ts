@@ -304,6 +304,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: Fake
 const startWorkerIn = Effect.fnUntraced(function* (
   browser: ReturnType<typeof makeFakeBrowser>,
   sessionStore: Layer.Layer<Storage.SessionStore>,
+  localStore: Layer.Layer<KeyValueStore.KeyValueStore> = KeyValueStore.layerMemory,
 ) {
   const requests: Array<RecordedRequest> = [];
   const network: FakeNetwork = {
@@ -326,7 +327,7 @@ const startWorkerIn = Effect.fnUntraced(function* (
         Layer.mergeAll(
           Layer.succeed(WebExtension)(browser.api),
           Layer.succeed(PageMessages)(browser.api.runtime.onMessage),
-          KeyValueStore.layerMemory,
+          localStore,
           sessionStore,
           DpopKeyStore.layerMemory,
           Layer.succeed(HttpClient.HttpClient)(makeFakeEnvironmentHttp(requests, network)),
@@ -1236,6 +1237,128 @@ it.effect(
         "https://later.example",
       ]);
       assert.strictEqual(laterRecovery.data.get("client-id"), "ext-saved-id");
+
+      const keepOffStore = yield* makeFlakyStore(3);
+      keepOffStore.data.set(
+        "state",
+        JSON.stringify({
+          environments: [
+            {
+              environmentId: "env-work",
+              label: "Work",
+              httpBaseUrl: SERVER,
+              wsBaseUrl: "ws://127.0.0.1:3773",
+              accessToken: "token-1",
+              expiresAtMs: 9_999_999_999_999,
+              enabled: true,
+              revoked: false,
+              localNetwork: true,
+              allowedOrigins: [],
+            },
+          ],
+        }),
+      );
+      yield* Effect.scoped(
+        Effect.provide(
+          Effect.gen(function* () {
+            const workerState = yield* WorkerState.WorkerState;
+            yield* workerState.update((current) => ({
+              ...current,
+              environments: [
+                {
+                  environmentId: EnvironmentId.make("env-work"),
+                  label: "Work",
+                  httpBaseUrl: SERVER,
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  accessToken: "token-2",
+                  expiresAtMs: 9_999_999_999_999,
+                  enabled: true,
+                  revoked: false,
+                  localNetwork: false,
+                  allowedOrigins: [],
+                },
+              ],
+            }));
+            assert.strictEqual(yield* Queue.take(keepOffStore.written), "state");
+            assert.strictEqual((yield* workerState.get).environments[0]?.localNetwork, false);
+          }),
+          WorkerState.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                keepOffStore.layer,
+                Storage.layerSessionMemory,
+                SecureRandom.layerWebCrypto,
+              ),
+            ),
+          ),
+        ),
+      );
+      const keptOff = JSON.parse(keepOffStore.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<WorkerState.PairedEnvironment>;
+      };
+      assert.strictEqual(keptOff.environments[0]?.localNetwork, false);
+
+      const liveLocalNetStore = yield* makeFlakyStore(4);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            liveLocalNetStore.layer,
+          );
+          const { socket } = yield* pairAndConnect(worker);
+          assert.strictEqual((yield* nextMessage(socket, "hello")).loopbackShared, true);
+          yield* openTab(socket, "thread-a", "https://example.com/");
+          assert.strictEqual(worker.browser.tabs().length, 1);
+
+          yield* worker.popup.DismissPairingOffer({ origin: "https://trigger.example" });
+          assert.strictEqual(yield* Queue.take(liveLocalNetStore.written), "state");
+          const reconnected = yield* Queue.take(worker.sockets);
+          assert.strictEqual(socket.readyState, 3);
+          assert.deepStrictEqual(worker.browser.tabs(), []);
+          assert.strictEqual((yield* nextMessage(reconnected, "hello")).loopbackShared, false);
+        }),
+      );
+
+      const liveOriginStore = yield* makeFlakyStore(4);
+      liveOriginStore.data.set(
+        "state",
+        JSON.stringify({
+          environments: [
+            {
+              environmentId: "env-work",
+              label: "Trusted",
+              httpBaseUrl: "https://trusted.example",
+              wsBaseUrl: "wss://trusted.example",
+              accessToken: "trusted-token",
+              expiresAtMs: 9_999_999_999_999,
+              enabled: true,
+              revoked: false,
+              localNetwork: false,
+              allowedOrigins: ["https://allowed.example"],
+            },
+          ],
+        }),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            liveOriginStore.layer,
+          );
+          const { socket } = yield* pairAndConnect(worker);
+          yield* openTab(socket, "thread-a", "https://example.com/");
+          assert.strictEqual(worker.browser.tabs().length, 1);
+
+          yield* worker.popup.DismissPairingOffer({ origin: "https://trigger.example" });
+          assert.strictEqual(yield* Queue.take(liveOriginStore.written), "state");
+          const reconnected = yield* Queue.take(worker.sockets);
+          assert.strictEqual(socket.readyState, 3);
+          assert.deepStrictEqual(worker.browser.tabs(), []);
+          assert.strictEqual(reconnected.url.origin, "wss://trusted.example");
+        }),
+      );
     }),
 );
 

@@ -85,6 +85,10 @@ class EnvironmentOutdated extends Schema.TaggedError<EnvironmentOutdated>()(
   "EnvironmentOutdated",
   {},
 ) {}
+class EnvironmentChanged extends Schema.TaggedError<EnvironmentChanged>()(
+  "EnvironmentChanged",
+  {},
+) {}
 
 // Until the other side updates there is nothing to retry, but it may update at any time.
 const OUTDATED_RECHECK = "5 minutes";
@@ -181,10 +185,33 @@ export const layer = Layer.effect(
     };
 
     const saveToken = (environment: PairedEnvironment) =>
-      patchEnvironment(environment.environmentId, {
-        accessToken: environment.accessToken,
-        expiresAtMs: environment.expiresAtMs,
-      });
+      state.update((current) => ({
+        ...current,
+        environments: current.environments.map((paired) =>
+          paired.environmentId === environment.environmentId &&
+          paired.httpBaseUrl === environment.httpBaseUrl
+            ? {
+                ...paired,
+                accessToken: environment.accessToken,
+                expiresAtMs: environment.expiresAtMs,
+              }
+            : paired,
+        ),
+      }));
+
+    const environmentStale = (current: State, environment: PairedEnvironment) => {
+      const latest = current.environments.find(
+        (candidate) => candidate.environmentId === environment.environmentId,
+      );
+      return (
+        latest === undefined ||
+        !latest.enabled ||
+        latest.revoked ||
+        latest.httpBaseUrl !== environment.httpBaseUrl ||
+        latest.wsBaseUrl !== environment.wsBaseUrl ||
+        latest.localNetwork !== environment.localNetwork
+      );
+    };
 
     /** Keeps the session's token ahead of its end for as long as the socket is open. */
     const keepRenewed = Effect.fnUntraced(function* (paired: PairedEnvironment) {
@@ -221,7 +248,9 @@ export const layer = Layer.effect(
       const send = (message: ExternalBrowserWsClientMessage) =>
         writer.write(encodeMessage(message));
       let welcomed = false;
-      const chosenName = (yield* state.get).browserName;
+      const current = yield* state.get;
+      if (environmentStale(current, environment)) return "changed" as const;
+      const chosenName = current.browserName;
 
       yield* send({
         type: "hello",
@@ -301,6 +330,12 @@ export const layer = Layer.effect(
         }
       });
 
+      const watchChanged = state.changes.pipe(
+        Stream.filter((next) => environmentStale(next, environment)),
+        Stream.runHead,
+        Effect.andThen(Effect.fail(new EnvironmentChanged())),
+      );
+
       const ended = yield* reader.pull.pipe(
         Effect.timeoutOrElse({
           duration: SILENCE_LIMIT,
@@ -309,15 +344,19 @@ export const layer = Layer.effect(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
         Effect.forever,
         Effect.raceFirst(keepRenewed(environment)),
+        Effect.raceFirst(watchChanged),
         Effect.flip,
       );
+      if (ended._tag === "EnvironmentChanged") return "changed" as const;
       if (
         (ended._tag === "SocketError" &&
           ended.reason._tag === "SocketCloseError" &&
           ended.reason.code === REVOKED_CLOSE_CODE) ||
         (ended._tag === "PairingError" && ended.revoked)
       ) {
-        return "revoked" as const;
+        return environmentStale(yield* state.get, environment)
+          ? ("changed" as const)
+          : ("revoked" as const);
       }
       if (
         ended._tag === "SocketError" &&
@@ -332,11 +371,15 @@ export const layer = Layer.effect(
     });
 
     /** One socket, from dialing to its end. It fails when it never connected. */
-    const dial = Effect.fn("Connections.dial")(function* (environmentId: EnvironmentId) {
+    const dial = Effect.fn("Connections.dial")(function* (
+      environmentId: EnvironmentId,
+      onEnvironment: (paired: PairedEnvironment | undefined) => Effect.Effect<void>,
+    ) {
       const find = Effect.map(state.get, (current) =>
         current.environments.find((candidate) => candidate.environmentId === environmentId),
       );
       const paired = yield* find;
+      yield* onEnvironment(paired);
       if (paired === undefined || !paired.enabled || paired.revoked) return "stopped" as const;
       yield* setConnection(environmentId, "connecting");
       const open = Effect.fnUntraced(function* (newToken: boolean) {
@@ -361,35 +404,61 @@ export const layer = Layer.effect(
           () => Effect.succeed("revoked" as const),
         ),
       );
-      return opened === "revoked" ? opened : yield* serve(opened.socket, opened.environment);
+      if (opened === "revoked") {
+        return environmentStale(yield* state.get, paired)
+          ? ("changed" as const)
+          : ("revoked" as const);
+      }
+      return yield* serve(opened.socket, opened.environment);
     }, Effect.scoped);
 
     const run = (environmentId: EnvironmentId) =>
-      dial(environmentId).pipe(
-        Effect.tapError(() => setConnection(environmentId, "offline")),
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
-        Effect.retry(REDIAL),
-        Effect.tap((outcome) =>
-          outcome === "revoked"
-            ? patchEnvironment(environmentId, { revoked: true })
-            : setConnection(
-                environmentId,
-                outcome === "extensionOutdated" || outcome === "environmentOutdated"
-                  ? outcome
-                  : "offline",
-              ),
-        ),
-        // A socket that had connected and dropped is dialed again, from a short wait.
-        Effect.repeat({
-          schedule: Schedule.spaced("1 second"),
-          while: (outcome) => outcome === "closed",
-        }),
-        Effect.repeat({
-          schedule: Schedule.spaced(OUTDATED_RECHECK),
-          while: (outcome) => outcome === "extensionOutdated" || outcome === "environmentOutdated",
-        }),
-        Effect.ensuring(setConnection(environmentId, "offline")),
-      );
+      Effect.suspend(() => {
+        let lastEnvironment: PairedEnvironment | undefined;
+        return dial(environmentId, (paired) => {
+          const changed =
+            lastEnvironment !== undefined &&
+            (paired === undefined ||
+              paired.httpBaseUrl !== lastEnvironment.httpBaseUrl ||
+              paired.wsBaseUrl !== lastEnvironment.wsBaseUrl ||
+              (lastEnvironment.localNetwork && !paired.localNetwork));
+          lastEnvironment = paired;
+          return changed ? automation.closeEnvironment(environmentId) : Effect.void;
+        }).pipe(
+          Effect.tapError(() => setConnection(environmentId, "offline")),
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
+          Effect.retry(REDIAL),
+          Effect.tap((outcome) => {
+            if (outcome === "revoked") return patchEnvironment(environmentId, { revoked: true });
+            if (outcome === "changed") {
+              lastEnvironment = undefined;
+              return setConnection(environmentId, "offline").pipe(
+                Effect.andThen(automation.closeEnvironment(environmentId)),
+              );
+            }
+            return setConnection(
+              environmentId,
+              outcome === "extensionOutdated" || outcome === "environmentOutdated"
+                ? outcome
+                : "offline",
+            );
+          }),
+          // A socket that had connected and dropped is dialed again, from a short wait.
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            while: (outcome) => outcome === "closed",
+          }),
+          Effect.repeat({
+            while: (outcome) => outcome === "changed",
+          }),
+          Effect.repeat({
+            schedule: Schedule.spaced(OUTDATED_RECHECK),
+            while: (outcome) =>
+              outcome === "extensionOutdated" || outcome === "environmentOutdated",
+          }),
+          Effect.ensuring(setConnection(environmentId, "offline")),
+        );
+      });
 
     const connect = Effect.fn("Connections.connect")(function* (environmentId: EnvironmentId) {
       yield* FiberMap.run(sockets, environmentId, run(environmentId));

@@ -339,7 +339,7 @@ export const layer = Layer.effect(
                     }
                     return {
                       ...env,
-                      localNetwork: stored.localNetwork,
+                      localNetwork: stored.localNetwork && env.localNetwork,
                       allowedOrigins: [
                         ...new Set([...stored.allowedOrigins, ...env.allowedOrigins]),
                       ],
