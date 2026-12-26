@@ -32,6 +32,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { encodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import {
+  SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
   type ServerModelDictationContext,
   ServerModelDictationError,
 } from "@t3tools/contracts/fork/voiceTranscription";
@@ -249,7 +250,18 @@ export const transcribeCloudPcm = (
   );
 };
 
-export const transcribeServerModelPcm = (
+const splitServerModelPcm = (pcm: SpeechUpload): ReadonlyArray<SpeechUpload> => {
+  if ("m4a" in pcm) return [pcm];
+  const bytes = "s16le" in pcm ? pcm.s16le : pcm;
+  const maxBytes = (SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44) * ("s16le" in pcm ? 1 : 2);
+  if (bytes.byteLength <= maxBytes) return [pcm];
+  return Array.from({ length: Math.ceil(bytes.byteLength / maxBytes) }, (_, i) => {
+    const slice = bytes.subarray(i * maxBytes, (i + 1) * maxBytes);
+    return "s16le" in pcm ? { s16le: slice } : slice;
+  });
+};
+
+const transcribeServerModelChunk = (
   prepared: PreparedConnection,
   pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
@@ -261,7 +273,7 @@ export const transcribeServerModelPcm = (
     prepared,
     method: "POST",
     canSend,
-    timeoutMs: 300_000,
+    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     path: (urls) => urls.transcribeServerModel(),
     run: ({ client, headers }) =>
       client.transcribeServerModel({
@@ -281,6 +293,22 @@ export const transcribeServerModelPcm = (
           })
         : error,
     ),
+  );
+
+export const transcribeServerModelPcm: typeof transcribeServerModelChunk = (
+  prepared,
+  pcm,
+  ...rest
+) =>
+  Effect.forEach(splitServerModelPcm(pcm), (chunk) =>
+    transcribeServerModelChunk(prepared, chunk, ...rest),
+  ).pipe(
+    Effect.map((results) => ({
+      text: results
+        .map(({ text }) => text.trim())
+        .filter(Boolean)
+        .join(" "),
+    })),
   );
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
