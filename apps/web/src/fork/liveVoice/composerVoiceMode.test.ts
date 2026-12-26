@@ -224,7 +224,7 @@ describe("resolveLiveVoiceDisabledReason", () => {
         disabled: false,
         threadId,
       }),
-    ).toBe("Audio input is unavailable");
+    ).toBe("Choose one available model that supports audio");
 
     expect(
       resolveLiveVoiceDisabledReason({

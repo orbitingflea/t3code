@@ -25,7 +25,7 @@ export function resolveLiveVoiceDisabledReason(input: {
     return input.createBlockReason;
   }
   if (!input.acceptsAudio) {
-    return "Audio input is unavailable";
+    return "Choose one available model that supports audio";
   }
   if (input.sendDisabledReason !== null) {
     return input.sendDisabledReason;
