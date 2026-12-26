@@ -112,14 +112,19 @@ function makeRegistry(providers: ReadonlyArray<ServerProvider>, options?: Regist
       ? [Atom.initialValue(budgetsAtom, options.budgetsResult)]
       : []),
   ];
-  const registry = AtomRegistry.make({ initialValues });
+  const registry = AtomRegistry.make({
+    initialValues,
+    scheduleTask: (task) => {
+      let active = true;
+      queueMicrotask(() => {
+        if (active) task();
+      });
+      return () => {
+        active = false;
+      };
+    },
+  });
   registry.mount(environmentPresentations.presentationsWithProvidersAtom);
-  if (options?.budgetsResult !== undefined) {
-    registry.mount(budgetsAtom);
-  }
-  if (options?.historyResult !== undefined) {
-    registry.mount(historyAtom);
-  }
   return registry;
 }
 
@@ -704,7 +709,7 @@ describe("QuotaForecastTab loading and shared history cache", () => {
   it("falls back instead of hanging when a saved budget fails to load", async () => {
     using _guest = visitGuestPage();
     window.localStorage.setItem(
-      "t3code:quota-forecast-preferences",
+      "t3code:quota-forecast-preferences:v1",
       JSON.stringify({ provider: "budget:gcp", horizon: "7d", family: null }),
     );
     const claude = makeProvider("claudeAgent", forecastWindows);
