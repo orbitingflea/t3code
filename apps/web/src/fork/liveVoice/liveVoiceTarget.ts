@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -34,6 +34,7 @@ export interface LiveVoiceTargetInput {
   readonly ownerKey: string;
   readonly label: string | null | undefined;
   readonly draftTarget: ComposerThreadTarget;
+  readonly createBlockReason?: string | null | undefined;
   readonly modelSelection: ModelSelection;
   readonly lockedProvider?: ProviderDriverKind | null | undefined;
   readonly runtimeMode: RuntimeMode;
@@ -41,6 +42,8 @@ export interface LiveVoiceTargetInput {
   readonly openDraftRoute: () => void;
   readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
 }
+
+export const createBlocks = new Set<{ readonly key: string }>();
 
 /** What live voice needs to send to and reopen a composer's thread, also once it is off screen. */
 export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTarget | null {
@@ -58,6 +61,8 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
   const readSendOptions = (): LiveVoiceSendOptions | null => {
     const store = useComposerDraftStore.getState();
     const threadRef = scopeThreadRef(environmentId, threadId);
+    if (input.createBlockReason) return null;
+    for (const entry of createBlocks) if (entry.key === scopedThreadKey(threadRef)) return null;
     const details = appAtomRegistry.get(
       environmentThreadDetails.stateAtom({ environmentId, threadId }),
     );

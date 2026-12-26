@@ -348,6 +348,62 @@ describe("Live voice UI", () => {
     await h.controller.hangUp();
   });
 
+  it("blocks active-call voice dispatch when an empty server thread selects a new worktree (#1368)", async () => {
+    const h = createControllerHarness();
+    const environmentId = EnvironmentId.make("env-ui-worktree-block");
+    const threadId = ThreadId.make("thread-ui-worktree-block");
+    const targetInput = (createBlockReason: string | null) => ({
+      environmentId,
+      threadId,
+      ownerKey: `${environmentId}:${threadId}`,
+      label: "Empty server thread",
+      draftTarget: { environmentId, threadId },
+      createBlockReason,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3-codex" },
+      runtimeMode: "full-access" as const,
+      draftSeed: {
+        projectId: null,
+        isLocalDraft: false,
+        title: "Empty server thread",
+        branch: null,
+        worktreePath: null,
+        createdAt: "2026-12-22T00:00:00.000Z",
+      },
+      openDraftRoute: () => {},
+    });
+    function Pane(props: { readonly createBlockReason: string | null; readonly shown?: boolean }) {
+      useLiveVoiceFollow({
+        target: targetInput(props.createBlockReason),
+        available: props.createBlockReason === null,
+        shown: props.shown ?? true,
+        controller: h.controller,
+      });
+      return null;
+    }
+
+    await using screen = await render(<Pane createBlockReason={null} />);
+    const target = createLiveVoiceTarget(targetInput(null))!;
+    await h.controller.start(target, { mode: "spoken" });
+    expect(target.readSendOptions()).not.toBeNull();
+
+    const blockReason = "Send a first message from the composer to create the worktree first.";
+    await screen.rerender(<Pane createBlockReason={blockReason} />);
+    expect(target.readSendOptions()).toBeNull();
+
+    // Hidden mounted thread keeps its pending worktree block until cleared or unmounted.
+    await screen.rerender(<Pane createBlockReason={blockReason} shown={false} />);
+    expect(target.readSendOptions()).toBeNull();
+
+    await screen.rerender(<Pane createBlockReason={null} />);
+    expect(target.readSendOptions()).not.toBeNull();
+
+    await screen.rerender(<Pane createBlockReason={blockReason} />);
+    expect(target.readSendOptions()).toBeNull();
+    await screen.rerender(null);
+    expect(target.readSendOptions()).not.toBeNull();
+    await h.controller.hangUp();
+  });
+
   it("hands the microphone over only after its previous owner stopped (#1347)", async () => {
     const events: string[] = [];
     const releaseFirst = await claimVoiceMicrophone({

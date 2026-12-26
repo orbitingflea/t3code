@@ -6,7 +6,7 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { liveVoiceSession, type WebLiveVoiceSession } from "./liveVoiceSession";
-import { createLiveVoiceTarget, type LiveVoiceTargetInput } from "./liveVoiceTarget";
+import { createBlocks, createLiveVoiceTarget, type LiveVoiceTargetInput } from "./liveVoiceTarget";
 
 interface ShownComposer {
   readonly key: string;
@@ -63,8 +63,8 @@ export function useLiveVoiceFollow(input: {
   const { available, shown } = input;
   const controller = input.controller ?? liveVoiceSession;
   const { environmentId, threadId } = input.target;
-  const key =
-    shown && threadId !== null ? scopedThreadKey(scopeThreadRef(environmentId, threadId)) : null;
+  const threadKey = threadId ? scopedThreadKey(scopeThreadRef(environmentId, threadId)) : null;
+  const key = shown ? threadKey : null;
 
   const follow = useStableCallback(() => {
     const target = available ? createLiveVoiceTarget(input.target) : null;
@@ -89,7 +89,11 @@ export function useLiveVoiceFollow(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the microphone session when this composer becomes current or able to take it
   useLayoutEffect(() => {
     if (available && key !== null && shownComposers.at(-1)?.key === key) follow();
-  }, [available, follow, key]);
+    if (!threadKey || !input.target.createBlockReason) return;
+    const entry = { key: threadKey };
+    createBlocks.add(entry);
+    return () => void createBlocks.delete(entry);
+  }, [available, follow, input.target.createBlockReason, key, threadKey]);
 
   return useStableCallback(() => {
     if (key === null) return;
