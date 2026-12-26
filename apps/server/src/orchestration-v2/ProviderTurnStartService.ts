@@ -325,6 +325,9 @@ const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapte
 const isProviderAdapterOpenSessionError = Schema.is(
   ProviderAdapter.ProviderAdapterOpenSessionError,
 );
+const isProviderSessionActivityError = Schema.is(
+  ProviderSessionManager.ProviderSessionActivityError,
+);
 
 /**
  * Providers refuse these before reading the prompt: replacing a process running background work,
@@ -2727,6 +2730,12 @@ export const layer: Layer.Layer<
               }),
             );
             if (forked._tag === "Success") return forked.success;
+            if (
+              forked.failure._tag === "ProviderAdapterForkThreadError" &&
+              isProviderSessionActivityError(forked.failure.cause)
+            ) {
+              return yield* loadFromProvider(Effect.fail(forked.failure));
+            }
             if (input.willRetry === true) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
             // Retries are spent (e.g. the source's native session is gone): start fresh with portable history.
@@ -3089,7 +3098,9 @@ export const layer: Layer.Layer<
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             requireExistingSession ||
-            outcomeUnknown(resumed.failure))
+            outcomeUnknown(resumed.failure) ||
+            (resumed.failure._tag === "ProviderAdapterResumeThreadError" &&
+              isProviderSessionActivityError(resumed.failure.cause)))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
         }
