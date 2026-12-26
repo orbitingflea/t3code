@@ -218,6 +218,14 @@ export type DetailRoutes = AddProjectRoutes & {
       | { readonly messageId: MessageId; readonly recordingIndex: number }
     );
   };
+  /** One file previewed from inside a ZIP archive (`ZipArchiveView`). */
+  ZipEntry: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly archiveId: string;
+    readonly path: string;
+    readonly title: string;
+  };
   VideoPreview: { readonly url: string; readonly name: string; readonly mimeType: string };
   /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
   ImagePreview: {

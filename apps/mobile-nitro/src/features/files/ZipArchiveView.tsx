@@ -5,11 +5,7 @@ import {
   readFilePreviewSize,
 } from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import {
-  ARCHIVE_ENTRY_MAX_BYTES,
-  ARCHIVE_MAX_BYTES,
-  boundedZip,
-} from "@t3tools/client-runtime/zip/bounded-zip";
+import { ARCHIVE_MAX_BYTES, boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
 import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
 import {
@@ -18,54 +14,27 @@ import {
   zipFolderLabel,
   type ZipEntry,
 } from "@t3tools/client-runtime/zip/tree";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
-import {
-  decodeFilePreviewText,
-  filePreviewKind,
-  hostPreviewMimeTypeFromExtension,
-} from "@t3tools/shared/filePreview";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Platform } from "nitro-ui-core";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
-import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { shareFile, shareUrl } from "../../ui/uikit.ts";
+import { dismissKeyboard, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { Markdown } from "../markdown/Markdown.tsx";
-import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
-import { openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
-import { SourceView } from "./SourceView.tsx";
-import { SvgFilePreview } from "./SvgFilePreview.tsx";
+import { registerZipArchive } from "./ZipEntryScreen.tsx";
 import { zipDownloadTimeLeft } from "./zipFile.ts";
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!;
-    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0;
-    const triple = (a << 16) | (b << 8) | c;
-    out += alphabet[(triple >> 18) & 63];
-    out += alphabet[(triple >> 12) & 63];
-    out += i + 1 < bytes.length ? alphabet[(triple >> 6) & 63] : "=";
-    out += i + 2 < bytes.length ? alphabet[triple & 63] : "=";
-  }
-  return out;
-}
 
 interface ZipArchive {
   readonly entries: ReadonlyArray<ZipEntry>;
@@ -141,6 +110,8 @@ async function openArchive(
 
 /** apps/mobile's ZipArchiveView: downloads, unlocks, searches, and previews entries inside a ZIP archive. */
 export function ZipArchiveView(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
@@ -151,6 +122,8 @@ export function ZipArchiveView(props: {
   return (
     <ZipArchiveSession
       key={`${file.url ?? ""}:${revision}:${loadAnyway}`}
+      environmentId={props.environmentId}
+      threadId={props.threadId}
       name={props.name}
       url={file.url}
       onLoad={() => file.setLoaded(true)}
@@ -163,6 +136,8 @@ export function ZipArchiveView(props: {
 }
 
 function ZipArchiveSession(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
@@ -174,6 +149,7 @@ function ZipArchiveSession(props: {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const archiveId = useId();
   const sizeBytes = props.sizeBytes ?? 0;
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
@@ -182,31 +158,18 @@ function ZipArchiveSession(props: {
   });
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const entryOpen = selectedEntry !== null;
   const controllerRef = useRef<AbortController | null>(null);
   const handleLoad = useEffectEvent(props.onLoad);
 
+  const readyArchive = state.status === "ready" ? state.archive : null;
   useLayoutEffect(() => {
-    if (!entryOpen) return;
-    const closeEntry = () => setSelectedEntry(null);
-    const removeListener = navigation.addListener("beforeRemove", (event) => {
-      const { type } = event.data.action;
-      if (type !== "POP" && type !== "GO_BACK") return;
-      event.preventDefault();
-      closeEntry();
+    if (readyArchive === null) return;
+    return registerZipArchive(archiveId, {
+      archiveName: props.name,
+      entries: new Map(readyArchive.entries.map((entry) => [entry.path, entry])),
     });
-    if (Platform.OS === "android") {
-      navigation.setOptions({ onAndroidBackPress: closeEntry });
-    }
-    return () => {
-      removeListener();
-      if (Platform.OS === "android") {
-        navigation.setOptions({ onAndroidBackPress: undefined });
-      }
-    };
-  }, [entryOpen, navigation]);
+  }, [archiveId, props.name, readyArchive]);
 
   useEffect(() => {
     const url = props.url;
@@ -302,16 +265,6 @@ function ZipArchiveSession(props: {
       });
     return () => abort.abort();
   }, [props.url, sizeBytes, props.limit]);
-
-  if (selectedEntry !== null) {
-    return (
-      <ZipEntryPreview
-        archiveName={props.name}
-        entry={selectedEntry}
-        onBack={() => setSelectedEntry(null)}
-      />
-    );
-  }
 
   if (state.status === "loading") {
     const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
@@ -431,6 +384,16 @@ function ZipArchiveSession(props: {
       if (!next.delete(path)) next.add(path);
       return next;
     });
+  const openEntry = (entry: ZipEntry) => {
+    dismissKeyboard();
+    navigation.push("ZipEntry", {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      archiveId,
+      path: entry.path,
+      title: entry.name,
+    });
+  };
 
   return (
     <ScrollPage lazy paddingBottom={28}>
@@ -491,7 +454,7 @@ function ZipArchiveSession(props: {
           return (
             <Pressable
               key={`${entry ? "f" : "d"}:${node.path}`}
-              onPress={() => (entry ? setSelectedEntry(entry) : toggleFolder(node.path))}
+              onPress={() => (entry ? openEntry(entry) : toggleFolder(node.path))}
               layout={{
                 minHeight: 44,
                 flexDirection: "row",
@@ -546,143 +509,5 @@ function ZipArchiveSession(props: {
         })
       )}
     </ScrollPage>
-  );
-}
-
-function ZipEntryPreview(props: {
-  readonly archiveName: string;
-  readonly entry: ZipEntry;
-  readonly onBack: () => void;
-}) {
-  const { entry } = props;
-  const theme = useTheme();
-  const m = useMessages();
-  const locale = useFormattingLocale();
-  const [rendered, setRendered] = useState(true);
-  const kind = filePreviewKind({ name: entry.name, mimeType: entry.mimeType });
-  const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
-  const isText = kind === "text" || kind === "markdown" || kind === "html" || isSvg;
-  const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
-  const decoded = (() => {
-    if (tooBig || !isText) return null;
-    try {
-      return decodeFilePreviewText(entry.bytes);
-    } catch {
-      return null;
-    }
-  })();
-  const delimiter = filePreviewDelimiter({ name: entry.name, mimeType: entry.mimeType });
-  const table =
-    decoded && delimiter
-      ? parseDelimitedPreview(decoded.text, delimiter, { inputComplete: !decoded.truncated })
-      : null;
-  const hasRenderedMode = kind === "markdown" || table !== null || isSvg;
-
-  return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          paddingLeft: 12,
-          paddingRight: 12,
-          paddingTop: 10,
-          paddingBottom: 10,
-        }}
-        style={{ background: theme.groupedCard }}
-      >
-        <Button label={m(msg("Back"))} tone="text" compact onPress={props.onBack} />
-        <View layout={{ flex: 1 }}>
-          <Text
-            fontSize={14}
-            fontWeight="medium"
-            color={theme.foreground}
-            numberOfLines={1}
-            iosRenderer="label"
-          >
-            {entry.name}
-          </Text>
-          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
-            {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes, m, locale)}`}
-          </Text>
-        </View>
-        {hasRenderedMode ? (
-          <Button
-            label={
-              rendered
-                ? m(msg({ context: "file view mode, raw source text" })`Source`)
-                : m(msg({ context: "file view mode" })`Preview`)
-            }
-            tone="secondary"
-            compact
-            onPress={() => setRendered((current) => !current)}
-          />
-        ) : null}
-        <Button
-          label={m(msg("Share"))}
-          tone="secondary"
-          compact
-          onPress={() => void shareFile(entry.bytes, entry.name)}
-        />
-      </View>
-      <View layout={{ height: 1 }} style={{ background: theme.border }} />
-
-      {tooBig ? (
-        <ListMessage
-          icon="doc"
-          title={m(msg("Too large to browse here"))}
-          detail={m(
-            msg`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, m, locale) }}. Save the file to open it in another app.`,
-          )}
-        />
-      ) : kind === "image" && !isSvg ? (
-        <ImageGalleryView
-          urls={[`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`]}
-          layout={{ flex: 1 }}
-        />
-      ) : decoded !== null ? (
-        isSvg && rendered ? (
-          <SvgFilePreview svg={decoded.text} />
-        ) : table !== null && rendered ? (
-          <DelimitedFilePreview table={table} />
-        ) : kind === "markdown" && rendered ? (
-          <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent layout={{ padding: 16 }}>
-              <Markdown text={decoded.text} />
-            </ScrollViewContent>
-          </ScrollView>
-        ) : (
-          <SourceView
-            path={entry.name}
-            contents={decoded.text}
-            wordWrap={false}
-            {...(decoded.truncated
-              ? { notice: m(msg("Preview limited to the first 1 MB of this file.")) }
-              : {})}
-          />
-        )
-      ) : (
-        <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
-          <ListMessage
-            icon="doc"
-            title={m(msg("Preview not available here"))}
-            detail={openElsewhereHint(m)}
-          />
-          <View layout={{ flexDirection: "row", gap: 10 }}>
-            <Button
-              label={m(msg("Share"))}
-              tone="primary"
-              onPress={() => void shareFile(entry.bytes, entry.name)}
-            />
-            <Button
-              label={m(msg("Copy path"))}
-              tone="secondary"
-              onPress={() => copyText(entry.path)}
-            />
-          </View>
-        </View>
-      )}
-    </View>
   );
 }
