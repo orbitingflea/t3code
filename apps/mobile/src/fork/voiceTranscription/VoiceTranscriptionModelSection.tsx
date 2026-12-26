@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { buildVoiceTranscriptionChoiceRows } from "@t3tools/shared/fork/voiceTranscription";
 
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -13,7 +13,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 function EnvironmentVoiceTranscriptionModelSection(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
-  readonly saved: ModelSelection | null;
+  readonly settings: ServerSettings;
   readonly managed: boolean;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
@@ -24,7 +24,7 @@ function EnvironmentVoiceTranscriptionModelSection(props: {
     label: "voice transcription model update",
     reportFailure: true,
   });
-  const rows = buildVoiceTranscriptionChoiceRows(providers, props.saved);
+  const rows = buildVoiceTranscriptionChoiceRows(providers, props.settings);
   if (rows.length === 0) return null;
 
   const disabled = props.managed || !canUpdate;
@@ -67,7 +67,7 @@ export function VoiceTranscriptionModelSection() {
           ? `Voice transcription model · ${env.label}`
           : "Voice transcription model"
       }
-      saved={env.serverConfig!.settings.voiceTranscriptionModelSelection}
+      settings={env.serverConfig!.settings}
       managed={isManagedSettingPath(
         env.serverConfig!.managedPolicy,
         "voiceTranscriptionModelSelection",
