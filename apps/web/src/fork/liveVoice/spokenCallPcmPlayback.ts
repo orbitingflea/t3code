@@ -13,6 +13,7 @@ import {
 } from "../../speech/readAloud";
 
 const VOICE_LOAD_TIMEOUT_MS = 1_500;
+const SPEED_SWITCH_TIMEOUT_MS = 3_000;
 
 async function readBrowserSystemVoices(
   signal: AbortSignal,
@@ -230,8 +231,10 @@ function createStreamingPcmPlayback(input: {
       audioPlaying = playing;
       if (continuation?.audio === audio) setPlaying(playing);
     });
+    const timer = setTimeout(() => abort(true), SPEED_SWITCH_TIMEOUT_MS);
     const abort = (resumePcm: boolean) => {
       if (pendingContinuation !== pending) return;
+      clearTimeout(timer);
       pendingContinuation = null;
       unsubscribe?.();
       audio.stop();
@@ -246,6 +249,7 @@ function createStreamingPcmPlayback(input: {
     void audio.finished.catch(failPending);
     void audio.play().then(() => {
       if (pendingContinuation !== pending) return;
+      clearTimeout(timer);
       pendingContinuation = null;
       setContextListener(false);
       continuation = { audio, from };
