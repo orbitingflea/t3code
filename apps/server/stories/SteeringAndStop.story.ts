@@ -1228,4 +1228,26 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect("a retry receipt clears a prior dropped-steer hold so later steers proceed", () => {
+    const t1 = Thread.ref("dropped-steer-retry-unblocks");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "retried")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "retried" }),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.emit(Provider.steerUpdated(t1, { status: "cancelled" })),
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.succeed(Provider.steerTurn),
+
+      Story.when(Thread.steer(t1, "later")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "retried"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+    );
+  });
 });

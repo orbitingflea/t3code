@@ -918,7 +918,11 @@ export const layer: Layer.Layer<
                 return [];
               }
               const droppedUnread = input.event.status === "cancelled" && isUnreadSteer(item);
-              if (droppedUnread ? item.steerDropped === true : item.status === input.event.status) {
+              if (
+                droppedUnread
+                  ? item.steerDropped === true
+                  : item.status === input.event.status && item.steerDropped !== true
+              ) {
                 return [];
               }
               const occurredAt = yield* DateTime.now;
