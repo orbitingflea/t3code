@@ -442,6 +442,9 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      if (restoreFiles) {
+        yield* checkpoints.validateRestoreTargets(restoreTargets);
+      }
 
       // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
       const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
@@ -699,21 +702,40 @@ export const layer: Layer.Layer<
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them. Run root and repository cleanup concurrently to shorten the lock hold.
-      const staleScopeCheckpoints = committed.staleCheckpoints.filter(
-        (stale) => stale.scopeId === scope.id && stale.status !== "missing",
+      const recordedScopeCheckpoints = committed.staleCheckpoints.filter(
+        (stale) => stale.scopeId === scope.id,
       );
+      const staleScopeCheckpoints = recordedScopeCheckpoints.filter(
+        (stale) => stale.status !== "missing",
+      );
+      const recordedScopeOrdinals = new Set(
+        recordedScopeCheckpoints.map((stale) => stale.ordinalWithinScope),
+      );
+      const unrecordedScopeOrdinals = committed.runsToRollback
+        .map((run) => run.ordinal)
+        .filter((ordinal) => !recordedScopeOrdinals.has(ordinal));
       yield* Effect.all(
         [
-          staleScopeCheckpoints.length > 0
-            ? checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Edit from here kept stale checkpoint refs", {
-                    threadId: input.threadId,
-                    cause,
-                  }),
-                ),
-              )
-            : Effect.void,
+          Effect.gen(function* () {
+            if (staleScopeCheckpoints.length > 0) {
+              yield* checkpoints
+                .deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints })
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                      threadId: input.threadId,
+                      cause,
+                    }),
+                  ),
+                );
+            }
+            if (unrecordedScopeOrdinals.length > 0) {
+              yield* checkpoints.discardScopeSnapshots({
+                scope,
+                ordinals: unrecordedScopeOrdinals,
+              });
+            }
+          }),
           checkpoints.discardRepositorySnapshots({
             rootScope: scope,
             thread: committed.thread,

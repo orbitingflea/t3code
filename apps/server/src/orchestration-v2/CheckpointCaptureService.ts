@@ -87,8 +87,23 @@ export const layer: Layer.Layer<
       if (run !== undefined && run.checkpointId !== null && settled) {
         return;
       }
-      // Rollback uses the same lane and can precede a capture retry; preserve the restored workspace and discarded run.
+      // Rollback can precede a capture retry; clear any refs a crashed attempt left behind.
       if (run?.status === "rolled_back") {
+        if (scope !== undefined && !sideChat) {
+          yield* Effect.all(
+            [
+              checkpoints.discardScopeSnapshots({ scope, ordinals: [run.ordinal] }),
+              context.thread === undefined
+                ? Effect.void
+                : checkpoints.discardRepositorySnapshots({
+                    rootScope: scope,
+                    thread: context.thread,
+                    ordinals: [run.ordinal],
+                  }),
+            ],
+            { concurrency: 2, discard: true },
+          );
+        }
         return;
       }
 
@@ -244,15 +259,21 @@ export const layer: Layer.Layer<
         }),
       );
       // Stop and deletion may commit while Git captures; reread under their lock before finalizing.
-      yield* threadCommands.withLock(
+      const rolledBack = yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
           const { runs } = yield* projections.getThreadRecords(input.threadId, ["runs"], {
             runIds: [run.id],
           });
           const currentRun = runs[0];
-          if (currentRun === undefined || currentRun.activeAttemptId !== run.activeAttemptId) {
-            return;
+          if (currentRun === undefined) {
+            return false;
+          }
+          if (currentRun.status === "rolled_back") {
+            return true;
+          }
+          if (currentRun.activeAttemptId !== run.activeAttemptId) {
+            return false;
           }
           const legacyWaiting = currentRun.status === "waiting";
           if (
@@ -262,7 +283,7 @@ export const layer: Layer.Layer<
             currentRun.status !== "cancelled" &&
             currentRun.status !== "failed"
           ) {
-            return;
+            return false;
           }
           // A Stop accepted once the provider's turn had ended stored only its request: the
           // terminal already wrote `completed` (or legacy `waiting`). That Stop still wins here.
@@ -408,8 +429,34 @@ export const layer: Layer.Layer<
                   ]),
             ],
           });
+          return false;
         }),
       );
+      if (rolledBack) {
+        yield* Effect.all(
+          [
+            checkpoint.status === "ready"
+              ? checkpoints.deleteStaleRefs({ scope, checkpoints: [checkpoint] }).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Rolled-back capture kept stale checkpoint ref", {
+                      threadId: input.threadId,
+                      runId: run.id,
+                      cause,
+                    }),
+                  ),
+                )
+              : Effect.void,
+            repositoryScopes.length > 0 && context.thread !== undefined
+              ? checkpoints.discardRepositorySnapshots({
+                  rootScope: scope,
+                  thread: context.thread,
+                  ordinals: [run.ordinal],
+                })
+              : Effect.void,
+          ],
+          { concurrency: 2, discard: true },
+        );
+      }
     });
 
     return CheckpointCaptureServiceV2.of({

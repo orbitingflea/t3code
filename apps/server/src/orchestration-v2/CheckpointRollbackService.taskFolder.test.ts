@@ -65,6 +65,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  rollbackCalls: number;
 }
 
 const layerFor = (state: State) => {
@@ -96,7 +97,14 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
+      makeRollbackAdapter({
+        instanceId: providerInstanceId,
+        driver,
+        onRollbackThread: () =>
+          Effect.sync(() => {
+            state.rollbackCalls += 1;
+          }),
+      }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -441,6 +449,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     recorded,
     records,
     apply,
+    rollbackCalls: () => state.rollbackCalls,
   };
 });
 
@@ -450,7 +459,13 @@ const withThread = <A, E>(
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    rollbackCalls: 0,
+  };
   return taskFolderThread(state, options).pipe(
     Effect.flatMap(test),
     Effect.provide(layerFor(state)),
@@ -744,6 +759,44 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
         2: "stale",
         3: "stale",
       });
+    }),
+  ),
+);
+
+it.live("fails before rolling back the provider when a restore target ref is missing", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const edit = (contents: string) =>
+        Effect.all([
+          write(path.join(folders.shop, "a.txt"), contents),
+          write(path.join(folders.api, "a.txt"), contents),
+          write(path.join(folders.web, "a.txt"), contents),
+        ]);
+      yield* thread.turn(1, edit("1"));
+      yield* thread.turn(2, edit("2"));
+
+      // Drop web's Git ref for turn 1 while keeping the DB checkpoint ready.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const web = checkpointScopes.find((scope) => scope.label === "web")!;
+      const webTurn1 = checkpoints.find(
+        (checkpoint) => checkpoint.scopeId === web.id && checkpoint.ordinalWithinScope === 1,
+      )!;
+      yield* thread.run(folders.web, "update-ref", "-d", webTurn1.ref);
+
+      const failed = yield* thread.rewind(1).pipe(Effect.flip);
+
+      assert.equal(failed.reason, "unexpected-failure");
+      assert.equal(thread.rollbackCalls(), 0);
+      assert.deepEqual(
+        yield* Effect.all([
+          read(path.join(folders.shop, "a.txt")),
+          read(path.join(folders.api, "a.txt")),
+          read(path.join(folders.web, "a.txt")),
+        ]),
+        ["2", "2", "2"],
+      );
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
     }),
   ),
 );

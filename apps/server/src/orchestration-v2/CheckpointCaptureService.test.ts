@@ -666,6 +666,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         }>
       >;
       readonly capture: (ordinal: number) => Effect.Effect<void>;
+      readonly seedRun: (ordinal: number, status?: "waiting" | "completed") => Effect.Effect<void>;
+      readonly captureBaseline: (ordinal: number) => Effect.Effect<void>;
+      readonly rootScope: ReturnType<typeof makeCheckpointScope>;
+      readonly setBeforeCommitLock: (effect: Effect.Effect<void>) => Effect.Effect<void>;
       readonly commits: Ref.Ref<number>;
       readonly threadId: ThreadId;
       readonly ids: IdAllocator.IdAllocatorV2["Service"];
@@ -704,6 +708,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       );
       const realEventSink = yield* EventSink.EventSinkV2;
       const realThreads = yield* ThreadManagement.ThreadManagementService;
+      const realThreadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const beforeCommitLock = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+      const layerThreadCommands = Layer.succeed(
+        ThreadCommandExecutor.ThreadCommandExecutor,
+        ThreadCommandExecutor.ThreadCommandExecutor.of({
+          ...realThreadCommands,
+          withLock: (threadId, effect) =>
+            Ref.getAndSet(beforeCommitLock, Effect.void).pipe(
+              Effect.flatten,
+              Effect.andThen(realThreadCommands.withLock(threadId, effect)),
+            ),
+        }),
+      );
       const layerCheckpointService = Layer.fresh(CheckpointService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -730,6 +747,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             Layer.mergeAll(
               IdAllocator.layer,
               layerCheckpointService,
+              layerThreadCommands,
               observeEventSink(realEventSink, (events) =>
                 Ref.set(committed, events).pipe(
                   Effect.andThen(Ref.update(commits, (count) => count + 1)),
@@ -802,7 +820,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number) => {
+        const seedRun = (ordinal: number, status: "waiting" | "completed" = "waiting") => {
           const runId = RunId.make(`run:${name}:${ordinal}`);
           const nodeId = NodeId.make(`node:${name}:${ordinal}`);
           return Effect.forEach(
@@ -816,7 +834,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   modelSelection,
                   providerThreadId: repositoryProviderThreadId,
                   rootNodeId: nodeId,
-                  status: "waiting",
+                  status,
+                  ...(status === "completed" ? { completedAt: now } : {}),
                 }),
                 now,
               ),
@@ -829,7 +848,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   repositoryRootScopeId,
                   repositoryProviderThreadId,
                   now,
-                  { status: "waiting" },
+                  { status },
                 ),
                 now,
               ),
@@ -845,14 +864,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               scopeId: repositoryRootScopeId,
             })
             .pipe(Effect.orDie);
+        const captureBaseline = (ordinal: number) =>
+          checkpoints
+            .captureBaseline({
+              scope: rootScope,
+              ordinalWithinScope: ordinal,
+              thread: { projectId, worktreePath: null },
+            })
+            .pipe(Effect.orDie);
         const turn = (ordinal: number, edits: Effect.Effect<void>) =>
           Effect.gen(function* () {
             yield* seedRun(ordinal);
-            yield* checkpoints.captureBaseline({
-              scope: rootScope,
-              ordinalWithinScope: ordinal - 1,
-              thread: { projectId, worktreePath: null },
-            });
+            yield* captureBaseline(ordinal - 1);
             yield* edits;
             yield* captureRun(ordinal);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
@@ -881,6 +904,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           write,
           turn,
           capture: captureRun,
+          seedRun: (ordinal, status) => seedRun(ordinal, status).pipe(Effect.orDie),
+          captureBaseline,
+          rootScope,
+          setBeforeCommitLock: (effect) => Ref.set(beforeCommitLock, effect),
           commits,
           threadId: repositoryThreadId,
           ids: yield* IdAllocator.IdAllocatorV2,
@@ -1173,5 +1200,88 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
       }),
     ),
+  );
+
+  it.effect(
+    "discards written root and repository refs when a concurrent rollback wins before commit",
+    () =>
+      withTrackedRepositories("capture-rolled-back-race", (thread) =>
+        Effect.gen(function* () {
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const now = yield* DateTime.now;
+          const { root } = thread;
+          const api = `${root}/api`;
+          yield* thread.initRepository(root);
+          yield* thread.initRepository(api);
+          yield* Ref.set(thread.folders, [{ name: "api", path: api, isGitRepository: true }]);
+
+          yield* thread.turn(
+            1,
+            Effect.all([
+              thread.write(`${root}/README.md`, "# one\n"),
+              thread.write(`${api}/README.md`, "# one\n"),
+            ]),
+          );
+          const commitsAfterTurn1 = yield* Ref.get(thread.commits);
+
+          // Run 2 captures both repositories, while a concurrent rollback marks Run 2 rolled_back
+          // before capture acquires the thread lock to commit.
+          const run2Id = RunId.make("run:capture-rolled-back-race:2");
+          yield* thread.seedRun(2, "completed");
+          yield* thread.captureBaseline(1);
+          yield* Effect.all([
+            thread.write(`${root}/README.md`, "# two\n"),
+            thread.write(`${api}/README.md`, "# two\n"),
+          ]);
+          yield* thread.setBeforeCommitLock(
+            Effect.gen(function* () {
+              const { runs } = yield* projectionStore.getThreadRecords(thread.threadId, ["runs"], {
+                runIds: [run2Id],
+              });
+              yield* projectionStore.apply(
+                runEvent(
+                  "event:capture-rolled-back-race:run2-rolled-back",
+                  "run.updated",
+                  { ...runs[0]!, status: "rolled_back", completedAt: now },
+                  now,
+                ),
+              );
+            }).pipe(Effect.orDie),
+          );
+          yield* thread.capture(2);
+
+          assert.strictEqual(yield* Ref.get(thread.commits), commitsAfterTurn1);
+          assert.notInclude(
+            yield* thread.git(root, "for-each-ref", "--format=%(refname)", "refs/t3"),
+            "/ordinal/2",
+          );
+          assert.notInclude(
+            yield* thread.git(api, "for-each-ref", "--format=%(refname)", "refs/t3"),
+            "/ordinal/2",
+          );
+
+          // User edits after rollback must become Run 3's baseline (ordinal 2), not Run 3's diff.
+          yield* Effect.all([
+            thread.write(`${root}/README.md`, "# after-rollback\n"),
+            thread.write(`${api}/README.md`, "# after-rollback\n"),
+          ]);
+          const turn3 = yield* thread.turn(
+            3,
+            Effect.all([
+              thread.write(`${root}/next.txt`, "next\n"),
+              thread.write(`${api}/next.txt`, "next\n"),
+            ]),
+          );
+          assert.deepEqual(
+            turn3.flatMap((entry) =>
+              entry.run === true ? [{ label: entry.label, files: entry.files }] : [],
+            ),
+            [
+              { label: "api", files: ["next.txt"] },
+              { label: "root", files: ["next.txt"] },
+            ],
+          );
+        }),
+      ),
   );
 });

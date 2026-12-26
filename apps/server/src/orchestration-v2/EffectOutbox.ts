@@ -554,8 +554,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND active.effect_type != 'thread-title.generate'
               )
             )
-            -- A conversation-only rewind touches no files, and a capture that commits after it
-            -- finds its run rolled back and discards itself.
+            -- A conversation-only rewind touches no files, and a capture that finishes after it
+            -- finds its run rolled back and discards its written refs.
             AND NOT (
               candidate.effect_type = 'provider-thread.rollback'
               AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
