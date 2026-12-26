@@ -18,11 +18,14 @@ import type {
 import { treeChatVoiceMessageId } from "@t3tools/shared/fork/voiceTranscription";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -44,6 +47,29 @@ const otherThreadId = ThreadId.make("thread-tree-2");
 interface RecordedSend {
   readonly input: ThreadManagementService.ThreadManagementSendInput;
 }
+
+const makeMemorySqliteWithTreeChatSchema = () =>
+  NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+    Layer.tap((context) => ensureTreeChatSchema(Context.get(context, SqlClient.SqlClient))),
+  );
+
+const startStreamCapture = Effect.fn("TreeChatServiceTest.startStreamCapture")(function* (
+  service: TreeChatService.TreeChatServiceShape,
+  targetThreadId: ThreadId,
+  count: number,
+) {
+  const ready = yield* Deferred.make<void>();
+  const fiber = yield* service.subscribe(targetThreadId).pipe(
+    Stream.tap((event) =>
+      event.type === "snapshot" ? Deferred.succeed(ready, undefined) : Effect.void,
+    ),
+    Stream.take(count),
+    Stream.runCollect,
+    Effect.forkChild,
+  );
+  yield* Deferred.await(ready);
+  return fiber;
+});
 
 function makeTestLayer(options?: {
   readonly enabled?: boolean;
@@ -133,7 +159,7 @@ function makeTestLayer(options?: {
           }),
         );
 
-  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+  const sqliteLayer = makeMemorySqliteWithTreeChatSchema();
   const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
   }).pipe(
@@ -274,20 +300,36 @@ it.effect(
           summary: "Compacted earlier turns",
         },
       ]);
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true, compactions: [compactionItem], sends })));
+    }).pipe(Effect.provide(makeTestLayer({ compactions: [compactionItem], sends })));
   },
+);
+
+it.effect("rejects all service entry points with disabled when Tree Chat is off (#2034)", () =>
+  Effect.gen(function* () {
+    const service = yield* TreeChatService.TreeChatService;
+    expect((yield* Effect.flip(service.getTree(threadId))).code).toBe("disabled");
+    expect((yield* Effect.flip(service.getOutline({ threadId }))).code).toBe("disabled");
+    expect((yield* Effect.flip(service.exportMarkdown({ threadId }))).code).toBe("disabled");
+    expect(
+      (yield* Effect.flip(
+        service.postUserNode({
+          threadId,
+          parentIds: [],
+          text: "Blocked",
+          clientRequestId: "req-disabled",
+        }),
+      )).code,
+    ).toBe("disabled");
+    expect((yield* Effect.flip(Stream.runCollect(service.subscribe(threadId)))).code).toBe(
+      "disabled",
+    );
+  }).pipe(Effect.provide(makeTestLayer({ enabled: false }))),
 );
 
 it.effect("streams live node additions to subscribers without polling and isolates threads", () =>
   Effect.gen(function* () {
     const service = yield* TreeChatService.TreeChatService;
-    const receivedFiber = yield* service
-      .subscribe(threadId)
-      .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
-
-    // Yield so subscription registers before publishing.
-    yield* Effect.yieldNow;
-    yield* Effect.yieldNow;
+    const receivedFiber = yield* startStreamCapture(service, threadId, 2);
 
     yield* service.postAssistantNode({
       threadId: otherThreadId,
@@ -311,7 +353,7 @@ it.effect("streams live node additions to subscribers without polling and isolat
       node: added.node,
       latestSeq: added.latestSeq,
     });
-  }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
+  }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect(
@@ -342,12 +384,7 @@ it.effect(
       const sendsBefore = sends.length;
 
       // Subscribe AFTER nodes exist so node.updated arrives for cards with seq <= initialSeq.
-      const receivedFiber = yield* service
-        .subscribe(threadId)
-        .pipe(Stream.take(5), Stream.runCollect, Effect.forkChild);
-
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
+      const receivedFiber = yield* startStreamCapture(service, threadId, 5);
 
       // 1. User edits root in place -> preserves id/seq/parents, emits node.updated, notifies agent.
       const edited = yield* service.editUserNode({
@@ -468,7 +505,7 @@ it.effect(
         expect(events[4].node.text).toBe("Consolidated answer for both questions");
         expect(events[4].node.reactions).toHaveLength(2);
       }
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+    }).pipe(Effect.provide(makeTestLayer({ sends })));
   },
 );
 
@@ -483,7 +520,7 @@ it.effect("fails with not_found when referencing a missing parent card", () =>
       }),
     );
     expect(error.code).toBe("not_found");
-  }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
+  }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect(
@@ -547,33 +584,28 @@ it.effect(
         active: true,
       });
 
-      const receivedFiber = yield* service
-        .subscribe(threadId)
-        .pipe(Stream.take(4), Stream.runCollect, Effect.forkChild);
+      const receivedFiber = yield* startStreamCapture(service, threadId, 4);
 
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-
-      // 1. Default delete of `mid`: splices `child` -> `root1`, clears `editedSibling.editedFromId`, removes `mid` reaction, advances latestSeq 7 -> 8.
+      // 1. Default delete of `mid`: splices `child` -> `root1`, clears `editedSibling.editedFromId`, removes `mid` reaction, advances latestSeq 9 -> 10.
       const spliced = yield* service.deleteNodes({
         threadId,
         nodeIds: [mid.node.id],
       });
       expect(spliced.deletedIds).toEqual([mid.node.id]);
-      expect(spliced.latestSeq).toBe(8);
+      expect(spliced.latestSeq).toBe(10);
       expect(spliced.updatedNodes.map((n) => n.id)).toEqual([editedSibling.node.id, child.node.id]);
       expect(spliced.updatedNodes[0]?.editedFromId).toBeNull();
       expect(spliced.updatedNodes[1]?.parents).toEqual([root1.node.id]);
       expect(spliced.updatedNodes[1]?.reactions).toHaveLength(1);
 
-      // 2. Cascade delete of `child`: deletes `child` and `exclusiveLeaf`, preserves `sharedMerge` with `[root2]`, advances latestSeq 8 -> 9.
+      // 2. Cascade delete of `child`: deletes `child` and `exclusiveLeaf`, preserves `sharedMerge` with `[root2]`, advances latestSeq 10 -> 11.
       const cascaded = yield* service.deleteNodes({
         threadId,
         nodeIds: [child.node.id],
         cascade: true,
       });
       expect(cascaded.deletedIds).toEqual([child.node.id, exclusiveLeaf.node.id]);
-      expect(cascaded.latestSeq).toBe(9);
+      expect(cascaded.latestSeq).toBe(11);
       expect(cascaded.updatedNodes).toHaveLength(1);
       expect(cascaded.updatedNodes[0]?.id).toBe(sharedMerge.node.id);
       expect(cascaded.updatedNodes[0]?.parents).toEqual([root2.node.id]);
@@ -587,26 +619,26 @@ it.effect(
       );
       expect(missingErr.code).toBe("not_found");
 
-      // 3. Delete all remaining cards -> tree is empty, latestSeq advances 9 -> 10, next insert gets seq 11.
+      // 3. Delete all remaining cards -> tree is empty, latestSeq advances 11 -> 12, next insert gets seq 13.
       const remaining = yield* service.getTree(threadId);
-      expect(remaining.latestSeq).toBe(9);
+      expect(remaining.latestSeq).toBe(11);
       const cleared = yield* service.deleteNodes({
         threadId,
         nodeIds: remaining.nodes.map((n) => n.id),
       });
-      expect(cleared.latestSeq).toBe(10);
+      expect(cleared.latestSeq).toBe(12);
 
       const emptySnap = yield* service.getTree(threadId);
       expect(emptySnap.nodes).toEqual([]);
-      expect(emptySnap.latestSeq).toBe(10);
+      expect(emptySnap.latestSeq).toBe(12);
 
       const fresh = yield* service.postAssistantNode({
         threadId,
         parentIds: [],
         text: "Fresh card after full delete",
       });
-      expect(fresh.node.seq).toBe(11);
-      expect(fresh.latestSeq).toBe(11);
+      expect(fresh.node.seq).toBe(13);
+      expect(fresh.latestSeq).toBe(13);
 
       const events = Array.from(
         yield* Fiber.join(receivedFiber),
@@ -623,17 +655,17 @@ it.effect(
           editedSibling.node.id,
           child.node.id,
         ]);
-        expect(events[1].latestSeq).toBe(8);
+        expect(events[1].latestSeq).toBe(10);
       }
       if (events[2]?.type === "nodes.deleted") {
         expect(events[2].deletedIds).toEqual([child.node.id, exclusiveLeaf.node.id]);
         expect(events[2].updatedNodes.map((n) => n.id)).toEqual([sharedMerge.node.id]);
-        expect(events[2].latestSeq).toBe(9);
+        expect(events[2].latestSeq).toBe(11);
       }
       if (events[3]?.type === "nodes.deleted") {
-        expect(events[3].latestSeq).toBe(10);
+        expect(events[3].latestSeq).toBe(12);
       }
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
+    }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect(
@@ -667,7 +699,7 @@ it.effect(
       });
       expect(nextCard.node.seq).toBe(7);
       expect(nextCard.latestSeq).toBe(7);
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
+    }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect(
@@ -683,12 +715,7 @@ it.effect(
       });
       expect(card.node.doneOverride).toBeNull();
 
-      const receivedFiber = yield* service
-        .subscribe(threadId)
-        .pipe(Stream.take(4), Stream.runCollect, Effect.forkChild);
-
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
+      const receivedFiber = yield* startStreamCapture(service, threadId, 4);
 
       const lockedDone = yield* service.setDoneOverride({
         threadId,
@@ -696,7 +723,8 @@ it.effect(
         doneOverride: "done",
       });
       expect(lockedDone.node.doneOverride).toBe("done");
-      expect(lockedDone.latestSeq).toBe(card.latestSeq);
+      expect(lockedDone.latestSeq).toBe(card.latestSeq + 1);
+      expect(lockedDone.node.updatedSeq).toBe(lockedDone.latestSeq);
 
       // Idempotent repeat does not emit a duplicate stream event.
       yield* service.setDoneOverride({
@@ -763,143 +791,156 @@ it.effect(
         `;
         expect(rows[0]?.done_override).toBeNull();
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+    }).pipe(Effect.provide(makeTestLayer({ sends })));
   },
 );
 
 it.effect(
-  "forwards changed user reactions through existing FYI forwarder without waking the agent",
-  () => {
-    const sends: Array<RecordedSend> = [];
-    const forwardedPayloads: Array<FyiForwardPayload> = [];
-    let exitCode = 0;
+  "forwards changed user reactions asynchronously through FYI forwarder without blocking WS RPC or waking the agent",
+  () =>
+    Effect.gen(function* () {
+      const sends: Array<RecordedSend> = [];
+      const forwardedQueue = yield* Queue.unbounded<FyiForwardPayload>();
+      let blockNextForward: Deferred.Deferred<void> | null = null;
+      let exitCode = 0;
 
-    const codexInstanceId = ProviderInstanceId.make("codex");
-    const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
-    const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
-      getThreadShell: (id) =>
-        Effect.succeed({
-          id,
-          projectId,
-          providerInstanceId: codexInstanceId,
-          deletedAt: null,
-          archivedAt: null,
-          handoff: null,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
-          creationSource: "web",
-        } as unknown as Effect.Success<
-          ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]>
-        >),
-      getThreadRecords: () =>
-        Effect.succeed({
-          thread: { id: threadId, projectId },
-          turnItems: [],
-        } as unknown as Effect.Success<
-          ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
-        >),
-      dispatchToThread: (input) => {
-        sends.push({ input });
-        return Effect.die("reactions must never wake the agent via dispatchToThread");
-      },
-    });
-
-    const fyiRuntimeLayer = Layer.mergeAll(
-      threadManagementLayer,
-      Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),
-      NodeCrypto.layer,
-      Layer.succeed(ServerConfig.ServerConfig, { baseDir: "/tmp/t3-tree-fyi-test" } as never),
-      DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
-      Layer.succeed(ProcessRunner.ProcessRunner, {
-        run: (input) => {
-          forwardedPayloads.push(JSON.parse(input.stdin ?? "{}") as FyiForwardPayload);
-          return Effect.succeed({
-            stdout: "",
-            stderr: "",
-            code: exitCode as ProcessRunner.ProcessRunOutput["code"],
-            timedOut: false,
-            stdoutTruncated: false,
-            stderrTruncated: false,
-            stdoutInvalidUtf8: false,
-            stderrInvalidUtf8: false,
-          });
+      const codexInstanceId = ProviderInstanceId.make("codex");
+      const sqliteLayer = makeMemorySqliteWithTreeChatSchema();
+      const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.succeed({
+            id,
+            projectId,
+            providerInstanceId: codexInstanceId,
+            deletedAt: null,
+            archivedAt: null,
+            handoff: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+            creationSource: "web",
+          } as unknown as Effect.Success<
+            ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]>
+          >),
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { id: threadId, projectId },
+            turnItems: [],
+          } as unknown as Effect.Success<
+            ReturnType<
+              ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]
+            >
+          >),
+        dispatchToThread: (input) => {
+          sends.push({ input });
+          return Effect.die("reactions must never wake the agent via dispatchToThread");
         },
-      }),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([
-          { instanceId: codexInstanceId, driver: ProviderDriverKind.make("codex") } as never,
-        ]),
-      }),
-      Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
-      Layer.succeed(FyiForwardCommand, "/usr/bin/fyi-forward"),
-      NodeServices.layer,
-    );
-
-    const layer = Layer.provideMerge(
-      TreeChatService.layerWithOptions({ isEnabled: () => true }).pipe(
-        Layer.provide(fyiRuntimeLayer),
-      ),
-      sqliteLayer,
-    );
-
-    return Effect.gen(function* () {
-      const service = yield* TreeChatService.TreeChatService;
-      const card = yield* service.postAssistantNode({
-        threadId,
-        parentIds: [],
-        text: "Should we adopt continuous zoom?",
       });
 
-      // Adding a user reaction forwards one FYI note without waking the agent.
-      yield* service.setUserReaction({
-        threadId,
-        nodeId: card.node.id,
-        emoji: "👍",
-        active: true,
-      });
-      expect(forwardedPayloads).toHaveLength(1);
-      expect(forwardedPayloads[0]?.version).toBe(1);
-      expect(forwardedPayloads[0]?.threadId).toBe(threadId);
-      expect(forwardedPayloads[0]?.baseDir).toBe("/tmp/t3-tree-fyi-test");
-      expect(forwardedPayloads[0]?.driverKind).toBe(ProviderDriverKind.make("codex"));
-      expect(isSilentTriggerMessageId(forwardedPayloads[0]!.messageId)).toBe(true);
-      expect(forwardedPayloads[0]?.message).toContain("reacted 👍 on");
-      expect(forwardedPayloads[0]?.message).toContain(card.node.id);
-      expect(forwardedPayloads[0]?.message).toContain("Should we adopt continuous zoom?");
-      expect(sends).toHaveLength(0);
+      const fyiRuntimeLayer = Layer.mergeAll(
+        threadManagementLayer,
+        Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({}),
+        NodeCrypto.layer,
+        Layer.succeed(ServerConfig.ServerConfig, { baseDir: "/tmp/t3-tree-fyi-test" } as never),
+        DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.gen(function* () {
+              const gate = blockNextForward;
+              blockNextForward = null;
+              if (gate !== null) yield* Deferred.await(gate);
+              yield* Queue.offer(
+                forwardedQueue,
+                JSON.parse(input.stdin ?? "{}") as FyiForwardPayload,
+              );
+              return {
+                stdout: "",
+                stderr: "",
+                code: exitCode as ProcessRunner.ProcessRunOutput["code"],
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            { instanceId: codexInstanceId, driver: ProviderDriverKind.make("codex") } as never,
+          ]),
+        }),
+        Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
+        Layer.succeed(FyiForwardCommand, "/usr/bin/fyi-forward"),
+        NodeServices.layer,
+      );
 
-      // Idempotent repeat does not forward a duplicate FYI.
-      yield* service.setUserReaction({
-        threadId,
-        nodeId: card.node.id,
-        emoji: "👍",
-        active: true,
-      });
-      expect(forwardedPayloads).toHaveLength(1);
+      const layer = Layer.provideMerge(
+        TreeChatService.layerWithOptions({ isEnabled: () => true }).pipe(
+          Layer.provide(fyiRuntimeLayer),
+        ),
+        sqliteLayer,
+      );
 
-      // Assistant reactions never forward FYI.
-      yield* service.setReaction({
-        threadId,
-        nodeId: card.node.id,
-        actor: "assistant",
-        emoji: "👀",
-        active: true,
-      });
-      expect(forwardedPayloads).toHaveLength(1);
+      yield* Effect.gen(function* () {
+        const service = yield* TreeChatService.TreeChatService;
+        const card = yield* service.postAssistantNode({
+          threadId,
+          parentIds: [],
+          text: "Should we adopt continuous zoom?",
+        });
 
-      // Removing a user reaction forwards removal FYI; forwarder failure never wakes or fails RPC.
-      exitCode = 1;
-      const removed = yield* service.setUserReaction({
-        threadId,
-        nodeId: card.node.id,
-        emoji: "👍",
-        active: false,
-      });
-      expect(removed.node.reactions.map((r) => `${r.actor}:${r.emoji}`)).toEqual(["assistant:👀"]);
-      expect(forwardedPayloads).toHaveLength(2);
-      expect(forwardedPayloads[1]?.message).toContain("removed 👍 from");
-      expect(sends).toHaveLength(0);
-    }).pipe(Effect.provide(layer));
-  },
+        // Adding a user reaction returns immediately even when the FYI process is blocked.
+        const gate = yield* Deferred.make<void>();
+        blockNextForward = gate;
+        yield* service.setUserReaction({
+          threadId,
+          nodeId: card.node.id,
+          emoji: "👍",
+          active: true,
+        });
+        yield* Deferred.succeed(gate, undefined);
+        const firstPayload = yield* Queue.take(forwardedQueue);
+        expect(firstPayload.version).toBe(1);
+        expect(firstPayload.threadId).toBe(threadId);
+        expect(firstPayload.baseDir).toBe("/tmp/t3-tree-fyi-test");
+        expect(firstPayload.driverKind).toBe(ProviderDriverKind.make("codex"));
+        expect(isSilentTriggerMessageId(firstPayload.messageId)).toBe(true);
+        expect(firstPayload.message).toContain("reacted 👍 on");
+        expect(firstPayload.message).toContain(card.node.id);
+        expect(firstPayload.message).toContain("Should we adopt continuous zoom?");
+        expect(sends).toHaveLength(0);
+
+        // Idempotent repeat does not forward a duplicate FYI.
+        yield* service.setUserReaction({
+          threadId,
+          nodeId: card.node.id,
+          emoji: "👍",
+          active: true,
+        });
+        // Assistant reactions never forward FYI.
+        yield* service.setReaction({
+          threadId,
+          nodeId: card.node.id,
+          actor: "assistant",
+          emoji: "👀",
+          active: true,
+        });
+
+        // Removing a user reaction forwards removal FYI; forwarder failure never wakes or fails RPC.
+        exitCode = 1;
+        const removed = yield* service.setUserReaction({
+          threadId,
+          nodeId: card.node.id,
+          emoji: "👍",
+          active: false,
+        });
+        expect(removed.node.reactions.map((r) => `${r.actor}:${r.emoji}`)).toEqual([
+          "assistant:👀",
+        ]);
+        const secondPayload = yield* Queue.take(forwardedQueue);
+        expect(secondPayload.message).toContain("removed 👍 from");
+        expect(sends).toHaveLength(0);
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect(
@@ -997,7 +1038,7 @@ it.effect(
       expect(del.updatedNodes.find((n) => n.id === leftChild.node.id)?.parents).toEqual([
         root.node.id,
       ]);
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
+    }).pipe(Effect.provide(makeTestLayer({ sends })));
   },
 );
 
@@ -1077,11 +1118,7 @@ it.effect(
       expect(sends.map(({ input }) => input.threadId)).toEqual([raceThreadId]);
 
       failMode = "post-commit";
-      const received = yield* s
-        .subscribe(postCommitThreadId)
-        .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
+      const received = yield* startStreamCapture(s, postCommitThreadId, 2);
       expect(
         (yield* Effect.flip(
           s.postUserNode({
@@ -1179,7 +1216,6 @@ it.effect(
     }).pipe(
       Effect.provide(
         makeTestLayer({
-          enabled: true,
           sends,
           createdThreads,
           runsByThread,
@@ -1269,11 +1305,7 @@ it.effect(
         clientRequestId: "req-edit-rollback-root",
       });
 
-      const receivedFiber = yield* service
-        .subscribe(threadId)
-        .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
+      const receivedFiber = yield* startStreamCapture(service, threadId, 3);
 
       // Dispatch fails before accepting a receipt -> card text rolls back, no node.updated emitted.
       dispatchMode = "fail-before-accept";
@@ -1323,7 +1355,6 @@ it.effect(
     }).pipe(
       Effect.provide(
         makeTestLayer({
-          enabled: true,
           sends,
           readReceipt: (commandId) =>
             Effect.succeed(
@@ -1394,6 +1425,6 @@ it.effect(
       // Archived and never-created draft threads remain readable.
       expect((yield* service.getTree(archivedThreadId)).nodes).toEqual([]);
       expect((yield* service.getTree(ThreadId.make("thread-tree-draft-read"))).nodes).toEqual([]);
-    }).pipe(Effect.provide(makeTestLayer({ enabled: true, deletedThreads, archivedThreads })));
+    }).pipe(Effect.provide(makeTestLayer({ deletedThreads, archivedThreads })));
   },
 );

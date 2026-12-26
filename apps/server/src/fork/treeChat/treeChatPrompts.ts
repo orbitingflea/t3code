@@ -1,4 +1,8 @@
 import {
+  collectExclusiveSubtreeIds,
+  projectVisibleTreeChatNodes,
+} from "@t3tools/contracts/fork/treeChatTopology";
+import {
   TREE_CHAT_CONSOLIDATE_TOOL_NAME,
   TREE_CHAT_DELETE_TOOL_NAME,
   TREE_CHAT_EDIT_TOOL_NAME,
@@ -6,14 +10,24 @@ import {
   TREE_CHAT_REACT_TOOL_NAME,
   TREE_CHAT_READ_TOOL_NAME,
   TREE_CHAT_REPLY_TOOL_NAME,
-  type TreeChatActionKind,
+  type TreeChatDispatchActionInput,
+  type TreeChatError,
   type TreeChatNode,
   type TreeChatReactionEmoji,
   type TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
 import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
+import * as Effect from "effect/Effect";
+
+import { treeChatInvalid, treeChatNotFound } from "./TreeChatStoreSchema.ts";
 
 const PARENT_EXCERPT_MAX_CHARS = 240;
+
+// Must match the private `TREE_CHAT_VOICE_PLACEHOLDERS` literals in `@t3tools/shared/fork/voiceTranscription`.
+const VOICE_RECORDING_ATTACHED_PLACEHOLDER =
+  "[Voice recording attached, listen to the attached audio file.]";
+const VOICE_MESSAGE_ATTACHED_PLACEHOLDER =
+  "[Voice message attached, listen to the attached audio file.]";
 
 function excerptText(text: string): string {
   const singleLine = text.replace(/\s+/g, " ").trim();
@@ -53,13 +67,9 @@ export function formatTreeChatUserTriggerPrompt(input: {
   if (input.node.voice === undefined) {
     lines.push(input.node.text);
   } else if (input.node.text.trim().length > 0) {
-    lines.push(
-      input.node.text,
-      "",
-      "[Voice recording attached, listen to the attached audio file.]",
-    );
+    lines.push(input.node.text, "", VOICE_RECORDING_ATTACHED_PLACEHOLDER);
   } else {
-    lines.push("[Voice message attached, listen to the attached audio file.]");
+    lines.push(VOICE_MESSAGE_ATTACHED_PLACEHOLDER);
   }
   lines.push("");
   lines.push(
@@ -97,22 +107,34 @@ export function formatTreeChatUserReactionFyi(input: {
   return `[Tree Chat] User ${verb} card \`${input.node.id}\` (${input.node.role}): "${excerptText(formatTreeChatNodeText(input.node))}"`;
 }
 
-export function formatTreeChatActionPrompt(input: {
-  readonly action: TreeChatActionKind;
-  readonly targetNode?: TreeChatNode | undefined;
-  readonly subtreeIds?: ReadonlyArray<TreeNodeId> | undefined;
-  readonly visibleCardCount: number;
-}): string {
-  const n = input.targetNode;
-  const targetExcerpt = n ? excerptText(formatTreeChatNodeText(n)) : "";
+type TreeChatActionPromptInput =
+  | {
+      readonly action: "card.tldr" | "card.refresh";
+      readonly targetNode: TreeChatNode;
+    }
+  | {
+      readonly action: "card.consolidate_subtree";
+      readonly targetNode: TreeChatNode;
+      readonly subtreeIds: ReadonlyArray<TreeNodeId>;
+    }
+  | {
+      readonly action: "tree.check_gaps" | "tree.organize";
+      readonly visibleCardCount: number;
+    };
+
+function formatTreeChatActionPrompt(input: TreeChatActionPromptInput): string {
   switch (input.action) {
-    case "card.tldr":
-      return `[Tree Chat Action: TLDR] Rewrite card \`${n!.id}\` (${n!.role}) concisely in place.\nExcerpt: "${targetExcerpt}"\n\nUse \`${TREE_CHAT_READ_TOOL_NAME}\` if needed, then \`${TREE_CHAT_EDIT_TOOL_NAME}\` on \`${n!.id}\`. Do not post a new card or change its done state.`;
-    case "card.refresh":
-      return `[Tree Chat Action: Refresh] Update stale details in card \`${n!.id}\` (${n!.role}) in place to match latest Tree Chat decisions.\nExcerpt: "${targetExcerpt}"\n\nCheck \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` / \`${TREE_CHAT_READ_TOOL_NAME}\`, then \`${TREE_CHAT_EDIT_TOOL_NAME}\` on \`${n!.id}\`. Do not post a new card or change its done state.`;
+    case "card.tldr": {
+      const targetExcerpt = excerptText(formatTreeChatNodeText(input.targetNode));
+      return `[Tree Chat Action: TLDR] Rewrite card \`${input.targetNode.id}\` (${input.targetNode.role}) concisely in place.\nExcerpt: "${targetExcerpt}"\n\nUse \`${TREE_CHAT_READ_TOOL_NAME}\` if needed, then \`${TREE_CHAT_EDIT_TOOL_NAME}\` on \`${input.targetNode.id}\`. Do not post a new card or change its done state.`;
+    }
+    case "card.refresh": {
+      const targetExcerpt = excerptText(formatTreeChatNodeText(input.targetNode));
+      return `[Tree Chat Action: Refresh] Update stale details in card \`${input.targetNode.id}\` (${input.targetNode.role}) in place to match latest Tree Chat decisions.\nExcerpt: "${targetExcerpt}"\n\nCheck \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` / \`${TREE_CHAT_READ_TOOL_NAME}\`, then \`${TREE_CHAT_EDIT_TOOL_NAME}\` on \`${input.targetNode.id}\`. Do not post a new card or change its done state.`;
+    }
     case "card.consolidate_subtree": {
-      const ids = input.subtreeIds ?? [n!.id];
-      return `[Tree Chat Action: Consolidate Subtree] Consolidate subtree rooted at \`${n!.id}\` (${ids.length} visible cards: ${ids.map((id) => `\`${id}\``).join(", ")}) into one summary card.\nRoot excerpt: "${targetExcerpt}"\n\nRead via \`${TREE_CHAT_READ_TOOL_NAME}\` / \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` and call \`${TREE_CHAT_CONSOLIDATE_TOOL_NAME}\` (\`rootNodeId: "${n!.id}"\`). Original cards stay stored losslessly underneath.`;
+      const targetExcerpt = excerptText(formatTreeChatNodeText(input.targetNode));
+      return `[Tree Chat Action: Consolidate Subtree] Consolidate subtree rooted at \`${input.targetNode.id}\` (${input.subtreeIds.length} visible cards: ${input.subtreeIds.map((id) => `\`${id}\``).join(", ")}) into one summary card.\nRoot excerpt: "${targetExcerpt}"\n\nRead via \`${TREE_CHAT_READ_TOOL_NAME}\` / \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` and call \`${TREE_CHAT_CONSOLIDATE_TOOL_NAME}\` (\`rootNodeId: "${input.targetNode.id}"\`). Original cards stay stored losslessly underneath.`;
     }
     case "tree.check_gaps":
       return `[Tree Chat Action: Check Gaps & Conflicts] Inspect this Tree Chat (${input.visibleCardCount} visible cards) for gaps, open questions, or branch conflicts.\n\nCall \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` first, read branches with \`${TREE_CHAT_READ_TOOL_NAME}\`, and report concrete findings via \`${TREE_CHAT_REPLY_TOOL_NAME}\` (or left chat).`;
@@ -120,3 +142,34 @@ export function formatTreeChatActionPrompt(input: {
       return `[Tree Chat Action: Organize Tree] Review and tidy this Tree Chat (${input.visibleCardCount} visible cards): refresh stale cards, remove duplicates, and consolidate settled subtrees.\n\nCall \`${TREE_CHAT_OUTLINE_TOOL_NAME}\` first, inspect via \`${TREE_CHAT_READ_TOOL_NAME}\`, and apply updates with \`${TREE_CHAT_EDIT_TOOL_NAME}\`, \`${TREE_CHAT_CONSOLIDATE_TOOL_NAME}\`, or \`${TREE_CHAT_DELETE_TOOL_NAME}\`.`;
   }
 }
+
+export const resolveTreeChatActionPrompt = Effect.fn("treeChatPrompts.resolveActionPrompt")(
+  function* (
+    input: Pick<TreeChatDispatchActionInput, "action" | "nodeId">,
+    allNodes: ReadonlyArray<TreeChatNode>,
+  ): Effect.fn.Return<string, TreeChatError> {
+    const visible = projectVisibleTreeChatNodes(allNodes).nodes;
+    if (input.action === "tree.check_gaps" || input.action === "tree.organize") {
+      if (visible.length === 0) return yield* treeChatInvalid("Tree Chat canvas has no cards.");
+      return formatTreeChatActionPrompt({
+        action: input.action,
+        visibleCardCount: visible.length,
+      });
+    }
+    if (!input.nodeId) {
+      return yield* treeChatInvalid(`Action ${input.action} requires a nodeId.`);
+    }
+    const targetNode = visible.find((n) => n.id === input.nodeId);
+    if (!targetNode) {
+      return yield* treeChatNotFound(`Visible Tree Chat card ${input.nodeId} was not found.`);
+    }
+    if (input.action !== "card.consolidate_subtree") {
+      return formatTreeChatActionPrompt({ action: input.action, targetNode });
+    }
+    const subtreeIds = collectExclusiveSubtreeIds(visible, targetNode.id);
+    if (subtreeIds.length < 2) {
+      return yield* treeChatInvalid(`Card ${targetNode.id} has no visible exclusive descendants.`);
+    }
+    return formatTreeChatActionPrompt({ action: input.action, targetNode, subtreeIds });
+  },
+);

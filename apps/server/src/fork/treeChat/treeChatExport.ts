@@ -8,18 +8,38 @@ import {
   projectVisibleTreeChatNodes,
   type TreeChatNodeDoneState,
 } from "@t3tools/contracts/fork/treeChatTopology";
-import type {
-  TreeChatNode,
-  TreeChatSnapshot,
-  TreeChatViewportState,
-  TreeNodeId,
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  TreeChatError,
+  type TreeChatNode,
+  type TreeChatReportViewportInput,
+  type TreeChatSnapshot,
+  type TreeChatViewportState,
+  type TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
-
 import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+
+import * as ServerConfig from "../../config.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 
 const TITLE_MAX = 96;
+const MAX_TRACKED_VIEWPORT_THREADS = 256;
+const MAX_REPORTED_VISIBLE_NODES = 512;
 
 export type TreeChatOutlineResult = ReturnType<typeof buildTreeChatOutline>;
+
+const sanitizeExportFilePrefix = (raw: string): string =>
+  raw
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 96) || "design-tree";
 
 function extractTitle(text: string): string {
   const noFence = text.replace(/```([^\n`]*)\n[\s\S]*?```/g, (_m, info: string) => {
@@ -58,7 +78,7 @@ function findBranch(
   return null;
 }
 
-export function buildTreeChatOutline(input: {
+function buildTreeChatOutline(input: {
   readonly snapshot: TreeChatSnapshot;
   readonly viewport: TreeChatViewportState | null;
   readonly branchRootId?: TreeNodeId | undefined;
@@ -87,22 +107,32 @@ export function buildTreeChatOutline(input: {
     ? [findBranch(topo.roots, branchRootId)].filter((b) => b !== null)
     : topo.roots;
 
-  const nodes: Array<{
-    readonly id: TreeNodeId;
-    readonly parentId: TreeNodeId | null;
-    readonly extraParentIds: ReadonlyArray<TreeNodeId>;
-    readonly depth: number;
-    readonly siblingIndex: number;
-    readonly siblingCount: number;
-    readonly role: TreeChatNode["role"];
-    readonly title: string;
-    readonly done: boolean;
-    readonly doneOverride: TreeChatNode["doneOverride"];
-    readonly reactions: ReadonlyArray<string>;
-    readonly consolidatedCount: number;
-    readonly focused: boolean;
-    readonly inViewport: boolean;
-  }> = [];
+  const outlineItem = (
+    b: OrderedTreeChatBranch,
+    parentId: TreeNodeId | null,
+    depth: number,
+    siblingIndex: number,
+    siblingCount: number,
+  ) => {
+    const n = b.node;
+    return {
+      id: n.id,
+      parentId,
+      extraParentIds: b.extraParentIds,
+      depth,
+      siblingIndex,
+      siblingCount,
+      role: n.role,
+      title: extractTitle(formatTreeChatNodeText(n)),
+      done: doneById.get(n.id)?.done ?? false,
+      doneOverride: n.doneOverride,
+      reactions: fmtRx(n),
+      consolidatedCount: getTreeNodeConsolidatedFromIds(n).length,
+      focused: vp?.focusedNodeId === n.id,
+      inViewport: vpSet.has(n.id),
+    };
+  };
+  const nodes: Array<ReturnType<typeof outlineItem>> = [];
   const outlineLines: Array<string> = [];
   const walk = (
     bs: ReadonlyArray<OrderedTreeChatBranch>,
@@ -111,23 +141,7 @@ export function buildTreeChatOutline(input: {
   ) => {
     const indent = "  ".repeat(depth);
     bs.forEach((b, i) => {
-      const n = b.node;
-      const item = {
-        id: n.id,
-        parentId,
-        extraParentIds: b.extraParentIds,
-        depth,
-        siblingIndex: i,
-        siblingCount: bs.length,
-        role: n.role,
-        title: extractTitle(formatTreeChatNodeText(n)),
-        done: doneById.get(n.id)?.done ?? false,
-        doneOverride: n.doneOverride,
-        reactions: fmtRx(n),
-        consolidatedCount: getTreeNodeConsolidatedFromIds(n).length,
-        focused: vp?.focusedNodeId === n.id,
-        inViewport: vpSet.has(n.id),
-      };
+      const item = outlineItem(b, parentId, depth, i, bs.length);
       nodes.push(item);
       const flags = [
         item.role,
@@ -140,7 +154,7 @@ export function buildTreeChatOutline(input: {
       outlineLines.push(
         `${indent}- ${bs.length > 1 ? `[${i + 1}/${bs.length}] ` : ""}\`${item.id}\` (${flags.join(" | ")}) ${item.title}`,
       );
-      if (b.children.length > 0) walk(b.children, n.id, depth + 1);
+      if (b.children.length > 0) walk(b.children, b.node.id, depth + 1);
     });
   };
   if (!viewportOnly) walk(selected, null, 0);
@@ -190,24 +204,27 @@ export function buildTreeChatOutline(input: {
   };
 }
 
+type RenderBranchOptions =
+  | { readonly mode: "visible"; readonly appendixFileName: string }
+  | {
+      readonly mode: "raw";
+      readonly into: ReadonlyMap<TreeNodeId, TreeNodeId>;
+      readonly replied: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>;
+    };
+
 function renderBranches(
   bs: ReadonlyArray<OrderedTreeChatBranch>,
   doneById: ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>,
   prefix: ReadonlyArray<number>,
-  opts: {
-    readonly mode: "visible" | "raw";
-    readonly appendixFileName: string;
-    readonly into?: ReadonlyMap<TreeNodeId, TreeNodeId>;
-    readonly replied?: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>;
-  },
+  opts: RenderBranchOptions,
   out: Array<string>,
 ) {
   bs.forEach((b, i) => {
     const n = b.node;
     const p = [...prefix, i + 1];
     const fromIds = getTreeNodeConsolidatedFromIds(n);
-    const into = opts.mode === "raw" ? opts.into?.get(n.id) : undefined;
-    const rep = opts.mode === "raw" ? opts.replied?.get(n.id) : undefined;
+    const into = opts.mode === "raw" ? opts.into.get(n.id) : undefined;
+    const rep = opts.mode === "raw" ? opts.replied.get(n.id) : undefined;
     const qIds = (ids: ReadonlyArray<TreeNodeId>) => ids.map((id) => `\`${id}\``).join(", ");
     const meta = [
       `id: \`${n.id}\``,
@@ -248,7 +265,7 @@ function renderBranches(
   });
 }
 
-export function renderTreeChatExportMarkdown(input: {
+function renderTreeChatExportMarkdown(input: {
   readonly threadId: TreeChatSnapshot["threadId"];
   readonly threadTitle?: string | null | undefined;
   readonly exportedAt: string;
@@ -298,7 +315,6 @@ export function renderTreeChatExportMarkdown(input: {
       [],
       {
         mode: "raw",
-        appendixFileName,
         into: raw.consolidatedIntoById,
         replied: raw.repliedToConsolidationIdsById,
       },
@@ -313,3 +329,218 @@ export function renderTreeChatExportMarkdown(input: {
     consolidatedCount,
   };
 }
+
+const realLocation = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  target: string,
+): Effect.Effect<string> =>
+  fileSystem.realPath(target).pipe(
+    Effect.catch(() => {
+      const parent = path.dirname(target);
+      return parent === target
+        ? Effect.succeed(target)
+        : Effect.map(realLocation(fileSystem, path, parent), (real) =>
+            path.join(real, path.basename(target)),
+          );
+    }),
+  );
+
+function isPathWithinRoot(path: Path.Path, root: string, candidate: string): boolean {
+  if (path.dirname(root) === root) return false;
+  const relative = path.relative(root, candidate);
+  return (
+    relative === "" ||
+    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+  );
+}
+
+const exportError = (code: "invalid_request" | "not_found" | "internal", message: string) =>
+  new TreeChatError({ code, message });
+
+const assertSafeFile = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.lstat(filePath).pipe(
+    Effect.orElseSucceed(() => null),
+    Effect.flatMap((stat) =>
+      stat !== null && stat.type !== "File"
+        ? Effect.fail(
+            exportError(
+              "invalid_request",
+              "Export target path must not be a symlink or directory.",
+            ),
+          )
+        : Effect.void,
+    ),
+  );
+
+const checkAllowed = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  targetDir: string,
+  allowed: ReadonlyArray<string>,
+) =>
+  allowed.length === 0
+    ? Effect.void
+    : realLocation(fs, path, targetDir).pipe(
+        Effect.flatMap((realTarget) =>
+          allowed.some((root) => isPathWithinRoot(path, root, realTarget))
+            ? Effect.void
+            : Effect.fail(
+                exportError(
+                  "invalid_request",
+                  "outputDir must be within the thread workspace or the server Tree Chat export directory.",
+                ),
+              ),
+        ),
+      );
+
+export const makeTreeChatOutlineAndExport = Effect.fn("treeChatExport.makeOutlineAndExport")(
+  function* (deps: {
+    readonly assertEnabled: Effect.Effect<void, TreeChatError>;
+    readonly getTree: (threadId: ThreadId) => Effect.Effect<TreeChatSnapshot, TreeChatError>;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const projectStore = Option.getOrUndefined(
+      yield* Effect.serviceOption(ProjectStore.ProjectStoreV2),
+    );
+    const defaultDir = path.join(serverConfig.baseDir, "exports", "tree-chat");
+    const viewports = new Map<ThreadId, TreeChatViewportState>();
+
+    const reportViewport = Effect.fn("TreeChatService.reportViewport")(function* (
+      input: TreeChatReportViewportInput,
+    ) {
+      yield* deps.assertEnabled;
+      viewports.delete(input.threadId);
+      viewports.set(input.threadId, {
+        focusedNodeId: input.focusedNodeId,
+        visibleNodeIds: [...new Set(input.visibleNodeIds)].slice(0, MAX_REPORTED_VISIBLE_NODES),
+        viewMode: input.viewMode,
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      for (const oldest of viewports.keys()) {
+        if (viewports.size <= MAX_TRACKED_VIEWPORT_THREADS) break;
+        viewports.delete(oldest);
+      }
+      return { ok: true as const };
+    });
+
+    const getOutline = Effect.fn("TreeChatService.getOutline")(function* (input: {
+      readonly threadId: ThreadId;
+      readonly branchRootId?: TreeNodeId | undefined;
+      readonly viewportOnly?: boolean | undefined;
+    }) {
+      if (input.viewportOnly && input.branchRootId !== undefined) {
+        return yield* exportError(
+          "invalid_request",
+          "Cannot combine viewportOnly with branchRootId.",
+        );
+      }
+      const outline = buildTreeChatOutline({
+        snapshot: yield* deps.getTree(input.threadId),
+        viewport: viewports.get(input.threadId) ?? null,
+        branchRootId: input.branchRootId,
+        viewportOnly: input.viewportOnly,
+      });
+      if (input.branchRootId && outline.nodes.length === 0) {
+        return yield* exportError(
+          "not_found",
+          `Visible Tree Chat card ${input.branchRootId} was not found.`,
+        );
+      }
+      return outline;
+    });
+
+    const exportMarkdown = Effect.fn("TreeChatService.exportMarkdown")(function* (input: {
+      readonly threadId: ThreadId;
+      readonly outputDir?: string | undefined;
+      readonly filePrefix?: string | undefined;
+    }) {
+      const [snapshot, shell, now] = yield* Effect.all([
+        deps.getTree(input.threadId),
+        threadManagement.getThreadShell(input.threadId).pipe(Effect.orElseSucceed(() => null)),
+        DateTime.now,
+      ]);
+      const trimmedDir = input.outputDir?.trim() ?? "";
+      if (trimmedDir.includes("\0") || (trimmedDir !== "" && !path.isAbsolute(trimmedDir))) {
+        return yield* exportError(
+          "invalid_request",
+          "outputDir must be a valid absolute directory path.",
+        );
+      }
+      const targetDir = path.resolve(trimmedDir || defaultDir);
+      if (path.dirname(targetDir) === targetDir) {
+        return yield* exportError("invalid_request", "outputDir cannot be a filesystem root.");
+      }
+      const project =
+        shell === null || projectStore === undefined
+          ? null
+          : Option.getOrNull(
+              yield* projectStore
+                .get(shell.projectId)
+                .pipe(Effect.orElseSucceed(() => Option.none())),
+            );
+      const allowed = trimmedDir
+        ? yield* Effect.forEach(
+            [
+              ...new Set(
+                [defaultDir, shell?.worktreePath, project?.workspaceRoot]
+                  .filter((r): r is string => Boolean(r))
+                  .map((r) => path.resolve(r)),
+              ),
+            ],
+            (root) => realLocation(fs, path, root),
+          )
+        : [];
+      yield* checkAllowed(fs, path, targetDir, allowed);
+      const prefix = sanitizeExportFilePrefix(
+        input.filePrefix ?? `design-tree-${snapshot.threadId}`,
+      );
+      const visibleFileName = `${prefix}.md`;
+      const appendixFileName = `${prefix}.appendix.md`;
+      const visiblePath = path.join(targetDir, visibleFileName);
+      const appendixPath = path.join(targetDir, appendixFileName);
+      const rendered = renderTreeChatExportMarkdown({
+        threadId: snapshot.threadId,
+        threadTitle: shell?.title,
+        exportedAt: DateTime.formatIso(now),
+        snapshot,
+        visibleFileName,
+        appendixFileName,
+      });
+      yield* fs
+        .makeDirectory(targetDir, { recursive: true })
+        .pipe(
+          Effect.mapError((e) =>
+            exportError("internal", `Failed to create export directory: ${String(e)}`),
+          ),
+        );
+      yield* checkAllowed(fs, path, targetDir, allowed);
+      yield* assertSafeFile(fs, visiblePath);
+      yield* assertSafeFile(fs, appendixPath);
+      yield* Effect.all([
+        fs.writeFileString(visiblePath, rendered.visibleMarkdown),
+        fs.writeFileString(appendixPath, rendered.appendixMarkdown),
+      ]).pipe(
+        Effect.mapError((e) =>
+          exportError("internal", `Failed to write export files: ${String(e)}`),
+        ),
+      );
+      return {
+        ...rendered,
+        visiblePath,
+        appendixPath,
+        visibleBytes: Buffer.byteLength(rendered.visibleMarkdown, "utf8"),
+        appendixBytes: Buffer.byteLength(rendered.appendixMarkdown, "utf8"),
+      };
+    });
+
+    return { reportViewport, getOutline, exportMarkdown };
+  },
+);
+
+export type TreeChatExportResult = Effect.Success<
+  ReturnType<Effect.Success<ReturnType<typeof makeTreeChatOutlineAndExport>>["exportMarkdown"]>
+>;

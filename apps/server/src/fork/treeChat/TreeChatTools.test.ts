@@ -21,8 +21,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
 
 import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
@@ -32,8 +35,10 @@ import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
-import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
+import { CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS, treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
+import { ensureTreeChatSchema } from "./TreeChatStore.ts";
+import { TreeChatToolkit } from "./TreeChatTools.ts";
 
 const environmentId = EnvironmentId.make("env-tree-mcp");
 const projectId = ProjectId.make("proj-tree-mcp");
@@ -50,6 +55,14 @@ const threadScope: McpInvocationContext.McpThreadInvocationScope = {
   client: undefined,
   capabilities: new Set(["orchestration"]),
   issuedAt: 1,
+};
+
+const readOnlyThreadScope: McpInvocationContext.McpThreadInvocationScope = {
+  ...threadScope,
+  client: {
+    id: "client-ro",
+    access: "read-only",
+  } as unknown as McpInvocationContext.McpThreadInvocationScope["client"],
 };
 
 const testMcpClient = McpSchema.McpServerClient.of({
@@ -88,22 +101,31 @@ function withTreeChatEnv<A, E, R>(
   );
 }
 
-function makeToolkitLayer(enabled: boolean) {
+function makeToolkitLayer(
+  enabled: boolean,
+  options?: {
+    readonly worktreePath?: string | null;
+    readonly onGetThreadRecords?: (fields: ReadonlyArray<string>) => void;
+  },
+) {
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadShell: () =>
-      Effect.succeed(
-        McpToolAccessTestkit.liveThreadShell(threadId, {
+      Effect.succeed({
+        ...McpToolAccessTestkit.liveThreadShell(threadId, {
           activeRunId: RunId.make("run-active-1"),
         }),
-      ),
-    getThreadRecords: () =>
-      Effect.succeed({
+        ...(options?.worktreePath === undefined ? {} : { worktreePath: options.worktreePath }),
+      }),
+    getThreadRecords: (_id, fields) => {
+      options?.onGetThreadRecords?.(fields as ReadonlyArray<string>);
+      return Effect.succeed({
         thread: { id: threadId, projectId },
-        runs: [{ id: RunId.make("run-active-1"), status: "running", ordinal: 2 }],
+        runs: [],
         turnItems: [],
       } as unknown as Effect.Success<
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
-      >),
+      >);
+    },
     dispatchToThread: (input) =>
       Effect.succeed({
         dispatch: { sequence: 1, storedEvents: [] },
@@ -111,7 +133,9 @@ function makeToolkitLayer(enabled: boolean) {
       }),
   });
 
-  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" }).pipe(
+    Layer.tap((context) => ensureTreeChatSchema(Context.get(context, SqlClient.SqlClient))),
+  );
   const baseServices = Layer.mergeAll(
     sqliteLayer,
     threadManagementLayer,
@@ -160,14 +184,23 @@ it.effect("hides all nine Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_
           ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope)),
         ).toBe(false);
       }
+      // tree_chat_export writes to the host filesystem and must not be marked Readonly or Claude-plan read-only.
+      expect(
+        Context.get(TreeChatToolkit.tools[TREE_CHAT_EXPORT_TOOL_NAME].annotations, Tool.Readonly),
+      ).toBe(false);
+      expect(CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS).not.toContain(
+        `mcp__t3-code__${TREE_CHAT_EXPORT_TOOL_NAME}`,
+      );
+      expect(CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS).toHaveLength(TREE_CHAT_DIRECT_TOOLS.length - 1);
     }),
   ).pipe(Effect.provide(makeToolkitLayer(false))),
 );
 
 it.effect(
-  "enables tree_chat_reply and tree_chat_read when T3CODE_TREE_CHAT_PANEL=1 and supports multiple cards and neighborhood reads",
-  () =>
-    withTreeChatEnv(
+  "enables tree_chat_reply and tree_chat_read when T3CODE_TREE_CHAT_PANEL=1 and supports multiple cards, neighborhood+afterSeq reads, and activeRunId without extra runs queries",
+  () => {
+    const requestedRecordFields: Array<ReadonlyArray<string>> = [];
+    return withTreeChatEnv(
       "1",
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
@@ -192,6 +225,8 @@ it.effect(
         const rootData = rootRes.structuredContent as { ok: true; id: string; seq: number };
         expect(rootData.ok).toBe(true);
         expect(rootData.seq).toBe(1);
+        // sourceRunId came from actsAsCaller's activeRunId, never from an extra getThreadRecords(["runs"]) query.
+        expect(requestedRecordFields.some((fields) => fields.includes("runs"))).toBe(false);
 
         const child1Res = yield* call(TREE_CHAT_REPLY_TOOL_NAME, {
           parentId: rootData.id,
@@ -223,7 +258,19 @@ it.effect(
         };
         expect(focusData.nodes.map((node) => node.id)).toEqual([rootData.id, child1Data.id]);
 
-        // React to a card (default active=true) and remove reaction (active=false).
+        // Combining nodeId + afterSeq filters the focus neighborhood instead of silently dropping afterSeq.
+        const readFocusAfter = yield* call(TREE_CHAT_READ_TOOL_NAME, {
+          nodeId: child1Data.id,
+          afterSeq: 1,
+        });
+        expect(readFocusAfter.isError).not.toBe(true);
+        expect(
+          (readFocusAfter.structuredContent as { nodes: ReadonlyArray<{ id: string }> }).nodes.map(
+            (n) => n.id,
+          ),
+        ).toEqual([child1Data.id]);
+
+        // React to a card (default active=true) and remove reaction (active=false); both advance seq.
         const reactAdd = yield* call(TREE_CHAT_REACT_TOOL_NAME, {
           nodeId: rootData.id,
           emoji: "👍",
@@ -326,8 +373,8 @@ it.effect(
         expect(deleteSpliceData.updatedNodes).toEqual([
           { id: child2Data.id, parents: [rootData.id] },
         ]);
-        // seq 1..3 (3 assistant replies) + seq 4..5 (2 content edits) + seq 6 (user card) + seq 7 (edit user card) + seq 8 (splice delete)
-        expect(deleteSpliceData.latestSeq).toBe(8);
+        // seq 1..3 (replies) + 4..5 (reactions) + 6..7 (edits) + 8 (user card) + 9 (edit user) + 10 (splice delete)
+        expect(deleteSpliceData.latestSeq).toBe(10);
 
         // Cascade delete `rootData`: removes `rootData` and exclusive child `child2`, leaves root `userCard`.
         const deleteCascadeRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {
@@ -341,7 +388,7 @@ it.effect(
           latestSeq: number;
         };
         expect(deleteCascadeData.deletedIds).toEqual([rootData.id, child2Data.id]);
-        expect(deleteCascadeData.latestSeq).toBe(9);
+        expect(deleteCascadeData.latestSeq).toBe(11);
 
         // Reject delete with neither nodeId nor nodeIds.
         const emptyDeleteRes = yield* call(TREE_CHAT_DELETE_TOOL_NAME, {});
@@ -353,134 +400,189 @@ it.effect(
           latestSeq: number;
           nodes: ReadonlyArray<{ id: string }>;
         };
-        expect(afterDeleteData.latestSeq).toBe(9);
+        expect(afterDeleteData.latestSeq).toBe(11);
         expect(afterDeleteData.nodes.map((node) => node.id)).toEqual([userCard.node.id]);
       }),
-    ).pipe(Effect.provide(makeToolkitLayer(true))),
+    ).pipe(
+      Effect.provide(
+        makeToolkitLayer(true, {
+          onGetThreadRecords: (fields) => requestedRecordFields.push(fields),
+        }),
+      ),
+    );
+  },
 );
 
 it.effect(
-  "supports on-demand ordered outline with viewport awareness, lossless consolidate/expand, and two-file mechanical export",
+  "supports outline with viewport awareness, lossless consolidate/expand, and contained two-file export",
   () =>
-    withTreeChatEnv(
-      "1",
+    Effect.scoped(
       Effect.gen(function* () {
-        const mcp = yield* McpServer.McpServer;
-        const treeChat = yield* TreeChatService.TreeChatService;
-        const callOk = <T>(name: string, args: Record<string, unknown>) =>
-          mcp.callTool({ name, arguments: args }).pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope),
-            Effect.provideService(McpSchema.McpServerClient, testMcpClient),
-            Effect.map((r) => {
-              expect(r.isError, JSON.stringify(r)).not.toBe(true);
-              return r.structuredContent as T;
-            }),
-          );
-        const post = (text: string, parentId?: string) =>
-          callOk<{ id: string }>(
-            TREE_CHAT_REPLY_TOOL_NAME,
-            parentId ? { parentId, text } : { text },
-          );
-        const root = yield* post("**Design Root**\nMain architecture");
-        const left = yield* post("Left Branch: Auth strategy", root.id);
-        const leftLeaf = yield* post("Left Detail: Keep short-lived tokens", left.id);
-        const right = yield* post("Right Branch: Cache invalidation", root.id);
-        yield* treeChat.reportViewport({
-          threadId,
-          focusedNodeId: TreeNodeId.make(right.id),
-          visibleNodeIds: [TreeNodeId.make(root.id), TreeNodeId.make(right.id)],
-          viewMode: "read",
-        });
-        type Outline = {
-          visibleCardCount: number;
-          totalCardCount: number;
-          consolidatedCount: number;
-          viewport: {
-            focusedNodeId: string | null;
-            visibleNodeIds: ReadonlyArray<string>;
-            viewMode: string;
-          } | null;
-          nodes: ReadonlyArray<{
-            id: string;
-            siblingIndex: number;
-            focused: boolean;
-            consolidatedCount: number;
-          }>;
-        };
-        const out1 = yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {});
-        expect(out1.visibleCardCount).toBe(4);
-        expect(out1.nodes.map((n) => n.id)).toEqual([root.id, left.id, leftLeaf.id, right.id]);
-        expect(out1.nodes.find((n) => n.id === left.id)?.siblingIndex).toBe(0);
-        expect(out1.nodes.find((n) => n.id === right.id)).toMatchObject({
-          siblingIndex: 1,
-          focused: true,
-        });
-        expect(out1.viewport).toMatchObject({
-          focusedNodeId: right.id,
-          visibleNodeIds: [root.id, right.id],
-          viewMode: "read",
-        });
-        expect(out1.nodes.some((n) => "x" in n || "y" in n || "zoom" in n)).toBe(false);
-
-        const cons = yield* callOk<{
-          id: string;
-          parents: ReadonlyArray<string>;
-          hiddenIds: ReadonlyArray<string>;
-        }>(TREE_CHAT_CONSOLIDATE_TOOL_NAME, {
-          rootNodeId: left.id,
-          text: "**Auth Settled**: Use short-lived tokens with automatic refresh.",
-        });
-        expect([cons.parents, cons.hiddenIds]).toEqual([[root.id], [left.id, leftLeaf.id]]);
-        const out2 = yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {});
-        expect([out2.visibleCardCount, out2.totalCardCount, out2.consolidatedCount]).toEqual([
-          3, 5, 1,
-        ]);
-        expect(out2.nodes.map((n) => n.id)).toEqual([root.id, cons.id, right.id]);
-        expect(out2.nodes.find((n) => n.id === cons.id)).toMatchObject({
-          siblingIndex: 0,
-          consolidatedCount: 2,
-        });
-        const readCons = yield* callOk<{ nodes: ReadonlyArray<{ id: string }> }>(
-          TREE_CHAT_READ_TOOL_NAME,
-          { nodeId: cons.id },
-        );
-        expect(readCons.nodes.map((n) => n.id)).toEqual(
-          expect.arrayContaining([left.id, leftLeaf.id]),
-        );
-
         const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tree-chat-export-test-" });
-        const exp = yield* callOk<{
-          visiblePath: string;
-          appendixPath: string;
-          visibleCardCount: number;
-          rawCardCount: number;
-          consolidatedCount: number;
-        }>(TREE_CHAT_EXPORT_TOOL_NAME, { outputDir: dir, filePrefix: "spec-export" });
-        expect([exp.visibleCardCount, exp.rawCardCount, exp.consolidatedCount]).toEqual([3, 4, 1]);
-        const [visibleMd, appendixMd] = yield* Effect.all([
-          fs.readFileString(exp.visiblePath),
-          fs.readFileString(exp.appendixPath),
-        ]);
-        expect(visibleMd).toContain("Auth Settled");
-        expect(visibleMd).toContain("spec-export.appendix.md");
-        expect(visibleMd).not.toContain("Left Detail: Keep short-lived tokens");
-        expect(appendixMd).toContain("Left Branch: Auth strategy");
-        expect(appendixMd).toContain("Left Detail: Keep short-lived tokens");
-        expect(appendixMd).toContain("Right Branch: Cache invalidation");
-        expect(appendixMd).not.toContain("Auth Settled");
+        const path = yield* Path.Path;
+        const workspaceDir = yield* fs.makeTempDirectoryScoped({ prefix: "tree-chat-ws-" });
+        const outsideDir = yield* fs.makeTempDirectoryScoped({ prefix: "tree-chat-outside-" });
 
-        const expanded = yield* callOk<{
-          expandedNodeId: string;
-          restoredIds: ReadonlyArray<string>;
-        }>(TREE_CHAT_EXPAND_TOOL_NAME, { nodeId: cons.id });
-        expect(expanded).toMatchObject({
-          expandedNodeId: cons.id,
-          restoredIds: [left.id, leftLeaf.id],
-        });
-        expect(
-          (yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {})).nodes.map((n) => n.id),
-        ).toEqual([root.id, left.id, leftLeaf.id, right.id]);
+        yield* withTreeChatEnv(
+          "1",
+          Effect.gen(function* () {
+            const mcp = yield* McpServer.McpServer;
+            const treeChat = yield* TreeChatService.TreeChatService;
+            const callWithScope = (
+              scope: McpInvocationContext.McpThreadInvocationScope,
+              name: string,
+              args: Record<string, unknown>,
+            ) =>
+              mcp
+                .callTool({ name, arguments: args })
+                .pipe(
+                  Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+                  Effect.provideService(McpSchema.McpServerClient, testMcpClient),
+                );
+            const callOk = <T>(name: string, args: Record<string, unknown>) =>
+              callWithScope(threadScope, name, args).pipe(
+                Effect.map((r) => {
+                  expect(r.isError, JSON.stringify(r)).not.toBe(true);
+                  return r.structuredContent as T;
+                }),
+              );
+            const post = (text: string, parentId?: string) =>
+              callOk<{ id: string }>(
+                TREE_CHAT_REPLY_TOOL_NAME,
+                parentId ? { parentId, text } : { text },
+              );
+            const root = yield* post("**Design Root**\nMain architecture");
+            const left = yield* post("Left Branch: Auth strategy", root.id);
+            const leftLeaf = yield* post("Left Detail: Keep short-lived tokens", left.id);
+            const right = yield* post("Right Branch: Cache invalidation", root.id);
+            yield* treeChat.reportViewport({
+              threadId,
+              focusedNodeId: TreeNodeId.make(right.id),
+              visibleNodeIds: [TreeNodeId.make(root.id), TreeNodeId.make(right.id)],
+              viewMode: "read",
+            });
+            type Outline = {
+              visibleCardCount: number;
+              totalCardCount: number;
+              consolidatedCount: number;
+              viewport: {
+                focusedNodeId: string | null;
+                visibleNodeIds: ReadonlyArray<string>;
+                viewMode: string;
+              } | null;
+              nodes: ReadonlyArray<{
+                id: string;
+                siblingIndex: number;
+                focused: boolean;
+                consolidatedCount: number;
+              }>;
+            };
+            const out1 = yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {});
+            expect(out1.visibleCardCount).toBe(4);
+            expect(out1.nodes.map((n) => n.id)).toEqual([root.id, left.id, leftLeaf.id, right.id]);
+            expect(out1.nodes.find((n) => n.id === left.id)?.siblingIndex).toBe(0);
+            expect(out1.nodes.find((n) => n.id === right.id)).toMatchObject({
+              siblingIndex: 1,
+              focused: true,
+            });
+            expect(out1.viewport).toMatchObject({
+              focusedNodeId: right.id,
+              visibleNodeIds: [root.id, right.id],
+              viewMode: "read",
+            });
+
+            // Reject combining viewportOnly with branchRootId instead of silently dropping branchRootId.
+            const badOutline = yield* callWithScope(threadScope, TREE_CHAT_OUTLINE_TOOL_NAME, {
+              viewportOnly: true,
+              branchRootId: left.id,
+            });
+            expect(badOutline.isError).toBe(true);
+
+            const cons = yield* callOk<{
+              id: string;
+              parents: ReadonlyArray<string>;
+              hiddenIds: ReadonlyArray<string>;
+            }>(TREE_CHAT_CONSOLIDATE_TOOL_NAME, {
+              rootNodeId: left.id,
+              text: "**Auth Settled**: Use short-lived tokens with automatic refresh.",
+            });
+            expect([cons.parents, cons.hiddenIds]).toEqual([[root.id], [left.id, leftLeaf.id]]);
+            const out2 = yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {});
+            expect([out2.visibleCardCount, out2.totalCardCount, out2.consolidatedCount]).toEqual([
+              3, 5, 1,
+            ]);
+            expect(out2.nodes.map((n) => n.id)).toEqual([root.id, cons.id, right.id]);
+            expect(out2.nodes.find((n) => n.id === cons.id)).toMatchObject({
+              siblingIndex: 0,
+              consolidatedCount: 2,
+            });
+            const readCons = yield* callOk<{ nodes: ReadonlyArray<{ id: string }> }>(
+              TREE_CHAT_READ_TOOL_NAME,
+              { nodeId: cons.id },
+            );
+            expect(readCons.nodes.map((n) => n.id)).toEqual(
+              expect.arrayContaining([left.id, leftLeaf.id]),
+            );
+
+            // Read-only MCP client must be refused from writing files via tree_chat_export.
+            const roExport = yield* callWithScope(readOnlyThreadScope, TREE_CHAT_EXPORT_TOOL_NAME, {
+              outputDir: workspaceDir,
+              filePrefix: "blocked",
+            });
+            expect(roExport.isError).toBe(true);
+
+            // Output directory outside workspace/export root and symlink escape must be rejected.
+            const outsideExport = yield* callWithScope(threadScope, TREE_CHAT_EXPORT_TOOL_NAME, {
+              outputDir: outsideDir,
+              filePrefix: "escaped",
+            });
+            expect(outsideExport.isError).toBe(true);
+
+            const symlinkEscape = path.join(workspaceDir, "escape-link");
+            yield* fs.symlink(outsideDir, symlinkEscape);
+            const symlinkExport = yield* callWithScope(threadScope, TREE_CHAT_EXPORT_TOOL_NAME, {
+              outputDir: symlinkEscape,
+              filePrefix: "escaped-link",
+            });
+            expect(symlinkExport.isError).toBe(true);
+
+            // Exporting inside the thread workspace succeeds cleanly.
+            const exportSubdir = path.join(workspaceDir, "docs", "design");
+            const exp = yield* callOk<{
+              visiblePath: string;
+              appendixPath: string;
+              visibleCardCount: number;
+              rawCardCount: number;
+              consolidatedCount: number;
+            }>(TREE_CHAT_EXPORT_TOOL_NAME, { outputDir: exportSubdir, filePrefix: "spec-export" });
+            expect([exp.visibleCardCount, exp.rawCardCount, exp.consolidatedCount]).toEqual([
+              3, 4, 1,
+            ]);
+            const [visibleMd, appendixMd] = yield* Effect.all([
+              fs.readFileString(exp.visiblePath),
+              fs.readFileString(exp.appendixPath),
+            ]);
+            expect(visibleMd).toContain("Auth Settled");
+            expect(visibleMd).toContain("spec-export.appendix.md");
+            expect(visibleMd).not.toContain("Left Detail: Keep short-lived tokens");
+            expect(appendixMd).toContain("Left Branch: Auth strategy");
+            expect(appendixMd).toContain("Left Detail: Keep short-lived tokens");
+            expect(appendixMd).toContain("Right Branch: Cache invalidation");
+            expect(appendixMd).not.toContain("Auth Settled");
+
+            const expanded = yield* callOk<{
+              expandedNodeId: string;
+              restoredIds: ReadonlyArray<string>;
+            }>(TREE_CHAT_EXPAND_TOOL_NAME, { nodeId: cons.id });
+            expect(expanded).toMatchObject({
+              expandedNodeId: cons.id,
+              restoredIds: [left.id, leftLeaf.id],
+            });
+            expect(
+              (yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {})).nodes.map((n) => n.id),
+            ).toEqual([root.id, left.id, leftLeaf.id, right.id]);
+          }),
+        ).pipe(Effect.provide(makeToolkitLayer(true, { worktreePath: workspaceDir })));
       }),
-    ).pipe(Effect.provide(makeToolkitLayer(true))),
+    ).pipe(Effect.provide(NodeServices.layer)),
 );

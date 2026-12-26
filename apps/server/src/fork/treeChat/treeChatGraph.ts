@@ -1,5 +1,9 @@
+import {
+  collectSubtreeReachableIds,
+  getTreeNodeConsolidatedById,
+} from "@t3tools/contracts/fork/treeChatTopology";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
+import type { TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 
 export interface TreeChatGraphNode {
   readonly id: TreeNodeId;
@@ -7,20 +11,21 @@ export interface TreeChatGraphNode {
   readonly editedFromId: TreeNodeId | null;
   readonly seq: number;
   readonly consolidatedById?: TreeNodeId | null | undefined;
+  readonly consolidatedFromIds?: ReadonlyArray<TreeNodeId> | undefined;
 }
 
-export interface TreeChatGraphError {
+interface TreeChatGraphError {
   readonly code: "not_found" | "invalid_request";
   readonly message: string;
 }
 
-export interface RewiredTreeChatNode {
+interface RewiredTreeChatNode {
   readonly id: TreeNodeId;
   readonly parents: ReadonlyArray<TreeNodeId>;
   readonly editedFromId: TreeNodeId | null;
 }
 
-export type TreeChatGraphResult<T> =
+type TreeChatGraphResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: TreeChatGraphError };
 
@@ -33,32 +38,6 @@ export function sameParentList(
     if (left[index] !== right[index]) return false;
   }
   return true;
-}
-
-function collectDescendantIds(
-  nodes: ReadonlyArray<Pick<TreeChatGraphNode, "id" | "parents">>,
-  rootId: TreeNodeId,
-): Set<TreeNodeId> {
-  const childrenByParent = new Map<TreeNodeId, Array<TreeNodeId>>();
-  for (const node of nodes) {
-    for (const parentId of node.parents) {
-      const list = childrenByParent.get(parentId) ?? [];
-      list.push(node.id);
-      childrenByParent.set(parentId, list);
-    }
-  }
-  const visited = new Set<TreeNodeId>([rootId]);
-  const stack: Array<TreeNodeId> = [rootId];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    for (const childId of childrenByParent.get(current) ?? []) {
-      if (!visited.has(childId)) {
-        visited.add(childId);
-        stack.push(childId);
-      }
-    }
-  }
-  return visited;
 }
 
 export function resolveEditedParents(input: {
@@ -130,7 +109,7 @@ export function resolveEditedParents(input: {
       }
     }
 
-    const descendants = collectDescendantIds(input.nodes, input.nodeId);
+    const descendants = new Set(collectSubtreeReachableIds(input.nodes, input.nodeId));
     for (const parentId of parentsToValidate) {
       if (descendants.has(parentId)) {
         return {
@@ -157,20 +136,20 @@ export function resolveEditedParents(input: {
 function collectNearestSurvivingAncestors(
   startDeletedId: TreeNodeId,
   deletedSet: ReadonlySet<TreeNodeId>,
-  parentsById: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>,
+  spliceParentsById: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>,
 ): ReadonlyArray<TreeNodeId> {
   const result: Array<TreeNodeId> = [];
   const seenResult = new Set<TreeNodeId>();
   const visitedDeleted = new Set<TreeNodeId>([startDeletedId]);
   const stack: Array<TreeNodeId> = [];
-  const startParents = parentsById.get(startDeletedId) ?? [];
+  const startParents = spliceParentsById.get(startDeletedId) ?? [];
   for (let index = startParents.length - 1; index >= 0; index -= 1) {
     stack.push(startParents[index]!);
   }
 
   while (stack.length > 0) {
     const current = stack.pop()!;
-    if (!parentsById.has(current)) continue;
+    if (!spliceParentsById.has(current)) continue;
     if (!deletedSet.has(current)) {
       if (!seenResult.has(current)) {
         seenResult.add(current);
@@ -180,13 +159,30 @@ function collectNearestSurvivingAncestors(
     }
     if (visitedDeleted.has(current)) continue;
     visitedDeleted.add(current);
-    const nextParents = parentsById.get(current) ?? [];
+    const nextParents = spliceParentsById.get(current) ?? [];
     for (let index = nextParents.length - 1; index >= 0; index -= 1) {
       stack.push(nextParents[index]!);
     }
   }
 
   return result;
+}
+
+function resolveRestoredSummaryRoot(
+  startId: TreeNodeId,
+  deletedSet: ReadonlySet<TreeNodeId>,
+  nodeById: ReadonlyMap<TreeNodeId, TreeChatGraphNode>,
+): TreeNodeId | null {
+  let currentId: TreeNodeId | undefined = startId;
+  const seen = new Set<TreeNodeId>();
+  while (currentId !== undefined && !seen.has(currentId)) {
+    seen.add(currentId);
+    const node = nodeById.get(currentId);
+    if (node === undefined) return null;
+    if (!deletedSet.has(currentId)) return currentId;
+    currentId = node.consolidatedFromIds?.[0];
+  }
+  return null;
 }
 
 export function planTreeChatDeletion(input: {
@@ -283,6 +279,22 @@ export function planTreeChatDeletion(input: {
     }
   }
 
+  // Non-cascade deletion of a consolidated summary restores its hidden cards; splice follow-ups
+  // onto the restored root instead of detaching them onto the summary's own parent.
+  const spliceParentsById = new Map<TreeNodeId, ReadonlyArray<TreeNodeId>>();
+  for (const node of sortedNodes) {
+    const restoredRootId = !input.cascade ? node.consolidatedFromIds?.[0] : undefined;
+    if (
+      restoredRootId !== undefined &&
+      restoredRootId !== node.id &&
+      nodeById.has(restoredRootId)
+    ) {
+      spliceParentsById.set(node.id, [restoredRootId]);
+    } else {
+      spliceParentsById.set(node.id, parentsById.get(node.id) ?? []);
+    }
+  }
+
   const rewiredNodes: Array<RewiredTreeChatNode> = [];
 
   for (const node of sortedNodes) {
@@ -297,20 +309,24 @@ export function planTreeChatDeletion(input: {
       }
     };
 
-    for (const parentId of node.parents) {
-      if (!nodeById.has(parentId)) continue;
+    for (const parentId of parentsById.get(node.id) ?? []) {
       if (!deletedSet.has(parentId)) {
         appendParent(parentId);
       } else if (!input.cascade) {
-        const ancestors = collectNearestSurvivingAncestors(parentId, deletedSet, parentsById);
+        const ancestors = collectNearestSurvivingAncestors(parentId, deletedSet, spliceParentsById);
         for (const ancestorId of ancestors) {
           appendParent(ancestorId);
         }
       }
     }
 
-    const nextEditedFromId =
-      node.editedFromId !== null && deletedSet.has(node.editedFromId) ? null : node.editedFromId;
+    let nextEditedFromId = node.editedFromId;
+    if (nextEditedFromId !== null && deletedSet.has(nextEditedFromId)) {
+      const restoredRoot = !input.cascade
+        ? resolveRestoredSummaryRoot(nextEditedFromId, deletedSet, nodeById)
+        : null;
+      nextEditedFromId = restoredRoot !== null && restoredRoot !== node.id ? restoredRoot : null;
+    }
 
     if (!sameParentList(node.parents, nextParents) || nextEditedFromId !== node.editedFromId) {
       rewiredNodes.push({
@@ -330,4 +346,44 @@ export function planTreeChatDeletion(input: {
       rewiredNodes,
     },
   };
+}
+
+export function selectNeighborhood(
+  nodes: ReadonlyArray<TreeChatNode>,
+  focusId: TreeNodeId,
+): ReadonlyArray<TreeChatNode> {
+  const byId = new Map(nodes.map((node) => [node.id, node] as const));
+  if (!byId.has(focusId)) return [];
+  const included = new Set<TreeNodeId>([focusId]);
+  const stack: Array<TreeNodeId> = [focusId];
+  while (stack.length > 0) {
+    const currentId = stack.pop()!;
+    const current = byId.get(currentId);
+    if (current === undefined) continue;
+    for (const parentId of current.parents) {
+      if (!included.has(parentId) && byId.has(parentId)) {
+        included.add(parentId);
+        stack.push(parentId);
+      }
+    }
+  }
+  for (const node of nodes) {
+    if (node.parents.includes(focusId)) {
+      included.add(node.id);
+    }
+  }
+  // Include hidden original sources (recursively) when focusing a consolidated summary card.
+  const consolidationQueue: Array<TreeNodeId> = [focusId];
+  let head = 0;
+  while (head < consolidationQueue.length) {
+    const currentId = consolidationQueue[head]!;
+    head += 1;
+    for (const node of nodes) {
+      if (!included.has(node.id) && getTreeNodeConsolidatedById(node) === currentId) {
+        included.add(node.id);
+        consolidationQueue.push(node.id);
+      }
+    }
+  }
+  return nodes.filter((node) => included.has(node.id));
 }

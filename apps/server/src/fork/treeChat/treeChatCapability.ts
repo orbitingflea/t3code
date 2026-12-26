@@ -10,10 +10,8 @@ function parseTreeChatPanelEnabled(raw: string | undefined): boolean {
 }
 
 /** Synchronous check for `McpSchema.EnabledWhen` callbacks where Effect services are unavailable. */
-export function isTreeChatPanelEnvEnabled(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  return parseTreeChatPanelEnabled(env[TREE_CHAT_PANEL_ENV]);
+export function isTreeChatPanelEnvEnabled(): boolean {
+  return parseTreeChatPanelEnabled(process.env[TREE_CHAT_PANEL_ENV]);
 }
 
 export const treeChatPanelCapabilities = Effect.fn("treeChat.capabilities")(function* () {

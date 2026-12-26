@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   planTreeChatDeletion,
   resolveEditedParents,
+  selectNeighborhood,
   type TreeChatGraphNode,
 } from "./treeChatGraph.ts";
 
@@ -17,6 +18,7 @@ function node(
   parents: ReadonlyArray<string> = [],
   editedFromId: string | null = null,
   consolidatedById: string | null = null,
+  consolidatedFromIds?: ReadonlyArray<string>,
 ): TreeChatGraphNode {
   return {
     id: id(nodeId),
@@ -24,6 +26,9 @@ function node(
     parents: parents.map(id),
     editedFromId: editedFromId === null ? null : id(editedFromId),
     consolidatedById: consolidatedById === null ? null : id(consolidatedById),
+    ...(consolidatedFromIds === undefined
+      ? {}
+      : { consolidatedFromIds: consolidatedFromIds.map(id) }),
   };
 }
 
@@ -297,5 +302,95 @@ describe("planTreeChatDeletion", () => {
         rewiredNodes: [{ id: id("sharedMerge"), parents: [id("right")], editedFromId: null }],
       },
     });
+  });
+
+  it("rewires follow-up replies to the restored root on non-cascade deletion of a consolidated summary", () => {
+    const graph = [
+      node("parent", 1),
+      node("origRoot", 2, ["parent"], null, "summary"),
+      node("origChild", 3, ["origRoot"], null, "summary"),
+      node("summary", 4, ["parent"], null, null, ["origRoot", "origChild"]),
+      node("followUp", 5, ["summary"]),
+      node("siblingOfSummary", 6, ["parent"], "summary"),
+    ];
+
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("summary")],
+        cascade: false,
+        nodes: graph,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("summary")],
+        rewiredNodes: [
+          { id: id("followUp"), parents: [id("origRoot")], editedFromId: null },
+          { id: id("siblingOfSummary"), parents: [id("parent")], editedFromId: id("origRoot") },
+        ],
+      },
+    });
+
+    // Deleting both the summary and its restored root splices followUp to the surviving ancestor.
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("summary"), id("origRoot")],
+        cascade: false,
+        nodes: graph,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("origRoot"), id("summary")],
+        rewiredNodes: [
+          { id: id("origChild"), parents: [id("parent")], editedFromId: null },
+          { id: id("followUp"), parents: [id("parent")], editedFromId: null },
+          { id: id("siblingOfSummary"), parents: [id("parent")], editedFromId: null },
+        ],
+      },
+    });
+  });
+
+  it("selects ancestors, direct children, and recursive consolidated sources in selectNeighborhood", () => {
+    const makeCard = (
+      nodeId: string,
+      seq: number,
+      parents: ReadonlyArray<string> = [],
+      consolidatedById?: string,
+    ) => ({
+      id: id(nodeId),
+      threadId,
+      parents: parents.map(id),
+      role: "assistant" as const,
+      text: nodeId,
+      quote: null,
+      sourceRunId: null,
+      editedFromId: null,
+      createdAt: "2026-12-26T00:00:00.000Z",
+      seq,
+      reactions: [],
+      doneOverride: null,
+      ...(consolidatedById ? { consolidatedById: id(consolidatedById) } : {}),
+    });
+
+    const cards = [
+      makeCard("root", 1),
+      makeCard("hiddenA", 2, ["root"], "innerSum"),
+      makeCard("innerSum", 3, ["root"], "outerSum"),
+      makeCard("outerSum", 4, ["root"]),
+      makeCard("reply", 5, ["outerSum"]),
+      makeCard("unrelated", 6),
+    ];
+
+    expect(selectNeighborhood(cards, id("outerSum")).map((n) => n.id)).toEqual([
+      id("root"),
+      id("hiddenA"),
+      id("innerSum"),
+      id("outerSum"),
+      id("reply"),
+    ]);
+    expect(selectNeighborhood(cards, id("missing"))).toEqual([]);
   });
 });

@@ -22,6 +22,7 @@ import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -715,7 +716,9 @@ it.effect(
         const fs = yield* FileSystem.FileSystem;
         const postCommitReached = yield* Deferred.make<void>();
         const releasePostCommit = yield* Deferred.make<void>();
-        let pauseNextAfterCommit = false;
+        const preCommitReached = yield* Deferred.make<void>();
+        const releasePreCommit = yield* Deferred.make<void>();
+        let pauseMode: "none" | "post-commit" | "pre-commit" = "none";
 
         yield* Effect.gen(function* () {
           const treeChat = yield* TreeChatService.TreeChatService;
@@ -773,12 +776,36 @@ it.effect(
           assert.lengthOf(recordsAfterRecover.messages, 1);
           assert.lengthOf(recordsAfterRecover.runs, 1);
 
+          // Pre-commit interruption actually interrupts dispatch and rolls back the card + audio.
+          const preCommitVoice = makeTreeVoice(
+            "pending-00000000-0000-4000-8000-000000000016-wav",
+            "Voice 3.wav",
+          );
+          yield* writeVoiceFile(preCommitVoice);
+          pauseMode = "pre-commit";
+          const preCommitFiber = yield* Effect.forkChild(
+            treeChat.postUserNode({
+              threadId,
+              parentIds: [],
+              text: "",
+              voice: preCommitVoice,
+              clientRequestId: "req-interrupted-pre",
+            }),
+          );
+          yield* Deferred.await(preCommitReached);
+          preCommitFiber.interruptUnsafe();
+          const preCommitExit = yield* Fiber.await(preCommitFiber);
+          assert.isTrue(Exit.isFailure(preCommitExit));
+          assert.lengthOf((yield* treeChat.getTree(threadId)).nodes, 1);
+
+          // Post-commit interruption actually interrupts the paused send without releasing the
+          // gate, yet preserves the committed card + audio file because the receipt was accepted.
           const interruptedVoice = makeTreeVoice(
             "pending-00000000-0000-4000-8000-000000000014-wav",
             "Voice 2.wav",
           );
           yield* writeVoiceFile(interruptedVoice);
-          pauseNextAfterCommit = true;
+          pauseMode = "post-commit";
           const interruptedFiber = yield* Effect.forkChild(
             treeChat.postUserNode({
               threadId,
@@ -790,8 +817,8 @@ it.effect(
           );
           yield* Deferred.await(postCommitReached);
           interruptedFiber.interruptUnsafe();
-          yield* Deferred.succeed(releasePostCommit, undefined);
-          yield* Fiber.await(interruptedFiber);
+          const postCommitExit = yield* Fiber.await(interruptedFiber);
+          assert.isTrue(Exit.isFailure(postCommitExit));
 
           const nodesAfterInterrupt = (yield* treeChat.getTree(threadId)).nodes;
           assert.lengthOf(nodesAfterInterrupt, 2);
@@ -832,19 +859,26 @@ it.effect(
               (real) => ({
                 ...real,
                 dispatchToThread: (input) => {
-                  if (!pauseNextAfterCommit) {
-                    return real.dispatchToThread(input);
-                  }
-                  pauseNextAfterCommit = false;
-                  return real
-                    .dispatchToThread(input)
-                    .pipe(
-                      Effect.tap(() =>
-                        Deferred.succeed(postCommitReached, undefined).pipe(
-                          Effect.andThen(Deferred.await(releasePostCommit)),
-                        ),
-                      ),
+                  const mode = pauseMode;
+                  pauseMode = "none";
+                  if (mode === "pre-commit") {
+                    return Deferred.succeed(preCommitReached, undefined).pipe(
+                      Effect.andThen(Deferred.await(releasePreCommit)),
+                      Effect.andThen(real.dispatchToThread(input)),
                     );
+                  }
+                  if (mode === "post-commit") {
+                    return real
+                      .dispatchToThread(input)
+                      .pipe(
+                        Effect.tap(() =>
+                          Deferred.succeed(postCommitReached, undefined).pipe(
+                            Effect.andThen(Deferred.await(releasePostCommit)),
+                          ),
+                        ),
+                      );
+                  }
+                  return real.dispatchToThread(input);
                 },
               }),
             ),
