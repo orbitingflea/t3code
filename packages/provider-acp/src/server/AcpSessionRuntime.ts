@@ -840,30 +840,22 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
         yield* Ref.set(sessionLoadGateRef, Option.some({ sessionId: loadPayload.sessionId }));
-        yield* logRequest({ method: "session/load", payload: loadPayload, status: "started" });
-        const response = yield* acp.agent.loadSession(loadPayload).pipe(
-          Effect.timeoutOrElse({
-            duration: startupRequestTimeout,
-            orElse: () =>
-              Effect.fail(
-                new EffectAcpErrors.AcpTransportError({
-                  operation: "call-rpc",
-                  method: "session/load",
-                  detail: "session/load timed out waiting for RPC response or replay idle gap",
-                  cause: undefined,
-                }),
-              ),
-          }),
-          Effect.tap((result) =>
-            logRequest({
-              method: "session/load",
-              payload: loadPayload,
-              status: "succeeded",
-              result,
+        const response = yield* runLoggedRequest(
+          "session/load",
+          loadPayload,
+          acp.agent.loadSession(loadPayload).pipe(
+            Effect.timeoutOrElse({
+              duration: startupRequestTimeout,
+              orElse: () =>
+                Effect.fail(
+                  new EffectAcpErrors.AcpTransportError({
+                    operation: "call-rpc",
+                    method: "session/load",
+                    detail: "session/load timed out waiting for RPC response or replay idle gap",
+                    cause: undefined,
+                  }),
+                ),
             }),
-          ),
-          Effect.onError((cause) =>
-            logRequest({ method: "session/load", payload: loadPayload, status: "failed", cause }),
           ),
         );
         const gate = yield* Ref.get(sessionLoadGateRef);

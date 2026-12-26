@@ -512,7 +512,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
           : ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES;
     if (
       attachment.type === "file" &&
-      (size > limit || totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES)
+      (size > limit || (!pdf && totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES))
     ) {
       continue;
     }
@@ -520,11 +520,15 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
     if (
       (image || audio) &&
       size <= limit &&
-      inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES
+      (inlineMediaBytes + size > ANTIGRAVITY_MAX_INLINE_MEDIA_BYTES ||
+        totalBytes + size > MAX_TOTAL_ATTACHMENT_BYTES)
     ) {
       continue;
     }
-    totalBytes += size;
+    // PDFs are emitted as resource_link URIs without reading or inlining their bytes.
+    if (!pdf) {
+      totalBytes += size;
+    }
     if (size > limit || totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       return yield* EffectAcpErrors.AcpRequestError.invalidParams(
         `Image '${attachment.name}' is too large. Antigravity accepts images up to 10 MiB and 50 MiB of native attachments per message.`,

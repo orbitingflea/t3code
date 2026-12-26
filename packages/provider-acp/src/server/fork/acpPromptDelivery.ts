@@ -579,7 +579,9 @@ export function createAcpPromptDeliveryController<
         sessionId,
       );
       if (knownProviderThread === undefined) return;
-      const isIdle = live === null || threadStateFinalizedTurns.has(live);
+      const isIdle =
+        live === null || live.nativeThreadId !== sessionId || threadStateFinalizedTurns.has(live);
+      const sessionScoped = publishOptions?.sessionScoped ?? isIdle;
       emitProviderThreadSync(
         sessionId,
         {
@@ -605,9 +607,13 @@ export function createAcpPromptDeliveryController<
                   knownProviderThread.nativeMetadata ??
                   null,
               }),
-          updatedAt: now,
+          // The server orders a late report against the turn's closing snapshot by this
+          // stamp, and agents can send both within the same millisecond.
+          updatedAt: sessionScoped
+            ? DateTime.max(now, DateTime.add(knownProviderThread.updatedAt, { milliseconds: 1 }))
+            : now,
         },
-        { sessionScoped: publishOptions?.sessionScoped ?? isIdle },
+        { sessionScoped },
       );
     });
   });

@@ -722,7 +722,10 @@ export interface AcpAdapterFlavor {
    * Ones this adapter no longer tracks (a restart or failed run lost them) rejoin the current run,
    * `parked` ones as idle so they are watched for a wake.
    */
-  readonly outlivingSubagentsAtWork?: (input: { readonly sessionId: string }) => Effect.Effect<
+  readonly outlivingSubagentsAtWork?: (input: {
+    readonly sessionId: string;
+    readonly runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"];
+  }) => Effect.Effect<
     ReadonlyArray<{
       readonly nativeTaskId: string;
       readonly childSessionId: string;
@@ -6736,6 +6739,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ]);
               const atWork = yield* flavor.outlivingSubagentsAtWork({
                 sessionId: context.nativeThreadId,
+                runtime: context.runtime,
               });
               for (const child of atWork) {
                 if (
@@ -12527,7 +12531,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const detachedSubagents =
                   flavor.outlivingSubagentsAtWork === undefined
                     ? []
-                    : yield* flavor.outlivingSubagentsAtWork({ sessionId: requestedSessionId });
+                    : yield* flavor.outlivingSubagentsAtWork({
+                        sessionId: requestedSessionId,
+                        runtime,
+                      });
                 if (detachedSubagents.every((child) => child.parked === true)) {
                   yield* runtime.cancel.pipe(
                     Effect.catchCause((cause) =>
