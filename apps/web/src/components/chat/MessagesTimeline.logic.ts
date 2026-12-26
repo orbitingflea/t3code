@@ -1995,16 +1995,19 @@ export function deriveMessagesTimelineRows(
   },
   resolve: MessageResolver = mSource,
 ): MessagesTimelineRow[] {
-  // A pending steer hasn't started a reply yet. Keep the current tools and live
-  // thinking row together until the provider places the steer in the transcript.
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const isPendingSteer = (
     entry: TimelineEntry,
-  ): entry is Extract<TimelineEntry, { kind: "message" }> =>
-    entry.kind === "message" &&
-    (entry.optimistic === true ||
-      (entry.projectedItem?.item.status === "pending" && entry.message.runId === unsettledRunId)) &&
-    timelineEntryIsSteer(entry);
+  ): entry is Extract<TimelineEntry, { kind: "message" | "work" }> =>
+    (entry.kind === "message" &&
+      (entry.optimistic === true ||
+        (entry.projectedItem?.item.status === "pending" &&
+          entry.message.runId === unsettledRunId)) &&
+      timelineEntryIsSteer(entry)) ||
+    (entry.kind === "work" &&
+      entry.entry.projectedItem?.item.type === "notification" &&
+      entry.entry.projectedItem.item.status === "pending" &&
+      entry.entry.runId === unsettledRunId);
   const pendingSteers = input.timelineEntries.filter(isPendingSteer);
   if (pendingSteers.length) {
     input = {
@@ -3028,6 +3031,16 @@ export function deriveMessagesTimelineRows(
 
   nextRows.push(...pendingSecrets);
   for (const steer of pendingSteers) {
+    if (steer.kind === "work") {
+      nextRows.push({
+        kind: "work",
+        id: steer.id,
+        createdAt: steer.createdAt,
+        groupedEntries: [steer.entry],
+        isExpandedToolGroup: false,
+      });
+      continue;
+    }
     nextRows.push({
       ...steer,
       showAssistantMeta: false,

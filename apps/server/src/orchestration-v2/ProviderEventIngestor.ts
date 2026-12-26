@@ -1087,7 +1087,7 @@ export const layer: Layer.Layer<
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
                   update?.type === "turn-item.updated" &&
-                  update.payload.type === "user_message"
+                  (update.payload.type === "user_message" || update.payload.type === "notification")
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,

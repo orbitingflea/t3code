@@ -2433,6 +2433,157 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         }).pipe(Effect.provide(layerIngest)),
     );
 
+    it.effect(
+      "keeps a mid-tool steer before its reply and a prefill-race background notice after that reply",
+      () =>
+        Effect.gen(function* () {
+          const agy = yield* openSteerHarness();
+          const voiceSteerId = MessageId.make("message-antigravity-mid-tool-voice-steer");
+          const bgNoticeId = MessageId.make("background-job:job_prefill_race");
+          const turn = yield* agy.thread.startTurn("prompt 1");
+          yield* agy.send(u.thought("Running tools first."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(
+            u.tc("call_work_1", "Run tests", "execute", "in_progress", { CommandLine: "pytest" }),
+          );
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.nativeItemRef?.nativeId === "call_work_1",
+          );
+          const beforeVoiceSteerCount = agy.harness.events().length;
+          const providerTurnId = (yield* turn.awaitStarted()).id;
+
+          yield* turn.steer("I didn't see your reply, what do you think?", {
+            messageId: voiceSteerId,
+          });
+          yield* agy.send(
+            u.tc(
+              "call_work_1",
+              "Run tests",
+              "execute",
+              "completed",
+              { CommandLine: "pytest" },
+              { output: "ok", exit_code: 0 },
+            ),
+          );
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.nativeItemRef?.nativeId === "call_work_1" &&
+              e.turnItem.status === "completed",
+          );
+          const beforeBgNoticeCount = agy.harness.events().length;
+
+          yield* turn.steer("Background job finished", { messageId: bgNoticeId });
+          const voiceAnswer = "Sorry for the wait, here are my answers.";
+          const bgAnswer = "Handling the background job output now.";
+          yield* agy.send(u.thought("Answering the user's question first."));
+          yield* agy.send(u.msg(voiceAnswer));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.thought("Handling the background job failure now."));
+          yield* agy.send(u.msg(bgAnswer));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.releaseSteer;
+          yield* turn.awaitTerminal();
+
+          const allEvents = agy.harness.events();
+          const now = yield* DateTime.now;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const providerSessionId = agy.harness.session.providerSession.id;
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: agy.threadId }),
+                type: "thread.created",
+                threadId: agy.threadId,
+                occurredAt: now,
+                payload: {
+                  ...agy.thread.appThread,
+                  projectId: ProjectId.make("project-antigravity-causal-order"),
+                  worktreePath: null,
+                  branchPullRequest: null,
+                  activeOrderKey: null,
+                },
+              },
+            ],
+          });
+          const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
+            ingestor.ingestNormalized({
+              providerSessionId,
+              providerInstanceId: agy.instanceId,
+              threadId: agy.threadId,
+              event,
+            });
+          const pendingBase = {
+            threadId: agy.threadId,
+            runId: turn.runId,
+            nodeId: null,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "pending" as const,
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          };
+          for (const event of allEvents.slice(0, beforeVoiceSteerCount)) yield* ingest(event);
+          yield* ingest({
+            type: "turn_item.updated",
+            driver: ProviderDriverKind.make("antigravity"),
+            turnItem: {
+              ...pendingBase,
+              id: idAllocator.derive.userTurnItem({ messageId: voiceSteerId }),
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              messageId: voiceSteerId,
+              inputIntent: "steer",
+              text: "I didn't see your reply, what do you think?",
+              attachments: [],
+            },
+          });
+          for (const event of allEvents.slice(beforeVoiceSteerCount, beforeBgNoticeCount))
+            yield* ingest(event);
+          yield* ingest({
+            type: "turn_item.updated",
+            driver: ProviderDriverKind.make("antigravity"),
+            turnItem: {
+              ...pendingBase,
+              id: idAllocator.derive.userTurnItem({ messageId: bgNoticeId }),
+              type: "notification",
+              source: { kind: "command" },
+              outcome: "failed",
+              summary: 'Command "pytest" failed (exit 1)',
+            },
+          });
+          for (const event of allEvents.slice(beforeBgNoticeCount)) yield* ingest(event);
+
+          const items = [
+            ...(yield* projectionStore.getThreadSnapshot(agy.threadId)).projection.turnItems,
+          ].sort((a, b) => a.ordinal - b.ordinal);
+          const bgItemId = idAllocator.derive.userTurnItem({ messageId: bgNoticeId });
+          const ordinals = [
+            items.find((i) => i.nativeItemRef?.nativeId === "call_work_1")?.ordinal,
+            items.find((i) => i.type === "user_message" && i.messageId === voiceSteerId)?.ordinal,
+            items.find((i) => i.type === "assistant_message" && i.text === voiceAnswer)?.ordinal,
+            items.find((i) => i.type === "notification" && i.id === bgItemId)?.ordinal,
+            items.find((i) => i.type === "assistant_message" && i.text === bgAnswer)?.ordinal,
+          ];
+          assert.isTrue(ordinals.every((ordinal): ordinal is number => ordinal !== undefined));
+          assert.deepEqual(
+            ordinals,
+            [...(ordinals as number[])].sort((a, b) => a - b),
+          );
+          assert.equal(new Set(ordinals).size, 5);
+        }).pipe(Effect.provide(layerIngest)),
+    );
+
     it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
       Effect.gen(function* () {
         const agy = yield* openSteerHarness();
@@ -2696,7 +2847,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
           [
             [steerId, "pending", false],
-            [steerId, "completed", true],
+            [steerId, "completed", false],
           ],
         );
         yield* agy.releaseSteer;

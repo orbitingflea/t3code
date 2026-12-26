@@ -4162,3 +4162,55 @@ it("holds back a run-less reply's footer only while run-less work is active", ()
   );
   expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
 });
+
+it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
+  "keeps an unread pending steered notification after a streaming pre-steer reply in %s mode",
+  (toolCallVisibility) => {
+    const prompt = userMessage();
+    const pendingNotice: OrchestrationV2TurnItem = {
+      ...base("item-pending-bg-notice", "2026-06-20T00:00:02.000Z", 1),
+      status: "pending",
+      completedAt: null,
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "failed",
+      summary: 'Command "pytest" failed (exit 1)',
+    };
+    const reply: OrchestrationV2TurnItem = {
+      ...base("item-pre-steer-reply", "2026-06-20T00:00:03.000Z", 2),
+      status: "completed",
+      completedAt: DateTime.makeUnsafe("2026-06-20T00:00:03.000Z"),
+      type: "assistant_message",
+      messageId: MessageId.make("message-pre-steer-reply"),
+      text: "Answering the earlier prompt first.",
+      streaming: false,
+      phase: "final_answer",
+    };
+    const feed = buildThreadFeed(
+      [prompt, pendingNotice, reply].map((item, position) => projected(item, position)),
+    );
+    const rows = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "running", startedAt: "2026-06-20T00:00:01.000Z", completedAt: null },
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:01.000Z",
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    const replyIndex = rows.findIndex(
+      (row) =>
+        row.type === "message" && row.message.id === MessageId.make("message-pre-steer-reply"),
+    );
+    const noticeIndex = rows.findIndex(
+      (row) =>
+        row.type === "activity-group" &&
+        row.activities.some(
+          (a) => a.projectedItem.item.id === TurnItemId.make("item-pending-bg-notice"),
+        ),
+    );
+    expect(replyIndex).toBeGreaterThan(-1);
+    expect(noticeIndex).toBeGreaterThan(replyIndex);
+  },
+);

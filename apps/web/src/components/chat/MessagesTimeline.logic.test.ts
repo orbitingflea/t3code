@@ -4324,3 +4324,81 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+it.each(["showAll", "hideSuccessful", "hideAll", "zen"] as const)(
+  "keeps an unread pending steered notification after a streaming pre-steer reply in %s mode",
+  (toolCallVisibility) => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const common = {
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      title: null,
+      startedAt: source.item.updatedAt,
+      completedAt: source.item.updatedAt,
+      updatedAt: source.item.updatedAt,
+    };
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...common,
+        id: TurnItemId.make("item-pending-bg-notice"),
+        ordinal: 1,
+        status: "pending",
+        completedAt: null,
+        type: "notification",
+        source: { kind: "command" },
+        outcome: "failed",
+        summary: 'Command "pytest" failed (exit 1)',
+      },
+      {
+        ...common,
+        id: TurnItemId.make("item-reply"),
+        ordinal: 2,
+        status: "completed",
+        type: "assistant_message",
+        messageId: MessageId.make("msg-reply"),
+        text: "Answering the earlier prompt first.",
+        streaming: false,
+        phase: "final_answer",
+      },
+    ];
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        source,
+        ...items.map((item, idx) => ({
+          ...source,
+          item,
+          position: idx + 1,
+          sourceItemId: item.id,
+        })),
+      ],
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      latestRun: {
+        runId: fixture.runId,
+        status: "running",
+        startedAt: fixture.time(0),
+        completedAt: null,
+      },
+      isWorking: true,
+      runningRunId: fixture.runId,
+      activeTurnStartedAt: fixture.time(0),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility,
+    });
+    const replyIndex = rows.findIndex(
+      (row) => row.kind === "message" && row.message.id === MessageId.make("msg-reply"),
+    );
+    const noticeIndex = rows.findIndex((row) => row.id === "item-pending-bg-notice");
+    expect(replyIndex).toBeGreaterThan(-1);
+    expect(noticeIndex).toBeGreaterThan(replyIndex);
+  },
+);

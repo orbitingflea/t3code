@@ -750,6 +750,35 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("marks a Copilot steer completion with atPromptStart when user.message arrives", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              if (message.prompt === "Work") {
+                session.readPrompt(message);
+                session.say("First answer");
+              }
+            },
+          });
+          const turn = yield* thread.startTurn("Work");
+          const messageId = yield* turn.steer("Follow-up steer");
+          copilot.session.emit("user.message", {
+            content: "Follow-up steer",
+            clientTurnId: messageId,
+          });
+          copilot.session.say("Second answer");
+          copilot.session.idle();
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          const steer = yield* harness.awaitEventOf(
+            "steer.updated",
+            (event) => event.messageId === messageId && event.status === "completed",
+          );
+          assert.equal(steer.atPromptStart, true);
+        }),
+      ),
+    );
+
     it.effect(
       "omits unsupported programmatic tool calling and preserves explicit settings on resume",
       () =>

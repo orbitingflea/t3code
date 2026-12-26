@@ -393,6 +393,73 @@ describe("Regressions: Provider Event Ingestion", () => {
     );
   });
 
+  it.effect(
+    "moves a late-read steered notification after the answer when read at prompt start",
+    () => {
+      const t1 = Thread.ref("late-steer-notification-prompt-start");
+      const steerStory = Story.make({
+        name: "steer-notification-receipt",
+        providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+      });
+      let queuedAt = -1;
+      let answerAt = -1;
+      const noticeOf = (p: OrchestrationV2ThreadProjection) =>
+        p.turnItems.find((item) => item.type === "notification");
+      const answerOf = (p: OrchestrationV2ThreadProjection) =>
+        p.turnItems.find((item) => item.id === "answer-before-notice");
+      return steerStory(
+        Story.runningTurn(t1, "run the build"),
+        Story.when(
+          Thread.queue(t1, "Background job job_1 completed (exit 0)", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: 'Command "tests" finished (exit 0)',
+            },
+          }),
+        ),
+        Story.call(Provider.steerTurn, {
+          threadId: t1,
+          text: "Background job job_1 completed (exit 0)",
+        }),
+        Story.projection(t1, (p) => assert.equal(noticeOf(p)?.status, "pending")),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(t1, (p) => {
+          queuedAt = noticeOf(p)?.ordinal ?? -1;
+        }),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "answer-before-notice",
+            type: "assistant_message",
+            status: "completed",
+            messageId: MessageId.make("message:answer-before-notice"),
+            text: "Answer generated without seeing the background notice.",
+            streaming: false,
+            phase: "final_answer",
+          }),
+        ),
+        Story.projection(t1, (p) => {
+          answerAt = answerOf(p)?.ordinal ?? -1;
+          assert.isAbove(answerAt, queuedAt);
+        }),
+        Story.emit(
+          Provider.steerUpdated(t1, {
+            status: "completed",
+            atPromptStart: true,
+          }),
+        ),
+        Story.projection(t1, (p) => {
+          const notice = noticeOf(p);
+          assert.equal(notice?.status, "completed");
+          assert.equal(notice?.ordinal, answerAt + 1);
+        }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
   it.effect("[PR #19316] stores a bounded copy of a large file-change diff", () => {
     const t1 = Thread.ref("large-diff");
     const largeDiff = `@@ -0,0 +1 @@\n${"+generated line\n".repeat(150_000)}`;
