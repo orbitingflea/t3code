@@ -60,11 +60,8 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   chat: Schema.optional(Schema.Boolean),
-=======
   group: Schema.optional(ThreadGroup),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -104,12 +101,9 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   readonly chat?: boolean;
-=======
   /** The group the new thread joins, as the draft stored it. */
   readonly group?: ThreadGroup;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 }
 
 export interface QueuedThreadMessage {

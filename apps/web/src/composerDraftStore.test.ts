@@ -607,6 +607,8 @@ describe("composerDraftStore context persistence", () => {
       return editor;
     };
     const seedText = (uploader: DraftActions) => uploader.setPrompt(threadRef, "draft");
+    const seedSettings = (uploader: DraftActions) =>
+      uploader.setRuntimeMode(threadRef, "approval-required");
 
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
@@ -623,8 +625,6 @@ describe("composerDraftStore context persistence", () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
     });
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
 
     it("keeps the other tab's image when a discarded draft is restored before it is saved", async () => {
       const { uploader, editor, editorStore } = await openTabs(seedText);
@@ -691,7 +691,6 @@ describe("composerDraftStore context persistence", () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   });
 
   it("keeps a new image saved when its verification flush cannot read storage", async () => {

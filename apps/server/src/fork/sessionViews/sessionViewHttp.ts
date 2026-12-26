@@ -1,7 +1,10 @@
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadReadResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import { SessionViewMode } from "@t3tools/contracts/fork/sessionViews";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -28,6 +31,7 @@ const SESSION_VIEW_MAX_LIMIT = 100;
 const SESSION_VIEW_MAX_RESPONSE_BYTES = 1_048_576;
 const sessionViewReads = Semaphore.makeUnsafe(2);
 const isSessionViewMode = Schema.is(SessionViewMode);
+const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
 const invalidRequest = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -148,6 +152,17 @@ export const layerRoutes = Layer.unwrap(
                   Effect.provideService(
                     OrchestratorMcpService.OrchestratorMcpService,
                     orchestratorMcp,
+                  ),
+                  Effect.flatMap((page) =>
+                    decodeThreadReadResult(page).pipe(
+                      Effect.mapError(
+                        (error) =>
+                          new OrchestratorMcpFailure({
+                            code: "orchestration_error",
+                            message: String(error),
+                          }),
+                      ),
+                    ),
                   ),
                 ),
               { ...query, maxResponseBytes: SESSION_VIEW_MAX_RESPONSE_BYTES },

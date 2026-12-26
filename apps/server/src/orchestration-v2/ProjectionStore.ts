@@ -7668,12 +7668,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-          SELECT t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
-            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
-=======
           SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,

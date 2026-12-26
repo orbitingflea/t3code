@@ -1656,8 +1656,6 @@ it.effect("lists only current working tree roots of the requested repository", (
   ),
 );
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(36))(
   "validates linked worktrees with newlines in their paths",
   () =>
@@ -1790,7 +1788,6 @@ it.effect("lists worktrees when git worktree list output exceeds 1 MB", () =>
   ),
 );
 
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 it.effect.each([
   {
     name: "HTTPS credentials",
@@ -4778,8 +4775,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
     it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
         if (!gitAtLeast(41))
@@ -4919,7 +4914,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     // regression: #63378 the background index named a running repack's temporary pack
     it.effect("indexes a partial clone's packs without a running repack's temporary pack", (ctx) =>
       Effect.gen(function* () {
@@ -6733,8 +6727,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
     it.effect("removes a worktree on a disk with no room for a new folder", () =>
       Effect.gen(function* () {
         const pathService = yield* Path.Path;
@@ -6799,7 +6791,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     it.effect("removes a worktree when called from inside it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

@@ -40,14 +40,9 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
- * away after a scheduled run when no task continues it before expiry (Codex's cache never
- * expires). Timers live in memory, so a restart skips compactions still waiting. With "Compact
- * when idle" it also compacts at the idle level, whichever is due first.
-=======
  * away after a scheduled run when the next task to continue it runs after expiry (Codex's cache
- * never expires). Timers live in memory, so a restart skips compactions still waiting.
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+ * never expires). Timers live in memory, so a restart skips compactions still waiting. With
+ * "Compact when idle" it also compacts at the idle level, whichever is due first.
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -77,21 +72,13 @@ export const make = Effect.gen(function* () {
   });
 
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
     function* (threadId: ThreadId, completedRun: OrchestrationV2Run) {
       if (idleCompactionHeld(completedRun)) return;
-      let run: { readonly id: RunId; readonly userMessageId: MessageId } = completedRun;
-=======
-    function* (
-      threadId: ThreadId,
-      completedRun: {
+      let run: {
         readonly id: RunId;
         readonly userMessageId: MessageId;
         readonly freshContext?: boolean | undefined;
-      },
-    ) {
-      let run = completedRun;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+      } = completedRun;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
         const current = yield* settings.getSettings;
@@ -106,15 +93,10 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-        const nextRunMs = yield* nextScheduledRunMs(threadId, run.userMessageId);
-        if (initialPolicy.onlyBeforeScheduledRun && nextRunMs === null) return;
-=======
         const scheduled = run.freshContext
           ? null
           : yield* scheduledContinuation(threadId, run.userMessageId);
-        if (mode !== "beforeCacheExpires" && scheduled === null) return;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+        if (initialPolicy.onlyBeforeScheduledRun && scheduled === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -146,13 +128,8 @@ export const make = Effect.gen(function* () {
         );
         const policy = resolveIdleCompactionPolicy(current, records.thread.providerInstanceId);
         if (
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
           policy === null ||
-          (policy.onlyBeforeScheduledRun && nextRunMs === null) ||
-=======
-          recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && scheduled === null) ||
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+          (policy.onlyBeforeScheduledRun && scheduled === null) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,

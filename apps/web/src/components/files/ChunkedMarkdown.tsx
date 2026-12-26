@@ -15,38 +15,14 @@ import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey } from "~/markd
 import { serverEnvironment } from "~/state/server";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import {
   createPersistedPositionMemory,
   previewPositionPersistence,
 } from "~/fork/previewPositionStorage";
-import { previewPositionKey } from "./previewPosition";
-import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
-import {
-  isMarkdownFileLinkLabel,
-  shouldRenderMarkdownImageAsFileLink,
-} from "@t3tools/shared/markdownLinks";
-import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
-import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
-import {
-  buildMarkdownFootnotesSection,
-  findFootnoteRefChunkIndex,
-  joinMarkdownChunks,
-  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  type MarkdownChunk,
-  type MarkdownFootnotes,
-  type MarkdownFootnotesSection,
-  prepareMarkdownChunk,
-} from "@t3tools/shared/markdownChunks";
-=======
 import { countLineBreaks } from "./fullFileText";
 import { findMarkdownFragment, type MarkdownPiece } from "./markdownPieces";
-import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import { previewPositionKey } from "./previewPosition";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 
 const ESTIMATED_LINE_PX = 24;
 

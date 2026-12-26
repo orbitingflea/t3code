@@ -325,6 +325,7 @@ function toLastStep(
     payload: row.payload instanceof Uint8Array ? row.payload : null,
     reachedModel,
     plannerFinal: false,
+    blankReply: false,
   };
 }
 

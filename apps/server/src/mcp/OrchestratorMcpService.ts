@@ -300,9 +300,8 @@ export interface OrchestratorMcpServiceShape {
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
     options?: { readonly maxResultBytes?: number },
-  ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<OrchestratorMcpThreadReadPage, OrchestratorMcpFailure>;
   readonly sendToThread: {
     (
       scope: McpInvocationScope,
@@ -319,13 +318,6 @@ export interface OrchestratorMcpServiceShape {
       input: OrchestratorMcpThreadSendInput,
     ): Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
   };
-=======
-  ) => Effect.Effect<OrchestratorMcpThreadReadPage, OrchestratorMcpFailure>;
-  readonly sendToThread: (
-    scope: McpInvocationScope,
-    input: OrchestratorMcpThreadSendInput,
-  ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   readonly waitForThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadWaitInput,
@@ -780,7 +772,13 @@ function delegatedTaskWork(
   child: Pick<
     OrchestrationV2ThreadProjection,
     "runs" | "messages" | "contextTransfers" | "subagents" | "providerThreads"
-  >,
+  > & {
+    readonly backgroundJobs: ReadonlyArray<
+      NonNullable<
+        OrchestrationV2ThreadProjection["providerThreads"][number]["pendingBackgroundTasks"]
+      >[number]
+    >;
+  },
   task: OrchestrationV2Subagent,
 ) {
   const childRun = delegatedTaskRun(child, task);
@@ -1322,6 +1320,15 @@ function agentReadItem(
     title,
     text,
     textTruncated,
+    kind: _kind,
+    toolName: _toolName,
+    proxyName: _proxyName,
+    args: _args,
+    callId: _callId,
+    isError: _isError,
+    output: _output,
+    finalized: _finalized,
+    fromVoice: _fromVoice,
     ...item
   }: OrchestratorMcpThreadReadItem,
 ): OrchestratorMcpThreadReadItem {
@@ -1343,10 +1350,13 @@ function agentReadItem(
  */
 export function threadReadPageFor(
   scope: Pick<McpInvocationScope, "thread">,
-  input: Pick<OrchestratorMcpThreadReadInput, "itemId" | "afterPosition" | "beforePosition">,
+  input: Pick<
+    OrchestratorMcpThreadReadInput,
+    "itemId" | "afterPosition" | "beforePosition" | "view"
+  >,
   read: OrchestratorMcpThreadReadPage,
 ): OrchestratorMcpThreadReadPage {
-  if (scope.thread === undefined) return read;
+  if (scope.thread === undefined || input.view === "trace") return read;
   const { threadId, title, link, itemCount = 0 } = read.thread;
   const laterPage =
     input.itemId !== undefined ||
@@ -1765,18 +1775,13 @@ function timelineItemWithin(
 ): OrchestratorMcpThreadTimelineItem {
   const compactInput = { ...input, omitArgs: true };
   const withoutArgs = timelineItem(compactInput);
-  if (jsonBytes(withoutArgs) <= maxBytes) return withoutArgs;
+  if (itemBytes(withoutArgs) <= maxBytes) return withoutArgs;
   const longestText = (title: string | null) => {
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
     const withText = (maxChars: number) => ({
       ...timelineItem({ ...compactInput, maxChars }),
       title,
     });
-    const chars = longestFitting(2, input.maxChars - 1, (n) => jsonBytes(withText(n)) <= maxBytes);
-=======
-    const withText = (maxChars: number) => ({ ...timelineItem({ ...input, maxChars }), title });
     const chars = longestFitting(2, input.maxChars - 1, (n) => itemBytes(withText(n)) <= maxBytes);
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     return withText(Math.max(chars, 1));
   };
   const item = longestText(input.row.item.title);
@@ -1802,27 +1807,17 @@ function timelineItemsWithinBudget(
   envelope: Omit<OrchestratorMcpThreadReadResult, "items">,
   inputs: ReadonlyArray<Parameters<typeof timelineItem>[0]>,
   newestFirst: boolean,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-  maxResultBytes = THREAD_RESULT_MAX_BYTES,
-=======
   pageFor: (read: OrchestratorMcpThreadReadResult) => OrchestratorMcpThreadReadPage,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+  maxResultBytes = THREAD_RESULT_MAX_BYTES,
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
   if (!Number.isFinite(maxResultBytes)) {
     return { items: inputs.map(timelineItem), start: 0 };
   }
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-  const budget = Math.max(
-    maxResultBytes - jsonBytes({ ...envelope, items: [] }),
-    maxResultBytes / 2,
-  );
-=======
   const emptyBytes = jsonBytes(pageFor({ ...envelope, items: [] }));
-  const budget = Math.max(THREAD_RESULT_MAX_BYTES - emptyBytes, THREAD_RESULT_MAX_BYTES / 2);
+  const budget = Math.max(maxResultBytes - emptyBytes, maxResultBytes / 2);
   const itemBytes = (item: OrchestratorMcpThreadTimelineItem) =>
     jsonBytes(pageFor({ ...envelope, items: [item] }).items[0]);
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   const items: Array<OrchestratorMcpThreadTimelineItem> = [];
   let bytes = 0;
   for (const input of newestFirst ? inputs.toReversed() : inputs) {
@@ -4584,11 +4579,8 @@ const make = Effect.gen(function* () {
           ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
         })),
         newestFirst,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-        options?.maxResultBytes,
-=======
         pageFor,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+        options?.maxResultBytes,
       );
       const page = timeline.items.slice(start, start + items.length);
       const returnedRunIds = new Set(
@@ -4812,7 +4804,14 @@ const make = Effect.gen(function* () {
         const child = yield* threadManagement
           .getThreadRecords(
             input.threadId,
-            ["runs", "messages", "contextTransfers", "subagents", "providerThreads"],
+            [
+              "runs",
+              "messages",
+              "contextTransfers",
+              "subagents",
+              "providerThreads",
+              "backgroundJobs",
+            ],
             { messageRoles: ["user"], omitSettledSubagents: true },
           )
           .pipe(Effect.mapError(threadManagementFailure));

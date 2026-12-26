@@ -23,14 +23,7 @@ import {
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
-import {
-  IDLE_COMPACTING_LABELS,
-  IDLE_COMPACTION_TITLES,
-} from "@t3tools/client-runtime/user-message";
 import type { CutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
@@ -96,15 +89,9 @@ import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-import { type HtmlRenderReference, htmlRenderReferencesEqual } from "@t3tools/shared/htmlRender";
-import { type McpAppReference, mcpAppReferencesEqual } from "@t3tools/shared/mcpApp";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-=======
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";

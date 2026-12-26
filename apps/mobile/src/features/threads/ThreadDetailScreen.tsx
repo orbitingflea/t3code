@@ -1,8 +1,5 @@
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import { SIDEBAR_HIDDEN_COPY } from "@t3tools/client-runtime/fork/copy";
-=======
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";

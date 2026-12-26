@@ -891,14 +891,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "auto-settle-inactive-threads",
     title: AUTO_HIDE_COPY.inactive,
     to: "/settings/threads",
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
     searchTerms: [
       msg("sidebar inactivity days no activity automatically"),
       AUTO_HIDE_COPY.searchTerms,
     ],
-=======
-    searchTerms: [msg("Auto-settle"), msg("sidebar inactivity days no activity automatically")],
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -913,14 +909,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "auto-settle-merged-threads",
     title: AUTO_HIDE_COPY.merged,
     to: "/settings/threads",
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
     searchTerms: [
       msg("pull request merge closed automatically sidebar"),
       AUTO_HIDE_COPY.searchTerms,
     ],
-=======
-    searchTerms: [msg("Auto-settle"), msg("pull request merge closed automatically sidebar")],
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },

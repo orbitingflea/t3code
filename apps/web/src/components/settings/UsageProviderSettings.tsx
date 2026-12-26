@@ -13,25 +13,25 @@ import { useState } from "react";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { UsageLimitSourceDialog, type UsageSourceTarget } from "./AddUsageLimitSourceDialog";
 import {
   QuotaPoolSettingsAction,
   quotaPoolKindLabel,
 } from "../../fork/quotaPool/QuotaPoolSettingsAction";
-=======
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { UsageLimitSourceDialog, type UsageSourceTarget } from "./AddUsageLimitSourceDialog";
 import {
   RemoveSettingsItemDialog,
   SettingsItemRow,
   useSaveEnvironmentSettings,
 } from "./SettingsItemRow";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-const KIND_ICONS = { cliproxy: NetworkIcon, http: LinkIcon };
+const KIND_ICONS: Record<UsageSourceKind, typeof NetworkIcon> = {
+  cliproxy: NetworkIcon,
+  http: LinkIcon,
+  pool: NetworkIcon,
+};
 
 /** Rows that list, add, edit, and remove the places one environment reads usage limits from. */
 export function UsageProviderSettings({
@@ -68,74 +68,33 @@ export function UsageProviderSettings({
         description={gt`Other places to read subscription limits from. They show in Usage → Limits.`}
         headerAction={
           !readOnly ? (
-            <Menu>
-              <MenuTrigger render={<Button size="xs" variant="outline" />}>
-                <PlusIcon className="size-3" aria-hidden />
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-                <T>Add hub</T>
-              </Button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Menu>
+                <MenuTrigger render={<Button size="xs" variant="outline" />}>
+                  <PlusIcon className="size-3" aria-hidden />
+                  <T>Add source</T>
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {kinds.map(({ kind, description }) => {
+                    const Icon = KIND_ICONS[kind];
+                    return (
+                      <MenuItem key={kind} onClick={() => setEditing({ kind, saved: null })}>
+                        <Icon aria-hidden />
+                        <span className="grid py-0.5">
+                          <span>{usageSourceKindLabel(kind, m)}</span>
+                          <span className="text-xs text-muted-foreground">{description}</span>
+                        </span>
+                      </MenuItem>
+                    );
+                  })}
+                </MenuPopup>
+              </Menu>
               <QuotaPoolSettingsAction
                 environmentId={environmentId}
                 environmentLabel={environmentLabel}
                 sources={sources}
               />
-              <Button size="xs" variant="outline" onClick={() => setAdding("http")}>
-                <PlusIcon className="size-3" aria-hidden />
-                <T>Add HTTP source</T>
-              </Button>
             </div>
-          ) : null
-        }
-      >
-        {entries.length === 0 ? (
-          <SettingsRow title={gt`No usage sources configured.`} />
-        ) : (
-          entries.map(([id, source]) => {
-            const kindLabel =
-              quotaPoolKindLabel(source.kind) ?? usageSourceKindLabel(source.kind, m);
-            const label = source.label?.trim() || source.url;
-            return (
-              <SettingsRow
-                key={id}
-                title={
-                  <span dir={label === source.url ? undefined : textDirection(label)}>{label}</span>
-                }
-                description={
-                  <span className="break-all">
-                    {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}
-                    {label !== source.url ? ` · ${source.url}` : ""}
-                  </span>
-                }
-                control={
-                  !readOnly ? (
-                    <RemoveUsageProviderButton
-                      label={label}
-                      onConfirm={() => updateSettings({ usageLimitSources: { [id]: null } })}
-                    />
-                  ) : null
-                }
-              />
-            );
-          })
-        )}
-=======
-                <T>Add source</T>
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {kinds.map(({ kind, description }) => {
-                  const Icon = KIND_ICONS[kind];
-                  return (
-                    <MenuItem key={kind} onClick={() => setEditing({ kind, saved: null })}>
-                      <Icon aria-hidden />
-                      <span className="grid py-0.5">
-                        <span>{usageSourceKindLabel(kind, m)}</span>
-                        <span className="text-xs text-muted-foreground">{description}</span>
-                      </span>
-                    </MenuItem>
-                  );
-                })}
-              </MenuPopup>
-            </Menu>
           ) : null
         }
       >
@@ -146,6 +105,7 @@ export function UsageProviderSettings({
           const id = UsageLimitSourceId.make(key);
           const name = usageSourceName(source);
           const Icon = KIND_ICONS[source.kind];
+          const kindLabel = quotaPoolKindLabel(source.kind) ?? usageSourceKindLabel(source.kind, m);
           return (
             <SettingsItemRow
               key={id}
@@ -155,7 +115,7 @@ export function UsageProviderSettings({
               name={name}
               detail={
                 <>
-                  {usageSourceKindLabel(source.kind, m)} · <bdi dir="ltr">{source.url}</bdi>
+                  {kindLabel} · <bdi dir="ltr">{source.url}</bdi>
                 </>
               }
               problem={
@@ -171,7 +131,6 @@ export function UsageProviderSettings({
             />
           );
         })}
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
       </SettingsSection>
       {editing !== null && !readOnly ? (
         <UsageLimitSourceDialog

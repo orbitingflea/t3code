@@ -35,12 +35,9 @@ export interface ProjectThreadStartTurnSpec {
   readonly startFromOrigin: boolean;
   /** Tracked repositories a new worktree takes, by path; absent leaves the choice to the server. */
   readonly worktreeRepositories?: ReadonlyArray<string>;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   readonly chat?: boolean;
-=======
   /** The group the new thread starts in. */
   readonly group?: ThreadGroup;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 }
 
 export function buildProjectThreadStartTurnInput(
@@ -77,11 +74,8 @@ export function buildProjectThreadStartTurnInput(
         branch: spec.branch,
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
         ...(spec.chat === undefined ? {} : { chat: spec.chat }),
-=======
         ...(spec.group ? { group: spec.group } : {}),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
       },
       ...(isWorktree
         ? {

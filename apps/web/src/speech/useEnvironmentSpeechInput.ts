@@ -129,15 +129,14 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   readonly attachAudioOnCancel?: boolean | undefined;
   readonly retryFailedAudio?: boolean | undefined;
   readonly attachAudio?:
-    | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
-=======
-  readonly attachAudio?:
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+        signal: AbortSignal,
+      ) => Promise<void>)
     | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
@@ -526,41 +525,35 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       attachOnCancel: rawAudio && latestRef.current.input.attachAudioOnCancel === true,
       retryFailedRecording: rawAudio && latestRef.current.input.retryFailedAudio === true,
       attachRecording: rawAudio
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-        ? async (wav, signal) => {
-            const attach = live()
-              ? !latestRef.current.input.disabled
-                ? latestRef.current.input.attachAudio
-                : undefined
-              : persistent && persistent.readStoredText() !== null
-                ? persistent.attachStoredAudio
-                : undefined;
-            if (!attach) {
+        ? (wav, signal) => {
+            // The recording has ended: what joins the draft while it is read goes behind it.
+            const addition = beginAttachmentAddition();
+            const attach = async () => {
+              if (live()) {
+                const current = latestRef.current.input;
+                if (current.disabled || !current.attachAudio) {
+                  throw new VoiceTranscriptionError({
+                    code: "unavailable",
+                    ...translatableMessage(msg("This draft is no longer available.")),
+                  });
+                }
+                await current.attachAudio(wav, addition, signal);
+                return;
+              }
+              if (
+                persistent &&
+                persistent.readStoredText() !== null &&
+                persistent.attachStoredAudio
+              ) {
+                await persistent.attachStoredAudio(wav, signal);
+                return;
+              }
               throw new VoiceTranscriptionError({
                 code: "unavailable",
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
-            }
-            await attach(wav, signal);
-=======
-        ? (uri, { signal }) => {
-            // The recording has ended: what joins the draft while it is read goes behind it.
-            const addition = beginAttachmentAddition();
-            const attach = async () => {
-              const response = await fetch(uri, { signal });
-              const samples = new Float32Array(await response.arrayBuffer());
-              signal.throwIfAborted();
-              const current = latestRef.current.input;
-              if (!live() || current.disabled || !current.attachAudio) {
-                throw new VoiceTranscriptionError({
-                  code: "unavailable",
-                  ...translatableMessage(msg("This draft is no longer available.")),
-                });
-              }
-              await current.attachAudio(encodeSpeechWav(samples), addition);
             };
             return attach().finally(() => endAttachmentAddition(addition));
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
           }
         : null,
       label: latestRef.current.input.label ?? null,

@@ -40,11 +40,8 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import { AUTO_HIDE_COPY } from "~/fork/forkCopy";
-=======
 import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { useNotificationMode } from "./useNotificationMode";
 

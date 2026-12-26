@@ -4,11 +4,8 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
-=======
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,

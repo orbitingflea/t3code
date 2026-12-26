@@ -24,13 +24,8 @@ import { useSyncExternalStore } from "react";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
-=======
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   dictationEnabledAtom,

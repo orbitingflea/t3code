@@ -4450,6 +4450,9 @@ export const layerWithOptions = (
                         ...(resumeNativeThreadId === undefined
                           ? {}
                           : { initialNativeThreadId: resumeNativeThreadId }),
+                        ...(input.requireExistingSession === true
+                          ? { requireExistingSession: true }
+                          : {}),
                         ...(resumeItemIdentityVersion !== undefined
                           ? { initialProviderItemIdentityVersion: resumeItemIdentityVersion }
                           : input.initialProviderItemIdentityVersion === undefined
@@ -4471,31 +4474,7 @@ export const layerWithOptions = (
                 closeInnerScope: (innerScope, reason) =>
                   closeScopeWithin(innerScope, {
                     providerSessionId: input.providerSessionId,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
                     reason,
-=======
-                    modelSelection: input.modelSelection,
-                    runtimePolicy: input.runtimePolicy,
-                    initialTurnAllowsPromptSuggestions:
-                      input.initialTurnAllowsPromptSuggestions === true,
-                    promptSuggestions: promptSuggestionsEnabled,
-                    backgroundCompaction: backgroundCompactionEnabled,
-                    ...(input.resumeFromSession === undefined
-                      ? {}
-                      : { resumeFromSession: input.resumeFromSession }),
-                    ...(input.initialNativeThreadId === undefined
-                      ? {}
-                      : { initialNativeThreadId: input.initialNativeThreadId }),
-                    ...(input.requireExistingSession === true
-                      ? { requireExistingSession: true }
-                      : {}),
-                    ...(input.initialProviderItemIdentityVersion === undefined
-                      ? {}
-                      : {
-                          initialProviderItemIdentityVersion:
-                            input.initialProviderItemIdentityVersion,
-                        }),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
                   }),
               }).pipe(
                 // Bound scope close after cleanup; a wedged finalizer must not hold the open lock or interrupter.

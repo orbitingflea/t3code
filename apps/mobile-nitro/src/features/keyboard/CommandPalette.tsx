@@ -126,11 +126,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   system: "cpu",
-=======
   wrapped: "star",
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",

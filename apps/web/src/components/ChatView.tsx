@@ -2783,11 +2783,9 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   const voiceCreateBlockReason = isPreparingWorktree
     ? null
     : getForkDraftCreateBlockReason(draftThread, sendEnvMode === "worktree" && !activeWorktreePath);
-=======
   const prepareWorktreeOnEdit = useStableCallback(() => {
     if (!isLocalDraftThread || sendEnvMode !== "worktree" || activeWorktreePath) return;
     createWorktreeWhileTyping(
@@ -2799,7 +2797,6 @@ export default function ChatView(props: ChatViewProps) {
       startFromOrigin,
     );
   });
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({
     choices: worktreeRepositoryChoices.choices,

@@ -30,10 +30,11 @@ const makeThreadRead = (options?: { readonly maxResultBytes?: number }) =>
         return yield* service.readThread(scope, input, options);
       }),
     ),
-    (_input, _environmentId, read) =>
-      Effect.map(groupsHidden, (hidden) =>
-        hidden ? { ...read, thread: withoutGroup(read.thread) } : read,
-      ),
+    (input, _environmentId, read) =>
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) => {
+        const page = OrchestratorMcpService.threadReadPageFor(scope, input, read);
+        return scope.threadGroups === true ? page : { ...page, thread: withoutGroup(page.thread) };
+      }),
   );
 
 const UNMATCHED_WAIT_CODES = {
@@ -218,24 +219,7 @@ const handlers = {
         }),
       })),
   ),
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   t3_thread_read: makeThreadRead(),
-=======
-  t3_thread_read: McpToolAccess.afterForwarding(
-    McpToolAccess.readsHistory((input) =>
-      Effect.gen(function* () {
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.readThread(scope, input);
-      }),
-    ),
-    (input, _environmentId, read) =>
-      Effect.map(McpInvocationContext.McpInvocationContext, (scope) => {
-        const page = OrchestratorMcpService.threadReadPageFor(scope, input, read);
-        return scope.threadGroups === true ? page : { ...page, thread: withoutGroup(page.thread) };
-      }),
-  ),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   t3_thread_update: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>

@@ -125,14 +125,9 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import { restoreCodeScroll, trackCodeScroll } from "~/fork/previewPositionStorage";
-import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
-=======
 import { markdownPieces } from "./markdownPieces";
-import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
@@ -779,14 +774,6 @@ interface FileRevealState {
   revealedScrollTop: number | null;
 }
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
-const codeScrollPositions = createPositionMemory<{
-  scrollTop: number;
-  handledRequestId: number | null;
-}>();
-
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 function useFileLineReveal(
   relativePath: string | null,
   positionKey: string | null,
@@ -800,17 +787,10 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
-    const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
       ...restoreCodeScroll(positionKey, revealLine, revealRequestId),
-=======
-      handledRequestId: saved?.handledRequestId ?? null,
-      latestRequestId: saved?.handledRequestId ?? null,
-      scrollTop: saved?.scrollTop ?? 0,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
       scrollContainer: null,
       restoreFrameId: null,
       revealedScrollTop: null,
@@ -836,19 +816,11 @@ function useFileLineReveal(
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-      // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
-=======
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
       }
-      codeScrollPositions.set(positionKey, {
-        scrollTop: state.scrollTop,
-        handledRequestId: state.handledRequestId,
-      });
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;

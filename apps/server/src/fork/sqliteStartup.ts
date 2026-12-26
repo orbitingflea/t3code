@@ -272,6 +272,82 @@ const ensureVoiceTranscriptIndex = Effect.fn("ForkSqliteStartup.ensureVoiceTrans
   },
 );
 
+export const ensureWorkflowWaitIndexes = Effect.fn("ForkSqliteStartup.ensureWorkflowWaitIndexes")(
+  function* (sql: SqlClient.SqlClient) {
+    const waitsTable = yield* sql`
+      SELECT 1 FROM sqlite_schema
+      WHERE type = 'table' AND name = 'workflow_waits'
+    `;
+    if (waitsTable.length === 0) return;
+
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS workflow_waits_open_deadline
+      ON workflow_waits (deadline)
+      WHERE signalled_at IS NULL AND deadline IS NOT NULL
+    `;
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS workflow_waits_open_requests
+      ON workflow_waits (opened_at, run_id, name)
+      WHERE signalled_at IS NULL AND request_json IS NOT NULL
+    `;
+  },
+);
+
+const ensureRuntimeScanPartialIndexes = Effect.fn(
+  "ForkSqliteStartup.ensureRuntimeScanPartialIndexes",
+)(function* (sql: SqlClient.SqlClient) {
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema
+    WHERE type = 'table'
+      AND name IN (
+        'orchestration_v2_projection_provider_sessions',
+        'orchestration_v2_projection_provider_threads',
+        'orchestration_v2_projection_subagents',
+        'orchestration_v2_projection_nodes'
+      )
+  `;
+  const present = new Set(tables.map((row) => row.name));
+
+  if (present.has("orchestration_v2_projection_provider_sessions")) {
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_sessions_live_idx
+      ON orchestration_v2_projection_provider_sessions(status, provider_session_id, thread_id)
+      WHERE status <> 'stopped'
+    `;
+  }
+  if (present.has("orchestration_v2_projection_provider_threads")) {
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_threads_active_idx
+      ON orchestration_v2_projection_provider_threads(thread_id, owner_node_id, provider_thread_id)
+      WHERE status = 'active'
+    `;
+  }
+  if (present.has("orchestration_v2_projection_subagents")) {
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_live_native_idx
+      ON orchestration_v2_projection_subagents(thread_id, status)
+      WHERE origin = 'provider_native'
+        AND status IN ('pending', 'running', 'waiting')
+    `;
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_owed_delivery_idx
+      ON orchestration_v2_projection_subagents(
+        thread_id, origin, run_id, subagent_id, status, completion_delivery_state
+      )
+      WHERE status IN ('completed', 'interrupted', 'failed', 'cancelled')
+        AND completion_delivery_state IN ('claimed', 'pending')
+    `;
+  }
+  if (present.has("orchestration_v2_projection_nodes")) {
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_nodes_rebuilt_step_idx
+      ON orchestration_v2_projection_nodes(node_id, run_id, root_node_id, status, kind)
+      WHERE kind IN ('tool_call', 'assistant_message', 'reasoning')
+        AND status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+    `;
+  }
+});
+
 export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
@@ -281,6 +357,8 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* cleanupLegacyFyiIndex(sql);
   yield* expireLegacyChatGuestShares(sql);
   yield* ensureVoiceTranscriptIndex(sql);
+  yield* ensureWorkflowWaitIndexes(sql);
+  yield* ensureRuntimeScanPartialIndexes(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
   yield* backfillVoiceMessageSearchText(sql);
   yield* syncMessageSearchTriggers(sql);

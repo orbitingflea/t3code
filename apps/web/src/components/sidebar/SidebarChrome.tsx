@@ -345,9 +345,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
           {!hiddenEntries.includes("system") ? <SidebarSystemMonitorItem /> : null}
-=======
           <SidebarUtilityItem
             icon={
               <>
@@ -363,7 +361,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Wrapped 2026`}
             onClick={handleWrappedClick}
           />
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
         </>
       )}
       <SidebarThreadUndoNotice />

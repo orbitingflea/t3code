@@ -11,19 +11,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import {
   antigravityConversationSegments,
   resolveAntigravityConversationRoot,
   type AntigravityStateLocation,
 } from "../../fork/antigravityCliRuntime/antigravityStateContainer.ts";
 import { antigravityTransportTimeoutFailure } from "../../fork/antigravityCliRuntime/antigravityTransportTimeout.ts";
-import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath } from "./AntigravityProfilePaths.ts";
-=======
 import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+import { antigravityManagedPath } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
 const USER_INPUT_STEP_TYPE = 14;

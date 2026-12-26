@@ -15,6 +15,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import * as Sqlite from "./persistence/Sqlite.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import {
@@ -935,8 +936,6 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
   it.live(
     "prunes many deleted threads' refs in a repository whose ref listing exceeds the output limit",
     () =>
@@ -1039,7 +1038,6 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -2966,8 +2964,6 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
   it.live("follows a branch switched while nothing watched the worktree", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -3031,7 +3027,6 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   it.live("keeps a branch's merge autostash when git status is clean", () =>
     runCleanupTest(
       Effect.gen(function* () {

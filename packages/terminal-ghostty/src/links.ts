@@ -43,13 +43,9 @@ const FIRST_CHAR = String.raw`[${WORD}${CJK_LINK_CHARS}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}${CJK_LINK_CHARS}.~@$+\-/\\])`;
 // Route folders such as `[id]` and `(home)` are part of a path; `a.ts[4]` and `a.ts(3,7)` are not.
 const ROUTE_PART = String.raw`(?:\[{1,2}[${WORD}.\-]+\]{1,2}(?=[${WORD}./\\\-])|\([${WORD}.\-]+\)(?=[/\\]))`;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-const PATH_CHAR = String.raw`(?:[${WORD}${CJK_LINK_CHARS}.~@$+\-#=%]|${ROUTE_PART})`;
-=======
 // Next.js puts `(.)`, `(..)` or `(...)` in front of the folder name of an intercepting route.
 const INTERCEPT = String.raw`(?:(?:\(\.{1,3}\)){1,9}(?=[${WORD}\-([]))?`;
-const PATH_CHAR = String.raw`(?:[${WORD}.~@$+\-#=%]|${ROUTE_PART})`;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+const PATH_CHAR = String.raw`(?:[${WORD}${CJK_LINK_CHARS}.~@$+\-#=%]|${ROUTE_PART})`;
 const LINE_AND_COLUMN = String.raw`(?::\d+){0,2}`;
 // `dir/file`, `/dir`, `~/dir`, `../..` or `C:\dir`, or a lone `file.ext` that a position follows.
 const PATH_PATTERN = new RegExp(

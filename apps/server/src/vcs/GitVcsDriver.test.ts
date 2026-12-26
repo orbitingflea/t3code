@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
 
 import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
@@ -21,6 +22,7 @@ import { GitCommandError } from "@t3tools/contracts/git";
 import { type VcsError, VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
+import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -2283,8 +2285,6 @@ it.effect("GitVcsDriver reads an absent checkpoint ref as absent despite a Git w
     assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef }));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
 
 const gitCommandCount = (operation: string, outcome: string) =>
   Metric.value(
@@ -2629,4 +2629,3 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
 );
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8

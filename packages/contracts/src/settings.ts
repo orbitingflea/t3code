@@ -979,12 +979,8 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("default" as const)),
       Schema.annotateKey({
         title: "Compact idle threads",
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
         description:
           "When to compact a large idle thread: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
-=======
-        description: "For idle threads over 200,000 tokens.",
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
         providerSettingsForm: {
           control: "select",
           options: INSTANCE_IDLE_COMPACTION_MODES,

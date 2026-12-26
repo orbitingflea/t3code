@@ -138,12 +138,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by servers that honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   /** Sent by Linux servers, which honor the reflinkWorktrees setting. */
   reflinkWorktrees: Schema.optionalKey(Schema.Boolean),
-=======
   createWorktreeAhead: Schema.optionalKey(Schema.Boolean),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),

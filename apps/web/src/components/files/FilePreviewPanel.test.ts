@@ -212,13 +212,12 @@ describe("document preview contents", () => {
                   },
                 },
                 {
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
                   output_type: "error",
                   ename: "ZeroDivisionError",
                   evalue: "division by zero",
                   traceback: [],
                 },
-=======
+                {
                   data: {
                     "text/plain": "<IPython.core.display.Markdown object>",
                     "text/markdown": "**saved markdown**",
@@ -255,7 +254,6 @@ describe("document preview contents", () => {
                   data: { "text/plain": "\u001b]0;Analysis\u0007Finished\u001b]2;x\u001b\\" },
                 },
                 { output_type: "stream", name: "stdout", text: "\u001b]0;Run\u0007Streamed" },
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
               ],
             },
           ],
@@ -272,10 +270,7 @@ describe("document preview contents", () => {
           source: "print(42)",
           outputs: [
             { kind: "text", text: "42\n" },
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
             { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
             { kind: "html", text: "<b>Results</b>" },
             {
               kind: "image",
@@ -283,9 +278,7 @@ describe("document preview contents", () => {
               fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
             { kind: "text", text: "ZeroDivisionError: division by zero" },
-=======
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },
@@ -300,7 +293,6 @@ describe("document preview contents", () => {
             { kind: "text", text: "Next" },
             { kind: "text", text: "Finished" },
             { kind: "text", text: "Streamed" },
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
           ],
         },
       ],

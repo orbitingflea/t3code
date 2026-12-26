@@ -12142,10 +12142,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (input.status === "completed" && input.context.appContextOffered !== undefined) {
             deliveredAppContext.set(input.context.nativeThreadId, input.context.appContextOffered);
           }
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-          // A live Claude still runs a steer queued at a completed result. One dropped by Stop, or
-          // whose process exited, was not read, so the orchestrator sends it as the next turn.
-=======
           // Stop can close the SDK stream after Claude absorbed the steer into the
           // conversation but before its result echoes the uuid. Resume keeps that input.
           if (requested.status === "interrupted" && input.context.pendingSteers.size > 0) {
@@ -12160,7 +12156,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A live Claude still runs a steer queued at a completed result, and Stop drops them unread
           // with a notice below. A steer whose process exited stays pending: nothing can read it now,
           // so the orchestrator sends it as the next turn.
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
           const droppedSteers = [...input.context.pendingSteers];
           input.context.pendingSteers.clear();
           const currentQuery = yield* Ref.get(queryContext);
@@ -18825,23 +18820,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (source === undefined) return null;
             const cutPoint = claudeCompactionCutPoint(source.entries);
             if (cutPoint === undefined) return null;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-            const prepared = yield* Effect.acquireRelease(
-              queryRunner
-                .forkSession({
-                  sessionId: sourceNativeThreadId,
-                  options: { upToMessageId: cutPoint, title: CLAUDE_COMPACTION_TITLE },
-                  environment: hostEnvironmentForReads,
-                  threadId,
-                  providerSessionId: input.providerSessionId,
-                })
-                .pipe(
-                  Effect.map((forked) => ({
-                    nativeThreadId: forked.sessionId,
-                    sourceNativeThreadId,
-                    cutPoint,
-                  })),
-=======
             const projectDir = path.dirname(source.path);
             const scope = yield* Effect.scope;
             const prepared = yield* Effect.gen(function* () {
@@ -18854,7 +18832,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   // Windows refuses while another program holds a file.
                   Effect.retry({ times: 1, schedule: Schedule.spaced("1 second") }),
                   Effect.ignore({ log: "Warn" }),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
                 ),
               );
               const copyDir = path.join(home, "projects", "c");
@@ -18871,7 +18848,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   title: CLAUDE_COMPACTION_TITLE,
                   readHead: false,
                 },
-                environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
+                environment: { ...hostEnvironmentForReads, CLAUDE_CONFIG_DIR: home },
                 threadId,
                 providerSessionId: input.providerSessionId,
               });
@@ -19119,7 +19096,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return false;
           }),
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
           isRolloverSafe: Effect.gen(function* () {
             const current = yield* Ref.get(activeTurn);
             if (
@@ -19139,11 +19115,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if ((yield* Ref.get(queryContext))?.stopping === true) return false;
             return (yield* Ref.get(pendingRuntimeRequests)).size === 0;
           }),
-=======
           holdsSkillHooks: Ref.get(queryContext).pipe(
             Effect.map((live) => live !== null && !hasClaudeQueryEnded(live) && live.hasSkillHooks),
           ),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
           hasPendingBackgroundWorkForThread,
           owesBackgroundWake: Effect.fnUntraced(function* (providerThread) {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;

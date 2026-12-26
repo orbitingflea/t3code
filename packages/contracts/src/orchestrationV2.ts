@@ -3284,11 +3284,8 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   lastHiddenAt: Schema.optional(Schema.DateTimeUtcFromString),
-=======
   lastResultAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtcFromString).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),

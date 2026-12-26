@@ -30,17 +30,13 @@ import {
 } from "@t3tools/shared/markdownHast";
 
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import {
   forkHast,
   forkRenderOptions,
   forkSource,
   type ForkWordsOptions,
 } from "../fork/forkMarkdown";
-import { rehypeHeadingIds } from "../components/chat/markdownFragments";
-=======
 import { createHeadingIds, rehypeHeadingIds } from "../components/chat/markdownFragments";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 import { setBareLinkMeasure } from "@t3tools/shared/markdownClipboard";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
@@ -1965,17 +1961,9 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 function wordsOptions(options: WordsHastOptions): RenderOptions {
   const { extensions } = options;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-  const written = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
-  const mathEnabled = options.math && !extensions.userMessage;
-  const text = forkSource(written, mathEnabled ? markdownMathRanges : null);
-  const renderOptions: RenderOptions = {
-    math: mathEnabled,
-=======
   const math = options.math && !extensions.userMessage;
   return {
     math,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
     // escaped brackets, so change request bodies keep them as text.
     texDelimiters: math && !extensions.changeRequest,
@@ -2042,8 +2030,9 @@ function chatHast(tree: Root, walk: Walk): Root {
 
 export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const { extensions } = options;
-  const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
+  const written = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
   const renderOptions = wordsOptions(options);
+  const text = forkSource(written, renderOptions.math === true ? markdownMathRanges : null);
   const insights = options.insights ? insightSource(text, renderOptions) : null;
   const source = insights?.source ?? text;
   const walk = walks(source, options, renderOptions, insights?.marker)();

@@ -519,10 +519,6 @@ const migrationEntries = [
   ],
   [181, "RefreshEscapeSearchText", () => import("./Migrations/181_RefreshEscapeSearchText.ts")],
   [182, "WorkflowStepMessage", () => import("./Migrations/182_WorkflowStepMessage.ts")],
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-  [183, "WorkflowWaitIndexes", () => import("./Migrations/183_WorkflowWaitIndexes.ts")],
-  [184, "RuntimeScanPartialIndexes", () => import("./Migrations/184_RuntimeScanPartialIndexes.ts")],
-=======
   [
     183,
     "DeletedThreadCleanupClaims",
@@ -535,7 +531,6 @@ const migrationEntries = [
   ],
   [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
   [186, "ResumingMessageIndex", () => import("./Migrations/186_ResumingMessageIndex.ts")],
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

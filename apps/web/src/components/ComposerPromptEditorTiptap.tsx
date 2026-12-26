@@ -215,14 +215,9 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   captureAttachmentInsertion: (markdownOffset?: number) => ComposerAttachmentInsertion | undefined;
-  waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
-=======
-  captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {

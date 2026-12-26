@@ -43,20 +43,6 @@ function systemPlayback(
       speechSynthesis.speak(utterance);
     },
   });
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-  utterance.onend = done;
-  utterance.onerror = () => reject(new Error("The system voice could not read this response."));
-  const listeners = new Set<(word: SpokenWord | null) => void>();
-  let spokenLength = 0;
-  // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
-  utterance.onboundary = (event) => {
-    if (event.name !== "word") return;
-    spokenLength = event.charIndex + event.charLength;
-    const word = spokenWordAt(text, event.charIndex);
-    for (const listener of listeners) listener(word);
-  };
-=======
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   let started = false;
   return {
     play: async () => {
@@ -72,17 +58,14 @@ function systemPlayback(
       utterances.length = 0;
       speech.finish();
     },
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-    // Boundaries give a place in the text, not a time, so both values count characters.
-    getProgress: () => ({
-      playedSeconds: spokenLength,
-      totalSeconds: text.replace(/[^\p{L}\p{N}]+$/u, "").length,
-    }),
-=======
     finished: speech.finished,
     position: speech.position,
     words: speech.words,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+    // Boundaries give a place in the text, not a time, so both values count characters.
+    getProgress: () => ({
+      playedSeconds: speech.position(),
+      totalSeconds: text.replace(/[^\p{L}\p{N}]+$/u, "").length,
+    }),
   };
 }
 

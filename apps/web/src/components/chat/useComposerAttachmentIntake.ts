@@ -117,11 +117,11 @@ export function useComposerAttachmentIntake(input: {
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
   readonly addComposerFilesToDraft: (
     files: ComposerFileAttachment[],
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
-=======
-    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+    options?: {
+      readonly allowDuplicates?: boolean;
+      readonly appendReference?: boolean;
+      readonly addition?: AttachmentAddition;
+    },
   ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;

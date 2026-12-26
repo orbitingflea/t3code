@@ -721,6 +721,18 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (ACTIVE_RUN_STATUSES as ReadonlyArray<OrchestrationV2Run["status"]>).includes(run.status);
 }
 
+function isTerminalRunStatus(
+  status: OrchestrationV2Run["status"],
+): status is "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back" {
+  return (
+    status === "completed" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "interrupted" ||
+    status === "rolled_back"
+  );
+}
+
 function latestRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | undefined {
@@ -1456,11 +1468,6 @@ const make = Effect.gen(function* () {
         anchorRun = current;
       }
       targetRunId = current.id;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-      const run = latestRestartContinuation(chain, current);
-      const terminal = isOrchestrationV2TerminalRunStatus(run.status);
-      const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
-=======
       // A named wait follows only the continuations that carry on that run's own work.
       const followed = new Set([current.id]);
       const follows = (source: OrchestrationV2Run) =>
@@ -1481,7 +1488,6 @@ const make = Effect.gen(function* () {
         input.runId === undefined
           ? latest
           : withOwnLostWork(latest, (runId) => followed.has(runId));
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
       if (pending) watchContinuation(run);
       // The turn can end before an unread steer is requeued. Check ownership last so
       // a requeue committed during the delivery check cannot pass for a read steer.

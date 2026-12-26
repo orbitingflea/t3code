@@ -61,14 +61,10 @@ const REVEAL_CONTEXT_LINES = 10;
  * positioned once it does. A reveal belongs to the diff it was asked of, so a viewer remounted for
  * another diff scope, which no longer holds the file, drops it.
  */
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-function createCodeViewFileReveal() {
-=======
 export function createCodeViewFileReveal(
   commit?: () => void,
   afterDraw: (run: () => void) => void = (run) => run(),
 ) {
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   let viewer: FileRevealHandle | null = null;
   let detachedInstance: object | undefined;
   let pending: {

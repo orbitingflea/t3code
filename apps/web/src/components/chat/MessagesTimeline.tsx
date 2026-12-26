@@ -596,16 +596,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   const readerLineRef = useRef<TimelineReaderLine | null>(null);
 
-  const preserveDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
-    const list = listRef.current;
-    if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
-    list.cancelScroll();
-    list.anchorVisibleContent({ key: anchorKey });
-  };
-=======
   const preserveDisclosurePosition = useStableCallback(
     (anchorKey: string, pauseLiveFollow = false) => {
       const list = listRef.current;
@@ -617,7 +609,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onToggleWorkEntry = useStableCallback((anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
   });
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {

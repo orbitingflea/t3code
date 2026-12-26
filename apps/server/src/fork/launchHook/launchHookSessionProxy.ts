@@ -1777,6 +1777,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         if (runtime?.hasPendingBackgroundWork === undefined) return false;
         return yield* runtime.hasPendingBackgroundWork;
       }),
+      holdsSkillHooks: Effect.suspend(
+        () => currentRuntime()?.holdsSkillHooks ?? Effect.succeed(false),
+      ),
       idleTimeoutMs: supported.idleTimeoutMs,
       hasRunningDetachedCommand: Effect.suspend(
         () => currentRuntime()?.hasRunningDetachedCommand ?? Effect.succeed(false),
@@ -1790,6 +1793,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       programReplaced: Effect.suspend(
         () => currentRuntime()?.programReplaced ?? Effect.succeed(false),
       ),
+      retireProcess: Effect.suspend(() => currentRuntime()?.retireProcess ?? Effect.void),
       releaseOnNetworkChange: Effect.suspend(() =>
         isRolloverActive()
           ? Effect.succeed(false)
@@ -1993,6 +1997,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       stopSubagent: forwardOptionalThreadMethod(
         (runtime) => runtime.stopSubagent,
         () => Effect.void,
+      ),
+      subagentOutcome: forwardOptionalThreadMethod(
+        (runtime) => runtime.subagentOutcome,
+        () => Effect.undefined,
       ),
       unloadThread: forwardOptionalThreadMethod(
         (runtime) => runtime.unloadThread,

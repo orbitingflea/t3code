@@ -64,15 +64,11 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import {
   THREAD_SNAPSHOT_IDLE_MAX_ENTRIES,
   THREAD_SNAPSHOT_IDLE_TTL_MS,
 } from "./threadRetention.ts";
-=======
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { resolveThreadSyncPhase } from "./threadState.ts";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,

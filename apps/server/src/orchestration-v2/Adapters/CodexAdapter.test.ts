@@ -8,6 +8,7 @@ import {
 import {
   CheckpointId,
   EnvironmentId,
+  MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -15,6 +16,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
@@ -50,14 +52,11 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -1248,8 +1247,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-=======
   it.effect("a skill named only in quoted assistant text does not stop a steer", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
@@ -1509,7 +1506,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";

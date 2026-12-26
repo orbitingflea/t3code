@@ -1760,11 +1760,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const addComposerFilesToDraft = (
     files: ComposerFileAttachment[],
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-    options?: { readonly allowDuplicates?: boolean; readonly appendReference?: boolean },
-=======
-    options?: { readonly allowDuplicates?: boolean; readonly addition?: AttachmentAddition },
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+    options?: {
+      readonly allowDuplicates?: boolean;
+      readonly appendReference?: boolean;
+      readonly addition?: AttachmentAddition;
+    },
   ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
       appendReference: questionAttachmentTarget === null,
@@ -1950,6 +1950,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const attachLiveAudio = (
     wav: Uint8Array<ArrayBuffer>,
     citation: AssistantCitationOccurrence | null,
+    addition?: AttachmentAddition,
   ) =>
     attachRecordedAudio(wav, async (file) => {
       const offset =
@@ -1961,9 +1962,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
       const insertion =
         offset === null ? undefined : composerEditorRef.current?.captureAttachmentInsertion(offset);
-      const { staged } = await stageComposerAttachments([file], { insertion }).finally(() =>
-        insertion?.dispose(),
-      );
+      const { staged } = await stageComposerAttachments([file], {
+        insertion,
+        ...(addition ? { addition } : {}),
+      }).finally(() => insertion?.dispose());
       return staged > 0;
     });
   /** The same for the stored draft, while the composer shows another one; its end is the caret. */
@@ -2635,18 +2637,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-    attachAudio: (wav) => attachLiveAudio(wav, null),
+    attachAudio: (wav, addition) => attachLiveAudio(wav, null, addition),
     attachAudioOnCancel: true,
     retryFailedAudio: true,
-=======
-    attachAudio: async (wav, addition) => {
-      const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file], { addition });
-      if (!staged) throw new Error(gt`Could not finish voice recording.`);
-      saveVoiceRecording(file);
-    },
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
     environmentId,
     projectId: activeProjectId,
     projectName,

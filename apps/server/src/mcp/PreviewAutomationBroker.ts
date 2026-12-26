@@ -779,23 +779,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
         assigned.queue === connection.queue;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
       // The user's browser keeps its own current tab, and the built-in assignment outlives a visit there.
-      if (connection.external === undefined) {
-=======
-      if (!canReuseAssignedTab) {
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+      if (connection.external === undefined && !canReuseAssignedTab) {
         assignments.set(assignmentKey, {
           clientId: connection.clientId,
           connectionId: connection.connectionId,
           queue: connection.queue,
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-          ...(canReuseAssignedTab && assigned.tabId !== undefined ? { tabId: assigned.tabId } : {}),
-          ...(canReuseAssignedTab && assigned.tabSequence !== undefined
-            ? { tabSequence: assigned.tabSequence }
-            : {}),
-=======
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
         });
       }
 

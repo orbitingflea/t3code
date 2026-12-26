@@ -10089,6 +10089,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(deliveredInstructions, new Map());
           yield* Ref.set(deliveredAppContext, new Map());
           yield* Ref.set(compactionMarkers, new Map());
+          promptDelivery.clearAll();
           yield* Ref.set(completedCompactionIds, new Set());
           yield* Ref.set(snapshot, emptySnapshotState());
           yield* endReleasedTools("failed");
@@ -10128,39 +10129,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
             yield* setActiveSessionSetup(candidate);
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-            yield* Ref.set(activeSelection, null);
-            yield* Ref.set(activeInteractionMode, null);
-            yield* Ref.set(deliveredInstructions, new Map());
-            yield* Ref.set(deliveredAppContext, new Map());
-            yield* Ref.set(compactionMarkers, new Map());
-            promptDelivery.clearAll();
-            yield* Ref.set(completedCompactionIds, new Set());
-            yield* Ref.set(snapshot, emptySnapshotState());
-            yield* endReleasedTools("failed");
-            yield* continuationPermit.withPermit(
-              Effect.gen(function* () {
-                yield* Ref.update(continuationGeneration, (value) => value + 1);
-                yield* Ref.set(stoppedRunQuarantine, false);
-                yield* Ref.set(wakeBuffer, []);
-                yield* Ref.set(wakeReports, noWakeReports);
-                yield* Ref.set(continuationRequested, false);
-                yield* Ref.set(detachedUnawaitedTools, new Map());
-                const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
-                if (previousCarryover !== null) {
-                  yield* Effect.forEach(
-                    previousCarryover.subagents,
-                    stopSubagentTranscriptFollower,
-                    { discard: true },
-                  );
-                }
-                yield* stopIdleOutlivingSubagents();
-                yield* Ref.set(lastTurnRoute, null);
-              }),
-            );
-=======
             yield* clearConversationState;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
           },
         );
 
@@ -12103,6 +12072,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(deliveredInstructions, new Map());
           yield* Ref.set(deliveredAppContext, new Map());
           yield* Ref.set(compactionMarkers, new Map());
+          promptDelivery.clearAll();
           yield* Ref.set(completedCompactionIds, new Set());
           yield* Ref.set(snapshot, emptySnapshotState());
           yield* continuationPermit.withPermit(Ref.set(lastTurnRoute, null));
@@ -12314,26 +12284,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     result.stopReason === "cancelled"
                       ? undefined
                       : yield* settle.checkPromptOutcome(result);
+                  const effectiveOutcome =
+                    outcome !== undefined &&
+                    outcome !== "completed" &&
+                    outcome.blankReply === true &&
+                    (yield* allowsBlankReply(
+                      context,
+                      [...context.tools.values()].slice(toolsBefore).at(-1),
+                    ))
+                      ? "completed"
+                      : outcome;
                   const hiddenFailure =
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
                     promptSettlement !== undefined
-                      ? promptSettlement.mergeHiddenFailure(outcome)
-                      : outcome === "completed"
+                      ? promptSettlement.mergeHiddenFailure(effectiveOutcome)
+                      : effectiveOutcome === "completed"
                         ? undefined
-                        : outcome;
+                        : effectiveOutcome;
                   if (hiddenFailure !== undefined) {
                     promptDelivery.invalidateTurnBaseline(context);
                   }
-=======
-                    outcome === "completed" ||
-                    (outcome?.blankReply === true &&
-                      (yield* allowsBlankReply(
-                        context,
-                        [...context.tools.values()].slice(toolsBefore).at(-1),
-                      )))
-                      ? undefined
-                      : outcome;
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
                     hiddenFailure !== undefined &&
@@ -12607,8 +12576,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-            const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
+            let requestedSessionId: string;
+            if (turnInput.providerThread.nativeThreadRef === null) {
+              const prewarmedId = yield* claimPrewarmedSession(turnInput.threadId);
+              if (prewarmedId !== null) {
+                requestedSessionId = prewarmedId;
+              } else {
+                itemIdentityVersion = 2;
+                prepareTerminalEnvironment(
+                  yield* readSessionTerminalEnvironment(turnInput.threadId),
+                );
+                const fresh = yield* startFreshSession(turnInput.threadId);
+                requestedSessionId = fresh.sessionId;
+              }
+            } else {
+              yield* Ref.set(prewarmedSession, null);
+              requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
+            }
             promptDelivery.beginStartingTurn(requestedSessionId);
             const consumedPendingWakeFailure = yield* (
               foregroundIdleController?.consumePendingWakeFailureForTurnStart(
@@ -12643,24 +12627,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               );
               return;
-=======
-            let requestedSessionId: string;
-            if (turnInput.providerThread.nativeThreadRef === null) {
-              const prewarmedId = yield* claimPrewarmedSession(turnInput.threadId);
-              if (prewarmedId !== null) {
-                requestedSessionId = prewarmedId;
-              } else {
-                itemIdentityVersion = 2;
-                prepareTerminalEnvironment(
-                  yield* readSessionTerminalEnvironment(turnInput.threadId),
-                );
-                const fresh = yield* startFreshSession(turnInput.threadId);
-                requestedSessionId = fresh.sessionId;
-              }
-            } else {
-              yield* Ref.set(prewarmedSession, null);
-              requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
             }
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
@@ -12835,11 +12801,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     ...turnInput.providerThread.nativeMetadata,
                     ...rememberedNativeMetadata,
                   };
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
-            const context: ActiveAcpTurn = {
-              input: turnInput,
-              runtime,
-=======
             if (initialNativeMetadata !== null) {
               yield* Ref.update(nativeMetadataBySessionId, (current) =>
                 new Map(current).set(requestedSessionId, initialNativeMetadata),
@@ -12862,7 +12823,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : { ...turnInput, providerThread: resolvedProviderThread };
             const context: ActiveAcpTurn = {
               input: resolvedTurnInput,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
+              runtime,
               providerTurnId,
               nativeThreadId: requestedSessionId,
               nativeTurnId,
@@ -12957,24 +12918,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 discard: true,
               });
             }
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
             // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
-=======
-            yield* Ref.set(activeTurn, context);
-            yield* Ref.set(lastPromptedTurn, context);
-            yield* Ref.set(stoppedRunQuarantine, false);
-            yield* Ref.set(interruptedToolCallIds, null);
-            const runningTurn = providerTurnPayload(context, "running", null);
-            yield* emitProviderEvent({
-              type: "provider_turn.updated",
-              driver,
-              threadId: turnInput.threadId,
-              providerTurn: runningTurn,
-            });
-            const previousProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
-              requestedSessionId,
-            );
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
             const goalCommand =
               (yield* readCapabilities).turns.supportsNativeGoals === true
                 ? parseGoalCommand(turnInput.message)
@@ -12982,27 +12926,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const runningAwaitedTaskIds = new Set(
               (yield* pendingDetachedAwaitedTasks(requestedSessionId)).map((task) => task.taskId),
             );
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
+            yield* Ref.set(interruptedToolCallIds, null);
             yield* promptDelivery.commitStartedTurn({
               context,
               sessionId: requestedSessionId,
-=======
-            const knownPendingBackgroundTasks = (
-              turnInput.providerThread.pendingBackgroundTasks ??
-              previousProviderThread?.pendingBackgroundTasks
-            )?.filter((task) => task.awaited !== true || runningAwaitedTaskIds.has(task.taskId));
-            // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
-            const goal =
-              goalCommand?.type === "set"
-                ? { objective: goalCommand.objective, status: "active" as const }
-                : previousProviderThread !== undefined
-                  ? previousProviderThread.goal
-                  : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
-                    ? turnInput.providerThread.goal
-                    : null;
-            const activeProviderThread: OrchestrationV2ProviderThread = {
-              ...resolvedProviderThread,
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
               providerSessionId: input.providerSessionId,
               startedAt,
               goalCommand,
@@ -13865,7 +13792,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
                   const sessionId = yield* nativeThreadId(driver, threadInput.providerThread);
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
                   const resumedWithPendingFailure = yield* (
                     foregroundIdleController?.tryShortCircuitResume(
                       sessionId,
@@ -13875,9 +13801,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   );
                   if (resumedWithPendingFailure !== undefined) return resumedWithPendingFailure;
                   yield* awaitRuntimeTeardown();
-=======
                   yield* Ref.set(prewarmedSession, null);
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
                   const previousItemIdentityVersion = itemIdentityVersion;
                   useProviderThreadIdentity(threadInput.providerThread);
                   const restorePreviousItemIdentity = Effect.sync(() => {
@@ -14584,13 +14508,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       detail: `Cannot roll back ACP provider thread ${rollbackInput.providerThread.id} while turn ${currentTurn.providerTurnId} is active`,
                     });
                   }
-<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
                   yield* awaitRuntimeTeardown();
                   const rollbackSessionId =
                     rollbackInput.providerThread.nativeThreadRef?.nativeId ??
                     (yield* Ref.get(activeSessionId));
                   yield* foregroundIdleController?.handleRollback(rollbackSessionId) ?? Effect.void;
-=======
                   const rolledBackSessionId = yield* Ref.get(activeSessionId);
                   const rolledBackNativeId =
                     rollbackInput.providerThread.nativeThreadRef?.nativeId ?? null;
@@ -14602,7 +14524,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     rolledBackSessionId === existingWarm.sessionId;
                   // Defer session/new and any runtime restart out of the revert critical path;
                   // warm a fresh empty session in the background while the user edits.
->>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
                   itemIdentityVersion = 2;
                   agentWork = null;
                   agentBackgroundWork = null;
