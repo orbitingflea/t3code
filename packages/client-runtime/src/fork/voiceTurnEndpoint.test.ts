@@ -178,7 +178,7 @@ it.effect("retries once with a renewed DPoP token after HTTP 401", () => {
     httpBaseUrl: relayOrigin,
     dpopEnabled: true,
   });
-  const seenAuth: Array<string> = [];
+  const seenAuth: Array<{ readonly authorization: string; readonly dpop: string }> = [];
 
   return Story.make({
     name: "voice-turn-dpop-401-renewal",
@@ -192,7 +192,10 @@ it.effect("retries once with a renewed DPoP token after HTTP 401", () => {
         state.host(host).setHttpHandler(VOICE_TURN_ENDPOINT_PREPARE_HTTP_PATH, ({ headers }) =>
           Effect.sync(() => {
             calls += 1;
-            seenAuth.push(`${headers.get("authorization") ?? ""}|${headers.get("dpop") ?? ""}`);
+            seenAuth.push({
+              authorization: headers.get("authorization") ?? "",
+              dpop: headers.get("dpop") ?? "",
+            });
             return calls === 1
               ? jsonResponse(INVALID_CREDENTIAL_BODY, 401)
               : jsonResponse({ ready: true });
@@ -217,9 +220,12 @@ it.effect("retries once with a renewed DPoP token after HTTP 401", () => {
         );
         expect(result).toEqual({ ready: true });
         expect(seenAuth).toHaveLength(2);
-        expect(seenAuth[0]).not.toBe(seenAuth[1]);
-        expect(seenAuth[0]).toMatch(/^DPoP .+\|.+$/);
-        expect(seenAuth[1]).toMatch(/^DPoP .+\|.+$/);
+        expect(seenAuth[0]?.authorization).toMatch(/^DPoP .+$/);
+        expect(seenAuth[1]?.authorization).toMatch(/^DPoP .+$/);
+        expect(seenAuth[0]?.authorization).not.toBe(seenAuth[1]?.authorization);
+        expect(seenAuth[0]?.dpop).not.toBe("");
+        expect(seenAuth[1]?.dpop).not.toBe("");
+        expect(seenAuth[0]?.dpop).not.toBe(seenAuth[1]?.dpop);
       }),
     ),
   );
