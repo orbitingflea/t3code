@@ -334,7 +334,7 @@ export const layer = Layer.effect(
                     const stored = existingById.get(env.environmentId);
                     if (stored === undefined) return env;
                     const storedOrigin = originOf(stored.httpBaseUrl);
-                    if (storedOrigin === null || storedOrigin !== originOf(env.httpBaseUrl)) {
+                    if (storedOrigin !== null && storedOrigin !== originOf(env.httpBaseUrl)) {
                       return stored;
                     }
                     return {

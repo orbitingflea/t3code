@@ -382,8 +382,12 @@ export const layer = Layer.effect(
       yield* onEnvironment(paired);
       if (paired === undefined || !paired.enabled || paired.revoked) return "stopped" as const;
       yield* setConnection(environmentId, "connecting");
+      let attempted = paired;
       const open = Effect.fnUntraced(function* (newToken: boolean) {
         const saved = (yield* find) ?? paired;
+        attempted = saved;
+        yield* onEnvironment(saved);
+        if (!saved.enabled || saved.revoked) return "stopped" as const;
         const environment = yield* Pairing.renew(saved, newToken);
         if (environment !== saved) yield* saveToken(environment);
         const url = yield* Pairing.socketUrl(environment);
@@ -404,8 +408,9 @@ export const layer = Layer.effect(
           () => Effect.succeed("revoked" as const),
         ),
       );
+      if (opened === "stopped") return opened;
       if (opened === "revoked") {
-        return environmentStale(yield* state.get, paired)
+        return environmentStale(yield* state.get, attempted)
           ? ("changed" as const)
           : ("revoked" as const);
       }

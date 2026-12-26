@@ -1393,6 +1393,28 @@ export const layer = Layer.effect(
           (tab) => closeTab(tab.tabId),
           { discard: true },
         );
+        const droppedApprovals = yield* state.modify(
+          (current) =>
+            [
+              current.approvals
+                .filter((approval) => approval.environmentId === environmentId)
+                .map((approval) => approval.approvalId),
+              {
+                ...current,
+                approvals: current.approvals.filter(
+                  (approval) => approval.environmentId !== environmentId,
+                ),
+                allowances: current.allowances.filter(
+                  (allowance) => allowance.environmentId !== environmentId,
+                ),
+              },
+            ] as const,
+        );
+        for (const approvalId of droppedApprovals) {
+          const answer = waiting.get(approvalId);
+          waiting.delete(approvalId);
+          if (answer !== undefined) yield* Deferred.succeed(answer, "deny");
+        }
       }),
     });
   }),

@@ -1350,6 +1350,15 @@ it.effect(
           const { socket } = yield* pairAndConnect(worker);
           yield* openTab(socket, "thread-a", "https://example.com/");
           assert.strictEqual(worker.browser.tabs().length, 1);
+          request(socket, {
+            threadId: "thread-pending",
+            operation: "open",
+            input: { url: "https://pending.example/" },
+            autoAllowOrigins: false,
+          });
+          yield* nextMessage(socket, "state", (message) =>
+            message.pendingApprovals.some((a) => a.origin === "https://pending.example"),
+          );
 
           yield* worker.popup.DismissPairingOffer({ origin: "https://trigger.example" });
           assert.strictEqual(yield* Queue.take(liveOriginStore.written), "state");
@@ -1357,6 +1366,15 @@ it.effect(
           assert.strictEqual(socket.readyState, 3);
           assert.deepStrictEqual(worker.browser.tabs(), []);
           assert.strictEqual(reconnected.url.origin, "wss://trusted.example");
+          yield* nextMessage(reconnected, "hello");
+          reconnected.serverSend({
+            type: "welcome",
+            protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+            environmentId: "env-work",
+            sessionId: "session-2",
+          });
+          const restoredState = yield* nextMessage(reconnected, "state");
+          assert.deepStrictEqual(restoredState.pendingApprovals, []);
         }),
       );
     }),
