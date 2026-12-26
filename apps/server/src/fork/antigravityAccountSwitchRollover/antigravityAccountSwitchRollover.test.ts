@@ -392,6 +392,21 @@ function setupRolloverFixture(options: {
       providerSessionId,
     });
 
+    const startTurn = (messageText: string) =>
+      Effect.gen(function* () {
+        const turnInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId: INSTANCE_ID,
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: RUNTIME_POLICY,
+          now: yield* DateTime.now,
+          messageText,
+        });
+        yield* session.startTurn(turnInput);
+        return turnInput;
+      });
+
     const cleanup = Effect.gen(function* () {
       yield* Scope.close(sessionScope, Exit.void);
       yield* Fiber.interrupt(collector);
@@ -414,6 +429,7 @@ function setupRolloverFixture(options: {
       child1GracefulShutdownStarted,
       polledChangedTwice,
       getSpawnCount: () => spawnCount,
+      startTurn,
       cleanup,
     };
   });
@@ -426,16 +442,7 @@ describe("Antigravity mid-turn account-switch rollover (real process)", () => {
       Effect.gen(function* () {
         const fx = yield* setupRolloverFixture({ scenario: "happy" });
         try {
-          const turnInput = makeTurnInput({
-            threadId: fx.threadId,
-            providerThread: fx.providerThread,
-            instanceId: INSTANCE_ID,
-            modelSelection: MODEL_SELECTION,
-            runtimePolicy: RUNTIME_POLICY,
-            now: yield* DateTime.now,
-            messageText: "Do long work",
-          });
-          yield* fx.session.startTurn(turnInput);
+          yield* fx.startTurn("Do long work");
           const providerTurnId = yield* Deferred.await(fx.turnIdReady);
           yield* Deferred.await(fx.firstAssistantChunk);
 
@@ -491,16 +498,7 @@ describe("Antigravity mid-turn account-switch rollover (real process)", () => {
     Effect.gen(function* () {
       const fx = yield* setupRolloverFixture({ scenario: "tool-and-subagent" });
       try {
-        const turnInput = makeTurnInput({
-          threadId: fx.threadId,
-          providerThread: fx.providerThread,
-          instanceId: INSTANCE_ID,
-          modelSelection: MODEL_SELECTION,
-          runtimePolicy: RUNTIME_POLICY,
-          now: yield* DateTime.now,
-          messageText: "Run tool and subagent",
-        });
-        yield* fx.session.startTurn(turnInput);
+        yield* fx.startTurn("Run tool and subagent");
         yield* Deferred.await(fx.subagentStarted);
 
         // Switch account while both foreground tool and native subagent are in progress.
@@ -545,16 +543,7 @@ describe("Antigravity mid-turn account-switch rollover (real process)", () => {
           eofDelayMs: 4_000,
         });
         try {
-          const turnInput = makeTurnInput({
-            threadId: fx.threadId,
-            providerThread: fx.providerThread,
-            instanceId: INSTANCE_ID,
-            modelSelection: MODEL_SELECTION,
-            runtimePolicy: RUNTIME_POLICY,
-            now: yield* DateTime.now,
-            messageText: "Long work to stop",
-          });
-          yield* fx.session.startTurn(turnInput);
+          yield* fx.startTurn("Long work to stop");
           const providerTurnId = yield* Deferred.await(fx.turnIdReady);
           yield* Deferred.await(fx.firstAssistantChunk);
 
@@ -584,16 +573,7 @@ describe("Antigravity mid-turn account-switch rollover (real process)", () => {
     Effect.gen(function* () {
       const fx = yield* setupRolloverFixture({ scenario: "steer" });
       try {
-        const turnInput = makeTurnInput({
-          threadId: fx.threadId,
-          providerThread: fx.providerThread,
-          instanceId: INSTANCE_ID,
-          modelSelection: MODEL_SELECTION,
-          runtimePolicy: RUNTIME_POLICY,
-          now: yield* DateTime.now,
-          messageText: "Start task",
-        });
-        yield* fx.session.startTurn(turnInput);
+        const turnInput = yield* fx.startTurn("Start task");
         const providerTurnId = yield* Deferred.await(fx.turnIdReady);
         yield* Deferred.await(fx.firstAssistantChunk);
 

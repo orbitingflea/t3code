@@ -134,6 +134,19 @@ function setup() {
   };
 }
 
+const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+const revealedRow = (line: number) =>
+  document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+
+async function prepareCodeFile(relativePath: string, prefix: string) {
+  await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+  const contents = Array.from(
+    { length: 500 },
+    (_, i) => `const ${prefix}${i + 1} = ${i + 1};`,
+  ).join("\n");
+  state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+}
+
 function renderPanel(relativePath: string, reveal: { line: number; requestId: number } | null) {
   return (
     <div style={{ height: 400, width: 600, display: "flex", flexDirection: "column" }}>
@@ -163,16 +176,8 @@ function renderPanel(relativePath: string, reveal: { line: number; requestId: nu
 describe("code preview persisted line-link reveal behavior", () => {
   it("restores scrolled offset instead of replaying a persisted line-link reveal on remount, while still honoring newer reveal requests", async () => {
     using _env = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const relativePath = "src/reveal-reload.ts";
-    const contents = Array.from({ length: 500 }, (_, i) => `const line${i + 1} = ${i + 1};`).join(
-      "\n",
-    );
-    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
-
-    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
-    const revealedRow = (line: number) =>
-      document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+    await prepareCodeFile(relativePath, "line");
 
     // Initial visit via line link to line 40
     let revealedTop = 0;
@@ -212,15 +217,9 @@ describe("code preview persisted line-link reveal behavior", () => {
 
   it("does not overwrite a newer cross-tab code scroll offset when an idle tab fires pagehide", async () => {
     using _env = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const relativePath = "src/idle-pagehide.ts";
-    const contents = Array.from({ length: 500 }, (_, i) => `const row${i + 1} = ${i + 1};`).join(
-      "\n",
-    );
-    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
-
+    await prepareCodeFile(relativePath, "row");
     const entryKey = codeEntryKey(relativePath);
-    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
 
     let clock = 1_700_000_000_000;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -242,17 +241,9 @@ describe("code preview persisted line-link reveal behavior", () => {
 
   it("does not overwrite a newer cross-tab scroll offset when an idle tab opened via a line link fires pagehide or unmounts", async () => {
     using _env = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const relativePath = "src/idle-reveal-pagehide.ts";
-    const contents = Array.from({ length: 500 }, (_, i) => `const entry${i + 1} = ${i + 1};`).join(
-      "\n",
-    );
-    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
-
+    await prepareCodeFile(relativePath, "entry");
     const entryKey = codeEntryKey(relativePath);
-    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
-    const revealedRow = (line: number) =>
-      document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
 
     let clock = 1_700_000_100_000;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -296,7 +287,6 @@ describe("code preview persisted line-link reveal behavior", () => {
     const prefix = `${lines.slice(0, 60).join("\n")}\n`;
     const fullText = lines.join("\n");
     const encoder = new TextEncoder();
-    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
 
     state.file = {
       relativePath,

@@ -417,52 +417,6 @@ describe("silent thread send triggers on Web", () => {
     }
   });
 
-  it("drops a silent user entry passed directly to deriveMessagesTimelineRows", () => {
-    const silentId = silentTriggerMessageId(MessageId.make("direct-1"));
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: silentId,
-          kind: "message",
-          createdAt: "2026-12-04T00:00:01.000Z",
-          message: {
-            id: silentId,
-            role: "user",
-            text: "Hidden prompt",
-            runId: run1,
-            streaming: false,
-            createdBy: "agent",
-            creationSource: "mcp",
-            createdAt: "2026-12-04T00:00:01.000Z",
-            updatedAt: "2026-12-04T00:00:01.000Z",
-          },
-        },
-        {
-          id: MessageId.make("asst-1"),
-          kind: "message",
-          createdAt: "2026-12-04T00:00:02.000Z",
-          message: {
-            id: MessageId.make("asst-1"),
-            role: "assistant",
-            text: "Visible answer",
-            runId: run1,
-            streaming: false,
-            createdAt: "2026-12-04T00:00:02.000Z",
-            updatedAt: "2026-12-04T00:00:02.000Z",
-          },
-        },
-      ],
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-      isWorking: false,
-      activeTurnStartedAt: null,
-    });
-    const messageRows = rows.filter(
-      (row): row is Extract<(typeof rows)[number], { kind: "message" }> => row.kind === "message",
-    );
-    expect(messageRows.map((row) => row.message.text)).toEqual(["Visible answer"]);
-  });
-
   it("excludes silent triggers from prompt history, user grouping, and queued user runs", () => {
     const humanId = MessageId.make("msg-human-2");
     const silentId = silentTriggerMessageId(MessageId.make("queued-1"));

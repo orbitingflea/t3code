@@ -130,32 +130,23 @@ export function onComposerImeIdle(view: EditorView, listener: () => void): () =>
   };
 }
 
-function isComposerImeSyncBlocked(view: EditorView, _idleTick: number): boolean {
-  return isComposerImeComposing(view);
-}
-
-function markComposerImeDeferredSync(view: EditorView): void {
-  getRuntime(view).deferredSync = true;
-}
-
 export function shouldDeferComposerImeControlledSync(
   view: EditorView,
-  idleTick: number,
+  _idleTick: number,
   options: { readonly valueChanged: boolean },
 ): boolean {
-  if (!options.valueChanged && isComposerImeSyncBlocked(view, idleTick)) {
-    markComposerImeDeferredSync(view);
-    return true;
+  if (!options.valueChanged) {
+    return shouldDeferComposerImeSync(view, _idleTick);
   }
-  if (options.valueChanged && isComposerImeComposing(view)) {
+  if (isComposerImeComposing(view)) {
     finalizeComposerImeComposition(view);
   }
   return false;
 }
 
-export function shouldDeferComposerImeSync(view: EditorView, idleTick: number): boolean {
-  if (isComposerImeSyncBlocked(view, idleTick)) {
-    markComposerImeDeferredSync(view);
+export function shouldDeferComposerImeSync(view: EditorView, _idleTick: number): boolean {
+  if (isComposerImeComposing(view)) {
+    getRuntime(view).deferredSync = true;
     return true;
   }
   return false;
@@ -350,6 +341,16 @@ function isLikelyMultilineCommit(lastData: string, nextText: string): boolean {
   return isLikelyMultilineCollapse(lastData, nextText);
 }
 
+function selectionCompositionRange(state: EditorState) {
+  const sel = state.selection;
+  return {
+    from: sel.from,
+    to: sel.to,
+    inCodeBlock: sel.$from.parent.type.spec.code === true,
+    marks: sel.$from.marks(),
+  };
+}
+
 function transitionManagedToNative(view: EditorView): void {
   const rt = getRuntime(view);
   rt.pendingManagedStart = false;
@@ -357,15 +358,11 @@ function transitionManagedToNative(view: EditorView): void {
   rt.suppressDomChanges = false;
   rt.reconcileScheduled = false;
   clearProseMirrorComposing(view);
-  const sel = view.state.selection;
   view.dispatch(
     view.state.tr
       .setMeta(IME_META_KEY, {
         kind: "native",
-        from: sel.from,
-        to: sel.to,
-        inCodeBlock: sel.$from.parent.type.spec.code === true,
-        marks: sel.$from.marks(),
+        ...selectionCompositionRange(view.state),
       } satisfies ComposerImePhase)
       .setMeta("addToHistory", false),
   );
@@ -573,34 +570,10 @@ function flushPendingMultiline(view: EditorView): void {
   rt.pendingMultilineData = null;
 
   const phase = getComposerImePhase(view.state);
-  let from: number;
-  let to: number;
-  let inCodeBlock: boolean;
-  let marks: readonly Mark[];
-  let compositionId: number;
-
-  if (phase.kind === "managed-multiline") {
-    from = phase.from;
-    to = phase.to;
-    inCodeBlock = phase.inCodeBlock;
-    marks = phase.marks;
-    compositionId = phase.compositionId;
-  } else if (phase.kind === "native") {
-    from = phase.from;
-    to = phase.to;
-    inCodeBlock = phase.inCodeBlock;
-    marks = phase.marks;
-    rt.nextCompositionId += 1;
-    compositionId = rt.nextCompositionId;
-  } else {
-    const sel = view.state.selection;
-    from = sel.from;
-    to = sel.to;
-    inCodeBlock = sel.$from.parent.type.spec.code === true;
-    marks = sel.$from.marks();
-    rt.nextCompositionId += 1;
-    compositionId = rt.nextCompositionId;
-  }
+  const { from, to, inCodeBlock, marks } =
+    phase.kind === "idle" ? selectionCompositionRange(view.state) : phase;
+  const compositionId =
+    phase.kind === "managed-multiline" ? phase.compositionId : (rt.nextCompositionId += 1);
 
   // Clear ProseMirror's native composing flag before redrawing so protectLocalComposition
   // does not preserve Blink's split text nodes from multiline SetComposition.
