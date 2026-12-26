@@ -19,25 +19,49 @@ import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard"
 import { FileLinkPathLabel } from "./FileLinkPathPrefix";
 
 const SERVER_HOME_ENVIRONMENT = vi.hoisted(() => "server-home");
+const WINDOWS_C_ENVIRONMENT = vi.hoisted(() => "windows-c");
+const WINDOWS_D_ENVIRONMENT = vi.hoisted(() => "windows-d");
 
-// One environment reports a home folder that its thread's cwd does not reveal.
+// Environments report home folders and OS/cwd combinations that a thread's cwd alone does not reveal.
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const config = Atom.make({
-    availableEditors: [] as readonly EditorId[],
-    environment: { platform: { os: "linux" }, capabilities: {} },
-    homeDirectory: "/srv/me",
-  });
+  const configs = new Map<string, unknown>([
+    [
+      SERVER_HOME_ENVIRONMENT,
+      Atom.make({
+        availableEditors: [] as readonly EditorId[],
+        environment: { platform: { os: "linux" }, capabilities: {} },
+        homeDirectory: "/srv/me",
+      }),
+    ],
+    [
+      WINDOWS_C_ENVIRONMENT,
+      Atom.make({
+        availableEditors: [] as readonly EditorId[],
+        cwd: "C:\\Users\\alice\\project",
+        environment: { platform: { os: "windows" }, capabilities: {} },
+        homeDirectory: "C:/Users/alice",
+      }),
+    ],
+    [
+      WINDOWS_D_ENVIRONMENT,
+      Atom.make({
+        availableEditors: [] as readonly EditorId[],
+        cwd: "D:\\work",
+        environment: { platform: { os: "windows" }, capabilities: {} },
+        homeDirectory: "C:/Users/alice",
+      }),
+    ],
+  ]);
   const configValueAtom = actual.serverEnvironment.configValueAtom;
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       configValueAtom: ((environmentId: EnvironmentId | null) =>
-        environmentId === SERVER_HOME_ENVIRONMENT
-          ? config
-          : configValueAtom(environmentId)) as never,
+        (environmentId !== null ? configs.get(environmentId) : undefined) ??
+        configValueAtom(environmentId)) as never,
     },
   };
 });
@@ -135,6 +159,37 @@ it("draws ~/ at the home folder the thread's server reports", async () => {
     ["notes/", "notes/b.md"],
     ["notes/", "notes/a.md"],
     ["notes/", "notes/b.md"],
+  ]);
+});
+
+it("resolves drive-relative slash paths against a Windows server's current drive", async () => {
+  using _settings = withDefaultSettings();
+  const text = "See [notes.md](/Users/alice/notes.md) and [bash.md](/c/Users/alice/bash.md).";
+  await using screen = await render(
+    <>
+      <ChatMarkdown
+        cwd="C:/Users/alice/project"
+        threadRef={{
+          environmentId: EnvironmentId.make(WINDOWS_C_ENVIRONMENT),
+          threadId: ThreadId.make("thread-c"),
+        }}
+        text={text}
+      />
+      <ChatMarkdown
+        cwd="D:/work"
+        threadRef={{
+          environmentId: EnvironmentId.make(WINDOWS_D_ENVIRONMENT),
+          threadId: ThreadId.make("thread-d"),
+        }}
+        text={text}
+      />
+    </>,
+  );
+  expect(chipPrefixes(screen.container)).toEqual([
+    ["~/", "~/notes.md"],
+    ["~/", "~/bash.md"],
+    ["alice/", "alice/notes.md"],
+    ["~/", "~/bash.md"],
   ]);
 });
 
@@ -433,6 +488,14 @@ it("clips overflowing RTL folder names tightly and keeps RTL names after their p
           <FileLinkPathLabel prefix="مجلد/" label="123.md" />
         </p>
       </div>
+      <div style={{ width: 300 }} data-testid="rtl-multi">
+        <p>
+          <FileLinkPathLabel prefix="א/ב/" label="קובץ.md" />
+        </p>
+        <p>
+          <FileLinkPathLabel prefix="أ/ب/" label="ملف.md" />
+        </p>
+      </div>
     </div>,
   );
   const narrow = screen.getByTestId("rtl-narrow").element() as HTMLElement;
@@ -452,6 +515,59 @@ it("clips overflowing RTL folder names tightly and keeps RTL names after their p
   const arabicPrefix = arabic.querySelector("[data-file-link-prefix]")!.getBoundingClientRect();
   const digitLabel = textRect(arabic, "123.md");
   expect(arabicPrefix.right).toBeLessThanOrEqual(digitLabel.left + 0.5);
+
+  const multi = screen.getByTestId("rtl-multi").element() as HTMLElement;
+  const [hebrewRow, arabicRow] = [...multi.querySelectorAll("p")];
+  expect(textRect(hebrewRow!, "א").right).toBeLessThanOrEqual(textRect(hebrewRow!, "ב").left + 0.5);
+  expect(textRect(hebrewRow!, "ב").right).toBeLessThanOrEqual(
+    textRect(hebrewRow!, "קובץ.md").left + 0.5,
+  );
+  expect(textRect(arabicRow!, "أ").right).toBeLessThanOrEqual(textRect(arabicRow!, "ب").left + 0.5);
+  expect(textRect(arabicRow!, "ب").right).toBeLessThanOrEqual(
+    textRect(arabicRow!, "ملف.md").left + 0.5,
+  );
+});
+
+it("hides the final glyph completely when a narrow chip fits less than one character and refits on text or width changes", async () => {
+  // With max-w-[calc(100%-1.2em)] at 16px, 38px gives ~19px for the box: enough for `…` plus
+  // a few pixels, which is narrower than the final `W` glyph.
+  await using screen = await render(
+    <div data-testid="host" style={{ width: 38, fontSize: 16 }}>
+      <FileLinkPathLabel prefix="a/" label="W" />
+    </div>,
+  );
+  const host = screen.getByTestId("host").element() as HTMLElement;
+  await vi.waitFor(() => expect(host.querySelector("[data-clipped]")).not.toBeNull());
+  const clipped = host.querySelector<HTMLElement>("[data-clipped]")!;
+  const textWidth = clipped.firstElementChild!.getBoundingClientRect().width;
+  const cut = Number.parseFloat(clipped.style.getPropertyValue("--file-link-cut"));
+  expect(cut).toBeGreaterThanOrEqual(textWidth - 0.5);
+
+  // Widening the container unclips via ResizeObserver.
+  host.style.width = "200px";
+  await vi.waitFor(() => expect(host.querySelector("[data-clipped]")).toBeNull());
+
+  // Updating text without changing total width refits character cut boundaries.
+  await screen.rerender(
+    <div data-testid="host" style={{ width: 110, fontSize: 16 }}>
+      <FileLinkPathLabel prefix="iiiiii/wwwwww/" label="x" />
+    </div>,
+  );
+  await vi.waitFor(() => expect(host.querySelector("[data-clipped]")).not.toBeNull());
+  const cutBefore = Number.parseFloat(
+    host.querySelector<HTMLElement>("[data-clipped]")!.style.getPropertyValue("--file-link-cut"),
+  );
+  await screen.rerender(
+    <div data-testid="host" style={{ width: 110, fontSize: 16 }}>
+      <FileLinkPathLabel prefix="wwwwww/iiiiii/" label="x" />
+    </div>,
+  );
+  await vi.waitFor(() => {
+    const cutAfter = Number.parseFloat(
+      host.querySelector<HTMLElement>("[data-clipped]")!.style.getPropertyValue("--file-link-cut"),
+    );
+    expect(cutAfter).not.toBe(cutBefore);
+  });
 });
 
 it("draws folders and names left to right, whatever their first character", async () => {
