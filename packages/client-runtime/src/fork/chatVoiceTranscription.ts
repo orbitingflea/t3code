@@ -35,6 +35,21 @@ export function createChatVoiceTranscriptionRetry<R, E>(
     runAtomCommand(registry, command, { environmentId, input }, { reportFailure: false });
 }
 
+/** Drops surrounding blank lines from a voice message's text piece without stripping code indentation. */
+export function trimVoiceTextSegment(segment: {
+  readonly start: number;
+  readonly text: string;
+}): string {
+  const withoutLeadingBlankLines = segment.text.replace(/^(?:[ \t]*\r?\n)+/, "");
+  const withoutSeparatorSpace =
+    withoutLeadingBlankLines === segment.text &&
+    segment.start > 0 &&
+    withoutLeadingBlankLines.startsWith(" ")
+      ? withoutLeadingBlankLines.slice(1)
+      : withoutLeadingBlankLines;
+  return withoutSeparatorSpace.trimEnd();
+}
+
 /** A user message as words: finished transcripts stand in for their recordings. */
 export function voiceMessageDisplayText(input: VoiceMessageTextInput): string {
   return withoutVoiceReferences(completedVoiceMessageText(input), input.context, input.attachments);

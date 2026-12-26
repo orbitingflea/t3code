@@ -5,7 +5,11 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
-import { voiceMessageCopyText, voiceMessageDisplayText } from "./chatVoiceTranscription.ts";
+import {
+  trimVoiceTextSegment,
+  voiceMessageCopyText,
+  voiceMessageDisplayText,
+} from "./chatVoiceTranscription.ts";
 
 function voiceAttachment(id: string, name = "Voice.wav"): ChatFileAttachment {
   return {
@@ -124,5 +128,27 @@ describe("voiceMessageCopyText", () => {
         voiceTranscripts: undefined,
       }),
     ).toBe(text);
+  });
+});
+
+describe("trimVoiceTextSegment", () => {
+  it("preserves leading code indentation while dropping surrounding blank lines", () => {
+    expect(trimVoiceTextSegment({ start: 0, text: "    const a = 1;\n\n" })).toBe(
+      "    const a = 1;",
+    );
+    expect(trimVoiceTextSegment({ start: 0, text: "\tconst a = 1;\n" })).toBe("\tconst a = 1;");
+    expect(trimVoiceTextSegment({ start: 35, text: "\n\n    const b = 2;\n    return b;\n" })).toBe(
+      "    const b = 2;\n    return b;",
+    );
+    expect(trimVoiceTextSegment({ start: 35, text: " \r\n\r\n    const c = 3;\r\n" })).toBe(
+      "    const c = 3;",
+    );
+  });
+
+  it("strips the single inline separator space after a recording and drops blank-only segments", () => {
+    expect(trimVoiceTextSegment({ start: 35, text: " follow-up note" })).toBe("follow-up note");
+    expect(trimVoiceTextSegment({ start: 35, text: "     const d = 4;" })).toBe("    const d = 4;");
+    expect(trimVoiceTextSegment({ start: 0, text: "before recording " })).toBe("before recording");
+    expect(trimVoiceTextSegment({ start: 35, text: "  \r\n\t \n  " })).toBe("");
   });
 });
