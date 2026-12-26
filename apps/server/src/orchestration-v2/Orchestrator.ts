@@ -104,6 +104,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
   usageLimitContinuationChain,
+  usageLimitRecoveryReset,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
@@ -9362,6 +9363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.usageLimitContinuationOfRunId !== undefined) {
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const recovery = projection.thread.limitRecovery;
+      const recoveryReset = usageLimitRecoveryReset(run, projection.runs, projection.turnItems);
       const now = yield* DateTime.now;
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
@@ -9369,13 +9371,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !recovery?.autoResume ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
-        recovery.resetAt !==
-          usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        UsageLimitEarlyRetry.runRetryAtMs(
-          run,
-          latestRootProviderFailure(run, projection.turnItems),
-          recovery.resetAt,
-        ) > DateTime.toEpochMillis(now) ||
+        recoveryReset === null ||
+        recovery.resetAt !== recoveryReset.resetAt ||
+        UsageLimitEarlyRetry.runRetryAtMs(run, recoveryReset) > DateTime.toEpochMillis(now) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||

@@ -430,6 +430,219 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
       assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
     }),
   );
+
+  it.effect(
+    "preserves the original future reset when early retries are refused without a reset time",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("recovery:early-retry-missing-reset");
+        const projectId = ProjectId.make("recovery:project:early-retry-missing-reset");
+        yield* seedProject({
+          projectId,
+          title: "Recovery project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("recovery:create:missing-reset"),
+          threadId,
+          projectId,
+          title: "Limited thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("recovery:message:missing-reset"),
+          threadId,
+          messageId: MessageId.make("recovery:message:missing-reset"),
+          text: "Work on this.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const failRun = (
+          run: (typeof projection)["runs"][number],
+          resetAt: string | null,
+          ordinal: number,
+        ) =>
+          Effect.gen(function* () {
+            const failedAt = yield* DateTime.now;
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make(`recovery:missing-reset:run:${run.id}`),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: failedAt,
+                  payload: { ...run, status: "failed", startedAt: failedAt, completedAt: failedAt },
+                },
+                {
+                  id: EventId.make(`recovery:missing-reset:error:${run.id}`),
+                  type: "turn-item.updated",
+                  threadId,
+                  occurredAt: failedAt,
+                  payload: {
+                    id: TurnItemId.make(`recovery:missing-reset:error:${run.id}`),
+                    type: "error",
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal,
+                    status: "failed",
+                    title: "Usage limit reached",
+                    startedAt: failedAt,
+                    completedAt: failedAt,
+                    updatedAt: failedAt,
+                    failure: {
+                      class: "usage_limit",
+                      message: "Plan limit reached.",
+                      code: "usageLimitExceeded",
+                      retryable: null,
+                      resetAt,
+                    },
+                  },
+                },
+              ],
+            });
+          });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const initialRun = projection.runs[0]!;
+        const start = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(start, { minutes: 60 }));
+        yield* failRun(initialRun, resetAt, 2);
+
+        const sweep = Effect.gen(function* () {
+          const currentNow = yield* DateTime.now;
+          const candidates = yield* projections.getLimitRecoveryCandidates({
+            now: currentNow,
+            autoResume: false,
+            snooze: false,
+            includePendingResumes: true,
+          });
+          const candidate = candidates.find((row) => row.id === threadId);
+          return candidate === undefined
+            ? null
+            : earlyLimitRecoveryCommand(candidate, false, DateTime.toEpochMillis(currentNow));
+        });
+
+        const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const arm = earlyLimitRecoveryCommand(shell, true, DateTime.toEpochMillis(start), false);
+        assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: arm.commandId,
+          threadId,
+          limitRecovery: arm.limitRecovery,
+        });
+
+        // Early retry 0 at +2m fails without a reset time: original +60m reset stays armed.
+        yield* TestClock.adjust("2 minutes");
+        const firstRetry = yield* sweep;
+        assert(firstRetry?.type === "message.dispatch");
+        assert.isTrue(firstRetry.messageId.startsWith("limit-retry:0:"));
+        yield* orchestrator.dispatch(firstRetry);
+        const firstRetryRun = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+        yield* failRun(firstRetryRun, null, 3);
+
+        const rearmAfterFirst = yield* sweep;
+        assert(
+          rearmAfterFirst?.type === "thread.metadata.update" &&
+            rearmAfterFirst.limitRecovery != null,
+        );
+        assert.equal(rearmAfterFirst.limitRecovery.runId, firstRetryRun.id);
+        assert.equal(rearmAfterFirst.limitRecovery.resetAt, resetAt);
+        assert.isTrue(rearmAfterFirst.limitRecovery.autoResume);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: rearmAfterFirst.commandId,
+          threadId,
+          limitRecovery: rearmAfterFirst.limitRecovery,
+        });
+
+        // No 2/5/15m refused-continuation retry storm before +30m.
+        yield* TestClock.adjust("27 minutes");
+        assert.isNull(yield* sweep);
+
+        // Early retry 1 at +30m also fails without a reset time: still waits for +60m.
+        yield* TestClock.adjust("1 minute");
+        const secondRetry = yield* sweep;
+        assert(secondRetry?.type === "message.dispatch");
+        assert.isTrue(secondRetry.messageId.startsWith("limit-retry:1:"));
+        yield* orchestrator.dispatch(secondRetry);
+        const secondRetryRun = (yield* orchestrator.getThreadProjection(threadId)).runs[2]!;
+        yield* failRun(secondRetryRun, null, 4);
+
+        const rearmAfterSecond = yield* sweep;
+        assert(
+          rearmAfterSecond?.type === "thread.metadata.update" &&
+            rearmAfterSecond.limitRecovery != null,
+        );
+        assert.equal(rearmAfterSecond.limitRecovery.runId, secondRetryRun.id);
+        assert.equal(rearmAfterSecond.limitRecovery.resetAt, resetAt);
+        assert.isTrue(rearmAfterSecond.limitRecovery.autoResume);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: rearmAfterSecond.commandId,
+          threadId,
+          limitRecovery: rearmAfterSecond.limitRecovery,
+        });
+
+        // Waits until the original +60m reset and dispatches the real resume.
+        yield* TestClock.adjust("29 minutes");
+        assert.isNull(yield* sweep);
+        yield* TestClock.adjust("1 minute");
+        const resume = yield* sweep;
+        assert(resume?.type === "message.dispatch");
+        assert.isTrue(resume.messageId.startsWith("limit-resume:"));
+        yield* orchestrator.dispatch(resume);
+
+        // If the post-reset resume itself is refused without a reset, it still gets all 3 backoffs.
+        let postResetRun = (yield* orchestrator.getThreadProjection(threadId)).runs[3]!;
+        for (const [index, minutes] of ([2, 5, 15, null] as const).entries()) {
+          yield* TestClock.adjust("6 seconds");
+          yield* failRun(postResetRun, null, 5 + index);
+          const nextArm = yield* sweep;
+          if (minutes === null) {
+            assert.isNull(nextArm);
+            break;
+          }
+          assert(nextArm?.type === "thread.metadata.update" && nextArm.limitRecovery != null);
+          const expectedRetryAt = DateTime.formatIso(
+            DateTime.add(yield* DateTime.now, { minutes }),
+          );
+          assert.equal(nextArm.limitRecovery.resetAt, expectedRetryAt);
+          assert.isTrue(nextArm.limitRecovery.autoResume);
+          yield* orchestrator.autoArmLimitRecovery({
+            commandId: nextArm.commandId,
+            threadId,
+            limitRecovery: nextArm.limitRecovery,
+          });
+          yield* TestClock.adjust(`${minutes} minutes`);
+          const nextResume = yield* sweep;
+          assert(nextResume?.type === "message.dispatch");
+          assert.isTrue(nextResume.messageId.startsWith("limit-resume:"));
+          yield* orchestrator.dispatch(nextResume);
+          const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          postResetRun = runs.at(-1)!;
+        }
+      }),
+  );
 });
 
 it.each([

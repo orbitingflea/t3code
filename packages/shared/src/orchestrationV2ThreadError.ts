@@ -117,6 +117,14 @@ export function usageLimitBlockedRun(
 
 const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
 
+export const MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS =
+  REFUSED_CONTINUATION_BACKOFF_MINUTES.length + 3;
+
+export interface UsageLimitRecoveryReset {
+  readonly resetAt: string;
+  readonly refusedContinuation: boolean;
+}
+
 /** A usage-limit failure's reset when it is after the run ended; null when not limited. */
 function laterUsageLimitReset(
   run: OrchestrationV2Run,
@@ -131,51 +139,88 @@ function laterUsageLimitReset(
 }
 
 /**
+ * Resolves the recovery reset for `run`: its own future reset, an ancestor's still-future reset
+ * when an early retry is refused without one, or refused-continuation backoff once the reset passes.
+ */
+export function usageLimitRecoveryReset(
+  run: OrchestrationV2Run | null,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+): UsageLimitRecoveryReset | null {
+  const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
+  if (run === null || limit === null) return null;
+  if (limit.resetAt !== null) return { resetAt: limit.resetAt, refusedContinuation: false };
+  const endedAt = run.completedAt ?? run.requestedAt;
+  const endedMs = DateTime.toEpochMillis(endedAt);
+  const withoutReset: Array<OrchestrationV2Run> = [];
+  let ancestorResetAt: string | null = null;
+  for (const current of usageLimitContinuationChain(run, runs)) {
+    const failure = laterUsageLimitReset(current, turnItems);
+    if (failure === null) break;
+    if (failure.resetAt !== null) {
+      ancestorResetAt = failure.resetAt;
+      break;
+    }
+    if (current.usageLimitContinuationOfRunId === undefined) break;
+    withoutReset.push(current);
+  }
+  if (ancestorResetAt !== null) {
+    const ancestorResetMs = Date.parse(ancestorResetAt);
+    if (ancestorResetMs > endedMs) {
+      return { resetAt: ancestorResetAt, refusedContinuation: false };
+    }
+    let refusals = 0;
+    for (const current of withoutReset) {
+      if (DateTime.toEpochMillis(current.completedAt ?? current.requestedAt) < ancestorResetMs) {
+        break;
+      }
+      refusals += 1;
+    }
+    const retryAt = refusedContinuationRetryAt(endedAt, refusals);
+    return retryAt === null ? null : { resetAt: retryAt, refusedContinuation: true };
+  }
+  const retryAt = refusedContinuationRetryAt(endedAt, withoutReset.length);
+  return retryAt === null ? null : { resetAt: retryAt, refusedContinuation: true };
+}
+
+/**
  * When usage-limit recovery may resume `run`: the provider's reset when it is after the run
- * ended. A continuation refused with no later reset retries after a backoff, giving up after
- * the last step; any other limited run without a later reset has nothing to wait for.
+ * ended. A continuation refused with no later reset inherits a still-future ancestor reset or
+ * retries after a backoff, giving up after the last step.
  */
 export function usageLimitRecoveryResetAt(
   run: OrchestrationV2Run | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<FailureScanTurnItem>,
 ): string | null {
-  const limit = run === null ? null : laterUsageLimitReset(run, turnItems);
-  if (run === null || limit === null) return null;
-  if (limit.resetAt !== null) return limit.resetAt;
-  let refusals = 0;
-  for (const current of usageLimitContinuationChain(run, runs)) {
-    if (current.usageLimitContinuationOfRunId === undefined) break;
-    const refused = laterUsageLimitReset(current, turnItems);
-    if (refused === null || refused.resetAt !== null) break;
-    refusals += 1;
-  }
-  return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
+  return usageLimitRecoveryReset(run, runs, turnItems)?.resetAt ?? null;
 }
 
 /** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
-export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
+function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
   const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];
   return minutes === undefined ? null : DateTime.formatIso(DateTime.add(endedAt, { minutes }));
 }
 
 /**
- * `run` and the runs its continuation chain retries, as far as the backoff can count, so a
- * long or cyclic chain costs at most one more step than the backoff has.
+ * `run` and the runs its continuation chain retries, bounded so a long or cyclic chain stays cheap.
  */
 export function usageLimitContinuationChain(
   run: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): ReadonlyArray<OrchestrationV2Run> {
   const chain = [run];
+  const seen = new Set<string>([run.id]);
   let current: OrchestrationV2Run | undefined = run;
   while (
-    chain.length <= REFUSED_CONTINUATION_BACKOFF_MINUTES.length &&
+    chain.length <= MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS &&
     current.usageLimitContinuationOfRunId !== undefined
   ) {
     const sourceRunId: string = current.usageLimitContinuationOfRunId;
+    if (seen.has(sourceRunId)) break;
     current = runs.find((candidate) => candidate.id === sourceRunId);
     if (current === undefined) break;
+    seen.add(current.id);
     chain.push(current);
   }
   return chain;
