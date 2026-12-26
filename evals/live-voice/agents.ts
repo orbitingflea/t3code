@@ -196,6 +196,32 @@ const startCodex = async (conversation: Conversation): Promise<Agent> => {
   };
 };
 
+const claudeResultError = (result: Json): string | undefined => {
+  const terminalReason =
+    typeof result.terminal_reason === "string" &&
+    result.terminal_reason.length > 0 &&
+    result.terminal_reason !== "completed"
+      ? result.terminal_reason
+      : undefined;
+  const errorSubtype =
+    typeof result.subtype === "string" && result.subtype.length > 0 && result.subtype !== "success"
+      ? result.subtype
+      : undefined;
+  if (!result.is_error && !terminalReason && !errorSubtype) return undefined;
+  const errors = Array.isArray(result.errors)
+    ? result.errors
+        .filter((error): error is string => typeof error === "string")
+        .map((error) => error.trim())
+        .filter(Boolean)
+    : [];
+  const visibleErrors = errors.filter((error) => !error.startsWith("[ede_diagnostic]"));
+  const detail =
+    (typeof result.result === "string" ? result.result.trim() : "") ||
+    (visibleErrors.length > 0 ? visibleErrors : errors).join("\n");
+  const summary = [terminalReason ?? errorSubtype, detail].filter(Boolean).join(": ");
+  return summary ? `The turn failed: ${summary}` : "The turn failed";
+};
+
 const startClaude = async (conversation: Conversation): Promise<Agent> => {
   const { model, mcpUrl } = conversation;
   let messages: Array<string> = [];
@@ -232,10 +258,9 @@ const startClaude = async (conversation: Conversation): Promise<Agent> => {
       cli.send({ type: "user", message: { role: "user", content: text } });
       const result = await cli.wait(ended);
       dollars = result.total_cost_usd;
-      // An interrupted turn or an API failure can carry `is_error: false`.
-      if (result.is_error || (result.terminal_reason ?? "completed") !== "completed") {
-        throw new Error(`The turn failed: ${result.terminal_reason}: ${result.result}`);
-      }
+      // An interrupted turn, error subtype, or API failure can carry `is_error: false`.
+      const error = claudeResultError(result);
+      if (error) throw new Error(error);
       return messages;
     },
     usage: () => ({ dollars }),
