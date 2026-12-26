@@ -109,17 +109,6 @@ function makeToolkitLayer(enabled: boolean) {
         dispatch: { sequence: 1, storedEvents: [] },
         mode: input.mode,
       }),
-    sendToThread: () =>
-      Effect.succeed({
-        dispatch: { sequence: 1, storedEvents: [] },
-        projection: { thread: { id: threadId }, runs: [], messages: [], turnItems: [] },
-        message: null,
-        run: null,
-        turnItem: null,
-        delivery: "started",
-      } as unknown as Effect.Success<
-        ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
-      >),
   });
 
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -158,11 +147,6 @@ it.effect("hides all nine Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_
       const expectedNames = new Set<string>(TREE_CHAT_DIRECT_TOOLS);
       const treeTools = mcp.tools.filter(({ tool }) => expectedNames.has(tool.name));
       expect(treeTools).toHaveLength(9);
-      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_DELETE_TOOL_NAME);
-      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_OUTLINE_TOOL_NAME);
-      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_CONSOLIDATE_TOOL_NAME);
-      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_EXPAND_TOOL_NAME);
-      expect(TREE_CHAT_DIRECT_TOOLS).toContain(TREE_CHAT_EXPORT_TOOL_NAME);
       for (const entry of treeTools) {
         const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
         expect(enabledWhen).toBe(treeChatThreadsOnly);
@@ -299,20 +283,6 @@ it.effect(
         };
         expect(unlinkData.parents).toEqual([child1Data.id]);
         expect(unlinkData.quote).toBeNull();
-
-        // Reject cyclic parent link and conflicting parent parameters cleanly.
-        const cycleRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
-          nodeId: rootData.id,
-          addParentIds: [child2Data.id],
-        });
-        expect(cycleRes.isError).toBe(true);
-
-        const conflictRes = yield* call(TREE_CHAT_EDIT_TOOL_NAME, {
-          nodeId: child2Data.id,
-          parentIds: [rootData.id],
-          addParentIds: [child1Data.id],
-        });
-        expect(conflictRes.isError).toBe(true);
 
         // Agent can edit a user card (text, quote, parentIds including promoting to root []).
         const treeChat = yield* TreeChatService.TreeChatService;

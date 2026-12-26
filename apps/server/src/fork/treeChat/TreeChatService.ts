@@ -841,7 +841,6 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
 
   const getOutline: TreeChatServiceShape["getOutline"] = Effect.fn("TreeChatService.getOutline")(
     function* (input) {
-      yield* assertEnabled;
       const outline = buildTreeChatOutline({
         snapshot: yield* getTree(input.threadId),
         viewport: viewportByThreadId.get(input.threadId) ?? null,
@@ -860,7 +859,6 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   const exportMarkdown: TreeChatServiceShape["exportMarkdown"] = Effect.fn(
     "TreeChatService.exportMarkdown",
   )(function* (input) {
-    yield* assertEnabled;
     const [snapshot, shell, now] = yield* Effect.all([
       getTree(input.threadId),
       threadManagement.getThreadShell(input.threadId).pipe(Effect.orElseSucceed(() => null)),

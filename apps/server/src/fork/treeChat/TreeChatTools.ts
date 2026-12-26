@@ -405,10 +405,10 @@ export const TreeChatToolkit = Toolkit.make(
   TreeChatExportTool,
 );
 
-const collectUniqueIds = (
+const collectIds = (
   single: TreeNodeId | undefined,
   many: ReadonlyArray<TreeNodeId> = [],
-): ReadonlyArray<TreeNodeId> => [...new Set(single === undefined ? many : [single, ...many])];
+): ReadonlyArray<TreeNodeId> => (single === undefined ? many : [single, ...many]);
 
 function selectNeighborhood(
   nodes: ReadonlyArray<TreeChatNode>,
@@ -458,17 +458,7 @@ const resolveActiveRunId = Effect.fn("TreeChatTools.resolveActiveRunId")(functio
   const records = yield* threadManagement
     .getThreadRecords(threadId, ["runs"])
     .pipe(Effect.orElseSucceed(() => null));
-  if (records === null) return null;
-  const active = records.runs
-    .filter(
-      (run) =>
-        run.status === "preparing" ||
-        run.status === "starting" ||
-        run.status === "running" ||
-        run.status === "waiting",
-    )
-    .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-  return active?.id ?? null;
+  return records === null ? null : (ThreadManagementService.latestActiveRun(records)?.id ?? null);
 });
 
 function mapTreeChatError(error: { readonly code: string; readonly message: string }) {
@@ -509,7 +499,7 @@ export const layerHandlers = McpToolAccess.toLayer(
         Effect.gen(function* () {
           const callerThread = yield* requireEnabledCaller();
           const sourceRunId = yield* resolveActiveRunId(callerThread.threadId);
-          const parentIds = collectUniqueIds(params.parentId, params.parentIds);
+          const parentIds = collectIds(params.parentId, params.parentIds);
           const created = yield* treeChat
             .postAssistantNode({
               threadId: callerThread.threadId,
@@ -595,7 +585,7 @@ export const layerHandlers = McpToolAccess.toLayer(
       [TREE_CHAT_DELETE_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
           const callerThread = yield* requireEnabledCaller();
-          const targetIds = collectUniqueIds(params.nodeId, params.nodeIds);
+          const targetIds = collectIds(params.nodeId, params.nodeIds);
           if (targetIds.length === 0) {
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
