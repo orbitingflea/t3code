@@ -530,6 +530,28 @@ describe("acpPromptDelivery", () => {
           "hist-verified",
         );
 
+        // Same-millisecond post-finalize usage report advances updatedAt past the closing snapshot.
+        yield* Ref.update(contextUsageBySessionId, (current) =>
+          new Map(current).set(sessionId, {
+            usedTokens: 1200,
+            maxTokens: 10000,
+          }),
+        );
+        yield* controller.publishProviderThreadState(sessionId);
+        const lateUsageEvents = yield* Queue.clear(events);
+        assert.equal(lateUsageEvents.length, 1);
+        const lateUsageEvent = lateUsageEvents[0] as Extract<
+          ProviderAdapter.ProviderAdapterEvent,
+          { type: "provider_thread.updated" }
+        >;
+        assert.isTrue(lateUsageEvent.sessionScoped);
+        assert.isTrue(
+          DateTime.isGreaterThan(
+            lateUsageEvent.providerThread.updatedAt,
+            finalThreadEvent.providerThread.updatedAt,
+          ),
+        );
+
         // Late interrupt after commitFinalizedTurn preserves the verified digest.
         controller.onInterruptRequested(turn1);
         const overlaidAfterLateInterrupt = controller.overlayProviderThread(sessionId, baseThread);
