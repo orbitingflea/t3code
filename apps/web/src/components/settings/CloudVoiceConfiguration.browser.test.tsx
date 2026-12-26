@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_READ_ALOUD_SETTINGS,
@@ -52,6 +53,7 @@ async function withVoicePanel(
   route: (url: URL, request: RequestInfo | URL, init?: RequestInit) => Promise<Response> | null,
   body: (screen: Awaited<ReturnType<typeof render>>) => Promise<void>,
   httpBaseUrl = window.location.origin,
+  hasScope: (scope: string) => boolean = () => true,
 ) {
   const target = new PrimaryConnectionTarget({
     environmentId: id,
@@ -73,7 +75,7 @@ async function withVoicePanel(
     return route(url, request, init) ?? fetch(request, init);
   });
   await vi.mocked(useEnvironmentScope).withImplementation(
-    () => true,
+    (_environmentId, scope) => hasScope(scope),
     async () => {
       await vi.mocked(usePreparedConnection).withImplementation(
         () => prepared,
@@ -382,3 +384,129 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
     await updateClientSettings({ readAloud: previous });
   }
 });
+
+it("hides secret-reference sources in ReadAloudKeyDialog without providers:manage", async () => {
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({ readAloud: DEFAULT_READ_ALOUD_SETTINGS });
+  try {
+    await withVoicePanel(
+      (url) =>
+        url.pathname === "/api/voice/cloud/keys"
+          ? Promise.resolve(Response.json({ openai: false, xai: false, openrouter: false }))
+          : null,
+      async (screen) => {
+        await screen.getByRole("combobox", { name: "Read-aloud provider" }).click();
+        await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
+        const dialog = page.getByRole("dialog");
+        await expect.element(dialog.getByLabelText("xAI API key", { exact: true })).toBeVisible();
+        await expect
+          .element(dialog.getByRole("combobox", { name: "xAI API key source" }))
+          .not.toBeInTheDocument();
+      },
+      window.location.origin,
+      (scope) => scope !== AuthProvidersManageScope,
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+
+it("keeps downloading local read-aloud models and keeps polling after a failed poll", async () => {
+  let polls = 0;
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({
+    readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local", environmentId: id },
+  });
+  try {
+    await withVoicePanel(
+      (url) => {
+        if (url.pathname !== "/api/voice/synthesis/local/models") return null;
+        polls += 1;
+        if (polls === 2) return Promise.resolve(new Response(null, { status: 500 }));
+        return Promise.resolve(
+          Response.json({
+            ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            defaultModel: "kokoro",
+            models: [
+              {
+                id: "kokoro",
+                name: "Kokoro",
+                voices: ["v1"],
+                install:
+                  polls === 1
+                    ? { state: "downloading", size: 100, downloaded: 25 }
+                    : { state: "installed", size: 100 },
+              },
+            ],
+          }),
+        );
+      },
+      async (screen) => {
+        await expect.element(screen.getByText("25% downloaded")).toBeVisible();
+        await expect.element(screen.getByRole("button", { name: "Selected" })).toBeVisible();
+        expect(polls).toBeGreaterThanOrEqual(3);
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+
+it.each(["status", "code"] as const)(
+  "ignores an OpenRouter %s response that arrives after the dialog closes",
+  async (kind) => {
+    chooseAudioDestination({ kind: "environment", environmentId: id });
+    let requestStarted = false;
+    const response = Promise.withResolvers<Response>();
+    using _tab = vi
+      .spyOn(window, "open")
+      .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
+    await withVoicePanel(
+      (url) => {
+        if (url.pathname === "/api/voice/cloud/keys")
+          return Promise.resolve(Response.json({ openai: false, xai: false, openrouter: false }));
+        if (url.pathname === "/api/voice/cloud/openrouter/sign-in")
+          return Promise.resolve(
+            Response.json({ authorizationUrl: "https://openrouter.ai/auth", state: "late-state" }),
+          );
+        if (
+          (kind === "status" && url.pathname === "/api/voice/cloud/openrouter/sign-in/status") ||
+          (kind === "code" && url.pathname === "/api/voice/cloud/openrouter/sign-in/code")
+        ) {
+          requestStarted = true;
+          return response.promise;
+        }
+        return null;
+      },
+      async (screen) => {
+        const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+        await destination.click();
+        await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+        if (kind === "status") {
+          await expect.element(dialog.getByRole("status")).toBeVisible();
+          await vi.waitFor(() => {
+            window.dispatchEvent(new Event("focus"));
+            expect(requestStarted).toBe(true);
+          });
+        } else {
+          await dialog.getByLabelText("Code from OpenRouter").fill("late-code");
+          await dialog.getByRole("button", { name: "Finish" }).click();
+          await vi.waitFor(() => expect(requestStarted).toBe(true));
+        }
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        response.resolve(
+          kind === "status"
+            ? Response.json({ status: "signed-in" })
+            : new Response(null, { status: 204 }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+        await expect.element(destination).toHaveTextContent("Laptop");
+      },
+      kind === "code" ? "http://192.0.2.1" : "https://voice.example.test",
+    );
+  },
+);
