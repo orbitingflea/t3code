@@ -40,14 +40,12 @@ export function trimVoiceTextSegment(segment: {
   readonly start: number;
   readonly text: string;
 }): string {
-  const withoutLeadingBlankLines = segment.text.replace(/^(?:[ \t]*\r?\n)+/, "");
-  const withoutSeparatorSpace =
-    withoutLeadingBlankLines === segment.text &&
-    segment.start > 0 &&
-    withoutLeadingBlankLines.startsWith(" ")
-      ? withoutLeadingBlankLines.slice(1)
-      : withoutLeadingBlankLines;
-  return withoutSeparatorSpace.trimEnd();
+  const leadingBreak = /^(?:[ \t]*\r?\n)+/.exec(segment.text)?.[0] ?? "";
+  const body = segment.text.slice(leadingBreak.length).trimEnd();
+  if (segment.start === 0) return body;
+  if (leadingBreak.length === 0) return body.replace(/^[ \t]+/, "");
+  const hasBlankLine = leadingBreak.indexOf("\n") !== leadingBreak.lastIndexOf("\n");
+  return !hasBlankLine && /^(?: {4}| {0,3}\t)/.test(body) ? body.replace(/^[ \t]+/, "") : body;
 }
 
 /** A user message as words: finished transcripts stand in for their recordings. */
