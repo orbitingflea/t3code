@@ -14,12 +14,15 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { ANYTASK_WS_METHODS, AnytaskTaskId } from "@t3tools/contracts/fork/anytaskDashboard";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -83,8 +86,10 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
+import { anytaskBoardAtom } from "~/fork/taskboard/anytaskState";
+import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "~/lib/selectionActions";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
-import { act, stubGlobal } from "../../test/render";
+import { act, fakeTimers, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1794,4 +1799,131 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+// regression: #372
+it("suppresses Taskboard Cite while answering a pending question in literal mode", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1400, 900);
+  const history = threadWithHistory("literal-taskboard-cite", 1);
+  const requestId = RuntimeRequestId.make("req-literal-372");
+  const nodeId = NodeId.make("node-literal-372");
+  const at = history.items[0]!.updatedAt;
+  const pendingRequest = {
+    id: requestId,
+    nodeId,
+    providerTurnId: null,
+    nativeRequestRef: {
+      driver: ProviderDriverKind.make("codex"),
+      nativeId: "ext-372",
+      strength: "strong" as const,
+    },
+    kind: "user_input" as const,
+    status: "pending" as const,
+    responseCapability: { type: "message" as const },
+    createdAt: at,
+    resolvedAt: null,
+  };
+  const thread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("item-literal-372"),
+        threadId: history.id,
+        runId: history.runs[0]!.id,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running" as const,
+        title: null,
+        startedAt: at,
+        completedAt: null,
+        updatedAt: at,
+        type: "user_input_request" as const,
+        requestId,
+        responseMode: "message" as const,
+        questions: [
+          {
+            id: "commit-message",
+            header: "Commit message",
+            question: "Edit the commit message",
+            options: [],
+            initialAnswer: "Draft commit message",
+          },
+        ],
+      },
+    ],
+    runtimeRequests: [pendingRequest],
+  };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _board = answerRpc(ANYTASK_WS_METHODS.getBoard, () =>
+    Effect.succeed({
+      status: "ready" as const,
+      tasks: [
+        {
+          id: AnytaskTaskId.make("t-1"),
+          title: "Approve rollout",
+          overview: null,
+          state: "blocked" as const,
+          projects: ["t3code"],
+          threadKey: null,
+          status: "Waiting on confirmation",
+          ask: "Deploy to prod now?",
+          createdAt: "2026-11-29T10:00:00.000000Z",
+          updatedAt: "2026-11-29T12:00:00.000000Z",
+          hasBody: false,
+        },
+      ],
+      totalDoneCount: 0,
+      threadRollup: {},
+      message: null,
+    }),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  // Earlier tests in this file may leave a pending getBoard query on ENVIRONMENT_ID.
+  appAtomRegistry.refresh(anytaskBoardAtom(ENVIRONMENT_ID));
+  act(() => useRightPanelStore.getState().open(threadRef, "taskboard"));
+
+  await expect.element(page.getByText("Edit the commit message")).toBeVisible();
+  await page.getByRole("button", { name: "Approve rollout" }).click();
+  const taskText = page.getByText("Deploy to prod now?");
+  await expect.element(taskText).toBeVisible();
+
+  {
+    using _timers = fakeTimers();
+    await userEvent.tripleClick(taskText);
+    await act(() => vi.advanceTimersByTimeAsync(SELECTION_MULTI_CLICK_INTERVAL_MS + 100));
+    expect(
+      document.body.querySelector('button[aria-label="Cite selection in composer"]'),
+    ).toBeNull();
+    window.getSelection()?.removeAllRanges();
+  }
+
+  pushThreadEvent({
+    id: EventId.make("event-literal-372-resolved"),
+    type: "runtime-request.updated",
+    threadId: thread.id,
+    occurredAt: at,
+    payload: {
+      ...pendingRequest,
+      status: "resolved" as const,
+      resolvedAt: at,
+      answers: { "commit-message": "Final commit message" },
+    },
+  });
+  await expect.element(page.getByText("Edit the commit message")).not.toBeInTheDocument();
+
+  await userEvent.tripleClick(taskText);
+  await expect
+    .element(page.getByRole("button", { name: "Cite selection in composer" }))
+    .toBeVisible();
+  window.getSelection()?.removeAllRanges();
 });

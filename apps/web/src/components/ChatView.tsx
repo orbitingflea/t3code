@@ -1758,6 +1758,7 @@ export default function ChatView(props: ChatViewProps) {
   const onHeldRequestIdsChange = useStableCallback((requestIds: ReadonlySet<string>) => {
     setHeldApprovalRequestIds((current) => (shallow(current, requestIds) ? current : requestIds));
   });
+  const [isLiteralPendingAnswer, setIsLiteralPendingAnswer] = useState(false);
   // Answering an approval or question on any client resumes quota spending, so include it in the key.
   const usageLimitsKey =
     activeProviderInstanceId === null || (isServerThread && activeThread === undefined)
@@ -2179,6 +2180,7 @@ export default function ChatView(props: ChatViewProps) {
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
+  const canCite = composerMounted && !isLiteralPendingAnswer;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
   const providerSubagentModelSlug = selectedProviderEntry
@@ -4117,7 +4119,7 @@ export default function ChatView(props: ChatViewProps) {
         getShortcutContext={getShortcutContextStable}
         onSendAnnotation={sendPreviewAnnotationStable}
         onCloseSurface={closeRightPanelSurface}
-        onCiteAssistantText={composerMounted ? citeAssistantTextStable : undefined}
+        onCiteAssistantText={canCite ? citeAssistantTextStable : undefined}
         sideChatParentPanel={sideChatParentPanel}
         onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
         onOpenInMainView={openSurfaceInMainView}
@@ -4357,7 +4359,7 @@ export default function ChatView(props: ChatViewProps) {
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
-                  {...(composerMounted ? { onCiteAssistantText: citeAssistantTextStable } : {})}
+                  {...(canCite ? { onCiteAssistantText: citeAssistantTextStable } : {})}
                   getShortcutContext={getShortcutContextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
@@ -4662,6 +4664,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
+                                onLiteralAnswerChange={setIsLiteralPendingAnswer}
                                 pendingUserInputs={pendingUserInputs}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
