@@ -233,9 +233,15 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
     }
     switch (id) {
       case "check-device-tools":
-        void runAtomCommand(appAtomRegistry, deviceEnvironment.list, {
-          environmentId,
-          input: { inspectOnly: true },
+        void runAtomCommand(
+          appAtomRegistry,
+          deviceEnvironment.list,
+          { environmentId, input: { inspectOnly: true } },
+          { reportFailure: false },
+        ).then((result) => {
+          if (result._tag === "Failure") {
+            alert(mNow(msg("Device tool versions")), atomCommandFailureMessage(result, mNow));
+          }
         });
         return;
       case "device-tools":

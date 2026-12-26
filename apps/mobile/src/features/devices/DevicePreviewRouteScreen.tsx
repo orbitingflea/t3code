@@ -106,6 +106,7 @@ export function DevicePreviewScreen({
   const [shuttingDown, setShuttingDown] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const retryHost = useAtomCommand(deviceEnvironment.list);
+  const checkDeviceTools = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const shutdown = useAtomCommand(deviceEnvironment.shutdown, { reportFailure: false });
   const streamRef = useRef<DeviceStreamRef>(null);
   const state = useEnvironmentQuery(deviceEnvironment.state({ environmentId, input: {} }));
@@ -173,7 +174,16 @@ export function DevicePreviewScreen({
             title: gt`Check device tool versions`,
             icon: "arrow.clockwise" as const,
             onPress: () => {
-              void retryHost({ environmentId, input: { inspectOnly: true } });
+              void checkDeviceTools({ environmentId, input: { inspectOnly: true } }).then(
+                (result) => {
+                  if (result._tag === "Failure") {
+                    Dialog.alert(
+                      m(msg("Device tool versions")),
+                      atomCommandFailureMessage(result, m),
+                    );
+                  }
+                },
+              );
             },
           },
         ]
