@@ -10770,6 +10770,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isProviderSwitch &&
       activeProviderThread.nativeThreadRef !== null &&
       providerSwitchPlan?.transition.type === "restart_and_resume";
+    if (dispatchMode.type === "defer_start" && canResumeAcrossInstances) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Workspace preparation cannot be deferred during a provider account handoff.",
+      });
+    }
     const releasableSessions = uniqueSessions([
       ...projection.providerSessions.filter(
         (session) =>
