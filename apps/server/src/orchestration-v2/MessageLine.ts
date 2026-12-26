@@ -204,6 +204,7 @@ export function queueUpdates(
   rows: Pick<OrchestrationV2ThreadProjection, "runs">,
   line: ThreadLine,
   occurredAt: DateTime.Utc,
+  explicitSteerIds?: ReadonlySet<string>,
 ) {
   const places = linePlaces(rows, line);
   const live = new Set([...line.live.now, ...line.live.later]);
@@ -211,14 +212,18 @@ export function queueUpdates(
     const place = places.get(run.userMessageId);
     if (place === undefined) return [];
     const released = run.queueHeld === true && live.has(run.userMessageId);
+    const explicitSteer =
+      place.deliverNow &&
+      (run.explicitSteer === true || explicitSteerIds?.has(run.userMessageId) === true);
     if (
       !released &&
       place.queuePosition === run.queuePosition &&
-      place.deliverNow === (run.deliverNow === true)
+      place.deliverNow === (run.deliverNow === true) &&
+      explicitSteer === (run.explicitSteer === true)
     ) {
       return [];
     }
-    const { deliverNow: _, ...rest } = run;
+    const { deliverNow: _, explicitSteer: _explicitSteer, ...rest } = run;
     return [
       {
         type: "run.updated" as const,
@@ -230,6 +235,7 @@ export function queueUpdates(
         payload: {
           ...rest,
           ...(place.deliverNow ? { deliverNow: true as const } : {}),
+          ...(explicitSteer ? { explicitSteer: true as const } : {}),
           ...(released ? { queueHeld: false } : {}),
           queuePosition: place.queuePosition,
         },

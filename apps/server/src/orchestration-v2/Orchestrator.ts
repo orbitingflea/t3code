@@ -4355,10 +4355,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) =>
         candidate.runAttemptId === active.activeAttemptId && candidate.status === "running",
     );
+    const hasExplicitSteer = projection.runs.some(
+      (run) =>
+        run.status === "queued" &&
+        run.deliverNow === true &&
+        run.queueHeld !== true &&
+        run.explicitSteer === true,
+    );
     if (
       turn === undefined ||
-      resolveMessageDispatchIntent(projection, { type: "queue_after_active" }, "auto").type ===
-        "queue_after_active"
+      resolveMessageDispatchIntent(
+        projection,
+        { type: "queue_after_active" },
+        hasExplicitSteer ? "steer" : "auto",
+      ).type === "queue_after_active"
     ) {
       return;
     }
@@ -4376,7 +4386,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queued === undefined ||
       message === undefined ||
       isAutomaticMessage(message) ||
-      isSlashCommand(message)
+      isSlashCommand(message) ||
+      (queued.explicitSteer !== true &&
+        resolveMessageDispatchIntent(projection, { type: "queue_after_active" }, "auto").type ===
+          "queue_after_active")
     ) {
       return;
     }
@@ -9764,11 +9777,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       askingProviderThreadId !== undefined &&
       activeRun !== undefined &&
       activeRun.providerThreadId !== askingProviderThreadId;
+    const activeTurnCapabilities =
+      activeRun === undefined ? undefined : providerTurnCapabilities(projection, activeRun);
+    const autoPrefersQueue =
+      command.deliveryIntent === "auto" &&
+      dispatchMode.type === "queue_after_active" &&
+      activeTurnCapabilities !== undefined &&
+      !activeTurnCapabilities.supportsActiveSteering &&
+      activeTurnCapabilities.supportsQueuedMessages;
+    const explicitSteerRequested =
+      command.deliveryIntent === "steer" ||
+      command.deliveryIntent === "restart" ||
+      (command.deliveryIntent === undefined &&
+        (command.dispatchMode.type === "steer_active" ||
+          command.dispatchMode.type === "restart_active"));
+    let explicitSteer = false;
     // Goes in as soon as the agent can take it. Any other message waits for a turn of its own.
     let deliverNow =
       command.steerFollowUpOfRunId !== undefined ||
       (!isCommand &&
         !waitsForAskingSession &&
+        !autoPrefersQueue &&
         command.freshContext !== true &&
         command.outputSchema === undefined &&
         (command.deliveryIntent !== undefined ||
@@ -9867,6 +9896,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined;
     if (earlierVoicePart !== undefined) {
       deliverNow = earlierVoicePart.deliverNow === true;
+      explicitSteer = earlierVoicePart.explicitSteer === true;
       if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
         dispatchMode = { type: "queue_after_active" };
       }
@@ -10195,6 +10225,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     joinsTurn ||= dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active";
+    if (
+      explicitSteerRequested &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+    ) {
+      explicitSteer = true;
+    }
     if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
@@ -10212,15 +10248,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .get(target.providerInstanceId)
             .pipe(mapDispatchError(command));
           const capabilities = yield* adapter.getCapabilities().pipe(mapDispatchError(command));
-          yield* commandPolicy
-            .decideSteeringExecution({
-              commandId: command.commandId,
-              threadId: command.threadId,
-              providerInstanceId: target.providerInstanceId,
-              capabilities,
-            })
-            .pipe(mapDispatchError(command));
-          yield* ensureSteeringMessage(command, command);
+          if (
+            !capabilities.turns.supportsActiveSteering &&
+            providerSwitchWaitsForTurn(capabilities.turns)
+          ) {
+            explicitSteer = false;
+          } else {
+            yield* commandPolicy
+              .decideSteeringExecution({
+                commandId: command.commandId,
+                threadId: command.threadId,
+                providerInstanceId: target.providerInstanceId,
+                capabilities,
+              })
+              .pipe(mapDispatchError(command));
+            yield* ensureSteeringMessage(command, command);
+          }
         }
         dispatchMode = { type: "queue_after_active" };
       }
@@ -10275,6 +10318,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (outcome === undefined) return;
       if (outcome === "stop_first" || dispatchMode.type === "restart_active") {
         queuedRunStop = { runId: targetRunId, reason: "Stopped to send a new message" };
+        explicitSteer = false;
       }
       // An automatic delivery takes no place ahead of what people queued.
       if (unattended || delegatedCompletion !== undefined || notification !== undefined) {
@@ -10615,6 +10659,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(place?.deliverNow === true ? { deliverNow: true as const } : {}),
+        ...(place?.deliverNow === true && explicitSteer && queuedRunStop === undefined
+          ? { explicitSteer: true as const }
+          : {}),
         ...(held ? { queueHeld: true } : {}),
         queuePosition: place?.queuePosition ?? ordinal,
         requestedAt: now,
@@ -15206,10 +15253,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const messageIds = queuedRunsOfMessage(projection, queuedMessage).map(
       (run) => run.userMessageId,
     );
-    const writePlaces = (next: ThreadLine) =>
-      Effect.forEach(queueUpdates(projection, next, now), (update) => emitEvent(update), {
-        discard: true,
-      });
+    const writePlaces = (next: ThreadLine, explicitSteerIds?: ReadonlySet<string>) =>
+      Effect.forEach(
+        queueUpdates(projection, next, now, explicitSteerIds),
+        (update) => emitEvent(update),
+        {
+          discard: true,
+        },
+      );
     // A steered command replaces the turn's task, so promoting one only moves it first.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
@@ -15321,7 +15372,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           capabilities,
         })
         .pipe(mapDispatchError(command));
-      yield* writePlaces(promoted);
+      yield* writePlaces(promoted, command.unattended === true ? undefined : new Set(messageIds));
       return;
     }
     const next = nextInLine(promoted.live, "steer");
@@ -15338,7 +15389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The agent is still taking an earlier message. Try again once it has.",
         });
       }
-      yield* writePlaces(promoted);
+      yield* writePlaces(promoted, new Set(messageIds));
       return;
     }
     const run = nextRun ?? queuedRun;
