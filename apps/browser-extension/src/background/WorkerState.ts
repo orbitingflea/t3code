@@ -95,6 +95,7 @@ const PairingOffer = Schema.Struct({
   tabId: Schema.Int,
   /** The link the tab was opened with, or null to ask the page for one once the user accepts. */
   link: Schema.NullOr(Schema.String),
+  failed: Schema.optionalKey(Schema.Boolean),
 });
 export type PairingOffer = typeof PairingOffer.Type;
 
