@@ -31,7 +31,7 @@ import { makeProviderInstanceRegistry } from "../../provider/ProviderInstanceReg
 import * as ProviderOrchestrationAdapterInfrastructure from "../../provider/ProviderOrchestrationAdapterInfrastructure.ts";
 import * as ResetCreditCoordinator from "../../provider/resetCreditCoordinator.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { AGENT_LAUNCH_HOOK_ENV, LAUNCH_HOOK_ENV } from "./launchHook.ts";
+import { LAUNCH_HOOK_ENV } from "./launchHook.ts";
 
 const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
   Layer.provide(SqlitePersistence.layerMemory),
@@ -99,12 +99,14 @@ const drivers: ReadonlyArray<AnyProviderDriver<ClaudeDriverEnv | CodexDriverEnv>
 ];
 
 describe("reset credits under the launch hook", () => {
-  it.effect.each([LAUNCH_HOOK_ENV, AGENT_LAUNCH_HOOK_ENV])(
-    "uses HostProcess.Environment (ignoring per-instance overrides) to disable direct redemption when %s is set (#916)",
-    (variable) =>
+  it.effect(
+    "uses HostProcess.Environment (ignoring per-instance overrides) to disable direct redemption when T3CODE_LAUNCH_HOOK is set (#916)",
+    () =>
       Effect.gen(function* () {
-        const perInstanceHooked = [{ name: variable, value: "launch-hook", sensitive: false }];
-        const perInstanceCleared = [{ name: variable, value: "", sensitive: false }];
+        const perInstanceHooked = [
+          { name: LAUNCH_HOOK_ENV, value: "launch-hook", sensitive: false },
+        ];
+        const perInstanceCleared = [{ name: LAUNCH_HOOK_ENV, value: "", sensitive: false }];
 
         const makeEntries = (environment: typeof perInstanceHooked) =>
           [ClaudeDriver, CodexDriver].map((driver) => ({
@@ -138,7 +140,9 @@ describe("reset credits under the launch hook", () => {
           configMap: Object.fromEntries(
             hostOnEntries.map(({ instanceId, entry }) => [instanceId, entry]),
           ),
-        }).pipe(Effect.provideService(HostProcess.Environment, { [variable]: "launch-hook" }));
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, { [LAUNCH_HOOK_ENV]: "launch-hook" }),
+        );
         for (const { instanceId } of hostOnEntries) {
           const instance = yield* hostOn.registry.getInstance(instanceId);
           expect(instance).toBeDefined();
