@@ -385,13 +385,15 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     if (this.pendingHangUp) return this.pendingHangUp;
     if (isLiveVoiceActive(this.snapshot)) {
       this.hangingUp = true;
-      this.publish(this.snapshot);
     }
     const run = async () => {
       const { gen, fsm, capture, vadClient } = this;
       const target = this.targets.target;
       this.abortPause();
       this.spokenCall.dispose();
+      if (this.hangingUp && !this.snapshot.hangingUp) {
+        this.publish({ ...this.snapshot, assistantPlayback: this.spokenCall.status });
+      }
       try {
         if (capture && vadClient && fsm && target && fsm.getSnapshot().phase !== "muted") {
           await capture.stop().catch(() => undefined);
@@ -521,12 +523,12 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.sessionAbort?.abort();
     this.sessionAbort = null;
     this.abortPause();
+    this.fsm = null;
     this.spokenCall.dispose();
     this.vadClient?.dispose();
     this.vadClient = null;
     this.capture?.dispose();
     this.capture = null;
-    this.fsm = null;
     this.targets.clearPending();
     this.releaseMic?.();
     this.releaseMic = null;
