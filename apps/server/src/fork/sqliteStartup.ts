@@ -30,7 +30,6 @@ const CREATE_TRIGGER_NAME_PATTERN = /^\s*CREATE\s+TRIGGER\s+(\S+)/i;
 const DROP_TRIGGER_PATTERN = /^\s*DROP\s+TRIGGER\b/i;
 const SPOKEN_INLINE_BACKFILL_NAME = "spoken_inline_work_output_v1";
 const SPOKEN_INLINE_BACKFILL_SINCE = "2026-12-24";
-const VOICE_SEARCH_TEXT_BACKFILL_NAME = "voice_message_search_text_v1";
 const decodeConversationMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
@@ -216,8 +215,12 @@ const backfillVoiceMessageSearchText = Effect.fn(
   `;
   if (columns.length < 2) return;
 
+  const [latestMigration] = yield* sql<{ readonly id: number }>`
+    SELECT MAX(migration_id) AS id FROM effect_sql_migrations
+  `;
+  const backfillName = `voice_message_search_text_v1:${latestMigration!.id}`;
   const pageSize = 500;
-  yield* runForkMigrationOnce(sql, VOICE_SEARCH_TEXT_BACKFILL_NAME, () =>
+  yield* runForkMigrationOnce(sql, backfillName, () =>
     Effect.gen(function* () {
       let afterRowid: string | undefined;
       while (true) {
