@@ -65,9 +65,9 @@ it("guards Android prebuild and Gradle against shared worktree packages", async 
 
   const settings = "pluginManagement {\n  includeBuild(reactNativeGradlePlugin)\n}\n";
   const guarded = plugin.applyAndroidOwnPackagesGuard(settings);
-  expect(guarded.indexOf("GradleException")).toBeLessThan(
-    guarded.indexOf("includeBuild(reactNativeGradlePlugin)"),
-  );
+  const guardIndex = guarded.indexOf("GradleException");
+  expect(guardIndex).toBeGreaterThan(-1);
+  expect(guardIndex).toBeLessThan(guarded.indexOf("includeBuild(reactNativeGradlePlugin)"));
   expect(plugin.applyAndroidOwnPackagesGuard(guarded)).toBe(guarded);
 
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-own-packages-"));
@@ -81,11 +81,11 @@ it("guards Android prebuild and Gradle against shared worktree packages", async 
     NodeFS.mkdirSync(sharedExpo, { recursive: true });
 
     const expoLink = NodePath.join(mobile, "node_modules", "expo");
-    NodeFS.symlinkSync(sharedExpo, expoLink);
+    NodeFS.symlinkSync(sharedExpo, expoLink, "junction");
     expect(() => assertOwnWorktreePackages(mobile)).toThrow(OWN_WORKTREE_PACKAGES_MESSAGE);
 
     NodeFS.rmSync(expoLink);
-    NodeFS.symlinkSync(ownExpo, expoLink);
+    NodeFS.symlinkSync(ownExpo, expoLink, "junction");
     expect(() => assertOwnWorktreePackages(mobile)).not.toThrow();
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
