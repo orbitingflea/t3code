@@ -358,13 +358,16 @@ function buildBudgetForecastView(
   const { series, nextRefill, totalRemaining, totalReserve } = result;
   const { firstDepletionAtMs } = series;
   const resetsMonthly = budget.refills === undefined;
-  const money = (amount: number) => formatBudgetAmount(amount, result.currency);
+  const money = (value: number, d?: number) => formatBudgetAmount(value, result.currency, d);
   const top = Math.max(
     result.totalCap,
     totalReserve,
     ...series.historyPoints.map((point) => point.remaining),
     ...series.forecastPoints.map((point) => point.remaining),
   );
+  const ticks = budgetAxisTicks(top);
+  const tickStep = ticks[1] ?? 1;
+  const tickDecimals = tickStep < 1 ? Math.min(100, -Math.floor(Math.log10(tickStep) + 1e-9)) : 0;
   return {
     label: budget.label,
     warning:
@@ -427,7 +430,7 @@ function buildBudgetForecastView(
       },
     ],
     series,
-    yTicks: budgetAxisTicks(top).map((value) => ({ value, label: money(value) })),
+    yTicks: ticks.map((value) => ({ value, label: money(value, tickDecimals) })),
     reserve:
       totalReserve > 0 ? { value: totalReserve, label: `${money(totalReserve)} reserve` } : null,
     formatRemaining: (amount) => `${money(amount)} left`,
@@ -467,12 +470,20 @@ function forecastEmptyText(input: {
       .filter(Boolean)
       .join(" ");
   }
-  const offline = [...input.presentations.values()]
-    .filter(({ connection }) => connection.phase !== "connected")
-    .map(({ entry }) => entry.target.label);
+  const connecting: string[] = [];
+  const reconnecting: string[] = [];
+  const offline: string[] = [];
+  for (const { connection, entry } of input.presentations.values()) {
+    const { phase, awaitingApproval } = connection;
+    if (phase === "connecting") connecting.push(entry.target.label);
+    else if (phase === "reconnecting" && !awaitingApproval) reconnecting.push(entry.target.label);
+    else if (phase !== "connected") offline.push(entry.target.label);
+  }
   const window = horizon.windowKind === "fiveHour" ? "5-hour" : "weekly";
   return [
     `No ${provider.label} ${window} quota accounts reported yet.`,
+    connecting.length > 0 && `Connecting to ${connecting.join(", ")}...`,
+    reconnecting.length > 0 && `Reconnecting to ${reconnecting.join(", ")}...`,
     offline.length > 0 && `Not connected to ${offline.join(", ")}.`,
     poolProblem(input.history, input.historyError),
   ]

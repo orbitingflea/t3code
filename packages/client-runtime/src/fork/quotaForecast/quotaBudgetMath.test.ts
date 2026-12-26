@@ -232,5 +232,15 @@ describe("buildBudgetForecastSeries", () => {
     const noRefills = buildBudgetForecastSeries({ ...budget, refills: [] }, nowMs);
     expect(noRefills.nextRefill).toBeNull();
     expect(noRefills.series.forecastPoints.at(-1)).toMatchObject({ tsMs: endMs, remaining: 20 });
+
+    const exactEndMs = nowMs + 8 * DAY_MS;
+    const exactEnd = buildBudgetForecastSeries(
+      { ...budget, forecastEndAt: toIso(exactEndMs), refills: [] },
+      nowMs,
+    );
+    expect(exactEnd.series.firstDepletionAtMs).toBe(exactEndMs);
+
+    const laggingClock = buildBudgetForecastSeries(budget, nowMs - 2 * DAY_MS);
+    expect(laggingClock.nextRefill).toEqual(result.nextRefill);
   });
 });

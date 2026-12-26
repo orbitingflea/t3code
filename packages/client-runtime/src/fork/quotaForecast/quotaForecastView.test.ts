@@ -61,10 +61,11 @@ function makeProvider(
 function makePresentation(
   label: string,
   providers: ReadonlyArray<ServerProvider> = [],
+  connection: Partial<EnvironmentPresentationWithProviders["connection"]> = {},
 ): EnvironmentPresentationWithProviders {
   return {
     entry: { target: { _tag: "PrimaryConnectionTarget", label } },
-    connection: { phase: "connected" },
+    connection: { phase: "connected", ...connection },
     serverConfig: {
       providers,
       usageLimitSources: [],
@@ -210,5 +211,75 @@ describe("selectQuotaForecast", () => {
         nowMs: NOW_MS,
       }).preferencesToSave,
     ).toEqual({ provider: "budget:env-first:gcp", family: null });
+  });
+
+  it("separates connecting and reconnecting environments from offline ones in emptyText", () => {
+    const connectingId = EnvironmentId.make("env-connecting");
+    const reconnectingId = EnvironmentId.make("env-reconnecting");
+    const approvalId = EnvironmentId.make("env-approval");
+    const offlineId = EnvironmentId.make("env-offline");
+    const presentations = new Map([
+      [connectingId, makePresentation("Alpha", [], { phase: "connecting" })],
+      [reconnectingId, makePresentation("Beta", [], { phase: "reconnecting" })],
+      [
+        approvalId,
+        makePresentation("Delta", [], { phase: "reconnecting", awaitingApproval: true }),
+      ],
+      [offlineId, makePresentation("Gamma", [], { phase: "offline" })],
+    ]);
+    const selection = selectQuotaForecast(presentations, DEFAULT_QUOTA_FORECAST_PREFERENCES, {
+      envIds: [],
+      budgets: [],
+      loading: false,
+    });
+    const { emptyText } = resolveQuotaForecast({
+      presentations,
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      selection,
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(emptyText).toContain("Connecting to Alpha...");
+    expect(emptyText).toContain("Reconnecting to Beta...");
+    expect(emptyText).toContain("Not connected to Delta, Gamma.");
+    expect(emptyText).not.toContain("Not connected to Alpha");
+    expect(emptyText).not.toContain("Not connected to Beta");
+    expect(emptyText).not.toContain("Reconnecting to Delta");
+  });
+
+  it("keeps small budget axis tick labels distinct", () => {
+    const envId = EnvironmentId.make("env-1");
+    const presentations = new Map([[envId, makePresentation("Local")]]);
+    const tinyBudget: QuotaForecastBudgetSnapshot = {
+      ...makeBudget("tiny", "Tiny Billing"),
+      accounts: [{ id: "tiny-acct", label: "Tiny Billing", active: true, spent: 0.04, cap: 0.1 }],
+    };
+    const budgets = {
+      envIds: [envId],
+      budgets: [{ environmentId: envId, budget: tinyBudget }],
+      loading: false,
+    };
+    const selection = selectQuotaForecast(
+      presentations,
+      DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      budgets,
+    );
+    const { view } = resolveQuotaForecast({
+      presentations,
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      selection,
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(view?.yTicks.map((tick) => tick.label)).toEqual([
+      "$0",
+      "$0.02",
+      "$0.04",
+      "$0.06",
+      "$0.08",
+      "$0.10",
+    ]);
   });
 });
