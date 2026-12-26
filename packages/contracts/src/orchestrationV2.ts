@@ -1025,6 +1025,8 @@ export const OrchestrationV2Run = Schema.Struct({
   explicitQueue: Schema.optional(Schema.Literal(true)),
   /** Goes in as soon as the agent can take it. Without it, the message waits for a turn of its own. */
   deliverNow: Schema.optional(Schema.Literal(true)),
+  /** The sender explicitly asked to steer, so deferred delivery may interrupt and restart a turn. */
+  explicitSteer: Schema.optional(Schema.Literal(true)),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),

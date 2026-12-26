@@ -1100,6 +1100,7 @@ const make = Effect.gen(function* () {
         problem: schemaProblem,
       });
     }
+    const activeRun = mode === "queue" ? undefined : latestActiveRun(target);
     const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
     const explicitSteer = mode === "steer" || mode === "restart";
     // A command receipt outlives its target turn. Dispatch validates and replays it.
@@ -1108,9 +1109,14 @@ const make = Effect.gen(function* () {
     if (mode === "restart" && steerableRun === undefined && !replaysWithoutTarget) {
       return yield* new ThreadManagementNoSteerableRunError({ threadId: input.threadId });
     }
-    // With nothing to steer, a steer starts or queues a turn as `auto` does. The intent lets
-    // dispatch do the same under the thread lock when the turn ends after this check.
-    const deliveryIntent = mode === "steer" && steerableRun === undefined ? "auto" : mode;
+    // With nothing active to steer, a steer starts or queues a turn as `auto` does. Keep `steer`
+    // while a turn is starting so deferred delivery knows the caller asked to steer.
+    const deliveryIntent =
+      mode === "steer" &&
+      steerableRun === undefined &&
+      (activeRun === undefined || activeRun.status === "waiting")
+        ? "auto"
+        : mode;
 
     let dispatchMode: Extract<
       OrchestrationV2Command,
