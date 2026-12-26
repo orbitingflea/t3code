@@ -29,9 +29,9 @@ Talk with the thread's agent without touching the composer. Speak normally: each
 A few things to know:
 
 - If you pause mid-sentence, T3 Code keeps listening. After 10 seconds of silence it sends what you said.
-- Once a turn reaches 12 seconds (with at least 5 seconds of speech), T3 Code sends the first part when you resume speaking after a pause of at least 250 ms so the agent can start reading, and it answers once you finish. Continuous speech without a pause is not sent early.
+- When you talk for a while, T3 Code sends the first part only when you pause briefly and keep going, so the agent can start reading. It answers once you finish.
 - On web and desktop, select a passage in the thread before you speak to ask about it.
-- On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far. T3 Code normally ignores speech shorter than half a second, except when you interrupt a spoken reply in a voice call (which counts after 320 ms and is sent) or finish a turn after an early part was sent (closing speech is kept from 96 ms).
+- On web and desktop, press `Esc` while speaking to keep what T3 Code has not sent yet in your draft. **Mute** and **Hang up** send what you have said so far. T3 Code ignores very brief speech, except when you interrupt a spoken reply or finish after an early part.
 - To hang up, press the red phone button next to **Mute** in the bar above the composer. While you talk and the agent is working, the square **Stop** button is gray and hangs up first. It then turns red, and a second press stops the agent.
 - Live voice follows you. Open another thread and T3 Code sends what you have said so far to the old thread, then listens in the new one. It stays with the old thread when the new one cannot take speech, such as a draft that will create a new worktree. Settings, other apps, and a locked phone do not interrupt it.
 - A voice call stays with its thread when you open another one. Starting a call in another thread ends the first one.
