@@ -200,6 +200,21 @@ function hasMountPrefix(pathname: string, mountPrefix: string): boolean {
   return lowerPath === lowerMount || lowerPath.startsWith(`${lowerMount}/`);
 }
 
+export function shouldProxyOptions(
+  path: string,
+  headers: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const browserPreflight =
+    headers.origin !== undefined &&
+    headers["access-control-request-method"] !== undefined &&
+    headers.authorization === undefined &&
+    headers.cookie === undefined;
+  return (
+    !browserPreflight &&
+    (hasMountPrefix(path, PORT_PROXY_PREFIX) || hasMountPrefix(path, WEB_VSCODE_PREFIX))
+  );
+}
+
 export function rewriteRedirectLocation(
   location: string,
   upstreamOrigin: string,

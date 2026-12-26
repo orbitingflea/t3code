@@ -26,6 +26,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../../auth/SessionStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerHttp from "../../http.ts";
 import * as CodeServerManager from "./CodeServerManager.ts";
 import * as BuiltinProxyHttp from "./http.ts";
 
@@ -248,7 +249,9 @@ const makeProxyWebHandler = (
         ? BuiltinProxyHttp.layer
         : BuiltinProxyHttp.layerRoutesWithManager(options.manager);
     const { handler, dispose } = HttpRouter.toWebHandler(
-      routes.pipe(Layer.provide(Layer.succeedContext(services))),
+      Layer.merge(routes, ServerHttp.layerBrowserApiCors).pipe(
+        Layer.provide(Layer.succeedContext(services)),
+      ),
       { disableLogger: true },
     );
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
@@ -272,6 +275,30 @@ describe("builtin proxy routes", () => {
       expect((yield* request("/api/builtin-proxy/status")).status).toBe(401);
       expect((yield* request(`/port/${upstream.port}/`)).status).toBe(401);
       expect((yield* request("/vscode")).status).toBe(401);
+
+      const preflight = {
+        origin: "https://remote.example",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization",
+      };
+      for (const path of [`/port/${upstream.port}/submit`, "/VSCode/submit"]) {
+        const handshake = yield* request(path, { method: "OPTIONS", headers: preflight });
+        expect(handshake.status).toBe(204);
+        expect(handshake.headers.get("access-control-allow-origin")).toBe("*");
+        expect(handshake.headers.get("access-control-allow-headers")).toContain("authorization");
+
+        const denied = yield* request(path, { method: "OPTIONS" });
+        expect(denied.status).toBe(401);
+        const forwarded = yield* request(path, {
+          method: "OPTIONS",
+          headers: { ...preflight, ...OPERATOR },
+        });
+        expect(forwarded.status).toBe(200);
+        expect(yield* Effect.promise(() => forwarded.json())).toMatchObject({
+          method: "OPTIONS",
+          url: "/submit",
+        });
+      }
 
       // Read scope can inspect status, but cannot operate proxies.
       const statusRes = yield* request("/api/builtin-proxy/status", { headers: READER });
