@@ -92,12 +92,7 @@ export function parsePastedPublicKey(raw: string): ParsedPublicKeyInput {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-  const firstLine = lines[0];
-  if (firstLine === undefined) {
-    return { kind: "empty" };
-  }
-
-  const firstTokens = firstLine.split(/\s+/);
+  const firstTokens = lines[0]!.split(/\s+/);
   const keyType = firstTokens[0] ?? "";
   if (!PUBKEY_PREFIX_RE.test(keyType)) {
     return { kind: "invalid-prefix" };

@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId, RemoteOpenTarget } from "@t3tools/contracts/editor";
+import type { ComponentProps } from "react";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 
@@ -210,6 +211,51 @@ function findButtonByText(text: string): HTMLButtonElement | undefined {
   );
 }
 
+function makeGitHubEntry(id = "gh-seed"): SshIdentityEntry {
+  return {
+    id,
+    kind: "github",
+    username: "alice",
+    keys: [
+      {
+        keyType: "ssh-ed25519",
+        keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
+        fingerprint: "SHA256:mock",
+        comment: null,
+      },
+    ],
+    createdAt: "2026-12-06T00:00:00.000Z",
+    updatedAt: "2026-12-06T00:00:00.000Z",
+    lastSyncedAt: "2026-12-06T00:00:00.000Z",
+  };
+}
+
+function pickerElement(overrides: Partial<ComponentProps<typeof OpenInPicker>> = {}) {
+  return (
+    <OpenInPicker
+      environmentId={envId}
+      openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
+      availableEditors={[]}
+      openInCwd="/home/dev/project"
+      {...overrides}
+    />
+  );
+}
+
+function mockViewport(matchesTouchNarrow: boolean) {
+  const spy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    matches: matchesTouchNarrow && query === "(max-width: 767px) and (pointer: coarse)",
+    media: query,
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  }));
+  return { [Symbol.dispose]: () => spy.mockRestore() };
+}
+
 function makeTestScope(api?: MockApiState) {
   window.localStorage.clear();
   resetRemoteSshCapabilitiesCache();
@@ -319,26 +365,7 @@ describe("RemoteOpenSshSetting", () => {
   });
 
   it("exposes consolidated SSH public keys management reusing the MANAGE dialog", async () => {
-    const api = makeMockApi({
-      entries: [
-        {
-          id: "gh-1",
-          kind: "github",
-          username: "alice",
-          keys: [
-            {
-              keyType: "ssh-ed25519",
-              keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
-              fingerprint: "SHA256:mock",
-              comment: null,
-            },
-          ],
-          createdAt: "2026-12-06T00:00:00.000Z",
-          updatedAt: "2026-12-06T00:00:00.000Z",
-          lastSyncedAt: "2026-12-06T00:00:00.000Z",
-        },
-      ],
-    });
+    const api = makeMockApi({ entries: [makeGitHubEntry("gh-1")] });
     using _scope = makeTestScope(api);
     window.localStorage.setItem(
       REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
@@ -385,14 +412,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.clientEditors = ["vscode"];
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-      />,
-    );
+    await using _screen = await renderUi(pickerElement());
 
     const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Choose editor"]');
     expect(trigger).not.toBeNull();
@@ -420,16 +440,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.openUrl.mockResolvedValue(true);
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-        openInCwdIsFile={false}
-        compact
-      />,
-    );
+    await using screen = await renderUi(pickerElement({ openInCwdIsFile: false, compact: true }));
 
     const expectedHex = Array.from(
       new TextEncoder().encode(
@@ -457,14 +468,11 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
 
     await act(async () =>
       screen.rerender(
-        <OpenInPicker
-          environmentId={envId}
-          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-          availableEditors={[]}
-          openInCwd="/home/dev/project/src/main.ts"
-          openInCwdIsFile={true}
-          compact
-        />,
+        pickerElement({
+          openInCwd: "/home/dev/project/src/main.ts",
+          openInCwdIsFile: true,
+          compact: true,
+        }),
       ),
     );
     const openFileBtn = document.querySelector<HTMLButtonElement>(
@@ -488,15 +496,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
     await using _screen = await renderUi(
-      <ToastProvider>
-        <OpenInPicker
-          environmentId={envId}
-          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-          availableEditors={[]}
-          openInCwd="/home/dev/project"
-          displayMode="panel"
-        />
-      </ToastProvider>,
+      <ToastProvider>{pickerElement({ displayMode: "panel" })}</ToastProvider>,
     );
 
     // Wait for initial capability probe to settle so VSCode Web availability is known.
@@ -576,27 +576,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
   });
 
   it("auto-dismisses the first-launch bottom-right card after 30s", async () => {
-    const api = makeMockApi({
-      webVscodeAvailable: false,
-      entries: [
-        {
-          id: "gh-seed",
-          kind: "github",
-          username: "alice",
-          keys: [
-            {
-              keyType: "ssh-ed25519",
-              keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
-              fingerprint: "SHA256:mock",
-              comment: null,
-            },
-          ],
-          createdAt: "2026-12-06T00:00:00.000Z",
-          updatedAt: "2026-12-06T00:00:00.000Z",
-          lastSyncedAt: "2026-12-06T00:00:00.000Z",
-        },
-      ],
-    });
+    const api = makeMockApi({ webVscodeAvailable: false, entries: [makeGitHubEntry()] });
     using _scope = makeTestScope(api);
     window.localStorage.setItem(
       REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
@@ -614,23 +594,12 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.openUrl.mockResolvedValue(true);
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-        displayMode="panel"
-      />,
-    );
+    await using _screen = await renderUi(pickerElement({ displayMode: "panel" }));
 
     const primaryBtn = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Open in VS Code"]',
     )!;
-    // Wait for capabilities fetch before switching to fake timers.
-    await vi.waitFor(() => {
-      expect(primaryBtn).not.toBeNull();
-    });
+    expect(primaryBtn).not.toBeNull();
     await act(async () => {
       await Promise.resolve();
     });
@@ -664,15 +633,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.clientEditors = ["vscode"];
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-      />,
-      { locale: "zh" },
-    );
+    await using _screen = await renderUi(pickerElement(), { locale: "zh" });
 
     const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
     expect(trigger).not.toBeNull();
@@ -691,15 +652,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.clientEditors = ["vscode"];
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-        displayMode="panel"
-      />,
-    );
+    await using screen = await renderUi(pickerElement({ displayMode: "panel" }));
 
     let primaryBtn: HTMLButtonElement | null = null;
     await vi.waitFor(() => {
@@ -725,15 +678,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       JSON.stringify({ [envId]: "desktop" }),
     );
     await act(async () => {
-      screen.rerender(
-        <OpenInPicker
-          environmentId={envId}
-          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-          availableEditors={[]}
-          openInCwd="/home/dev/project"
-          displayMode="panel"
-        />,
-      );
+      screen.rerender(pickerElement({ displayMode: "panel" }));
     });
     const primaryBtnAfterPref = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Open in VSCode Web"]',
@@ -748,27 +693,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
   });
 
   it("launches immediately from toolbar dropdown, shares CONFIRM_DEVICE across Cursor, and adapts copy", async () => {
-    const api = makeMockApi({
-      webVscodeAvailable: true,
-      entries: [
-        {
-          id: "gh-seed",
-          kind: "github",
-          username: "alice",
-          keys: [
-            {
-              keyType: "ssh-ed25519",
-              keyData: "AAAAC3NzaC1lZDI1NTE5AAAAIMockKey",
-              fingerprint: "SHA256:mock",
-              comment: null,
-            },
-          ],
-          createdAt: "2026-12-06T00:00:00.000Z",
-          updatedAt: "2026-12-06T00:00:00.000Z",
-          lastSyncedAt: "2026-12-06T00:00:00.000Z",
-        },
-      ],
-    });
+    const api = makeMockApi({ webVscodeAvailable: true, entries: [makeGitHubEntry()] });
     using _scope = makeTestScope(api);
     state.remote = {
       mode: "remote-links",
@@ -778,14 +703,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.openUrl.mockResolvedValue(true);
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-      />,
-    );
+    await using _screen = await renderUi(pickerElement());
 
     const trigger = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Choose editor"]',
@@ -837,15 +755,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.openUrl.mockResolvedValue(true);
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-        compact
-      />,
-    );
+    await using _screen = await renderUi(pickerElement({ compact: true }));
 
     const openBtn = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Open file in preferred editor"]',
@@ -930,50 +840,26 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.clientEditors = ["vscode"];
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
-      matches: query === "(pointer: coarse)",
-      media: query,
-      onchange: null,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false,
-    }));
-    const widthSpy = vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
-    try {
-      await using _screen = await renderUi(
-        <OpenInPicker
-          environmentId={envId}
-          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-          availableEditors={[]}
-          openInCwd="/home/dev/project"
-          displayMode="panel"
-        />,
-        { locale: "zh" },
-      );
+    using _viewport = mockViewport(true);
+    await using _screen = await renderUi(pickerElement({ displayMode: "panel" }), { locale: "zh" });
 
-      await vi.waitFor(() => {
-        expect(
-          document.querySelector<HTMLButtonElement>('button[aria-label="用 VSCode 网页版打开"]'),
-        ).not.toBeNull();
-      });
-      // No desktop dropdown caret on touch narrow device when web VS Code is available.
-      expect(document.querySelector('button[aria-label="Choose editor"]')).toBeNull();
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector<HTMLButtonElement>('button[aria-label="用 VSCode 网页版打开"]'),
+      ).not.toBeNull();
+    });
+    // No desktop dropdown caret on touch narrow device when web VS Code is available.
+    expect(document.querySelector('button[aria-label="Choose editor"]')).toBeNull();
 
-      const webBtn = document.querySelector<HTMLButtonElement>(
-        'button[aria-label="用 VSCode 网页版打开"]',
-      )!;
-      await act(async () => webBtn.click());
-      expect(scope.openSpy).toHaveBeenCalledWith(
-        expect.stringContaining("/vscode/?folder=%2Fhome%2Fdev%2Fproject"),
-        "_blank",
-        "noopener,noreferrer",
-      );
-    } finally {
-      matchMediaSpy.mockRestore();
-      widthSpy.mockRestore();
-    }
+    const webBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="用 VSCode 网页版打开"]',
+    )!;
+    await act(async () => webBtn.click());
+    expect(scope.openSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/vscode/?folder=%2Fhome%2Fdev%2Fproject"),
+      "_blank",
+      "noopener,noreferrer",
+    );
   });
 
   it("keeps desktop dropdown on a narrow viewport when pointer is fine (not touch)", async () => {
@@ -986,35 +872,12 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.clientEditors = ["vscode"];
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => false,
-    }));
-    const widthSpy = vi.spyOn(window, "innerWidth", "get").mockReturnValue(390);
-    try {
-      await using _screen = await renderUi(
-        <OpenInPicker
-          environmentId={envId}
-          openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-          availableEditors={[]}
-          openInCwd="/home/dev/project"
-          displayMode="panel"
-        />,
-      );
+    using _viewport = mockViewport(false);
+    await using _screen = await renderUi(pickerElement({ displayMode: "panel" }));
 
-      await vi.waitFor(() => {
-        expect(document.querySelector('button[aria-label="Choose editor"]')).not.toBeNull();
-      });
-    } finally {
-      matchMediaSpy.mockRestore();
-      widthSpy.mockRestore();
-    }
+    await vi.waitFor(() => {
+      expect(document.querySelector('button[aria-label="Choose editor"]')).not.toBeNull();
+    });
   });
 
   it("preserves upstream local-exec toolbar dropdown behavior without launching or disabling unavailable file-manager", async () => {
@@ -1023,14 +886,12 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.environments = [{ environmentId: envId, label: "Local Machine" }];
 
     await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={["vscode", "cursor", "file-manager"]}
-        openInCwd="/home/dev/project/notes.md"
-        fileManagerAction="unavailable"
-        displayMode="panel"
-      />,
+      pickerElement({
+        availableEditors: ["vscode", "cursor", "file-manager"],
+        openInCwd: "/home/dev/project/notes.md",
+        fileManagerAction: "unavailable",
+        displayMode: "panel",
+      }),
     );
 
     const trigger = document.querySelector<HTMLButtonElement>(
@@ -1073,14 +934,11 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
     await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project/src/main.ts"
-        openInCwdIsFile={true}
-        compact
-      />,
+      pickerElement({
+        openInCwd: "/home/dev/project/src/main.ts",
+        openInCwdIsFile: true,
+        compact: true,
+      }),
     );
 
     await vi.waitFor(() => {
@@ -1121,15 +979,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     state.openUrl.mockResolvedValue(true);
     state.environments = [{ environmentId: envId, label: "Remote Linux" }];
 
-    await using _screen = await renderUi(
-      <OpenInPicker
-        environmentId={envId}
-        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
-        availableEditors={[]}
-        openInCwd="/home/dev/project"
-        compact
-      />,
-    );
+    await using _screen = await renderUi(pickerElement({ compact: true }));
 
     const openBtn = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Open file in preferred editor"]',

@@ -15,6 +15,7 @@ import {
 } from "~/hooks/useLocalStorage";
 
 import { REMOTE_OPEN_SSH_COPY } from "../forkCopy";
+import { withoutKey } from "./sshDeviceStorage";
 
 /** Per-environment SSH host or alias overrides saved only in this browser. */
 export const REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY = "t3code:fork:remote-open-ssh-overrides";
@@ -39,12 +40,9 @@ const remoteOpenSshOverridesAtom = Atom.make((get): Readonly<Record<string, stri
 }).pipe(Atom.withLabel("fork:remote-open-ssh-overrides"));
 
 export const remoteOpenSshOverrideAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): string | null => {
-    const raw = get(remoteOpenSshOverridesAtom)[environmentId];
-    if (raw === undefined) return null;
-    const trimmed = raw.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }).pipe(Atom.withLabel(`fork:remote-open-ssh-override:${environmentId}`)),
+  Atom.make((get): string | null => get(remoteOpenSshOverridesAtom)[environmentId] ?? null).pipe(
+    Atom.withLabel(`fork:remote-open-ssh-override:${environmentId}`),
+  ),
 );
 
 export function resolveBrowserSshOverrideHost(
@@ -59,19 +57,6 @@ export function resolveBrowserSshOverrideHost(
   };
 }
 
-function withoutEnvironmentOverride(
-  overrides: Readonly<Record<string, string>>,
-  environmentId: EnvironmentId,
-): Record<string, string> {
-  const next: Record<string, string> = {};
-  for (const [key, value] of Object.entries(overrides)) {
-    if (key !== environmentId) {
-      next[key] = value;
-    }
-  }
-  return next;
-}
-
 export function useRemoteOpenSshOverride(
   environmentId: EnvironmentId,
 ): readonly [value: string | null, setValue: (next: string) => void] {
@@ -80,8 +65,7 @@ export function useRemoteOpenSshOverride(
     EMPTY_OVERRIDES,
     RemoteOpenSshOverridesSchema,
   );
-  const raw = overrides[environmentId];
-  const current = raw !== undefined && raw.trim().length > 0 ? raw.trim() : null;
+  const current = overrides[environmentId] ?? null;
 
   const setValue = (next: string) => {
     const parsed = parseRemoteOpenSshTarget(next);
@@ -89,7 +73,7 @@ export function useRemoteOpenSshOverride(
     setOverrides((prev) => {
       if (parsed._tag === "empty") {
         if (!(environmentId in prev)) return prev;
-        return withoutEnvironmentOverride(prev, environmentId);
+        return withoutKey(prev, environmentId);
       }
       const normalized = formatRemoteOpenSshTarget(parsed.target);
       if (prev[environmentId] === normalized) return prev;

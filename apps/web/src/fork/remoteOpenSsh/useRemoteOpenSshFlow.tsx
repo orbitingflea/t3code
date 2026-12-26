@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode, useEffect, useReducer, useRef, useState } from "react";
 
 import { VisualStudioCode, type Icon } from "~/components/Icons";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { openRemoteEditorUrl, type RemoteOpenState } from "~/remoteOpen";
 
 import {
@@ -38,7 +39,6 @@ import {
   refreshRemoteSshCapabilities,
   useRemoteSshCapabilities,
 } from "./useRemoteSshCapabilities";
-import { useTouchNarrowViewport } from "./useTouchNarrowViewport";
 
 function appendSshIdentityEntry(
   prev: ReadonlyArray<SshIdentityEntry>,
@@ -104,6 +104,18 @@ async function submitSshIdentityForm(input: {
     isStillOpen,
     onAddKeySaved,
   } = input;
+  const completeSuccess = (entry: SshIdentityEntry) => {
+    applyRemoteSshEntries(environmentId, (prev) => appendSshIdentityEntry(prev, entry));
+    setDeviceKeyConfirmedStorage(environmentId, true);
+    if (!isStillOpen()) return;
+    if (mode === "add-key" && editorId !== null) {
+      dispatch({ type: "close" });
+      onAddKeySaved?.(editorId);
+    } else {
+      dispatch({ type: "submit-manage-success" });
+    }
+  };
+
   if (form.tab === "github") {
     const parsed = parseGitHubUsernameInput(form.githubInput);
     if (parsed.kind === "empty") {
@@ -135,15 +147,7 @@ async function submitSshIdentityForm(input: {
       });
       return;
     }
-    applyRemoteSshEntries(environmentId, (prev) => appendSshIdentityEntry(prev, result.value));
-    setDeviceKeyConfirmedStorage(environmentId, true);
-    if (!isStillOpen()) return;
-    if (mode === "add-key" && editorId !== null) {
-      dispatch({ type: "close" });
-      onAddKeySaved?.(editorId);
-    } else {
-      dispatch({ type: "submit-manage-success" });
-    }
+    completeSuccess(result.value);
     return;
   }
 
@@ -195,15 +199,7 @@ async function submitSshIdentityForm(input: {
     dispatch({ type: "submit-error", errorMsg: mapPublicKeyErrorCode(result.code, copy) });
     return;
   }
-  applyRemoteSshEntries(environmentId, (prev) => appendSshIdentityEntry(prev, result.value));
-  setDeviceKeyConfirmedStorage(environmentId, true);
-  if (!isStillOpen()) return;
-  if (mode === "add-key" && editorId !== null) {
-    dispatch({ type: "close" });
-    onAddKeySaved?.(editorId);
-  } else {
-    dispatch({ type: "submit-manage-success" });
-  }
+  completeSuccess(result.value);
 }
 
 async function removeSshIdentityEntry(input: {
@@ -265,7 +261,7 @@ export function useRemoteOpenSshFlow({
 }): RemoteOpenSshFlow {
   const copy = useSshOnboardingCopy();
   const capabilities = useRemoteSshCapabilities(environmentId, true);
-  const isTouchNarrow = useTouchNarrowViewport();
+  const isTouchNarrow = useMediaQuery({ max: "md", pointer: "coarse" });
   const [deviceKeyConfirmed, setDeviceKeyConfirmed] = useDeviceKeyConfirmed(environmentId);
   const [remoteModePreference, setRemoteModePreference] =
     useRemoteEditorModePreference(environmentId);
@@ -369,6 +365,15 @@ export function useRemoteOpenSshFlow({
     return true;
   };
 
+  const openAddKeyDialog = (editorId: EditorId) => {
+    dialogSessionRef.current = Symbol("add-key");
+    dispatch({
+      type: "open-add-key",
+      editorId,
+      defaultOs: detectDefaultHelperOs(),
+    });
+  };
+
   const launchDesktopWithKeyCheck = async (editorId: EditorId): Promise<boolean> => {
     if (isTouchWebOnly) {
       return openWebEditor(false);
@@ -386,12 +391,7 @@ export function useRemoteOpenSshFlow({
 
     if (snapshot.entries.length === 0) {
       dismissLaunchHint();
-      dialogSessionRef.current = Symbol("add-key");
-      dispatch({
-        type: "open-add-key",
-        editorId,
-        defaultOs: detectDefaultHelperOs(),
-      });
+      openAddKeyDialog(editorId);
       return false;
     }
 
@@ -441,14 +441,7 @@ export function useRemoteOpenSshFlow({
         ownerEmail={capabilities.ownerEmail}
         state={dialogState}
         webVscodeAvailable={webVscodeAvailable}
-        onAddKeyForDevice={(editorId) => {
-          dialogSessionRef.current = Symbol("add-key");
-          dispatch({
-            type: "open-add-key",
-            editorId,
-            defaultOs: detectDefaultHelperOs(),
-          });
-        }}
+        onAddKeyForDevice={openAddKeyDialog}
         onConfirmDevice={(editorId) => {
           setDeviceKeyConfirmed(true);
           dialogSessionRef.current = Symbol("closed");

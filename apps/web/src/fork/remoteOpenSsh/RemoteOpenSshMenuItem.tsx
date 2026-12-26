@@ -1,6 +1,7 @@
 import { formatRemoteOpenSshTarget } from "@t3tools/contracts/fork/remoteOpenSshTarget";
 import { useRouter } from "@tanstack/react-router";
 import { CheckIcon, KeyRoundIcon, Settings2Icon } from "lucide-react";
+import type { ComponentType } from "react";
 
 import { ThreadDetailsControl } from "~/components/chat/ThreadDetailsControl";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "~/components/chat/OpenInPickerShortcut";
@@ -16,39 +17,37 @@ import type { RemoteOpenState } from "~/remoteOpen";
 
 import { useSshOnboardingCopy } from "./sshOnboardingCopy";
 
-export function RemoteOpenSshTouchControl({
-  isPanel,
-  compact,
-  disabled,
-  markFavoriteShortcut,
-  onOpenWeb,
-}: {
+export function RemoteOpenPrimaryButton(props: {
   readonly isPanel: boolean;
   readonly compact: boolean;
   readonly disabled: boolean;
   readonly markFavoriteShortcut: boolean;
-  readonly onOpenWeb: () => void;
+  readonly part?: "primary";
+  readonly label: string;
+  readonly tooltipLabel?: string;
+  readonly Icon?: ComponentType<{ "aria-hidden"?: "true"; className?: string }>;
+  readonly iconClassName?: string;
+  readonly onClick: () => void;
 }) {
-  const copy = useSshOnboardingCopy();
-  const label = isPanel ? copy.openInWebEditor : copy.webEditorName;
+  const { isPanel, compact, part, label, tooltipLabel = label, Icon, iconClassName } = props;
   const control = (
     <ThreadDetailsControl
-      aria-label={label}
+      aria-label={tooltipLabel}
       data-toolbar-control=""
       size={isPanel ? "sm" : "xs"}
       variant={isPanel ? "ghost" : "outline"}
+      {...(part !== undefined ? { part } : {})}
       panel={isPanel}
-      disabled={disabled}
-      {...(markFavoriteShortcut ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
-      onClick={onOpenWeb}
+      disabled={props.disabled}
+      {...(props.markFavoriteShortcut ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
+      onClick={props.onClick}
     >
-      <VisualStudioCode
-        aria-hidden="true"
-        className={cn(
-          isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5",
-          "text-foreground opacity-100",
-        )}
-      />
+      {Icon ? (
+        <Icon
+          aria-hidden="true"
+          className={cn(isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5", iconClassName)}
+        />
+      ) : null}
       <span
         className={cn(
           compact
@@ -61,7 +60,7 @@ export function RemoteOpenSshTouchControl({
       </span>
     </ThreadDetailsControl>
   );
-  return <SharedTooltipTrigger render={control} label={label} />;
+  return <SharedTooltipTrigger render={control} label={tooltipLabel} />;
 }
 
 export function RemoteOpenSshWebMenuItem({

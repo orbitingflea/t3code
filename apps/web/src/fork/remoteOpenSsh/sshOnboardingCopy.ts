@@ -5,7 +5,7 @@ import { editorLabelForPlatform } from "~/editorLabels";
 
 type SshUiLocale = "en" | "zh";
 
-export function resolveSshUiLocale(locale: string | null | undefined): SshUiLocale {
+function resolveSshUiLocale(locale: string | null | undefined): SshUiLocale {
   return locale?.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
@@ -313,7 +313,7 @@ const ZH_COPY: SshOnboardingCopy = {
   dismissLaunchHint: "关闭",
 };
 
-export function getSshOnboardingCopy(locale: string = getLocale()): SshOnboardingCopy {
+function getSshOnboardingCopy(locale: string = getLocale()): SshOnboardingCopy {
   return resolveSshUiLocale(locale) === "zh" ? ZH_COPY : EN_COPY;
 }
 

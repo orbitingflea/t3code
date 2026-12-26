@@ -288,14 +288,16 @@ export async function fetchBuiltinProxyStatus(
   }
 }
 
-export async function addGitHubSshIdentity(
+async function postSshIdentity<K extends SshIdentityEntry["kind"]>(
   environmentId: EnvironmentId,
-  username: string,
-): Promise<MutateSshIdentityResult<SshGitHubIdentityEntry>> {
+  path: string,
+  body: Record<string, unknown>,
+  expectedKind: K,
+): Promise<MutateSshIdentityResult<Extract<SshIdentityEntry, { readonly kind: K }>>> {
   try {
-    const response = await authorizedEnvironmentFetch(environmentId, SSH_IDENTITIES_GITHUB_PATH, {
+    const response = await authorizedEnvironmentFetch(environmentId, path, {
       method: "POST",
-      body: JSON.stringify({ username }),
+      body: JSON.stringify(body),
     });
     const payload = await readJsonSafely(response);
     if (!response.ok) {
@@ -306,45 +308,33 @@ export async function addGitHubSshIdentity(
       payload && typeof payload === "object"
         ? (payload as { readonly entry?: unknown }).entry
         : null;
-    if (!isSshIdentityEntry(entry) || entry.kind !== "github") {
+    if (!isSshIdentityEntry(entry) || entry.kind !== expectedKind) {
       return { ok: false, code: "network_error" };
     }
-    return { ok: true, value: entry };
+    return { ok: true, value: entry as Extract<SshIdentityEntry, { readonly kind: K }> };
   } catch {
     return { ok: false, code: "network_error" };
   }
 }
 
-export async function addPublicKeySshIdentity(
+export function addGitHubSshIdentity(
+  environmentId: EnvironmentId,
+  username: string,
+): Promise<MutateSshIdentityResult<SshGitHubIdentityEntry>> {
+  return postSshIdentity(environmentId, SSH_IDENTITIES_GITHUB_PATH, { username }, "github");
+}
+
+export function addPublicKeySshIdentity(
   environmentId: EnvironmentId,
   publicKey: string,
   label?: string | null,
 ): Promise<MutateSshIdentityResult<SshPublicKeyIdentityEntry>> {
-  try {
-    const response = await authorizedEnvironmentFetch(
-      environmentId,
-      SSH_IDENTITIES_PUBLIC_KEY_PATH,
-      {
-        method: "POST",
-        body: JSON.stringify(label ? { publicKey, label } : { publicKey }),
-      },
-    );
-    const payload = await readJsonSafely(response);
-    if (!response.ok) {
-      const error = parseErrorPayload(payload);
-      return { ok: false, code: error.code };
-    }
-    const entry =
-      payload && typeof payload === "object"
-        ? (payload as { readonly entry?: unknown }).entry
-        : null;
-    if (!isSshIdentityEntry(entry) || entry.kind !== "public-key") {
-      return { ok: false, code: "network_error" };
-    }
-    return { ok: true, value: entry };
-  } catch {
-    return { ok: false, code: "network_error" };
-  }
+  return postSshIdentity(
+    environmentId,
+    SSH_IDENTITIES_PUBLIC_KEY_PATH,
+    label ? { publicKey, label } : { publicKey },
+    "public-key",
+  );
 }
 
 export async function deleteSshIdentity(
