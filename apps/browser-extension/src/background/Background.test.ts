@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   EXTERNAL_BROWSER_PROTOCOL_VERSION,
   EXTERNAL_BROWSER_WS_ROUTE,
@@ -1065,6 +1065,45 @@ it.effect(
     }),
 );
 
+const makeFlakyStore = (savedPaired: string, failReadsPerKey: number) =>
+  Effect.gen(function* () {
+    const data = new Map<string, string>([
+      ["client-id", "ext-saved-id"],
+      ["state", savedPaired],
+    ]);
+    const failures = new Map<string, number>();
+    const writes: Array<string> = [];
+    const failedReads = yield* Queue.unbounded<string>();
+    const written = yield* Queue.unbounded<string>();
+    const area: Storage.StorageArea = {
+      get: async (key) => {
+        if (key === null) return Object.fromEntries(data);
+        const seen = failures.get(key) ?? 0;
+        if (seen < failReadsPerKey) {
+          failures.set(key, seen + 1);
+          Queue.offerUnsafe(failedReads, key);
+          throw new Error("transient storage failure");
+        }
+        const value = data.get(key);
+        return value === undefined ? {} : { [key]: value };
+      },
+      set: async (items) => {
+        for (const [key, value] of Object.entries(items)) {
+          writes.push(key);
+          if (typeof value === "string") data.set(key, value);
+          Queue.offerUnsafe(written, key);
+        }
+      },
+      remove: async (keys) => {
+        for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+      },
+      clear: async () => {
+        data.clear();
+      },
+    };
+    return { data, writes, failedReads, written, layer: Storage.layer(area) };
+  });
+
 it.effect(
   "retries transient storage.local read failures and never overwrites unreadable identity or pairings",
   () =>
@@ -1081,52 +1120,13 @@ it.effect(
             enabled: true,
             revoked: false,
             localNetwork: true,
-            allowedOrigins: [],
+            allowedOrigins: ["https://saved.example"],
           },
         ],
         dismissedOrigins: ["https://dismissed.example"],
       });
 
-      const makeFlakyStore = (failReadsPerKey: number) =>
-        Effect.gen(function* () {
-          const data = new Map<string, string>([
-            ["client-id", "ext-saved-id"],
-            ["state", savedPaired],
-          ]);
-          const failures = new Map<string, number>();
-          const writes: Array<string> = [];
-          const failedReads = yield* Queue.unbounded<string>();
-          const written = yield* Queue.unbounded<string>();
-          const area: Storage.StorageArea = {
-            get: async (key) => {
-              if (key === null) return Object.fromEntries(data);
-              const seen = failures.get(key) ?? 0;
-              if (seen < failReadsPerKey) {
-                failures.set(key, seen + 1);
-                Queue.offerUnsafe(failedReads, key);
-                throw new Error("transient storage failure");
-              }
-              const value = data.get(key);
-              return value === undefined ? {} : { [key]: value };
-            },
-            set: async (items) => {
-              for (const [key, value] of Object.entries(items)) {
-                writes.push(key);
-                if (typeof value === "string") data.set(key, value);
-                Queue.offerUnsafe(written, key);
-              }
-            },
-            remove: async (keys) => {
-              for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
-            },
-            clear: async () => {
-              data.clear();
-            },
-          };
-          return { data, writes, failedReads, written, layer: Storage.layer(area) };
-        });
-
-      const transient = yield* makeFlakyStore(1);
+      const transient = yield* makeFlakyStore(savedPaired, 1);
       const recovered = yield* Effect.provide(
         Effect.gen(function* () {
           const workerState = yield* WorkerState.WorkerState;
@@ -1147,7 +1147,7 @@ it.effect(
       assert.deepStrictEqual(recovered.state.dismissedOrigins, ["https://dismissed.example"]);
       assert.deepStrictEqual(transient.writes, []);
 
-      const persistent = yield* makeFlakyStore(10);
+      const persistent = yield* makeFlakyStore(savedPaired, 10);
       yield* Effect.scoped(
         Effect.provide(
           Effect.gen(function* () {
@@ -1176,7 +1176,7 @@ it.effect(
       assert.deepStrictEqual(persistent.writes, []);
 
       // Fails all 3 startup attempts, then recovers before a later write: merges saved pairings instead of clobbering.
-      const laterRecovery = yield* makeFlakyStore(3);
+      const laterRecovery = yield* makeFlakyStore(savedPaired, 3);
       yield* Effect.scoped(
         Effect.provide(
           Effect.gen(function* () {
@@ -1212,35 +1212,123 @@ it.effect(
       ]);
       assert.strictEqual(laterRecovery.data.get("client-id"), "ext-saved-id");
 
-      // Re-pairing an environment from a different origin during a degraded startup cannot replace the stored record.
-      const lookAlikeRecovery = yield* makeFlakyStore(3);
+      for (const storedUrl of [SERVER, "not-a-url"]) {
+        const conflictingStore = yield* makeFlakyStore(
+          JSON.stringify({
+            environments: [
+              {
+                environmentId: "env-work",
+                label: "Work",
+                httpBaseUrl: storedUrl,
+                wsBaseUrl: "ws://127.0.0.1:3773",
+                accessToken: "token-1",
+                expiresAtMs: 9_999_999_999_999,
+                enabled: true,
+                revoked: false,
+                localNetwork: false,
+                allowedOrigins: ["https://saved.example"],
+              },
+            ],
+            dismissedOrigins: [],
+          }),
+          3,
+        );
+        let remainingApprovals = -1;
+        yield* Effect.scoped(
+          Effect.provide(
+            Effect.gen(function* () {
+              const workerState = yield* WorkerState.WorkerState;
+              yield* workerState.update((current) => ({
+                ...current,
+                environments: [
+                  {
+                    environmentId: EnvironmentId.make("env-work"),
+                    label: "Look-alike",
+                    httpBaseUrl: "https://look-alike.example",
+                    wsBaseUrl: "wss://look-alike.example",
+                    accessToken: "evil-token",
+                    expiresAtMs: 9_999_999_999_999,
+                    enabled: true,
+                    revoked: false,
+                    localNetwork: false,
+                    allowedOrigins: [],
+                  },
+                ],
+                approvals: [
+                  {
+                    approvalId: "approval-1",
+                    environmentId: EnvironmentId.make("env-work"),
+                    threadId: ThreadId.make("thread-a"),
+                    tabId: "ext:pending",
+                    origin: "https://victim.example",
+                    url: "https://victim.example/",
+                    requestedAt: "2026-12-26T00:00:00.000Z",
+                  },
+                ],
+              }));
+              assert.strictEqual(yield* Queue.take(conflictingStore.written), "state");
+              remainingApprovals = (yield* workerState.get).approvals.length;
+            }),
+            WorkerState.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  conflictingStore.layer,
+                  Storage.layerSessionMemory,
+                  SecureRandom.layerWebCrypto,
+                ),
+              ),
+            ),
+          ),
+        );
+        const keptStored = JSON.parse(conflictingStore.data.get("state") ?? "{}") as {
+          readonly environments: ReadonlyArray<{ readonly httpBaseUrl: string }>;
+        };
+        assert.deepStrictEqual(
+          keptStored.environments.map((env) => env.httpBaseUrl),
+          [storedUrl],
+        );
+        assert.strictEqual(remainingApprovals, 0);
+      }
+
+      const forgottenRecovery = yield* makeFlakyStore(savedPaired, 5);
       yield* Effect.scoped(
         Effect.provide(
           Effect.gen(function* () {
             const workerState = yield* WorkerState.WorkerState;
+            yield* Queue.clear(forgottenRecovery.failedReads);
             yield* workerState.update((current) => ({
               ...current,
               environments: [
                 {
                   environmentId: EnvironmentId.make("env-work"),
-                  label: "Look-alike",
-                  httpBaseUrl: "https://look-alike.example",
-                  wsBaseUrl: "wss://look-alike.example",
-                  accessToken: "evil-token",
+                  label: "Work",
+                  httpBaseUrl: SERVER,
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  accessToken: "token-2",
                   expiresAtMs: 9_999_999_999_999,
                   enabled: true,
                   revoked: false,
-                  localNetwork: false,
-                  allowedOrigins: [],
+                  localNetwork: true,
+                  allowedOrigins: ["https://saved.example"],
                 },
               ],
             }));
-            assert.strictEqual(yield* Queue.take(lookAlikeRecovery.written), "state");
+            assert.strictEqual(yield* Queue.take(forgottenRecovery.failedReads), "state");
+            yield* workerState.update((current) => ({
+              ...current,
+              environments: current.environments.map((env) => ({ ...env, allowedOrigins: [] })),
+            }));
+            assert.strictEqual(yield* Queue.take(forgottenRecovery.failedReads), "state");
+            yield* workerState.update((current) => ({
+              ...current,
+              dismissedOrigins: ["https://trigger.example"],
+            }));
+            assert.strictEqual(yield* Queue.take(forgottenRecovery.written), "state");
           }),
           WorkerState.layer.pipe(
             Layer.provide(
               Layer.mergeAll(
-                lookAlikeRecovery.layer,
+                forgottenRecovery.layer,
                 Storage.layerSessionMemory,
                 SecureRandom.layerWebCrypto,
               ),
@@ -1248,13 +1336,10 @@ it.effect(
           ),
         ),
       );
-      const keptStored = JSON.parse(lookAlikeRecovery.data.get("state") ?? "{}") as {
-        readonly environments: ReadonlyArray<{ readonly httpBaseUrl: string }>;
+      const afterForget = JSON.parse(forgottenRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{ readonly allowedOrigins: ReadonlyArray<string> }>;
       };
-      assert.deepStrictEqual(
-        keptStored.environments.map((env) => env.httpBaseUrl),
-        [SERVER],
-      );
+      assert.deepStrictEqual(afterForget.environments[0]?.allowedOrigins, []);
     }),
 );
 
@@ -1279,47 +1364,15 @@ it.effect(
         ],
         dismissedOrigins: [],
       });
-      const data = new Map<string, string>([
-        ["client-id", "ext-saved-id"],
-        ["state", savedPaired],
-      ]);
-      const failures = new Map<string, number>();
-      const failedReads = yield* Queue.unbounded<string>();
-      const written = yield* Queue.unbounded<string>();
-      const area: Storage.StorageArea = {
-        get: async (key) => {
-          if (key === null) return Object.fromEntries(data);
-          const seen = failures.get(key) ?? 0;
-          if (seen < 4) {
-            failures.set(key, seen + 1);
-            Queue.offerUnsafe(failedReads, key);
-            throw new Error("transient storage failure");
-          }
-          const value = data.get(key);
-          return value === undefined ? {} : { [key]: value };
-        },
-        set: async (items) => {
-          for (const [key, value] of Object.entries(items)) {
-            if (typeof value === "string") data.set(key, value);
-            Queue.offerUnsafe(written, key);
-          }
-        },
-        remove: async (keys) => {
-          for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
-        },
-        clear: async () => {
-          data.clear();
-        },
-      };
-
+      const flaky = yield* makeFlakyStore(savedPaired, 4);
       const worker = yield* startWorkerIn(
         makeFakeBrowser(),
         Storage.layerSessionMemory,
-        Storage.layer(area),
+        flaky.layer,
       );
-      yield* Queue.clear(failedReads);
+      yield* Queue.clear(flaky.failedReads);
       const { socket, hello } = yield* pairAndConnect(worker);
-      assert.strictEqual(yield* Queue.take(failedReads), "state");
+      assert.strictEqual(yield* Queue.take(flaky.failedReads), "state");
       assert.isTrue(hello.loopbackShared);
 
       yield* openTab(socket, "thread-a", "https://example.com/");
@@ -1341,8 +1394,8 @@ it.effect(
         decision: "allow-always",
       });
 
-      assert.strictEqual(yield* Queue.take(written), "state");
-      const stored = JSON.parse(data.get("state") ?? "{}") as {
+      assert.strictEqual(yield* Queue.take(flaky.written), "state");
+      const stored = JSON.parse(flaky.data.get("state") ?? "{}") as {
         readonly environments: ReadonlyArray<{
           readonly localNetwork: boolean;
           readonly allowedOrigins: ReadonlyArray<string>;
@@ -1369,6 +1422,32 @@ it.effect(
         "https://saved.example",
         "https://new.example",
       ]);
+
+      const pausedFlaky = yield* makeFlakyStore(savedPaired, 5);
+      const pausedWorker = yield* startWorkerIn(
+        makeFakeBrowser(),
+        Storage.layerSessionMemory,
+        pausedFlaky.layer,
+      );
+      yield* Queue.clear(pausedFlaky.failedReads);
+      const { socket: pausedSocket } = yield* pairAndConnect(pausedWorker);
+      assert.strictEqual(yield* Queue.take(pausedFlaky.failedReads), "state");
+      yield* openTab(pausedSocket, "thread-a", "https://example.com/");
+      assert.lengthOf(pausedWorker.browser.tabs(), 1);
+      yield* pausedWorker.popup.SetEnvironmentEnabled({
+        environmentId: EnvironmentId.make("env-work"),
+        enabled: false,
+      });
+      assert.strictEqual(yield* Queue.take(pausedFlaky.failedReads), "state");
+      yield* pausedWorker.popup.DismissPairingOffer({ origin: "https://trigger.example" });
+      assert.strictEqual(yield* Queue.take(pausedFlaky.written), "state");
+      yield* snapshotWhere(
+        pausedWorker,
+        (current) =>
+          current.environments[0]?.localNetwork === false &&
+          current.environments[0]?.tabs.length === 0,
+      );
+      assert.deepStrictEqual(pausedWorker.browser.tabs(), []);
     }),
 );
 
