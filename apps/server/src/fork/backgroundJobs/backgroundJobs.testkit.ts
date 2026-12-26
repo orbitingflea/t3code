@@ -46,14 +46,11 @@ export function makeThreadShell(
   } as OrchestrationV2ThreadShell;
 }
 
-export const withTempDir = <A, E, R>(
-  fn: (dir: string) => Effect.Effect<A, E, R>,
-  prefix = "t3-bg-test-",
-) =>
+export const withTempDir = <A, E, R>(fn: (dir: string) => Effect.Effect<A, E, R>) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bg-test-" });
       return yield* fn(dir);
     }),
   ).pipe(Effect.provide(NodeServices.layer));
