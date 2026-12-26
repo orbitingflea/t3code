@@ -1,5 +1,3 @@
-import * as Schema from "effect/Schema";
-
 import {
   SettingResetButton,
   SettingsRow,
@@ -7,31 +5,13 @@ import {
 } from "~/components/settings/settingsLayout";
 import { useSearchableSetting } from "~/components/settings/settingsSearch";
 import { Switch } from "~/components/ui/switch";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
 
-import { useControlDefaults, useHasControlDefaults } from "../controlDefaults";
+import { useHasControlDefaults } from "../controlDefaults";
 import { TERMINAL_DRAWER_BUTTON_COPY as COPY } from "../forkCopy";
-
-/** This device's choice to show the top-right terminal drawer button. */
-const TERMINAL_DRAWER_BUTTON_SHOWN_STORAGE_KEY = "t3code:fork:terminal-drawer-button-shown";
-const TERMINAL_DRAWER_BUTTON_SHOWN_DEFAULT = false;
-
-const useTerminalDrawerButtonShown = () =>
-  useLocalStorage(
-    TERMINAL_DRAWER_BUTTON_SHOWN_STORAGE_KEY,
-    TERMINAL_DRAWER_BUTTON_SHOWN_DEFAULT,
-    Schema.Boolean,
-  );
-
-/**
- * Returns whether the top-right terminal drawer button should render. Always true when defaults are
- * "off"; otherwise, and while they are "unknown", follows this device's saved switch.
- */
-export function useShowTerminalDrawerButton(): boolean {
-  const defaults = useControlDefaults();
-  const [turnedOn] = useTerminalDrawerButtonShown();
-  return defaults === "off" || turnedOn;
-}
+import {
+  TERMINAL_DRAWER_BUTTON_SHOWN_DEFAULT,
+  useTerminalDrawerButtonShown,
+} from "./terminalDrawerButton";
 
 /** Settings > General > Top bar switch. Renders only where the button is hidden by default. */
 export function TerminalDrawerButtonSetting() {
