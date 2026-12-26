@@ -155,6 +155,12 @@ export const WorkspaceFileSystemError = Schema.Union([
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
+type WorkspaceWriteError =
+  | WorkspaceFileSystemError
+  | WorkspaceFileChangedError
+  | WorkspacePaths.WorkspacePathOutsideRootError
+  | KnownWorkspaces.UnknownWorkspaceError;
+
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
   {
@@ -171,13 +177,11 @@ export class WorkspaceFileSystem extends Context.Service<
     /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
-    ) => Effect.Effect<
-      ProjectWriteFileResult,
-      | WorkspaceFileSystemError
-      | WorkspaceFileChangedError
-      | WorkspacePaths.WorkspacePathOutsideRootError
-      | KnownWorkspaces.UnknownWorkspaceError
-    >;
+    ) => Effect.Effect<ProjectWriteFileResult, WorkspaceWriteError>;
+    /** Checks every destination before writing. Later I/O failures do not roll back earlier writes. */
+    readonly writeFiles: (
+      inputs: ReadonlyArray<ProjectWriteFileInput>,
+    ) => Effect.Effect<void, WorkspaceWriteError>;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
@@ -669,6 +673,7 @@ export const make = Effect.gen(function* () {
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
     input: ProjectWriteFileInput,
   ) {
+    yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
@@ -843,7 +848,6 @@ export const make = Effect.gen(function* () {
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
@@ -859,7 +863,15 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  const writeFiles: WorkspaceFileSystem["Service"]["writeFiles"] = Effect.fn(
+    "WorkspaceFileSystem.writeFiles",
+  )(function* (inputs) {
+    // The first write checks its own path. Recheck later paths at write time in case links changed.
+    for (const input of inputs.slice(1)) yield* resolveWriteTarget(input);
+    for (const input of inputs) yield* writeFile(input);
+  });
+
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, writeFiles });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);
