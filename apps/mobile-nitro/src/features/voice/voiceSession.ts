@@ -27,7 +27,13 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  dictationEnabledAtom,
+  getNativeVoice,
+  voiceGrantAtom,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
+import { createGrantedRouteTranscriber } from "./environmentTranscriber.ts";
 import {
   normalizeDecibels,
   requestMicrophonePermission,
@@ -158,7 +164,10 @@ const rawAudioEnabledAtom = Atom.make((get) => {
 });
 
 function canStartVoice(rawAudio: boolean): boolean {
-  return appAtomRegistry.get(rawAudio ? rawAudioEnabledAtom : dictationEnabledAtom);
+  if (rawAudio) return appAtomRegistry.get(rawAudioEnabledAtom);
+  if (!appAtomRegistry.get(dictationEnabledAtom)) return false;
+  const route = appAtomRegistry.get(voiceRouteAtom);
+  return route === null || route.transcriber !== null;
 }
 
 /**
@@ -172,6 +181,7 @@ class GlobalVoiceSession {
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribeGrant: (() => void) | null = null;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
@@ -275,8 +285,18 @@ class GlobalVoiceSession {
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
-    this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
+    this.unsubscribeGrant = appAtomRegistry.subscribe(voiceGrantAtom, () => {
       if (!this.snapshot.rawAudio) this.controller?.cancel();
+    });
+    this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, (route) => {
+      if (
+        route !== null &&
+        route.transcriber === null &&
+        !this.snapshot.rawAudio &&
+        this.controller?.currentState.phase === "preparing"
+      ) {
+        this.controller.cancel();
+      }
     });
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
@@ -306,7 +326,19 @@ class GlobalVoiceSession {
       retryFailedRecordingHandler: () => true,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
-        if (route !== null) return route.transcriber?.(this.target?.dictationContext) ?? null;
+        if (route !== null) {
+          const grant = appAtomRegistry.get(voiceGrantAtom);
+          return grant
+            ? createGrantedRouteTranscriber({
+                grant,
+                route,
+                createTranscriber: (current) =>
+                  current.transcriber?.(this.target?.dictationContext) ?? null,
+                readGrant: () => appAtomRegistry.get(voiceGrantAtom),
+                readRoute: () => appAtomRegistry.get(voiceRouteAtom),
+              })
+            : null;
+        }
         return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
       requestPermission: requestMicrophonePermission,
@@ -417,6 +449,8 @@ class GlobalVoiceSession {
   dispose(): void {
     if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
     this.silenceTimer = null;
+    this.unsubscribeGrant?.();
+    this.unsubscribeGrant = null;
     this.unsubscribeRoute?.();
     this.unsubscribeRoute = null;
     this.unsubscribeRawAudio?.();

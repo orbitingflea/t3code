@@ -27,6 +27,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import { createGrantedRouteTranscriber } from "./environmentTranscriber";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
@@ -131,6 +132,7 @@ export const voiceInputAtom = Atom.make((get) => {
   const registry = get.registry;
   // Mounted so the recorder can read known microphones synchronously.
   get.mount(mobilePreferencesAtom);
+  get.mount(voiceRouteAtom);
   const audioLevels = makeMutable<ReadonlyArray<number>>(
     Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
   );
@@ -178,7 +180,19 @@ export const voiceInputAtom = Atom.make((get) => {
       rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
     getTranscriber: () => {
       const route = registry.get(voiceRouteAtom);
-      if (route) return route.transcriber?.(session.dictationContext) ?? null;
+      if (route) {
+        const grant = registry.get(voiceGrantAtom);
+        return grant
+          ? createGrantedRouteTranscriber({
+              grant,
+              route,
+              createTranscriber: (current) =>
+                current.transcriber?.(session.dictationContext) ?? null,
+              readGrant: () => registry.get(voiceGrantAtom),
+              readRoute: () => registry.get(voiceRouteAtom),
+            })
+          : null;
+      }
       const transcriber = registry.get(localVoiceTranscriberAtom);
       return transcriber === "checking" ? null : transcriber;
     },
@@ -224,7 +238,7 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-  get.subscribe(voiceRouteAtom, () => {
+  get.subscribe(voiceGrantAtom, () => {
     if (!session.getSnapshot().rawAudio) session.controller.cancel();
   });
   get.subscribe(rawAudioChoiceAtom, (enabled) => {

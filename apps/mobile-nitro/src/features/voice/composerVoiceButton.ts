@@ -58,7 +58,8 @@ export function useComposerVoiceButton(input: {
   });
   // The bar above the composer hangs up.
   if (effectiveMode === null || input.liveHere) return null;
-  if (!dictation.shown && !dictation.active && !liveAvailable) return null;
+  if (effectiveMode === "dictation" && !dictation.shown) return null;
+  if (!dictation.shown && !liveAvailable) return null;
 
   const liveUnavailable = liveCanStart
     ? null
