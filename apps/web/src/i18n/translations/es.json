@@ -12931,6 +12931,115 @@
   "0bbbf11cb77ddc50": [
     ["status", "select", { "completed": "Buscó herramientas de T3", "declined": "Se rechazó buscar herramientas de T3", "failed": "No se pudieron buscar herramientas de T3", "inProgress": "Buscando herramientas de T3", "other": "Buscando herramientas de T3", "stopped": "Se dejó de buscar herramientas de T3" }]
   ],
+  "9b7e541a53e21785": [["status", "select", { "completed": "Leyó una pull request", "declined": "Se rechazó leer una pull request", "failed": "No se pudo leer una pull request", "inProgress": "Leyendo una pull request", "other": "Leyendo una pull request", "stopped": "Se dejó de leer una pull request" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "Listó pull requests", "declined": "Se rechazó listar pull requests", "failed": "No se pudieron listar las pull requests", "inProgress": "Listando pull requests", "other": "Listando pull requests", "stopped": "Se dejó de listar pull requests" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "Abrió una pull request", "declined": "Se rechazó abrir una pull request", "failed": "No se pudo abrir una pull request", "inProgress": "Abriendo una pull request", "other": "Abriendo una pull request", "stopped": "Se dejó de abrir una pull request" }]],
+  "420a16c86b9de959": [
+    ["status", "select", { "completed": "Actualizó una pull request", "declined": "Se rechazó actualizar una pull request", "failed": "No se pudo actualizar una pull request", "inProgress": "Actualizando una pull request", "other": "Actualizando una pull request", "stopped": "Se dejó de actualizar una pull request" }]
+  ],
+  "f5399cd769457a72": [
+    [
+      "status",
+      "select",
+      { "completed": "Respondió en una pull request", "declined": "Se rechazó responder en una pull request", "failed": "No se pudo responder en una pull request", "inProgress": "Respondiendo en una pull request", "other": "Respondiendo en una pull request", "stopped": "Se dejó de responder en una pull request" }
+    ]
+  ],
+  "2476ab7e3e2ff862": [
+    ["status", "select", { "completed": "Revisó una pull request", "declined": "Se rechazó revisar una pull request", "failed": "No se pudo revisar una pull request", "inProgress": "Revisando una pull request", "other": "Revisando una pull request", "stopped": "Se dejó de revisar una pull request" }]
+  ],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "Leyó registros de CI", "declined": "Se rechazó leer los registros de CI", "failed": "No se pudieron leer los registros de CI", "inProgress": "Leyendo registros de CI", "other": "Leyendo registros de CI", "stopped": "Se dejó de leer los registros de CI" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "Volvió a ejecutar CI", "declined": "Se rechazó volver a ejecutar CI", "failed": "No se pudo volver a ejecutar CI", "inProgress": "Volviendo a ejecutar CI", "other": "Volviendo a ejecutar CI", "stopped": "Se dejó de volver a ejecutar CI" }]],
+  "fe96da435ad76e35": [
+    ["status", "select", { "completed": "Fusionó una pull request", "declined": "Se rechazó fusionar una pull request", "failed": "No se pudo fusionar una pull request", "inProgress": "Fusionando una pull request", "other": "Fusionando una pull request", "stopped": "Se dejó de fusionar una pull request" }]
+  ],
+  "d0e07449e1c50984": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usó ejecuciones de flujo de trabajo",
+        "declined": "Se rechazó usar ejecuciones de flujo de trabajo",
+        "failed": "No se pudieron usar ejecuciones de flujo de trabajo",
+        "inProgress": "Usando ejecuciones de flujo de trabajo",
+        "other": "Usando ejecuciones de flujo de trabajo",
+        "stopped": "Se dejó de usar ejecuciones de flujo de trabajo"
+      }
+    ]
+  ],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "Envió el resultado", "declined": "Se rechazó enviar el resultado", "failed": "No se pudo enviar el resultado", "inProgress": "Enviando el resultado", "other": "Enviando el resultado", "stopped": "Se dejó de enviar el resultado" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Pidió mover este hilo a otro entorno",
+        "declined": "Se rechazó pedir mover este hilo a otro entorno",
+        "failed": "No se pudo pedir mover este hilo a otro entorno",
+        "inProgress": "Pidiendo mover este hilo a otro entorno",
+        "other": "Pidiendo mover este hilo a otro entorno",
+        "stopped": "Se dejó de pedir mover este hilo a otro entorno"
+      }
+    ]
+  ],
+  "34200d88f3904691": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Configuró un widget de la pantalla de inicio",
+        "declined": "Se rechazó configurar un widget de la pantalla de inicio",
+        "failed": "No se pudo configurar un widget de la pantalla de inicio",
+        "inProgress": "Configurando un widget de la pantalla de inicio",
+        "other": "Configurando un widget de la pantalla de inicio",
+        "stopped": "Se dejó de configurar un widget de la pantalla de inicio"
+      }
+    ]
+  ],
+  "d9942401035785f8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listó widgets de la pantalla de inicio",
+        "declined": "Se rechazó listar widgets de la pantalla de inicio",
+        "failed": "No se pudieron listar los widgets de la pantalla de inicio",
+        "inProgress": "Listando widgets de la pantalla de inicio",
+        "other": "Listando widgets de la pantalla de inicio",
+        "stopped": "Se dejó de listar widgets de la pantalla de inicio"
+      }
+    ]
+  ],
+  "7d81e12c573ee3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eliminó un widget de la pantalla de inicio",
+        "declined": "Se rechazó eliminar un widget de la pantalla de inicio",
+        "failed": "No se pudo eliminar un widget de la pantalla de inicio",
+        "inProgress": "Eliminando un widget de la pantalla de inicio",
+        "other": "Eliminando un widget de la pantalla de inicio",
+        "stopped": "Se dejó de eliminar un widget de la pantalla de inicio"
+      }
+    ]
+  ],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Importó un hilo de otro entorno",
+        "declined": "Se rechazó importar un hilo de otro entorno",
+        "failed": "No se pudo importar un hilo de otro entorno",
+        "inProgress": "Importando un hilo de otro entorno",
+        "other": "Importando un hilo de otro entorno",
+        "stopped": "Se dejó de importar un hilo de otro entorno"
+      }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "Habló en voz alta", "declined": "Se rechazó hablar en voz alta", "failed": "No se pudo hablar en voz alta", "inProgress": "Hablando en voz alta", "other": "Hablando en voz alta", "stopped": "Se dejó de hablar en voz alta" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "Leyó el panel", "declined": "Se rechazó leer el panel", "failed": "No se pudo leer el panel", "inProgress": "Leyendo el panel", "other": "Leyendo el panel", "stopped": "Se dejó de leer el panel" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "Actualizó el panel", "declined": "Se rechazó actualizar el panel", "failed": "No se pudo actualizar el panel", "inProgress": "Actualizando el panel", "other": "Actualizando el panel", "stopped": "Se dejó de actualizar el panel" }]],
   "b4ed5e8267765416": [["count", "plural", { "one": ["Configuró un widget de la pantalla de inicio ", ["count"], " vez"], "other": ["Configuró widgets de la pantalla de inicio ", ["count"], " veces"] }]],
   "47aa325158f38dbc": [["count", "plural", { "one": ["Intentó configurar un widget de la pantalla de inicio ", ["count"], " vez"], "other": ["Intentó configurar widgets de la pantalla de inicio ", ["count"], " veces"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Listó los widgets de la pantalla de inicio ", ["count"], " vez"], "other": ["Listó los widgets de la pantalla de inicio ", ["count"], " veces"] }]],

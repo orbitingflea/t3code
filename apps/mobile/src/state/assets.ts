@@ -218,7 +218,7 @@ const freshAssetUrlFamily = Atom.family((key: FreshAssetUrlKey) =>
       try: async (signal) =>
         key.environmentId === null
           ? null
-          : await refreshAssetUrl(key.environmentId, key.resource, signal).catch(() => null),
+          : await refreshAssetUrl(key.environmentId, key.resource, signal),
       catch: (cause) =>
         new AssetUrlUnavailableError({
           ...(cause instanceof Error

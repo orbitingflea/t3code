@@ -12171,6 +12171,44 @@
   "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
   "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
   "0bbbf11cb77ddc50": [["status", "select", { "completed": "T3 도구 검색 완료", "declined": "T3 도구 검색 거부됨", "failed": "T3 도구 검색 실패", "inProgress": "T3 도구 검색 중", "other": "T3 도구 검색 중", "stopped": "T3 도구 검색 중지됨" }]],
+  "9b7e541a53e21785": [["status", "select", { "completed": "풀 리퀘스트 읽기 완료", "declined": "풀 리퀘스트 읽기 거부됨", "failed": "풀 리퀘스트 읽기 실패", "inProgress": "풀 리퀘스트 읽는 중", "other": "풀 리퀘스트 읽는 중", "stopped": "풀 리퀘스트 읽기 중지됨" }]],
+  "4cabceacf2d85167": [["status", "select", { "completed": "풀 리퀘스트 목록 조회 완료", "declined": "풀 리퀘스트 목록 조회 거부됨", "failed": "풀 리퀘스트 목록 조회 실패", "inProgress": "풀 리퀘스트 목록 조회 중", "other": "풀 리퀘스트 목록 조회 중", "stopped": "풀 리퀘스트 목록 조회 중지됨" }]],
+  "02eb7667dcb3668d": [["status", "select", { "completed": "풀 리퀘스트 열기 완료", "declined": "풀 리퀘스트 열기 거부됨", "failed": "풀 리퀘스트 열기 실패", "inProgress": "풀 리퀘스트 여는 중", "other": "풀 리퀘스트 여는 중", "stopped": "풀 리퀘스트 열기 중지됨" }]],
+  "420a16c86b9de959": [["status", "select", { "completed": "풀 리퀘스트 업데이트 완료", "declined": "풀 리퀘스트 업데이트 거부됨", "failed": "풀 리퀘스트 업데이트 실패", "inProgress": "풀 리퀘스트 업데이트 중", "other": "풀 리퀘스트 업데이트 중", "stopped": "풀 리퀘스트 업데이트 중지됨" }]],
+  "f5399cd769457a72": [["status", "select", { "completed": "풀 리퀘스트에 응답 완료", "declined": "풀 리퀘스트 응답 거부됨", "failed": "풀 리퀘스트 응답 실패", "inProgress": "풀 리퀘스트에 응답 중", "other": "풀 리퀘스트에 응답 중", "stopped": "풀 리퀘스트 응답 중지됨" }]],
+  "2476ab7e3e2ff862": [["status", "select", { "completed": "풀 리퀘스트 리뷰 완료", "declined": "풀 리퀘스트 리뷰 거부됨", "failed": "풀 리퀘스트 리뷰 실패", "inProgress": "풀 리퀘스트 리뷰 중", "other": "풀 리퀘스트 리뷰 중", "stopped": "풀 리퀘스트 리뷰 중지됨" }]],
+  "f5f3d8e1c9e58e89": [["status", "select", { "completed": "CI 로그 읽기 완료", "declined": "CI 로그 읽기 거부됨", "failed": "CI 로그 읽기 실패", "inProgress": "CI 로그 읽는 중", "other": "CI 로그 읽는 중", "stopped": "CI 로그 읽기 중지됨" }]],
+  "40527fc0b6dd4500": [["status", "select", { "completed": "CI 재실행 완료", "declined": "CI 재실행 거부됨", "failed": "CI 재실행 실패", "inProgress": "CI 재실행 중", "other": "CI 재실행 중", "stopped": "CI 재실행 중지됨" }]],
+  "fe96da435ad76e35": [["status", "select", { "completed": "풀 리퀘스트 병합 완료", "declined": "풀 리퀘스트 병합 거부됨", "failed": "풀 리퀘스트 병합 실패", "inProgress": "풀 리퀘스트 병합 중", "other": "풀 리퀘스트 병합 중", "stopped": "풀 리퀘스트 병합 중지됨" }]],
+  "d0e07449e1c50984": [["status", "select", { "completed": "워크플로 실행 사용 완료", "declined": "워크플로 실행 사용 거부됨", "failed": "워크플로 실행 사용 실패", "inProgress": "워크플로 실행 사용 중", "other": "워크플로 실행 사용 중", "stopped": "워크플로 실행 사용 중지됨" }]],
+  "5ea0dddc41fe7f38": [["status", "select", { "completed": "결과 제출 완료", "declined": "결과 제출 거부됨", "failed": "결과 제출 실패", "inProgress": "결과 제출 중", "other": "결과 제출 중", "stopped": "결과 제출 중지됨" }]],
+  "6651a8d80c5a4f60": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "이 스레드를 다른 환경으로 옮길지 요청함",
+        "declined": "이 스레드를 다른 환경으로 옮기기 요청 거부됨",
+        "failed": "이 스레드를 다른 환경으로 옮기기 요청 실패",
+        "inProgress": "이 스레드를 다른 환경으로 옮길지 요청 중",
+        "other": "이 스레드를 다른 환경으로 옮길지 요청 중",
+        "stopped": "이 스레드를 다른 환경으로 옮기기 요청 중지됨"
+      }
+    ]
+  ],
+  "34200d88f3904691": [["status", "select", { "completed": "홈 화면 위젯 설정 완료", "declined": "홈 화면 위젯 설정 거부됨", "failed": "홈 화면 위젯 설정 실패", "inProgress": "홈 화면 위젯 설정 중", "other": "홈 화면 위젯 설정 중", "stopped": "홈 화면 위젯 설정 중지됨" }]],
+  "d9942401035785f8": [["status", "select", { "completed": "홈 화면 위젯 목록 조회 완료", "declined": "홈 화면 위젯 목록 조회 거부됨", "failed": "홈 화면 위젯 목록 조회 실패", "inProgress": "홈 화면 위젯 목록 조회 중", "other": "홈 화면 위젯 목록 조회 중", "stopped": "홈 화면 위젯 목록 조회 중지됨" }]],
+  "7d81e12c573ee3cc": [["status", "select", { "completed": "홈 화면 위젯 삭제 완료", "declined": "홈 화면 위젯 삭제 거부됨", "failed": "홈 화면 위젯 삭제 실패", "inProgress": "홈 화면 위젯 삭제 중", "other": "홈 화면 위젯 삭제 중", "stopped": "홈 화면 위젯 삭제 중지됨" }]],
+  "6355539608a0cfee": [
+    [
+      "status",
+      "select",
+      { "completed": "다른 환경에서 스레드 가져오기 완료", "declined": "다른 환경에서 스레드 가져오기 거부됨", "failed": "다른 환경에서 스레드 가져오기 실패", "inProgress": "다른 환경에서 스레드 가져오는 중", "other": "다른 환경에서 스레드 가져오는 중", "stopped": "다른 환경에서 스레드 가져오기 중지됨" }
+    ]
+  ],
+  "2869d245c9a96df1": [["status", "select", { "completed": "음성으로 말하기 완료", "declined": "음성으로 말하기 거부됨", "failed": "음성으로 말하기 실패", "inProgress": "음성으로 말하는 중", "other": "음성으로 말하는 중", "stopped": "음성으로 말하기 중지됨" }]],
+  "b56819de748cab4f": [["status", "select", { "completed": "대시보드 읽기 완료", "declined": "대시보드 읽기 거부됨", "failed": "대시보드 읽기 실패", "inProgress": "대시보드 읽는 중", "other": "대시보드 읽는 중", "stopped": "대시보드 읽기 중지됨" }]],
+  "061e95b96fbb3548": [["status", "select", { "completed": "대시보드 업데이트 완료", "declined": "대시보드 업데이트 거부됨", "failed": "대시보드 업데이트 실패", "inProgress": "대시보드 업데이트 중", "other": "대시보드 업데이트 중", "stopped": "대시보드 업데이트 중지됨" }]],
   "b4ed5e8267765416": [["count", "plural", { "other": ["홈 화면 위젯 ", ["count"], "회 설정함"] }]],
   "47aa325158f38dbc": [["count", "plural", { "other": ["홈 화면 위젯 설정 ", ["count"], "회 시도함"] }]],
   "b987a78de71290c0": [["count", "plural", { "other": ["홈 화면 위젯 목록 ", ["count"], "회 조회함"] }]],

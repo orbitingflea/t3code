@@ -2025,4 +2025,327 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Read\nReading\nRead\na pull request",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading a pull request",
+            completed: "Read a pull request",
+            failed: "Failed to read a pull request",
+            declined: "Declined to read a pull request",
+            stopped: "Stopped reading a pull request",
+            other: "Reading a pull request",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\npull requests",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing pull requests",
+            completed: "Listed pull requests",
+            failed: "Failed to list pull requests",
+            declined: "Declined to list pull requests",
+            stopped: "Stopped listing pull requests",
+            other: "Listing pull requests",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Open\nOpening\nOpened\na pull request",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Opening a pull request",
+            completed: "Opened a pull request",
+            failed: "Failed to open a pull request",
+            declined: "Declined to open a pull request",
+            stopped: "Stopped opening a pull request",
+            other: "Opening a pull request",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\na pull request",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating a pull request",
+            completed: "Updated a pull request",
+            failed: "Failed to update a pull request",
+            declined: "Declined to update a pull request",
+            stopped: "Stopped updating a pull request",
+            other: "Updating a pull request",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Respond\nResponding\nResponded\non a pull request",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Responding on a pull request",
+            completed: "Responded on a pull request",
+            failed: "Failed to respond on a pull request",
+            declined: "Declined to respond on a pull request",
+            stopped: "Stopped responding on a pull request",
+            other: "Responding on a pull request",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Review\nReviewing\nReviewed\na pull request",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reviewing a pull request",
+            completed: "Reviewed a pull request",
+            failed: "Failed to review a pull request",
+            declined: "Declined to review a pull request",
+            stopped: "Stopped reviewing a pull request",
+            other: "Reviewing a pull request",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nCI logs",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading CI logs",
+            completed: "Read CI logs",
+            failed: "Failed to read CI logs",
+            declined: "Declined to read CI logs",
+            stopped: "Stopped reading CI logs",
+            other: "Reading CI logs",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Re-run\nRe-running\nRe-ran\nCI",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Re-running CI",
+            completed: "Re-ran CI",
+            failed: "Failed to re-run CI",
+            declined: "Declined to re-run CI",
+            stopped: "Stopped re-running CI",
+            other: "Re-running CI",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Merge\nMerging\nMerged\na pull request",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Merging a pull request",
+            completed: "Merged a pull request",
+            failed: "Failed to merge a pull request",
+            declined: "Declined to merge a pull request",
+            stopped: "Stopped merging a pull request",
+            other: "Merging a pull request",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Use\nUsing\nUsed\nworkflow runs",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Using workflow runs",
+            completed: "Used workflow runs",
+            failed: "Failed to use workflow runs",
+            declined: "Declined to use workflow runs",
+            stopped: "Stopped using workflow runs",
+            other: "Using workflow runs",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Submit\nSubmitting\nSubmitted\nthe result",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Submitting the result",
+            completed: "Submitted the result",
+            failed: "Failed to submit the result",
+            declined: "Declined to submit the result",
+            stopped: "Stopped submitting the result",
+            other: "Submitting the result",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Ask\nAsking\nAsked\nto move this thread to another environment",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Asking to move this thread to another environment",
+            completed: "Asked to move this thread to another environment",
+            failed: "Failed to ask to move this thread to another environment",
+            declined: "Declined to ask to move this thread to another environment",
+            stopped: "Stopped asking to move this thread to another environment",
+            other: "Asking to move this thread to another environment",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Set\nSetting\nSet\na Home Screen widget",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Setting a Home Screen widget",
+            completed: "Set a Home Screen widget",
+            failed: "Failed to set a Home Screen widget",
+            declined: "Declined to set a Home Screen widget",
+            stopped: "Stopped setting a Home Screen widget",
+            other: "Setting a Home Screen widget",
+          },
+        )}`,
+    },
+  ],
+  [
+    "List\nListing\nListed\nHome Screen widgets",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing Home Screen widgets",
+            completed: "Listed Home Screen widgets",
+            failed: "Failed to list Home Screen widgets",
+            declined: "Declined to list Home Screen widgets",
+            stopped: "Stopped listing Home Screen widgets",
+            other: "Listing Home Screen widgets",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Delete\nDeleting\nDeleted\na Home Screen widget",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Deleting a Home Screen widget",
+            completed: "Deleted a Home Screen widget",
+            failed: "Failed to delete a Home Screen widget",
+            declined: "Declined to delete a Home Screen widget",
+            stopped: "Stopped deleting a Home Screen widget",
+            other: "Deleting a Home Screen widget",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Import\nImporting\nImported\na thread from another environment",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Importing a thread from another environment",
+            completed: "Imported a thread from another environment",
+            failed: "Failed to import a thread from another environment",
+            declined: "Declined to import a thread from another environment",
+            stopped: "Stopped importing a thread from another environment",
+            other: "Importing a thread from another environment",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Speak\nSpeaking\nSpoke\naloud",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Speaking aloud",
+            completed: "Spoke aloud",
+            failed: "Failed to speak aloud",
+            declined: "Declined to speak aloud",
+            stopped: "Stopped speaking aloud",
+            other: "Speaking aloud",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nthe Dashboard",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading the Dashboard",
+            completed: "Read the Dashboard",
+            failed: "Failed to read the Dashboard",
+            declined: "Declined to read the Dashboard",
+            stopped: "Stopped reading the Dashboard",
+            other: "Reading the Dashboard",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Update\nUpdating\nUpdated\nthe Dashboard",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Updating the Dashboard",
+            completed: "Updated the Dashboard",
+            failed: "Failed to update the Dashboard",
+            declined: "Declined to update the Dashboard",
+            stopped: "Stopped updating the Dashboard",
+            other: "Updating the Dashboard",
+          },
+        )}`,
+    },
+  ],
 ]);

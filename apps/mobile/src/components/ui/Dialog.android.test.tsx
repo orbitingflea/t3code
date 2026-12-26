@@ -71,3 +71,22 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
 
   expect(current.container.textContent).toContain("Saved");
 });
+
+it("ignores duplicate and stale alert button clicks", () => {
+  mountHost();
+  const onFirst = vi.fn();
+  const onSecond = vi.fn();
+
+  act(() => Dialog.alert("First", undefined, [{ text: "Continue", onPress: onFirst }]));
+  const firstClick = renderedClicks.at(-1)!;
+  act(() => firstClick());
+  act(() => firstClick());
+  expect(onFirst).toHaveBeenCalledTimes(1);
+
+  act(() => Dialog.alert("First", undefined, [{ text: "Continue", onPress: onFirst }]));
+  const staleClick = renderedClicks.at(-1)!;
+  act(() => Dialog.alert("Second", undefined, [{ text: "Continue", onPress: onSecond }]));
+  act(() => staleClick());
+  expect(onFirst).toHaveBeenCalledTimes(1);
+  expect(onSecond).not.toHaveBeenCalled();
+});

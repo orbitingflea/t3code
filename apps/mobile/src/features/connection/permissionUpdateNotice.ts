@@ -75,7 +75,12 @@ export function installPermissionUpdateNotice(): () => void {
         ),
       ),
       [{ text: m(msg("Got it")), onPress: dismiss }],
-      { cancelable: false },
+      {
+        cancelable: false,
+        onDismiss: () => {
+          showing = false;
+        },
+      },
     );
   };
 

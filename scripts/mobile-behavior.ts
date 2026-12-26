@@ -123,9 +123,11 @@ async function main() {
   const unknown = selected.filter((id) => !TARGETS.some((target) => target.id === id));
   if (unknown.length) throw new Error(`Unknown device ${unknown.join(", ")}. Run with --list.`);
   const targets = TARGETS.filter((target) => selected.length === 0 || selected.includes(target.id));
+  const samples = values("--samples");
+  const cases = values("--case");
   const passThrough = [
-    ...values("--samples").flatMap((value) => ["--samples", value]),
-    ...values("--case").flatMap((value) => ["--case", value]),
+    ...(samples.length ? ["--samples", samples.at(-1)!] : []),
+    ...(cases.length ? ["--case", cases.join(",")] : []),
   ];
 
   const runId = new Date().toISOString().replaceAll(/[:.]/g, "-");
