@@ -53,7 +53,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY } from "../fork/guestShare/legacyChatGuestShare.ts";
+import { LEGACY_CHAT_GUEST_SHARE_MIGRATION_KEY } from "../fork/sqliteStartup.ts";
 import { runForkSqliteStartup } from "../fork/sqliteStartup.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";

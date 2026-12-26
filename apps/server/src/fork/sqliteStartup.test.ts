@@ -397,6 +397,15 @@ describe("fork/sqliteStartup", () => {
       `;
       assert.include(repaired!.sql, needle);
       assert.notInclude(repaired!.sql, mutated);
+
+      // CJK search trigger drift is also detected and repaired.
+      yield* sql`DROP TRIGGER orchestration_v2_message_cjk_search_insert`;
+      yield* syncMessageSearchTriggers(sql);
+      const [repairedCjk] = yield* sql<{ readonly sql: string }>`
+        SELECT sql FROM sqlite_schema
+        WHERE type = 'trigger' AND name = 'orchestration_v2_message_cjk_search_insert'
+      `;
+      assert.include(repairedCjk?.sql ?? "", SILENT_TRIGGER_MESSAGE_ID_PREFIX);
     }).pipe(Effect.provide(makeLayer())),
   );
 
