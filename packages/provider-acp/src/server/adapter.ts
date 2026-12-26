@@ -4686,13 +4686,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
         ) {
+          const moves = context.steerBoundary?.order.settled() ?? false;
           for (const steer of context.pendingPromptSteers.splice(0)) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
             if (settledStatus === "completed" && inFlight && !steer.receipt.unread) {
               yield* emitPendingSteer(context, steer);
-              yield* emitSteerStatus(context, steer.messageId, "completed");
+              yield* emitSteerStatus(context, steer.messageId, "completed", moves);
               continue;
             }
             // Interrupted, failed, cancelled, or unaccepted: leave pending so orchestration

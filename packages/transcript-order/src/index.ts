@@ -26,10 +26,22 @@ export interface TranscriptOrder {
   readonly unread: () => boolean;
   /** Whether the messages that the last report made read must move below everything else. */
   readonly moves: () => boolean;
+  /**
+   * The prompt is over, and what it has not read by now counts as read. Returns whether those
+   * messages must move below everything else, because an earlier one did.
+   */
+  readonly settled: () => boolean;
   readonly phase: () => "between" | "tools" | "step";
 }
 
-type Turn = readonly [sent: bigint, due: bigint, read: bigint, buried: bigint, phase: number];
+type Turn = readonly [
+  sent: bigint,
+  due: bigint,
+  read: bigint,
+  buried: bigint,
+  moved: bigint,
+  phase: number,
+];
 type Marked = readonly [...turn: Turn, mark: number];
 
 interface Core {
@@ -39,6 +51,7 @@ interface Core {
   readonly began: (...turn: Turn) => Turn;
   readonly wrote: (...turn: Turn) => Marked;
   readonly ended: (...turn: Turn) => Marked;
+  readonly settled: (...turn: Turn) => Marked;
 }
 
 const PHASES = ["between", "tools", "step"] as const;
@@ -51,12 +64,12 @@ function loadCore(): Core {
 }
 
 export function createTranscriptOrder(): TranscriptOrder {
-  const { start, sent, called, began, wrote, ended } = (core ??= loadCore());
+  const { start, sent, called, began, wrote, ended, settled } = (core ??= loadCore());
   let turn: Turn | undefined;
   let moves = false;
   const now = () => (turn ??= start(1));
-  const mark = ([sentTickets, due, read, buried, phase, marked]: Marked) => {
-    turn = [sentTickets, due, read, buried, phase];
+  const mark = ([sentTickets, due, read, buried, moved, phase, marked]: Marked) => {
+    turn = [sentTickets, due, read, buried, moved, phase];
     return marked !== 0;
   };
   const reads = (report: Core["wrote"]) => {
@@ -81,6 +94,7 @@ export function createTranscriptOrder(): TranscriptOrder {
     isRead: (ticket) => ticket < now()[2],
     unread: () => now()[2] < now()[0],
     moves: () => moves,
-    phase: () => PHASES[now()[4]]!,
+    settled: () => mark(settled(...now())),
+    phase: () => PHASES[now()[5]]!,
   };
 }

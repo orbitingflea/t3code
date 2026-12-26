@@ -1586,9 +1586,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ) {
         if (!ingestsOutput) return "none";
         const phase = order.phase();
-        // A plan is a tool call that is done at once. Within a step it only repeats an earlier one.
-        if (phase !== "step") beganTool();
-        if (phase === "between" && !promptSettled) order.began();
+        // A plan is a tool call that is done at once.
+        beganTool();
+        if (phase !== "tools" && !promptSettled) order.began();
         return "none";
       }
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {

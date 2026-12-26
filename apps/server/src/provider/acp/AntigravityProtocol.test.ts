@@ -1366,5 +1366,24 @@ describe("Antigravity forwarded child tool updates", () => {
       },
       isKnownToolCall: false,
     });
+    const plan: EffectAcpSchema.SessionNotification["update"] = {
+      sessionUpdate: "plan",
+      entries: [{ content: "Next tool", priority: "medium", status: "in_progress" }],
+    };
+    send(plan);
+    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
+      "none",
+    );
+    send(
+      { sessionUpdate: "tool_call_update", toolCallId: "call_after_plan", status: "completed" },
+      true,
+    );
+    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
+      "defer",
+    );
+    // The same step may still call update_steps, so the next step has read the steer.
+    send(plan);
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Read it." } });
+    expect(boundary.order.unread()).toBe(false);
   });
 });

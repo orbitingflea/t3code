@@ -2860,6 +2860,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const agy = yield* openSteerHarness();
         const firstId = MessageId.make("message-antigravity-before-tool-calls");
         const secondId = MessageId.make("message-antigravity-between-tool-calls");
+        const thirdId = MessageId.make("message-antigravity-after-tool-calls");
         const turn = yield* agy.thread.startTurn("prompt 1");
         const itemSeen = (id: string) =>
           agy.harness.awaitEventOf(
@@ -2879,6 +2880,13 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* agy.send(u.tc("call_b", "run b", "execute", "in_progress", { CommandLine: "b" }));
         yield* agy.send(u.tcu("call_a", "completed"));
         yield* agy.send(u.tcu("call_b", "completed"));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId?.includes("call_b") === true &&
+            e.turnItem.status === "completed",
+        );
+        yield* turn.steer("After the calls", { messageId: thirdId });
         yield* agy.send(u.msg("Answering both."));
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -2890,6 +2898,8 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         ]);
         yield* agy.releaseSteer;
         yield* turn.awaitTerminal();
+        // It was never read, and must not end up above the two that moved.
+        assert.deepEqual(steerEvents(agy.harness.events()).at(-1), [thirdId, "completed", true]);
       }).pipe(Effect.provide(layerSession)),
     );
 

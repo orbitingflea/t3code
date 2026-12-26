@@ -77,6 +77,15 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
   const waiting = ({ ticket }: (typeof screen)[number]) =>
     ticket !== undefined && !order.isRead(ticket);
   const display = [...screen.filter((item) => !waiting(item)), ...screen.filter(waiting)];
+
+  const sent = acts.flatMap((act, index) => (act === "send" ? [`send-${index}`] : []));
+  const messages = () => screen.flatMap(({ name, ticket }) => (ticket === undefined ? [] : [name]));
+  const unread = screen.filter(waiting);
+  const overtaken = messages().join() !== sent.join();
+  expect(order.settled(), acts.join(" ")).toBe(overtaken);
+  if (overtaken) screen = [...screen.filter((item) => !unread.includes(item)), ...unread];
+  expect(messages()).toEqual(sent);
+  expect(order.unread() || order.sent()).toBe(false);
   return { display: display.map(({ name }) => name), transcript, unseen };
 }
 

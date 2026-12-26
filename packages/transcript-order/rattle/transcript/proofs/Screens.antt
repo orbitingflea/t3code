@@ -106,12 +106,23 @@ placed-half a b c low high =
     ∙ ap (λ l. messages a (b - a) ++ l) (none-placed b b (c - b) omega)
     ∙ append-nil (messages a (b - a))
 
-waiting-half : (a b c : ℕ) → a ≤ b → b ≤ c → waiting b (messages a (c - a)) ≡ messages b (c - b)
+pub waiting-half : (a b c : ℕ) → a ≤ b → b ≤ c → waiting b (messages a (c - a)) ≡ messages b (c - b)
 waiting-half a b c low high =
   ap (waiting b) (halves a b c low high)
     ∙ keep-append (λ x. not (is_read b x)) (messages a (b - a)) (messages b (c - b))
     ∙ ap (λ l. l ++ waiting b (messages b (c - b))) (none-waiting b a (b - a) omega)
     ∙ all-waiting b b (c - b) omega
+
+pub sinks : (a b c : ℕ) (log : List Item) → a ≤ b → b ≤ c → waiting a log ≡ messages a (c - a)
+    → (placed b (sunk a b log) ≡ placed a log ++ messages a (b - a)) × (waiting b (sunk a b log) ≡ messages b (c - b))
+sinks a b c log low high waits =
+  (keep-append (is_read b) (keep (λ x. not (among a b x)) log) (messages a (b - a))
+      ∙ ap (λ l. l ++ placed b (messages a (b - a))) (placed-rest a b log low)
+      ∙ ap (λ l. placed a log ++ l) (all-placed b a (b - a) omega),
+    keep-append (λ x. not (is_read b x)) (keep (λ x. not (among a b x)) log) (messages a (b - a))
+      ∙ ap (λ l. l ++ waiting b (messages a (b - a))) (waiting-rest a b log low ∙ ap (waiting b) waits ∙ waiting-half a b c low high)
+      ∙ ap (λ l. messages b (c - b) ++ l) (none-waiting b a (b - a) omega)
+      ∙ append-nil (messages b (c - b)))
 
 -- Reading up to `b` puts just those messages at the end of what stands in its place.
 pub reads : (a b c buried : ℕ) (log : List Item) → a ≤ b → b ≤ c
@@ -127,13 +138,7 @@ reads a b c buried log low high waits free =
       subst (λ way. let next = cond way (sunk a b log) log in
           (placed b next ≡ placed a log ++ messages a (b - a)) × (waiting b next ≡ messages b (c - b)))
         (sym is)
-        (keep-append (is_read b) (keep (λ x. not (among a b x)) log) (messages a (b - a))
-            ∙ ap (λ l. l ++ placed b (messages a (b - a))) (placed-rest a b log low)
-            ∙ ap (λ l. placed a log ++ l) (all-placed b a (b - a) omega),
-          keep-append (λ x. not (is_read b x)) (keep (λ x. not (among a b x)) log) (messages a (b - a))
-            ∙ ap (λ l. l ++ waiting b (messages a (b - a))) (waiting-rest a b log low ∙ ap (waiting b) waits ∙ waiting-half a b c low high)
-            ∙ ap (λ l. messages b (c - b) ++ l) (none-waiting b a (b - a) omega)
-            ∙ append-nil (messages b (c - b)))
+        (sinks a b c log low high waits)
   | inr shallow ↦
       let is : ltb a buried ≡ false = grind in
       let whole = free shallow in

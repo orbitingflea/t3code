@@ -20,7 +20,7 @@ pub record Stands (x : Item) (log over under : List Item) : Type 0 where
   pub above : keep is-out front ≡ over
   pub below : keep is-out back ≡ under
 
-outs-stay : (a b : ℕ) (log : List Item) → keep is-out (keep (λ x. not (among a b x)) log) ≡ keep is-out log
+pub outs-stay : (a b : ℕ) (log : List Item) → keep is-out (keep (λ x. not (among a b x)) log) ≡ keep is-out log
 outs-stay a b [] = refl
 outs-stay a b (out i ∷ log) = ap (λ l. out i ∷ l) (outs-stay a b log)
 outs-stay a b (message t ∷ log) = by_way (outs-stay a b log) (among a b (message t))

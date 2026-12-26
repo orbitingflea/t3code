@@ -15,13 +15,13 @@ from std.Path use ap, refl, subst, sym, ◌∙◌
 abbrev pub newly : Screen → Report → List Item
 newly s report = messages s.turn.read ((after s report).turn.read - s.turn.read)
 
-due-known : {s : Screen} → Sound s → s.turn.read ≤ due s.turn
+pub due-known : {s : Screen} → Sound s → s.turn.read ≤ due s.turn
 due-known {s} sound = by_phase s.turn sound.known (omega (sound.known, sound.sent))
   where
     by_phase : (t : Turn) → t.read ≤ t.due → t.read ≤ t.sent → t.read ≤ due t
     by_phase t known sent = grind_qf
 
-due-sent : {s : Screen} → Sound s → due s.turn ≤ s.turn.sent
+pub due-sent : {s : Screen} → Sound s → due s.turn ≤ s.turn.sent
 due-sent {s} sound = by_phase s.turn sound.sent
   where
     by_phase : (t : Turn) → t.due ≤ t.sent → due t ≤ t.sent
@@ -187,7 +187,7 @@ abbrev pub is-out : Item → Bool
 is-out (out _) = true
 is-out (message _) = false
 
-only-messages : (a n : ℕ) → keep is-message (messages a n) ≡ messages a n
+pub only-messages : (a n : ℕ) → keep is-message (messages a n) ≡ messages a n
 only-messages a zero = refl
 only-messages a (suc n) = ap (λ l. message a ∷ l) (only-messages (suc a) n)
 
@@ -220,6 +220,26 @@ read-grows s sound begins = omega
 read-grows s sound (writes _) = due-known sound
 read-grows s sound ends = due-known sound
 
+pub order-stays : (s : Screen) → Sound s
+    → keep is-message (placed s.turn.read s.log) ≡ messages 0 s.turn.read
+    → (report : Report)
+    → keep is-message (placed (after s report).turn.read (after s report).log) ≡ messages 0 (after s report).turn.read
+order-stays s sound order report =
+  let grows = read-grows s sound report in
+  let from : 0 + s.turn.read ≡ s.turn.read = omega in
+  let count : s.turn.read + ((after s report).turn.read - s.turn.read) ≡ (after s report).turn.read = omega grows in
+  ap (keep is-message) (adds s sound report)
+    ∙ keep-append is-message (placed s.turn.read s.log) (newly s report ++ written report)
+    ∙ ap (λ l. l ++ keep is-message (newly s report ++ written report)) order
+    ∙ ap (λ l. messages 0 s.turn.read ++ l)
+      (keep-append is-message (newly s report) (written report)
+        ∙ ap (λ l. l ++ keep is-message (written report)) (only-messages s.turn.read ((after s report).turn.read - s.turn.read))
+        ∙ ap (λ l. newly s report ++ l) (written-silent report)
+        ∙ append-nil (newly s report)
+        ∙ ap (λ a. messages a ((after s report).turn.read - s.turn.read)) (sym from))
+    ∙ sym (messages-split 0 s.turn.read ((after s report).turn.read - s.turn.read))
+    ∙ ap (messages 0) count
+
 pub messages-in-order : (s : Screen) → Sound s
     → keep is-message (placed s.turn.read s.log) ≡ messages 0 s.turn.read
     → (reports : List Report)
@@ -238,24 +258,7 @@ messages-in-order s sound order [] =
       let from : 0 + s.turn.read ≡ s.turn.read = omega in
       ap (λ a. messages 0 s.turn.read ++ messages a (s.turn.sent - s.turn.read)) from
 messages-in-order s sound order (report ∷ reports) =
-  messages-in-order (after s report) (stays-sound s sound report) next reports
-  where
-    next : keep is-message (placed (after s report).turn.read (after s report).log) ≡ messages 0 (after s report).turn.read
-    next =
-      let grows = read-grows s sound report in
-      let from : 0 + s.turn.read ≡ s.turn.read = omega in
-      let count : s.turn.read + ((after s report).turn.read - s.turn.read) ≡ (after s report).turn.read = omega grows in
-      ap (keep is-message) (adds s sound report)
-        ∙ keep-append is-message (placed s.turn.read s.log) (newly s report ++ written report)
-        ∙ ap (λ l. l ++ keep is-message (newly s report ++ written report)) order
-        ∙ ap (λ l. messages 0 s.turn.read ++ l)
-          (keep-append is-message (newly s report) (written report)
-            ∙ ap (λ l. l ++ keep is-message (written report)) (only-messages s.turn.read ((after s report).turn.read - s.turn.read))
-            ∙ ap (λ l. newly s report ++ l) (written-silent report)
-            ∙ append-nil (newly s report)
-            ∙ ap (λ a. messages a ((after s report).turn.read - s.turn.read)) (sym from))
-        ∙ sym (messages-split 0 s.turn.read ((after s report).turn.read - s.turn.read))
-        ∙ ap (messages 0) count
+  messages-in-order (after s report) (stays-sound s sound report) (order-stays s sound order report) reports
 
 pub writing-in-order : (s : Screen) → Sound s → (reports : List Report)
     → keep is-out (display (run s reports)) ≡ keep is-out (placed s.turn.read s.log) ++ all-written reports

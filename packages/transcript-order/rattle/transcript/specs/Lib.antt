@@ -1,4 +1,4 @@
-from RattleGenerated.Prelude use Bool, false, ltb, true, ℕ, ◌+◌, cond
+from RattleGenerated.Prelude use Bool, false, ltb, true, ℕ, ◌&&◌, ◌+◌, cond
 from Rattle.transcript.types use Between, Phase, Step, Tools, Turn
 
 abbrev pub MaxU64 : ℕ
@@ -16,8 +16,15 @@ busy t = elim t.phase [ Between ↦ ltb t.read t.sent | Tools ↦ false | Step �
 abbrev pub moves : Turn → Bool
 moves t = ltb t.read t.buried
 
+-- Whether an earlier message may stand below the first one that the agent has not read.
+abbrev pub overtaken : Turn → Bool
+overtaken t = ltb t.read t.moved
+
+abbrev pub moved : Turn → ℕ
+moved t = cond (ltb t.read t.buried && ltb t.read (due t)) t.sent t.moved
+
 abbrev pub start : Bool → Turn
-start running = record { sent = 0; due = 0; read = 0; buried = 0; phase = cond running Step Between }
+start running = record { sent = 0; due = 0; read = 0; buried = 0; moved = 0; phase = cond running Step Between }
 
 abbrev pub sent : Turn → Turn
 sent t = record t { sent = t.sent + 1; due = cond (busy t) t.due (t.sent + 1) }
@@ -29,7 +36,10 @@ abbrev pub began : Turn → Turn
 began t = record t { due = due t; phase = Step }
 
 abbrev pub wrote : Turn → Turn
-wrote t = record { sent = t.sent; due = due t; read = due t; buried = t.sent; phase = Step }
+wrote t = record { sent = t.sent; due = due t; read = due t; buried = t.sent; moved = moved t; phase = Step }
 
 abbrev pub ended : Turn → Turn
-ended t = record { sent = t.sent; due = t.sent; read = due t; buried = t.sent; phase = Between }
+ended t = record { sent = t.sent; due = t.sent; read = due t; buried = t.sent; moved = moved t; phase = Between }
+
+abbrev pub settled : Turn → Turn
+settled t = record t { due = t.sent; read = t.sent; phase = Between }
