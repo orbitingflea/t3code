@@ -103,7 +103,7 @@ export function ThreadAttachmentScreen() {
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
   const { attachment, environmentId, threadId } = params;
   return "id" in attachment ? (
-    <AttachmentContent environmentId={environmentId} attachment={attachment} />
+    <AttachmentContent environmentId={environmentId} threadId={threadId} attachment={attachment} />
   ) : (
     <PendingRecording environmentId={environmentId} threadId={threadId} attachment={attachment} />
   );
@@ -161,6 +161,7 @@ function PendingRecording(
     return (
       <AttachmentContent
         environmentId={environmentId}
+        threadId={threadId}
         attachment={opened ?? attachment}
         localAudioUrl={localUrl}
       />
@@ -187,6 +188,7 @@ function PendingRecording(
 
 function AttachmentContent(props: {
   readonly environmentId: AttachmentParams["environmentId"];
+  readonly threadId: AttachmentParams["threadId"];
   readonly attachment: AttachmentParams["attachment"];
   readonly localAudioUrl?: string | null | undefined;
 }) {
@@ -261,7 +263,13 @@ function AttachmentContent(props: {
             }}
           />
           {viewer === "zip" ? (
-            <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />
+            <ZipArchiveView
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              name={attachment.name}
+              url={url}
+              sizeBytes={attachment.sizeBytes}
+            />
           ) : viewer === "image" ? (
             <FittedImage url={url} />
           ) : viewer === "pdf" ? (

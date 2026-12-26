@@ -14,9 +14,10 @@ import {
   zipFolderLabel,
   type ZipEntry,
 } from "@t3tools/client-runtime/zip/tree";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -32,7 +33,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
-import { dropZipEntry, holdZipEntry } from "./ZipEntryScreen.tsx";
+import { registerZipArchive } from "./ZipEntryScreen.tsx";
 import { zipDownloadTimeLeft } from "./zipFile.ts";
 
 interface ZipArchive {
@@ -109,6 +110,8 @@ async function openArchive(
 
 /** apps/mobile's ZipArchiveView: downloads, unlocks, searches, and previews entries inside a ZIP archive. */
 export function ZipArchiveView(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
@@ -119,6 +122,8 @@ export function ZipArchiveView(props: {
   return (
     <ZipArchiveSession
       key={`${file.url ?? ""}:${revision}:${loadAnyway}`}
+      environmentId={props.environmentId}
+      threadId={props.threadId}
       name={props.name}
       url={file.url}
       onLoad={() => file.setLoaded(true)}
@@ -131,6 +136,8 @@ export function ZipArchiveView(props: {
 }
 
 function ZipArchiveSession(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
@@ -142,6 +149,7 @@ function ZipArchiveSession(props: {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const archiveId = useId();
   const sizeBytes = props.sizeBytes ?? 0;
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
@@ -152,16 +160,16 @@ function ZipArchiveSession(props: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const controllerRef = useRef<AbortController | null>(null);
-  const pushedEntryIdsRef = useRef(new Set<string>());
   const handleLoad = useEffectEvent(props.onLoad);
 
-  useEffect(
-    () => () => {
-      for (const entryId of pushedEntryIdsRef.current) dropZipEntry(entryId);
-      pushedEntryIdsRef.current.clear();
-    },
-    [],
-  );
+  const readyArchive = state.status === "ready" ? state.archive : null;
+  useLayoutEffect(() => {
+    if (readyArchive === null) return;
+    return registerZipArchive(archiveId, {
+      archiveName: props.name,
+      entries: new Map(readyArchive.entries.map((entry) => [entry.path, entry])),
+    });
+  }, [archiveId, props.name, readyArchive]);
 
   useEffect(() => {
     const url = props.url;
@@ -378,9 +386,13 @@ function ZipArchiveSession(props: {
     });
   const openEntry = (entry: ZipEntry) => {
     dismissKeyboard();
-    const entryId = holdZipEntry({ archiveName: props.name, entry });
-    pushedEntryIdsRef.current.add(entryId);
-    navigation.push("ZipEntry", { entryId, title: entry.name });
+    navigation.push("ZipEntry", {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      archiveId,
+      path: entry.path,
+      title: entry.name,
+    });
   };
 
   return (

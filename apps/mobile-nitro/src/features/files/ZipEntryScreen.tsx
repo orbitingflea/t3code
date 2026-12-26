@@ -4,7 +4,7 @@ import type { ZipEntry } from "@t3tools/client-runtime/zip/tree";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
@@ -23,23 +23,34 @@ import { FittedImage, openElsewhereHint } from "./FilePreviews.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 
-interface HeldZipEntry {
+interface OpenZipArchive {
   readonly archiveName: string;
-  readonly entry: ZipEntry;
+  readonly entries: ReadonlyMap<string, ZipEntry>;
 }
 
-const heldZipEntries = new Map<string, HeldZipEntry>();
-let nextZipEntryId = 0;
+const openZipArchives = new Map<string, OpenZipArchive>();
+const zipArchiveListeners = new Set<() => void>();
 
-/** Holds an extracted ZIP entry in memory so `ZipEntryScreen` can be pushed with serializable route params. */
-export function holdZipEntry(item: HeldZipEntry): string {
-  const id = String(++nextZipEntryId);
-  heldZipEntries.set(id, item);
-  return id;
+function notifyZipArchiveListeners(): void {
+  for (const listener of zipArchiveListeners) listener();
 }
 
-export function dropZipEntry(entryId: string): void {
-  heldZipEntries.delete(entryId);
+function subscribeZipArchives(listener: () => void): () => void {
+  zipArchiveListeners.add(listener);
+  return () => {
+    zipArchiveListeners.delete(listener);
+  };
+}
+
+/** Registers an open ZIP archive for pushed `ZipEntryScreen` routes and returns its unregister cleanup. */
+export function registerZipArchive(archiveId: string, archive: OpenZipArchive): () => void {
+  openZipArchives.set(archiveId, archive);
+  notifyZipArchiveListeners();
+  return () => {
+    if (openZipArchives.get(archiveId) !== archive) return;
+    openZipArchives.delete(archiveId);
+    notifyZipArchiveListeners();
+  };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -60,13 +71,17 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 /** Pushed screen for a single entry inside a ZIP archive so native Back and swipe-back return to the archive listing. */
 export function ZipEntryScreen() {
-  const { entryId, title } = useRoute().params as DetailRoutes["ZipEntry"];
+  const { archiveId, path, title } = useRoute().params as DetailRoutes["ZipEntry"];
   const theme = useTheme();
   const m = useMessages();
-  const [held] = useState(() => heldZipEntries.get(entryId));
-  useEffect(() => () => dropZipEntry(entryId), [entryId]);
+  const archive = useSyncExternalStore(
+    subscribeZipArchives,
+    () => openZipArchives.get(archiveId),
+    () => openZipArchives.get(archiveId),
+  );
+  const entry = archive?.entries.get(path);
 
-  if (held === undefined) {
+  if (archive === undefined || entry === undefined) {
     return (
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar title={{ text: title }} />
@@ -74,7 +89,7 @@ export function ZipEntryScreen() {
       </View>
     );
   }
-  return <ZipEntryContent archiveName={held.archiveName} entry={held.entry} />;
+  return <ZipEntryContent archiveName={archive.archiveName} entry={entry} />;
 }
 
 function ZipEntryContent(props: { readonly archiveName: string; readonly entry: ZipEntry }) {

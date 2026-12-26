@@ -287,7 +287,12 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "epub" ? (
         <EpubFilePreview url={url} name={props.title} />
       ) : (
-        <ZipArchiveView name={props.title} url={url} />
+        <ZipArchiveView
+          environmentId={props.threadRef.environmentId}
+          threadId={props.threadRef.threadId}
+          name={props.title}
+          url={url}
+        />
       )}
     </View>
   );
