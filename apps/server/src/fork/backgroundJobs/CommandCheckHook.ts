@@ -58,7 +58,7 @@ export const makeCommandCheck = Effect.gen(function* () {
   const runner = yield* ProcessRunner.make();
 
   return Effect.fn("BackgroundJobService.checkCommand")(function* (input: {
-    readonly tool?: "t3_background_job_start" | "bash" | undefined;
+    readonly tool: "t3_background_job_start" | "bash";
     readonly threadId: ThreadId;
     readonly command: string;
     readonly cwd: string;
@@ -89,7 +89,7 @@ export const makeCommandCheck = Effect.gen(function* () {
     );
     const request = {
       v: 1,
-      tool: input.tool ?? "t3_background_job_start",
+      tool: input.tool,
       ...input.caller,
       threadId: input.threadId,
       command: input.command,

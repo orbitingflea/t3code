@@ -32,6 +32,7 @@ import {
   JOBS_DIR_NAME,
   makeBackgroundJobStore,
 } from "./BackgroundJobStore.ts";
+import { withTempDir } from "./backgroundJobs.testkit.ts";
 import * as BashOutput from "./BashOutput.ts";
 
 const caller = {
@@ -105,15 +106,6 @@ const waitForJobExit = Effect.fn("BackgroundJobService.test.waitForJobExit")(fun
       ),
   );
 });
-
-const withTempDir = <A, E, R>(fn: (dir: string) => Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bg-job-test-" });
-      return yield* fn(dir);
-    }),
-  ).pipe(Effect.provide(NodeServices.layer));
 
 it.effect(
   "runs a detached command, captures stdout/stderr, records exit code, and sets T3CODE_THREAD_ID",

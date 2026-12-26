@@ -25,8 +25,6 @@ function isMissingThreadError(error: unknown): boolean {
     (record.cause !== undefined && isMissingThreadError(record.cause))
   );
 }
-const WAKE_TAIL_MAX_BYTES = 4096;
-const WAKE_TAIL_MAX_LINES = 40;
 
 function formatBackgroundJobWakeMessage(input: {
   readonly id: string;
@@ -59,9 +57,7 @@ function formatBackgroundJobWakeMessage(input: {
 }
 
 export interface BackgroundJobReactorShape {
-  readonly start: (options?: {
-    readonly interval?: Duration.Input;
-  }) => Effect.Effect<void, never, Scope.Scope>;
+  readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   readonly sweep: Effect.Effect<void>;
 }
 
@@ -140,10 +136,7 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    const tail = yield* jobs.readLogTail(record.id, {
-      maxBytes: WAKE_TAIL_MAX_BYTES,
-      maxLines: WAKE_TAIL_MAX_LINES,
-    });
+    const tail = yield* jobs.readLogTail(record.id);
     const text = formatBackgroundJobWakeMessage({
       id: record.id,
       name: record.name,
@@ -241,9 +234,9 @@ const make = Effect.gen(function* () {
   );
 
   const start: BackgroundJobReactorShape["start"] = Effect.fn("BackgroundJobReactor.start")(
-    function* (options) {
+    function* () {
       yield* sweep.pipe(
-        Effect.repeat(Schedule.spaced(options?.interval ?? DEFAULT_SWEEP_INTERVAL)),
+        Effect.repeat(Schedule.spaced(DEFAULT_SWEEP_INTERVAL)),
         Effect.asVoid,
         Effect.forkScoped,
       );

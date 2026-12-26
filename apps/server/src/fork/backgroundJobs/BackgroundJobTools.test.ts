@@ -9,7 +9,6 @@ import type {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -31,48 +30,9 @@ import {
   BackgroundJobService,
   layer as backgroundJobServiceLayer,
 } from "./BackgroundJobService.ts";
+import { makeThreadShell, withTempDir } from "./backgroundJobs.testkit.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-
-function makeThreadShell(
-  threadId: ThreadId,
-  overrides: Partial<OrchestrationV2ThreadShell> = {},
-): OrchestrationV2ThreadShell {
-  const now = DateTime.makeUnsafe("2026-12-12T20:00:00.000Z");
-  return {
-    id: threadId,
-    projectId: ProjectId.make("project-1"),
-    title: "Test thread",
-    providerInstanceId: ProviderInstanceId.make("pi"),
-    modelSelection: {
-      instanceId: ProviderInstanceId.make("pi"),
-      model: "claude-opus-5-5",
-    },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    pullRequests: [],
-    createdBy: "user",
-    creationSource: "ui",
-    lineage: {
-      rootThreadId: threadId,
-      parentThreadId: null,
-      relationshipToParent: null,
-    },
-    tags: [],
-    createdAt: now,
-    updatedAt: now,
-    archivedAt: null,
-    deletedAt: null,
-    settledAt: null,
-    settledOverride: null,
-    autoSettleDisabledAt: null,
-    pinnedAt: null,
-    snoozedUntil: null,
-    ...overrides,
-  } as OrchestrationV2ThreadShell;
-}
 
 function makeThreadScope(threadId: ThreadId): McpInvocationContext.McpInvocationScope {
   return {
@@ -202,15 +162,6 @@ const callTool = Effect.fn("BackgroundJobTools.test.callTool")(function* (
     (yield* decodeUnknownJson(raw).pipe(Effect.orElseSucceed(() => raw)));
   return { isError: response.isError === true, value: parsed, raw };
 });
-
-const withTempDir = <A, E, R>(fn: (dir: string) => Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bg-tools-test-" });
-      return yield* fn(dir);
-    }),
-  ).pipe(Effect.provide(NodeServices.layer));
 
 it.effect("starts, lists, and stops a job with default worktree/project cwd fallback", () =>
   withTempDir((dir) =>
