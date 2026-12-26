@@ -487,7 +487,7 @@ import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { useRightPanelClosePreview } from "../fork/rightPanelEdgeCollapse/closePreview";
+import { useRightPanelTitleBarOpen } from "../fork/rightPanelEdgeCollapse/closePreview";
 import { useSplitRendered } from "../fork/rightPanelSplit/renderedSplit";
 import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic";
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
@@ -872,9 +872,9 @@ export default function ChatView(props: ChatViewProps) {
   );
   const routeCitation =
     routeCitationHref === null ? null : assistantCitationFromLocation(routeCitationHref);
-  const rawLocationCitation = poppedOut ? (popoutCitation?.citation ?? null) : routeCitation;
-  const locationCitation =
-    rawLocationCitation === null ? null : timelineCitation(rawLocationCitation);
+  const locationCitation = timelineCitation(
+    poppedOut ? (popoutCitation?.citation ?? null) : routeCitation,
+  );
   const citationActivation = poppedOut
     ? (popoutCitation?.activation ?? "")
     : (routeCitationKey ?? routeCitationHref ?? "");
@@ -1391,8 +1391,7 @@ export default function ChatView(props: ChatViewProps) {
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
     !embedded && canMaximizeRightPanel && rightPanelState.maximized === true;
-  const rightPanelClosePreview = useRightPanelClosePreview(activeThreadKey);
-  const rightPanelTitleBarOpen = rightPanelOpen && !rightPanelClosePreview;
+  const rightPanelTitleBarOpen = useRightPanelTitleBarOpen(activeThreadKey, rightPanelOpen);
   const inlineRightPanelOwnsTitleBar = rightPanelTitleBarOpen && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
@@ -4358,7 +4357,7 @@ export default function ChatView(props: ChatViewProps) {
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
-                  onCiteAssistantText={citeAssistantTextStable}
+                  {...(composerMounted ? { onCiteAssistantText: citeAssistantTextStable } : {})}
                   getShortcutContext={getShortcutContextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }

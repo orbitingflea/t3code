@@ -5,9 +5,12 @@ const useClosePreviewStore = create<{ readonly keys: ReadonlySet<string> }>(() =
   keys: new Set(),
 }));
 
-export function useRightPanelClosePreview(widthStorageKey: string | null): boolean {
+export function useRightPanelTitleBarOpen(
+  widthStorageKey: string | null,
+  rightPanelOpen: boolean,
+): boolean {
   return useClosePreviewStore(
-    (state) => widthStorageKey !== null && state.keys.has(widthStorageKey),
+    (state) => rightPanelOpen && (widthStorageKey === null || !state.keys.has(widthStorageKey)),
   );
 }
 
