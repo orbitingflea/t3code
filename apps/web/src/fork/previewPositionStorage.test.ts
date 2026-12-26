@@ -63,7 +63,7 @@ describe("previewPositionStorage", () => {
 
     vi.advanceTimersByTime(300);
     expect(storage.setCalls).toBe(1);
-    expect(storage.getItem("t3code:fork:preview-positions:v1:code-reload")).not.toBeNull();
+    expect(storage.getItem("t3code:fork:preview-positions:v1:code-reload:file-a")).not.toBeNull();
 
     const afterReload = createPersistedPositionMemory<number>({
       storageName: "code-reload",
@@ -136,10 +136,9 @@ describe("previewPositionStorage", () => {
     expect(reloaded.get("fresh")).toBe(200);
 
     reloaded.set("newest", 300);
-    const raw = storage.getItem("t3code:fork:preview-positions:v1:expiry")!;
-    expect(raw).not.toContain('"stale"');
-    expect(raw).toContain('"fresh"');
-    expect(raw).toContain('"newest"');
+    expect(storage.getItem("t3code:fork:preview-positions:v1:expiry:stale")).toBeNull();
+    expect(storage.getItem("t3code:fork:preview-positions:v1:expiry:fresh")).not.toBeNull();
+    expect(storage.getItem("t3code:fork:preview-positions:v1:expiry:newest")).not.toBeNull();
   });
 
   it("handles missing, disabled, throwing, and corrupt storage safely", () => {
@@ -349,7 +348,7 @@ describe("previewPositionStorage", () => {
     expect(pdfMemory.get("report.pdf:1")?.ratios).toEqual([1.29, 1.29, 1.29, 1.29, 1.29]);
 
     // Persisted JSON omits ratios
-    const storedRaw = storage.getItem("t3code:fork:preview-positions:v1:pdf")!;
+    const storedRaw = storage.getItem("t3code:fork:preview-positions:v1:pdf:report.pdf:1")!;
     expect(storedRaw).not.toContain("ratios");
 
     // Reloaded memory restores page/offset/zoom/left/width with empty ratios
@@ -424,7 +423,7 @@ describe("previewPositionStorage", () => {
     expect(pdfMemory.get("blob:https://app.test/ephemeral-draft")).toEqual(draftPosition);
     // Ephemeral blob keys are never persisted to localStorage
     expect(storage.setCalls).toBe(0);
-    expect(storage.getItem("t3code:fork:preview-positions:v1:pdf")).toBeNull();
+    expect(storage.length).toBe(0);
 
     // Pre-existing stale blob entries from earlier builds are ignored on hydration and dropped on flush
     storage.setItem(
@@ -457,10 +456,14 @@ describe("previewPositionStorage", () => {
     expect(afterReload.get("env-1:attachment-42")?.page).toBe(2);
 
     afterReload.set("env-1:attachment-99", draftPosition);
-    const persisted = storage.getItem("t3code:fork:preview-positions:v1:pdf")!;
-    expect(persisted).not.toContain("blob:0");
-    expect(persisted).toContain("env-1:attachment-42");
-    expect(persisted).toContain("env-1:attachment-99");
+    expect(storage.getItem("t3code:fork:preview-positions:v1:pdf")).toBeNull();
+    expect(storage.getItem("t3code:fork:preview-positions:v1:pdf:blob:0")).toBeNull();
+    expect(
+      storage.getItem("t3code:fork:preview-positions:v1:pdf:env-1:attachment-42"),
+    ).not.toBeNull();
+    expect(
+      storage.getItem("t3code:fork:preview-positions:v1:pdf:env-1:attachment-99"),
+    ).not.toBeNull();
   });
 
   it("validates markdown, table, and notebook shapes at the storage boundary", () => {
@@ -507,5 +510,49 @@ describe("previewPositionStorage", () => {
     session.set("app.log", { position: 900, revealKey: "1:40" });
     expect(session.get("app.log")?.revealKey).toBe("1:40");
     expect(table().get("app.log")).toEqual({ position: 900, revealKey: null });
+  });
+
+  it("resets the debounce timer on continuous writes instead of throttling", () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const opts = { storageName: "true-debounce", limit: 10, storage, debounceMs: 300 };
+    const mem = createPersistedPositionMemory<number>(opts);
+    mem.set("doc", 10);
+    vi.advanceTimersByTime(200);
+    mem.set("doc", 20);
+    vi.advanceTimersByTime(200);
+    expect(storage.setCalls).toBe(0);
+    vi.advanceTimersByTime(100);
+    expect(storage.setCalls).toBe(1);
+    expect(createPersistedPositionMemory<number>(opts).get("doc")).toBe(20);
+  });
+
+  it("keeps both files when two tabs flush concurrently for different files", () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let clock = 1_700_000_000_000;
+    const base = { storageName: "concurrent-tabs", limit: 10, now: () => clock, debounceMs: 300 };
+    const tabB = createPersistedPositionMemory<number>({ ...base, storage: backing });
+    let armed = false;
+    const tabAStorage: Storage = Object.assign(Object.create(backing) as Storage, {
+      getItem(k: string) {
+        const result = backing.getItem(k);
+        if (armed) {
+          armed = false;
+          clock += 10;
+          tabB.set("beta", 222);
+          vi.advanceTimersByTime(300);
+        }
+        return result;
+      },
+    });
+    const tabA = createPersistedPositionMemory<number>({ ...base, storage: tabAStorage });
+    tabA.get("alpha");
+    tabA.set("alpha", 111);
+    armed = true;
+    vi.advanceTimersByTime(300);
+    const reloaded = createPersistedPositionMemory<number>({ ...base, storage: backing });
+    expect(reloaded.get("alpha")).toBe(111);
+    expect(reloaded.get("beta")).toBe(222);
   });
 });
