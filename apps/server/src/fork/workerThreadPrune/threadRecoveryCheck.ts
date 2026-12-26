@@ -4,7 +4,7 @@ import {
   OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  usageLimitContinuationChain,
+  MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
@@ -205,14 +205,15 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
     readonly item_json: string;
     readonly reset_at: string | null;
     readonly scheduled_reset_at: string | null;
-    readonly active: number | null;
+    readonly auto_resume: number;
+    readonly snoozed: number | null;
   }>`
     SELECT r.payload_json AS run_json, item.payload_json AS item_json,
       CASE WHEN ${laterReset} THEN json_extract(item.payload_json, '$.failure.resetAt') END AS reset_at,
       CASE WHEN json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
         THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END AS scheduled_reset_at,
-      (json_extract(t.payload_json, '$.limitRecovery.autoResume') IS 1
-        OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) > julianday(${DateTime.formatIso(now)})) AS active
+      json_extract(t.payload_json, '$.limitRecovery.autoResume') IS 1 AS auto_resume,
+      julianday(json_extract(t.payload_json, '$.snoozedUntil')) > julianday(${DateTime.formatIso(now)}) AS snoozed
     FROM orchestration_v2_projection_threads AS t
     JOIN orchestration_v2_projection_runs AS r ON r.run_id = ${runId ?? latestRun}
       AND r.thread_id = t.thread_id AND r.status = 'failed'
@@ -233,6 +234,7 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
   `;
   const [latest] = yield* readLimit();
   if (latest === undefined) return false;
+  if (latest.snoozed === 1) return true;
   let resetAt = latest.reset_at;
   if (resetAt === null) {
     let limit: typeof latest | undefined = latest;
@@ -244,20 +246,20 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
       if (Option.isNone(run) || Option.isNone(item)) return true;
       runs.push(run.value);
       items.push(item.value);
-      const chain = usageLimitContinuationChain(runs[0]!, runs);
+      resetAt = usageLimitRecoveryResetAt(runs[0]!, runs, items);
       const source = run.value.usageLimitContinuationOfRunId;
       if (
         limit.reset_at !== null ||
-        chain.at(-1) !== run.value ||
+        runs.length > MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS ||
         source === undefined ||
-        runs.some((entry) => entry.id === source)
+        runs.some((entry) => entry.id === source) ||
+        (resetAt === null && !runs.some((entry) => entry.userMessageId.startsWith("limit-retry:")))
       )
         break;
       [limit] = yield* readLimit(source);
     }
-    resetAt = usageLimitRecoveryResetAt(runs[0]!, runs, items);
   }
   if (resetAt === null) return false;
-  if (latest.scheduled_reset_at === resetAt) return latest.active === 1;
+  if (latest.scheduled_reset_at === resetAt) return latest.auto_resume === 1;
   return DateTime.toEpochMillis(now) - Date.parse(resetAt) <= MAX_OVERDUE_ARM_MS;
 });

@@ -483,6 +483,10 @@ describe("fork/workerThreadPrune", () => {
               forkedFrom: { type: "node", nodeId: NodeId.make("node:parent:1") },
             }),
             ...worker("w:limit-dormant-archived", { runStatus: "failed", archivedAt: OLD }),
+            ...worker("w:limit-manual-snooze", {
+              runStatus: "failed",
+              threadOverrides: { snoozedUntil: at("2026-11-09T00:00:00.000Z") },
+            }),
             ...worker("w:limit-optout", {
               runStatus: "failed",
               threadOverrides: {
@@ -548,9 +552,9 @@ describe("fork/workerThreadPrune", () => {
           SET payload_json = json_set(payload_json, '$.delegatedCompletion', json('{"disposition":"open","nextGeneration":1,"delivery":{"messageId":"m-1","taskIds":["t-1"]}}'))
           WHERE run_id = 'run:w:deliv'
         `;
-        // Usage-limit failures on the 3 limit threads
         for (const tid of [
           "w:limit-dormant-archived",
+          "w:limit-manual-snooze",
           "w:limit-optout",
           "w:limit-optout-snoozed",
         ]) {
@@ -591,6 +595,9 @@ describe("fork/workerThreadPrune", () => {
 
         // Usage-limit recovery: archived dormant failure preserved, explicit autoResume=0 honored when unsnoozed, snoozedUntil > now preserved.
         assert.isTrue(yield* isThreadInRecovery(sql, "w:limit-dormant-archived", now));
+        const snoozed = "w:limit-manual-snooze";
+        assert.isTrue(yield* isThreadInRecovery(sql, snoozed, at("2026-11-08T12:00:00.000Z")));
+        assert.isFalse(yield* isThreadInRecovery(sql, snoozed, at("2026-11-09T00:00:00.000Z")));
         assert.isFalse(yield* isThreadInRecovery(sql, "w:limit-optout", now));
         assert.isTrue(yield* isThreadInRecovery(sql, "w:limit-optout-snoozed", now));
       }).pipe(Effect.provide(layer)),
@@ -607,7 +614,7 @@ describe("fork/workerThreadPrune", () => {
       yield* sink.write({ events });
       const initial = events.find((event) => event.type === "run.created")!;
       let source = initial.payload.id;
-      for (const ordinal of [2, 3, 4, 5]) {
+      for (const ordinal of [2, 3, 4, 5, 6]) {
         const runId = RunId.make(`run:refused:${ordinal}`);
         yield* sink.write({
           events: [
@@ -688,6 +695,12 @@ describe("fork/workerThreadPrune", () => {
         }
         source = runId;
       }
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_remove(payload_json, '$.id')
+        WHERE run_id = 'run:refused:2'
+      `;
+      assert.isFalse(yield* isThreadInRecovery(sql, threadId, now));
     }).pipe(Effect.provide(layer)),
   );
 
