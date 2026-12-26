@@ -471,19 +471,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const denyUsage = Effect.gen(function* () {
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    // Limits that another source reports need no access here, so nothing asks for it.
-    const denied =
-      !options.shouldProbeUsage || (yield* options.shouldProbeUsage)
-        ? ({ checkedAt, windows: [], needsUsageAccess: true } as const)
-        : undefined;
-    const changed = yield* SubscriptionRef.modify(metadata, (state) => {
-      if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
-      // The address is read with usage access, so it goes with it. The explicit undefined also
-      // clears the address the registry saved.
-      const auth = { ...state.draft.auth, email: undefined };
-      return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
-    });
-    if (changed && denied) yield* (yield* Deferred.await(applyUsageLimits))(denied);
+    const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
+    const local = !options.shouldProbeUsage || (yield* options.shouldProbeUsage);
+    yield* SubscriptionRef.update(metadata, (state) => ({
+      ...state,
+      draft: {
+        ...state.draft,
+        auth: { ...state.draft.auth, email: undefined },
+        usageLimits: local ? denied : undefined,
+      },
+    }));
+    yield* (yield* Deferred.await(applyUsageLimits))(denied);
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -514,15 +512,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
-    const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, email);
+    const checkedEmail = yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft, checkedEmail);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
-      const { email: _previousEmail, ...auth } = draft.auth;
+      const email = draft.auth === before.draft.auth ? checkedEmail : draft.auth.email;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -544,13 +542,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : state.supportsAudioInput,
         draft: {
           ...draft,
-          auth: {
-            ...auth,
-            // Usage access can be revoked while this check runs; a denied instance shows no address.
-            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
-              ? { email }
-              : {}),
-          },
+          auth:
+            draft.auth.status === "unauthenticated" || email === draft.auth.email
+              ? draft.auth
+              : { ...draft.auth, email },
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
@@ -668,7 +663,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
-      const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
+      const email = draft.auth === before.draft.auth ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -688,7 +683,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
-            ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            email,
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -886,10 +881,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       : { ...snapshot, skills: resolvedSkills };
   });
 
+  const resolveDenial = Effect.fnUntraced(function* (snapshot: ServerProvider) {
+    if (!snapshot.usageLimits?.needsUsageAccess) return snapshot;
+    const { draft } = yield* SubscriptionRef.get(metadata);
+    return {
+      ...snapshot,
+      auth: { ...snapshot.auth, email: draft.auth.email },
+      usageLimits: draft.usageLimits?.needsUsageAccess ? snapshot.usageLimits : undefined,
+    };
+  });
+
   return {
     snapshot: {
       ...managed,
       getSnapshot,
+      refresh: Effect.flatMap(managed.refresh, resolveDenial),
+      streamChanges: Stream.mapEffect(managed.streamChanges, resolveDenial),
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({

@@ -27,7 +27,7 @@ type HubAccount = {
   readonly organization_uuid?: string | undefined;
 };
 
-export type ClaudeLogin = {
+type ClaudeLogin = {
   readonly email: string | undefined;
   readonly organizationId: string | undefined;
 };
