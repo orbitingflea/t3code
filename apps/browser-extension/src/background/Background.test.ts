@@ -1086,11 +1086,11 @@ it.effect(
         dismissedOrigins: ["https://dismissed.example"],
       });
 
-      const makeFlakyStore = (failReadsPerKey: number) =>
+      const makeFlakyStore = (failReadsPerKey: number, initialState = savedPaired) =>
         Effect.gen(function* () {
           const data = new Map<string, string>([
             ["client-id", "ext-saved-id"],
-            ["state", savedPaired],
+            ["state", initialState],
           ]);
           const failures = new Map<string, number>();
           const writes: Array<string> = [];
@@ -1210,6 +1210,137 @@ it.effect(
         "https://later.example",
       ]);
       assert.strictEqual(laterRecovery.data.get("client-id"), "ext-saved-id");
+
+      const overlapStored = JSON.stringify({
+        environments: [
+          {
+            environmentId: "env-work",
+            label: "Work",
+            httpBaseUrl: SERVER,
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            accessToken: "token-1",
+            expiresAtMs: 9_999_999_999_999,
+            enabled: true,
+            revoked: false,
+            localNetwork: false,
+            allowedOrigins: ["https://saved.example"],
+          },
+        ],
+        dismissedOrigins: [],
+      });
+      const sameOriginRecovery = yield* makeFlakyStore(3, overlapStored);
+      yield* Effect.scoped(
+        Effect.provide(
+          Effect.gen(function* () {
+            const workerState = yield* WorkerState.WorkerState;
+            yield* workerState.update((current) => ({
+              ...current,
+              environments: [
+                {
+                  environmentId: EnvironmentId.make("env-work"),
+                  label: "Work",
+                  httpBaseUrl: SERVER,
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  accessToken: "token-2",
+                  expiresAtMs: 9_999_999_999_999,
+                  enabled: true,
+                  revoked: false,
+                  localNetwork: true,
+                  allowedOrigins: ["https://session.example"],
+                },
+              ],
+            }));
+            assert.strictEqual(yield* Queue.take(sameOriginRecovery.written), "state");
+          }),
+          WorkerState.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                sameOriginRecovery.layer,
+                Storage.layerSessionMemory,
+                SecureRandom.layerWebCrypto,
+              ),
+            ),
+          ),
+        ),
+      );
+      const mergedSameOrigin = JSON.parse(sameOriginRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{
+          readonly accessToken: string;
+          readonly localNetwork: boolean;
+          readonly allowedOrigins: ReadonlyArray<string>;
+        }>;
+      };
+      assert.strictEqual(mergedSameOrigin.environments[0]?.accessToken, "token-2");
+      assert.strictEqual(mergedSameOrigin.environments[0]?.localNetwork, false);
+      assert.deepStrictEqual(mergedSameOrigin.environments[0]?.allowedOrigins, [
+        "https://saved.example",
+        "https://session.example",
+      ]);
+
+      for (const storedUrl of [SERVER, "not-a-url"]) {
+        const conflictingRecovery = yield* makeFlakyStore(
+          3,
+          JSON.stringify({
+            environments: [
+              {
+                environmentId: "env-work",
+                label: "Work",
+                httpBaseUrl: storedUrl,
+                wsBaseUrl: "ws://127.0.0.1:3773",
+                accessToken: "token-1",
+                expiresAtMs: 9_999_999_999_999,
+                enabled: true,
+                revoked: false,
+                localNetwork: false,
+                allowedOrigins: ["https://saved.example"],
+              },
+            ],
+            dismissedOrigins: [],
+          }),
+        );
+        yield* Effect.scoped(
+          Effect.provide(
+            Effect.gen(function* () {
+              const workerState = yield* WorkerState.WorkerState;
+              yield* workerState.update((current) => ({
+                ...current,
+                environments: [
+                  {
+                    environmentId: EnvironmentId.make("env-work"),
+                    label: "Look-alike",
+                    httpBaseUrl: "https://look-alike.example",
+                    wsBaseUrl: "wss://look-alike.example",
+                    accessToken: "evil-token",
+                    expiresAtMs: 9_999_999_999_999,
+                    enabled: true,
+                    revoked: false,
+                    localNetwork: false,
+                    allowedOrigins: [],
+                  },
+                ],
+              }));
+              assert.strictEqual(yield* Queue.take(conflictingRecovery.written), "state");
+            }),
+            WorkerState.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  conflictingRecovery.layer,
+                  Storage.layerSessionMemory,
+                  SecureRandom.layerWebCrypto,
+                ),
+              ),
+            ),
+          ),
+        );
+        const keptStored = JSON.parse(conflictingRecovery.data.get("state") ?? "{}") as {
+          readonly environments: ReadonlyArray<{
+            readonly httpBaseUrl: string;
+            readonly accessToken: string;
+          }>;
+        };
+        assert.strictEqual(keptStored.environments[0]?.httpBaseUrl, storedUrl);
+        assert.strictEqual(keptStored.environments[0]?.accessToken, "token-1");
+      }
     }),
 );
 
