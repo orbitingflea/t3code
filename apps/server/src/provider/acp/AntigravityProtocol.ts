@@ -1588,18 +1588,27 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         return "none";
       }
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-        if (update.status === "completed" || update.status === "failed") {
-          if (activeTools.delete(update.toolCallId) && activeTools.size === 0 && !promptSettled) {
+        const finished = update.status === "completed" || update.status === "failed";
+        if (!isKnownToolCall && ingestsOutput) {
+          answeredSteer = false;
+          replyEndsInText = false;
+          awaitingOwnToolCall = false;
+          if (!finished) {
+            activeTools.add(update.toolCallId);
+            phase = "tools";
+          } else if (activeTools.size === 0 && !promptSettled) {
             phase = "generating";
           }
           return "none";
         }
-        if (isKnownToolCall || !ingestsOutput) return "none";
-        activeTools.add(update.toolCallId);
-        phase = "tools";
-        answeredSteer = false;
-        replyEndsInText = false;
-        awaitingOwnToolCall = false;
+        if (
+          finished &&
+          activeTools.delete(update.toolCallId) &&
+          activeTools.size === 0 &&
+          !promptSettled
+        ) {
+          phase = "generating";
+        }
         return "none";
       }
       if (!ingestsOutput) {
@@ -1622,12 +1631,13 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
     },
     onPermissionRequest: ({ request, hasReadySteers, isKnownToolCall }) => {
       if (
-        isKnownToolCall ||
         antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
       ) {
         return "none";
       }
+      activeTools.add(request.toolCall.toolCallId);
       phase = "tools";
+      if (isKnownToolCall) return "none";
       answeredSteer = false;
       awaitingOwnToolCall = false;
       if (!hasReadySteers) return "none";
@@ -1652,7 +1662,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ) {
         return;
       }
-      phase = "generating";
+      phase = activeTools.size > 0 ? "tools" : "generating";
       answeredSteer = false;
     },
   };

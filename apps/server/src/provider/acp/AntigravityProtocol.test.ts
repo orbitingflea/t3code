@@ -1227,4 +1227,58 @@ describe("Antigravity forwarded child tool updates", () => {
       }),
     ).toBe("finalize_prior_reply");
   });
+
+  it("keeps tools phase across permission approval and clears step flags on already-completed tools", () => {
+    const boundary = createAntigravityPromptSteerBoundary();
+    const sessionId = "session-1";
+    const send = (update: EffectAcpSchema.SessionNotification["update"], isKnownToolCall = false) =>
+      boundary.onSessionUpdate({
+        notification: { sessionId, update },
+        ingestsOutput: true,
+        hasReadySteers: false,
+        hasDeferredSteers: false,
+        isKnownToolCall,
+        promptSettled: false,
+      });
+
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking..." } });
+    send({ sessionUpdate: "usage_update", used: 100, size: 1000 });
+    send({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_done_immediately",
+      title: "Read",
+      kind: "read",
+      status: "completed",
+    });
+    expect(
+      send({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Next step" } }),
+    ).toBe("none");
+
+    send({ sessionUpdate: "usage_update", used: 200, size: 1000 });
+    send({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_perm",
+      title: "Run",
+      kind: "execute",
+      status: "in_progress",
+    });
+    const permRequest: EffectAcpSchema.RequestPermissionRequest = {
+      sessionId,
+      toolCall: { toolCallId: "call_perm", title: "Run", kind: "execute" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    };
+    boundary.onPermissionRequest?.({
+      request: permRequest,
+      hasReadySteers: false,
+      isKnownToolCall: true,
+    });
+    boundary.onReplyResumed?.(permRequest);
+    expect(
+      boundary.onSteerQueued({
+        previousPromptSettled: false,
+        hasPendingSteers: false,
+        hasAssistantReply: false,
+      }),
+    ).toBe("none");
+  });
 });

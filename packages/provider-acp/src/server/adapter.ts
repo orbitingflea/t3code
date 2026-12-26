@@ -13328,7 +13328,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       messageId: turnInput.message.messageId,
                       dispatched,
                       attemptDispatched: null,
-                      atPromptStart: decision === "defer",
+                      atPromptStart:
+                        decision === "defer" ||
+                        context.pendingPromptSteers.some((steer) => steer.atPromptStart),
                       ready: decision !== "defer",
                       preSteerReply: null,
                       pendingEmitted: false,
