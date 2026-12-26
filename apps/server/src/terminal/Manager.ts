@@ -48,6 +48,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -95,6 +96,7 @@ import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion"
 import * as ProcessRunner from "../processRunner.ts";
 import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
+import { withoutParentSpan } from "../serverActivation.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
@@ -3104,7 +3106,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         immediate: current.immediate || next.immediate,
       };
     },
-    process: Effect.fn("terminal.persistHistoryWorker")(function* (sessionKey, request) {
+    // Untraced so the 250ms debounce wait does not keep every flush above the routine slow threshold.
+    process: Effect.fnUntraced(function* (sessionKey, request) {
       if (closedHistories.has(request.history)) {
         return;
       }
@@ -3144,6 +3147,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               error,
             }),
           ),
+          Effect.withSpan("terminal.persistHistoryWrite", { attributes: routineSpan }),
         );
     }),
   });
@@ -3967,7 +3971,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       : STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS;
   };
 
-  const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity")(function* () {
+  const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity", {
+    attributes: routineSpan,
+  })(function* () {
     const state = yield* readManagerState;
     const runningSessions = [...state.sessions.values()]
       .filter(
@@ -4003,7 +4009,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     const subprocessInspector = inspector.success;
-    const checkSubprocessActivity = Effect.fn("terminal.checkSubprocessActivity")(function* (
+    // Per-session poll step shares pollSubprocessActivity's routine span.
+    const checkSubprocessActivity = Effect.fnUntraced(function* (
       candidate: (typeof runningSessions)[number],
     ) {
       const { session, terminalPid, process } = candidate;
@@ -4130,7 +4137,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         ),
       );
     }),
-  ).pipe(Effect.forkIn(workerScope));
+  ).pipe(withoutParentSpan, Effect.forkIn(workerScope));
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
