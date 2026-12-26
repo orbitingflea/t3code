@@ -1445,17 +1445,23 @@ it.effect(
             "T3 Bash is unavailable. No command started.",
           );
           assert.equal(prompts, 0);
-          const marker = agy.controller().attachedInput().processEnvironment?.T3CODE_BASH_MARKER;
-          assert.isDefined(marker);
-          assert.isFalse(yield* fs.exists(marker));
+          const firstMarker = agy.controller().attachedInput()
+            .processEnvironment?.T3CODE_BASH_MARKER;
+          assert.isDefined(firstMarker);
+          assert.isFalse(yield* fs.exists(firstMarker));
 
-          // Retry spawns a fresh runtime; once T3 MCP connects, the marker activates.
+          // Retry spawns a fresh runtime with its own marker; once T3 MCP connects, it activates.
           yield* agy.thread.turn("command");
           assert.equal(prompts, 1);
           assert.equal(agy.spawnCount(), 2);
-          assert.isTrue(yield* fs.exists(marker));
+          const secondMarker = agy.controller().attachedInput()
+            .processEnvironment?.T3CODE_BASH_MARKER;
+          assert.isDefined(secondMarker);
+          assert.notEqual(secondMarker, firstMarker);
+          assert.isTrue(yield* fs.exists(secondMarker));
 
-          // After a runtime termination, a restarted process without T3 MCP clears the marker.
+          // After a runtime termination, a restarted process gets a fresh inactive marker and fails
+          // closed when T3 MCP does not connect, while tearing down the broken process immediately.
           yield* agy.controller().terminate(acpTransportError("process exited"));
           const thirdError = yield* agy.thread.startTurn("command").pipe(Effect.flip);
           assert.equal(
@@ -1464,7 +1470,12 @@ it.effect(
           );
           assert.equal(prompts, 1);
           assert.equal(agy.spawnCount(), 3);
-          assert.isFalse(yield* fs.exists(marker));
+          const thirdMarker = agy.controller().attachedInput()
+            .processEnvironment?.T3CODE_BASH_MARKER;
+          assert.isDefined(thirdMarker);
+          assert.notEqual(thirdMarker, secondMarker);
+          assert.isFalse(yield* fs.exists(secondMarker));
+          assert.isFalse(yield* fs.exists(thirdMarker));
         }),
       );
     }).pipe(Effect.provide(layerSession)),

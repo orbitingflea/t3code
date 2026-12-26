@@ -12707,6 +12707,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* recordPickerModel(yield* runtime.getConfigOptions);
             yield* validateModelSelection(turnInput.modelSelection);
             const readySessionId = (yield* Ref.get(activeSessionId)) ?? requestedSessionId;
+            const discardRefusedRuntime = Effect.gen(function* () {
+              const scope = runtimeScope;
+              runtimeScope = undefined;
+              const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
+              yield* advanceRuntimeCallbackGeneration;
+              yield* runtimeCallbackPermit.withPermit(
+                quarantineNativeTransportAtGeneration(previousGeneration),
+              );
+              if (scope !== undefined) {
+                yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+              }
+              yield* Ref.set(activeSessionId, null);
+              yield* Ref.set(activeSessionSetup, null);
+              yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
+              yield* requireRuntimeRestart;
+            });
             yield* (
               flavor.onTurnRuntimeReady?.({
                 sessionId: readySessionId,
@@ -12716,7 +12732,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ).pipe(
               refuseTurnStartAfter(
                 foregroundIdleController?.abandonRefusedTurnStart(readySessionId) ?? Effect.void,
-                requireRuntimeRestart,
+                discardRefusedRuntime,
               ),
             );
             promptDelivery.seedFromThread(requestedSessionId, turnInput.providerThread);

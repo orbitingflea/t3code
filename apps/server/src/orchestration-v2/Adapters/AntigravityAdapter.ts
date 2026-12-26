@@ -236,13 +236,15 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const bashRuntime =
+        options.bash === undefined ? undefined : yield* options.bash.prepareRuntime(input, scope);
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options
             .makeRuntime({
               ...input,
-              ...options.bash?.environment(input),
+              ...bashRuntime?.environment,
               ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -426,7 +428,7 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
         ),
       } satisfies typeof runtime;
-      return options.bash ? options.bash.trackRuntime(input, wrapped) : wrapped;
+      return bashRuntime ? bashRuntime.track(wrapped) : wrapped;
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
       cause._tag === "ProviderSetupError"
