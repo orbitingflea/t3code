@@ -591,6 +591,7 @@ export function YourBrowsersView({
   const setting = useSearchableSetting()("external-browser-connect");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = browsers.find((browser) => browser.key === selectedKey) ?? null;
+  if (selectedKey !== null && selected === null) setSelectedKey(null);
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
   );

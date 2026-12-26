@@ -159,22 +159,25 @@ const browsers = groupBrowsers(
   ],
 );
 
-function renderView(props: { readonly onDisconnect?: () => Promise<void> } = {}) {
-  return render(
+function yourBrowsers(list = browsers, onDisconnect: () => Promise<void> = vi.fn()) {
+  return (
     <YourBrowsersView
-      browsers={browsers}
+      browsers={list}
       environments={environments}
       launchable
       loading={false}
       canInstall
       onInstall={vi.fn()}
       onPair={vi.fn()}
-      onDisconnect={props.onDisconnect ?? vi.fn()}
+      onDisconnect={onDisconnect}
       renderPairingLink={() => <button type="button">Copy pairing link</button>}
       renderOtherWays={() => null}
-    />,
+    />
   );
 }
+
+const renderView = (props: { readonly onDisconnect?: () => Promise<void> } = {}) =>
+  render(yourBrowsers(browsers, props.onDisconnect));
 
 describe("YourBrowsersView", () => {
   it("lists each browser once, with this computer's and every environment's connections", async () => {
@@ -473,14 +476,56 @@ describe("YourBrowsersView", () => {
     const merged = groupBrowsers([], [updated, legacy]);
     expect(envsOf(merged)).toEqual([["Chrome", [nucbox, cups]]]);
     expect(envsOf(groupBrowsers([], [legacy, updated]))).toEqual([["Chrome", [cups, nucbox]]]);
-    expect(merged[0]?.key).toBe(groupBrowsers([], [legacy])[0]?.key);
+    expect(merged[0]?.key).toBe("host:bw");
     const localB1 = env(local, host("lh", { browserId: "b1", loopbackShared: true }));
+    const oneId = env(nucbox, host("a", { browserId: "b1", ...work }));
+    expect(envsOf(groupBrowsers([source("helium", "Helium")], [localB1, oneId, legacy]))).toEqual([
+      ["Helium", [local, nucbox, cups]],
+    ]);
+    const localLegacy = env(local, host("ll", { ...work, loopbackShared: true }));
+    expect(envsOf(groupBrowsers([source("chrome", "Chrome")], [localLegacy, updated]))).toEqual([
+      ["Chrome", [local]],
+      ["Chrome", [nucbox]],
+    ]);
     const twoIds = env(
       nucbox,
       host("a", { browserId: "b1", ...work }),
       host("b", { browserId: "b2", ...work }),
     );
     expect(groupBrowsers([source("helium", "Helium")], [localB1, twoIds, legacy])).toHaveLength(3);
+  });
+
+  it("keeps the manage dialog open across renames and peer connects, and closed after disconnect", async () => {
+    const chrome = { label: "Chrome on macOS", browserName: "Chrome" };
+    const first = groupBrowsers(
+      [],
+      [{ environmentId: nucbox, local: false, hosts: [host("x", { browserId: "bx", ...chrome })] }],
+    );
+    await using screen = await render(yourBrowsers(first));
+
+    await userEvent.click(screen.getByRole("button", { name: "Manage" }));
+    await expect
+      .element(page.getByRole("dialog", { name: "Manage Chrome · Chrome on macOS" }))
+      .toBeVisible();
+
+    const renamed = host("x", { browserId: "bx", label: "Work on macOS", browserName: "Work" });
+    const peer = host("y", { browserId: "by", ...chrome });
+    const next = groupBrowsers(
+      [],
+      [
+        { environmentId: nucbox, local: false, hosts: [renamed] },
+        { environmentId: cups, local: false, hosts: [peer] },
+      ],
+    );
+    await screen.rerender(yourBrowsers(next));
+    await expect
+      .element(page.getByRole("dialog", { name: "Manage Work · Work on macOS" }))
+      .toBeVisible();
+
+    await screen.rerender(yourBrowsers(groupBrowsers([], [])));
+    expect(page.getByRole("dialog").query()).toBeNull();
+    await screen.rerender(yourBrowsers(first));
+    expect(page.getByRole("dialog").query()).toBeNull();
   });
 });
 
