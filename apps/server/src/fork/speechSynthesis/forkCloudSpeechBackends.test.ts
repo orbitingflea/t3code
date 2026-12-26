@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { EnvHttpProxyAgent, MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, vi } from "vite-plus/test";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as CloudSpeech from "../../speech/CloudSpeech.ts";
@@ -497,18 +497,28 @@ it.effect("uses GOOGLE_CLOUD_TTS_API_KEY and reports a host without Google crede
 it("makeGrpcDispatcher preserves a legacy v1 EnvHttpProxyAgent", async () => {
   const previous = getGlobalDispatcher();
   const globals = globalThis as Record<symbol, unknown>;
-  globals[Symbol.for("undici.globalDispatcher.1")] = {
-    constructor: { name: "EnvHttpProxyAgent" },
-  };
-  globals[Symbol.for("undici.globalDispatcher.2")] = undefined;
-
   let dispatcher: ReturnType<typeof makeGrpcDispatcher> | undefined;
   let restored: ReturnType<typeof getGlobalDispatcher> | undefined;
   try {
+    for (const name of [
+      "http_proxy",
+      "HTTP_PROXY",
+      "https_proxy",
+      "HTTPS_PROXY",
+      "no_proxy",
+      "NO_PROXY",
+    ])
+      vi.stubEnv(name, "");
+    globals[Symbol.for("undici.globalDispatcher.1")] = {
+      constructor: { name: "EnvHttpProxyAgent" },
+    };
+    globals[Symbol.for("undici.globalDispatcher.2")] = undefined;
+
     dispatcher = makeGrpcDispatcher();
     restored = getGlobalDispatcher();
     expect(dispatcher).toBeInstanceOf(EnvHttpProxyAgent);
   } finally {
+    vi.unstubAllEnvs();
     await dispatcher?.destroy();
     if (restored !== previous) await restored?.destroy();
     setGlobalDispatcher(previous);
