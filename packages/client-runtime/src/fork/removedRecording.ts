@@ -13,12 +13,14 @@ export function restoreInlineContextReference(
   if (!removed) return prompt;
   const lead = before.slice(0, removed.start);
   const tail = before.slice(before[removed.end] === " " ? removed.end + 1 : removed.end);
-  const offset =
-    tail.trim() && prompt.endsWith(tail) && !(lead.trim() && prompt.startsWith(lead))
-      ? prompt.length - tail.length
-      : prompt.startsWith(lead)
-        ? lead.length
-        : prompt.length;
+  const hasLead = prompt.startsWith(lead);
+  let offset = hasLead ? lead.length : prompt.length;
+  if (tail.trim() && prompt.endsWith(tail) && !(hasLead && lead.trim())) {
+    offset = prompt.length - tail.length;
+  } else if (!tail && !hasLead) {
+    const trimmedLead = lead.trimEnd();
+    if (prompt.startsWith(trimmedLead)) offset = trimmedLead.length;
+  }
   return insertInlineContextReference(prompt, offset, removed).prompt;
 }
 
