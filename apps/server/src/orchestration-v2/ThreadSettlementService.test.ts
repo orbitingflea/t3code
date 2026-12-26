@@ -153,6 +153,68 @@ describe("isAutoSettlementCandidate", () => {
     expect(
       ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
     ).toBe(false);
+    // Background tasks needing user action wake a snoozed thread just like client effectiveSnoozed.
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [
+            {
+              taskId: "bg-after",
+              kind: "command",
+              needsUserAction: true,
+              needsUserActionAt: DateTime.formatIso(at(-30 * 60 * 1_000)),
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [
+            {
+              taskId: "bg-before",
+              kind: "command",
+              needsUserAction: true,
+              needsUserActionAt: DateTime.formatIso(at(-2 * 60 * 60 * 1_000)),
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [
+            {
+              taskId: "bg-missing-ts",
+              kind: "command",
+              needsUserAction: true,
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({
+          ...snoozed,
+          pendingBackgroundTasks: [
+            {
+              taskId: "bg-passive",
+              kind: "command",
+            },
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
   });
 });
 

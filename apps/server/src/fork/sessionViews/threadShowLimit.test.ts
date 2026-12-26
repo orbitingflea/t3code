@@ -808,3 +808,91 @@ it.effect(
       assert.isAtMost(Buffer.byteLength(JSON.stringify(largeInlineError), "utf8"), oneMiB);
     }),
 );
+
+it.effect(
+  "splits multi-line command_execution activity output using commandInput/commandOutput",
+  () =>
+    Effect.gen(function* () {
+      const baseItem = makeTimeline(1)[0]!;
+      const heredocInput = "cat <<'EOF'\nline-one\nline-two\nEOF";
+      const heredocOutput = "line-one\nline-two\n";
+      const noOutputInput = "echo a\necho b";
+      const chunkedId = TurnItemId.make("cmd-chunked");
+      const chunkedPart1 = "cat <<'EOF'\nfirst-half\n";
+      const chunkedPart2 = "second-half\nEOF";
+      const chunkedOutput = "chunked-out";
+
+      const reader: SessionViewThreadReader = (input) => {
+        if (input.itemId === chunkedId) {
+          return Effect.succeed({
+            thread: threadDetail(3),
+            recentRuns: [],
+            items: [
+              {
+                ...baseItem,
+                position: 2,
+                itemId: chunkedId,
+                type: "command_execution",
+                text: `${chunkedPart2}\n${chunkedOutput}`,
+                commandInput: chunkedPart2,
+                commandOutput: chunkedOutput,
+                textTruncated: false,
+              },
+            ],
+            nextPosition: 2,
+            hasMore: false,
+          });
+        }
+        return Effect.succeed({
+          thread: threadDetail(3),
+          recentRuns: [],
+          items: [
+            {
+              ...baseItem,
+              position: 0,
+              itemId: TurnItemId.make("cmd-heredoc"),
+              type: "command_execution",
+              args: { command: heredocInput },
+              text: `$ ${heredocInput}\n${heredocOutput}`,
+              commandInput: heredocInput,
+              commandOutput: heredocOutput,
+            },
+            {
+              ...baseItem,
+              position: 1,
+              itemId: TurnItemId.make("cmd-no-output"),
+              type: "command_execution",
+              text: `$ ${noOutputInput}`,
+              commandInput: noOutputInput,
+            },
+            {
+              ...baseItem,
+              position: 2,
+              itemId: chunkedId,
+              type: "command_execution",
+              text: `$ ${chunkedPart1}`,
+              commandInput: chunkedPart1,
+              textTruncated: true,
+              nextTextOffset: 2 + chunkedPart1.length,
+            },
+          ],
+          nextPosition: 2,
+          earlierPosition: null,
+          hasMore: false,
+        });
+      };
+
+      const output = yield* readSessionView(reader, {
+        threadId,
+        view: "activity",
+        afterPosition: -1,
+        limit: 10,
+      });
+      assert.deepStrictEqual(output.items[0]?.args, { command: heredocInput });
+      assert.strictEqual(output.items[0]?.output, heredocOutput);
+      assert.deepStrictEqual(output.items[1]?.args, { command: noOutputInput });
+      assert.isNull(output.items[1]?.output);
+      assert.deepStrictEqual(output.items[2]?.args, { command: `${chunkedPart1}${chunkedPart2}` });
+      assert.strictEqual(output.items[2]?.output, chunkedOutput);
+    }),
+);

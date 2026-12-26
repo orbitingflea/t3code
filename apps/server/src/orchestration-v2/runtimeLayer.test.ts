@@ -6646,6 +6646,222 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }
     }),
   );
+
+  it.effect.each(["unsnooze", "pin"] as const)(
+    "clears limitRecovery.snooze on %s so enabling autoResume does not re-snooze",
+    (action) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`recovery:clear-snooze:${action}`);
+        const projectId = ProjectId.make(`recovery:clear-snooze:project:${action}`);
+        yield* seedProject({
+          projectId,
+          title: "Recovery wake project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`recovery:clear-snooze:create:${action}`),
+          threadId,
+          projectId,
+          title: "Limited snoozed thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`recovery:clear-snooze:msg:${action}`),
+          threadId,
+          messageId: MessageId.make(`recovery:clear-snooze:msg:${action}`),
+          text: "Work on this.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+        yield* events.write({
+          commandId: CommandId.make(`recovery:clear-snooze:fail:${action}`),
+          events: [
+            {
+              id: EventId.make(`recovery:clear-snooze:run:${action}`),
+              type: "run.updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...run, status: "failed", completedAt: now },
+            },
+            {
+              id: EventId.make(`recovery:clear-snooze:err:${action}`),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`recovery:clear-snooze:err:${action}`),
+                type: "error",
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "usage_limit",
+                  message: "Plan limit reached.",
+                  code: "usageLimitExceeded",
+                  retryable: null,
+                  resetAt,
+                },
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:clear-snooze:snooze:${action}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, snooze: true },
+        });
+        assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil);
+
+        yield* orchestrator.dispatch(
+          action === "unsnooze"
+            ? {
+                type: "thread.unsnooze",
+                commandId: CommandId.make(`recovery:clear-snooze:wake:${action}`),
+                threadId,
+                reason: "user",
+              }
+            : {
+                type: "thread.pin",
+                commandId: CommandId.make(`recovery:clear-snooze:wake:${action}`),
+                threadId,
+              },
+        );
+        const woken = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isNull(woken.snoozedUntil);
+        assert.isFalse(woken.limitRecovery?.snooze);
+
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:clear-snooze:autoresume:${action}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+        const afterAutoResume = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isTrue(afterAutoResume.limitRecovery?.autoResume);
+        assert.isFalse(afterAutoResume.limitRecovery?.snooze);
+        assert.isNull(afterAutoResume.snoozedUntil);
+      }),
+  );
+
+  it.effect(
+    "defers start and supports prepared-run.release when dispatching with defer_start on a pending fork transfer",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const projectId = ProjectId.make("project:defer-start-fork");
+        const parentId = ThreadId.make("thread:defer-start-fork-parent");
+        const sideId = ThreadId.make("thread:defer-start-fork-side");
+        yield* seedProject({
+          projectId,
+          title: "Defer start fork project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("defer-fork:create-parent"),
+          threadId: parentId,
+          projectId,
+          title: "Parent thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("defer-fork:fork-side"),
+          sourceThreadId: parentId,
+          targetThreadId: sideId,
+          sourcePoint: { type: "latest_stable" },
+          sideChat: true,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const dispatchCommandId = CommandId.make("defer-fork:dispatch");
+        const workspaceStrategy = { type: "worktree", baseRef: "main" } as const;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: dispatchCommandId,
+          threadId: sideId,
+          messageId: MessageId.make("defer-fork:msg"),
+          text: "Start in a new worktree.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "defer_start", workspaceStrategy },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const preparing = yield* orchestrator.getThreadProjection(sideId);
+        const run = preparing.runs[0]!;
+        assert.equal(run.status, "preparing");
+        assert.deepEqual(run.workspacePreparation, workspaceStrategy);
+        assert.lengthOf(preparing.checkpointScopes, 0);
+        assert.isTrue(
+          preparing.turnItems.some(
+            (item) =>
+              item.runId === run.id &&
+              item.type === "command_execution" &&
+              item.input === "Preparing workspace" &&
+              item.status === "running",
+          ),
+        );
+        assert.deepEqual(yield* outbox.listByCommandId(dispatchCommandId), []);
+
+        const releaseCommandId = CommandId.make("defer-fork:release");
+        yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          commandId: releaseCommandId,
+          threadId: sideId,
+          runId: run.id,
+        });
+        const released = yield* orchestrator.getThreadProjection(sideId);
+        assert.equal(released.runs[0]?.status, "starting");
+        assert.lengthOf(released.checkpointScopes, 1);
+        const releasedEffects = yield* outbox.listByCommandId(releaseCommandId);
+        assert.isTrue(
+          releasedEffects.some(
+            (effect) =>
+              effect.request.type === "provider-turn.start" && effect.request.runId === run.id,
+          ),
+        );
+      }),
+  );
 });
 
 const queueResumeDisabledInstanceProjectId = ProjectId.make(

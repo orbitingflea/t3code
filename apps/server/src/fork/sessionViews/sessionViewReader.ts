@@ -192,6 +192,10 @@ function parseTraceDynamicToolArgs(text: string): Record<string, unknown> | stri
 function parseCommandExecutionText(
   text: string,
   view: SessionViewMode,
+  commandSplit?: {
+    readonly inputLen: number | undefined;
+    readonly hasOutput: boolean;
+  },
 ): { readonly command: string | null; readonly output: string | null } {
   if (!text.startsWith("$ ")) return { command: null, output: null };
   if (view === "trace") {
@@ -205,6 +209,13 @@ function parseCommandExecutionText(
     }
     return { command: text.slice(2), output: null };
   }
+  if (commandSplit?.inputLen !== undefined) {
+    const inputEnd = 2 + commandSplit.inputLen;
+    if (commandSplit.hasOutput && text.length > inputEnd && text[inputEnd] === "\n") {
+      return { command: text.slice(2, inputEnd), output: text.slice(inputEnd + 1) };
+    }
+    return { command: text.slice(2, Math.min(text.length, inputEnd)), output: null };
+  }
   const newline = text.indexOf("\n");
   if (newline < 0) return { command: text.slice(2), output: null };
   return { command: text.slice(2, newline), output: text.slice(newline + 1) };
@@ -214,6 +225,10 @@ function normalizeTimelineItem(
   item: OrchestratorMcpThreadTimelineItem,
   fullText: string,
   view: SessionViewMode,
+  commandSplit?: {
+    readonly inputLen: number | undefined;
+    readonly hasOutput: boolean;
+  },
 ): SessionViewNormalizedItem {
   const kind = item.kind ?? fallbackKind(item);
   let toolName = item.toolName ?? null;
@@ -239,7 +254,7 @@ function normalizeTimelineItem(
     }
   } else if (item.type === "command_execution") {
     toolName ??= "command_execution";
-    const parsed = parseCommandExecutionText(fullText, view);
+    const parsed = parseCommandExecutionText(fullText, view, commandSplit);
     if (args === null && parsed.command !== null) {
       args = { command: parsed.command };
     }
@@ -309,9 +324,13 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
   maxBytes?: number,
 ) {
   let text = item.text ?? "";
+  let commandInputLen = item.commandInput?.length;
+  let hasCommandOutput = item.commandOutput !== undefined;
   if (maxBytes !== undefined) {
     const bounded = boundTextBytes(text, maxBytes);
-    if (bounded.cut) return { text: bounded.text, exceededMaxBytes: true };
+    if (bounded.cut) {
+      return { text: bounded.text, exceededMaxBytes: true, commandInputLen, hasCommandOutput };
+    }
   }
   let nextTextOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
   while (nextTextOffset !== null) {
@@ -319,6 +338,8 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
       return {
         text: boundTextBytes(`${text}${TRUNCATED_SUFFIX}`, maxBytes).text,
         exceededMaxBytes: true,
+        commandInputLen,
+        hasCommandOutput,
       };
     }
     const page = yield* readThread({
@@ -335,19 +356,34 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
     const next = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
     if (chunk.textTruncated && (next === null || next <= nextTextOffset)) {
       const withMarker = `${text}${TRUNCATED_SUFFIX}`;
-      if (maxBytes === undefined) return { text: withMarker, exceededMaxBytes: false };
+      if (maxBytes === undefined) {
+        return { text: withMarker, exceededMaxBytes: false, commandInputLen, hasCommandOutput };
+      }
       const bounded = boundTextBytes(withMarker, maxBytes);
-      return { text: bounded.text, exceededMaxBytes: bounded.cut };
+      return {
+        text: bounded.text,
+        exceededMaxBytes: bounded.cut,
+        commandInputLen,
+        hasCommandOutput,
+      };
+    }
+    if (commandInputLen !== undefined && chunk.commandInput !== undefined) {
+      commandInputLen += chunk.commandInput.length;
+    }
+    if (chunk.commandOutput !== undefined) {
+      hasCommandOutput = true;
     }
     const combined = text + (chunk.text ?? "");
     if (maxBytes !== undefined) {
       const bounded = boundTextBytes(combined, maxBytes);
-      if (bounded.cut) return { text: bounded.text, exceededMaxBytes: true };
+      if (bounded.cut) {
+        return { text: bounded.text, exceededMaxBytes: true, commandInputLen, hasCommandOutput };
+      }
     }
     text = combined;
     nextTextOffset = next;
   }
-  return { text, exceededMaxBytes: false };
+  return { text, exceededMaxBytes: false, commandInputLen, hasCommandOutput };
 });
 
 const paginateForward = Effect.fn("sessionViews.paginateForward")(function* <E>(
@@ -654,8 +690,28 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
     }
     const isConversationMessage =
       rawItem.type === "user_message" || rawItem.type === "assistant_message";
+    // Conversation messages are always serialized twice (in `items` and `messages`), so text
+    // past half the remaining budget can never fit and chunk fetching can stop there.
+    const fetchCapBytes =
+      remainingBytes === undefined
+        ? undefined
+        : isConversationMessage
+          ? Math.floor(remainingBytes / 2)
+          : remainingBytes;
+    const fetched = yield* readFullItemText(
+      readThread,
+      request.threadId,
+      view,
+      rawItem,
+      environmentId,
+      fetchCapBytes,
+    );
+    const commandSplit = {
+      inputLen: fetched.commandInputLen,
+      hasOutput: fetched.hasCommandOutput,
+    };
     const buildEntries = (text: string) => {
-      const normalized = normalizeTimelineItem(rawItem, text, view);
+      const normalized = normalizeTimelineItem(rawItem, text, view, commandSplit);
       const messageEntry = isConversationMessage
         ? {
             role:
@@ -679,22 +735,6 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
                 (messages.length > 0 ? 1 : 0));
       return { normalized, messageEntry, bytes };
     };
-    // Conversation messages are always serialized twice (in `items` and `messages`), so text
-    // past half the remaining budget can never fit and chunk fetching can stop there.
-    const fetchCapBytes =
-      remainingBytes === undefined
-        ? undefined
-        : isConversationMessage
-          ? Math.floor(remainingBytes / 2)
-          : remainingBytes;
-    const fetched = yield* readFullItemText(
-      readThread,
-      request.threadId,
-      view,
-      rawItem,
-      environmentId,
-      fetchCapBytes,
-    );
     if (itemBudgetBytes !== undefined && items.length > 0 && fetched.exceededMaxBytes) {
       if (!isLatestMode) hasMore = true;
       truncated = true;
