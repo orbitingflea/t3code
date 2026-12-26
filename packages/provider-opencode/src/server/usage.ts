@@ -895,11 +895,10 @@ const resolveOpenCodeSources = Effect.fn("resolveOpenCodeSources")(function* (
   }
   const roots = [...canonical];
   const extraDatabasePathsByRoot = new Map<string, string[]>();
-  const configuredDb = environment["OPENCODE_DB"]?.trim();
+  const configuredDb = environment["OPENCODE_DB"];
   if (configuredDb && configuredDb !== ":memory:") {
-    const expandedDb = expandHomePath(configuredDb, homeDirectory);
-    if (path.isAbsolute(expandedDb)) {
-      const resolved = path.resolve(expandedDb);
+    if (path.isAbsolute(configuredDb)) {
+      const resolved = path.resolve(configuredDb);
       const canonicalDb = yield* fileSystem
         .realPath(resolved)
         .pipe(Effect.orElseSucceed(() => resolved));
@@ -909,7 +908,7 @@ const resolveOpenCodeSources = Effect.fn("resolveOpenCodeSources")(function* (
       }
     } else {
       for (const root of roots) {
-        const resolved = path.resolve(root, expandedDb);
+        const resolved = path.resolve(root, configuredDb);
         const canonicalDb = yield* fileSystem
           .realPath(resolved)
           .pipe(Effect.orElseSucceed(() => resolved));
