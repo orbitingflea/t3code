@@ -26,7 +26,7 @@ const AndroidAppReleaseEntrySchema = Schema.Struct({
   sha256: Schema.String.check(Schema.isPattern(SHA256_HEX_PATTERN)),
   sizeBytes: Schema.Int.check(Schema.isGreaterThan(0)),
 });
-export type AndroidAppReleaseEntry = typeof AndroidAppReleaseEntrySchema.Type;
+type AndroidAppReleaseEntry = typeof AndroidAppReleaseEntrySchema.Type;
 
 const AndroidUpdateFeedManifestSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -40,7 +40,7 @@ const decodeFeedManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(AndroidUpdateFeedManifestSchema),
 );
 
-export interface AndroidNativeUpdateInfo {
+interface AndroidNativeUpdateInfo {
   readonly packageName: string;
   readonly versionName: string;
   readonly versionCode: number;
@@ -50,16 +50,16 @@ export interface AndroidNativeUpdateInfo {
   readonly isSelfInstaller: boolean;
 }
 
-export type AndroidNativeDownloadResult =
+type AndroidNativeDownloadResult =
   | { readonly ok: true; readonly cachedPath: string }
   | { readonly ok: false; readonly error: string };
 
-export interface AndroidNativeInstallResult {
+interface AndroidNativeInstallResult {
   readonly status: "success" | "pending-user-action" | "permission-required" | "aborted" | "error";
   readonly message?: string;
 }
 
-export type AndroidSelfUpdatePhase =
+type AndroidSelfUpdatePhase =
   | "disabled"
   | "idle"
   | "checking"
@@ -80,11 +80,10 @@ export interface AndroidSelfUpdateState {
   readonly message: string | null;
 }
 
-export interface AndroidSelfUpdateAdapter {
+interface AndroidSelfUpdateAdapter {
   readonly getUpdateInfo: () => AndroidNativeUpdateInfo | null;
   readonly openUnknownAppSourcesSettings: () => boolean;
   readonly fetchFn?: typeof globalThis.fetch;
-  readonly fetchManifest?: (url: string) => Promise<string>;
   readonly downloadApk: (
     options: { readonly url: string; readonly sha256: string; readonly versionCode: number },
     onProgress: (fraction: number) => void,
@@ -96,7 +95,6 @@ export interface AndroidSelfUpdateAdapter {
   }) => Promise<AndroidNativeInstallResult>;
   readonly flushPendingWrites?: () => Promise<void>;
   readonly isSafeToInstallInBackground?: () => boolean;
-  readonly now?: () => number;
 }
 
 export interface AndroidSelfUpdateController {
@@ -107,7 +105,7 @@ export interface AndroidSelfUpdateController {
   readonly handleAppStateChange: (nextState: "active" | "background" | "inactive") => void;
 }
 
-export interface AndroidSelfUpdatePresentation {
+interface AndroidSelfUpdatePresentation {
   readonly visible: boolean;
   readonly title: string;
   readonly detail: string | undefined;
@@ -128,7 +126,7 @@ function parseJsonObject(rawJson: string): Record<string, unknown> | null {
   }
 }
 
-export function resolveAndroidUpdateFeedUrl(options: {
+function resolveAndroidUpdateFeedUrl(options: {
   readonly repository?: string | null | undefined;
   readonly feedUrlOverride?: string | null | undefined;
 }): string | null {
@@ -157,7 +155,7 @@ export function resolveAndroidUpdateFeedUrl(options: {
   return `https://github.com/${slug}/releases/download/update-feed/android.json`;
 }
 
-export function isAllowedAndroidUpdateDownloadUrl(downloadUrl: string, feedUrl: string): boolean {
+function isAllowedAndroidUpdateDownloadUrl(downloadUrl: string, feedUrl: string): boolean {
   if (!URL.canParse(downloadUrl) || !URL.canParse(feedUrl)) return false;
   const target = new URL(downloadUrl);
   const feed = new URL(feedUrl);
@@ -168,10 +166,6 @@ export function isAllowedAndroidUpdateDownloadUrl(downloadUrl: string, feedUrl: 
     target.protocol === "https:" &&
     (target.origin === feed.origin || ALLOWED_GITHUB_HOSTS.has(target.hostname))
   );
-}
-
-function parseAndroidUpdateFeed(rawJson: string): AndroidUpdateFeedManifest | null {
-  return Option.getOrNull(decodeFeedManifest(rawJson));
 }
 
 export function parseAndroidNativeUpdateInfo(rawJson: string): AndroidNativeUpdateInfo | null {
@@ -281,12 +275,12 @@ function defaultFetchManifest(url: string, fetchFn?: typeof globalThis.fetch): P
   );
 }
 
-const formatVersion = (u: AndroidAppReleaseEntry) => `${u.versionName} (${u.versionCode})`;
-
 export function describeAndroidSelfUpdate(
   state: AndroidSelfUpdateState,
 ): AndroidSelfUpdatePresentation {
-  const version = state.update ? formatVersion(state.update) : undefined;
+  const version = state.update
+    ? `${state.update.versionName} (${state.update.versionCode})`
+    : undefined;
   switch (state.phase) {
     case "disabled":
       return {
@@ -404,9 +398,6 @@ const errorMessage = (error: unknown, fallback: string): string =>
 export function createAndroidSelfUpdateController(
   adapter: AndroidSelfUpdateAdapter,
 ): AndroidSelfUpdateController {
-  const now = adapter.now ?? Date.now;
-  const fetchManifest =
-    adapter.fetchManifest ?? ((url: string) => defaultFetchManifest(url, adapter.fetchFn));
   const listeners = new Set<(state: AndroidSelfUpdateState) => void>();
 
   const readFeedConfig = () => {
@@ -510,11 +501,11 @@ export function createAndroidSelfUpdateController(
 
     let rawManifest: string;
     try {
-      rawManifest = await fetchManifest(config.feedUrl);
+      rawManifest = await defaultFetchManifest(config.feedUrl, adapter.fetchFn);
     } catch (error) {
       return fail(errorMessage(error, "Could not check for updates."));
     }
-    const manifest = parseAndroidUpdateFeed(rawManifest);
+    const manifest = Option.getOrNull(decodeFeedManifest(rawManifest));
     if (!manifest) return fail("Update feed could not be read.");
 
     const resolved = resolveAvailableAndroidUpdate(manifest, config.info, config.feedUrl);
@@ -627,7 +618,7 @@ export function createAndroidSelfUpdateController(
         appStateGeneration += 1;
       }
       if (nextState === "background") {
-        backgroundedAtMs = now();
+        backgroundedAtMs = Effect.runSync(Clock.currentTimeMillis);
         const config = readFeedConfig();
         if (
           !activeTask &&
@@ -678,7 +669,8 @@ export function createAndroidSelfUpdateController(
           return;
         }
       }
-      const elapsed = backgroundedAtMs === null ? 0 : now() - backgroundedAtMs;
+      const elapsed =
+        backgroundedAtMs === null ? 0 : Effect.runSync(Clock.currentTimeMillis) - backgroundedAtMs;
       backgroundedAtMs = null;
       if (elapsed >= FOREGROUND_RECHECK_INTERVAL_MS) {
         void runSerialized(performCheck);

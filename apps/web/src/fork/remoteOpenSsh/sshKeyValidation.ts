@@ -69,7 +69,6 @@ type ParsedPublicKeyInput =
       readonly keyType: string;
       readonly body: string;
       readonly comment: string | null;
-      readonly canonical: string;
       readonly canonicalWithComment: string;
     }
   | { readonly kind: "empty" }
@@ -126,11 +125,10 @@ export function parsePastedPublicKey(raw: string): ParsedPublicKeyInput {
     keyType,
     body,
     comment,
-    canonical,
     canonicalWithComment: comment !== null ? `${canonical} ${comment}` : canonical,
   };
 }
 
-export function detectDefaultHelperOs(platform: string = navigator.platform): HelperOs {
-  return /win/i.test(platform) ? "windows" : "unix";
+export function detectDefaultHelperOs(): HelperOs {
+  return /win/i.test(navigator.platform) ? "windows" : "unix";
 }

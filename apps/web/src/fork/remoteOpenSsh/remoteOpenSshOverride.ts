@@ -18,7 +18,7 @@ import { REMOTE_OPEN_SSH_COPY } from "../forkCopy";
 import { withoutKey } from "./sshDeviceStorage";
 
 /** Per-environment SSH host or alias overrides saved only in this browser. */
-export const REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY = "t3code:fork:remote-open-ssh-overrides";
+const REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY = "t3code:fork:remote-open-ssh-overrides";
 
 const RemoteOpenSshOverridesSchema = Schema.Record(Schema.String, Schema.String);
 const EMPTY_OVERRIDES: Readonly<Record<string, string>> = {};

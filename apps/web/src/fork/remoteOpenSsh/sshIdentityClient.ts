@@ -21,9 +21,6 @@ interface SshGitHubIdentityEntry {
   readonly kind: "github";
   readonly username: string;
   readonly keys: ReadonlyArray<SshPublicKeyRecord>;
-  readonly createdAt: string;
-  readonly updatedAt: string;
-  readonly lastSyncedAt: string;
 }
 
 interface SshPublicKeyIdentityEntry {
@@ -31,22 +28,18 @@ interface SshPublicKeyIdentityEntry {
   readonly kind: "public-key";
   readonly label: string | null;
   readonly key: SshPublicKeyRecord;
-  readonly createdAt: string;
-  readonly updatedAt: string;
 }
 
 export type SshIdentityEntry = SshGitHubIdentityEntry | SshPublicKeyIdentityEntry;
 
 export type SshIdentityErrorCode =
-  | "invalid_request"
   | "invalid_username"
   | "github_not_found"
   | "github_no_keys"
   | "github_fetch_failed"
   | "private_key_rejected"
   | "invalid_public_key"
-  | "duplicate"
-  | "not_found";
+  | "duplicate";
 
 interface SshIdentitiesSnapshot {
   readonly ownerEmail: string | null;
@@ -77,7 +70,6 @@ const SSH_IDENTITIES_PUBLIC_KEY_PATH = "/api/ssh-identities/public-key";
 const BUILTIN_PROXY_STATUS_PATH = "/api/builtin-proxy/status";
 
 const KNOWN_ERROR_CODES = new Set<string>([
-  "invalid_request",
   "invalid_username",
   "github_not_found",
   "github_no_keys",
@@ -85,7 +77,6 @@ const KNOWN_ERROR_CODES = new Set<string>([
   "private_key_rejected",
   "invalid_public_key",
   "duplicate",
-  "not_found",
 ]);
 
 function resolveEnvironmentEndpointUrl(environmentId: EnvironmentId, path: string): string {
@@ -404,11 +395,7 @@ function parentFolderForFilePath(filePath: string): string | null {
   return /^\/?[a-zA-Z]:$/.test(parent) ? `${parent}${trimmed[separatorIndex]}` : parent;
 }
 
-export function buildWebVscodeFolderUrl(
-  baseUrl: string,
-  cwd: string | null,
-  isFile = false,
-): string {
+function buildWebVscodeFolderUrl(baseUrl: string, cwd: string | null, isFile = false): string {
   const folder = cwd && isFile ? parentFolderForFilePath(cwd) : cwd;
   if (!folder || folder.length === 0) return baseUrl;
   const separator = baseUrl.includes("?") ? "&" : "?";
