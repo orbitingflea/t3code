@@ -2,6 +2,7 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -17,7 +18,11 @@ const port = await new Promise((resolve) => {
 NodeFS.mkdirSync(`${home}/.whiteboard`);
 NodeFS.writeFileSync(
   `${home}/.whiteboard/config.json`,
-  JSON.stringify({ port, dataDir: `${home}/.whiteboard/data` }),
+  JSON.stringify({
+    port,
+    dataDir: `${home}/.whiteboard/data`,
+    allowedHosts: [".ts.net", "board.example.com"],
+  }),
 );
 const env = { ...process.env, HOME: home };
 
@@ -478,6 +483,136 @@ try {
       "only the binding to the surviving shape remains",
     );
     ok(["delete", "shape:tKeep", "shape:aEnd", "shape:aFrame"]);
+    checked++;
+  }
+
+  // Sync server rejects disallowed Host/Origin headers and non-JSON edits on HTTP and WebSocket.
+  {
+    const request = (path, { method = "GET", headers = {}, body } = {}) =>
+      new Promise((resolve, reject) => {
+        const req = NodeHttp.request({ host: "127.0.0.1", port, path, method, headers }, (res) => {
+          let data = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => {
+            data += chunk;
+          });
+          res.on("end", () => resolve({ status: res.statusCode, body: data }));
+        });
+        req.on("error", reject);
+        if (body !== undefined) req.write(body);
+        req.end();
+      });
+    const { WebSocket } = await import("ws");
+    const tryWs = (headers) =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/connect`, { headers });
+        ws.once("open", () => {
+          ws.close();
+          resolve();
+        });
+        ws.once("error", reject);
+      });
+
+    const emptyEdit = JSON.stringify({ puts: [], deletes: [] });
+    const crossOriginEdit = await request("/api/board/edit", {
+      method: "POST",
+      headers: { origin: "https://evil.example", "content-type": "text/plain" },
+      body: emptyEdit,
+    });
+    NodeAssert.equal(crossOriginEdit.status, 403, "cross-origin POST /api/board/edit returns 403");
+
+    const plainTextEdit = await request("/api/board/edit", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: emptyEdit,
+    });
+    NodeAssert.equal(plainTextEdit.status, 415, "non-JSON POST /api/board/edit returns 415");
+
+    const rebindGet = await request("/api/board", {
+      headers: { host: `evil.example:${port}` },
+    });
+    NodeAssert.equal(rebindGet.status, 403, "disallowed Host on GET /api/board returns 403");
+
+    const crossOriginGet = await request("/api/board", {
+      headers: { origin: "https://evil.example" },
+    });
+    NodeAssert.equal(crossOriginGet.status, 403, "disallowed Origin on GET /api/board returns 403");
+
+    const allowedExact = await request("/api/board/edit", {
+      method: "POST",
+      headers: {
+        host: "board.example.com",
+        origin: "https://board.example.com",
+        "content-type": "application/json",
+      },
+      body: emptyEdit,
+    });
+    NodeAssert.equal(allowedExact.status, 200, "same-host allowedHosts exact match succeeds");
+
+    const allowedSubdomain = await request("/api/board/edit", {
+      method: "POST",
+      headers: {
+        host: "box.ts.net",
+        origin: "https://box.ts.net",
+        "content-type": "application/json",
+      },
+      body: emptyEdit,
+    });
+    NodeAssert.equal(allowedSubdomain.status, 200, "same-host allowedHosts subdomain succeeds");
+
+    const crossSubdomain = await request("/api/board/edit", {
+      method: "POST",
+      headers: {
+        host: "box.ts.net",
+        origin: "https://other.ts.net",
+        "content-type": "application/json",
+      },
+      body: emptyEdit,
+    });
+    NodeAssert.equal(crossSubdomain.status, 403, "cross-subdomain Origin is rejected");
+
+    await NodeAssert.rejects(
+      tryWs({ origin: "https://evil.example" }),
+      "cross-origin WS /connect is rejected",
+    );
+    await NodeAssert.rejects(tryWs({ origin: "null" }), "null Origin WS /connect is rejected");
+    await NodeAssert.rejects(
+      tryWs({ origin: "http://localhost:1" }),
+      "cross-port loopback WS /connect is rejected",
+    );
+    await NodeAssert.rejects(
+      tryWs({ host: `evil.example:${port}`, origin: `http://evil.example:${port}` }),
+      "disallowed Host WS /connect is rejected",
+    );
+    await tryWs({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` });
+    await tryWs({ host: "box.ts.net", origin: "https://box.ts.net" });
+    checked++;
+  }
+
+  // wb delete rejects empty arguments, unknown ids, and non-shape records without deleting anything.
+  {
+    ok(
+      ["write-raw"],
+      JSON.stringify({ puts: [shape("keepCheck", "note", "page:page", 0, 0, note)] }),
+    );
+    const noArgs = wb(["delete"]);
+    NodeAssert.notEqual(noArgs.status, 0, "wb delete with no ids exits non-zero");
+    const unknown = wb(["delete", "shape:missing"]);
+    NodeAssert.notEqual(unknown.status, 0, "wb delete with unknown id exits non-zero");
+    NodeAssert.match(unknown.stderr, /shape:missing/);
+    const partial = wb(["delete", "shape:keepCheck", "shape:missing"]);
+    NodeAssert.notEqual(partial.status, 0, "wb delete with mixed valid and missing ids fails");
+    NodeAssert.ok(
+      ok(["read"]).some((item) => item.id === "shape:keepCheck"),
+      "failed wb delete leaves existing shapes untouched",
+    );
+    const nonShape = wb(["delete", "page:page"]);
+    NodeAssert.notEqual(nonShape.status, 0, "wb delete refuses non-shape record ids");
+    NodeAssert.ok(
+      ok(["read-raw"]).some((record) => record.id === "page:page"),
+      "refused wb delete leaves page record untouched",
+    );
+    ok(["delete", "shape:keepCheck"]);
     checked++;
   }
 } finally {
