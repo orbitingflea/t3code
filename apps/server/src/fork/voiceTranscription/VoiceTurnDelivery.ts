@@ -122,20 +122,30 @@ export const loadRecentUnansweredRuns = Effect.fn("VoiceTurnDelivery.loadRecentU
       .filter((source) => source.ordinal < input.beforeOrdinal)
       .toSorted((left, right) => right.ordinal - left.ordinal);
     const result: Array<OrchestrationV2Run> = [];
+    let expectedOrdinal = input.beforeOrdinal - 1;
     let index = 0;
     while (index < earlier.length) {
       const current = earlier[index]!;
+      if (current.ordinal < expectedOrdinal) {
+        break;
+      }
       if (current.status === "completed") {
         const batch: Array<OrchestrationV2Run> = [];
         while (
           index < earlier.length &&
           earlier[index]!.status === "completed" &&
+          earlier[index]!.ordinal === expectedOrdinal &&
           batch.length < 8
         ) {
           batch.push(earlier[index]!);
+          expectedOrdinal -= 1;
           index += 1;
         }
-        if (!earlier.slice(index).some(isUnansweredEarlierRun)) {
+        if (
+          index >= earlier.length ||
+          earlier[index]!.ordinal < expectedOrdinal ||
+          !earlier.slice(index).some(isUnansweredEarlierRun)
+        ) {
           break;
         }
         const { messages } = yield* input.projectionStore.getThreadRecords(
@@ -157,6 +167,7 @@ export const loadRecentUnansweredRuns = Effect.fn("VoiceTurnDelivery.loadRecentU
       if (isUnansweredEarlierRun(current)) {
         result.push(current);
       }
+      expectedOrdinal = current.ordinal - 1;
       index += 1;
     }
     return result.reverse();
@@ -517,6 +528,63 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     if (outcome._tag === "cancelled") return;
     if (outcome._tag === "failed" && message.id === run.userMessageId) return;
   }
+});
+
+/**
+ * Returns an effect that waits for pending earlier voice transcripts when any remain pending
+ * after the pre-lease check, so the caller can release the workspace lease before waiting.
+ */
+export const prepareEarlierVoiceWaitBeforeLoad = Effect.fn(
+  "VoiceTurnDelivery.prepareEarlierVoiceWaitBeforeLoad",
+)(function* (input: {
+  readonly threadId: ThreadId;
+  readonly beforeOrdinal: number;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly eventSink: EventSink.EventSinkV2["Service"];
+  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly isActive: Effect.Effect<boolean>;
+}): Effect.fn.Return<Effect.Effect<void> | undefined> {
+  const earlierRuns = yield* loadRecentUnansweredRuns({
+    threadId: input.threadId,
+    beforeOrdinal: input.beforeOrdinal,
+    runs: input.runs,
+    projectionStore: input.projectionStore,
+  }).pipe(Effect.orElseSucceed(() => []));
+  if (earlierRuns.length === 0) return undefined;
+  const { messages } = yield* input.projectionStore
+    .getThreadRecords(input.threadId, ["messages"], {
+      messageRunIds: earlierRuns.map((source) => source.id),
+      messageRoles: ["user"],
+    })
+    .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+  const voiceMessages = messages.filter(needsVoiceTranscripts);
+  if (voiceMessages.length === 0) return undefined;
+  const precedingIds = Array.from(new Set(voiceMessages.flatMap(precedingVoiceMessageIds)));
+  const precedingMessages =
+    precedingIds.length === 0
+      ? []
+      : (yield* input.projectionStore
+          .getThreadRecords(input.threadId, ["messages"], { messageIds: precedingIds })
+          .pipe(Effect.orElseSucceed(() => ({ messages: [] })))).messages;
+  if (
+    ![...voiceMessages, ...precedingMessages].some((message) =>
+      hasPendingVoiceTranscripts(message.voiceTranscripts),
+    )
+  ) {
+    return undefined;
+  }
+  const wait: VoiceTranscriptWait = {
+    threadId: input.threadId,
+    eventSink: input.eventSink,
+    projectionStore: input.projectionStore,
+    isActive: input.isActive,
+  };
+  return Effect.gen(function* () {
+    for (const message of voiceMessages) {
+      const outcome = yield* awaitVoiceTranscripts(wait, message.id, message);
+      if (outcome._tag === "cancelled") return;
+    }
+  });
 });
 
 /**
