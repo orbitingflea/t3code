@@ -44,6 +44,7 @@ type PresentedDialog = DialogRequest & { readonly id: number };
 let presented: PresentedDialog | null = null;
 let nextPresentationId = 0;
 const listeners = new Set<() => void>();
+const idleListeners = new Set<() => void>();
 
 function setPresented(next: PresentedDialog | null) {
   presented = next;
@@ -67,6 +68,33 @@ function dismiss(id: number) {
   if (presented?.id !== id) return false;
   setPresented(null);
   return true;
+}
+
+function notifyIdle() {
+  for (const listener of Array.from(idleListeners)) {
+    if (presented !== null) break;
+    listener();
+  }
+}
+
+function close(id: number, finish: () => void) {
+  if (!dismiss(id)) return;
+  try {
+    finish();
+  } finally {
+    if (presented === null) notifyIdle();
+  }
+}
+
+export function isPresented(): boolean {
+  return presented !== null;
+}
+
+export function onIdle(listener: () => void): () => void {
+  idleListeners.add(listener);
+  return () => {
+    idleListeners.delete(listener);
+  };
 }
 
 function subscribe(listener: () => void) {
@@ -110,17 +138,19 @@ export function Host() {
   const presented = useSyncExternalStore(subscribe, getPresented, getPresented);
 
   const handleCancel = () => {
-    if (!presented || !dismiss(presented.id)) return;
-    closeUnanswered(presented);
+    if (!presented) return;
+    close(presented.id, () => closeUnanswered(presented));
   };
 
   const handleConfirm = (nativeInputValue?: string) => {
-    if (!presented || !dismiss(presented.id)) return;
-    if (presented.kind === "confirm") {
-      presented.request.onConfirm();
-    } else if (presented.kind === "text-input") {
-      presented.request.onConfirm(nativeInputValue ?? presented.request.initialValue);
-    }
+    if (!presented) return;
+    close(presented.id, () => {
+      if (presented.kind === "confirm") {
+        presented.request.onConfirm();
+      } else if (presented.kind === "text-input") {
+        presented.request.onConfirm(nativeInputValue ?? presented.request.initialValue);
+      }
+    });
   };
 
   if (presented?.kind === "alert") {
@@ -144,8 +174,7 @@ export function Host() {
         choiceList={presented.request.choiceList === true}
         dismissable={presented.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
-          if (!dismiss(presented.id)) return;
-          action.onPress?.();
+          close(presented.id, () => action.onPress?.());
         }}
         onCancel={handleCancel}
         onConfirm={handleConfirm}

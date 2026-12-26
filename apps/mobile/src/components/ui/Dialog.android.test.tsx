@@ -90,3 +90,35 @@ it("ignores duplicate and stale alert button clicks", () => {
   expect(onFirst).toHaveBeenCalledTimes(1);
   expect(onSecond).not.toHaveBeenCalled();
 });
+
+it("reports presented state and notifies idle only after the final dialog closes", () => {
+  mountHost();
+  const onIdle = vi.fn();
+  const unsubscribe = Dialog.onIdle(onIdle);
+
+  act(() => Dialog.alert("First", undefined, [{ text: "OK" }]));
+  expect(Dialog.isPresented()).toBe(true);
+
+  act(() =>
+    Dialog.confirm({
+      title: "Second",
+      confirmText: "Next",
+      onConfirm: () => Dialog.alert("Third", undefined, [{ text: "Done" }]),
+    }),
+  );
+  expect(Dialog.isPresented()).toBe(true);
+  expect(onIdle).not.toHaveBeenCalled();
+
+  act(() => renderedClicks.at(-1)!());
+  expect(Dialog.isPresented()).toBe(true);
+  expect(onIdle).not.toHaveBeenCalled();
+
+  act(() => renderedClicks.at(-1)!());
+  expect(Dialog.isPresented()).toBe(false);
+  expect(onIdle).toHaveBeenCalledTimes(1);
+
+  unsubscribe();
+  act(() => Dialog.alert("Fourth", undefined, [{ text: "OK" }]));
+  act(() => renderedClicks.at(-1)!());
+  expect(onIdle).toHaveBeenCalledTimes(1);
+});
