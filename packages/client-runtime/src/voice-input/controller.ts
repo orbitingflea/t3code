@@ -89,6 +89,10 @@ export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
   );
 }
 
+export function hasUnsavedVoiceInput(state: VoiceInputState): boolean {
+  return voiceInputBlocksSubmission(state) || state.retainsRecording === true;
+}
+
 export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
