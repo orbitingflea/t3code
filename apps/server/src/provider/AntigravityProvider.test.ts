@@ -1039,6 +1039,55 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("keeps the version from a health check during a denied usage refresh", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        usageAccess: Effect.succeed(false),
+        probeUsage: Effect.die("unexpected local probe"),
+      });
+      yield* harness.initialize;
+      const { snapshot } = harness.provider;
+      const checking = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+      yield* Ref.set(
+        harness.probe,
+        Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      );
+      const check = yield* snapshot.refresh.pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      yield* snapshot.refreshUsage!({ fresh: true });
+      yield* Deferred.succeed(resume, {
+        ...initializeResult,
+        agentInfo: { ...initializeResult.agentInfo, version: "2.0.0" },
+      });
+      expect((yield* Fiber.join(check)).version).toBe("2.0.0");
+    }),
+  );
+
+  it.effect(
+    "publishes the next session's address after a hub usage grant without a health check",
+    () =>
+      Effect.gen(function* () {
+        let allowed = false;
+        const harness = yield* makeHarness({
+          usageAccess: Effect.sync(() => allowed),
+          shouldProbeUsage: Effect.succeed(false),
+          probeUsage: Effect.die("unexpected local probe"),
+          readAccountEmail: Effect.succeed("restored@example.com"),
+        });
+        yield* harness.initialize;
+        const { snapshot, onSessionStarted } = harness.provider;
+        yield* snapshot.refreshUsage!({ fresh: true });
+        allowed = true;
+        yield* snapshot.refreshUsage!({ fresh: true });
+        const session = yield* harness.nextPublish((s) => s.auth.status === "authenticated");
+        yield* onSessionStarted(started);
+        const published = yield* session;
+        expect(published?.auth.email).toBe("restored@example.com");
+        expect(published?.usageLimits).toBeUndefined();
+      }),
+  );
+
   it.effect.each(["health check", "session start"])(
     "drops an address read during a %s when hub usage access is revoked",
     (operation) =>

@@ -475,7 +475,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const local = !options.shouldProbeUsage || (yield* options.shouldProbeUsage);
     yield* SubscriptionRef.update(metadata, (state) => ({
       ...state,
-      authRevision: state.authRevision + 1,
       draft: {
         ...state.draft,
         auth: { ...state.draft.auth, email: undefined },
@@ -513,14 +512,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
-    const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, email);
+    const checkedEmail = yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft, checkedEmail);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
+      const email = draft.auth === before.draft.auth ? checkedEmail : draft.auth.email;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -663,7 +663,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
-      const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
+      const email = draft.auth === before.draft.auth ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -886,7 +886,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const { draft } = yield* SubscriptionRef.get(metadata);
     return {
       ...snapshot,
-      auth: { ...snapshot.auth, email: undefined },
+      auth: { ...snapshot.auth, email: draft.auth.email },
       usageLimits: draft.usageLimits?.needsUsageAccess ? snapshot.usageLimits : undefined,
     };
   });
