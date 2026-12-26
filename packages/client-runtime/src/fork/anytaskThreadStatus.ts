@@ -18,7 +18,7 @@ export const ANYTASK_BOARD_POLL_INTERVAL_MS = 5_000;
 export const ANYTASK_MOBILE_POLL_INTERVAL_MS = 15_000;
 export const ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS = 30_000;
 
-export const EMPTY_ANYTASK_INPUT: AnytaskGetBoardInput = {};
+const EMPTY_ANYTASK_INPUT: AnytaskGetBoardInput = {};
 export const ANYTASK_ROLLUP_ONLY_INPUT: AnytaskGetBoardInput = { rollupOnly: true };
 
 export type DisplayAnytaskState = Exclude<AnytaskState, "todo">;
@@ -141,14 +141,7 @@ export function createAnytaskBoardAtoms<R, ER>(
   });
 
   return {
-    anytaskBoardAtom(target: {
-      readonly environmentId: EnvironmentId;
-      readonly input: AnytaskGetBoardInput;
-    }) {
-      return pollingAnytaskBoardFamily(target.environmentId);
-    },
-    anytaskThreadRollupAtom(environmentId: EnvironmentId) {
-      return retainedThreadRollupFamily(environmentId);
-    },
+    anytaskBoardAtom: pollingAnytaskBoardFamily,
+    anytaskThreadRollupAtom: retainedThreadRollupFamily,
   };
 }

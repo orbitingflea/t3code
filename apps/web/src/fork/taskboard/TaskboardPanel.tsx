@@ -1,5 +1,4 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EMPTY_ANYTASK_INPUT } from "@t3tools/client-runtime/fork/anytask-thread-status";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type {
   AnytaskSnapshot,
@@ -8,7 +7,7 @@ import type {
 } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { CheckCheckIcon, ListTodoIcon, RefreshCwIcon } from "lucide-react";
-import { use, useEffect, useEffectEvent, useState, type KeyboardEvent } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
 
 import { AssistantSelectionToolbar } from "../../components/chat/AssistantSelectionToolbar";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
@@ -97,6 +96,7 @@ export function TaskboardPanel(props: {
     readonly element: HTMLDivElement | null;
     readonly inDialog: boolean;
   }>({ element: null, inDialog: false });
+  const animateOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attachViewport = (element: HTMLDivElement) => {
     setViewportState({ element, inDialog: element.closest('[role="dialog"]') !== null });
     return () => {
@@ -110,12 +110,7 @@ export function TaskboardPanel(props: {
     !viewportState.inDialog &&
     !rightPanelMaximized;
   const boardQuery = useEnvironmentQuery(
-    canReadFilesystem && panelVisible
-      ? anytaskBoardAtom({
-          environmentId: threadRef.environmentId,
-          input: EMPTY_ANYTASK_INPUT,
-        })
-      : null,
+    canReadFilesystem && panelVisible ? anytaskBoardAtom(threadRef.environmentId) : null,
   );
   const environmentId = threadRef.environmentId;
   const expandedTaskKey = useTaskboardUiStore(
@@ -174,13 +169,6 @@ export function TaskboardPanel(props: {
     syncSeenForSnapshot(rawSnapshot.tasks, seenOpenTaskId);
   }, [rawSnapshot, seenOpenTaskId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the one-shot open animation so later tray remounts stay static
-  useEffect(() => {
-    if (animateOpenTaskKey === null) return;
-    const handle = setTimeout(() => setAnimateOpenTaskKey(null), OPEN_ANIMATION_MS);
-    return () => clearTimeout(handle);
-  }, [animateOpenTaskKey]);
-
   const handleRefresh = () => {
     if (!canReadFilesystem || !panelVisible || boardQuery.isPending) return;
     boardQuery.refresh();
@@ -189,9 +177,14 @@ export function TaskboardPanel(props: {
   const toggleTask = (task: AnytaskSummary) => {
     const key = taskIdentityKey(task);
     const opening = expandedTaskKey !== key;
+    clearTimeout(animateOpenTimerRef.current ?? undefined);
     toggleTaskExpandedForEnv(environmentId, key);
-    if (!opening) return;
+    if (!opening) {
+      setAnimateOpenTaskKey(null);
+      return;
+    }
     setAnimateOpenTaskKey(key);
+    animateOpenTimerRef.current = setTimeout(() => setAnimateOpenTaskKey(null), OPEN_ANIMATION_MS);
     if (seen.seenUpdatedAt[task.id] !== task.updatedAt) {
       setSeen((current) => markTasksSeen(current, [task]));
     }
@@ -208,6 +201,8 @@ export function TaskboardPanel(props: {
         )
         ?.focus();
     }
+    clearTimeout(animateOpenTimerRef.current ?? undefined);
+    setAnimateOpenTaskKey(null);
     collapseTaskForEnv(environmentId);
   };
 

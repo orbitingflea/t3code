@@ -1,6 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
-  EMPTY_ANYTASK_INPUT,
   EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
   formatAnytaskThreadStatusPrefix,
   IDLE_ANYTASK_POLL_MOUNT_ATOM,
@@ -25,11 +24,7 @@ const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPolle
   readonly environmentId: EnvironmentId;
 }) {
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  useAtomMount(
-    canReadFilesystem
-      ? anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT })
-      : IDLE_ANYTASK_POLL_MOUNT_ATOM,
-  );
+  useAtomMount(canReadFilesystem ? anytaskBoardAtom(environmentId) : IDLE_ANYTASK_POLL_MOUNT_ATOM);
   return null;
 });
 

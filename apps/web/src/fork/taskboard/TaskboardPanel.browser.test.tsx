@@ -12,7 +12,7 @@ import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const mockState = vi.hoisted(() => ({
   canReadFilesystem: true,
@@ -92,6 +92,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => {
 import { observeAssistantCitationCommentSource } from "../../components/chat/AssistantCitationSource";
 import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection";
+import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { taskIdentityKey, useTaskboardUiStore } from "./anytaskState";
 import { TaskboardPanel } from "./TaskboardPanel";
@@ -789,7 +790,9 @@ describe("TaskboardPanel", () => {
         </div>,
       );
       await dialogScreen.getByRole("button", { name: "Approve rollout" }).click();
+      using _timers = fakeTimers();
       await userEvent.tripleClick(dialogScreen.getByText("Deploy to prod now?"));
+      await act(() => vi.advanceTimersByTimeAsync(SELECTION_MULTI_CLICK_INTERVAL_MS + 100));
       expect(
         document.body.querySelector('button[aria-label="Cite selection in composer"]'),
       ).toBeNull();
@@ -807,7 +810,9 @@ describe("TaskboardPanel", () => {
         </div>,
       );
       await maxScreen.getByRole("button", { name: "Approve rollout" }).click();
+      using _timers = fakeTimers();
       await userEvent.tripleClick(maxScreen.getByText("Deploy to prod now?"));
+      await act(() => vi.advanceTimersByTimeAsync(SELECTION_MULTI_CLICK_INTERVAL_MS + 100));
       expect(
         document.body.querySelector('button[aria-label="Cite selection in composer"]'),
       ).toBeNull();
