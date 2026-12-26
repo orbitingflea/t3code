@@ -20804,6 +20804,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+    const stopDelegatedThreadJobs = () =>
+      command.type === "thread.stop" ||
+      (command.type === "run.interrupt" && command.holdQueue === true)
+        ? findThread(command.threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((stoppedThread) =>
+              stoppedThread !== null && isDelegatedAppThread(stoppedThread)
+                ? foregroundCommands.stopThreadJobs(command.threadId)
+                : Effect.void,
+            ),
+          )
+        : Effect.void;
+
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
@@ -20844,6 +20857,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return yield* replayCommandReceipt(command, receipt.value);
       }
+      yield* stopDelegatedThreadJobs();
       return {
         sequence: resultSequence,
         storedEvents: [],
@@ -20928,13 +20942,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         }
       }
-      if (committed.committed && (command.type === "thread.stop" || command.holdQueue === true)) {
-        const stoppedThread = yield* findThread(command.threadId).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (stoppedThread !== null && isDelegatedAppThread(stoppedThread)) {
-          yield* foregroundCommands.stopThreadJobs(command.threadId);
-        }
+      if (committed.committed) {
+        yield* stopDelegatedThreadJobs();
       }
       if (stoppedRun) {
         yield* threadReactions.run(
