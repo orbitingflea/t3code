@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -94,7 +94,6 @@ import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
@@ -362,13 +361,11 @@ export function PreviewView({
       openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      if (isBrowserSettingsReadError(error)) {
-        toastManager.add({
-          type: "error",
-          title: gt`Unable to open browser`,
-          description: error.message,
-        });
-      }
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to open browser`,
+        description: errorDisplayMessage(error, messages) ?? gt`An error occurred.`,
+      });
     }
     return result._tag === "Success"
       ? (result.value.profileId ?? DEFAULT_BROWSER_PROFILE_ID)

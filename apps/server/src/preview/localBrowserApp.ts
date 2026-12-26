@@ -12,10 +12,12 @@ const MAX_OUTPUT_BYTES = 64 * 1024;
 const appNameOfPath = (path: string): string | undefined => /\/([^/]+)\.app\//.exec(path)?.[1];
 
 // Linux names a process after its binary, which for these is not the product's name.
+// `ss -p` reads `/proc/<pid>/comm`, which the kernel truncates to 15 bytes (TASK_COMM_LEN - 1).
 const LINUX_BINARY_NAMES: Readonly<Record<string, string>> = {
   chrome: "Google Chrome",
   "google-chrome": "Google Chrome",
   msedge: "Microsoft Edge",
+  "chromium-browse": "Chromium",
   "chromium-browser": "Chromium",
   "firefox-bin": "Firefox",
   "vivaldi-bin": "Vivaldi",

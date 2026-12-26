@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -26,10 +27,18 @@ import * as TestClock from "effect/testing/TestClock";
 import { PopupRpcs, type PopupSnapshot } from "../shared/PopupRpc.ts";
 import * as Background from "./Background.ts";
 import * as DpopKeyStore from "./DpopKeyStore.ts";
+import { PageEngine } from "./PageEngine.ts";
+import * as PageEngineCdp from "./PageEngineCdp.ts";
 import { networkResourceTypes, privateNetworkRules } from "./PagePolicy.ts";
 import * as Storage from "./Storage.ts";
+import * as WorkerState from "./WorkerState.ts";
 import type { HudCommand } from "./pageHud.ts";
-import { type MessageSender, PageMessages, WebExtension } from "./WebExtension.ts";
+import {
+  type MessageSender,
+  PageMessages,
+  WebExtension,
+  type WebExtensionApi,
+} from "./WebExtension.ts";
 
 const SERVER = "http://127.0.0.1:3773";
 const PAIRING_LINK = `${SERVER}/pair#token=pair-secret`;
@@ -961,4 +970,201 @@ it.effect("renaming the browser keeps its detected appName and stable clientId i
     assert.strictEqual(renamed.named, true);
     assert.strictEqual(renamed.appName, initial.appName);
   }),
+);
+
+it.effect(
+  "maps punctuation keys to US virtual key codes and omits them for non-ASCII characters",
+  () =>
+    Effect.gen(function* () {
+      const browser = makeFakeBrowser();
+      const dispatched: Array<object> = [];
+      const debuggerApi: NonNullable<WebExtensionApi["debugger"]> = {
+        ...browser.api.debugger,
+        attach: () => Promise.resolve(),
+        detach: () => Promise.resolve(),
+        sendCommand: (_target, method, params) => {
+          if (method === "Input.dispatchKeyEvent" && params !== undefined) dispatched.push(params);
+          return Promise.resolve({ result: { value: null } });
+        },
+      };
+      const target = { tabId: 1, origin: "https://example.com" };
+
+      yield* Effect.scoped(
+        Effect.provide(
+          Effect.gen(function* () {
+            const engine = yield* PageEngine;
+            yield* engine.press(target, ".", []);
+            yield* engine.press(target, "'", []);
+            yield* engine.press(target, "-", []);
+            yield* engine.press(target, "#", ["Shift"]);
+            yield* engine.press(target, ".", ["Control"]);
+            yield* engine.press(target, "é", []);
+            yield* engine.press(target, "ß", []);
+          }),
+          PageEngineCdp.layer(browser.api, debuggerApi),
+        ),
+      );
+
+      assert.deepStrictEqual(
+        dispatched.filter((event) => (event as { readonly type?: string }).type !== "keyUp"),
+        [
+          {
+            type: "keyDown",
+            key: ".",
+            code: "Period",
+            windowsVirtualKeyCode: 190,
+            modifiers: 0,
+            text: ".",
+          },
+          {
+            type: "keyDown",
+            key: "'",
+            code: "Quote",
+            windowsVirtualKeyCode: 222,
+            modifiers: 0,
+            text: "'",
+          },
+          {
+            type: "keyDown",
+            key: "-",
+            code: "Minus",
+            windowsVirtualKeyCode: 189,
+            modifiers: 0,
+            text: "-",
+          },
+          {
+            type: "keyDown",
+            key: "#",
+            code: "Digit3",
+            windowsVirtualKeyCode: 51,
+            modifiers: 8,
+            text: "#",
+          },
+          {
+            type: "rawKeyDown",
+            key: ".",
+            code: "Period",
+            windowsVirtualKeyCode: 190,
+            modifiers: 2,
+          },
+          {
+            type: "keyDown",
+            key: "é",
+            modifiers: 0,
+            text: "é",
+          },
+          {
+            type: "keyDown",
+            key: "ß",
+            modifiers: 0,
+            text: "ß",
+          },
+        ],
+      );
+    }),
+);
+
+it.effect(
+  "retries transient storage.local read failures and never overwrites unreadable identity or pairings",
+  () =>
+    Effect.gen(function* () {
+      const savedPaired = JSON.stringify({
+        environments: [
+          {
+            environmentId: "env-work",
+            label: "Work",
+            httpBaseUrl: SERVER,
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            accessToken: "token-1",
+            expiresAtMs: 9_999_999_999_999,
+            enabled: true,
+            revoked: false,
+            localNetwork: true,
+            allowedOrigins: [],
+          },
+        ],
+        dismissedOrigins: ["https://dismissed.example"],
+      });
+
+      const makeFlakyStore = (failReadsPerKey: number) => {
+        const data = new Map<string, string>([
+          ["client-id", "ext-saved-id"],
+          ["state", savedPaired],
+        ]);
+        const failures = new Map<string, number>();
+        const writes: Array<string> = [];
+        const area: Storage.StorageArea = {
+          get: async (key) => {
+            if (key === null) return Object.fromEntries(data);
+            const seen = failures.get(key) ?? 0;
+            if (seen < failReadsPerKey) {
+              failures.set(key, seen + 1);
+              throw new Error("transient storage failure");
+            }
+            const value = data.get(key);
+            return value === undefined ? {} : { [key]: value };
+          },
+          set: async (items) => {
+            for (const [key, value] of Object.entries(items)) {
+              writes.push(key);
+              if (typeof value === "string") data.set(key, value);
+            }
+          },
+          remove: async (keys) => {
+            for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+          },
+          clear: async () => {
+            data.clear();
+          },
+        };
+        return { data, writes, layer: Storage.layer(area) };
+      };
+
+      const transient = makeFlakyStore(1);
+      const recovered = yield* Effect.provide(
+        Effect.gen(function* () {
+          const workerState = yield* WorkerState.WorkerState;
+          return { clientId: workerState.clientId, state: yield* workerState.get };
+        }),
+        WorkerState.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              transient.layer,
+              Storage.layerSessionMemory,
+              SecureRandom.layerWebCrypto,
+            ),
+          ),
+        ),
+      );
+      assert.strictEqual(recovered.clientId, "ext-saved-id");
+      assert.strictEqual(recovered.state.environments.length, 1);
+      assert.deepStrictEqual(recovered.state.dismissedOrigins, ["https://dismissed.example"]);
+      assert.deepStrictEqual(transient.writes, []);
+
+      const persistent = makeFlakyStore(10);
+      yield* Effect.scoped(
+        Effect.provide(
+          Effect.gen(function* () {
+            const workerState = yield* WorkerState.WorkerState;
+            yield* workerState.update((current) => ({
+              ...current,
+              dismissedOrigins: ["https://other.example"],
+            }));
+            yield* Effect.yieldNow;
+          }),
+          WorkerState.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                persistent.layer,
+                Storage.layerSessionMemory,
+                SecureRandom.layerWebCrypto,
+              ),
+            ),
+          ),
+        ),
+      );
+      assert.strictEqual(persistent.data.get("client-id"), "ext-saved-id");
+      assert.strictEqual(persistent.data.get("state"), savedPaired);
+      assert.deepStrictEqual(persistent.writes, []);
+    }),
 );

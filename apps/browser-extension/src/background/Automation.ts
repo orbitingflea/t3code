@@ -1054,6 +1054,7 @@ export const layer = Layer.effect(
               new AutomationFailure({
                 tag: "PreviewAutomationTimeoutError",
                 message: "No such element appeared in time.",
+                detail: { reason: "No such element appeared in time." },
               }),
             ),
         }),
@@ -1222,6 +1223,7 @@ export const layer = Layer.effect(
                     new AutomationFailure({
                       tag: "PreviewAutomationTimeoutError",
                       message: "The page did not reach that state in time.",
+                      detail: { reason: "The page did not reach that state in time." },
                     }),
                   ),
               }),

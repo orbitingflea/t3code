@@ -385,11 +385,18 @@ const classifyResponseError = (
     case "PreviewAutomationTimeoutError": {
       const remoteTimeoutMs = readRemoteTimeoutMs(error.detail);
       const detail = decodeTimeoutDetail(error.detail);
-      const remoteReason = readRemoteReason(error.detail);
+      const remoteReason =
+        readRemoteReason(error.detail) ??
+        (showsReason &&
+        context.clientId !== SERVER_BROWSER_AUTOMATION_CLIENT_ID &&
+        remoteTimeoutMs === undefined &&
+        error.message.trim() !== ""
+          ? error.message
+          : undefined);
       return new PreviewAutomationTimeoutError({
         ...context,
         ...remoteDiagnostics,
-        ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && remoteReason !== undefined
+        ...(showsReason && remoteReason !== undefined
           ? { reason: truncateReason(remoteReason) }
           : {}),
         ...(remoteTimeoutMs === undefined

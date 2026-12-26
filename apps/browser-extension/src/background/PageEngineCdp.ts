@@ -57,6 +57,44 @@ const NAMED_KEYS: Record<
   PageDown: { code: "PageDown", keyCode: 34 },
 };
 
+/** US keyboard layout mappings for ASCII punctuation and shifted digits. */
+const PUNCTUATION_KEYS: Readonly<
+  Record<string, { readonly code: string; readonly keyCode: number }>
+> = {
+  ")": { code: "Digit0", keyCode: 48 },
+  "!": { code: "Digit1", keyCode: 49 },
+  "@": { code: "Digit2", keyCode: 50 },
+  "#": { code: "Digit3", keyCode: 51 },
+  $: { code: "Digit4", keyCode: 52 },
+  "%": { code: "Digit5", keyCode: 53 },
+  "^": { code: "Digit6", keyCode: 54 },
+  "&": { code: "Digit7", keyCode: 55 },
+  "*": { code: "Digit8", keyCode: 56 },
+  "(": { code: "Digit9", keyCode: 57 },
+  ";": { code: "Semicolon", keyCode: 186 },
+  ":": { code: "Semicolon", keyCode: 186 },
+  "=": { code: "Equal", keyCode: 187 },
+  "+": { code: "Equal", keyCode: 187 },
+  ",": { code: "Comma", keyCode: 188 },
+  "<": { code: "Comma", keyCode: 188 },
+  "-": { code: "Minus", keyCode: 189 },
+  _: { code: "Minus", keyCode: 189 },
+  ".": { code: "Period", keyCode: 190 },
+  ">": { code: "Period", keyCode: 190 },
+  "/": { code: "Slash", keyCode: 191 },
+  "?": { code: "Slash", keyCode: 191 },
+  "`": { code: "Backquote", keyCode: 192 },
+  "~": { code: "Backquote", keyCode: 192 },
+  "[": { code: "BracketLeft", keyCode: 219 },
+  "{": { code: "BracketLeft", keyCode: 219 },
+  "\\": { code: "Backslash", keyCode: 220 },
+  "|": { code: "Backslash", keyCode: 220 },
+  "]": { code: "BracketRight", keyCode: 221 },
+  "}": { code: "BracketRight", keyCode: 221 },
+  "'": { code: "Quote", keyCode: 222 },
+  '"': { code: "Quote", keyCode: 222 },
+};
+
 const keyEvent = (key: string, modifiers: ReadonlyArray<string>) => {
   const bits = modifiers.reduce((mask, modifier) => mask | (MODIFIER_BITS[modifier] ?? 0), 0);
   const named = NAMED_KEYS[key];
@@ -72,13 +110,22 @@ const keyEvent = (key: string, modifiers: ReadonlyArray<string>) => {
         : {}),
     };
   }
-  const upper = key.toUpperCase();
   const single = key.length === 1;
+  const upper = key.toUpperCase();
+  const physical =
+    single && /^[a-zA-Z]$/.test(key)
+      ? { code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0) }
+      : single && /^[0-9]$/.test(key)
+        ? { code: `Digit${key}`, windowsVirtualKeyCode: key.charCodeAt(0) }
+        : single && PUNCTUATION_KEYS[key] !== undefined
+          ? {
+              code: PUNCTUATION_KEYS[key].code,
+              windowsVirtualKeyCode: PUNCTUATION_KEYS[key].keyCode,
+            }
+          : {};
   return {
     key,
-    ...(single && /[A-Z]/.test(upper) ? { code: `Key${upper}` } : {}),
-    ...(single && /\d/.test(key) ? { code: `Digit${key}` } : {}),
-    ...(single ? { windowsVirtualKeyCode: upper.charCodeAt(0) } : {}),
+    ...physical,
     modifiers: bits,
     ...(single && (bits & ~MODIFIER_BITS.Shift!) === 0 ? { text: key } : {}),
   };
