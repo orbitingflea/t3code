@@ -2,7 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { isLiveVoiceActiveIn } from "@t3tools/client-runtime/fork/live-voice-session";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { liveVoiceSession, type WebLiveVoiceSession } from "./liveVoiceSession";
@@ -11,18 +11,34 @@ import { createBlocks, createLiveVoiceTarget, type LiveVoiceTargetInput } from "
 interface ShownComposer {
   readonly key: string;
   readonly follow: () => void;
+  order?: number;
 }
 
 /** Composers on screen, with the one the user turned to last at the end. */
 const shownComposers: ShownComposer[] = [];
 const shownListeners = new Set<() => void>();
+let nextComposerOrder = 0;
+let pendingFollow = false;
+
+function scheduleFollow(): void {
+  if (pendingFollow) return;
+  pendingFollow = true;
+  queueMicrotask(() => {
+    pendingFollow = false;
+    shownComposers.at(-1)?.follow();
+  });
+}
 
 /** Registers a composer that comes on screen; returns what to call once it is gone. */
 export function showLiveVoiceComposer(composer: ShownComposer): () => void {
-  shownComposers.push(composer);
+  const order = (composer.order ??= ++nextComposerOrder);
+  const index = shownComposers.findIndex((other) => (other.order ?? 0) > order);
+  if (index < 0) shownComposers.push(composer);
+  else shownComposers.splice(index, 0, composer);
   for (const listener of shownListeners) listener();
   return () => {
-    shownComposers.splice(shownComposers.indexOf(composer), 1);
+    const at = shownComposers.indexOf(composer);
+    if (at >= 0) shownComposers.splice(at, 1);
     for (const listener of shownListeners) listener();
   };
 }
@@ -42,7 +58,11 @@ export function useLiveVoiceComposerShown(ref: ScopedThreadRef | null): boolean 
 
 function raise(key: string): void {
   const index = shownComposers.findLastIndex((composer) => composer.key === key);
-  if (index >= 0) shownComposers.push(...shownComposers.splice(index, 1));
+  if (index < 0) return;
+  const [composer] = shownComposers.splice(index, 1);
+  if (!composer) return;
+  composer.order = ++nextComposerOrder;
+  shownComposers.push(composer);
 }
 
 /** Makes a thread the current one for live voice, as starting a conversation in it does. */
@@ -65,6 +85,7 @@ export function useLiveVoiceFollow(input: {
   const { environmentId, threadId } = input.target;
   const threadKey = threadId ? scopedThreadKey(scopeThreadRef(environmentId, threadId)) : null;
   const key = shown ? threadKey : null;
+  const composerRef = useRef<ShownComposer | null>(null);
 
   const follow = useStableCallback(() => {
     const target = available ? createLiveVoiceTarget(input.target) : null;
@@ -74,25 +95,23 @@ export function useLiveVoiceFollow(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the page-wide microphone session while it is on screen
   useLayoutEffect(() => {
     if (key === null) return;
-    const hide = showLiveVoiceComposer({ key, follow });
+    if (composerRef.current?.key !== key) {
+      composerRef.current = { key, follow };
+    }
+    const hide = showLiveVoiceComposer(composerRef.current);
     return () => {
       hide();
-      if (
-        isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId) &&
-        !shownComposers.some((other) => other.key === key)
-      ) {
-        shownComposers.at(-1)?.follow();
-      }
+      scheduleFollow();
     };
-  }, [controller, environmentId, follow, key, threadId]);
+  }, [follow, key]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the microphone session when this composer becomes current or able to take it
   useLayoutEffect(() => {
-    if (available && key !== null && shownComposers.at(-1)?.key === key) follow();
+    if (available && key !== null) scheduleFollow();
     if (!threadKey) return;
     if (input.target.createBlockReason) createBlocks.add(threadKey);
     else if (available) createBlocks.delete(threadKey);
-  }, [available, follow, input.target.createBlockReason, key, threadKey]);
+  }, [available, input.target.createBlockReason, key, threadKey]);
 
   return useStableCallback(() => {
     if (key === null) return;
