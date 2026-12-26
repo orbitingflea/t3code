@@ -85,10 +85,12 @@ import {
   createDraft,
   editDraft,
   hasUnsavedScheduledTaskSessionChanges,
+  markScheduledTaskEditorSaved,
   readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
   scheduledTaskEditorAtom,
+  setScheduledTaskEditorSaving,
   setScheduledTaskEditorSession,
   unbindDraftFromThread,
   updateScheduledTaskEditorDraft,
@@ -487,13 +489,9 @@ function ScheduledTaskEditor(props: {
   // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
   const [promptRevision, setPromptRevision] = useState(0);
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const submissionPending = useRef(false);
-  const savedRef = useRef(false);
   const leavingRef = useRef(false);
   const keepSessionOnUnmountRef = useRef(false);
   const confirmingDiscardRef = useRef(false);
-  const reopenedRef = useRef(false);
 
   // Initialize the shared editor session once per task so sub-pickers (branch, thread, model)
   // read and update the same draft across navigation pushes. A live update of the task is merged
@@ -502,6 +500,7 @@ function ScheduledTaskEditor(props: {
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
     if (existing !== null && existing.key === sessionKey) {
+      if (existing.saved === true) return;
       if (props.task !== null && existing.draft.task !== props.task) {
         setScheduledTaskEditorSession(rebaseScheduledTaskEditorSession(existing, props.task));
       }
@@ -543,9 +542,11 @@ function ScheduledTaskEditor(props: {
   useLayoutEffect(() => {
     return navigation.addListener("beforeRemove", (event) => {
       if (leavingRef.current) return;
-      const isSaving = submissionPending.current;
+      const currentSession = readScheduledTaskEditorSession();
+      if (currentSession?.key === sessionKey && currentSession.saved === true) return;
+      const isSaving = currentSession?.key === sessionKey && currentSession.saving === true;
       const hasChanges = hasUnsavedScheduledTaskSessionChanges(
-        readScheduledTaskEditorSession(),
+        currentSession,
         sessionKey,
         props.initialEnvironmentId,
       );
@@ -559,7 +560,6 @@ function ScheduledTaskEditor(props: {
       if (confirmingDiscardRef.current) return;
       confirmingDiscardRef.current = true;
       const reopen = () => {
-        reopenedRef.current = true;
         navigation.push("ScheduledTask", {
           environmentId: props.initialEnvironmentId,
           taskId: props.task?.id ?? null,
@@ -572,7 +572,11 @@ function ScheduledTaskEditor(props: {
           mNow(msg("Wait for the task to finish saving before leaving.")),
         ).then(() => {
           confirmingDiscardRef.current = false;
-          if (closed && !savedRef.current) reopen();
+          if (!closed) return;
+          const latest = readScheduledTaskEditorSession();
+          if (latest?.key !== sessionKey) return;
+          if (latest.saved === true) setScheduledTaskEditorSession(null);
+          else reopen();
         });
         return;
       }
@@ -602,6 +606,13 @@ function ScheduledTaskEditor(props: {
   }, [navigation, props.initialEnvironmentId, props.task?.id, props.template, sessionKey]);
 
   const activeSession = session !== null && session.key === sessionKey ? session : null;
+  const saving = activeSession?.saving === true;
+  const saved = activeSession?.saved === true;
+  useEffect(() => {
+    if (!saved) return;
+    leavingRef.current = true;
+    if (navigation.isFocused()) navigation.goBack();
+  }, [saved, navigation]);
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
@@ -718,7 +729,8 @@ function ScheduledTaskEditor(props: {
       currentSession?.key === sessionKey ? currentSession.base.threadId : (task?.threadId ?? null);
     if (
       !canOperate ||
-      submissionPending.current ||
+      (currentSession?.key === sessionKey &&
+        (currentSession.saving === true || currentSession.saved === true)) ||
       saving ||
       environmentUnavailable ||
       automaticBaseRefLoading
@@ -837,28 +849,21 @@ function ScheduledTaskEditor(props: {
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
-    submissionPending.current = true;
-    setSaving(true);
+    setScheduledTaskEditorSaving(sessionKey, true);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.upsertScheduledTask,
       { environmentId: currentEnvId, input },
       { reportFailure: false },
     );
-    setSaving(false);
     if (result._tag === "Failure") {
-      submissionPending.current = false;
+      setScheduledTaskEditorSaving(sessionKey, false);
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    savedRef.current = true;
+    if (markScheduledTaskEditorSaved(sessionKey)) return;
     leavingRef.current = true;
-    submissionPending.current = false;
-    if (navigation.isFocused()) {
-      navigation.goBack();
-    } else if (!reopenedRef.current && readScheduledTaskEditorSession()?.key === sessionKey) {
-      setScheduledTaskEditorSession(null);
-    }
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   const scheduleOptions = [

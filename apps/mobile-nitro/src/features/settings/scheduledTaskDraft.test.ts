@@ -127,6 +127,13 @@ describe("scheduledTaskDraft", () => {
         envA,
       ),
     ).toBe(true);
+    expect(
+      hasUnsavedScheduledTaskSessionChanges(
+        { ...session, draft: { ...initial, prompt: "Updated prompt" }, saved: true },
+        "env-a:new",
+        envA,
+      ),
+    ).toBe(false);
   });
 
   it("keeps what the user changed when the task is updated elsewhere", () => {
