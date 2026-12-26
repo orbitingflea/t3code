@@ -157,6 +157,28 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect("applies static and custom branch naming settings to generated branch names", () =>
+    Effect.gen(function* () {
+      const staticTest = fixture(finish('{"branch":"Fix Login"}'));
+      const staticService = yield* staticTest.make;
+      expect(
+        yield* staticService.generateBranchName({
+          ...titleInput,
+          naming: { mode: "static", prefix: "t3", instructions: "" },
+        }),
+      ).toEqual({ branch: "t3/fix-login" });
+
+      const customTest = fixture(finish('{"branch":"  JIRA-123/Fix-Login  "}'));
+      const customService = yield* customTest.make;
+      expect(
+        yield* customService.generateBranchName({
+          ...titleInput,
+          naming: { mode: "custom", prefix: "t3", instructions: "Use ticket IDs" },
+        }),
+      ).toEqual({ branch: "JIRA-123/Fix-Login" });
+    }),
+  );
+
   it.effect("gives up on an unanswered branch name after its response timeout", () =>
     Effect.gen(function* () {
       const test = fixture();

@@ -537,6 +537,101 @@ describe("openCodeUsageReader", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("uses the instance HOME and reads relative and absolute OPENCODE_DB files", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-home-db-test-" });
+      const root = yield* fileSystem.realPath(temp);
+      const hostHome = path.join(root, "host-home");
+      const instanceHome = path.join(root, "instance-home");
+      const instanceDataDir = path.join(instanceHome, ".local", "share", "opencode");
+      const hostDataDir = path.join(hostHome, ".local", "share", "opencode");
+      const externalDir = path.join(root, "external");
+      for (const dir of [hostDataDir, instanceDataDir, externalDir]) {
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+      }
+      const writeMessageDb = (dbPath: string, messageId: string) => {
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec(
+            "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+          );
+          db.prepare(
+            "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
+          ).run(
+            messageId,
+            `ses-${messageId}`,
+            1780000000000,
+            1780000000000,
+            JSON.stringify({
+              id: messageId,
+              sessionID: `ses-${messageId}`,
+              role: "assistant",
+              modelID: "claude-sonnet-4-5",
+              providerID: "anthropic",
+              time: { created: 1780000000000 },
+              tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+          );
+        } finally {
+          db.close();
+        }
+      };
+      writeMessageDb(path.join(hostDataDir, "opencode.db"), "msg-host");
+      writeMessageDb(path.join(instanceDataDir, "opencode.db"), "msg-instance-default");
+      writeMessageDb(path.join(instanceDataDir, "work.db"), "msg-relative-db");
+      const absoluteDb = path.join(externalDir, "custom.db");
+      writeMessageDb(absoluteDb, "msg-absolute-db");
+
+      if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
+      const sources = yield* openCodeUsageReader
+        .scan({
+          instances: [
+            {
+              instanceId: ProviderInstanceId.make("opencode-relative"),
+              config: undefined,
+              environment: { HOME: instanceHome, OPENCODE_DB: "work.db" },
+              configured: true,
+            },
+            {
+              instanceId: ProviderInstanceId.make("opencode-absolute"),
+              config: undefined,
+              environment: { HOME: instanceHome, OPENCODE_DB: absoluteDb },
+              configured: true,
+            },
+            {
+              instanceId: ProviderInstanceId.make("opencode-memory"),
+              config: undefined,
+              environment: { HOME: instanceHome, OPENCODE_DB: ":memory:" },
+              configured: true,
+            },
+          ],
+          settings: DEFAULT_SERVER_SETTINGS,
+          windowStartMs: 0,
+          retentionCutoffMs: 0,
+          awaitRefresh: true,
+        })
+        .pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, hostHome),
+        );
+      assert.deepStrictEqual(
+        sources.map((source) => source.dir),
+        [instanceDataDir],
+      );
+      assert.deepStrictEqual(
+        sources
+          .flatMap((source) => source.files ?? [])
+          .flatMap((file) => file.records)
+          .map((record) => record.dedupeKey)
+          .sort(),
+        ["opencode:msg-absolute-db", "opencode:msg-instance-default", "opencode:msg-relative-db"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("persists OpenCode snapshots to stateDir and skips reopening unchanged databases", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

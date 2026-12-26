@@ -430,17 +430,23 @@ const LEGACY_STAT_CONCURRENCY = 4;
 // Batch stats so huge directories do not stay in memory.
 const LEGACY_STAT_BATCH = 256;
 
+const rootScanCacheKey = (root: string, extraDatabasePaths: readonly string[]): string =>
+  extraDatabasePaths.length === 0 ? root : `${root}\0${extraDatabasePaths.join("\0")}`;
+
 export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   root: string,
   sinceMs: number,
   retentionCutoffMs = sinceMs,
-  options?: { readonly stateDir?: string },
+  options?: { readonly stateDir?: string; readonly extraDatabasePaths?: readonly string[] },
 ): Effect.fn.Return<OpenCodeUsageReadResult, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   if (options?.stateDir !== undefined) {
     yield* loadDiskCacheForStateDir(options.stateDir);
   }
+  const extraDatabasePaths = [...new Set(options?.extraDatabasePaths ?? [])].sort();
+  const extraDatabasePathSet = new Set(extraDatabasePaths);
+  const cacheKey = rootScanCacheKey(root, extraDatabasePaths);
   const files: { path: string; records: UsageRecord[] }[] = [];
   const seen = new Set<string>();
   let found = false;
@@ -457,7 +463,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
     records.push(record);
   };
 
-  const databases = yield* fileSystem.readDirectory(root).pipe(
+  const discoveredDatabases = yield* fileSystem.readDirectory(root).pipe(
     Effect.flatMap((names) =>
       Effect.filter(
         names.filter((name) => OPENCODE_DB_NAME_PATTERN.test(name)),
@@ -472,9 +478,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       ),
     ),
     Effect.map((names) =>
-      names.sort((a, b) =>
-        a === "opencode.db" ? -1 : b === "opencode.db" ? 1 : a.localeCompare(b),
-      ),
+      names
+        .sort((a, b) => (a === "opencode.db" ? -1 : b === "opencode.db" ? 1 : a.localeCompare(b)))
+        .map((name) => path.join(root, name)),
     ),
     Effect.catchTags({
       PlatformError: (cause) => {
@@ -483,9 +489,24 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       },
     }),
   );
-  for (const name of databases) {
+  const discoveredSet = new Set(discoveredDatabases);
+  const extraDatabases = yield* Effect.filter(
+    extraDatabasePaths.filter((dbPath) => !discoveredSet.has(dbPath)),
+    (dbPath) =>
+      fileSystem.lstat(dbPath).pipe(
+        Effect.map((info) => info.type === "File"),
+        Effect.catchTags({
+          PlatformError: (cause) => {
+            if (!isNotFound(cause)) error = true;
+            return Effect.succeed(false);
+          },
+        }),
+      ),
+  );
+  const databasePaths = [...discoveredDatabases, ...extraDatabases];
+  for (const dbPath of databasePaths) {
     found = true;
-    const file = { path: path.join(root, name), records: [] as UsageRecord[] };
+    const file = { path: dbPath, records: [] as UsageRecord[] };
     files.push(file);
     // Taken before the snapshot opens, so a write that races the scan invalidates its rows.
     const [main, wal] = yield* Effect.forEach([file.path, `${file.path}-wal`], preciseStat);
@@ -792,9 +813,16 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
     );
   }
   if (!error) {
-    const liveDbPaths = new Set(databases.map((name) => path.join(root, name)));
+    const liveDbPaths = new Set(databasePaths);
     const prefix = `${root}${path.sep}`;
     for (const dbPath of dbSnapshotCache.keys()) {
+      if (extraDatabasePathSet.has(dbPath)) {
+        if (!liveDbPaths.has(dbPath)) {
+          dbSnapshotCache.delete(dbPath);
+          snapshotChanged = true;
+        }
+        continue;
+      }
       if (!dbPath.startsWith(prefix)) continue;
       const name = dbPath.slice(prefix.length);
       if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
@@ -805,24 +833,24 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
     }
   }
   // A kept root would answer the next cached read as ok, hiding this failure.
-  if (error) rootScanCache.delete(root);
+  if (error) rootScanCache.delete(cacheKey);
   if (snapshotChanged && options?.stateDir !== undefined) {
     yield* schedulePersistForStateDir(options.stateDir);
   }
   const result = { files, missing: !found && !error, error };
   if (!error) {
     const scannedAtMs = yield* Clock.currentTimeMillis;
-    const previousRoot = rootScanCache.get(root);
+    const previousRoot = rootScanCache.get(cacheKey);
     const keepWider =
       !snapshotChanged &&
-      files.length === databases.length &&
+      files.length === databasePaths.length &&
       previousRoot !== undefined &&
       previousRoot.coveredSinceMs < sinceMs &&
       files.length === previousRoot.files.length &&
       files.every((file, index) => previousRoot.files[index]?.path === file.path);
     const coveredSinceMs = keepWider ? previousRoot.coveredSinceMs : sinceMs;
     const cachedFiles = keepWider ? previousRoot.files : files;
-    rootScanCache.set(root, {
+    rootScanCache.set(cacheKey, {
       scannedAtMs,
       coveredSinceMs,
       files: cachedFiles,
@@ -837,13 +865,16 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   return result;
 }, scanLock.withPermit);
 
-const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
+const resolveOpenCodeSources = Effect.fn("resolveOpenCodeSources")(function* (
   environment: NodeJS.ProcessEnv,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
-  const roots = environment["OPENCODE_DATA_DIR"]
+  const homeDirectory =
+    ((yield* HostProcess.Platform) === "win32"
+      ? environment["USERPROFILE"]?.trim()
+      : environment["HOME"]?.trim()) || (yield* HostProcess.HomeDirectory);
+  const configuredRoots = environment["OPENCODE_DATA_DIR"]
     ?.split(",")
     .map((value) => value.trim())
     .filter(Boolean);
@@ -857,11 +888,35 @@ const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
     ),
   ];
   const canonical = new Set<string>();
-  for (const root of roots?.length ? roots : defaults) {
+  for (const root of configuredRoots?.length ? configuredRoots : defaults) {
     const resolved = path.resolve(expandHomePath(root, homeDirectory));
     canonical.add(yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)));
   }
-  return [...canonical];
+  const roots = [...canonical];
+  const extraDatabasePathsByRoot = new Map<string, string[]>();
+  const configuredDb = environment["OPENCODE_DB"]?.trim();
+  if (configuredDb && configuredDb !== ":memory:") {
+    const expandedDb = expandHomePath(configuredDb, homeDirectory);
+    if (path.isAbsolute(expandedDb)) {
+      const resolved = path.resolve(expandedDb);
+      const canonicalDb = yield* fileSystem
+        .realPath(resolved)
+        .pipe(Effect.orElseSucceed(() => resolved));
+      const primaryRoot = roots[0];
+      if (primaryRoot !== undefined) {
+        extraDatabasePathsByRoot.set(primaryRoot, [canonicalDb]);
+      }
+    } else {
+      for (const root of roots) {
+        const resolved = path.resolve(root, expandedDb);
+        const canonicalDb = yield* fileSystem
+          .realPath(resolved)
+          .pipe(Effect.orElseSucceed(() => resolved));
+        extraDatabasePathsByRoot.set(root, [canonicalDb]);
+      }
+    }
+  }
+  return { roots, extraDatabasePathsByRoot };
 });
 
 export type OpenCodeUsageReaderEnv = FileSystem.FileSystem | Path.Path;
@@ -880,9 +935,35 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
   }) {
     if (stateDir !== undefined) yield* loadDiskCacheForStateDir(stateDir);
     const path = yield* Path.Path;
-    const roots = new Set<string>();
+    const extraDbsByRoot = new Map<string, Set<string>>();
     for (const instance of instances) {
-      for (const root of yield* resolveOpenCodeDataDirs(instance.environment)) roots.add(root);
+      const { roots, extraDatabasePathsByRoot } = yield* resolveOpenCodeSources(
+        instance.environment,
+      );
+      for (const root of roots) {
+        let extras = extraDbsByRoot.get(root);
+        if (extras === undefined) {
+          extras = new Set();
+          extraDbsByRoot.set(root, extras);
+        }
+        for (const dbPath of extraDatabasePathsByRoot.get(root) ?? []) extras.add(dbPath);
+      }
+    }
+    const isAutoDiscoveredDb = (dbPath: string) => {
+      const parent = path.dirname(dbPath);
+      return extraDbsByRoot.has(parent) && OPENCODE_DB_NAME_PATTERN.test(path.basename(dbPath));
+    };
+    const assignedExtraDbs = new Set<string>();
+    const targets: Array<{ readonly dir: string; readonly extraDatabasePaths: readonly string[] }> =
+      [];
+    for (const [dir, rawExtras] of extraDbsByRoot) {
+      const extraDatabasePaths: string[] = [];
+      for (const dbPath of [...rawExtras].sort()) {
+        if (isAutoDiscoveredDb(dbPath) || assignedExtraDbs.has(dbPath)) continue;
+        assignedExtraDbs.add(dbPath);
+        extraDatabasePaths.push(dbPath);
+      }
+      targets.push({ dir, extraDatabasePaths });
     }
     const filterFiles = (
       files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[],
@@ -893,10 +974,11 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
       }));
     const nowMs = yield* Clock.currentTimeMillis;
     return yield* Effect.forEach(
-      roots,
-      (dir) =>
+      targets,
+      ({ dir, extraDatabasePaths }) =>
         Effect.gen(function* () {
-          const cachedRoot = rootScanCache.get(dir);
+          const cacheKey = rootScanCacheKey(dir, extraDatabasePaths);
+          const cachedRoot = rootScanCache.get(cacheKey);
           if (
             maxStaleMs !== undefined &&
             maxStaleMs > 0 &&
@@ -926,35 +1008,43 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               };
             }
             const prefix = `${dir}${path.sep}`;
+            const extraPathSet = new Set(extraDatabasePaths);
             const diskFiles: Array<{
               path: string;
-              name: string;
+              sortKey: string;
               missingTables: boolean;
               records: readonly UsageRecord[];
             }> = [];
             let allCoverWindow = true;
             for (const [dbPath, snapshot] of dbSnapshotCache) {
-              if (!dbPath.startsWith(prefix)) continue;
-              const name = dbPath.slice(prefix.length);
-              if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
+              const isExtra = extraPathSet.has(dbPath);
+              let sortKey: string;
+              if (isExtra) {
+                sortKey = dbPath;
+              } else {
+                if (!dbPath.startsWith(prefix)) continue;
+                const name = dbPath.slice(prefix.length);
+                if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
+                sortKey = name;
+              }
               if (snapshot.coveredSinceMs > windowStartMs) {
                 allCoverWindow = false;
                 break;
               }
               diskFiles.push({
                 path: dbPath,
-                name,
+                sortKey,
                 missingTables: snapshot.missingTables,
                 records: snapshot.records.filter((record) => record.timestampMs >= windowStartMs),
               });
             }
             if (allCoverWindow && diskFiles.length > 0) {
               diskFiles.sort((a, b) =>
-                a.name === "opencode.db"
+                a.sortKey === "opencode.db"
                   ? -1
-                  : b.name === "opencode.db"
+                  : b.sortKey === "opencode.db"
                     ? 1
-                    : a.name.localeCompare(b.name),
+                    : a.sortKey.localeCompare(b.sortKey),
               );
               const seen = new Set<string>();
               const dedupedFiles = diskFiles.map(({ path: filePath, records }) => ({
@@ -980,12 +1070,10 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               }
             }
           }
-          const result = yield* readOpenCodeUsage(
-            dir,
-            windowStartMs,
-            retentionCutoffMs,
-            stateDir === undefined ? undefined : { stateDir },
-          );
+          const result = yield* readOpenCodeUsage(dir, windowStartMs, retentionCutoffMs, {
+            ...(stateDir === undefined ? {} : { stateDir }),
+            ...(extraDatabasePaths.length === 0 ? {} : { extraDatabasePaths }),
+          });
           return {
             dir,
             files: result.missing && !result.error ? null : result.files,

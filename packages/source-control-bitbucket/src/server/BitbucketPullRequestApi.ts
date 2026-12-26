@@ -25,7 +25,7 @@ import type {
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
-import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
+import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 import {
   buildReviewThreads,
   decodeCommentsJson,
@@ -929,7 +929,7 @@ export const make = Effect.gen(function* () {
           decode: decodeStatusesJson,
           items: [],
           prepend: false,
-        }).pipe(Effect.map(sortChecks)),
+        }).pipe(Effect.map(dedupeChecks)),
       );
     }),
 

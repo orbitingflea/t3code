@@ -29,17 +29,21 @@ export interface NormalizedAzureDevOpsPullRequestRecord {
 const AzureDevOpsPullRequestSchema = Schema.Struct({
   pullRequestId: PositiveInt,
   title: TrimmedNonEmptyString,
-  url: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.NullOr(Schema.String)),
   repository: Schema.optional(
-    Schema.Struct({
-      name: Schema.optional(Schema.String),
-      webUrl: Schema.optional(Schema.String),
-      project: Schema.optional(
-        Schema.Struct({
-          name: Schema.optional(Schema.String),
-        }),
-      ),
-    }),
+    Schema.NullOr(
+      Schema.Struct({
+        name: Schema.optional(Schema.NullOr(Schema.String)),
+        webUrl: Schema.optional(Schema.NullOr(Schema.String)),
+        project: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              name: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
+        ),
+      }),
+    ),
   ),
   sourceRefName: GitRefName,
   targetRefName: GitRefName,
@@ -48,19 +52,23 @@ const AzureDevOpsPullRequestSchema = Schema.Struct({
     Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
   ),
   status: Schema.String,
-  isDraft: Schema.optional(Schema.Boolean),
+  isDraft: Schema.optional(Schema.NullOr(Schema.Boolean)),
   /** `az` prints `null` for a pull request from the same repo. */
   forkSource: Schema.optional(Schema.Unknown),
   creationDate: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
   closedDate: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
   _links: Schema.optional(
-    Schema.Struct({
-      web: Schema.optional(
-        Schema.Struct({
-          href: Schema.String,
-        }),
-      ),
-    }),
+    Schema.NullOr(
+      Schema.Struct({
+        web: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              href: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
+        ),
+      }),
+    ),
   ),
 });
 

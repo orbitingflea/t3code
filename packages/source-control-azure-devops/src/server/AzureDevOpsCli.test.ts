@@ -162,6 +162,63 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("decodes pull request list rows when az prints null for optional fields", () =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(
+        Effect.succeed(
+          processOutput(
+            JSON.stringify([
+              {
+                pullRequestId: 101,
+                title: "Handle nullable az fields",
+                url: "https://dev.azure.com/acme/proj/_apis/git/repositories/r1/pullRequests/101",
+                repository: {
+                  name: "repo",
+                  webUrl: null,
+                  project: { name: "proj" },
+                },
+                sourceRefName: "refs/heads/feat/nulls",
+                targetRefName: "refs/heads/main",
+                status: "active",
+                isDraft: null,
+                _links: null,
+              },
+              {
+                pullRequestId: 102,
+                title: "Null repository and url",
+                url: null,
+                repository: null,
+                sourceRefName: "refs/heads/feat/nulls",
+                targetRefName: "refs/heads/main",
+                status: "active",
+                isDraft: false,
+                _links: { web: null },
+              },
+            ]),
+          ),
+        ),
+      );
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const results = yield* az.listPullRequests({
+        cwd: "/repo",
+        headSelector: "feat/nulls",
+        state: "open",
+      });
+
+      assert.deepStrictEqual(
+        results.map((pr) => ({ number: pr.number, url: pr.url })),
+        [
+          {
+            number: 101,
+            url: "https://dev.azure.com/acme/proj/_git/repo/pullrequest/101",
+          },
+          { number: 102, url: "" },
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("looks up a project/repository path as that project's repository", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(

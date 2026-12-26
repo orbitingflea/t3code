@@ -21,8 +21,6 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
-import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
-
 /** Unknown enum values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
   /** Reviewer writes require UUIDs, not displayed handles. */
@@ -136,6 +134,8 @@ const RawStatusSchema = Schema.Struct({
   state: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
+  created_on: Schema.optional(Schema.NullOr(Schema.String)),
+  updated_on: Schema.optional(Schema.NullOr(Schema.String)),
   commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
 });
 
@@ -550,9 +550,14 @@ export function decodeCommitsJson(
   return Result.succeed({ items: commits.toReversed(), next: trimmed(decoded.success.next) });
 }
 
-export function decodeStatusesJson(
-  raw: string,
-): Result.Result<BitbucketPage<ProviderCheck>, DecodeFailure> {
+export function decodeStatusesJson(raw: string): Result.Result<
+  BitbucketPage<{
+    readonly check: ProviderCheck;
+    readonly workflowName: string | null;
+    readonly at: string | null;
+  }>,
+  DecodeFailure
+> {
   const decoded = decodePage(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
@@ -569,7 +574,7 @@ export function decodeStatusesJson(
     const name = trimmed(status.name) ?? trimmed(status.key);
     if (name === null) continue;
     const commit = trimmed(status.commit?.hash);
-    // Reruns reuse keys; later entries win. Keys distinguish same-named pipelines.
+    // Reruns reuse keys; newer or later entries win. Keys distinguish same-named pipelines.
     checks.push({
       check: {
         name,
@@ -580,10 +585,10 @@ export function decodeStatusesJson(
         ...(commit === null || !isCommitSha(commit) ? {} : { nativeId: commit }),
       },
       workflowName: trimmed(status.key),
-      at: null,
+      at: trimmed(status.updated_on) ?? trimmed(status.created_on),
     });
   }
-  return Result.succeed({ items: dedupeChecks(checks), next: trimmed(decoded.success.next) });
+  return Result.succeed({ items: checks, next: trimmed(decoded.success.next) });
 }
 
 export interface BitbucketPipeline {

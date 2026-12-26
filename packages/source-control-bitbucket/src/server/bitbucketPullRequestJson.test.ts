@@ -201,11 +201,15 @@ describe("decodeStatusesJson", () => {
     expect(decoded).toEqual({
       items: [
         {
-          name: "Pipeline - custom: check-version-and-pr",
-          status: "success",
-          description: null,
-          url: "https://bitbucket.org/acme/web/pipelines/results/8126",
-          nativeId: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
+          check: {
+            name: "Pipeline - custom: check-version-and-pr",
+            status: "success",
+            description: null,
+            url: "https://bitbucket.org/acme/web/pipelines/results/8126",
+            nativeId: "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93",
+          },
+          workflowName: "custom:check-version-and-pr",
+          at: null,
         },
       ],
       next: null,
@@ -215,7 +219,7 @@ describe("decodeStatusesJson", () => {
   it.each([["FAILED", "failure"]])("reads the %s build state as %s", (state, expected) => {
     const decoded = expectSuccess(decodeStatusesJson(page([{ name: "Pipeline", state }])));
 
-    expect(decoded.items[0]?.status).toBe(expected);
+    expect(decoded.items[0]?.check.status).toBe(expected);
   });
 });
 

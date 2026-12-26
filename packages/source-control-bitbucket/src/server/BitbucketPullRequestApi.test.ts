@@ -279,6 +279,65 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("deduplicates repeated build status keys across pages", () =>
+    Effect.gen(function* () {
+      const next = "https://api.bitbucket.org/2.0/statuses?page=2";
+      mockedRequest
+        .mockReturnValueOnce(
+          Effect.succeed(
+            response(
+              valuePage(
+                [
+                  {
+                    key: "ci/build",
+                    name: "CI",
+                    state: "FAILED",
+                    updated_on: "2026-07-01T10:00:00+00:00",
+                  },
+                  {
+                    key: "ci/lint",
+                    name: "Lint",
+                    state: "SUCCESSFUL",
+                    updated_on: "2026-07-01T10:05:00+00:00",
+                  },
+                ],
+                next,
+              ),
+            ),
+          ),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(
+            response(
+              valuePage([
+                {
+                  key: "ci/build",
+                  name: "CI",
+                  state: "SUCCESSFUL",
+                  updated_on: "2026-07-01T10:10:00+00:00",
+                },
+                {
+                  key: "ci/lint",
+                  name: "Lint",
+                  state: "FAILED",
+                  updated_on: "2026-07-01T10:01:00+00:00",
+                },
+              ]),
+            ),
+          ),
+        );
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const checks = yield* api.listChecks({ repository: "acme/web", number: 7 });
+
+      expect(checks.map((check) => [check.name, check.status])).toEqual([
+        ["CI", "success"],
+        ["Lint", "success"],
+      ]);
+      expect(callAt(1).url).toBe(next);
+    }),
+  );
+
   it.effect("posts a comment as a JSON document, so the body stays text", () =>
     Effect.gen(function* () {
       mockedRequest.mockReturnValue(Effect.succeed(response("{}")));
