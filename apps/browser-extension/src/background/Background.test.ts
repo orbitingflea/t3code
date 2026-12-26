@@ -946,3 +946,19 @@ it("blocks an agent tab's own navigation to the local network, not only what its
     }
   }
 });
+
+it.effect("renaming the browser keeps its detected appName and stable clientId in hello", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { hello: initial } = yield* pairAndConnect(worker);
+    assert.strictEqual(initial.appName, initial.browserName);
+
+    yield* worker.popup.SetBrowserName({ name: "Work" });
+    const reconnected = yield* Queue.take(worker.sockets);
+    const renamed = yield* nextMessage(reconnected, "hello");
+    assert.strictEqual(renamed.clientId, initial.clientId);
+    assert.strictEqual(renamed.browserName, "Work");
+    assert.strictEqual(renamed.named, true);
+    assert.strictEqual(renamed.appName, initial.appName);
+  }),
+);

@@ -274,13 +274,21 @@ const make = Effect.gen(function* () {
           Digest.sha256,
           new TextEncoder().encode(`${sessionId}\n${hello.clientId}`),
         )).slice(0, 16)}`;
+        const browserId = (yield* digest.digestHex(
+          Digest.sha256,
+          new TextEncoder().encode(`browser\n${hello.clientId}`),
+        )).slice(0, 32);
         // Agents find a browser by its name. The app's own name beats the extension's guess, which
         // cannot tell Chrome from a fork that presents itself as Chrome; a name the user chose beats both.
+        const detectedAppName = localAppName === undefined ? undefined : yield* localAppName;
         const appName =
-          hello.named === true || localAppName === undefined ? undefined : yield* localAppName;
+          detectedAppName ??
+          hello.appName ??
+          (hello.named === true ? undefined : hello.browserName);
+        const displayAppName = hello.named === true ? undefined : detectedAppName;
         const external = {
-          label: appName === undefined ? hello.label : `${appName} on ${hello.os}`,
-          browserName: appName ?? hello.browserName,
+          label: displayAppName === undefined ? hello.label : `${displayAppName} on ${hello.os}`,
+          browserName: displayAppName ?? hello.browserName,
           os: hello.os,
           loopbackShared: hello.loopbackShared === true,
         };
@@ -306,6 +314,8 @@ const make = Effect.gen(function* () {
               ...link,
               ...external,
               clientId,
+              browserId,
+              ...(appName === undefined ? {} : { appName }),
               connectionId: yield* Deferred.await(connected),
               sessionId,
               connectedAt: DateTime.formatIso(yield* DateTime.now),
