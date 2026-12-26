@@ -208,6 +208,8 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private target: Target | null = null;
   /** Where the session moves once the audio already recorded for `target` is sent there. */
   private nextTarget: Target | null = null;
+  private nextAllowFallback = true;
+  private prepareId = 0;
   private pendingMove: Promise<void> | null = null;
   private fsm: LiveVoiceStateMachine | null = null;
   private vadClient: LiveVoiceDetector | null = null;
@@ -366,7 +368,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.fsm = fsm;
       this.vadClient = vadClient;
       if (this.target.environmentId !== target.environmentId) {
-        this.prepareEnvironment(this.target.environmentId, fsm, generation);
+        this.prepareEnvironment(target);
       }
 
       if (mode === "spoken" && playback && this.deps.connectSpokenCall) {
@@ -481,6 +483,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     }
 
     this.nextTarget = next;
+    this.nextAllowFallback = true;
     this.publish({ ...this.snapshot, target: next, error: null });
     this.pendingMove ??= vadClient
       .flush()
@@ -499,30 +502,34 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
         this.target = target;
         if (this.capture) this.syncActiveSnapshot(generation);
         if (target.environmentId !== previous.environmentId) {
-          this.prepareEnvironment(target.environmentId, fsm, generation);
+          this.prepareEnvironment(this.nextAllowFallback ? previous : undefined);
         }
       });
     await this.pendingMove;
   }
 
-  private prepareEnvironment(
-    environmentId: EnvironmentId,
-    fsm: LiveVoiceStateMachine,
-    generation: number,
-  ): void {
+  private prepareEnvironment(fallback?: Target): void {
+    const { fsm, target, sessionGeneration: generation } = this;
     const signal = this.sessionAbort?.signal;
-    if (!signal) return;
+    if (!fsm || !target || !signal) return;
+    const prepareId = ++this.prepareId;
     const isCurrent = () =>
+      prepareId === this.prepareId &&
       generation === this.sessionGeneration &&
       this.fsm === fsm &&
-      this.target?.environmentId === environmentId;
+      this.shownTarget?.environmentId === target.environmentId;
     fsm.setEarlyChunkEnabled(false);
-    void this.deps.prepareEndpoint(environmentId, signal).then(
+    void this.deps.prepareEndpoint(target.environmentId, signal).then(
       (prepared) => {
         if (isCurrent()) fsm.setEarlyChunkEnabled(prepared?.earlyChunkSupported === true);
       },
       (error) => {
         if (!isCurrent()) return;
+        if (fallback) {
+          void this.retarget(fallback);
+          this.nextAllowFallback = false;
+          return;
+        }
         this.failSession(this.errorText(error, msg("Could not start live voice.")), generation);
       },
     );

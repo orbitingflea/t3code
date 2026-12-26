@@ -57,8 +57,8 @@ function frame(probability: number, value = 0.25): SileroVadFrame {
   return { pcm, speechProbability: probability };
 }
 
-function makeTarget(id = "thread-1"): LiveVoiceTarget {
-  const environmentId = EnvironmentId.make("env-1");
+function makeTarget(id = "thread-1", env = "env-1"): LiveVoiceTarget {
+  const environmentId = EnvironmentId.make(env);
   const threadId = ThreadId.make(id);
   return {
     environmentId,
@@ -286,6 +286,130 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.getSnapshot().hangingUp).toBe(true);
     await ended;
     expect(h.controller.getSnapshot()).toMatchObject({ phase: "idle", hangingUp: false });
+  });
+
+  it("moves back to the previous thread once when a followed environment fails to prepare", async () => {
+    const state: {
+      rejectBroken: ((error: Error) => void) | null;
+      failPrimary: boolean;
+      finishStartVad: ((bytes: Uint8Array) => void) | null;
+    } = {
+      rejectBroken: null,
+      failPrimary: false,
+      finishStartVad: null,
+    };
+    const h = createHarness({
+      prepareEndpoint: async (environmentId) => {
+        if (environmentId === EnvironmentId.make("env-broken")) {
+          if (state.rejectBroken === null) {
+            await new Promise<void>((_, reject) => {
+              state.rejectBroken = reject;
+            });
+          }
+          throw new Error("The environment is not connected.");
+        }
+        if (environmentId === EnvironmentId.make("env-1") && state.failPrimary) {
+          throw new Error("Primary environment disconnected.");
+        }
+        return { earlyChunkSupported: true };
+      },
+      dispatchVoiceTurn: async (input) => {
+        if (input.target.environmentId === EnvironmentId.make("env-broken")) {
+          throw new Error("The environment is not connected.");
+        }
+        h.sent.push(input);
+      },
+    });
+
+    const a = makeTarget("a", "env-1");
+    const broken = makeTarget("broken", "env-broken");
+
+    await h.controller.start(a);
+    await h.controller.retarget(broken);
+    await vi.waitFor(() => expect(state.rejectBroken).not.toBeNull());
+
+    h.emitSpeech(20, 0.9);
+    state.rejectBroken?.(new Error("The environment is not connected."));
+
+    await vi.waitFor(() => {
+      expect(h.controller.getSnapshot()).toMatchObject({
+        phase: "listening",
+        target: a,
+        error: null,
+      });
+      expect(h.drafted).toHaveLength(1);
+    });
+    expect(h.drafted[0]?.target.threadId).toBe(broken.threadId);
+    expect(h.captureStops()).toBe(0);
+
+    state.failPrimary = true;
+    await h.controller.retarget(broken);
+    await vi.waitFor(() => {
+      expect(h.controller.getSnapshot()).toMatchObject({
+        phase: "error",
+        target: a,
+        error: "Primary environment disconnected.",
+      });
+    });
+
+    const h2 = createHarness({
+      prepareEndpoint: async (environmentId) => {
+        if (environmentId === EnvironmentId.make("env-broken")) {
+          throw new Error("The environment is not connected.");
+        }
+        return { earlyChunkSupported: true };
+      },
+      fetchVadModel: () =>
+        new Promise<Uint8Array>((resolve) => {
+          state.finishStartVad = resolve;
+        }),
+    });
+    const starting = h2.controller.start(a);
+    await vi.waitFor(() => expect(h2.controller.getSnapshot().phase).toBe("preparing"));
+    await h2.controller.retarget(broken);
+    state.finishStartVad?.(Uint8Array.from([1, 2, 3]));
+    await starting;
+    await vi.waitFor(() => {
+      expect(h2.controller.getSnapshot()).toMatchObject({
+        phase: "listening",
+        target: a,
+        error: null,
+      });
+    });
+    await h2.controller.hangUp();
+
+    const revisit: { rejectFirst: ((error: Error) => void) | null } = { rejectFirst: null };
+    let revisitCalls = 0;
+    const h3 = createHarness({
+      prepareEndpoint: async (environmentId) => {
+        if (environmentId === EnvironmentId.make("env-revisit")) {
+          revisitCalls += 1;
+          if (revisitCalls === 1) {
+            await new Promise<void>((_, reject) => {
+              revisit.rejectFirst = reject;
+            });
+          }
+        }
+        return { earlyChunkSupported: true };
+      },
+    });
+    const a2 = makeTarget("a2", "env-1");
+    const b1 = makeTarget("b1", "env-revisit");
+    const b2 = makeTarget("b2", "env-revisit");
+    await h3.controller.start(a);
+    await h3.controller.retarget(b1);
+    await vi.waitFor(() => expect(revisit.rejectFirst).not.toBeNull());
+    await h3.controller.retarget(a2);
+    await h3.controller.retarget(b2);
+    revisit.rejectFirst?.(new Error("Stale connection reset."));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h3.controller.getSnapshot()).toMatchObject({
+      phase: "listening",
+      target: b2,
+      error: null,
+    });
+    await h3.controller.hangUp();
   });
 
   it("drains final audio on hangUp, keeps speech when draft attach fails, and isolates claim tokens", async () => {
