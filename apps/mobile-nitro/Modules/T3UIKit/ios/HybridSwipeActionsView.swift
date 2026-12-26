@@ -645,8 +645,10 @@ private final class SwipeGapClose: NSObject {
     self.giveUp = giveUp
     super.init()
     // An action that never removes the row (the list kept it) shows it again.
-    giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
-      guard let self else { return }
+    // The non-repeating timer holds self until it fires or is invalidated so the fallback still
+    // runs if tracked rows leave the list and stop the display link early.
+    giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { _ in
+      self.giveUpTimer = nil
       // Only while the row still waits here; a cell the list reused has nothing to give back.
       if self.landed || !self.giveUp(self) {
         self.finish()
@@ -691,7 +693,13 @@ private final class SwipeGapClose: NSObject {
       return false
     }
     if rows.isEmpty {
-      finish()
+      if to == 0 || landed {
+        finish()
+      } else {
+        // No rows left to move or observe; stop ticking and let giveUpTimer restore the host if needed.
+        link?.invalidate()
+        link = nil
+      }
       return
     }
     if !landed, rows.contains(where: { ($0.cell?.frame.minY ?? $0.top) != $0.top }) {
