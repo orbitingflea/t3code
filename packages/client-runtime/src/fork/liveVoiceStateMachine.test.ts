@@ -380,4 +380,47 @@ describe("LiveVoiceStateMachine", () => {
     expect(fsm.isPendingMute()).toBe(false);
     expect(fsm.getSnapshot().phase).toBe("muted");
   });
+
+  it("enforces maxUtteranceMs across repeated early splits and emits a final chunk (#1389)", () => {
+    const fsm = new LiveVoiceStateMachine({
+      utteranceIdPrefix: "sess",
+      maxUtteranceMs: 30_000,
+      earlyChunkFirstMinUtteranceMs: 12_000,
+      earlyChunkNextMinUtteranceMs: 12_000,
+      earlyChunkMinSpeechMs: 5_000,
+      earlyChunkMinPauseMs: 250,
+    });
+
+    expect(pushMany(fsm, 375, 0.9, 0.3)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.01)).toEqual([]);
+    const first = pushMany(fsm, 1, 0.9, 0.5);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      type: "send",
+      reason: "early_chunk",
+      chunkRole: "preliminary",
+      utteranceId: "sess-1",
+    });
+
+    expect(pushMany(fsm, 375, 0.9, 0.5)).toEqual([]);
+    expect(pushMany(fsm, 8, 0.05, 0.02)).toEqual([]);
+    const second = pushMany(fsm, 1, 0.9, 0.7);
+    expect(second).toHaveLength(1);
+    expect(second[0]).toMatchObject({
+      type: "send",
+      reason: "early_chunk",
+      chunkRole: "preliminary",
+      utteranceId: "sess-1",
+    });
+
+    const tail = pushMany(fsm, 175, 0.9, 0.7);
+    expect(tail).toHaveLength(1);
+    expect(tail[0]).toMatchObject({
+      type: "send",
+      reason: "max_duration",
+      chunkRole: "final",
+      utteranceId: "sess-1",
+    });
+    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+  });
 });

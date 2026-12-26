@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   SpokenCallUtteranceId,
   type SpokenCallInterruptReason,
@@ -571,6 +571,171 @@ describe("LiveVoiceSessionController", () => {
     await hangUpPromise;
   });
 
+  it("keeps capture paused during a pending mute flush across Escape and playback gate release (#1864)", async () => {
+    const vad: { emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null } = {
+      emitFrames: null,
+    };
+    const callbacks: {
+      playbackState:
+        | ((snapshot: {
+            readonly status: "idle" | "synthesizing" | "speaking";
+            readonly usesSystemVoice: boolean;
+            readonly queuedCount: number;
+            readonly error: string | null;
+          }) => void)
+        | null;
+    } = { playbackState: null };
+    let vadResets = 0;
+    let autoResolveFlush = false;
+    const pendingFlushes: Array<() => void> = [];
+
+    const h = createHarness({
+      micGateTailMs: 0,
+      connectSpokenCall: () => ({
+        setUserSpeaking: () => {},
+        reportPlayback: () => {},
+        dispose: () => {},
+      }),
+      createSpokenPlayback: ({ onStateChange }) => {
+        callbacks.playbackState = onStateChange;
+        return {
+          playUtterance: async () => ({ outcome: "completed", spokenSentenceCount: 1 }),
+          interrupt: () => 0,
+          notifySettingsChanged: () => {},
+          dispose: () => {},
+        };
+      },
+      createVadClient: async (options) => {
+        vad.emitFrames = options.onFrames;
+        return {
+          feedPcm: () => {},
+          flush: () =>
+            autoResolveFlush
+              ? Promise.resolve()
+              : new Promise<void>((resolve) => {
+                  pendingFlushes.push(resolve);
+                }),
+          reset: () => {
+            vadResets += 1;
+          },
+          dispose: () => {},
+        };
+      },
+    });
+
+    try {
+      await h.controller.start(makeTarget("thread-pending-mute-capture"), { mode: "spoken" });
+      expect(h.captureStarts()).toBe(1);
+
+      vad.emitFrames?.(Array.from({ length: 20 }, () => frame(0.9)));
+      h.controller.toggleMute();
+      h.controller.toggleMute();
+      expect(h.controller.cancelUtteranceToDraft()).toBe(true);
+      expect(h.captureStarts()).toBe(1);
+      h.controller.toggleMute();
+      const resetsBeforeFinalize1 = vadResets;
+      pendingFlushes.shift()?.();
+      await vi.waitFor(() => {
+        expect(vadResets).toBe(resetsBeforeFinalize1 + 1);
+      });
+      expect(h.controller.getSnapshot().phase).toBe("muted");
+      expect(h.captureStarts()).toBe(1);
+
+      h.controller.toggleMute();
+      expect(h.captureStarts()).toBe(2);
+
+      callbacks.playbackState?.({
+        status: "speaking",
+        usesSystemVoice: true,
+        queuedCount: 0,
+        error: null,
+      });
+      h.controller.toggleMute();
+      h.controller.toggleMute();
+      const resetsBeforeGateRelease = vadResets;
+      callbacks.playbackState?.({
+        status: "idle",
+        usesSystemVoice: false,
+        queuedCount: 0,
+        error: null,
+      });
+      expect(h.captureStarts()).toBe(2);
+      expect(vadResets).toBe(resetsBeforeGateRelease);
+      h.controller.toggleMute();
+      pendingFlushes.shift()?.();
+      await vi.waitFor(() => {
+        expect(vadResets).toBe(resetsBeforeGateRelease + 1);
+      });
+      expect(h.controller.getSnapshot().phase).toBe("muted");
+      expect(h.captureStarts()).toBe(2);
+    } finally {
+      autoResolveFlush = true;
+      for (const settle of pendingFlushes.splice(0)) settle();
+      await h.controller.hangUp();
+    }
+  });
+
+  it("drafts queued preliminary clips instead of sending them after Escape cancels the utterance (#1390)", async () => {
+    const dispatched: Array<
+      Parameters<LiveVoiceSessionDeps<LiveVoiceTarget>["dispatchVoiceTurn"]>[0]
+    > = [];
+    const pendingDispatches: Array<() => void> = [];
+    const h = createHarness({
+      dispatchVoiceTurn: (input) => {
+        dispatched.push(input);
+        return new Promise<void>((resolve) => {
+          pendingDispatches.push(resolve);
+        });
+      },
+    });
+
+    try {
+      await h.controller.start(makeTarget("thread-esc-preliminary"));
+
+      h.emitSpeech(20, 0.9);
+      h.emitSpeech(19, 0.05);
+      await vi.waitFor(() => {
+        expect(dispatched).toHaveLength(1);
+      });
+
+      h.emitSpeech(380, 0.9);
+      h.emitSpeech(8, 0.05);
+      h.emitSpeech(12, 0.9);
+      expect(h.controller.cancelUtteranceToDraft()).toBe(true);
+
+      pendingDispatches.shift()?.();
+      await vi.waitFor(() => {
+        for (const settle of pendingDispatches.splice(0)) settle();
+        expect(h.controller.getSnapshot().pendingSends).toBe(0);
+        expect(h.drafted).toHaveLength(2);
+      });
+      expect(dispatched).toHaveLength(1);
+      expect(h.drafted[0]!.wav.byteLength).toBeGreaterThan(h.drafted[1]!.wav.byteLength);
+
+      h.emitSpeech(380, 0.9);
+      h.emitSpeech(8, 0.05);
+      h.emitSpeech(1, 0.9);
+      await vi.waitFor(() => {
+        expect(dispatched).toHaveLength(2);
+      });
+      h.emitSpeech(470, 0.9);
+      h.emitSpeech(8, 0.05);
+      h.emitSpeech(12, 0.9);
+      expect(h.controller.cancelUtteranceToDraft()).toBe(true);
+      pendingDispatches.shift()?.();
+      await vi.waitFor(() => {
+        for (const settle of pendingDispatches.splice(0)) settle();
+        expect(h.controller.getSnapshot().pendingSends).toBe(0);
+        expect(h.drafted).toHaveLength(4);
+      });
+      expect(dispatched).toHaveLength(2);
+      expect(h.drafted[2]!.wav.byteLength).toBeGreaterThan(h.drafted[3]!.wav.byteLength);
+    } finally {
+      for (const settle of pendingDispatches.splice(0)) settle();
+      await h.controller.hangUp();
+    }
+  });
+
   it("refuses to attach or upload audio when a local draft moved to another environment (#1366)", () => {
     const envA = EnvironmentId.make("env-moved-a");
     const envB = EnvironmentId.make("env-moved-b");
@@ -892,9 +1057,7 @@ describe("LiveVoiceSessionController", () => {
             interactionMode: "default",
           }),
         },
-        messageId: "msg-runtime-sync" as Parameters<
-          LiveVoiceSessionDeps<LiveVoiceTarget>["dispatchVoiceTurn"]
-        >[0]["messageId"],
+        messageId: MessageId.make("msg-runtime-sync"),
         wav: null,
         selectedText: undefined,
       });

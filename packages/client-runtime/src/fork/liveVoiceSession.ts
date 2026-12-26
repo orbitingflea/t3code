@@ -620,21 +620,23 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     const fsm = this.fsm;
     const target = this.target;
     if (!fsm || !target || this.pendingHangUp) return false;
-    const { muted, phase } = fsm.getSnapshot();
+    const { muted, phase, activeUtteranceId } = fsm.getSnapshot();
     if (muted || (phase !== "speaking" && phase !== "checking_pause")) return false;
     const generation = this.sessionGeneration;
     this.abortPauseCheck();
+    if (activeUtteranceId !== null) this.recordSplitUtterance(activeUtteranceId, "failed");
     const actions = fsm.cancelToDraft();
     this.capture?.pause();
-    if (!this.micGatedForPlayback) {
+    if (!this.micGatedForPlayback && !fsm.isPendingMute()) {
       this.capture?.start();
     }
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
+    const pending = activeUtteranceId ? this.sendChains.get(scopedThreadKey(target)) : undefined;
     for (const action of actions) {
-      if (action.type === "draft") {
-        void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
-      }
+      if (action.type !== "draft") continue;
+      const draft = () => this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
+      void (pending ? pending.then(draft) : draft());
     }
     return true;
   }
@@ -755,7 +757,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.clearMicGateResumeTimer();
       if (!this.micGatedForPlayback) {
         this.micGatedForPlayback = true;
-        if (!this.fsm?.getSnapshot().muted) {
+        if (!this.fsm?.getSnapshot().muted && !this.fsm?.isPendingMute()) {
           this.capture?.pause();
           this.vadClient?.reset();
           this.resetLevels();
@@ -789,6 +791,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     if (!this.micGatedForPlayback) return;
     this.micGatedForPlayback = false;
     if (generation !== this.sessionGeneration || this.pendingHangUp) return;
+    if (this.fsm?.isPendingMute()) return;
     this.vadClient?.reset();
     if (this.fsm && !this.fsm.getSnapshot().muted) {
       this.capture?.start();
@@ -871,6 +874,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     utteranceId: string,
     state: ReadonlyArray<MessageId> | "failed",
   ): void {
+    if (this.splitUtterances.get(utteranceId) === "failed") return;
     this.splitUtterances.set(utteranceId, state);
     if (this.splitUtterances.size > 32) {
       const oldest = this.splitUtterances.keys().next().value;
