@@ -778,6 +778,37 @@ it("keeps the microphone claim of a recording restarted while the cancelled one 
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
 });
 
+it("keeps the stopping recorder's microphone claim when a waiting restart is cancelled", async () => {
+  setup({ destination: "env-a" });
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  let finishStop!: () => void;
+  mocks.recorderStop = new Promise((resolve) => {
+    finishStop = resolve;
+  });
+  const stopping = mocks.voice.stop();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("transcribing"));
+  await act(async () => mocks.voice.cancel());
+  const restarted = mocks.voice.start();
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("preparing"));
+
+  let claimed = false;
+  const takeover = claimVoiceMicrophone({ stop: () => {} }).then((release) => {
+    claimed = true;
+    return release;
+  });
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  const locks = await navigator.locks.query();
+  expect(claimed).toBe(false);
+  expect(locks.pending?.some((lock) => lock.name === "t3-voice-microphone")).toBe(true);
+
+  finishStop();
+  await Promise.all([stopping, restarted]);
+  const release = await takeover;
+  expect(claimed).toBe(true);
+  release?.();
+});
+
 it("does not re-render the recording editor for microphone levels", async () => {
   setup({ destination: THREAD_ENV });
   await using _screen = await render(<Probe />);
