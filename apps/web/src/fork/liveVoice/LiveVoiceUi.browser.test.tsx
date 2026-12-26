@@ -1105,6 +1105,50 @@ describe("Live voice UI", () => {
       expect(interrupts).toBe(2);
       await expect.element(screen.getByText("Listening")).toBeVisible();
 
+      await updateClientSettings({
+        ...getClientSettings(),
+        voiceCallPauseMicWhileSpeaking: false,
+      });
+      callbacks.playbackState?.({
+        status: "speaking",
+        usesSystemVoice: false,
+        queuedCount: 0,
+        error: null,
+      });
+      await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+      h.emitSpeech(4, 0.9);
+      expect(h.controller.getSnapshot().phase).toBe("speaking");
+      expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
+      const noiseOverlapEscape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      window.dispatchEvent(noiseOverlapEscape);
+      expect(noiseOverlapEscape.defaultPrevented).toBe(true);
+      expect(interrupts).toBe(3);
+      expect(h.drafted).toHaveLength(0);
+      expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
+      await expect.element(screen.getByText("Listening")).toBeVisible();
+
+      callbacks.playbackState?.({
+        status: "speaking",
+        usesSystemVoice: false,
+        queuedCount: 0,
+        error: null,
+      });
+      await expect.element(screen.getByText("Assistant speaking")).toBeVisible();
+      h.emitSpeech(6, 0.9);
+      h.emitSpeech(4, 0.05);
+      h.emitSpeech(6, 0.9);
+      h.emitSpeech(4, 0.05);
+      h.emitSpeech(6, 0.9);
+      expect(h.controller.getSnapshot().hasBufferedSpeech).toBe(true);
+      expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
+      const speechOverlapEscape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      window.dispatchEvent(speechOverlapEscape);
+      expect(speechOverlapEscape.defaultPrevented).toBe(true);
+      expect(interrupts).toBe(4);
+      expect(h.drafted).toHaveLength(1);
+      expect(h.controller.getSnapshot().assistantPlayback).toBe("idle");
+      await expect.element(screen.getByText("Listening")).toBeVisible();
+
       await screen.getByRole("button", { name: "Hang up live voice" }).click();
       await expect.element(screen.getByRole("button", { name: "Start voice call" })).toBeVisible();
     } finally {
