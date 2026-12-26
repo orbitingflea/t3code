@@ -3183,12 +3183,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ]),
           )
         : undefined;
-    // Nobody knows whether the turn took a steer that failed, so nothing passes it until the turn ends.
-    const pendingMessageIds = unread.flatMap((item) => {
-      if (item.type === "user_message") return [item.messageId];
-      const messageId = turnItemMessageIds?.get(item.id);
+    const itemMessageId = (item: OrchestrationV2TurnItem): MessageId | undefined =>
+      item.type === "user_message" ? item.messageId : turnItemMessageIds?.get(item.id);
+    // A steer the provider dropped or failed is not held by the turn, so nothing passes it until the turn ends.
+    const dropped = unread.flatMap((item) => {
+      const messageId =
+        (item.type === "user_message" || item.type === "notification") && item.steerDropped === true
+          ? itemMessageId(item)
+          : undefined;
       return messageId === undefined ? [] : [messageId];
-    });
+    })[0];
+    const pendingMessageIds =
+      dropped !== undefined
+        ? []
+        : unread.flatMap((item) => {
+            const messageId = itemMessageId(item);
+            return messageId === undefined ? [] : [messageId];
+          });
     const failed =
       pendingMessageIds.length === 0
         ? undefined
@@ -3198,7 +3209,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return {
       steer,
       line: readLine(projection, {
-        flight: steer?.messageId ?? failed?.[0],
+        flight: steer?.messageId ?? dropped ?? failed?.[0],
         turnItems: unread,
         ...(turnItemMessageIds === undefined ? {} : { turnItemMessageIds }),
         isPaused: (run) =>
@@ -9281,6 +9292,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pendingItem.runId === command.steerFollowUpOfRunId &&
             pendingItem.status === "pending"
           ) {
+            const { steerDropped: _, ...basePendingItem } = pendingItem;
             yield* emit(
               events,
               command,
@@ -9290,7 +9302,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: pendingItem.runId,
               ...(pendingItem.nodeId === null ? {} : { nodeId: pendingItem.nodeId }),
               occurredAt: now,
-              payload: { ...pendingItem, status: "cancelled", completedAt: now, updatedAt: now },
+              payload: {
+                ...basePendingItem,
+                status: "cancelled",
+                completedAt: now,
+                updatedAt: now,
+              },
             });
           }
         }
@@ -10732,6 +10749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: message,
       });
       if (existingItem?.type === "user_message") {
+        const { steerDropped: _, ...baseExistingItem } = existingItem;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: command.threadId,
@@ -10740,7 +10758,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            ...existingItem,
+            ...baseExistingItem,
             runId,
             nodeId: rootNodeId,
             providerThreadId: queuedProviderThread.id,
