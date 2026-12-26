@@ -25,17 +25,16 @@ const ACTIVE_WINDOW_MS = 15_000;
 const REFRESH_WAIT = "5 seconds";
 const UNSUPPORTED_REASON = "System monitor is only supported on Linux hosts.";
 
-export interface HostMonitorShape {
-  readonly getSnapshot: (
-    input: GetHostMonitorSnapshotInput,
-  ) => Effect.Effect<GetHostMonitorSnapshotResult>;
-}
+export class HostMonitorService extends Context.Service<
+  HostMonitorService,
+  {
+    readonly getSnapshot: (
+      input: GetHostMonitorSnapshotInput,
+    ) => Effect.Effect<GetHostMonitorSnapshotResult>;
+  }
+>()("t3/fork/hostMonitor/HostMonitorService") {}
 
-export class HostMonitorService extends Context.Service<HostMonitorService, HostMonitorShape>()(
-  "t3/fork/hostMonitor/HostMonitorService",
-) {}
-
-const unavailable: HostMonitorShape = {
+const unavailable: HostMonitorService["Service"] = {
   getSnapshot: () => Effect.succeed({ kind: "unavailable", reason: UNSUPPORTED_REASON }),
 };
 
@@ -94,27 +93,25 @@ export const makeWithSampler = Effect.fn("HostMonitorService.make")(function* (o
     Effect.forkScoped,
   );
 
-  const getSnapshot: HostMonitorShape["getSnapshot"] = Effect.fnUntraced(function* (input) {
-    lastRequestMs = nowMs();
-    if (state.processes !== null && processesOlderThan(2 * SAMPLE_INTERVAL_MS)) {
-      // The scan outlives this request, so concurrent callers share it and a slow disk only
-      // delays the answer.
-      const refresh = yield* runSample(sampleProcessesOlderThan(2 * SAMPLE_INTERVAL_MS)).pipe(
-        Effect.forkIn(scope),
-      );
-      yield* Fiber.await(refresh).pipe(Effect.timeoutOption(REFRESH_WAIT));
-    }
-    if (input.sinceVersion === state.version) {
-      return { kind: "unchanged", version: state.version };
-    }
-    const snapshot = toHostMonitorSnapshot(state, {
-      sampleIntervalMs: SAMPLE_INTERVAL_MS,
-      serverPid: options.serverPid,
-    });
-    return snapshot === null ? { kind: "warmingUp" } : { kind: "snapshot", snapshot };
+  return HostMonitorService.of({
+    getSnapshot: Effect.fnUntraced(function* (input) {
+      lastRequestMs = nowMs();
+      if (state.processes !== null && processesOlderThan(2 * SAMPLE_INTERVAL_MS)) {
+        const refresh = yield* runSample(sampleProcessesOlderThan(2 * SAMPLE_INTERVAL_MS)).pipe(
+          Effect.forkIn(scope),
+        );
+        yield* Fiber.await(refresh).pipe(Effect.timeoutOption(REFRESH_WAIT));
+      }
+      if (input.sinceVersion === state.version) {
+        return { kind: "unchanged", version: state.version };
+      }
+      const snapshot = toHostMonitorSnapshot(state, {
+        sampleIntervalMs: SAMPLE_INTERVAL_MS,
+        serverPid: options.serverPid,
+      });
+      return snapshot === null ? { kind: "warmingUp" } : { kind: "snapshot", snapshot };
+    }),
   });
-
-  return HostMonitorService.of({ getSnapshot });
 });
 
 const make = Effect.gen(function* () {

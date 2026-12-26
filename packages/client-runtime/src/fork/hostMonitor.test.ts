@@ -6,14 +6,15 @@ import {
   flattenFocusedProcessTree,
   flattenGroupedProcessList,
   flattenProcessList,
-  formatCgroupLabels,
   formatDuration,
   pressureLevel,
-  resolveSnapshotReceivedAt,
   splitCommandDisplay,
-  type FocusedTreeOptions,
-  type ProcessListOptions,
 } from "./hostMonitor.ts";
+import { formatCgroupLabels } from "./hostMonitorLabels.ts";
+import { resolveSnapshotReceivedAt } from "./hostMonitorView.ts";
+
+type ProcessListOptions = Parameters<typeof flattenProcessList>[1];
+type FocusedTreeOptions = Parameters<typeof flattenFocusedProcessTree>[1];
 
 function triplet(live: number | null, ewma30s = live, ewma5m = live) {
   return { live, ewma30s, ewma5m };
@@ -418,20 +419,15 @@ describe("formatting helpers", () => {
   });
 
   it("keeps snapshot arrival time across unchanged polls and cloned objects", () => {
-    const first = resolveSnapshotReceivedAt(null, { version: 1, sampledAt: 1_000 }, 10_000);
-    expect(first).toEqual({ version: 1, sampledAt: 1_000, receivedAt: 10_000 });
-    const unchanged1 = resolveSnapshotReceivedAt(first, { version: 1, sampledAt: 1_000 }, 12_000);
-    expect(unchanged1.receivedAt).toBe(10_000);
-    const second = resolveSnapshotReceivedAt(unchanged1, { version: 2, sampledAt: 4_000 }, 13_000);
-    expect(second).toEqual({ version: 2, sampledAt: 4_000, receivedAt: 13_000 });
-    const unchanged2 = resolveSnapshotReceivedAt(second, { version: 2, sampledAt: 4_000 }, 30_000);
-    expect(unchanged2.receivedAt).toBe(13_000);
-    const restarted = resolveSnapshotReceivedAt(
-      unchanged2,
-      { version: 1, sampledAt: 35_000 },
+    const snapshot = { version: 1, sampledAt: 1_000 };
+    const first = { snapshot, receivedAt: resolveSnapshotReceivedAt(null, snapshot, 10_000) };
+    expect(first.receivedAt).toBe(10_000);
+    expect(resolveSnapshotReceivedAt(first, { ...snapshot }, 12_000)).toBe(10_000);
+    expect(resolveSnapshotReceivedAt({ snapshot, receivedAt: 0 }, snapshot, 12_000)).toBe(12_000);
+    expect(resolveSnapshotReceivedAt(first, { ...snapshot, version: 2 }, 13_000)).toBe(13_000);
+    expect(resolveSnapshotReceivedAt(first, { ...snapshot, sampledAt: 35_000 }, 36_000)).toBe(
       36_000,
     );
-    expect(restarted).toEqual({ version: 1, sampledAt: 35_000, receivedAt: 36_000 });
   });
 });
 

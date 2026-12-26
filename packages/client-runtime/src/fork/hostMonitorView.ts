@@ -56,6 +56,21 @@ export type HostMonitorView =
       readonly stale: boolean;
     });
 
+type SnapshotIdentity = Pick<HostMonitorSnapshot, "version" | "sampledAt">;
+
+export function resolveSnapshotReceivedAt(
+  previous: { readonly snapshot: SnapshotIdentity; readonly receivedAt: number } | null,
+  snapshot: SnapshotIdentity,
+  observedAt: number,
+): number {
+  return previous !== null &&
+    previous.receivedAt > 0 &&
+    previous.snapshot.version === snapshot.version &&
+    previous.snapshot.sampledAt === snapshot.sampledAt
+    ? previous.receivedAt
+    : observedAt;
+}
+
 /** Whether `shown` may be out of date: the latest poll failed or the sampler stopped. */
 export function isSnapshotStale(
   shown: ReceivedSnapshot,
@@ -83,7 +98,7 @@ export function resolveShownSnapshot(input: {
   const shown = paused ? held : live;
   // A failed first request has no snapshot to show; polling keeps retrying behind this text.
   if (input.unreadable || (shown === null && view.stale)) {
-    return { shown, unavailableText: HOST_MONITOR_UNAVAILABLE_TEXT };
+    return { shown: null, unavailableText: HOST_MONITOR_UNAVAILABLE_TEXT };
   }
   return { shown, unavailableText: view.status === "unavailable" ? view.reason : null };
 }

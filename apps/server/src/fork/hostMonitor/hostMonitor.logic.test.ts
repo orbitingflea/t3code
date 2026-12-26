@@ -75,6 +75,16 @@ describe("host monitor state", () => {
     expect(snapshot.history).toHaveLength(1);
   });
 
+  it("resumes memory averages after a missing total", () => {
+    const missing = vitalsAt(processesAt(warm, 3_000, []), 6_000, {
+      memory: { totalBytes: 0, availableBytes: 0, activeBytes: null, cacheBytes: null },
+    });
+    expect(snapshotOf(missing).memoryUsedBytes).toEqual(unknown);
+    const recovered = snapshotOf(vitalsAt(missing, 9_000));
+    expect(recovered.history.at(-2)?.memoryUsedFraction).toEqual(unknown);
+    expect(recovered.history.at(-1)?.memoryUsedFraction).toEqual(steady(0.6));
+  });
+
   it("averages by elapsed time, so uneven intervals do not bias a steady load", () => {
     let state = warm;
     for (const monoMs of [0, 3_000, 33_000, 36_000]) {

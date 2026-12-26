@@ -155,7 +155,8 @@ export function addVitals(
   const before = previous?.sample;
   const dtMs = before === undefined ? 0 : sample.monoMs - before.monoMs;
   const { totalBytes, availableBytes } = sample.memory;
-  const usedBytes = availableBytes === null ? null : totalBytes - availableBytes;
+  const usedBytes =
+    totalBytes === 0 || availableBytes === null ? null : totalBytes - availableBytes;
 
   const metrics = {
     cpuTotal: stepMetric(

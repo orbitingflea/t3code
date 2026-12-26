@@ -49,6 +49,7 @@ const fakeHost = Effect.gen(function* () {
     "proc/1/status": "Name:\tinit\nUid:\t0\t0\t0\t0\nVmRSS:\t      12 kB\n",
     "proc/1/cgroup": "0::/user.slice\n",
     "proc/4/stat": statLine(4, "kworker", 2, 1, PF_KTHREAD),
+    "proc/5/stat": statLine(5, "broken", 1, 1).replace(")", ""),
     "proc/50/stat": statLine(50, "a) b (c", 1, 50_000),
     "proc/50/status": "Uid:\t4242\t0\t0\t0\n",
     "proc/50/cmdline": "python3\0-m\0pytest\0",
