@@ -473,7 +473,7 @@ describe("previewPositionStorage", () => {
       scrollTop: 200,
       handledRevealKey: "0:40",
     });
-    expect(deserialize({ scrollTop: -1, handledRevealKey: null })).toBeUndefined();
+    expect(deserialize({ scrollTop: -1, handledRevealKey: "12:40" })).toBeUndefined();
   });
 
   it("keeps a table's handled reveal in memory only", () => {
