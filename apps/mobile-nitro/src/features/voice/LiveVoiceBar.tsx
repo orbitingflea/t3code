@@ -5,6 +5,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -65,7 +66,16 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
     phase === "sending" ||
     assistantPlayback === "synthesizing";
   return (
-    <View layout={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 4 }}>
+    <GlassSurface
+      cornerRadius={ACTION / 2}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        minHeight: ACTION,
+        paddingLeft: 16,
+        paddingRight: 4,
+      }}
+    >
       <View layout={{ width: ICON, height: ICON, marginRight: 8 }}>
         {hasError ? (
           <Icon name="exclamationmark.circle" size={ICON} color={theme.danger} />
@@ -83,7 +93,7 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
         fontSize={14}
         color={hasError ? theme.danger : theme.foreground}
         numberOfLines={hasError ? 3 : 1}
-        layout={{ flex: 1 }}
+        layout={{ flex: 1, paddingTop: 8, paddingBottom: 8 }}
       >
         {liveVoiceStatusLabel(snapshot, m)}
       </Text>
@@ -120,6 +130,6 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
           tone="danger"
         />
       )}
-    </View>
+    </GlassSurface>
   );
 }
