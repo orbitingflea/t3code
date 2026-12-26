@@ -233,34 +233,36 @@ describe("fork/workerThreadPrune/sealedWorkerThreads", () => {
         const sql = yield* SqlClient.SqlClient;
 
         // 1. Disallowed write (message.updated) on sealed worker fails loudly with PrunedWorkerHistoryError.
-        const msgErr = yield* sink
-          .write({
-            events: [
-              {
-                id: EventId.make("ev:revive-msg"),
-                type: "message.updated",
-                threadId: workerId,
-                occurredAt: at(NOW),
-                payload: {
-                  createdBy: "user",
-                  creationSource: "web",
-                  id: MessageId.make("msg:revive"),
-                  threadId: workerId,
-                  runId: null,
-                  nodeId: null,
-                  role: "user",
-                  text: "should fail",
-                  attachments: [],
-                  streaming: false,
-                  createdAt: at(NOW),
-                  updatedAt: at(NOW),
-                },
-              },
-            ],
-          })
-          .pipe(Effect.flip);
-        assert.instanceOf(msgErr, PrunedWorkerHistoryError);
-        assert.strictEqual(msgErr.threadId, workerId);
+        const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          {
+            id: EventId.make("ev:revive-msg"),
+            type: "message.updated",
+            threadId: workerId,
+            occurredAt: at(NOW),
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: MessageId.make("msg:revive"),
+              threadId: workerId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              text: "should fail",
+              attachments: [],
+              streaming: false,
+              createdAt: at(NOW),
+              updatedAt: at(NOW),
+            },
+          },
+        ];
+        for (const write of [
+          sink.write({ events }),
+          sink.writeWithEffects({ events, effects: [] }),
+        ]) {
+          const msgErr = yield* Effect.flip(write);
+          assert.instanceOf(msgErr, PrunedWorkerHistoryError);
+          assert.strictEqual(msgErr.threadId, workerId);
+        }
 
         // 2. Disallowed effect on sealed worker fails loudly.
         const effErr = yield* sink
