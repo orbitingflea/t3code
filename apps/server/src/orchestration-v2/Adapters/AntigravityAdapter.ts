@@ -570,13 +570,13 @@ export function makeAntigravityAcpAdapterFlavor(
               }),
             ),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId }) =>
-            profileDirectory === undefined
-              ? Effect.succeed([])
-              : readAntigravityDetachedChildrenAtWork({
-                  profileDirectory,
-                  rootSessionId: sessionId,
-                }),
+          outlivingSubagentsAtWork: ({ sessionId, runtime }) =>
+            Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
+              readAntigravityDetachedChildrenAtWork({
+                profileDirectory,
+                rootSessionId: sessionId,
+              }),
+            ),
           readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
             function* ({ sessionId, runtime, ...input }) {
               const transcript = yield* readAntigravitySubagentTranscript({

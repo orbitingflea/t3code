@@ -71,7 +71,7 @@ const layerSession = Layer.mergeAll(
 
 describe("AntigravityAdapter bound runtime state and session state", () => {
   it.effect(
-    "routes all 6 live hooks through bound runtime state and memoizes session state writes",
+    "routes all 7 live hooks through bound runtime state and memoizes session state writes",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -237,7 +237,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         });
         assert.deepEqual(readAntigravityRuntimeState(wrappedRuntime), boundState);
 
-        // Verify all 6 live hooks read from wrappedRuntime's boundState.
+        // Verify all 7 live hooks read from wrappedRuntime's boundState.
         const epoch = yield* wrappedFlavor.readPromptHistoryEpoch!(
           sessionId,
           undefined,
@@ -257,6 +257,21 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
             runtime: wrappedRuntime,
           }),
           { atWork: ["call_bound"], parked: [], ended: [] },
+        );
+        assert.deepEqual(
+          yield* wrappedFlavor.outlivingSubagentsAtWork!({
+            sessionId,
+            runtime: wrappedRuntime,
+          }),
+          [
+            {
+              nativeTaskId: "call_bound",
+              childSessionId: childId,
+              title: "Bound Worker",
+              prompt: "Check bound",
+              parked: false,
+            },
+          ],
         );
         const transcript = yield* wrappedFlavor.readSubagentTranscript!({
           sessionId,
@@ -808,6 +823,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         assert.isUndefined(profileless.watchPromptOutcome);
         assert.isUndefined(profileless.readPromptHistoryEpoch);
         assert.isUndefined(profileless.subagentsOutlivingPrompt);
+        assert.isUndefined(profileless.outlivingSubagentsAtWork);
         assert.isUndefined(profileless.toolMayChangeOutlivingSubagents);
         assert.isUndefined(profileless.readSubagentTranscript);
         assert.isUndefined(profileless.hasPendingReply);
@@ -826,6 +842,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
         assert.isDefined(runtimeStateOnly.watchPromptOutcome);
         assert.isDefined(runtimeStateOnly.readPromptHistoryEpoch);
         assert.isDefined(runtimeStateOnly.subagentsOutlivingPrompt);
+        assert.isDefined(runtimeStateOnly.outlivingSubagentsAtWork);
         assert.isDefined(runtimeStateOnly.toolMayChangeOutlivingSubagents);
         assert.isDefined(runtimeStateOnly.readSubagentTranscript);
         assert.isDefined(runtimeStateOnly.hasPendingReply);
