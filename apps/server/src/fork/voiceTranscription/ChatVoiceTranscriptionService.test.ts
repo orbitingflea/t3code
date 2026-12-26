@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
@@ -25,6 +26,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -63,6 +65,10 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { buildAntigravityModelsFromSession } from "../../provider/AntigravityProvider.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as ChatVoiceTranscriptCommands from "./ChatVoiceTranscriptCommands.ts";
 import { antigravityModelSupportsAudioInput } from "@t3tools/shared/fork/voiceTranscription";
 import {
   VOICE_TRANSCRIPTION_MAX_RETRIES,
@@ -1356,6 +1362,249 @@ it.effect(
           assert.strictEqual(
             delivered.message.text,
             `The first half\n\n${LIVE_VOICE_FINALIZE_ONLY_TEXT}`,
+          );
+        }
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "preserves steering delivery status and completed transcripts across concurrent commits",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-steer-race-" });
+      const threadId = ThreadId.make("thread-voice-steer-race");
+      const projectId = ProjectId.make("project-voice-steer-race");
+      const baseLayer = makeBaseLayer("voice-steer-race", baseDir);
+      const layer = ProviderEventIngestor.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            ProviderInstanceRegistry.layerEmpty,
+            GitVcsDriver.layer,
+          ),
+        ),
+        Layer.provideMerge(baseLayer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:voice-steer-race:start"),
+          threadId,
+          messageId: MessageId.make("msg-voice-steer-race-start"),
+          text: "Start turn",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const activeRun = runs[0]!;
+        assert.isNotNull(activeRun.rootNodeId);
+        const providerSessionId = ProviderSessionId.make("provider-session:voice-steer-race");
+        const driver = ProviderDriverKind.make("codex");
+
+        const seedPendingSteerVoice = Effect.fn("voiceSteerRace.seedPendingSteerVoice")(function* (
+          suffix: string,
+        ) {
+          const messageId = MessageId.make(`msg-voice-steer-race-${suffix}`);
+          const att = makeVoiceAttachment(`att-voice-steer-race-${suffix}`);
+          const now = yield* DateTime.now;
+          const nowIso = DateTime.formatIso(now);
+          const pendingVoiceTranscripts = {
+            [att.id]: { status: "pending" as const, updatedAt: nowIso },
+          };
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`evt:voice-steer-race:msg:${suffix}`),
+                type: "message.updated",
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId!,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: messageId,
+                  threadId,
+                  runId: activeRun.id,
+                  nodeId: activeRun.rootNodeId!,
+                  role: "user",
+                  text: "",
+                  attachments: [att],
+                  voiceTranscripts: pendingVoiceTranscripts,
+                  streaming: false,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`evt:voice-steer-race:item:${suffix}`),
+                type: "turn-item.updated",
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId!,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: IdAllocator.derive.userTurnItem({ messageId }),
+                  threadId,
+                  runId: activeRun.id,
+                  nodeId: activeRun.rootNodeId!,
+                  providerThreadId: activeRun.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 200,
+                  status: "pending",
+                  title: null,
+                  startedAt: now,
+                  completedAt: null,
+                  updatedAt: now,
+                  type: "user_message",
+                  messageId,
+                  inputIntent: "steer",
+                  text: "",
+                  attachments: [att],
+                  voiceTranscripts: pendingVoiceTranscripts,
+                },
+              },
+            ],
+          });
+          return { messageId, att };
+        });
+
+        {
+          const { messageId, att } = yield* seedPendingSteerVoice("transcript-second");
+          const planned: Array<OrchestrationV2DomainEvent> = [];
+          let eventCounter = 0;
+          yield* ChatVoiceTranscriptCommands.dispatchChatVoiceTranscriptCommand({
+            command: {
+              type: "thread.voice-transcript.apply",
+              commandId: CommandId.make("cmd:voice-steer-race:apply-1"),
+              threadId,
+              messageId,
+              attachmentId: att.id,
+              outcome: { status: "completed", transcript: "Delivered steer transcript" },
+            },
+            projectionStore: projections,
+            emit: (event) =>
+              Effect.sync(() => {
+                eventCounter += 1;
+                planned.push({
+                  ...event,
+                  id: EventId.make(`evt:voice-steer-race:planned:${eventCounter}`),
+                });
+              }),
+            onProjectionError: (cause) =>
+              new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+          });
+
+          const steerStored = yield* ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: instanceId,
+            threadId,
+            runId: activeRun.id,
+            nodeId: activeRun.rootNodeId!,
+            event: {
+              type: "steer.updated",
+              driver,
+              threadId,
+              runId: activeRun.id,
+              messageId,
+              status: "completed",
+              atPromptStart: true,
+            },
+          });
+          const deliveredOrdinal =
+            steerStored[0]?.event.type === "turn-item.updated"
+              ? steerStored[0].event.payload.ordinal
+              : undefined;
+          assert.isDefined(deliveredOrdinal);
+
+          yield* eventSink.commitCommand({
+            commandId: CommandId.make("cmd:voice-steer-race:apply-1"),
+            threadId,
+            commandType: "thread.voice-transcript.apply",
+            acceptedAt: yield* DateTime.now,
+            events: planned,
+            effects: [],
+          });
+
+          const item = yield* projections.getTurnItem({
+            threadId,
+            itemId: IdAllocator.derive.userTurnItem({ messageId }),
+          });
+          assert(item?.type === "user_message");
+          assert.strictEqual(item.status, "completed");
+          assert.isNotNull(item.completedAt);
+          assert.strictEqual(item.ordinal, deliveredOrdinal);
+          assert.strictEqual(item.voiceTranscripts?.[att.id]?.status, "completed");
+          assert.strictEqual(
+            item.voiceTranscripts?.[att.id]?.transcript,
+            "Delivered steer transcript",
+          );
+        }
+
+        {
+          const { messageId, att } = yield* seedPendingSteerVoice("steer-second");
+          const steerEvents = yield* ingestor.normalize({
+            providerSessionId,
+            providerInstanceId: instanceId,
+            threadId,
+            runId: activeRun.id,
+            nodeId: activeRun.rootNodeId!,
+            event: {
+              type: "steer.updated",
+              driver,
+              threadId,
+              runId: activeRun.id,
+              messageId,
+              status: "completed",
+              atPromptStart: true,
+            },
+          });
+          assert.strictEqual(steerEvents.length, 1);
+
+          yield* orchestrator.dispatch({
+            type: "thread.voice-transcript.apply",
+            commandId: CommandId.make("cmd:voice-steer-race:apply-2"),
+            threadId,
+            messageId,
+            attachmentId: att.id,
+            outcome: { status: "completed", transcript: "Completed before steer commit" },
+          });
+
+          yield* eventSink.write({
+            moveTurnItemToEnd: IdAllocator.derive.userTurnItem({ messageId }),
+            events: steerEvents,
+          });
+
+          const item = yield* projections.getTurnItem({
+            threadId,
+            itemId: IdAllocator.derive.userTurnItem({ messageId }),
+          });
+          assert(item?.type === "user_message");
+          assert.strictEqual(item.status, "completed");
+          assert.isNotNull(item.completedAt);
+          assert.strictEqual(item.voiceTranscripts?.[att.id]?.status, "completed");
+          assert.strictEqual(
+            item.voiceTranscripts?.[att.id]?.transcript,
+            "Completed before steer commit",
           );
         }
       }).pipe(Effect.provide(layer));
