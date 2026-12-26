@@ -7,8 +7,6 @@ import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStor
 import { reconcileSplit } from "../rightPanelSplit/splitLayout.logic";
 import { type TreeChatPanelStatus, useTreeChatPanelStatus } from "./treeChatCapabilityRead";
 
-export { type TreeChatPanelStatus, useTreeChatPanelStatus } from "./treeChatCapabilityRead";
-
 export function filterDisabledTreeChatSurfaces(
   surfaces: readonly RightPanelSurface[],
   status: TreeChatPanelStatus,

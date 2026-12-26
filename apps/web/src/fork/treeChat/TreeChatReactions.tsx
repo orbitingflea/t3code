@@ -91,8 +91,6 @@ export function TreeChatReactionBar(props: {
                   data-reacted={group.userReacted ? "true" : "false"}
                   aria-pressed={group.userReacted}
                   aria-label={label}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onMouseUp={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
                     props.onToggleReaction(props.nodeId, group.emoji, !group.userReacted);
@@ -178,8 +176,6 @@ export function TreeChatReactionPicker(props: {
                 data-emoji={emoji}
                 aria-pressed={active}
                 aria-label={`React with ${emoji}`}
-                onPointerDown={(event) => event.stopPropagation()}
-                onMouseUp={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation();
                   props.onToggleReaction(props.nodeId, emoji, !active);

@@ -106,30 +106,27 @@ export function patchTreeChatViewState(
   patch: Partial<TreeChatThreadViewState>,
 ): void {
   updateScopeState(scopeKey, (current) => {
-    const composerByNodeId =
-      patch.composerByNodeId === undefined
-        ? current.composerByNodeId
-        : Object.keys(patch.composerByNodeId).length === 0
-          ? EMPTY_COMPOSERS
-          : patch.composerByNodeId;
-    const next: TreeChatThreadViewState = { ...current, ...patch, composerByNodeId };
-    const same =
-      next.camera.x === current.camera.x &&
-      next.camera.y === current.camera.y &&
-      next.camera.zoom === current.camera.zoom &&
-      next.framedCardWidth === current.framedCardWidth &&
-      next.focusedNodeId === current.focusedNodeId &&
-      next.composerByNodeId === current.composerByNodeId &&
-      next.draftByNodeId === current.draftByNodeId &&
-      next.rootComposerOpen === current.rootComposerOpen &&
-      next.rootDraft === current.rootDraft &&
-      next.hideResolved === current.hideResolved;
-    return same ? current : next;
+    const normalizedPatch: Partial<TreeChatThreadViewState> =
+      patch.composerByNodeId !== undefined && Object.keys(patch.composerByNodeId).length === 0
+        ? { ...patch, composerByNodeId: EMPTY_COMPOSERS }
+        : patch;
+    const changed = (
+      Object.keys(normalizedPatch) as ReadonlyArray<keyof TreeChatThreadViewState>
+    ).some((key) => {
+      const nextVal = normalizedPatch[key];
+      if (nextVal === undefined) return false;
+      if (key === "camera") {
+        const nextCam = nextVal as TreeChatCameraState;
+        return (
+          nextCam.x !== current.camera.x ||
+          nextCam.y !== current.camera.y ||
+          nextCam.zoom !== current.camera.zoom
+        );
+      }
+      return nextVal !== current[key];
+    });
+    return changed ? { ...current, ...normalizedPatch } : current;
   });
-}
-
-export function updateTreeChatViewCamera(scopeKey: string, camera: TreeChatCameraState): void {
-  patchTreeChatViewState(scopeKey, { camera });
 }
 
 export function openTreeChatComposer(
@@ -203,10 +200,6 @@ export function updateTreeChatViewDraft(scopeKey: string, nodeId: string, draft:
     const draftByNodeId = applyDraftValue(current.draftByNodeId, nodeId, draft);
     return draftByNodeId === current.draftByNodeId ? current : { ...current, draftByNodeId };
   });
-}
-
-export function updateTreeChatViewRootDraft(scopeKey: string, rootDraft: string): void {
-  patchTreeChatViewState(scopeKey, { rootDraft });
 }
 
 export function pruneTreeChatViewNodes(

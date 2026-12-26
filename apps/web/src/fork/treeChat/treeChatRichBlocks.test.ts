@@ -6,7 +6,6 @@ import {
   parseDiffFenceBlock,
   parseTreeChatRichBlock,
   partitionTreeChatMarkdown,
-  summarizeRichFenceForPreview,
 } from "./treeChatRichBlocks";
 
 describe("parseTreeChatRichBlock", () => {
@@ -45,7 +44,7 @@ describe("parseTreeChatRichBlock", () => {
     );
     expect(line?.type).toBe("line-chart");
     if (line?.type === "line-chart") {
-      expect(line.xLabels).toEqual(["10%", "40%", "100%"]);
+      expect(line.xLabelItems.map((item) => item.label)).toEqual(["10%", "40%", "100%"]);
       expect(line.series[0]?.values).toEqual([12, 15, 16]);
     }
 
@@ -83,7 +82,6 @@ describe("parseTreeChatRichBlock", () => {
         { id: "a", label: "Markdown", sub: "Fenced spec" },
         { id: "b", label: "SVG Card", sub: undefined },
       ],
-      edges: [["a", "b"]],
       edgeItems: [{ key: "edge-0-a-b", from: "a", to: "b" }],
     });
 
@@ -326,7 +324,7 @@ describe("partitionTreeChatMarkdown", () => {
   });
 });
 
-describe("computeNiceAxisMax and summarizeRichFenceForPreview", () => {
+describe("computeNiceAxisMax", () => {
   it("scales axis maxima cleanly across orders of magnitude", () => {
     expect(computeNiceAxisMax(0.75, 4)).toBe(0.8);
     expect(computeNiceAxisMax(9, 4)).toBe(10);
@@ -341,17 +339,5 @@ describe("computeNiceAxisMax and summarizeRichFenceForPreview", () => {
     expect(allNegative.min).toBe(-30);
     expect(allNegative.max).toBe(0);
     expect(allNegative.ticks).toEqual([-30, -20, -10, 0]);
-  });
-
-  it("summarizes chart and diff fences for zoomed-out hover previews", () => {
-    expect(
-      summarizeRichFenceForPreview(
-        "tree-chart",
-        JSON.stringify({ type: "bar-chart", title: "Latency", series: [{ label: "A", value: 5 }] }),
-      ),
-    ).toBe("[Latency]");
-    expect(summarizeRichFenceForPreview("diff", "+++ b/foo.ts\n-a\n+b")).toBe("[diff: foo.ts]");
-    expect(summarizeRichFenceForPreview("mermaid", "graph TD; A-->B")).toBe("[diagram]");
-    expect(summarizeRichFenceForPreview("ts", "const x = 1;")).toBe("[code]");
   });
 });

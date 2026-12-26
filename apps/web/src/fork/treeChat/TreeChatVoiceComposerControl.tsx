@@ -65,7 +65,6 @@ import {
   type TreeChatCapturedSubmission,
   type TreeChatSubmissionTarget,
   updateTreeChatViewDraft,
-  updateTreeChatViewRootDraft,
 } from "./treeChatViewStore";
 
 // field-sizing: content ignores `rows`, so callers pair this with a min-h-[Nlh] floor;
@@ -76,14 +75,6 @@ const TREE_CHAT_COMPOSER_TEXTAREA_CLASS =
 function isImeComposingKeyEvent(event: ReactKeyboardEvent): boolean {
   return (
     event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.key === "Process"
-  );
-}
-
-function isCoarsePointerDevice(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches
   );
 }
 
@@ -404,7 +395,11 @@ function TreeChatComposerLayout({
       onClose();
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey && !isCoarsePointerDevice()) {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !window.matchMedia("(pointer: coarse)").matches
+    ) {
       event.preventDefault();
       onSubmit?.();
     }
@@ -611,7 +606,7 @@ function TreeChatVoiceComposerFields({
           updateTreeChatViewDraft(scopeKey, target.nodeId, text);
           return;
         }
-        updateTreeChatViewRootDraft(scopeKey, text);
+        patchTreeChatViewState(scopeKey, { rootDraft: text });
       },
       attachStoredAudio: (wav, signal) =>
         runPendingVoice(

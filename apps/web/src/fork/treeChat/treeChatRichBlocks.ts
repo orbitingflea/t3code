@@ -38,7 +38,6 @@ export interface TreeChatLineChartBlock {
   readonly type: "line-chart";
   readonly title: string;
   readonly unit: string;
-  readonly xLabels: ReadonlyArray<string>;
   readonly xLabelItems: ReadonlyArray<TreeChatLineChartLabel>;
   readonly series: ReadonlyArray<TreeChatLineChartSeries>;
 }
@@ -61,7 +60,6 @@ export interface TreeChatGroupedBarBlock {
   readonly title: string;
   readonly unit: string;
   readonly max?: number | undefined;
-  readonly categories: ReadonlyArray<string>;
   readonly categoryItems: ReadonlyArray<TreeChatGroupedBarCategory>;
   readonly series: ReadonlyArray<TreeChatGroupedBarSeries>;
 }
@@ -82,7 +80,6 @@ export interface TreeChatArchitectureBlock {
   readonly type: "architecture";
   readonly title: string;
   readonly nodes: ReadonlyArray<TreeChatArchitectureNode>;
-  readonly edges: ReadonlyArray<readonly [string, string]>;
   readonly edgeItems: ReadonlyArray<TreeChatArchitectureEdge>;
 }
 
@@ -316,7 +313,6 @@ function parseLineChart(raw: Record<string, unknown>): TreeChatLineChartBlock | 
     : Array.isArray(raw.labels)
       ? raw.labels
       : [];
-  const xLabels: Array<string> = [];
   const xLabelItems: Array<TreeChatLineChartLabel> = [];
   for (let index = 0; index < maxLength; index += 1) {
     const candidate = rawLabels[index];
@@ -324,7 +320,6 @@ function parseLineChart(raw: Record<string, unknown>): TreeChatLineChartBlock | 
       typeof candidate === "string" && candidate.trim().length > 0
         ? candidate.trim()
         : `T${index + 1}`;
-    xLabels.push(label);
     xLabelItems.push({ key: `xl-${index}-${label}`, label });
   }
   const series: Array<TreeChatLineChartSeries> = parsedSeries.map((entry, sIdx) => ({
@@ -334,7 +329,7 @@ function parseLineChart(raw: Record<string, unknown>): TreeChatLineChartBlock | 
     color: entry.color,
     points: entry.values.map((value, pIdx) => ({
       key: `pt-${sIdx}-${pIdx}`,
-      xLabel: xLabels[pIdx] ?? `T${pIdx + 1}`,
+      xLabel: xLabelItems[pIdx]?.label ?? `T${pIdx + 1}`,
       value,
     })),
   }));
@@ -342,7 +337,6 @@ function parseLineChart(raw: Record<string, unknown>): TreeChatLineChartBlock | 
     type: "line-chart",
     title: readTrimmedString(raw.title) ?? "",
     unit: typeof raw.unit === "string" ? raw.unit : "",
-    xLabels,
     xLabelItems,
     series,
   };
@@ -398,7 +392,6 @@ function parseGroupedBar(raw: Record<string, unknown>): TreeChatGroupedBarBlock 
     title: readTrimmedString(raw.title) ?? "",
     unit: typeof raw.unit === "string" ? raw.unit : "",
     max: explicitMax !== null && explicitMax > 0 ? explicitMax : undefined,
-    categories,
     categoryItems,
     series,
   };
@@ -422,7 +415,6 @@ function parseArchitecture(raw: Record<string, unknown>): TreeChatArchitectureBl
   }
   if (nodes.length === 0) return null;
 
-  const edges: Array<readonly [string, string]> = [];
   const edgeItems: Array<TreeChatArchitectureEdge> = [];
   if (Array.isArray(raw.edges)) {
     for (const item of raw.edges.slice(0, MAX_ARCH_EDGES)) {
@@ -436,7 +428,6 @@ function parseArchitecture(raw: Record<string, unknown>): TreeChatArchitectureBl
         toId = readTrimmedString(item.to);
       }
       if (fromId !== undefined && toId !== undefined && seenIds.has(fromId) && seenIds.has(toId)) {
-        edges.push([fromId, toId]);
         edgeItems.push({
           key: `edge-${edgeItems.length}-${fromId}-${toId}`,
           from: fromId,
@@ -449,7 +440,6 @@ function parseArchitecture(raw: Record<string, unknown>): TreeChatArchitectureBl
     type: "architecture",
     title: readTrimmedString(raw.title) ?? "",
     nodes,
-    edges,
     edgeItems,
   };
 }
@@ -770,12 +760,7 @@ export function partitionTreeChatMarkdown(text: string): {
       while (endIndex < lines.length) {
         const candidate = lines[endIndex]!;
         const trimmedEnd = candidate.trim();
-        if (
-          trimmedEnd.length >= markerLen &&
-          trimmedEnd[0] === markerChar &&
-          /^[`~]+$/.test(trimmedEnd) &&
-          trimmedEnd.split("").every((ch) => ch === markerChar)
-        ) {
+        if (trimmedEnd.length >= markerLen && trimmedEnd === markerChar.repeat(trimmedEnd.length)) {
           closed = true;
           break;
         }
@@ -784,20 +769,13 @@ export function partitionTreeChatMarkdown(text: string): {
       }
       const rawFenceLines = lines.slice(index, closed ? endIndex + 1 : endIndex);
       const fenceKind = classifyFenceBlock(language, title, bodyLines.join("\n"));
-      if (fenceKind === "visual") {
-        hasVisual = true;
+      if (fenceKind !== "prose") {
+        if (fenceKind === "visual") hasVisual = true;
+        else hasCodeDiff = true;
         flushProse();
         segments.push({
-          key: `seg-${segments.length}-visual`,
-          kind: "visual",
-          markdown: rawFenceLines.join("\n"),
-        });
-      } else if (fenceKind === "code-diff") {
-        hasCodeDiff = true;
-        flushProse();
-        segments.push({
-          key: `seg-${segments.length}-code-diff`,
-          kind: "code-diff",
+          key: `seg-${segments.length}-${fenceKind}`,
+          kind: fenceKind,
           markdown: rawFenceLines.join("\n"),
         });
       } else {
