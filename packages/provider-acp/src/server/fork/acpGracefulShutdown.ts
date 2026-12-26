@@ -23,7 +23,6 @@ export const makeAcpGracefulShutdownController = Effect.gen(function* () {
     readonly startStateRef: Ref.Ref<TStart>;
     readonly endOutgoingIfIdle: Effect.Effect<boolean>;
     readonly child: Pick<ChildProcessSpawner.ChildProcessHandle, "exitCode">;
-    readonly useWallClock?: boolean | undefined;
   }): { readonly gracefulShutdown: Effect.Effect<void> } | {} => {
     if (input.timeout === undefined) return {};
     const timeout = input.timeout;
@@ -42,9 +41,7 @@ export const makeAcpGracefulShutdownController = Effect.gen(function* () {
           yield* Ref.set(inProgressRef, true);
           if (!(yield* input.endOutgoingIfIdle)) return;
           yield* Ref.set(input.stoppingRef, true);
-          yield* input.useWallClock === false
-            ? waitExit
-            : Effect.provideService(waitExit, Clock.Clock, wallClock);
+          yield* Effect.provideService(waitExit, Clock.Clock, wallClock);
         }).pipe(Effect.ensuring(Ref.set(inProgressRef, false))),
       ),
     };

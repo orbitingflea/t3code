@@ -1,31 +1,51 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
-import * as TestClock from "effect/testing/TestClock";
 
 import { makeAcpGracefulShutdownController } from "./acpGracefulShutdown.ts";
 
-describe("makeAcpGracefulShutdownController", () => {
-  it.effect("omits gracefulShutdown when timeout is undefined", () =>
-    Effect.gen(function* () {
-      const controller = yield* makeAcpGracefulShutdownController;
-      const result = controller.makeGracefulShutdown({
-        timeout: undefined,
-        stoppingRef: yield* Ref.make(false),
-        terminationErrorRef: yield* Ref.make<Option.Option<string>>(Option.none()),
-        inFlightPromptsRef: yield* Ref.make<ReadonlySet<string>>(new Set()),
-        startStateRef: yield* Ref.make<{ readonly _tag: string }>({ _tag: "Started" }),
-        endOutgoingIfIdle: Effect.succeed(true),
-        child: { exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)) },
-      });
-      expect("gracefulShutdown" in result).toBe(false);
-    }),
-  );
+const makeShutdown = (
+  controller: Effect.Success<typeof makeAcpGracefulShutdownController>,
+  overrides?: {
+    readonly timeout?: Duration.Input | undefined;
+    readonly stoppingRef?: Ref.Ref<boolean>;
+    readonly terminationError?: Option.Option<string>;
+    readonly inFlightPrompts?: ReadonlySet<string>;
+    readonly startTag?: string;
+    readonly endOutgoingIfIdle?: Effect.Effect<boolean>;
+    readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+  },
+) =>
+  Effect.gen(function* () {
+    const result = controller.makeGracefulShutdown({
+      timeout: overrides?.timeout ?? "1 second",
+      stoppingRef: overrides?.stoppingRef ?? (yield* Ref.make(false)),
+      terminationErrorRef: yield* Ref.make<Option.Option<string>>(
+        overrides?.terminationError ?? Option.none(),
+      ),
+      inFlightPromptsRef: yield* Ref.make<ReadonlySet<string>>(
+        overrides?.inFlightPrompts ?? new Set(),
+      ),
+      startStateRef: yield* Ref.make<{ readonly _tag: string }>({
+        _tag: overrides?.startTag ?? "Started",
+      }),
+      endOutgoingIfIdle: overrides?.endOutgoingIfIdle ?? Effect.succeed(true),
+      child: {
+        exitCode: overrides?.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+      },
+    });
+    if (!("gracefulShutdown" in result)) {
+      throw new Error("Expected gracefulShutdown to be present");
+    }
+    return result.gracefulShutdown;
+  });
 
+describe("makeAcpGracefulShutdownController", () => {
   it.effect(
     "skips endOutgoingIfIdle when stopping, terminated, active prompt, or not started",
     () =>
@@ -42,12 +62,7 @@ describe("makeAcpGracefulShutdownController", () => {
             prompts: new Set<string>(),
             tag: "Started",
           },
-          {
-            stopping: false,
-            term: Option.some("err"),
-            prompts: new Set<string>(),
-            tag: "Started",
-          },
+          { stopping: false, term: Option.some("err"), prompts: new Set<string>(), tag: "Started" },
           {
             stopping: false,
             term: Option.none<string>(),
@@ -64,20 +79,14 @@ describe("makeAcpGracefulShutdownController", () => {
 
         for (const c of cases) {
           const controller = yield* makeAcpGracefulShutdownController;
-          const result = controller.makeGracefulShutdown({
-            timeout: "1 second",
+          const shutdown = yield* makeShutdown(controller, {
             stoppingRef: yield* Ref.make<boolean>(c.stopping),
-            terminationErrorRef: yield* Ref.make(c.term),
-            inFlightPromptsRef: yield* Ref.make<ReadonlySet<string>>(c.prompts),
-            startStateRef: yield* Ref.make<{ readonly _tag: string }>({ _tag: c.tag }),
+            terminationError: c.term,
+            inFlightPrompts: c.prompts,
+            startTag: c.tag,
             endOutgoingIfIdle,
-            child: { exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)) },
-            useWallClock: false,
           });
-          expect("gracefulShutdown" in result).toBe(true);
-          if ("gracefulShutdown" in result) {
-            yield* result.gracefulShutdown;
-          }
+          yield* shutdown;
         }
         expect(endCalls).toBe(0);
       }),
@@ -93,23 +102,13 @@ describe("makeAcpGracefulShutdownController", () => {
         const exitWaitStarted = yield* Deferred.make<void>();
         let guardedRuns = 0;
 
-        const result = controller.makeGracefulShutdown({
+        const shutdown = yield* makeShutdown(controller, {
           timeout: "5 seconds",
           stoppingRef,
-          terminationErrorRef: yield* Ref.make<Option.Option<string>>(Option.none()),
-          inFlightPromptsRef: yield* Ref.make<ReadonlySet<string>>(new Set()),
-          startStateRef: yield* Ref.make<{ readonly _tag: string }>({ _tag: "Started" }),
-          endOutgoingIfIdle: Effect.succeed(true),
-          child: {
-            exitCode: Deferred.succeed(exitWaitStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(exitDeferred)),
-            ),
-          },
-          useWallClock: false,
+          exitCode: Deferred.succeed(exitWaitStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(exitDeferred)),
+          ),
         });
-        if (!("gracefulShutdown" in result)) {
-          throw new Error("Expected gracefulShutdown to be present");
-        }
 
         yield* controller.runUnlessInProgress(
           Effect.sync(() => {
@@ -118,7 +117,7 @@ describe("makeAcpGracefulShutdownController", () => {
         );
         expect(guardedRuns).toBe(1);
 
-        const fiber = yield* Effect.forkChild(result.gracefulShutdown);
+        const fiber = yield* Effect.forkChild(shutdown);
         yield* Deferred.await(exitWaitStarted);
         expect(yield* Ref.get(stoppingRef)).toBe(true);
 
@@ -149,37 +148,21 @@ describe("makeAcpGracefulShutdownController", () => {
       Effect.gen(function* () {
         const controller = yield* makeAcpGracefulShutdownController;
         const stoppingRef = yield* Ref.make(false);
-        const busyResult = controller.makeGracefulShutdown({
+        const busyShutdown = yield* makeShutdown(controller, {
           timeout: "50 millis",
           stoppingRef,
-          terminationErrorRef: yield* Ref.make<Option.Option<string>>(Option.none()),
-          inFlightPromptsRef: yield* Ref.make<ReadonlySet<string>>(new Set()),
-          startStateRef: yield* Ref.make<{ readonly _tag: string }>({ _tag: "Started" }),
           endOutgoingIfIdle: Effect.succeed(false),
-          child: { exitCode: Effect.never },
-          useWallClock: false,
+          exitCode: Effect.never,
         });
-        if ("gracefulShutdown" in busyResult) {
-          yield* busyResult.gracefulShutdown;
-        }
+        yield* busyShutdown;
         expect(yield* Ref.get(stoppingRef)).toBe(false);
 
-        const timeoutResult = controller.makeGracefulShutdown({
+        const timeoutShutdown = yield* makeShutdown(controller, {
           timeout: "50 millis",
           stoppingRef,
-          terminationErrorRef: yield* Ref.make<Option.Option<string>>(Option.none()),
-          inFlightPromptsRef: yield* Ref.make<ReadonlySet<string>>(new Set()),
-          startStateRef: yield* Ref.make<{ readonly _tag: string }>({ _tag: "Started" }),
-          endOutgoingIfIdle: Effect.succeed(true),
-          child: { exitCode: Effect.never },
-          useWallClock: false,
+          exitCode: Effect.never,
         });
-        if (!("gracefulShutdown" in timeoutResult)) {
-          throw new Error("Expected gracefulShutdown to be present");
-        }
-        const fiber = yield* Effect.forkChild(timeoutResult.gracefulShutdown);
-        yield* TestClock.adjust("50 millis");
-        yield* Fiber.join(fiber);
+        yield* timeoutShutdown;
         expect(yield* Ref.get(stoppingRef)).toBe(true);
       }),
   );

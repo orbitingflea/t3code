@@ -85,7 +85,7 @@ export function stripAcpPromptDelivery(
   return Object.values(rest).some((value) => value !== undefined) ? rest : null;
 }
 
-export function mergeNativeMetadata(
+function mergeNativeMetadata(
   base: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
   overlay: OrchestrationV2ProviderThreadNativeMetadata | null | undefined,
 ): OrchestrationV2ProviderThreadNativeMetadata | null {
@@ -100,36 +100,27 @@ export function mergeNativeMetadata(
 function extractPromptDeliveryDigests(
   delivery: OrchestrationV2AcpPromptDelivery,
 ): AcpPromptDeliveryDigests {
-  return {
-    ...(delivery.instructionsDigest === undefined
-      ? {}
-      : { instructionsDigest: delivery.instructionsDigest }),
-    ...(delivery.runtimeInstructionsDigest === undefined
-      ? {}
-      : { runtimeInstructionsDigest: delivery.runtimeInstructionsDigest }),
-    ...(delivery.appContext === undefined || Object.keys(delivery.appContext).length === 0
-      ? {}
-      : { appContext: delivery.appContext }),
-  };
+  const {
+    historyEpoch: _epoch,
+    stepCursor: _cursor,
+    historyDigest: _digest,
+    ...digests
+  } = delivery;
+  return digests;
 }
 
 function mergePromptDeliveryDigests(
   reused: AcpPromptDeliveryDigests,
   sent: AcpPromptDeliveryDigests,
 ): AcpPromptDeliveryDigests {
-  const instructionsDigest = sent.instructionsDigest ?? reused.instructionsDigest;
-  const runtimeInstructionsDigest =
-    sent.runtimeInstructionsDigest ?? reused.runtimeInstructionsDigest;
-  const mergedAppContext =
-    reused.appContext === undefined && sent.appContext === undefined
-      ? undefined
-      : { ...reused.appContext, ...sent.appContext };
+  const appContext =
+    reused.appContext !== undefined || sent.appContext !== undefined
+      ? { ...reused.appContext, ...sent.appContext }
+      : undefined;
   return {
-    ...(instructionsDigest === undefined ? {} : { instructionsDigest }),
-    ...(runtimeInstructionsDigest === undefined ? {} : { runtimeInstructionsDigest }),
-    ...(mergedAppContext === undefined || Object.keys(mergedAppContext).length === 0
-      ? {}
-      : { appContext: mergedAppContext }),
+    ...reused,
+    ...sent,
+    ...(appContext === undefined ? {} : { appContext }),
   };
 }
 
@@ -137,8 +128,32 @@ function hasAnyPromptDeliveryDigest(digests: AcpPromptDeliveryDigests): boolean 
   return (
     digests.instructionsDigest !== undefined ||
     digests.runtimeInstructionsDigest !== undefined ||
-    (digests.appContext !== undefined && Object.keys(digests.appContext).length > 0)
+    digests.appContext !== undefined
   );
+}
+
+function buildBasePromptBlocks(
+  driver: ProviderDriverKind,
+  rawText: string,
+  trimPromptText: boolean,
+  attachmentBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>,
+): Effect.Effect<
+  Array<EffectAcpSchema.ContentBlock>,
+  ProviderAdapter.ProviderAdapterProtocolError
+> {
+  const promptText = trimPromptText ? rawText.trim() : rawText;
+  const prompt: Array<EffectAcpSchema.ContentBlock> =
+    promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
+  prompt.push(...attachmentBlocks);
+  if (prompt.length === 0) {
+    return Effect.fail(
+      new ProviderAdapter.ProviderAdapterProtocolError({
+        driver,
+        detail: "ACP turn requires non-empty text or attachments",
+      }),
+    );
+  }
+  return Effect.succeed(prompt);
 }
 
 export const resolveOptedInPromptDeliveryParts = Effect.fn(
@@ -174,20 +189,14 @@ export const resolveOptedInPromptDeliveryParts = Effect.fn(
   } = input;
 
   if (isNativeSlashCommand) {
-    const promptText = trimPromptText ? messageText.trim() : messageText;
-    const prompt: Array<EffectAcpSchema.ContentBlock> =
-      promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
-    prompt.push(...attachmentBlocks);
-    if (prompt.length === 0) {
-      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-        driver,
-        detail: "ACP turn requires non-empty text or attachments",
-      });
-    }
+    const prompt = yield* buildBasePromptBlocks(
+      driver,
+      messageText,
+      trimPromptText,
+      attachmentBlocks,
+    );
     return {
       prompt,
-      instructionState: undefined,
-      runtimeInstructions: undefined,
       appContextEntries: [] as ReadonlyArray<AcpPromptDeliveryAppContextEntry>,
       compactionMarker: input.getCompactionMarker(sessionId),
       deliveryBaseline: undefined as AcpPromptDeliveryBaseline | undefined,
@@ -243,16 +252,7 @@ export const resolveOptedInPromptDeliveryParts = Effect.fn(
   for (const entry of appContextEntries) {
     sentAppContext[entry.key] = sha256Base64Url(entry.text);
   }
-  const promptText = trimPromptText ? text.trim() : text;
-  const prompt: Array<EffectAcpSchema.ContentBlock> =
-    promptText.length > 0 ? [{ type: "text", text: promptText }] : [];
-  prompt.push(...attachmentBlocks);
-  if (prompt.length === 0) {
-    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-      driver,
-      detail: "ACP turn requires non-empty text or attachments",
-    });
-  }
+  const prompt = yield* buildBasePromptBlocks(driver, text, trimPromptText, attachmentBlocks);
   if (appContextEntries.length > 0) {
     prompt.unshift(
       ...appContextEntries.map((entry) => ({
@@ -285,13 +285,27 @@ export const resolveOptedInPromptDeliveryParts = Effect.fn(
       : undefined;
   return {
     prompt,
-    instructionState: undefined,
-    runtimeInstructions: undefined,
     appContextEntries,
     compactionMarker,
     deliveryBaseline,
   };
 });
+
+function isCleanPromptCompletion(input: {
+  readonly settledStatus: "completed" | "failed" | "interrupted" | "cancelled";
+  readonly interrupted: boolean;
+  readonly interruptRequested: boolean;
+  readonly threadDisposition: "reusable" | "broken";
+  readonly runtimeRestartRequired: boolean;
+}): boolean {
+  return (
+    input.settledStatus === "completed" &&
+    !input.interrupted &&
+    !input.interruptRequested &&
+    input.threadDisposition !== "broken" &&
+    !input.runtimeRestartRequired
+  );
+}
 
 export function verifyPromptDeliveryOnFinalize<Runtime>(input: {
   readonly isOptedIn: boolean;
@@ -316,11 +330,7 @@ export function verifyPromptDeliveryOnFinalize<Runtime>(input: {
   const canVerifyDelivery =
     input.isOptedIn &&
     readPromptHistoryEpoch !== undefined &&
-    input.settledStatus === "completed" &&
-    !input.interrupted &&
-    !input.interruptRequested &&
-    input.threadDisposition !== "broken" &&
-    !input.runtimeRestartRequired &&
+    isCleanPromptCompletion(input) &&
     input.promptSequence === 1 &&
     baseline !== undefined;
   if (!canVerifyDelivery) {
@@ -360,12 +370,7 @@ export function commitPromptDeliveryOnFinalize(input: {
   ) => void;
 }): void {
   const { sessionId, baseline, after } = input;
-  const cleanCompletion =
-    input.settledStatus === "completed" &&
-    !input.interrupted &&
-    !input.interruptRequested &&
-    input.threadDisposition !== "broken" &&
-    !input.runtimeRestartRequired;
+  const cleanCompletion = isCleanPromptCompletion(input);
   if (cleanCompletion && input.promptSequence === 0) {
     // Clean unsteered continuation: leave stored delivery unchanged.
     return;
@@ -446,7 +451,6 @@ export interface AcpPromptDeliveryFinalizeVerification {
 }
 
 export interface AcpPromptDeliveryPublishOptions {
-  readonly sessionScoped?: boolean;
   readonly status?: OrchestrationV2ProviderThread["status"];
   readonly clearPendingBackgroundTasks?: boolean;
 }
@@ -465,7 +469,7 @@ export interface AcpPromptDeliveryControllerInput<
       ) => Effect.Effect<AcpPromptHistorySnapshot>)
     | undefined;
   readonly activeTurn: Ref.Ref<Turn | null>;
-  readonly lastPromptedTurn?: Ref.Ref<Turn | null>;
+  readonly lastPromptedTurn: Ref.Ref<Turn | null>;
   readonly stoppedRunQuarantine: Ref.Ref<boolean>;
   readonly runtimeRestartRequired: Ref.Ref<boolean>;
   readonly contextUsageBySessionId: Ref.Ref<Map<string, ThreadTokenUsageSnapshot>>;
@@ -481,7 +485,7 @@ export interface AcpPromptDeliveryControllerInput<
         providerThread: OrchestrationV2ProviderThread,
       ) => OrchestrationV2ProviderThread)
     | undefined;
-  readonly withDeliveredInstructions?: (
+  readonly withDeliveredInstructions: (
     providerThread: OrchestrationV2ProviderThread,
   ) => OrchestrationV2ProviderThread;
 }
@@ -542,9 +546,7 @@ export function createAcpPromptDeliveryController<
   ): OrchestrationV2ProviderThread => {
     const providerThread = overlayProviderThread(sessionId, baseProviderThread);
     setMapRefEntryUnsafe(input.providerThreadByNativeSessionId, sessionId, providerThread);
-    const emittedProviderThread = input.withDeliveredInstructions
-      ? input.withDeliveredInstructions(providerThread)
-      : providerThread;
+    const emittedProviderThread = input.withDeliveredInstructions(providerThread);
     Queue.offerUnsafe(input.events, {
       type: "provider_thread.updated",
       driver: input.driver,
@@ -581,7 +583,7 @@ export function createAcpPromptDeliveryController<
       if (knownProviderThread === undefined) return;
       const isIdle =
         live === null || live.nativeThreadId !== sessionId || threadStateFinalizedTurns.has(live);
-      const sessionScoped = publishOptions?.sessionScoped ?? isIdle;
+      const sessionScoped = publishOptions !== undefined || isIdle;
       emitProviderThreadSync(
         sessionId,
         {
@@ -702,7 +704,7 @@ export function createAcpPromptDeliveryController<
       readonly isContinuationTurn?: boolean;
       readonly isRestartContinuation?: boolean;
       readonly deliveryBaseline: AcpPromptDeliveryBaseline | undefined;
-      readonly runningAwaitedTaskIds?: ReadonlySet<string>;
+      readonly runningAwaitedTaskIds: ReadonlySet<string>;
       readonly runningTurnPayload: () => OrchestrationV2ProviderTurn;
     }) =>
       Effect.sync(() => {
@@ -722,9 +724,7 @@ export function createAcpPromptDeliveryController<
         startingTurnSessionId = null;
         deferredPublishWhileStarting = false;
         input.activeTurn.ref.current = args.context;
-        if (input.lastPromptedTurn !== undefined) {
-          input.lastPromptedTurn.ref.current = args.context;
-        }
+        input.lastPromptedTurn.ref.current = args.context;
         input.stoppedRunQuarantine.ref.current = false;
         Queue.offerUnsafe(input.events, {
           type: "provider_turn.updated",
@@ -738,12 +738,9 @@ export function createAcpPromptDeliveryController<
         const rawPendingBackgroundTasks =
           args.context.input.providerThread.pendingBackgroundTasks ??
           previousProviderThread?.pendingBackgroundTasks;
-        const knownPendingBackgroundTasks =
-          args.runningAwaitedTaskIds === undefined
-            ? rawPendingBackgroundTasks
-            : rawPendingBackgroundTasks?.filter(
-                (task) => task.awaited !== true || args.runningAwaitedTaskIds!.has(task.taskId),
-              );
+        const knownPendingBackgroundTasks = rawPendingBackgroundTasks?.filter(
+          (task) => task.awaited !== true || args.runningAwaitedTaskIds.has(task.taskId),
+        );
         // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
         const goal =
           args.goalCommand?.type === "set"
@@ -833,7 +830,7 @@ export function createAcpPromptDeliveryController<
         NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>[number]
       >;
       readonly goal?: OrchestrationV2ProviderThread["goal"] | undefined;
-      readonly hasGoalUpdate?: boolean;
+      readonly hasGoalUpdate: boolean;
       readonly providerSessionId: ProviderSessionId;
       readonly threadUpdatedAt: OrchestrationV2ProviderThread["updatedAt"];
       readonly terminalEvent: ProviderAdapter.ProviderAdapterEvent;
@@ -865,8 +862,6 @@ export function createAcpPromptDeliveryController<
         const previousProviderThread = Ref.getUnsafe(input.providerThreadByNativeSessionId).get(
           context.nativeThreadId,
         );
-        const goalEnded =
-          context.input.providerThread.goal != null || previousProviderThread?.goal != null;
         const hadPendingBackgroundTasks =
           (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
           (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
@@ -885,13 +880,7 @@ export function createAcpPromptDeliveryController<
           ...(args.pendingBackgroundTasks.length > 0 || hadPendingBackgroundTasks
             ? { pendingBackgroundTasks: args.pendingBackgroundTasks }
             : {}),
-          ...(args.hasGoalUpdate !== undefined
-            ? args.hasGoalUpdate
-              ? { goal: args.goal ?? null }
-              : {}
-            : goalEnded
-              ? { goal: null }
-              : {}),
+          ...(args.hasGoalUpdate ? { goal: args.goal ?? null } : {}),
           updatedAt: args.threadUpdatedAt,
         };
         emitProviderThreadSync(context.nativeThreadId, updatedProviderThread);

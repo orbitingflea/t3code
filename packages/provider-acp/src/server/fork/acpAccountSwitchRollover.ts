@@ -30,7 +30,7 @@ type TurnView = {
   readonly promptSequence: number;
   readonly interruptRequested: boolean;
 };
-export const buildAccountSwitchRolloverPrompt = (stopped: ReadonlyArray<Sub>): string =>
+const buildAccountSwitchRolloverPrompt = (stopped: ReadonlyArray<Sub>): string =>
   stopped.length === 0
     ? "Continue where you left off."
     : `Continue where you left off. Active subagents were stopped during the process restart (${stopped.map((s) => (s.title?.trim() ? `${s.title.trim()} (${s.nativeTaskId})` : s.nativeTaskId)).join(", ")}); check their state or relaunch them if still needed.`;
@@ -185,7 +185,7 @@ export function createAcpAccountSwitchRolloverController<Turn extends TurnView, 
 export type AcpAccountSwitchRolloverController<Turn extends TurnView> = ReturnType<
   typeof createAcpAccountSwitchRolloverController<Turn, unknown>
 > & {
-  readonly isSafeNow?: () => boolean;
+  readonly isSafeNow: () => boolean;
 };
 
 type Rt = AcpSessionRuntime.AcpSessionRuntime["Service"];
