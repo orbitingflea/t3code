@@ -26,11 +26,12 @@ import {
 import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
+  isSilentVoiceSamples,
   resolveServerModelDictationStatus,
   scopeServerModelDictationContext,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -525,10 +526,20 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       attachOnCancel: rawAudio && latestRef.current.input.attachAudioOnCancel === true,
       retryFailedRecording: rawAudio && latestRef.current.input.retryFailedAudio === true,
       attachRecording: rawAudio
-        ? (wav, signal) => {
+        ? (uri, { signal }) => {
             // The recording has ended: what joins the draft while it is read goes behind it.
             const addition = beginAttachmentAddition();
             const attach = async () => {
+              const response = await fetch(uri, { signal });
+              const samples = new Float32Array(await response.arrayBuffer());
+              signal.throwIfAborted();
+              if (isSilentVoiceSamples(samples)) {
+                throw new VoiceTranscriptionError({
+                  code: "no-speech",
+                  ...translatableMessage(msg("No speech was detected.")),
+                });
+              }
+              const wav = encodeSpeechWav(samples);
               if (live()) {
                 const current = latestRef.current.input;
                 if (current.disabled || !current.attachAudio) {
