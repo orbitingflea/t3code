@@ -74,7 +74,8 @@ const withMemoryEnv = <A, E>(
     const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-memory-limits-"));
     const bin = NodePath.join(tmp, "bin");
     const runtimeDir = NodePath.join(tmp, "runtime");
-    NodeFS.mkdirSync(bin, { recursive: true });
+    NodeFS.mkdirSync(bin);
+    NodeFS.mkdirSync(runtimeDir);
     for (const name of ["systemd-run", "systemctl", "agent", "sh"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
@@ -217,31 +218,29 @@ describe("fork/agentScopeMemoryLimits", () => {
     },
   );
 
-  it.effect(
-    "keeps upstream defaults when blank and applies scope overrides across wrap and live RAM resize",
-    () =>
-      withMemoryEnv(
-        {
-          env: {
-            T3CODE_AGENT_SLICE_MEMORY_MAX: "   ",
-            T3CODE_AGENT_SCOPE_MEMORY_MAX: "",
-          },
+  it.effect("keeps the default slice limits and omits the scope cap for blank overrides", () =>
+    withMemoryEnv(
+      {
+        env: {
+          T3CODE_AGENT_SLICE_MEMORY_MAX: "   ",
+          T3CODE_AGENT_SCOPE_MEMORY_MAX: "",
         },
-        ({ scope, calls, logs }) =>
-          Effect.gen(function* () {
-            const launch = yield* scope.wrap({
-              command: "agent",
-              args: [],
-              name: "claude",
-              threadId: "a",
-            });
-            expect(sliceMemoryCalls(calls)).toEqual([
-              [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
-            ]);
-            expect(launch.args.some((arg) => arg.startsWith("--property=MemoryMax="))).toBe(false);
-            expect(logs.filter((entry) => entry.logLevel === "Warn")).toEqual([]);
-          }),
-      ),
+      },
+      ({ scope, calls, logs }) =>
+        Effect.gen(function* () {
+          const launch = yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "claude",
+            threadId: "a",
+          });
+          expect(sliceMemoryCalls(calls)).toEqual([
+            [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
+          ]);
+          expect(launch.args.some((arg) => arg.startsWith("--property=MemoryMax="))).toBe(false);
+          expect(logs.filter((entry) => entry.logLevel === "Warn")).toEqual([]);
+        }),
+    ),
   );
 
   it.effect(
@@ -304,6 +303,34 @@ describe("fork/agentScopeMemoryLimits", () => {
             expect(resized.args).toContain(`--property=MemoryMax=${8 * GiB}`);
           }),
       ),
+  );
+
+  it.effect("preserves another server's slice override until that server exits", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const env = { XDG_RUNTIME_DIR: yield* fs.makeTempDirectoryScoped() };
+      yield* withMemoryEnv({ env: { ...env, T3CODE_AGENT_SLICE_MEMORY_MAX: "8G" } }, ({ calls }) =>
+        Effect.gen(function* () {
+          expect(sliceMemoryCalls(calls)).toEqual([
+            [`MemoryHigh=${8 * GiB}`, `MemoryMax=${8 * GiB}`],
+          ]);
+          yield* withMemoryEnv({ env }, ({ scope, calls, memory }) =>
+            Effect.gen(function* () {
+              memory.total = 32 * GiB;
+              yield* scope.wrap({ command: "agent", args: [], name: "claude" });
+              expect(sliceMemoryCalls(calls)).toEqual([]);
+            }),
+          );
+        }),
+      );
+      yield* withMemoryEnv({ env }, ({ calls }) =>
+        Effect.sync(() => {
+          expect(sliceMemoryCalls(calls)).toEqual([
+            [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
+          ]);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
