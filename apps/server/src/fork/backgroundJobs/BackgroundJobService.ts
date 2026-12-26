@@ -77,7 +77,7 @@ const POSIX_WRAPPER_SCRIPT = [
   'printf "%s\\n" "$code" > "$2.tmp" && mv -f "$2.tmp" "$2"',
 ].join("\n");
 
-export class BackgroundJobStartError extends Schema.TaggedError<BackgroundJobStartError>()(
+class BackgroundJobStartError extends Schema.TaggedError<BackgroundJobStartError>()(
   "BackgroundJobStartError",
   {
     message: Schema.String,
@@ -112,9 +112,9 @@ const readMetadataError = (cause: unknown) =>
 const saveMetadataError = (cause: unknown) =>
   new BackgroundJobStartError({ message: "Could not save background job metadata.", cause });
 
-export type BackgroundJobStatus = "running" | "completed" | "failed" | "stopped" | "unknown";
+type BackgroundJobStatus = "running" | "completed" | "failed" | "stopped" | "unknown";
 
-export interface StartedBackgroundJob {
+interface StartedBackgroundJob {
   readonly id: string;
   readonly logPath: string;
   readonly cwd: string;
@@ -122,7 +122,7 @@ export interface StartedBackgroundJob {
   readonly survivesRestart: boolean;
 }
 
-export interface ListedBackgroundJob {
+interface ListedBackgroundJob {
   readonly id: string;
   readonly name?: string | undefined;
   readonly command: string;
@@ -135,7 +135,7 @@ export interface ListedBackgroundJob {
   readonly delivered: boolean;
 }
 
-export interface StoppedBackgroundJob {
+interface StoppedBackgroundJob {
   readonly id: string;
   readonly status: "stopped" | "already_stopped" | "already_exited";
   readonly exitCode?: number | null | undefined;
@@ -168,7 +168,7 @@ interface BashInput extends JobInput {
 
 type StartError = BackgroundJobStartError | CommandCheckDeniedError | CommandCheckHookError;
 
-export interface BackgroundJobServiceShape {
+interface BackgroundJobServiceShape {
   readonly start: (input: JobInput) => Effect.Effect<StartedBackgroundJob, StartError>;
   readonly bash: (input: BashInput) => Effect.Effect<string, StartError>;
   readonly list: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<ListedBackgroundJob>>;
@@ -184,10 +184,7 @@ export interface BackgroundJobServiceShape {
     readonly exitCode: number | null;
     readonly deliveredAt: string;
   }) => Effect.Effect<void>;
-  readonly readLogTail: (
-    id: string,
-    options?: { readonly maxBytes?: number; readonly maxLines?: number },
-  ) => Effect.Effect<string>;
+  readonly readLogTail: (id: string) => Effect.Effect<string>;
 }
 
 export class BackgroundJobService extends Context.Service<
@@ -345,17 +342,26 @@ const makeWithPendingWork = Effect.gen(function* () {
     return { record, logPath: paths.logPath, state: { kind: "running" } };
   });
 
-  const limitFailure = Effect.fnUntraced(function* (record: BackgroundJobRecord, clear = false) {
+  const forgetLimitedUnit = (record: Pick<BackgroundJobRecord, "limits" | "unit">) =>
+    record.limits && record.unit && agentScope.exitReason
+      ? agentScope.exitReason(record.unit, true).pipe(Effect.ignore({ log: true }), Effect.asVoid)
+      : Effect.void;
+
+  const limitFailure = Effect.fnUntraced(function* (record: BackgroundJobRecord) {
     if (!record.unit || !record.limits || !agentScope.exitReason) return undefined;
-    const reason = yield* agentScope.exitReason(record.unit, clear);
+    const reason = yield* agentScope.exitReason(record.unit, false);
     return reason ? BashLimits.formatBashLimitFailure(reason, record.limits) : undefined;
   });
 
-  const inspectRecord = Effect.fnUntraced(function* (record: BackgroundJobRecord, nowMs: number) {
+  const inspectRecord = Effect.fnUntraced(function* (
+    record: BackgroundJobRecord,
+    nowMs: number,
+    reap = true,
+  ) {
     const item = yield* inspectStatus(record, nowMs);
     if (!record.limits || record.deliveredAt || item.state.kind !== "exited") return item;
     const failure = yield* limitFailure(record);
-    if (record.unit && agentScope.reapScope) yield* agentScope.reapScope(record.unit);
+    if (reap && record.unit && agentScope.reapScope) yield* agentScope.reapScope(record.unit);
     return failure ? { ...item, record: { ...record, limitFailure: failure } } : item;
   });
 
@@ -499,6 +505,7 @@ const makeWithPendingWork = Effect.gen(function* () {
 
     let handedOff = false;
     let keepLog = false;
+    let spawned = false;
     let reaped = false;
     const reap = Effect.gen(function* () {
       if (reaped || launch.unit === undefined || !agentScope.reapScope) {
@@ -511,12 +518,16 @@ const makeWithPendingWork = Effect.gen(function* () {
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         if (handedOff) return;
-        yield* reap;
+        if (spawned) {
+          yield* reap;
+          yield* forgetLimitedUnit({ limits, unit: launch.unit });
+        }
         if (!keepLog) yield* fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore);
       }),
     );
 
     if (spawnToken.cancelled) return yield* Effect.interrupt;
+    spawned = true;
     const startedAt = DateTime.formatIso(yield* DateTime.now);
     const handle = yield* spawner
       .spawn(
@@ -644,7 +655,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             return BashOutput.background(id, logPath, wait, output.output);
           }
           const exitCode = Option.getOrNull(yield* store.readExitCode(id));
-          const failure = yield* limitFailure(job.record, true);
+          const failure = yield* limitFailure(job.record);
           const reapResult = yield* job.reap;
           const output = yield* readOutput();
           if (output.truncated) yield* job.retain;
@@ -677,7 +688,9 @@ const makeWithPendingWork = Effect.gen(function* () {
       const recent = records
         .toSorted((left, right) => right.startedAt.localeCompare(left.startedAt))
         .slice(0, LIST_MAX_JOBS);
-      const inspected = yield* Effect.forEach(recent, (record) => inspectRecord(record, nowMs));
+      const inspected = yield* Effect.forEach(recent, (record) =>
+        inspectRecord(record, nowMs, false),
+      );
       return inspected.map((item) => ({
         id: item.record.id,
         ...(item.record.name === undefined ? {} : { name: item.record.name }),
@@ -696,6 +709,40 @@ const makeWithPendingWork = Effect.gen(function* () {
       }));
     },
   );
+
+  const markStoppedRecord = (record: BackgroundJobRecord, nowIso: string): BackgroundJobRecord => ({
+    ...record,
+    stoppedAt: nowIso,
+    finishedAt: nowIso,
+    deliveredAt: nowIso,
+  });
+
+  const terminateRecord = Effect.fn("BackgroundJobService.terminateRecord")(function* (
+    record: BackgroundJobRecord,
+  ) {
+    if (record.unit !== undefined) {
+      if (agentScope.reapScope) {
+        if (!(yield* agentScope.reapScope(record.unit)).reaped) {
+          yield* stateLock.withPermits(1)(
+            Effect.gen(function* () {
+              yield* writeRecord(record).pipe(Effect.ignore({ log: true }));
+              addPendingRecord(record);
+            }),
+          );
+          yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
+          return false;
+        }
+      } else {
+        yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
+      }
+      yield* forgetLimitedUnit(record);
+      return true;
+    }
+    if (record.pid !== undefined) {
+      yield* Effect.sync(() => terminateDetachedPid(record.pid!));
+    }
+    return true;
+  });
 
   const stop: BackgroundJobServiceShape["stop"] = Effect.fn("BackgroundJobService.stop")(function* (
     input,
@@ -744,44 +791,24 @@ const makeWithPendingWork = Effect.gen(function* () {
           };
         }
 
-        // Write stoppedAt + deliveredAt before sending the kill signal so a concurrent reactor sweep
-        // never dispatches a spurious exit notification for a job the agent explicitly stopped.
         const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const updated: BackgroundJobRecord = {
-          ...latest,
-          stoppedAt: nowIso,
-          finishedAt: nowIso,
-          deliveredAt: nowIso,
-        };
-        yield* writeRecord(updated).pipe(Effect.mapError(saveMetadataError));
-        pending.delete(updated.id);
+        yield* writeRecord(markStoppedRecord(latest, nowIso)).pipe(
+          Effect.mapError(saveMetadataError),
+        );
+        pending.delete(latest.id);
         return { kind: "stop" as const, record: latest };
       }),
     );
 
     if (decision.kind === "done") return decision.result;
-    const stoppedRecord = decision.record;
-
-    if (stoppedRecord.unit !== undefined) {
-      if (stoppedRecord.limits && agentScope.reapScope) {
-        if (!(yield* agentScope.reapScope(stoppedRecord.unit)).reaped) {
-          yield* stateLock.withPermits(1)(
-            Effect.gen(function* () {
-              yield* writeRecord(stoppedRecord).pipe(Effect.ignore({ log: true }));
-              addPendingRecord(stoppedRecord);
-            }),
-          );
-          return yield* new BackgroundJobStartError({
-            message: "Stop was requested, but process group termination could not be confirmed.",
-          });
-        }
-      } else yield* agentScope.stop(stoppedRecord.unit).pipe(Effect.ignore({ log: true }));
-    } else if (stoppedRecord.pid !== undefined) {
-      yield* Effect.sync(() => terminateDetachedPid(stoppedRecord.pid!));
+    if (!(yield* terminateRecord(decision.record))) {
+      return yield* new BackgroundJobStartError({
+        message: "Stop was requested, but process group termination could not be confirmed.",
+      });
     }
 
     return {
-      id: stoppedRecord.id,
+      id: decision.record.id,
       status: "stopped",
       logPath: inspected.logPath,
     } satisfies StoppedBackgroundJob;
@@ -796,12 +823,12 @@ const makeWithPendingWork = Effect.gen(function* () {
     }
     const nowMs = yield* Clock.currentTimeMillis;
     const inspected = yield* inspectRecord(record, nowMs);
-    const shouldTerminate = yield* stateLock.withPermits(1)(
+    const decision = yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
         const latest = yield* store.readRecord(record.id).pipe(Effect.orElseSucceed(() => record));
         if (latest === undefined || !needsInspection(latest)) {
           pending.delete(record.id);
-          return "none" as const;
+          return { kind: "none" as const };
         }
         const nowIso = DateTime.formatIso(yield* DateTime.now);
         const updated: BackgroundJobRecord =
@@ -815,12 +842,7 @@ const makeWithPendingWork = Effect.gen(function* () {
                 finishedAt: latest.finishedAt ?? nowIso,
                 deliveredAt: nowIso,
               }
-            : {
-                ...latest,
-                stoppedAt: nowIso,
-                finishedAt: nowIso,
-                deliveredAt: nowIso,
-              };
+            : markStoppedRecord(latest, nowIso);
         yield* writeRecord(updated).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
@@ -831,38 +853,23 @@ const makeWithPendingWork = Effect.gen(function* () {
           ),
         );
         pending.delete(updated.id);
-        return inspected.state.kind === "exited" ? ("exited" as const) : ("running" as const);
+        return inspected.state.kind === "exited"
+          ? { kind: "exited" as const, record: latest }
+          : { kind: "stop" as const, record: latest };
       }),
     );
 
-    if (shouldTerminate === "none") return;
-
-    if (shouldTerminate === "exited") {
-      if (inspected.record.limitFailure && record.unit && agentScope.exitReason) {
-        yield* agentScope.exitReason(record.unit, true).pipe(Effect.ignore({ log: true }));
-      }
+    if (decision.kind === "none") return;
+    if (decision.kind === "exited") {
+      yield* forgetLimitedUnit(decision.record);
       return;
     }
-
-    if (record.unit !== undefined) {
-      if (agentScope.reapScope) {
-        const result = yield* agentScope.reapScope(record.unit);
-        if (!result.reaped) {
-          yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
-            jobId: record.id,
-            threadId: record.threadId,
-            unit: record.unit,
-          });
-          yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
-        }
-      } else {
-        yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
-      }
-      if (record.limits && agentScope.exitReason) {
-        yield* agentScope.exitReason(record.unit, true).pipe(Effect.ignore({ log: true }));
-      }
-    } else if (record.pid !== undefined) {
-      yield* Effect.sync(() => terminateDetachedPid(record.pid!));
+    if (!(yield* terminateRecord(decision.record))) {
+      yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
+        jobId: decision.record.id,
+        threadId: decision.record.threadId,
+        unit: decision.record.unit,
+      });
     }
   }, Effect.uninterruptible);
 
@@ -929,11 +936,10 @@ const makeWithPendingWork = Effect.gen(function* () {
         const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
         if (!saved) return false;
         pending.delete(updated.id);
-        return Boolean(updated.limitFailure && updated.unit);
+        return Boolean(updated.limits && updated.unit);
       }),
     );
-    if (clearUnit && input.record.unit && agentScope.exitReason)
-      yield* agentScope.exitReason(input.record.unit, true);
+    if (clearUnit) yield* forgetLimitedUnit(input.record);
   });
 
   const pendingWork: BackgroundJobPendingWorkShape = {
@@ -963,7 +969,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       isPending,
       inspectPending,
       markDelivered,
-      readLogTail: (id, options) => store.readLogTail(id, options),
+      readLogTail: store.readLogTail,
     } satisfies BackgroundJobServiceShape,
     pendingWork,
     foreground: {

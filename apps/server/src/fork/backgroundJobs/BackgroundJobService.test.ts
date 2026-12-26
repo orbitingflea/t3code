@@ -34,6 +34,7 @@ import {
 } from "./BackgroundJobStore.ts";
 import { withTempDir } from "./backgroundJobs.testkit.ts";
 import * as BashOutput from "./BashOutput.ts";
+import { makeJobExitReason } from "./BashScope.ts";
 
 const caller = {
   environmentId: EnvironmentId.make("env-1"),
@@ -790,4 +791,235 @@ it.effect("does not resurrect a job marked delivered while stop is inspecting it
       }).pipe(Effect.provide(makeTestLayer(dir, scope)));
     }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
   ),
+);
+
+it.effect("list does not reap exited limited scopes while still reporting limit failures", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const store = makeBackgroundJobStore({ stateDir, fileSystem, path });
+      const threadId = ThreadId.make("thread-list-readonly");
+      const paths = store.jobPaths("job_list_ro")!;
+      yield* fileSystem.makeDirectory(paths.dir, { recursive: true });
+      yield* store.writeRecord({
+        id: "job_list_ro",
+        threadId,
+        command: "heavy",
+        cwd: dir,
+        unit: "t3code-job-list-ro.scope",
+        limits: {
+          timeoutSeconds: 60,
+          memoryMiB: 512,
+          maxTimeoutSeconds: 86400,
+          maxMemoryMiB: 4096,
+        },
+        startedAt: "2026-12-20T00:00:00.000Z",
+      });
+      yield* fileSystem.writeFileString(path.join(paths.dir, JOB_EXIT_FILE), "0\n");
+
+      const reapCalls: Array<string> = [];
+      const clearedUnits: Array<string> = [];
+      const scope: AgentScopeShape = {
+        ...AgentScope.defaultValue(),
+        exitReason: (unit, clear) =>
+          Effect.sync(() => {
+            if (clear) clearedUnits.push(unit);
+            return "timeout";
+          }),
+        reapScope: (unit) =>
+          Effect.sync(() => {
+            reapCalls.push(unit);
+            return { reaped: true, hadLiveProcesses: false };
+          }),
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* BackgroundJobService;
+        reapCalls.length = 0;
+        clearedUnits.length = 0;
+        const listed = yield* service.list(threadId);
+        expect(listed).toHaveLength(1);
+        expect(listed[0]!.status).toBe("failed");
+        expect(reapCalls).toEqual([]);
+        expect(clearedUnits).toEqual([]);
+      }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+    }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+  ),
+);
+
+it.live(
+  "forgets limited scopes after reap on foreground exit, stop, markDelivered, and signal-failed scopes",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const threadId = ThreadId.make("thread-scope-cleanup");
+        const events: Array<string> = [];
+        const scope: AgentScopeShape = {
+          ...AgentScope.defaultValue(),
+          wrap: ({ command, args }) =>
+            Effect.succeed({ command, args, unit: "t3code-job-fg.scope" }),
+          exitReason: (unit, clear) =>
+            Effect.sync(() => {
+              events.push(`exitReason:${unit}:${clear}`);
+              return undefined;
+            }),
+          reapScope: (unit) =>
+            Effect.sync(() => {
+              events.push(`reap:${unit}`);
+              return { reaped: true, hadLiveProcesses: true };
+            }),
+        };
+
+        const store = makeBackgroundJobStore({
+          stateDir: path.join(dir, "userdata"),
+          fileSystem: fs,
+          path,
+        });
+        const limits = {
+          timeoutSeconds: 60,
+          memoryMiB: 512,
+          maxTimeoutSeconds: 86400,
+          maxMemoryMiB: 4096,
+        };
+        for (const [id, unit, pid] of [
+          ["job_stop_clean", "t3code-job-stop.scope", process.pid],
+          ["job_deliver_clean", "t3code-job-deliver.scope", 999_999],
+        ] as const) {
+          const paths = store.jobPaths(id)!;
+          yield* fs.makeDirectory(paths.dir, { recursive: true });
+          yield* fs.writeFileString(paths.logPath, "");
+          yield* store.writeRecord({
+            id,
+            threadId,
+            command: "true",
+            cwd: dir,
+            unit,
+            pid,
+            limits,
+            startedAt: "2020-01-01T00:00:00.000Z",
+          });
+        }
+        yield* fs.writeFileString(store.jobPaths("job_deliver_clean")!.exitPath, "0\n");
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+
+          events.length = 0;
+          yield* jobs.bash({ threadId, caller: bashCaller, cwd: dir, command: "printf ok" });
+          expect(events.indexOf("reap:t3code-job-fg.scope")).toBeGreaterThanOrEqual(0);
+          expect(events.lastIndexOf("exitReason:t3code-job-fg.scope:true")).toBeGreaterThan(
+            events.indexOf("reap:t3code-job-fg.scope"),
+          );
+
+          events.length = 0;
+          const stopped = yield* jobs.stop({ threadId, id: "job_stop_clean" });
+          expect(stopped.status).toBe("stopped");
+          expect(events).toEqual([
+            "reap:t3code-job-stop.scope",
+            "exitReason:t3code-job-stop.scope:true",
+          ]);
+
+          const deliveredRecord = (yield* store.readRecord("job_deliver_clean"))!;
+          events.length = 0;
+          yield* jobs.markDelivered({
+            record: deliveredRecord,
+            exitCode: 0,
+            deliveredAt: "2026-12-20T00:02:00.000Z",
+          });
+          expect(events).toEqual(["exitReason:t3code-job-deliver.scope:true"]);
+        }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+
+        const forgotten: Array<string> = [];
+        const makeReason = (activeState: string, result: string) =>
+          makeJobExitReason({
+            systemd: Effect.succeed({ systemctl: "/bin/systemctl" }),
+            readScope: () =>
+              Effect.succeed({
+                loadState: "loaded",
+                activeState,
+                result,
+                oomPolicy: "kill",
+                oomKills: 0,
+                populated: false,
+                controlGroup: "",
+              }),
+            classifyScope: () => "gone",
+            forget: (_systemctl, unit) => Effect.sync(() => void forgotten.push(unit)),
+          });
+
+        expect(yield* makeReason("failed", "signal")("t3code-job-sig.scope", true)).toBeUndefined();
+        expect(forgotten).toEqual(["t3code-job-sig.scope"]);
+        expect(
+          yield* makeReason("inactive", "success")("t3code-job-ok.scope", true),
+        ).toBeUndefined();
+        expect(forgotten).toEqual(["t3code-job-sig.scope"]);
+      }),
+    ),
+);
+
+it.effect(
+  "stopForThread restores pending state when reapScope is unconfirmed so a later stop retries",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const store = makeBackgroundJobStore({ stateDir, fileSystem: fs, path });
+        const threadId = ThreadId.make("thread-stop-unconfirmed");
+        const paths = store.jobPaths("job_unconfirmed")!;
+        yield* fs.makeDirectory(paths.dir, { recursive: true });
+        yield* fs.writeFileString(paths.logPath, "");
+        yield* store.writeRecord({
+          id: "job_unconfirmed",
+          threadId,
+          command: "sleep 60",
+          cwd: dir,
+          unit: "t3code-job-unconfirmed.scope",
+          pid: process.pid,
+          limits: {
+            timeoutSeconds: 60,
+            memoryMiB: 512,
+            maxTimeoutSeconds: 86400,
+            maxMemoryMiB: 4096,
+          },
+          startedAt: "2026-12-20T00:00:00.000Z",
+        });
+
+        let reapConfirmed = false;
+        const clearedUnits: Array<string> = [];
+        const scope: AgentScopeShape = {
+          ...AgentScope.defaultValue(),
+          reapScope: () => Effect.sync(() => ({ reaped: reapConfirmed, hadLiveProcesses: true })),
+          exitReason: (unit, clear) =>
+            Effect.sync(() => {
+              if (clear) clearedUnits.push(unit);
+              return undefined;
+            }),
+        };
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+          const pendingWork = yield* BackgroundJobPendingWork;
+          expect(pendingWork.forThread(threadId)).toHaveLength(1);
+
+          yield* jobs.stopForThread(threadId);
+          expect(pendingWork.forThread(threadId)).toHaveLength(1);
+          expect((yield* jobs.list(threadId))[0]!.status).toBe("running");
+          expect((yield* jobs.list(threadId))[0]!.delivered).toBe(false);
+          expect(clearedUnits).toEqual([]);
+
+          reapConfirmed = true;
+          const stopped = yield* jobs.stop({ threadId, id: "job_unconfirmed" });
+          expect(stopped.status).toBe("stopped");
+          expect(pendingWork.forThread(threadId)).toEqual([]);
+          expect((yield* jobs.list(threadId))[0]!.status).toBe("stopped");
+          expect(clearedUnits).toEqual(["t3code-job-unconfirmed.scope"]);
+        }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+      }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+    ),
 );

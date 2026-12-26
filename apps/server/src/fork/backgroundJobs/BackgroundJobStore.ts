@@ -17,7 +17,7 @@ const EXIT_CODE_PATTERN = /^-?\d+$/;
 const DEFAULT_TAIL_MAX_BYTES = 4096;
 const DEFAULT_TAIL_MAX_LINES = 40;
 
-export const BackgroundJobRecord = Schema.Struct({
+const BackgroundJobRecord = Schema.Struct({
   id: Schema.String,
   threadId: ThreadId,
   /** The run that started it. */
@@ -49,7 +49,7 @@ const BackgroundJobRecordJson = Schema.fromJsonString(BackgroundJobRecord);
 const decodeRecordJson = Schema.decodeUnknownEffect(BackgroundJobRecordJson);
 const encodeRecordJson = Schema.encodeEffect(BackgroundJobRecordJson);
 
-export interface BackgroundJobPaths {
+interface BackgroundJobPaths {
   readonly dir: string;
   readonly recordPath: string;
   readonly logPath: string;
