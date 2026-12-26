@@ -18,12 +18,12 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { MockAgent } from "undici";
+import { EnvHttpProxyAgent, MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
 import { describe, expect } from "vite-plus/test";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as CloudSpeech from "../../speech/CloudSpeech.ts";
-import { encodeGrpcMessage, readGrpcMessages } from "./googleChirpGrpc.ts";
+import { encodeGrpcMessage, makeGrpcDispatcher, readGrpcMessages } from "./googleChirpGrpc.ts";
 import { GoogleChirpDispatcher, resolveGoogleChirpVoice } from "./googleChirpTts.ts";
 import {
   OpenAiRealtimeWebSocketFactory,
@@ -492,4 +492,25 @@ it.effect("uses GOOGLE_CLOUD_TTS_API_KEY and reports a host without Google crede
     const missing = yield* test.pipe(Effect.provideService(HostProcess.Environment, {}));
     expect(missing).toMatchObject({ failure: { reason: "missing-key" } });
   });
+});
+
+it("makeGrpcDispatcher preserves a legacy v1 EnvHttpProxyAgent", async () => {
+  const previous = getGlobalDispatcher();
+  const globals = globalThis as Record<symbol, unknown>;
+  globals[Symbol.for("undici.globalDispatcher.1")] = {
+    constructor: { name: "EnvHttpProxyAgent" },
+  };
+  globals[Symbol.for("undici.globalDispatcher.2")] = undefined;
+
+  let dispatcher: ReturnType<typeof makeGrpcDispatcher> | undefined;
+  let restored: ReturnType<typeof getGlobalDispatcher> | undefined;
+  try {
+    dispatcher = makeGrpcDispatcher();
+    restored = getGlobalDispatcher();
+    expect(dispatcher).toBeInstanceOf(EnvHttpProxyAgent);
+  } finally {
+    await dispatcher?.destroy();
+    if (restored !== previous) await restored?.destroy();
+    setGlobalDispatcher(previous);
+  }
 });

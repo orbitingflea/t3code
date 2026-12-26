@@ -31,6 +31,15 @@ const replies = {
     "Caption line\n![embed](/tmp/assets/shot.png)",
     "Closing ![inline](/tmp/a.txt) text.",
   ].join("\n\n"),
+  "table <br> breaks and unfinished tag edges": [
+    "| File | Notes |\n| --- | --- |\n| `src/a.ts` | A<br>B</BR >`<br>` ![doc](/tmp/a.txt) |",
+    "Look at <img alt=x",
+    '| Col |\n| --- |\n| <br> src="https://example.com/a.png"> |',
+    "| Col |\n| --- |\n| <img alt=x <br> |",
+    'src="https://example.com/b.png"> and https://example.com/c.',
+    "See /tmp/a.ts[docs](https://x.dev/a).",
+    "| Col |\n| --- |\n| 好。<br> /tmp/b.ts(https://example.com |",
+  ].join("\n\n"),
   "right-to-left text and script punctuation": [
     "Hello world and **bold** text.",
     "مرحبا بالعالم هذا نص عربي طويل مع English words and `src/app.ts`.",
@@ -92,6 +101,33 @@ describe("nativeMarkdown", () => {
       },
     };
     const reply = "![shot](/tmp/shot.png)\n\nThe next paragraph is still being written";
+    for (let end = reply.indexOf("The") + 1; end <= reply.length; end += 1) {
+      nativeMarkdown(reply.slice(0, end), options);
+    }
+    expect(labelled).toBe(1);
+  });
+
+  it("keeps folding finished blocks when tables use <br> breaks", () => {
+    let labelled = 0;
+    const options: NativeMarkdownOptions = {
+      fileLink,
+      math: false,
+      fileEmbedLabel: (href) => {
+        labelled += 1;
+        return href;
+      },
+    };
+    const reply = [
+      "| File | Notes |",
+      "| --- | --- |",
+      "| ![shot](/tmp/shot.png) | Line one<br>Line two<br/>`<br>` |",
+      "",
+      "The next paragraph is still being written",
+      "",
+      "| Tail |",
+      "| --- |",
+      "| a<br>b |",
+    ].join("\n");
     for (let end = reply.indexOf("The") + 1; end <= reply.length; end += 1) {
       nativeMarkdown(reply.slice(0, end), options);
     }

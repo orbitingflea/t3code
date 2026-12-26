@@ -252,7 +252,11 @@ export function createAcpAccountSwitchRolloverAdapterController<
     | undefined;
   readonly promptInactivityTimeoutMillis: number | undefined;
   readonly onTurnRuntimeReady:
-    | ((input: { readonly sessionId: string; readonly runtime: Rt }) => Effect.Effect<void, EReady>)
+    | ((input: {
+        readonly sessionId: string;
+        readonly runtime: Rt;
+        readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+      }) => Effect.Effect<void, EReady>)
     | undefined;
   readonly watchPromptOutcome:
     | ((sessionId: string, turnStart?: OutcomeCheck, runtime?: Rt) => Effect.Effect<OutcomeCheck>)
@@ -377,7 +381,12 @@ export function createAcpAccountSwitchRolloverAdapterController<
       yield* host.configureSession(act, sel, c.input.runtimePolicy);
       yield* Ref.set(host.runtimeRestartRequired, false);
       const ready = host.onTurnRuntimeReady;
-      if (ready) yield* ready({ sessionId: act.sessionId, runtime: activeRuntime });
+      if (ready)
+        yield* ready({
+          sessionId: act.sessionId,
+          runtime: activeRuntime,
+          runtimePolicy: c.input.runtimePolicy,
+        });
       c.runtime = activeRuntime;
     }),
     continueTurn: Effect.fnUntraced(function* (c, text) {
