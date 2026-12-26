@@ -145,10 +145,40 @@ describe("trimVoiceTextSegment", () => {
     );
   });
 
-  it("strips the single inline separator space after a recording and drops blank-only segments", () => {
+  it("strips inline whitespace after a recording and drops blank-only segments", () => {
     expect(trimVoiceTextSegment({ start: 35, text: " follow-up note" })).toBe("follow-up note");
-    expect(trimVoiceTextSegment({ start: 35, text: "     const d = 4;" })).toBe("    const d = 4;");
+    expect(trimVoiceTextSegment({ start: 35, text: "\tfollow-up note" })).toBe("follow-up note");
+    expect(trimVoiceTextSegment({ start: 35, text: "     follow-up note" })).toBe("follow-up note");
+    expect(trimVoiceTextSegment({ start: 35, text: " follow-up note\n\n    const d = 4;" })).toBe(
+      "follow-up note\n\n    const d = 4;",
+    );
     expect(trimVoiceTextSegment({ start: 0, text: "before recording " })).toBe("before recording");
     expect(trimVoiceTextSegment({ start: 35, text: "  \r\n\t \n  " })).toBe("");
+  });
+
+  it("dedents nested list items and list continuation text after a recording", () => {
+    expect(trimVoiceTextSegment({ start: 22, text: "\n    - next point" })).toBe("- next point");
+    expect(trimVoiceTextSegment({ start: 22, text: "\n\t- next point" })).toBe("- next point");
+    expect(
+      trimVoiceTextSegment({
+        start: 22,
+        text: "\n    - next point\n    - third point\n        - child",
+      }),
+    ).toBe("- next point\n- third point\n    - child");
+    expect(
+      trimVoiceTextSegment({ start: 22, text: "\n\n    - next point\n\n    - third point" }),
+    ).toBe("- next point\n\n- third point");
+    expect(trimVoiceTextSegment({ start: 22, text: "\n\n    2. second step" })).toBe(
+      "2. second step",
+    );
+    expect(
+      trimVoiceTextSegment({ start: 20, text: "\n    continuation text\n\n    second paragraph" }),
+    ).toBe("continuation text\n\nsecond paragraph");
+    expect(
+      trimVoiceTextSegment({
+        start: 22,
+        text: "\n    - next point\n\nHere is code:\n\n    const x = 1;",
+      }),
+    ).toBe("- next point\n\nHere is code:\n\n    const x = 1;");
   });
 });
