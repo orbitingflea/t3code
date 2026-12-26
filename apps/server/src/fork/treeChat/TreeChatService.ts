@@ -166,7 +166,9 @@ export interface TreeChatServiceShape {
     readonly output?:
       | {
           readonly dir: string;
-          readonly write: (file: string, contents: string) => Effect.Effect<unknown, TreeChatError>;
+          readonly write: (
+            entries: ReadonlyArray<readonly [string, string]>,
+          ) => Effect.Effect<void, TreeChatError>;
         }
       | undefined;
     readonly filePrefix?: string | undefined;
@@ -898,16 +900,19 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       visibleFileName,
       appendixFileName,
     });
-    const write = output?.write ?? fileSystem.writeFileString;
-    yield* Effect.gen(function* () {
-      if (!output) yield* fileSystem.makeDirectory(targetDir, { recursive: true });
-      yield* write(visiblePath, rendered.visibleMarkdown);
-      yield* write(appendixPath, rendered.appendixMarkdown);
-    }).pipe(
-      Effect.mapError((e) =>
-        e._tag === "TreeChatError" ? e : internalError("Failed to write export files."),
-      ),
-    );
+    const entries = [
+      [visiblePath, rendered.visibleMarkdown],
+      [appendixPath, rendered.appendixMarkdown],
+    ] as const;
+    if (output) yield* output.write(entries);
+    else {
+      yield* fileSystem.makeDirectory(targetDir, { recursive: true }).pipe(
+        Effect.andThen(
+          Effect.forEach(entries, ([file, contents]) => fileSystem.writeFileString(file, contents)),
+        ),
+        Effect.mapError(() => internalError("Failed to write export files.")),
+      );
+    }
     return {
       ...rendered,
       visiblePath,

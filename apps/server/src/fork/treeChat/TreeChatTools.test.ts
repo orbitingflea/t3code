@@ -567,6 +567,7 @@ it.effect("only exports inside the assigned worktree, including through symlinks
         ).toBe(true);
         expect(yield* fs.readDirectory(worktree)).toEqual([]);
         expect((yield* write(project)).isError).toBe(true);
+        expect(yield* fs.readDirectory(project)).toEqual([]);
         expect((yield* write(worktree)).isError).not.toBe(true);
         expect(yield* fs.exists(path.join(worktree, "tree.md"))).toBe(true);
         if (symlinksSupported) {
@@ -577,8 +578,23 @@ it.effect("only exports inside the assigned worktree, including through symlinks
           yield* fs.makeDirectory(nested);
           yield* fs.symlink(path.join(project, "outside.md"), path.join(nested, "tree.md"));
           expect((yield* write(nested)).isError).toBe(true);
+          expect(yield* fs.exists(path.join(nested, "tree.appendix.md"))).toBe(false);
+
+          const visible = path.join(worktree, "tree.md");
+          const appendix = path.join(worktree, "tree.appendix.md");
+          yield* fs.writeFileString(visible, "Previous export");
+          yield* fs.remove(appendix);
+          const outside = path.join(project, "outside.md");
+          yield* fs.symlink(outside, appendix);
+          expect((yield* write(worktree)).isError).toBe(true);
+          expect(yield* fs.readFileString(visible)).toBe("Previous export");
+          expect(yield* fs.readDirectory(project)).toEqual([]);
+
+          yield* fs.writeFileString(outside, "Project file");
+          expect((yield* write(worktree)).isError).toBe(true);
+          expect(yield* fs.readFileString(visible)).toBe("Previous export");
+          expect(yield* fs.readFileString(outside)).toBe("Project file");
         }
-        expect(yield* fs.readDirectory(project)).toEqual([]);
       }),
     true,
   ),
