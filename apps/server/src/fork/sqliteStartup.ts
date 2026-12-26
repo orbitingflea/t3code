@@ -79,12 +79,6 @@ const normalizeTriggerSql = (source: string): string =>
 
 export const syncMessageSearchTriggers = Effect.fn("ForkSqliteStartup.syncMessageSearchTriggers")(
   function* (sql: SqlClient.SqlClient) {
-    const indexes = yield* sql`
-      SELECT 1 FROM sqlite_master
-      WHERE name IN ('orchestration_v2_message_search', 'orchestration_v2_message_cjk_search')
-    `;
-    if (indexes.length === 0) return;
-
     const expected = yield* captureCanonicalMessageSearchTriggers(sql);
     if (expected.length === 0) return;
     const triggers = yield* sql<{ readonly name: string; readonly sql: string | null }>`

@@ -18,15 +18,7 @@ function pairBrackets(run: string): Map<number, number> {
     const bracket = BRACKETS.indexOf(char);
     if (bracket === -1) continue;
     if (bracket % 2 === 0) open.push({ index, closer: BRACKETS[bracket + 1]! });
-    else {
-      for (let i = open.length - 1; i >= 0; i -= 1) {
-        if (open[i]!.closer === char) {
-          closerAt.set(open[i]!.index, index);
-          open.length = i;
-          break;
-        }
-      }
-    }
+    else if (open.at(-1)?.closer === char) closerAt.set(open.pop()!.index, index);
   }
   return closerAt;
 }
