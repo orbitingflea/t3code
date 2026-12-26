@@ -39,7 +39,6 @@ export {
   PrunedWorkerHistoryError,
   runtimeExcludePrunedBindingFragment,
   unwrapPrunedWorkerHistoryError,
-  type PrunedWorkerRecord,
 } from "./sealedWorkerLedger.ts";
 export {
   assertSealedWriteAllowed,
@@ -344,7 +343,7 @@ export function wrapEventSinkWithSealedErrors(
 ): EventSink.EventSinkV2Shape {
   const unwrap = <A, R>(
     effect: Effect.Effect<A, EventSink.EventSinkV2Error, R>,
-    candidateThreadIds?: ReadonlyArray<ThreadId>,
+    events?: ReadonlyArray<{ readonly threadId: ThreadId }>,
   ): Effect.Effect<A, EventSink.EventSinkV2Error, R> =>
     effect.pipe(
       Effect.catch((error) => {
@@ -353,11 +352,14 @@ export function wrapEventSinkWithSealedErrors(
         }
         if (
           error._tag === "EventSinkWriteError" &&
-          candidateThreadIds !== undefined &&
-          candidateThreadIds.length > 0 &&
+          events !== undefined &&
+          events.length > 0 &&
           isSealedProgressTriggerError(error.cause)
         ) {
-          return findFirstPrunedWorkerRecord(sql, candidateThreadIds).pipe(
+          return findFirstPrunedWorkerRecord(
+            sql,
+            events.map((event) => event.threadId),
+          ).pipe(
             Effect.orElseSucceed(() => null),
             Effect.flatMap((sealed) =>
               Effect.fail(sealed !== null ? new PrunedWorkerHistoryError(sealed) : error),
@@ -369,12 +371,8 @@ export function wrapEventSinkWithSealedErrors(
     );
   const wrapped: EventSink.EventSinkV2Shape = {
     ...service,
-    write: (input) =>
-      unwrap(
-        service.write(input),
-        input.events.map((event) => event.threadId),
-      ),
-    writeWithEffects: (input) => unwrap(service.writeWithEffects(input)),
+    write: (input) => unwrap(service.write(input), input.events),
+    writeWithEffects: (input) => unwrap(service.writeWithEffects(input), input.events),
     writeIfRunCurrent: (input) => unwrap(service.writeIfRunCurrent(input)),
     writeIfProviderThreadOwner: (input) => unwrap(service.writeIfProviderThreadOwner(input)),
     writeIfProviderThreadUnchanged: (input) =>

@@ -213,17 +213,14 @@ const checkBaseWorkerEligibility = Effect.fnUntraced(function* (
 
   const pendingMergeBack = yield* sql`
     SELECT 1
-    FROM orchestration_v2_projection_context_transfers
-    WHERE target_thread_id = ${threadId}
-      AND status = 'pending'
-      AND type = 'merge_back'
+    FROM orchestration_v2_projection_context_transfers AS transfer
+    JOIN orchestration_v2_projection_threads AS target ON target.thread_id = transfer.target_thread_id
+    WHERE transfer.status = 'pending' AND transfer.type = 'merge_back'
+      AND (transfer.target_thread_id = ${threadId} OR transfer.source_thread_id = ${threadId})
+      AND target.deleted_at IS NULL
     LIMIT 1
   `;
-  if (pendingMergeBack.length > 0) {
-    return { idle: true, eligible: false };
-  }
-
-  return { idle: true, eligible: true };
+  return { idle: true, eligible: pendingMergeBack.length === 0 };
 });
 
 /**
@@ -427,7 +424,7 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
 
 export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
   plan: WorkerThreadPrunePlan,
-  beforeEachTransaction: Effect.Effect<void, WorkerThreadPruneOwnershipError, R>,
+  beforeEachTransaction: Effect.Effect<void, WorkerThreadPruneOwnershipError, R> = Effect.void,
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* ensureSealedWorkerThreadsSchema(sql);
@@ -500,12 +497,4 @@ export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
   } satisfies WorkerThreadPruneResult;
 });
 
-/**
- * Deletes and permanently seals each planned worker's transcript in its own BEGIN IMMEDIATE
- * transaction after re-verifying all single-thread indexed eligibility checks.
- */
-export const pruneWorkerThreads = Effect.fn("WorkerThreadPrune.prune")(function* (
-  plan: WorkerThreadPrunePlan,
-) {
-  return yield* prunePlannedThreads(plan, Effect.void);
-});
+export { prunePlannedThreads as pruneWorkerThreads };

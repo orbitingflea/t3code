@@ -33,7 +33,7 @@ import * as ServerRuntimeState from "../../serverRuntimeState.ts";
 import { isThreadInRecovery } from "./threadRecoveryCheck.ts";
 import {
   planWorkerThreadPrune,
-  pruneWorkerThreads,
+  prunePlannedThreads,
   verifyLiveSlice1Server,
   withPruneOwnershipFence,
   WorkerThreadPruneOwnershipError,
@@ -147,7 +147,7 @@ describe("fork/workerThreadPrune", () => {
         // Idle themselves, but a newer child or a person's fork still reads them.
         assert.strictEqual(plan.keptThreadCount, 2);
 
-        const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
+        const result = yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
         assert.strictEqual(result.prunedThreadCount, 2);
         assert.strictEqual(result.rows.orchestration_v2_projection_messages, 2);
 
@@ -217,11 +217,13 @@ describe("fork/workerThreadPrune", () => {
         const plan2 = yield* planWorkerThreadPrune({ idleDays: 2 });
         assert.deepStrictEqual(plan2.threadIds, [ThreadId.make("w2"), ThreadId.make("w1")]);
 
-        // Even if a caller passes [w1, w2] in reverse order, pruneWorkerThreads enforces post-order!
-        const result = yield* pruneWorkerThreads({
-          ...plan2,
-          threadIds: [ThreadId.make("w1"), ThreadId.make("w2")],
-        }).pipe(TestClock.withLive);
+        const result = yield* prunePlannedThreads(
+          {
+            ...plan2,
+            threadIds: [ThreadId.make("w1"), ThreadId.make("w2")],
+          },
+          Effect.void,
+        ).pipe(TestClock.withLive);
         assert.strictEqual(result.prunedThreadCount, 2);
         assert.strictEqual(result.skippedThreadCount, 0);
       }).pipe(Effect.provide(layer)),
@@ -272,7 +274,7 @@ describe("fork/workerThreadPrune", () => {
         ],
       });
       const recent = yield* planWorkerThreadPrune({ idleDays: 1 });
-      const pruning = yield* pruneWorkerThreads(original).pipe(Effect.forkScoped);
+      const pruning = yield* prunePlannedThreads(original, Effect.void).pipe(Effect.forkScoped);
       yield* TestClock.setTime(Date.parse(NOW));
       const result = yield* Fiber.join(pruning);
       const sql = yield* SqlClient.SqlClient;
@@ -330,7 +332,7 @@ describe("fork/workerThreadPrune", () => {
       const plan = yield* planWorkerThreadPrune();
       assert.deepStrictEqual(plan.threadIds, [ThreadId.make("worker:idle:child")]);
       assert.strictEqual(plan.keptThreadCount, 3);
-      yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
+      yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
       assert.deepStrictEqual(yield* readThread("worker:idle"), before);
     }).pipe(Effect.provide(layer)),
   );
@@ -407,6 +409,7 @@ describe("fork/workerThreadPrune", () => {
               },
             }),
             ...worker("w:merge-back"),
+            ...worker("w:merge-source"),
             ...worker("w:sched-enabled"),
             ...worker("w:sched-running"),
             ...worker("w:sched-pending-outcome"),
@@ -419,6 +422,8 @@ describe("fork/workerThreadPrune", () => {
           context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
         ) VALUES (
           'xfer-1', 'root', 'w:merge-back', NULL, 'merge_back', 'pending', ${OLD}, '{}'
+        ), (
+          'xfer-2', 'w:merge-source', 'root', NULL, 'merge_back', 'pending', ${OLD}, '{}'
         )
       `;
         const insertSchedule = (
@@ -447,7 +452,9 @@ describe("fork/workerThreadPrune", () => {
 
         const plan = yield* planWorkerThreadPrune();
         assert.deepStrictEqual(plan.threadIds, [ThreadId.make("w:sched-disabled-only")]);
-        assert.strictEqual(plan.keptThreadCount, 8);
+        assert.strictEqual(plan.keptThreadCount, 9);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${OLD} WHERE thread_id = 'root'`;
+        assert.include((yield* planWorkerThreadPrune()).threadIds, ThreadId.make("w:merge-source"));
       }).pipe(Effect.provide(layer)),
   );
 
@@ -467,6 +474,10 @@ describe("fork/workerThreadPrune", () => {
             ...worker("w:queued", { runStatus: "queued" }),
             ...worker("w:restart", { runStatus: "starting" }),
             ...worker("w:steer"),
+            ...worker("w:command"),
+            ...worker("w:background_command"),
+            ...worker("w:system"),
+            ...worker("w:other"),
             ...worker("w:deliv"),
             ...worker("w:sub-res", {
               forkedFrom: { type: "node", nodeId: NodeId.make("node:parent:1") },
@@ -515,6 +526,22 @@ describe("fork/workerThreadPrune", () => {
             ${JSON.stringify({ inputIntent: "steer" })}, ${OLD}
           )
         `;
+        for (const [id, source] of [
+          ["command", { kind: "command" }],
+          ["background_command", { kind: "background_command" }],
+          ["system", { kind: "system", launchedThreadId: "child" }],
+          ["other", { kind: "system" }],
+        ] as const) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_turn_items (
+              turn_item_id, thread_id, run_id, type, status, ordinal, payload_json, updated_at
+            ) VALUES (
+              ${`item:${id}`}, ${`w:${id}`}, ${`run:w:${id}`}, 'notification', 'pending', 1,
+              ${JSON.stringify({ source })}, ${OLD}
+            )
+          `;
+        }
+        assert.isFalse(yield* isThreadInRecovery(sql, "w:other", now));
         // Delegated completion delivery on w:deliv
         yield* sql`
           UPDATE orchestration_v2_projection_runs
@@ -545,7 +572,9 @@ describe("fork/workerThreadPrune", () => {
           "restart-continuations": [ThreadId.make("w:restart")],
           "subagent-results": [ThreadId.make("w:sub-res")],
           "delegated-completions": [ThreadId.make("w:deliv")],
-          "unread-steers": [ThreadId.make("w:steer")],
+          "unread-steers": ["w:steer", "w:command", "w:background_command", "w:system"].map((id) =>
+            ThreadId.make(id),
+          ),
         } as const;
         for (const [kind, expectedIds] of Object.entries(expectedByKind) as ReadonlyArray<
           readonly [keyof typeof expectedByKind, ReadonlyArray<ThreadId>]
@@ -567,6 +596,76 @@ describe("fork/workerThreadPrune", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("holds refused usage-limit continuations until the server stops retrying", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = at(NOW);
+      const threadId = ThreadId.make("w:refused");
+      const events = worker(threadId, { runStatus: "failed" });
+      yield* sink.write({ events });
+      const initial = events.find((event) => event.type === "run.created")!;
+      let source = initial.payload.id;
+      for (const ordinal of [2, 3, 4, 5]) {
+        const runId = RunId.make(`run:refused:${ordinal}`);
+        yield* sink.write({
+          events: [
+            {
+              ...initial,
+              id: EventId.make(`event:${runId}`),
+              runId,
+              payload: {
+                ...initial.payload,
+                id: runId,
+                ordinal,
+                usageLimitContinuationOfRunId: source,
+              },
+            },
+            {
+              type: "turn-item.updated",
+              id: EventId.make(`event:error:${runId}`),
+              threadId,
+              occurredAt: at(OLD),
+              payload: {
+                id: TurnItemId.make(`error:${runId}`),
+                threadId,
+                runId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal,
+                status: "failed",
+                title: null,
+                startedAt: at(OLD),
+                completedAt: at(OLD),
+                updatedAt: at(OLD),
+                type: "error",
+                failure: {
+                  class: "usage_limit",
+                  message: "Limit reached",
+                  code: null,
+                  retryable: true,
+                },
+              },
+            },
+          ],
+        });
+        const candidates = yield* projections.getLimitRecoveryCandidates({
+          threadId,
+          now,
+          autoResume: true,
+          snooze: false,
+        });
+        assert.strictEqual(candidates.length, ordinal < 5 ? 1 : 0);
+        assert.strictEqual(yield* isThreadInRecovery(sql, threadId, now), candidates.length > 0);
+        source = runId;
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "EXPLAIN QUERY PLAN confirms zero table scans on real single-thread indexed prune queries",
     () =>
@@ -575,7 +674,7 @@ describe("fork/workerThreadPrune", () => {
         const sql = yield* SqlClient.SqlClient;
         const plan = yield* planWorkerThreadPrune();
         const captured: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-        yield* pruneWorkerThreads(plan).pipe(
+        yield* prunePlannedThreads(plan, Effect.void).pipe(
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
             const [text, params] = statement.compile();
             captured.push([text, params]);
@@ -589,6 +688,21 @@ describe("fork/workerThreadPrune", () => {
           readonly label: string;
           readonly match: (text: string) => boolean;
         }> = [
+          {
+            label: "pending merge back",
+            expectedIndex: null,
+            match: (t) => t.includes("'merge_back'"),
+          },
+          {
+            label: "thread recovery",
+            expectedIndex: null,
+            match: (t) => t.includes("$.source.launchedThreadId"),
+          },
+          {
+            label: "usage limit recovery",
+            expectedIndex: null,
+            match: (t) => t.includes("$.usageLimitContinuationOfRunId"),
+          },
           {
             label: "fork_threads_parent_idx",
             expectedIndex: "fork_threads_parent_idx",
@@ -626,7 +740,7 @@ describe("fork/workerThreadPrune", () => {
 
         for (const check of checks) {
           const entry = captured.find(([text]) => check.match(text));
-          assert.isDefined(entry, `Expected pruneWorkerThreads to execute ${check.label} query`);
+          assert.isDefined(entry, `Expected prunePlannedThreads to execute ${check.label} query`);
           const [text, params] = entry!;
           const rows = yield* sql.unsafe<{ readonly detail: string }>(
             `EXPLAIN QUERY PLAN ${text}`,
@@ -735,7 +849,7 @@ describe("fork/workerThreadPrune", () => {
       yield* sink.write({ events });
       const before = yield* readThread("worker:idle");
 
-      const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
+      const result = yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
       assert.isAtLeast(result.skippedThreadCount, 1);
       assert.deepStrictEqual(yield* readThread("worker:idle"), before);
     }).pipe(Effect.provide(layer)),
@@ -752,7 +866,7 @@ describe("fork/workerThreadPrune", () => {
         yield* sql.unsafe(`PRAGMA auto_vacuum = ${mode}`);
         yield* sql`VACUUM`;
         yield* seed;
-        const result = yield* pruneWorkerThreads(yield* planWorkerThreadPrune()).pipe(
+        const result = yield* prunePlannedThreads(yield* planWorkerThreadPrune(), Effect.void).pipe(
           TestClock.withLive,
         );
         assert.strictEqual(result.incrementalVacuum, incrementalVacuum);
