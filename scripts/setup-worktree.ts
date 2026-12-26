@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- runs before dependencies are installed, so only Node built-ins exist.
+// oxlint-disable effecttsgo/node-builtin-import, t3code/no-global-process-runtime -- runs before dependencies are installed, so only Node built-ins exist.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -18,17 +18,14 @@ const lock = new NodeSqlite.DatabaseSync(NodePath.join(worktree, ".t3", "setup.l
 });
 lock.exec("BEGIN EXCLUSIVE");
 
-// Vite+ keeps its pnpm off PATH.
+// Vite+ keeps its managed pnpm off PATH across single-root and split platform layouts.
 const { packageManager } = JSON.parse(
   NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"),
 ) as { packageManager: string };
-const vitePlusPnpm = NodePath.join(
-  NodeOS.homedir(),
-  ".vite-plus/package_manager/pnpm",
-  packageManager.replace("pnpm@", ""),
-  "pnpm/bin",
-);
-process.env.PATH = [process.env.PATH, vitePlusPnpm].join(NodePath.delimiter);
+const pnpmVersion = packageManager.replace(/^pnpm@/, "").replace(/\+.*$/, "");
+process.env.PATH = [process.env.PATH, ...vitePlusPnpmBins(pnpmVersion)]
+  .filter(Boolean)
+  .join(NodePath.delimiter);
 
 const succeeds = (command: string) =>
   NodeChildProcess.spawnSync(command, { cwd: worktree, shell: true, stdio: "ignore" }).status === 0;
@@ -69,6 +66,36 @@ for (const file of ENV_FILES) {
 }
 
 lock.close();
+
+function vitePlusPnpmBins(version: string): ReadonlyArray<string> {
+  const home = NodeOS.homedir();
+  const absolute = (value: string | undefined) =>
+    value && NodePath.isAbsolute(value) ? value : undefined;
+
+  const vpHome = absolute(process.env.VP_HOME);
+  const dataDirs = vpHome
+    ? [vpHome]
+    : [
+        absolute(process.env.VP_DATA_DIR),
+        process.platform === "win32"
+          ? NodePath.join(
+              absolute(process.env.LOCALAPPDATA) ?? NodePath.join(home, "AppData", "Local"),
+              "vite-plus",
+              "data",
+            )
+          : NodePath.join(
+              absolute(process.env.XDG_DATA_HOME) ?? NodePath.join(home, ".local", "share"),
+              "vite-plus",
+            ),
+        NodePath.join(home, ".vite-plus"),
+      ].filter((dir): dir is string => dir !== undefined);
+
+  return [
+    ...new Set(
+      dataDirs.map((dir) => NodePath.join(dir, "package_manager", "pnpm", version, "pnpm", "bin")),
+    ),
+  ];
+}
 
 async function installDependencies() {
   // Use the shell for Windows vp shims. Unattended installs need pnpm's confirmation
