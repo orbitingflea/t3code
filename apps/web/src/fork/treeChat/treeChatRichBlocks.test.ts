@@ -214,6 +214,54 @@ describe("parseDiffFenceBlock", () => {
       ["del", "-- old comment"],
       ["add", "-- new comment"],
     ]);
+
+    const newFileDiff = parseDiffFenceBlock(
+      [
+        "diff --git a/x.ts b/x.ts",
+        "new file mode 100644",
+        "index 0000000..abc1234",
+        "--- /dev/null",
+        "+++ b/x.ts",
+        "@@ -0,0 +1,2 @@",
+        "+export const a = 1;",
+        "+++ count;",
+      ].join("\n"),
+    );
+    expect(newFileDiff?.filename).toBe("x.ts");
+    expect(newFileDiff?.lines.map((line) => [line.kind, line.text])).toEqual([
+      ["ctx", "new file mode 100644"],
+      ["ctx", "@@ -0,0 +1,2 @@"],
+      ["add", "export const a = 1;"],
+      ["add", "++ count;"],
+    ]);
+
+    const multiFileWithoutGit = parseDiffFenceBlock(
+      [
+        "Index: a.sql",
+        "--- a/a.sql",
+        "+++ b/a.sql",
+        "@@ -1,2 +1,2 @@",
+        "--- old comment",
+        "+-- new comment",
+        " SELECT 1;",
+        "--- a/b.sql",
+        "+++ b/b.sql",
+        "@@ -1,1 +1,1 @@",
+        "-SELECT 2;",
+        "+SELECT 3;",
+      ].join("\n"),
+    );
+    expect(multiFileWithoutGit?.filename).toBe("a.sql");
+    expect(multiFileWithoutGit?.lines.map((line) => [line.kind, line.text])).toEqual([
+      ["ctx", "Index: a.sql"],
+      ["ctx", "@@ -1,2 +1,2 @@"],
+      ["del", "-- old comment"],
+      ["add", "-- new comment"],
+      ["ctx", "SELECT 1;"],
+      ["ctx", "@@ -1,1 +1,1 @@"],
+      ["del", "SELECT 2;"],
+      ["add", "SELECT 3;"],
+    ]);
   });
 
   it("reports truncatedLineCount when a diff exceeds MAX_DIFF_LINES", () => {

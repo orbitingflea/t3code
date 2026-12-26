@@ -536,6 +536,8 @@ export function parseTreeChatRichBlock(code: string): TreeChatRichBlock | null {
   }
 }
 
+const HUNK_HEADER_PATTERN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
 export function parseDiffFenceBlock(
   code: string,
   fenceTitle?: string | null,
@@ -549,8 +551,18 @@ export function parseDiffFenceBlock(
   let filename = readTrimmedString(fenceTitle);
   const lines: Array<TreeChatCodeDiffLine> = [];
   let hasChange = false;
-  let inHeader = true;
+  let hunkOldRemaining = 0;
+  let hunkNewRemaining = 0;
+  let hasHunkBody = false;
   let truncatedLineCount = 0;
+
+  const pushLine = (kind: TreeChatCodeDiffLine["kind"], text: string) => {
+    if (lines.length < MAX_DIFF_LINES) {
+      lines.push({ key: `dl-${lines.length}-${kind}`, kind, text });
+    } else {
+      truncatedLineCount += 1;
+    }
+  };
 
   for (let index = 0; index < rawLines.length; index += 1) {
     const rawLine = rawLines[index]!;
@@ -559,48 +571,69 @@ export function parseDiffFenceBlock(
       if (match?.[1] && filename === undefined) {
         filename = match[1].trim();
       }
-      inHeader = true;
+      hunkOldRemaining = 0;
+      hunkNewRemaining = 0;
+      hasHunkBody = false;
       continue;
     }
-    if (inHeader) {
+
+    const inHunk = hunkOldRemaining > 0 || hunkNewRemaining > 0;
+    if (!inHunk) {
       if (rawLine.startsWith("index ") && /\.\./.test(rawLine)) {
         continue;
       }
-      if (rawLine.startsWith("--- ") && rawLines[index + 1]?.startsWith("+++ ")) {
-        continue;
-      }
-      if (rawLine.startsWith("+++ ")) {
-        const path = rawLine.slice(4).trim().replace(/^b\//, "");
+      const nextLine = rawLines[index + 1];
+      const afterNextLine = rawLines[index + 2];
+      const startsFileHeaderPair =
+        rawLine.startsWith("--- ") &&
+        nextLine !== undefined &&
+        nextLine.startsWith("+++ ") &&
+        (!hasHunkBody || (afterNextLine !== undefined && afterNextLine.startsWith("@@ ")));
+      if (startsFileHeaderPair) {
+        const path = (nextLine.slice(4).split("\t")[0] ?? "").trim().replace(/^b\//, "");
         if (path.length > 0 && path !== "/dev/null" && filename === undefined) {
           filename = path;
         }
-        inHeader = false;
+        hasHunkBody = true;
+        index += 1;
         continue;
       }
-      inHeader = false;
+      if (!hasHunkBody && rawLine.startsWith("+++ ")) {
+        const path = (rawLine.slice(4).split("\t")[0] ?? "").trim().replace(/^b\//, "");
+        if (path.length > 0 && path !== "/dev/null" && filename === undefined) {
+          filename = path;
+        }
+        hasHunkBody = true;
+        continue;
+      }
     }
+
+    const hunkMatch = HUNK_HEADER_PATTERN.exec(rawLine);
+    if (hunkMatch) {
+      hunkOldRemaining = hunkMatch[1] === undefined ? 1 : Number(hunkMatch[1]);
+      hunkNewRemaining = hunkMatch[2] === undefined ? 1 : Number(hunkMatch[2]);
+      hasHunkBody = true;
+      pushLine("ctx", rawLine);
+      continue;
+    }
+
     if (rawLine.startsWith("+")) {
       hasChange = true;
-      if (lines.length < MAX_DIFF_LINES) {
-        lines.push({ key: `dl-${lines.length}-add`, kind: "add", text: rawLine.slice(1) });
-      } else {
-        truncatedLineCount += 1;
-      }
+      hasHunkBody = true;
+      if (hunkNewRemaining > 0) hunkNewRemaining -= 1;
+      pushLine("add", rawLine.slice(1));
     } else if (rawLine.startsWith("-")) {
       hasChange = true;
-      if (lines.length < MAX_DIFF_LINES) {
-        lines.push({ key: `dl-${lines.length}-del`, kind: "del", text: rawLine.slice(1) });
-      } else {
-        truncatedLineCount += 1;
-      }
-    } else if (lines.length < MAX_DIFF_LINES) {
-      lines.push({
-        key: `dl-${lines.length}-ctx`,
-        kind: "ctx",
-        text: rawLine.startsWith(" ") ? rawLine.slice(1) : rawLine,
-      });
+      hasHunkBody = true;
+      if (hunkOldRemaining > 0) hunkOldRemaining -= 1;
+      pushLine("del", rawLine.slice(1));
+    } else if (rawLine.startsWith(" ")) {
+      hasHunkBody = true;
+      if (hunkOldRemaining > 0) hunkOldRemaining -= 1;
+      if (hunkNewRemaining > 0) hunkNewRemaining -= 1;
+      pushLine("ctx", rawLine.slice(1));
     } else {
-      truncatedLineCount += 1;
+      pushLine("ctx", rawLine);
     }
   }
 
