@@ -7,12 +7,17 @@ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { NO_VOICE_DETECTED_TRANSCRIPT } from "@t3tools/shared/fork/voiceTranscription";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
@@ -36,6 +41,15 @@ const recording = {
   prompt: "Transcribe.",
   projectId: null,
   logContext: {},
+};
+const m4aBytes = new Uint8Array([
+  0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0x00, 0x00, 0x00, 0x00,
+  0x69, 0x73, 0x6f, 0x6d,
+]);
+const m4aRecording = {
+  ...recording,
+  audioBytes: m4aBytes,
+  mimeType: "audio/mp4",
 };
 
 it.effect("runs the saved model on its account and never a project's disabled account", () => {
@@ -242,3 +256,106 @@ it.effect("retries an interrupted attempt and waits only a short time for a free
     });
   }),
 );
+
+it.effect("skips silent M4A recordings and sends audible or undecodable ones", () => {
+  const sent: Array<Pick<VoiceTranscriptionInput, "audioBytes" | "mimeType">> = [];
+  let ffmpegPath: string | undefined = "/usr/bin/ffmpeg";
+  let decoded: { readonly code: number; readonly pcm: Uint8Array } = {
+    code: 0,
+    pcm: new Uint8Array(new Int16Array(1_600).buffer),
+  };
+  let spawnCount = 0;
+
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        spawnCount += 1;
+        if (command._tag !== "StandardCommand") {
+          return assert.fail(`expected StandardCommand, got ${command._tag}`);
+        }
+        assert.strictEqual(command.command, "/usr/bin/ffmpeg");
+        const inputPath = command.args[command.args.indexOf("-i") + 1];
+        if (typeof inputPath !== "string") {
+          return assert.fail("expected ffmpeg -i input path");
+        }
+        assert.deepStrictEqual(yield* fs.readFile(inputPath), m4aBytes);
+        const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(decoded.code));
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode,
+          exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: decoded.pcm.byteLength > 0 ? Stream.make(decoded.pcm) : Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    );
+
+    const { transcribeAudio } = yield* makeVoiceTranscriber.pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const run = (input: typeof m4aRecording) =>
+      transcribeAudio(input).pipe(
+        Effect.provideService(SpawnExecutableResolution, async () => ffmpegPath),
+      );
+
+    assert.deepStrictEqual(yield* run(m4aRecording), {
+      status: "completed",
+      transcript: NO_VOICE_DETECTED_TRANSCRIPT,
+    });
+    assert.strictEqual(sent.length, 0);
+    assert.strictEqual(spawnCount, 1);
+
+    decoded = { code: 0, pcm: new Uint8Array(new Int16Array(1_600).fill(1_200).buffer) };
+    assert.deepStrictEqual(yield* run(m4aRecording), {
+      status: "completed",
+      transcript: "Spoken",
+    });
+    assert.deepStrictEqual(sent, [{ audioBytes: m4aBytes, mimeType: "audio/mp4" }]);
+    assert.strictEqual(spawnCount, 2);
+
+    decoded = { code: 1, pcm: new Uint8Array(0) };
+    assert.deepStrictEqual(yield* run(m4aRecording), {
+      status: "completed",
+      transcript: "Spoken",
+    });
+    assert.strictEqual(sent.length, 2);
+    assert.strictEqual(spawnCount, 3);
+
+    ffmpegPath = undefined;
+    assert.deepStrictEqual(yield* run(m4aRecording), {
+      status: "completed",
+      transcript: "Spoken",
+    });
+    assert.strictEqual(sent.length, 3);
+    assert.strictEqual(spawnCount, 3);
+
+    ffmpegPath = "/usr/bin/ffmpeg";
+    assert.deepStrictEqual(yield* run(recording), {
+      status: "completed",
+      transcript: "Spoken",
+    });
+    assert.strictEqual(spawnCount, 3);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layerConfig,
+        voiceProvidersLayer([
+          {
+            transcribeVoice: ({ audioBytes, mimeType }) => {
+              sent.push({ audioBytes, mimeType });
+              return Effect.succeed("Spoken");
+            },
+          },
+        ]),
+      ),
+    ),
+  );
+});
