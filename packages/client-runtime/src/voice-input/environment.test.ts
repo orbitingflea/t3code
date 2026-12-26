@@ -1,0 +1,154 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES } from "@t3tools/contracts/fork/voiceTranscription";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+
+import { BearerConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import { layerRemoteHttpClient } from "../rpc/http.ts";
+import { transcribeServerModelPcm } from "./environment.ts";
+
+const target = new BearerConnectionTarget({
+  environmentId: EnvironmentId.make("voice-env"),
+  label: "Voice env",
+  connectionId: "voice-conn",
+});
+
+function makePrepared(voicePcm16: boolean): PreparedConnection {
+  return {
+    environmentId: target.environmentId,
+    label: target.label,
+    target,
+    httpBaseUrl: "https://voice.example.test",
+    socketUrl: "wss://voice.example.test/ws",
+    httpAuthorization: { _tag: "Bearer", token: "voice-token" },
+    ...(voicePcm16
+      ? {
+          descriptor: {
+            environmentId: target.environmentId,
+            label: target.label,
+            platform: { os: "linux" as const, arch: "x64" as const },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true, voicePcm16: true },
+          },
+        }
+      : {}),
+  };
+}
+
+describe("transcribeServerModelPcm", () => {
+  it.effect("splits oversized PCM16 and Float32 audio into <= 20 MiB WAV uploads", () =>
+    Effect.gen(function* () {
+      const maxPcm16Bytes = SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44;
+      const tailBytes = 3_200;
+      const oversizedPcm16 = new Uint8Array(maxPcm16Bytes + tailBytes);
+      oversizedPcm16[0] = 11;
+      oversizedPcm16[maxPcm16Bytes - 1] = 22;
+      oversizedPcm16[maxPcm16Bytes] = 33;
+      oversizedPcm16[oversizedPcm16.byteLength - 1] = 44;
+
+      const pcm16Requests: Array<{ encoding: string; bytes: Uint8Array }> = [];
+      const pcm16Replies = ["First part.", "Second part."];
+      const pcm16Result = yield* transcribeServerModelPcm(
+        makePrepared(true),
+        { s16le: oversizedPcm16 },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(
+        Effect.provide(
+          layerRemoteHttpClient(async (input, init) => {
+            const request = new Request(input, init);
+            const decoded = decodeServerModelDictationRequest(
+              new Uint8Array(await request.arrayBuffer()),
+            );
+            expect(decoded.encoding).toBe("pcm16");
+            expect(decoded.audio.byteLength % 2).toBe(0);
+            expect(44 + decoded.audio.byteLength).toBeLessThanOrEqual(
+              SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
+            );
+            const index = pcm16Requests.length;
+            pcm16Requests.push({ encoding: decoded.encoding, bytes: decoded.audio });
+            return Response.json({ text: pcm16Replies[index] ?? "" });
+          }),
+        ),
+      );
+
+      expect(pcm16Requests.map((entry) => entry.bytes.byteLength)).toEqual([
+        maxPcm16Bytes,
+        tailBytes,
+      ]);
+      expect(pcm16Requests[0]?.bytes[0]).toBe(11);
+      expect(pcm16Requests[0]?.bytes[maxPcm16Bytes - 1]).toBe(22);
+      expect(pcm16Requests[1]?.bytes[0]).toBe(33);
+      expect(pcm16Requests[1]?.bytes[tailBytes - 1]).toBe(44);
+      expect(pcm16Result).toEqual({ text: "First part. Second part." });
+
+      const maxFloat32Bytes = maxPcm16Bytes * 2;
+      const oversizedFloat32 = new Uint8Array(maxFloat32Bytes + 16);
+      const float32Requests: Array<number> = [];
+      const float32Replies = ["Spoken first.", ""];
+      const float32Result = yield* transcribeServerModelPcm(
+        makePrepared(false),
+        oversizedFloat32,
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(
+        Effect.provide(
+          layerRemoteHttpClient(async (input, init) => {
+            const request = new Request(input, init);
+            const decoded = decodeServerModelDictationRequest(
+              new Uint8Array(await request.arrayBuffer()),
+            );
+            expect(decoded.encoding).toBe("float32");
+            expect(decoded.audio.byteLength % 4).toBe(0);
+            expect(44 + decoded.audio.byteLength / 2).toBeLessThanOrEqual(
+              SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES,
+            );
+            const index = float32Requests.length;
+            float32Requests.push(decoded.audio.byteLength);
+            return Response.json({ text: float32Replies[index] ?? "" });
+          }),
+        ),
+      );
+
+      expect(float32Requests).toEqual([maxFloat32Bytes, 16]);
+      expect(float32Result).toEqual({ text: "Spoken first." });
+    }),
+  );
+
+  it.effect("waits past 300s so server retries and teardown can finish", () =>
+    Effect.gen(function* () {
+      const responseGate = Promise.withResolvers<Response>();
+      const started = Promise.withResolvers<void>();
+      let aborted = false;
+
+      const fiber = yield* transcribeServerModelPcm(
+        makePrepared(true),
+        { s16le: new Uint8Array(3_200) },
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        () => true,
+      ).pipe(
+        Effect.provide(
+          layerRemoteHttpClient((_input, init) => {
+            init?.signal?.addEventListener("abort", () => {
+              aborted = true;
+            });
+            started.resolve();
+            return responseGate.promise;
+          }),
+        ),
+        Effect.forkChild,
+      );
+
+      yield* Effect.promise(() => started.promise);
+      yield* TestClock.adjust("430 seconds");
+      expect(aborted).toBe(false);
+
+      responseGate.resolve(Response.json({ text: "Finished on attempt 3" }));
+      expect(yield* Fiber.join(fiber)).toEqual({ text: "Finished on attempt 3" });
+    }),
+  );
+});
