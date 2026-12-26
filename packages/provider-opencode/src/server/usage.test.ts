@@ -580,7 +580,9 @@ describe("openCodeUsageReader", () => {
       };
       writeMessageDb(path.join(hostDataDir, "opencode.db"), "msg-host");
       writeMessageDb(path.join(instanceDataDir, "opencode.db"), "msg-instance-default");
-      writeMessageDb(path.join(instanceDataDir, "work.db"), "msg-relative-db");
+      yield* fileSystem.makeDirectory(path.join(instanceDataDir, "~"));
+      writeMessageDb(path.join(instanceDataDir, "~", "work.db"), "msg-relative-db");
+      writeMessageDb(path.join(instanceHome, "work.db"), "msg-unrelated");
       const absoluteDb = path.join(externalDir, "custom.db");
       writeMessageDb(absoluteDb, "msg-absolute-db");
 
@@ -606,7 +608,7 @@ describe("openCodeUsageReader", () => {
             Effect.provideService(HostProcess.Environment, {}),
             Effect.provideService(HostProcess.HomeDirectory, hostHome),
           );
-      const sources = yield* scan(["work.db", absoluteDb, ":memory:"]);
+      const sources = yield* scan(["~/work.db", absoluteDb, ":memory:"]);
       assert.deepStrictEqual(
         sources.map((source) => source.dir),
         [instanceDataDir],
