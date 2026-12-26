@@ -95,11 +95,29 @@ find_code_cli() {
   return 1
 }
 
+resolve_config_target() {
+  local target="$1"
+  local hops=0
+  while [ -L "$target" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || die "Too many levels of symbolic links: $1"
+    local link_dest
+    link_dest="$(readlink "$target")"
+    case "$link_dest" in
+      /*) target="$link_dest" ;;
+      *) target="$(dirname "$target")/$link_dest" ;;
+    esac
+  done
+  printf '%s' "$target"
+}
+
 write_config_atomically() {
   local config_path="$1"
   local content_file="$2"
+  local target_path
+  target_path="$(resolve_config_target "$config_path")"
   local config_dir
-  config_dir="$(dirname "$config_path")"
+  config_dir="$(dirname "$target_path")"
   mkdir -p "$config_dir"
   if [ "$config_dir" = "${HOME}/.ssh" ]; then
     chmod 700 "$config_dir" 2>/dev/null || true
@@ -108,7 +126,7 @@ write_config_atomically() {
   tmp_file="$(mktemp "${config_dir}/.t3code-ssh-config.XXXXXX")"
   cp "$content_file" "$tmp_file"
   chmod 600 "$tmp_file"
-  mv "$tmp_file" "$config_path"
+  mv "$tmp_file" "$target_path"
 }
 
 remove_managed_block() {
@@ -145,9 +163,9 @@ has_unmanaged_host_alias() {
     $0 == start { in_managed = 1; next }
     in_managed && $0 == end { in_managed = 0; next }
     in_managed { next }
-    /^[[:space:]]*[Hh][Oo][Ss][Tt][[:space:]]+/ {
+    /^[[:space:]]*[Hh][Oo][Ss][Tt]([[:space:]]+|=)/ {
       line = $0
-      sub(/^[[:space:]]*[Hh][Oo][Ss][Tt][[:space:]]+/, "", line)
+      sub(/^[[:space:]]*[Hh][Oo][Ss][Tt]([[:space:]]+|=)[[:space:]]*/, "", line)
       sub(/#.*$/, "", line)
       n = split(line, parts, /[[:space:]]+/)
       for (i = 1; i <= n; i++) {
@@ -336,6 +354,9 @@ fi
 
 if [ -n "$identity_file" ]; then
   validate_line_value "IdentityFile" "$identity_file"
+  case "$identity_file" in
+    *\"*) die "IdentityFile cannot contain double quotes." ;;
+  esac
 fi
 if [ -n "$proxy_jump" ]; then
   validate_line_value "ProxyJump" "$proxy_jump"
@@ -365,7 +386,7 @@ trap cleanup EXIT
     printf '  Port %s\n' "$port"
   fi
   if [ -n "$identity_file" ]; then
-    printf '  IdentityFile %s\n' "$identity_file"
+    printf '  IdentityFile "%s"\n' "$identity_file"
     printf '  IdentitiesOnly yes\n'
   fi
   if [ -n "$proxy_jump" ]; then
@@ -385,12 +406,16 @@ if [ "$dry_run" -eq 1 ]; then
   exit 0
 fi
 
-if [ "$force" -ne 1 ] && has_unmanaged_host_alias "$ssh_config" "$alias_name"; then
+unmanaged_exists=0
+if has_unmanaged_host_alias "$ssh_config" "$alias_name"; then
+  unmanaged_exists=1
+fi
+if [ "$force" -ne 1 ] && [ "$unmanaged_exists" -eq 1 ]; then
   die "An unmanaged 'Host ${alias_name}' entry already exists in ${ssh_config}. Pick another --alias or pass --force."
 fi
 
 if [ -f "$ssh_config" ]; then
-  awk -v start="$start_marker" -v end="$end_marker" -v block_path="$block_file" '
+  awk -v start="$start_marker" -v end="$end_marker" -v block_path="$block_file" -v place_before_host="$unmanaged_exists" '
     function emit_block(   line) {
       while ((getline line < block_path) > 0) {
         print line
@@ -398,9 +423,9 @@ if [ -f "$ssh_config" ]; then
       close(block_path)
     }
     $0 == start {
-      if (!replaced) {
+      if (!emitted) {
         emit_block()
-        replaced = 1
+        emitted = 1
       }
       skipping = 1
       next
@@ -410,11 +435,16 @@ if [ -f "$ssh_config" ]; then
       next
     }
     !skipping {
+      if (place_before_host && !emitted && /^[[:space:]]*([Hh][Oo][Ss][Tt]|[Mm][Aa][Tt][Cc][Hh])([[:space:]]+|=)/) {
+        emit_block()
+        print ""
+        emitted = 1
+      }
       print
       has_content = 1
     }
     END {
-      if (!replaced) {
+      if (!emitted) {
         if (has_content) {
           print ""
         }

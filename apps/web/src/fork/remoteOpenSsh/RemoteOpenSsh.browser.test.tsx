@@ -89,6 +89,7 @@ interface MockApiState {
   githubBehavior: "ok" | "no-keys" | "not-found";
   postPubkeyCalls: number;
   deleteCalls: string[];
+  pendingMutationGate?: Promise<void> | null;
 }
 
 function makeMockApi(overrides: Partial<MockApiState> = {}): MockApiState {
@@ -131,6 +132,7 @@ function installMockFetch(api: MockApiState) {
     }
 
     if (pathname === "/api/ssh-identities/github" && method === "POST") {
+      if (api.pendingMutationGate) await api.pendingMutationGate;
       const body = JSON.parse(String(init?.body ?? "{}")) as { username?: string };
       const username = body.username ?? "alice";
       if (api.githubBehavior === "no-keys") {
@@ -183,6 +185,7 @@ function installMockFetch(api: MockApiState) {
     }
 
     if (pathname.startsWith("/api/ssh-identities/") && method === "DELETE") {
+      if (api.pendingMutationGate) await api.pendingMutationGate;
       const id = decodeURIComponent(pathname.slice("/api/ssh-identities/".length));
       api.deleteCalls.push(id);
       api.entries = api.entries.filter((entry) => entry.id !== id);
@@ -1053,5 +1056,160 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     expect(state.openInEditorRun).not.toHaveBeenCalled();
     expect(state.openUrl).not.toHaveBeenCalled();
     expect(document.querySelector('button[aria-label="Open in Cursor"]')).not.toBeNull();
+  });
+
+  it("opens the parent folder in VSCode Web when openInCwdIsFile is true", async () => {
+    const api = makeMockApi({ webVscodeAvailable: true, entries: [] });
+    using scope = makeTestScope(api);
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_PREFERENCE_KEY,
+      JSON.stringify({ [envId]: "vscode-web" }),
+    );
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
+        availableEditors={[]}
+        openInCwd="/home/dev/project/src/main.ts"
+        openInCwdIsFile={true}
+        compact
+      />,
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Open file in preferred editor"]',
+        )?.disabled,
+      ).toBe(false);
+    });
+    const openBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open file in preferred editor"]',
+    )!;
+    await act(async () => openBtn.click());
+    expect(scope.openSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/vscode/?folder=%2Fhome%2Fdev%2Fproject%2Fsrc"),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("updates cached SSH keys and device confirmation when dialog closes during an in-flight save or delete", async () => {
+    const addGate = Promise.withResolvers<void>();
+    const api = makeMockApi({
+      webVscodeAvailable: false,
+      entries: [],
+      pendingMutationGate: addGate.promise,
+    });
+    using _scope = makeTestScope(api);
+    window.localStorage.setItem(
+      REMOTE_OPEN_SSH_PREFERENCE_KEY,
+      JSON.stringify({ [envId]: "desktop" }),
+    );
+    state.remote = {
+      mode: "remote-links",
+      host: { kind: "configured", host: "dev.example.com", username: "alice" },
+    };
+    state.clientEditors = ["vscode"];
+    state.openUrl.mockResolvedValue(true);
+    state.environments = [{ environmentId: envId, label: "Remote Linux" }];
+
+    await using _screen = await renderUi(
+      <OpenInPicker
+        environmentId={envId}
+        openFavoriteEditorShortcutLabel={OPEN_FAVORITE_EDITOR_SHORTCUT_LABEL}
+        availableEditors={[]}
+        openInCwd="/home/dev/project"
+        compact
+      />,
+    );
+
+    const openBtn = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open file in preferred editor"]',
+    )!;
+    await act(async () => openBtn.click());
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Add SSH public key");
+    });
+
+    const ghInput = document.querySelector<HTMLInputElement>('input[placeholder="username"]')!;
+    await act(async () => setControlValue(ghInput, "alice"));
+    await act(async () => findButtonByText("Save and open")!.click());
+
+    // Close the dialog before the add RPC settles.
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click(),
+    );
+    await vi.waitFor(() => {
+      expect(document.body.textContent).not.toContain("Add SSH public key");
+    });
+
+    await act(async () => {
+      addGate.resolve();
+      await Promise.resolve();
+    });
+
+    // Device confirmation updated, dialog did not auto-launch after close, and next click opens directly.
+    await vi.waitFor(() => {
+      expect(
+        JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY) ?? "{}"),
+      ).toEqual({ [envId]: true });
+    });
+    expect(state.openUrl).not.toHaveBeenCalled();
+
+    await act(async () => openBtn.click());
+    await vi.waitFor(() => {
+      expect(state.openUrl).toHaveBeenCalledTimes(1);
+    });
+
+    // Now test closing Manage keys while a delete RPC is in flight.
+    const deleteGate = Promise.withResolvers<void>();
+    api.pendingMutationGate = deleteGate.promise;
+
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Choose editor"]',
+    )!;
+    await act(async () => trigger.click());
+    const manageItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.includes("Manage SSH keys"),
+    )!;
+    await act(async () => manageItem.click());
+
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("GitHub @alice");
+    });
+    await act(async () => findButtonByText("Remove")!.click());
+    await act(async () => findButtonByText("Confirm remove")!.click());
+
+    // Close the manage dialog before DELETE settles.
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click(),
+    );
+    await vi.waitFor(() => {
+      expect(document.body.textContent).not.toContain("Manage SSH keys");
+    });
+
+    await act(async () => {
+      deleteGate.resolve();
+      await Promise.resolve();
+    });
+
+    // Cache and device confirmation reflect the deletion, so next editor click prompts to add a key.
+    await vi.waitFor(() => {
+      expect(
+        JSON.parse(window.localStorage.getItem(REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY) ?? "{}"),
+      ).toEqual({});
+    });
+    await act(async () => openBtn.click());
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Add SSH public key");
+    });
   });
 });
