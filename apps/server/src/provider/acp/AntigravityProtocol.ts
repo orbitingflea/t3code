@@ -1596,12 +1596,10 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         update.sessionUpdate === "plan_removed"
       ) {
         if (ingestsOutput) {
+          phase = "tools";
           answeredSteer = false;
           replyEndsInText = false;
           awaitingOwnToolCall = false;
-          if (activeTools.size === 0 && !promptSettled) {
-            phase = "generating";
-          }
         }
         return "none";
       }

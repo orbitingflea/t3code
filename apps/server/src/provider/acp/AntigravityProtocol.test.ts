@@ -1348,5 +1348,33 @@ describe("Antigravity forwarded child tool updates", () => {
     ).toBe("step_completed");
     send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
     expect(send({ sessionUpdate: "usage_update", used: 400, size: 1000 })).toBe("finalize_reply");
+
+    expect(
+      boundary.onSessionUpdate({
+        notification: {
+          sessionId,
+          update: {
+            sessionUpdate: "plan",
+            entries: [{ content: "First tool", priority: "medium", status: "in_progress" }],
+          },
+        },
+        ingestsOutput: true,
+        hasReadySteers: true,
+        hasDeferredSteers: false,
+        isKnownToolCall: false,
+        promptSettled: false,
+      }),
+    ).toBe("none");
+    expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId,
+          toolCall: { toolCallId: "call_after_plan", title: "Run 3", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasReadySteers: true,
+        isKnownToolCall: false,
+      }),
+    ).toBe("none");
   });
 });
