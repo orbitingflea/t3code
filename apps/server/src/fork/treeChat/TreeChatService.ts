@@ -273,8 +273,8 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
 
   const newNodeId = random.uuidV4().pipe(Effect.map((uuid) => TreeNodeId.make(`tc-${uuid}`)));
 
-  /** `null` when the thread was never created. A deleted or archived thread is an error. */
-  const readThreadShell = Effect.fn("TreeChatService.readThreadShell")(function* (
+  /** `null` when the thread was never created. A deleted thread is an error. */
+  const readVisibleThreadShell = Effect.fn("TreeChatService.readVisibleThreadShell")(function* (
     threadId: ThreadId,
   ) {
     const shell = yield* threadManagement
@@ -284,11 +284,18 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
           internalError(`Failed to inspect thread ${threadId}: ${String(error)}`),
         ),
       );
-    if (shell === null) return null;
-    if (shell.deletedAt !== null) {
+    if (shell !== null && shell.deletedAt !== null) {
       return yield* TreeChatStore.treeChatNotFound(`Thread ${threadId} was not found.`);
     }
-    if (shell.archivedAt !== null) {
+    return shell;
+  });
+
+  /** `null` when the thread was never created. A deleted or archived thread is an error. */
+  const readThreadShell = Effect.fn("TreeChatService.readThreadShell")(function* (
+    threadId: ThreadId,
+  ) {
+    const shell = yield* readVisibleThreadShell(threadId);
+    if (shell !== null && shell.archivedAt !== null) {
       return yield* TreeChatStore.treeChatInvalid(`Thread ${threadId} is archived.`);
     }
     return shell;
@@ -341,6 +348,7 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   const getTree: TreeChatServiceShape["getTree"] = Effect.fn("TreeChatService.getTree")(
     function* (threadId, getOptions) {
       yield* assertEnabled;
+      yield* readVisibleThreadShell(threadId);
       const [nodes, latestSeq, compactions] = yield* Effect.all([
         TreeChatStore.listTreeChatNodes(sql, threadId, getOptions),
         TreeChatStore.getTreeChatLatestSeq(sql, threadId),
@@ -535,20 +543,36 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     "TreeChatService.editUserNode",
   )(function* (input) {
     yield* assertEnabled;
-    const shell = yield* requireActiveThreadShell(input.threadId);
-    const updated = yield* writeNode(
-      "node.updated",
-      input.threadId,
-      TreeChatStore.updateTreeChatUserNode(sql, input),
-    );
-    const { node } = updated;
-    if (updated.changed) {
+    const edit = Effect.gen(function* () {
+      const shell = yield* requireActiveThreadShell(input.threadId);
+      const updated = yield* TreeChatStore.updateTreeChatUserNode(sql, input);
+      if (!updated.changed) return updated;
+      const { node } = updated;
+      const commandId = CommandId.make(
+        `fork:tree-chat:edit:${input.threadId}:${input.clientRequestId}`,
+      );
+      let keptSaved = false;
+      const rollbackUnlessSent = Effect.gen(function* () {
+        const maybeSent = yield* isAccepted(commandId).pipe(Effect.orElseSucceed(() => true));
+        if (!maybeSent) {
+          const rolledBack = yield* TreeChatStore.restoreTreeChatUserNodeText(
+            sql,
+            input.threadId,
+            node.id,
+            updated.previousText,
+          ).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (rolledBack) return;
+        }
+        keptSaved = true;
+        yield* publishNode("node.updated", updated);
+      }).pipe(Effect.ignore);
       yield* loadNodes(input.threadId, node.parents).pipe(
         Effect.flatMap((parentNodes) =>
           triggerAgent(shell, {
-            commandId: CommandId.make(
-              `fork:tree-chat:edit:${input.threadId}:${input.clientRequestId}`,
-            ),
+            commandId,
             messageId: silentTriggerMessageId(
               MessageId.make(`tree-chat-edit:${node.id}:${input.clientRequestId}`),
             ),
@@ -559,12 +583,18 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
             }),
           }),
         ),
+        Effect.onError(() => rollbackUnlessSent),
         Effect.mapError((error) =>
-          internalError(`Saved card ${node.id}, but failed to trigger agent: ${error.message}`),
+          internalError(
+            keptSaved
+              ? `Saved card ${node.id}, but failed to trigger agent: ${error.message}`
+              : `Failed to edit Tree Chat card: ${error.message}`,
+          ),
         ),
       );
-    }
-    return nodeResult(updated);
+      return updated;
+    });
+    return nodeResult(yield* writeNode("node.updated", input.threadId, edit));
   });
 
   const postAssistantNode: TreeChatServiceShape["postAssistantNode"] = Effect.fn(

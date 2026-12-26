@@ -35,6 +35,7 @@ const mockState = vi.hoisted(() => ({
   dispatchedActions: [] as Array<TreeChatDispatchActionInput>,
   reportedViewports: [] as Array<TreeChatReportViewportInput>,
   postFailNext: false,
+  editFailNextMessage: null as string | null,
   nextSeq: 10,
   capabilityAtom: null as Atom.Writable<number> | null,
   snapshotAtom: null as Atom.Writable<number> | null,
@@ -70,6 +71,7 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
 
 vi.mock(import("./treeChatState"), async (importOriginal) => {
   const actual = await importOriginal();
+  const Cause = await import("effect/Cause");
   const { AsyncResult: ReactivityAsyncResult, Atom: ReactivityAtom } =
     await import("effect/reactivity");
   const { useAtomValue } = await import("@effect/atom-react");
@@ -81,6 +83,8 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       ? ReactivityAsyncResult.initial()
       : ReactivityAsyncResult.success(mockState.snapshot);
   });
+  const failResult = (message: string) =>
+    ReactivityAsyncResult.failure(Cause.fail(new Error(message)));
   return {
     ...actual,
     useTreeChatSnapshot: (_threadRef: unknown, enabled: boolean) => {
@@ -94,7 +98,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       mockState.posted.push(input);
       if (mockState.postFailNext) {
         mockState.postFailNext = false;
-        return { _tag: "Failure" as const, cause: new Error("Simulated RPC failure") };
+        return failResult("Simulated RPC failure");
       }
       const seq = mockState.nextSeq;
       mockState.nextSeq = seq + 1;
@@ -126,10 +130,15 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       input: TreeChatEditUserNodeInput,
     ) => {
       mockState.edited.push(input);
+      if (mockState.editFailNextMessage !== null) {
+        const message = mockState.editFailNextMessage;
+        mockState.editFailNextMessage = null;
+        return failResult(message);
+      }
       const current = mockState.snapshot;
       const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
       if (current === null || existing === undefined) {
-        return { _tag: "Failure" as const, cause: new Error("Card not found") };
+        return failResult("Card not found");
       }
       const updatedNode: TreeChatNode = { ...existing, text: input.text };
       mockState.snapshot = {
@@ -157,7 +166,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       const current = mockState.snapshot;
       const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
       if (current === null || existing === undefined) {
-        return { _tag: "Failure" as const, cause: new Error("Card not found") };
+        return failResult("Card not found");
       }
       const withoutUserEmoji = existing.reactions.filter(
         (reaction) => !(reaction.actor === "user" && reaction.emoji === input.emoji),
@@ -198,7 +207,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       const current = mockState.snapshot;
       const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
       if (current === null || existing === undefined) {
-        return { _tag: "Failure" as const, cause: new Error("Card not found") };
+        return failResult("Card not found");
       }
       const updatedNode: TreeChatNode = { ...existing, doneOverride: input.doneOverride };
       mockState.snapshot = {
@@ -221,7 +230,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
     deleteTreeChatUserNode: (async (_env: EnvironmentId, input: TreeChatDeleteUserNodeInput) => {
       mockState.deletedUserNodes.push(input);
       const cur = mockState.snapshot;
-      if (!cur) return { _tag: "Failure" as const, cause: new Error("No snapshot") };
+      if (!cur) return failResult("No snapshot");
       const nextSeq = cur.latestSeq + 1;
       mockState.snapshot = {
         ...cur,
@@ -245,7 +254,7 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
     ) => {
       mockState.expandedConsolidated.push(input);
       const cur = mockState.snapshot;
-      if (!cur) return { _tag: "Failure" as const, cause: new Error("No snapshot") };
+      if (!cur) return failResult("No snapshot");
       const nextSeq = cur.latestSeq + 1;
       const restoredIds: Array<TreeNodeId> = [];
       mockState.snapshot = {
@@ -328,6 +337,7 @@ function useTreeChatTestScope(): Disposable {
     mockState.dispatchedActions = [];
     mockState.reportedViewports = [];
     mockState.postFailNext = false;
+    mockState.editFailNextMessage = null;
     mockState.nextSeq = 10;
     mockState.snapshot = null;
     bumpCapability(true);
@@ -4289,5 +4299,124 @@ describe("TreeChatPanel browser behavior", () => {
       expect(overviewVp?.viewMode).toBe("overview");
       expect(overviewVp?.visibleNodeIds).toContain(rootId);
     });
+  });
+
+  it("handles Effect Cause edit failure messages and clipboard fallback when navigator.clipboard is missing", async () => {
+    using _scope = useTreeChatTestScope();
+    const rootId = TreeNodeId.make("tc-edit-copy-root");
+    setSnapshot({
+      threadId,
+      nodes: [
+        {
+          id: rootId,
+          threadId,
+          parents: [],
+          role: "user",
+          text: "Original user card",
+          quote: null,
+          sourceRunId: null,
+          editedFromId: null,
+          createdAt: "2026-12-14T10:00:01.000Z",
+          seq: 1,
+          reactions: [],
+          doneOverride: null,
+        },
+      ],
+      compactions: [],
+      latestSeq: 1,
+    });
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <div style={{ width: "1200px", height: "800px", display: "flex" }}>
+          <TreeChatPanel threadRef={threadRef} visible />
+        </div>
+      </RegistryContext.Provider>,
+    );
+    const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
+    await userEvent.click(rootCard);
+    await userEvent.click(
+      rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-edit-trigger"]')!,
+    );
+    const editInput = rootCard.querySelector<HTMLTextAreaElement>(
+      '[data-slot="tree-chat-composer-input"]',
+    )!;
+    await userEvent.clear(editInput);
+    await userEvent.type(editInput, "Updated card text");
+
+    // 1. Rollback / generic failure keeps editor open and reports save error.
+    mockState.editFailNextMessage = "Failed to edit Tree Chat card: offline";
+    await userEvent.click(
+      rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-composer-submit"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain("Could not save edit.");
+    });
+    expect(rootCard.querySelector('[data-slot="tree-chat-composer-input"]')).not.toBeNull();
+
+    // 2. Post-commit "Saved card ..." Effect Cause closes editor and shows the notification warning.
+    mockState.editFailNextMessage = `Saved card ${rootId}, but failed to trigger agent: timeout`;
+    await userEvent.click(
+      rootCard.querySelector<HTMLButtonElement>('[data-slot="tree-chat-composer-submit"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).toContain(
+        "Edit saved, but the assistant could not be notified.",
+      );
+    });
+    expect(rootCard.querySelector('[data-slot="tree-chat-composer-input"]')).toBeNull();
+
+    // 3. Copy card text falls back to execCommand when navigator.clipboard is missing,
+    // and reports an error when even execCommand fails.
+    const clipboardDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
+    const execCommand = vi.spyOn(document, "execCommand").mockReturnValue(true);
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      const cardRect = rootCard.getBoundingClientRect();
+      rootCard.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: cardRect.left + 20,
+          clientY: cardRect.top + 20,
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector('[data-menu-action="card.copy"]')).not.toBeNull(),
+      );
+      await userEvent.click(
+        screen.container.querySelector<HTMLElement>('[data-menu-action="card.copy"]')!,
+      );
+      await vi.waitFor(() => {
+        expect(execCommand).toHaveBeenCalledWith("copy");
+      });
+      expect(screen.container.textContent).not.toContain("Could not copy card text.");
+
+      execCommand.mockReturnValue(false);
+      rootCard.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: cardRect.left + 20,
+          clientY: cardRect.top + 20,
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector('[data-menu-action="card.copy"]')).not.toBeNull(),
+      );
+      await userEvent.click(
+        screen.container.querySelector<HTMLElement>('[data-menu-action="card.copy"]')!,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("Could not copy card text.");
+      });
+    } finally {
+      execCommand.mockRestore();
+      if (clipboardDesc) {
+        Object.defineProperty(navigator, "clipboard", clipboardDesc);
+      } else {
+        delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+    }
   });
 });

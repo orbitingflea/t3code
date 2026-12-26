@@ -782,6 +782,23 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     const live = makeThread(ThreadId.make("thread:purge-live"), now);
     yield* writeThread(deleted, now);
     yield* writeThread(live, now);
+    const sql = yield* SqlClient.SqlClient;
+    for (const thread of [deleted, live]) {
+      yield* sql`
+        INSERT INTO fork_tree_chat_nodes (
+          id, thread_id, parents_json, role, text, created_at, seq
+        )
+        VALUES (${`tc-${thread.id}`}, ${thread.id}, '[]', 'user', ${`card in ${thread.id}`}, ${DateTime.formatIso(now)}, 1)
+      `;
+      yield* sql`
+        INSERT INTO fork_tree_chat_reactions (thread_id, node_id, actor, emoji, created_at)
+        VALUES (${thread.id}, ${`tc-${thread.id}`}, 'user', '👍', ${DateTime.formatIso(now)})
+      `;
+      yield* sql`
+        INSERT INTO fork_tree_chat_sequences (thread_id, latest_seq)
+        VALUES (${thread.id}, 1)
+      `;
+    }
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);
 
@@ -790,6 +807,14 @@ it.effect("a deleted thread keeps only its tombstone", () =>
 
     assert.equal(yield* contentRowCount(deleted.id), 0);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 0);
+    const liveTreeRows = yield* sql<{ readonly count: number }>`
+      SELECT
+        (SELECT COUNT(*) FROM fork_tree_chat_nodes WHERE thread_id = ${live.id})
+        + (SELECT COUNT(*) FROM fork_tree_chat_reactions WHERE thread_id = ${live.id})
+        + (SELECT COUNT(*) FROM fork_tree_chat_sequences WHERE thread_id = ${live.id})
+        AS count
+    `;
+    assert.equal(liveTreeRows[0]?.count, 3);
     assert.deepEqual(yield* remainingEventIds(deleted.id), [
       "event:purge:thread:purge-deleted",
       "event:purge:thread:purge-deleted:deleted",

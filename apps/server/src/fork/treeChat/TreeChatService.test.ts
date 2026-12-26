@@ -49,23 +49,32 @@ function makeTestLayer(options?: {
   >;
   readonly sends?: Array<RecordedSend>;
   readonly createdThreads?: Set<ThreadId>;
+  readonly deletedThreads?: Set<ThreadId>;
+  readonly archivedThreads?: Set<ThreadId>;
+  readonly dispatchToThread?: ThreadManagementService.ThreadManagementService["Service"]["dispatchToThread"];
   readonly readReceipt?: CommandReceiptStore.CommandReceiptStoreV2["Service"]["getByCommandId"];
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
 }) {
   const sends = options?.sends ?? [];
   const compactions = options?.compactions ?? [];
   const createdThreads = options?.createdThreads ?? new Set<ThreadId>();
+  const deletedThreads = options?.deletedThreads ?? new Set<ThreadId>();
+  const archivedThreads = options?.archivedThreads ?? new Set<ThreadId>();
   const now = DateTime.makeUnsafe("2026-12-09T00:00:00.000Z");
 
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
     getThreadShell: (id) =>
       Effect.succeed(
-        id === threadId || id === otherThreadId || createdThreads.has(id)
+        id === threadId ||
+          id === otherThreadId ||
+          createdThreads.has(id) ||
+          deletedThreads.has(id) ||
+          archivedThreads.has(id)
           ? ({
               id,
               projectId,
-              deletedAt: null,
-              archivedAt: null,
+              deletedAt: deletedThreads.has(id) ? now : null,
+              archivedAt: archivedThreads.has(id) ? now : null,
             } as unknown as Effect.Success<
               ReturnType<
                 ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
@@ -81,6 +90,9 @@ function makeTestLayer(options?: {
         ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
       >),
     dispatchToThread: (input) => {
+      if (options?.dispatchToThread !== undefined) {
+        return options.dispatchToThread(input);
+      }
       sends.push({ input });
       return Effect.succeed({
         dispatch: { sequence: 1, storedEvents: [] },
@@ -1251,6 +1263,151 @@ it.effect(
         }),
       ),
     );
+  },
+);
+
+it.effect(
+  "rolls back unsent editUserNode on dispatch failure so retrying the same text notifies the agent, and keeps accepted edits",
+  () => {
+    const sends: Array<RecordedSend> = [];
+    const acceptedCommands = new Set<CommandId>();
+    let dispatchMode: "ok" | "fail-before-accept" | "fail-after-accept" = "ok";
+
+    return Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+      const root = yield* service.postUserNode({
+        threadId,
+        parentIds: [],
+        text: "Original text",
+        clientRequestId: "req-edit-rollback-root",
+      });
+
+      const receivedFiber = yield* service
+        .subscribe(threadId)
+        .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      // Dispatch fails before accepting a receipt -> card text rolls back, no node.updated emitted.
+      dispatchMode = "fail-before-accept";
+      const preCommitErr = yield* Effect.flip(
+        service.editUserNode({
+          threadId,
+          nodeId: root.node.id,
+          text: "Edited text",
+          clientRequestId: "req-edit-fail-1",
+        }),
+      );
+      expect(preCommitErr.message).not.toMatch(/^Saved card /);
+      expect((yield* service.getTree(threadId)).nodes[0]?.text).toBe("Original text");
+
+      // Retrying the exact same edited text now saves and notifies the agent.
+      dispatchMode = "ok";
+      const retried = yield* service.editUserNode({
+        threadId,
+        nodeId: root.node.id,
+        text: "Edited text",
+        clientRequestId: "req-edit-retry-1",
+      });
+      expect(retried.node.text).toBe("Edited text");
+      expect(sends.at(-1)?.input.text).toContain("Edited text");
+
+      // Dispatch fails AFTER accepting a receipt -> card stays saved, emits node.updated, and reports Saved card.
+      dispatchMode = "fail-after-accept";
+      const postCommitErr = yield* Effect.flip(
+        service.editUserNode({
+          threadId,
+          nodeId: root.node.id,
+          text: "Accepted then errored",
+          clientRequestId: "req-edit-fail-2",
+        }),
+      );
+      expect(postCommitErr.message).toMatch(/^Saved card /);
+      expect((yield* service.getTree(threadId)).nodes[0]?.text).toBe("Accepted then errored");
+
+      const events = Array.from(
+        yield* Fiber.join(receivedFiber),
+      ) as ReadonlyArray<TreeChatStreamEvent>;
+      expect(events.map((e) => e.type)).toEqual(["snapshot", "node.updated", "node.updated"]);
+      if (events[1]?.type === "node.updated" && events[2]?.type === "node.updated") {
+        expect(events[1].node.text).toBe("Edited text");
+        expect(events[2].node.text).toBe("Accepted then errored");
+      }
+    }).pipe(
+      Effect.provide(
+        makeTestLayer({
+          enabled: true,
+          sends,
+          readReceipt: (commandId) =>
+            Effect.succeed(
+              acceptedCommands.has(commandId)
+                ? Option.some({
+                    commandId,
+                    threadId,
+                    commandType: "message.dispatch",
+                    acceptedAt: DateTime.makeUnsafe("2026-12-09T00:00:00.000Z"),
+                    resultSequence: 1,
+                    status: "accepted",
+                    error: null,
+                  })
+                : Option.none(),
+            ),
+          dispatchToThread: (input) => {
+            if (dispatchMode === "fail-before-accept") {
+              return Effect.fail(
+                new ThreadManagementService.ThreadManagementRunNotFoundError({
+                  threadId: input.threadId,
+                  runId: RunId.make("run-1"),
+                }),
+              );
+            }
+            acceptedCommands.add(input.commandId);
+            sends.push({ input });
+            if (dispatchMode === "fail-after-accept") {
+              return Effect.fail(
+                new ThreadManagementService.ThreadManagementRunNotFoundError({
+                  threadId: input.threadId,
+                  runId: RunId.make("run-1"),
+                }),
+              );
+            }
+            return Effect.succeed({
+              dispatch: { sequence: 1, storedEvents: [] },
+              mode: input.mode,
+            });
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "rejects getTree on deleted threads while keeping archived and draft threads readable",
+  () => {
+    const deletedThreads = new Set<ThreadId>();
+    const archivedThreadId = ThreadId.make("thread-tree-archived");
+    const archivedThreads = new Set<ThreadId>([archivedThreadId]);
+    return Effect.gen(function* () {
+      const service = yield* TreeChatService.TreeChatService;
+      yield* service.postUserNode({
+        threadId,
+        parentIds: [],
+        text: "Visible before delete",
+        clientRequestId: "req-before-delete",
+      });
+      expect((yield* service.getTree(threadId)).nodes).toHaveLength(1);
+
+      deletedThreads.add(threadId);
+      const err = yield* Effect.flip(service.getTree(threadId));
+      expect(err.code).toBe("not_found");
+      const outlineErr = yield* Effect.flip(service.getOutline({ threadId }));
+      expect(outlineErr.code).toBe("not_found");
+
+      // Archived and never-created draft threads remain readable.
+      expect((yield* service.getTree(archivedThreadId)).nodes).toEqual([]);
+      expect((yield* service.getTree(ThreadId.make("thread-tree-draft-read"))).nodes).toEqual([]);
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true, deletedThreads, archivedThreads })));
   },
 );
 
