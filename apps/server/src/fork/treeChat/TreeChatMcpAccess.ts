@@ -5,9 +5,9 @@ import { TREE_CHAT_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/direc
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -16,7 +16,6 @@ import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ProjectService } from "../../project/ProjectService.ts";
 import { threadWorkspaceRoot } from "../../project/threadWorkspaceRoot.ts";
-import { isWithinRoot } from "../../workspace/KnownWorkspaces.ts";
 import { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
 import { isTreeChatPanelEnvEnabled } from "./treeChatCapability.ts";
 
@@ -58,7 +57,6 @@ export function makeTreeChatTool<
     dependencies: [
       McpInvocationContext.McpInvocationContext,
       ThreadManagementService,
-      FileSystem.FileSystem,
       Path.Path,
       ProjectService,
     ],
@@ -105,7 +103,6 @@ export const exportOutput = Effect.fn("TreeChatTools.exportOutput")(function* (
       message: "Workspace exports are unavailable on this server.",
     });
   }
-  const fs = yield* FileSystem.FileSystem;
   const outside = new TreeChatError({
     code: "invalid_request",
     message: "Export files must stay inside the thread workspace.",
@@ -114,32 +111,25 @@ export const exportOutput = Effect.fn("TreeChatTools.exportOutput")(function* (
   const write = Effect.fn("TreeChatTools.writeExport")(function* (
     entries: ReadonlyArray<readonly [string, string]>,
   ) {
-    for (const [file] of entries) {
-      const info = yield* fs
-        .lstat(file)
-        .pipe(
-          Effect.catch((error) =>
-            error.reason._tag === "NotFound" ? Effect.succeed(null) : Effect.fail(failed),
-          ),
-        );
-      if (info?.type !== "SymbolicLink") continue;
-      const [root, target] = yield* Effect.all([fs.realPath(cwd), fs.realPath(file)]).pipe(
-        Effect.mapError(() => outside),
+    const inputs = entries.map(([file, contents]) => ({
+      cwd,
+      relativePath: path.relative(cwd, file),
+      contents,
+    }));
+    yield* files.value
+      .writeFiles(inputs)
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === "WorkspacePathOutsideRootError" ||
+          error._tag === "WorkspaceFilePathEscapeError" ||
+          (error._tag === "WorkspaceFileSystemOperationError" &&
+            error.operation === "realpath-target" &&
+            Predicate.hasProperty(error.cause, "code") &&
+            (error.cause.code === "ENOENT" || error.cause.code === "ELOOP"))
+            ? outside
+            : failed,
+        ),
       );
-      if (!isWithinRoot(path, target, root)) return yield* outside;
-    }
-    for (const [file, contents] of entries) {
-      yield* files.value
-        .writeFile({ cwd, relativePath: path.relative(cwd, file), contents })
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "WorkspacePathOutsideRootError" ||
-            error._tag === "WorkspaceFilePathEscapeError"
-              ? outside
-              : failed,
-          ),
-        );
-    }
   });
   return { dir, write };
 });

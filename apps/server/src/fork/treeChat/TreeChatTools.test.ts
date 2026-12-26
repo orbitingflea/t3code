@@ -598,6 +598,16 @@ it.effect("only exports inside the assigned worktree, including through symlinks
           expect((yield* write(worktree)).isError).toBe(true);
           expect(yield* fs.readFileString(visible)).toBe("Previous export");
           expect(yield* fs.readFileString(outside)).toBe("Project file");
+
+          const gitDir = path.join(worktree, ".git");
+          const config = path.join(gitDir, "config");
+          yield* fs.makeDirectory(gitDir);
+          yield* fs.writeFileString(config, "Git config");
+          yield* fs.remove(appendix);
+          yield* fs.symlink(config, appendix);
+          expect((yield* write(worktree)).isError).toBe(true);
+          expect(yield* fs.readFileString(visible)).toBe("Previous export");
+          expect(yield* fs.readFileString(config)).toBe("Git config");
         }
       }),
     true,
