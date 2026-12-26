@@ -679,8 +679,9 @@ export async function addVoiceRecording(input: {
     input.selectableModels,
   );
   const attachment = name
-    ? await copyM4aRecording(input.path, name, limit)
+    ? await copyM4aRecording(input.path, name, limit, input.decode, input.signal)
     : await saveWavRecording(await input.decode(), limit);
+  if (!attachment) return;
   const existing = readDraftAttachments(input.key);
   if (
     input.signal.aborted ||
@@ -696,11 +697,28 @@ export async function addVoiceRecording(input: {
   setDraft(input.key, input.environmentId, [...existing, attachment]);
 }
 
+function rejectSilentPcm(pcm: Uint8Array): void {
+  if (isSilentVoiceSamples({ s16le: pcm })) {
+    throw new VoiceTranscriptionError({
+      code: "no-speech",
+      message: mNow(msg("No speech was detected.")),
+    });
+  }
+}
+
 async function copyM4aRecording(
   path: string,
   name: string,
   limit: number,
-): Promise<DraftAttachment> {
+  decode: () => Promise<ArrayBuffer>,
+  signal: AbortSignal,
+): Promise<DraftAttachment | null> {
+  let pcm: Uint8Array | null = null;
+  try {
+    pcm = new Uint8Array(await decode());
+  } catch {}
+  if (signal.aborted) return null;
+  if (pcm && pcm.length > 0 && pcm.length % 2 === 0) rejectSilentPcm(pcm);
   picker ??= new T3UIKit();
   const [file] = (
     await picker.importAttachmentFiles([`file://${encodeURI(path)}`], pickerOptions(1))
@@ -729,12 +747,7 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
       message: mNow(msg("This recording couldn’t be read. Try recording again.")),
     });
   }
-  if (isSilentVoiceSamples({ s16le: pcm })) {
-    throw new VoiceTranscriptionError({
-      code: "no-speech",
-      message: mNow(msg("No speech was detected.")),
-    });
-  }
+  rejectSilentPcm(pcm);
   const wav = encodeSpeechWav({ s16le: pcm });
   if (wav.byteLength > limit) {
     throw new VoiceTranscriptionError({
