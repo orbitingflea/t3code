@@ -7644,30 +7644,71 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const continuationWithoutReset = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
+    const nonEarlyRefusedSourceOf = (alias: string, from: string) => {
+      const run = sql.literal(alias);
+      return sql`LEFT JOIN orchestration_v2_projection_runs ${run}
+        ON ${run}.run_id = json_extract(${sql.literal(from)}.payload_json, '$.usageLimitContinuationOfRunId')
+        AND ${run}.thread_id = t.thread_id
+        AND ${run}.status = 'failed'
+        AND json_extract(${run}.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
+        AND COALESCE(json_extract(${run}.payload_json, '$.userMessageId'), '') NOT LIKE 'limit-retry:%'
+        AND COALESCE((
+          SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
+            AND NOT COALESCE(julianday(json_extract(error.payload_json, '$.failure.resetAt'))
+              > julianday(COALESCE(${run}.completed_at, ${run}.requested_at)), 0)
+          FROM orchestration_v2_projection_turn_items error
+          WHERE error.thread_id = t.thread_id AND error.run_id = ${run}.run_id
+            AND error.type = 'error' AND error.status = 'failed'
+            AND error.node_id IS json_extract(${run}.payload_json, '$.rootNodeId')
+          ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+          LIMIT 1
+        ), 0)`;
+    };
 
     const readUsageLimitContinuationChain = Effect.fn(
       "ProjectionStore.readUsageLimitContinuationChain",
     )(function* (threadId: ThreadId, startRunId: RunId) {
+      const runRows = yield* sql<{ readonly payload_json: string }>`
+        WITH RECURSIVE chain(run_id, payload_json, next_run_id, depth, visited) AS (
+          SELECT
+            run_id,
+            payload_json,
+            json_extract(payload_json, '$.usageLimitContinuationOfRunId'),
+            0,
+            '|' || run_id || '|'
+          FROM orchestration_v2_projection_runs
+          WHERE run_id = ${startRunId} AND thread_id = ${threadId}
+          UNION ALL
+          SELECT
+            r.run_id,
+            r.payload_json,
+            json_extract(r.payload_json, '$.usageLimitContinuationOfRunId'),
+            c.depth + 1,
+            c.visited || r.run_id || '|'
+          FROM chain c
+          INNER JOIN orchestration_v2_projection_runs r
+            ON r.run_id = c.next_run_id AND r.thread_id = ${threadId}
+          WHERE c.next_run_id IS NOT NULL
+            AND c.depth < ${MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS}
+            AND instr(c.visited, '|' || r.run_id || '|') = 0
+        )
+        SELECT payload_json FROM chain ORDER BY depth ASC
+      `;
       const runs: Array<OrchestrationV2Run> = [];
-      const seen = new Set<string>();
-      let nextRunId: string | undefined = startRunId;
-      while (nextRunId !== undefined && runs.length <= MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS) {
-        const currentRunId: string = nextRunId;
-        if (seen.has(currentRunId)) break;
-        seen.add(currentRunId);
-        const runRows = yield* sql<{ readonly payload_json: string }>`
-          SELECT payload_json FROM orchestration_v2_projection_runs
-          WHERE run_id = ${currentRunId} AND thread_id = ${threadId}
-        `;
-        const runRow = runRows[0];
-        if (runRow === undefined) break;
-        const run: OrchestrationV2Run = yield* decodeRunPayload(runRow.payload_json);
-        runs.push(run);
-        nextRunId = run.usageLimitContinuationOfRunId;
+      for (const runRow of runRows) {
+        const decoded = yield* decodeRunPayload(runRow.payload_json).pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Skipped an unreadable run in usage-limit continuation chain", {
+              threadId,
+              cause,
+            }),
+          ),
+          Effect.option,
+        );
+        if (Option.isNone(decoded)) return null;
+        runs.push(decoded.value);
       }
-      if (runs.length === 0) {
-        return { runs, turnItems: [] as ReadonlyArray<OrchestrationV2TurnItem> };
-      }
+      if (runs.length === 0) return null;
       const itemRows = yield* sql<{ readonly payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId}
@@ -7741,6 +7782,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
             LIMIT 1
           )
+          ${nonEarlyRefusedSourceOf("c1", "r")}
+          ${nonEarlyRefusedSourceOf("c2", "c1")}
+          ${nonEarlyRefusedSourceOf("c3", "c2")}
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
@@ -7763,7 +7807,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR ${continuationWithoutReset})
+                : sql`(${laterReset} OR (
+                  ${continuationWithoutReset}
+                  AND NOT (
+                    COALESCE(json_extract(r.payload_json, '$.userMessageId'), '') NOT LIKE 'limit-retry:%'
+                    AND c3.run_id IS NOT NULL
+                  )
+                ))
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
@@ -7861,42 +7911,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.has_own_later_reset === 0 &&
             row.continuation_of_run_id !== null
           ) {
-            const chain = yield* readUsageLimitContinuationChain(
-              thread.id,
-              RunId.make(row.run_id),
-            ).pipe(
-              Effect.tapError((cause) =>
-                Effect.logWarning(
-                  "Skipped an unreadable continuation chain during limit recovery",
-                  {
-                    threadId: row.thread_id,
-                    cause,
-                  },
-                ),
-              ),
-              Effect.option,
-            );
-            if (Option.isNone(chain)) continue;
+            const chain = yield* readUsageLimitContinuationChain(thread.id, RunId.make(row.run_id));
+            if (chain === null) continue;
             const resolved = usageLimitRecoveryReset(
-              chain.value.runs[0] ?? null,
-              chain.value.runs,
-              chain.value.turnItems,
+              chain.runs[0] ?? null,
+              chain.runs,
+              chain.turnItems,
             );
             if (resolved === null) continue;
             const recovery = thread.limitRecovery;
             const armedForRun =
               recovery?.runId === row.run_id && recovery.resetAt === resolved.resetAt;
-            if (armedForRun) {
-              if (
-                !recovery.autoResume ||
-                (!options.includePendingResumes &&
-                  (Date.parse(recovery.resetAt) > nowMs ||
-                    (thread.snoozedUntil != null &&
-                      DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)))
-              ) {
-                continue;
-              }
-            } else {
+            if (!armedForRun) {
               const carriesEarlyRetry =
                 recovery?.autoResume === true && row.user_message_id.startsWith("limit-retry:");
               const carriesRefusedContinuation =
