@@ -114,6 +114,11 @@ const layerPopup = PopupRpcs.toLayer(
     const httpClient = yield* HttpClient.HttpClient;
     const browser = yield* Connections.describeBrowser;
 
+    // Origins a page load no longer asks for a link in this run: those on this machine whose
+    // auto-pair is running or failed, and the hosted app once accepted (its origin never
+    // matches the environment it pairs).
+    const attempted = new Set<string>();
+
     const pair = Effect.fn("Background.pair")(function* (link: string) {
       const paired = yield* Pairing.pair({
         link,
@@ -147,6 +152,7 @@ const layerPopup = PopupRpcs.toLayer(
         dismissedOrigins: current.dismissedOrigins.filter((dismissed) => dismissed !== origin),
         pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
       }));
+      attempted.delete(origin);
       yield* connections.connect(paired.environmentId);
     });
 
@@ -225,11 +231,6 @@ const layerPopup = PopupRpcs.toLayer(
         (offer) => offer.origin === origin && offer.link !== null && !offer.failed,
       );
 
-    // Origins a page load no longer asks for a link in this run: those on this machine, which
-    // pair at once or fail, and those the user accepted. The hosted app is one of these, and its
-    // origin never matches the environment it pairs.
-    const attempted = new Set<string>();
-
     /** Pairs with the T3 Code an offer came from, by its link or by asking its tab again. */
     const acceptOffer = Effect.fn("Background.acceptOffer")(function* (origin: string) {
       const offer = (yield* state.get).pairingOffers.find((known) => known.origin === origin);
@@ -249,7 +250,7 @@ const layerPopup = PopupRpcs.toLayer(
           offer.link === null ? Effect.void : showPairResult(offer.tabId, origin, message),
         ),
       );
-      attempted.add(origin);
+      if (origin === HOSTED_APP_ORIGIN) attempted.add(origin);
       yield* clearOffer(origin);
       if (offer.link !== null) yield* showPairResult(offer.tabId, origin, undefined);
     });
