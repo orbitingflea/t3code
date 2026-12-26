@@ -88,7 +88,7 @@ const sanitizeExportFilePrefix = (raw: string): string =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 96) || "design-tree";
 
-export interface PostAssistantTreeNodeInput {
+interface PostAssistantTreeNodeInput {
   readonly threadId: ThreadId;
   readonly parentIds: ReadonlyArray<TreeNodeId>;
   readonly text: string;
@@ -97,7 +97,7 @@ export interface PostAssistantTreeNodeInput {
   readonly clientRequestId?: string | null | undefined;
 }
 
-export type SetTreeChatReactionInput = TreeChatSetReactionInput & {
+type SetTreeChatReactionInput = TreeChatSetReactionInput & {
   readonly actor: TreeChatNode["role"];
 };
 
@@ -163,19 +163,19 @@ export interface TreeChatServiceShape {
   }) => Effect.Effect<TreeChatOutlineResult, TreeChatError>;
   readonly exportMarkdown: (input: {
     readonly threadId: ThreadId;
-    readonly outputDir?: string | undefined;
+    readonly output?:
+      | {
+          readonly dir: string;
+          readonly write: (file: string, contents: string) => Effect.Effect<unknown, TreeChatError>;
+        }
+      | undefined;
     readonly filePrefix?: string | undefined;
   }) => Effect.Effect<
-    {
+    ReturnType<typeof renderTreeChatExportMarkdown> & {
       readonly visiblePath: string;
       readonly appendixPath: string;
-      readonly visibleCardCount: number;
-      readonly rawCardCount: number;
-      readonly consolidatedCount: number;
       readonly visibleBytes: number;
       readonly appendixBytes: number;
-      readonly visibleMarkdown: string;
-      readonly appendixMarkdown: string;
     },
     TreeChatError
   >;
@@ -195,7 +195,7 @@ const internalError = (message: string) => new TreeChatError({ code: "internal",
 
 const nodeResult = ({ node, latestSeq }: TreeChatStore.TreeChatNodeWrite) => ({ node, latestSeq });
 
-export interface MakeTreeChatServiceOptions {
+interface MakeTreeChatServiceOptions {
   readonly isEnabled?: () => boolean;
 }
 
@@ -858,13 +858,15 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
 
   const getOutline: TreeChatServiceShape["getOutline"] = Effect.fn("TreeChatService.getOutline")(
     function* (input) {
+      if (input.branchRootId && input.viewportOnly) {
+        return yield* TreeChatStore.treeChatInvalid("Choose either branchRootId or viewportOnly.");
+      }
       const outline = buildTreeChatOutline({
+        ...input,
         snapshot: yield* getTree(input.threadId),
         viewport: viewportByThreadId.get(input.threadId) ?? null,
-        branchRootId: input.branchRootId,
-        viewportOnly: input.viewportOnly,
       });
-      if (input.branchRootId && !input.viewportOnly && outline.nodes.length === 0) {
+      if (input.branchRootId && outline.nodes.length === 0) {
         return yield* TreeChatStore.treeChatNotFound(
           `Visible Tree Chat card ${input.branchRootId} was not found.`,
         );
@@ -878,16 +880,11 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   )(function* (input) {
     const [snapshot, shell, now] = yield* Effect.all([
       getTree(input.threadId),
-      threadManagement.getThreadShell(input.threadId).pipe(Effect.orElseSucceed(() => null)),
+      readVisibleThreadShell(input.threadId),
       DateTime.now,
     ]);
-    const trimmedDir = input.outputDir?.trim() ?? "";
-    if (trimmedDir && !path.isAbsolute(trimmedDir)) {
-      return yield* TreeChatStore.treeChatInvalid("outputDir must be an absolute directory path.");
-    }
-    const targetDir = trimmedDir
-      ? path.resolve(trimmedDir)
-      : path.join(serverConfig.baseDir, "exports", "tree-chat");
+    const { output } = input;
+    const targetDir = output?.dir ?? path.join(serverConfig.baseDir, "exports", "tree-chat");
     const prefix = sanitizeExportFilePrefix(input.filePrefix ?? `design-tree-${input.threadId}`);
     const visibleFileName = `${prefix}.md`;
     const appendixFileName = `${prefix}.appendix.md`;
@@ -901,14 +898,15 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       visibleFileName,
       appendixFileName,
     });
-    yield* fileSystem.makeDirectory(targetDir, { recursive: true }).pipe(
-      Effect.andThen(
-        Effect.all([
-          fileSystem.writeFileString(visiblePath, rendered.visibleMarkdown),
-          fileSystem.writeFileString(appendixPath, rendered.appendixMarkdown),
-        ]),
+    const write = output?.write ?? fileSystem.writeFileString;
+    yield* Effect.gen(function* () {
+      if (!output) yield* fileSystem.makeDirectory(targetDir, { recursive: true });
+      yield* write(visiblePath, rendered.visibleMarkdown);
+      yield* write(appendixPath, rendered.appendixMarkdown);
+    }).pipe(
+      Effect.mapError((e) =>
+        e._tag === "TreeChatError" ? e : internalError("Failed to write export files."),
       ),
-      Effect.mapError((e) => internalError(`Failed to write export files: ${String(e)}`)),
     );
     return {
       ...rendered,

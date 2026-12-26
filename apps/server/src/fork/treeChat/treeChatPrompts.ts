@@ -11,7 +11,10 @@ import {
   type TreeChatReactionEmoji,
   type TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
-import { formatTreeChatNodeText } from "@t3tools/shared/fork/voiceTranscription";
+import {
+  formatTreeChatNodeText,
+  TREE_CHAT_VOICE_PLACEHOLDERS,
+} from "@t3tools/shared/fork/voiceTranscription";
 
 const PARENT_EXCERPT_MAX_CHARS = 240;
 
@@ -53,13 +56,9 @@ export function formatTreeChatUserTriggerPrompt(input: {
   if (input.node.voice === undefined) {
     lines.push(input.node.text);
   } else if (input.node.text.trim().length > 0) {
-    lines.push(
-      input.node.text,
-      "",
-      "[Voice recording attached, listen to the attached audio file.]",
-    );
+    lines.push(input.node.text, "", TREE_CHAT_VOICE_PLACEHOLDERS[0]);
   } else {
-    lines.push("[Voice message attached, listen to the attached audio file.]");
+    lines.push(TREE_CHAT_VOICE_PLACEHOLDERS[1]);
   }
   lines.push("");
   lines.push(
