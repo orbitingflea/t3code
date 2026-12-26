@@ -596,6 +596,10 @@ describe("fork/sqliteStartup", () => {
         updatedAt: now,
       };
 
+      const bootstrapToken = "conversation";
+      assert.include(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.toLowerCase(), bootstrapToken);
+      const bootstrapMatch = `"${bootstrapToken}"`;
+
       // Pending voice message with placeholder text stays excluded from FTS5.
       yield* store.apply({
         id: EventId.make("evt:voice-search-pending"),
@@ -609,10 +613,15 @@ describe("fork/sqliteStartup", () => {
           },
         },
       });
-      const pendingHits = yield* sql`
-          SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+      const pendingRows = yield* sql`
+          SELECT rowid FROM orchestration_v2_message_search
         `;
-      assert.equal(pendingHits.length, 0);
+      assert.equal(pendingRows.length, 0);
+      const pendingBootstrapSearch = yield* threadSearch.search({
+        query: bootstrapToken,
+        limit: 10,
+      });
+      assert.isFalse(pendingBootstrapSearch.matches.some((match) => match.threadId === threadId));
 
       // Once transcription completes, both FTS5 and thread search find the transcript.
       yield* store.apply({
@@ -657,11 +666,11 @@ describe("fork/sqliteStartup", () => {
         WHERE message_id = ${messageId}
       `;
       const wipedBootstrapHits = yield* sql`
-        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH ${bootstrapMatch}
       `;
       assert.equal(wipedBootstrapHits.length, 0);
       const wipedBootstrapSearch = yield* threadSearch.search({
-        query: "analyze",
+        query: bootstrapToken,
         limit: 10,
       });
       assert.isFalse(wipedBootstrapSearch.matches.some((match) => match.threadId === threadId));
@@ -682,7 +691,7 @@ describe("fork/sqliteStartup", () => {
       assert.isTrue(restoredCjkSearch.matches.some((match) => match.threadId === threadId));
 
       const restoredBootstrapHits = yield* sql`
-        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH '"analyze"'
+        SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH ${bootstrapMatch}
       `;
       assert.equal(restoredBootstrapHits.length, 0);
 
