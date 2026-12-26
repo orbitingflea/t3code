@@ -499,7 +499,9 @@ export function searchThreadList<
     searchOptions?.titleLimit === undefined
       ? rankedTitles
       : rankedTitles.slice(0, searchOptions.titleLimit);
-  const listed = new Set(titleMatches.map(({ item }) => item));
+  const titleResults = titleMatches.map(({ item }) => item);
+  if (messageMatches.size === 0) return { results: titleResults, contentMatches: [] };
+  const listed = new Set(titleResults);
   // In the order the server ranked their messages, as the palette lists them.
   const threadByKey = new Map(
     threads.map((thread) => [
@@ -513,7 +515,7 @@ export function searchThreadList<
     if (leads) lead = thread;
     return thread && !listed.has(thread) ? [thread] : [];
   });
-  const rows = [...titleMatches.map(({ item }) => item), ...contentMatches];
+  const rows = [...titleResults, ...contentMatches];
   if (lead === undefined) return { results: rows, contentMatches };
   const byName = new Set(
     titleMatches.flatMap(({ item, match }) => (match.contextOnly ? [item] : [])),
