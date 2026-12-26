@@ -19,7 +19,6 @@ interface PersistedPositionOptions<T> {
   readonly storage?: Storage | null;
   readonly now?: () => number;
   readonly debounceMs?: number;
-  readonly ttlMs?: number;
 }
 
 interface CodePersistedPosition {
@@ -94,20 +93,20 @@ function readItem(storage: Storage, key: string): string | null {
   }
 }
 
-function parseEntry(raw: string | null, nowMs: number, ttlMs: number) {
+function parseEntry(raw: string | null, nowMs: number) {
   const parsed = parseJson(raw);
-  return isRecord(parsed) && isFiniteNum(parsed.t) && nowMs - parsed.t <= ttlMs
+  return isRecord(parsed) && isFiniteNum(parsed.t) && nowMs - parsed.t <= DEFAULT_TTL_MS
     ? { v: parsed.v, t: parsed.t }
     : undefined;
 }
 
-function parseLegacyEntries(raw: string | null, nowMs: number, ttlMs: number): StoredEntry[] {
+function parseLegacyEntries(raw: string | null, nowMs: number): StoredEntry[] {
   const parsed = parseJson(raw);
   if (!isRecord(parsed) || parsed.v !== 1 || !Array.isArray(parsed.entries)) return [];
   const deduped = new Map<string, StoredEntry>();
   for (const item of parsed.entries) {
     if (!isRecord(item) || typeof item.k !== "string" || !isFiniteNum(item.t)) continue;
-    if (nowMs - item.t > ttlMs) continue;
+    if (nowMs - item.t > DEFAULT_TTL_MS) continue;
     deduped.delete(item.k);
     deduped.set(item.k, { k: item.k, v: item.v, t: item.t });
   }
@@ -152,7 +151,6 @@ export function createPersistedPositionMemory<T>(
   const legacyKey = `${STORAGE_KEY_PREFIX}${options.storageName}`;
   const entryPrefix = `${legacyKey}:`;
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
-  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const now = options.now ?? (() => Date.now());
   const resolveStorage = () =>
     options.storage !== undefined ? options.storage : getDefaultStorage();
@@ -182,9 +180,7 @@ export function createPersistedPositionMemory<T>(
     const entries: StoredEntry[] = [];
     for (const storageKey of listEntryKeys(storage, entryPrefix)) {
       const k = storageKey.slice(entryPrefix.length);
-      const entry = canPersist(k)
-        ? parseEntry(readItem(storage, storageKey), nowMs, ttlMs)
-        : undefined;
+      const entry = canPersist(k) ? parseEntry(readItem(storage, storageKey), nowMs) : undefined;
       if (entry) entries.push({ k, v: entry.v, t: entry.t });
       else if (prune) dropItem(storage, storageKey);
     }
@@ -198,7 +194,7 @@ export function createPersistedPositionMemory<T>(
     if (!storage || limit === 0) return;
     const nowMs = now();
     const merged = new Map<string, StoredEntry>();
-    for (const entry of parseLegacyEntries(readItem(storage, legacyKey), nowMs, ttlMs)) {
+    for (const entry of parseLegacyEntries(readItem(storage, legacyKey), nowMs)) {
       if (canPersist(entry.k)) merged.set(entry.k, entry);
     }
     for (const entry of readStored(storage, nowMs, false)) {
@@ -229,7 +225,7 @@ export function createPersistedPositionMemory<T>(
 
     const writeEntry = (key: string, v: unknown, t: number, overwriteEqual: boolean): boolean => {
       const storageKey = `${entryPrefix}${key}`;
-      const existing = parseEntry(readItem(storage, storageKey), nowMs, ttlMs);
+      const existing = parseEntry(readItem(storage, storageKey), nowMs);
       if (existing && (overwriteEqual ? existing.t > t : existing.t >= t)) return true;
       try {
         storage.setItem(storageKey, JSON.stringify({ v, t }));
@@ -252,7 +248,7 @@ export function createPersistedPositionMemory<T>(
 
     const legacyRaw = readItem(storage, legacyKey);
     if (legacyRaw !== null) {
-      const migrated = parseLegacyEntries(legacyRaw, nowMs, ttlMs)
+      const migrated = parseLegacyEntries(legacyRaw, nowMs)
         .filter((e) => canPersist(e.k) && decode(e.v) !== undefined)
         .every((e) => writeEntry(e.k, e.v, e.t, false));
       if (migrated) dropItem(storage, legacyKey);
@@ -315,17 +311,11 @@ export const previewPositionPersistence = {
       handledRevealKey === null ? scrollTop : { scrollTop, handledRevealKey },
     deserialize: (raw: unknown): CodePersistedPosition | undefined => {
       if (isNonNegNum(raw)) return { scrollTop: raw, handledRevealKey: null };
-      if (
-        isRecord(raw) &&
-        isNonNegNum(raw.scrollTop) &&
-        (raw.handledRevealKey === null ||
-          raw.handledRevealKey === undefined ||
-          typeof raw.handledRevealKey === "string")
-      ) {
+      if (isRecord(raw) && isNonNegNum(raw.scrollTop) && typeof raw.handledRevealKey === "string") {
         return {
           scrollTop: raw.scrollTop,
           // Only a tab restored from storage has request 0; a line click never does.
-          handledRevealKey: raw.handledRevealKey?.replace(/^\d+/, "0") ?? null,
+          handledRevealKey: raw.handledRevealKey.replace(/^\d+/, "0"),
         };
       }
       return undefined;

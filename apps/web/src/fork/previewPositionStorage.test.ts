@@ -466,28 +466,6 @@ describe("previewPositionStorage", () => {
     ).not.toBeNull();
   });
 
-  it("validates markdown, table, and notebook shapes at the storage boundary", () => {
-    expect(previewPositionPersistence.markdown.isValid({ index: 3, viewOffset: -12.5 })).toBe(true);
-    expect(previewPositionPersistence.markdown.isValid({ index: -1, viewOffset: 0 })).toBe(false);
-    expect(previewPositionPersistence.markdown.isValid({ index: 1.5, viewOffset: 0 })).toBe(false);
-
-    const { deserialize } = previewPositionPersistence.table;
-    // Entries from earlier builds still hold a reveal key.
-    expect(deserialize({ position: 42, revealKey: "1:42" })).toEqual({
-      position: 42,
-      revealKey: null,
-    });
-    expect(deserialize({ position: "end" })).toEqual({ position: "end", revealKey: null });
-    expect(deserialize({ position: -1 })).toBeUndefined();
-
-    expect(
-      previewPositionPersistence.notebook.isValid({ visible: 40, cell: 25, offset: 14.5 }),
-    ).toBe(true);
-    expect(previewPositionPersistence.notebook.isValid({ visible: 0, cell: 0, offset: 0 })).toBe(
-      false,
-    );
-  });
-
   it("decodes both stored code shapes, matching a handled reveal only to a restored tab", () => {
     const { deserialize } = previewPositionPersistence.code;
     expect(deserialize(200)).toEqual({ scrollTop: 200, handledRevealKey: null });

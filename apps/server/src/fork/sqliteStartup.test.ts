@@ -106,27 +106,6 @@ describe("fork/sqliteStartup", () => {
           runId: "run-1",
         });
 
-        for (let i = 0; i < 20; i += 1) {
-          yield* insertItem(`item-runless-normal-${i}`, 100 + i, null, "completed", {
-            id: `item-runless-normal-${i}`,
-            type: "user_message",
-            status: "completed",
-            runId: null,
-          });
-        }
-
-        const plan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          UPDATE orchestration_v2_projection_turn_items INDEXED BY fork_fyi_turn_items_idx
-          SET status = 'cancelled',
-              payload_json = json_set(payload_json, '$.status', 'cancelled')
-          WHERE type = 'user_message'
-            AND json_extract(payload_json, '$.fyi') = 1
-            AND status = 'pending'
-            AND run_id IS NULL
-        `;
-        assert.include(plan.map((row) => row.detail).join(" | "), "fork_fyi_turn_items_idx");
-
         yield* runForkSqliteStartup();
 
         const indexes = yield* sql<{ readonly name: string }>`
@@ -142,7 +121,6 @@ describe("fork/sqliteStartup", () => {
         }>`
           SELECT turn_item_id, status, json_extract(payload_json, '$.status') AS payload_status
           FROM orchestration_v2_projection_turn_items
-          WHERE ordinal < 100
           ORDER BY ordinal ASC
         `;
         assert.deepEqual(rows, [

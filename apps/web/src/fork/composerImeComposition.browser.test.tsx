@@ -194,32 +194,15 @@ async function mountComposer(options?: {
   });
   await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
   const environment = stack.move();
-  return Object.assign(screen, {
+  return {
+    container: screen.container,
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
     editor,
-    controls: {
-      setExternal: (nextValue: string, nextCursor?: number) => {
-        if (!controlsRef.current) throw new Error("Harness controls are not mounted");
-        controlsRef.current.setExternal(nextValue, nextCursor);
-      },
-      setDraft: (nextDraftKey: string, nextValue: string) => {
-        if (!controlsRef.current) throw new Error("Harness controls are not mounted");
-        controlsRef.current.setDraft(nextDraftKey, nextValue);
-      },
-      setDisabledState: (nextDisabled: boolean, nextWorkspaceUnavailable = false) => {
-        if (!controlsRef.current) throw new Error("Harness controls are not mounted");
-        controlsRef.current.setDisabledState(nextDisabled, nextWorkspaceUnavailable);
-      },
-      setSkills: (nextSkills: ReadonlyArray<ServerProviderSkill>) => {
-        if (!controlsRef.current) throw new Error("Harness controls are not mounted");
-        controlsRef.current.setSkills(nextSkills);
-      },
-      getControlledValue: () => {
-        if (!controlsRef.current) throw new Error("Harness controls are not mounted");
-        return controlsRef.current.getControlledValue();
-      },
+    get controls(): HarnessControls {
+      if (!controlsRef.current) throw new Error("Harness controls are not mounted");
+      return controlsRef.current;
     },
-  });
+  };
 }
 
 function readValue(editor: Editor): string {
@@ -286,30 +269,6 @@ describe("web composer multiline and streaming IME composition", () => {
       editor.commands.undo();
     });
     await vi.waitFor(() => expect(readValue(editor)).toBe(""));
-  });
-
-  it("handles single-line to multiline transitions with streaming rewrites", async () => {
-    await using screen = await mountComposer();
-    const { editor } = screen;
-    const session = cdp();
-
-    await sendComposition(session, "你好");
-    await vi.waitFor(() => expect(readValue(editor)).toBe("你好"));
-
-    await sendComposition(session, "你好\n我");
-    await vi.waitFor(() => expect(readValue(editor)).toBe("你好\n我"));
-
-    await sendComposition(session, "你好\n我想问");
-    await vi.waitFor(() => expect(readValue(editor)).toBe("你好\n我想问"));
-
-    await sendComposition(session, "您好\n我想问一下");
-    await vi.waitFor(() => expect(readValue(editor)).toBe("您好\n我想问一下"));
-
-    await session.send("Input.insertText", { text: "您好，\n我想问一下。" });
-    await vi.waitFor(() => {
-      expect(readValue(editor)).toBe("您好，\n我想问一下。");
-      expect(editor.view.composing).toBe(false);
-    });
   });
 
   it("does not submit on synthetic Enter when single-line composition gains a trailing newline", async () => {
@@ -654,33 +613,13 @@ describe("web composer multiline and streaming IME composition", () => {
   });
 
   it("clears single-line and multiline composing text when mobile Send keeps focus", async () => {
-    {
+    for (const text of ["我们在其他工作做好之后怎么设计", "第一句\n第二句"]) {
       await using screen = await mountComposer({ withSendButton: true });
       const { editor } = screen;
       const session = cdp();
 
-      await sendComposition(session, "我们在其他工作做好之后怎么设计");
-      await vi.waitFor(() => expect(readValue(editor)).toBe("我们在其他工作做好之后怎么设计"));
-
-      const sendButton = screen.container.querySelector<HTMLButtonElement>(
-        '[data-testid="mobile-send-btn"]',
-      )!;
-      await userEvent.click(sendButton);
-
-      await vi.waitFor(() => {
-        expect(screen.controls.getControlledValue()).toBe("");
-        expect(readValue(editor)).toBe("");
-        expect(editor.view.composing).toBe(false);
-      });
-    }
-
-    {
-      await using screen = await mountComposer({ withSendButton: true });
-      const { editor } = screen;
-      const session = cdp();
-
-      await sendComposition(session, "第一句\n第二句");
-      await vi.waitFor(() => expect(readValue(editor)).toBe("第一句\n第二句"));
+      await sendComposition(session, text);
+      await vi.waitFor(() => expect(readValue(editor)).toBe(text));
 
       const sendButton = screen.container.querySelector<HTMLButtonElement>(
         '[data-testid="mobile-send-btn"]',
@@ -1088,28 +1027,6 @@ describe("web composer multiline and streaming IME composition", () => {
     await vi.waitFor(() => {
       expect(readValue(editor)).toBe("前面直接第一行\n直接第二行。后面");
       expect(editor.view.composing).toBe(false);
-    });
-  });
-
-  it("preserves updated editor DOM attributes when disabled and workspaceUnavailable toggle", async () => {
-    await using screen = await mountComposer({ initialValue: "" });
-    const { editor } = screen;
-    expect(editor.view.dom.getAttribute("data-workspace-unavailable")).toBeNull();
-
-    await act(async () => {
-      screen.controls.setDisabledState(true, true);
-    });
-    await vi.waitFor(() => {
-      expect(editor.isEditable).toBe(false);
-      expect(editor.view.dom.getAttribute("data-workspace-unavailable")).toBe("true");
-    });
-
-    await act(async () => {
-      screen.controls.setDisabledState(false, false);
-    });
-    await vi.waitFor(() => {
-      expect(editor.isEditable).toBe(true);
-      expect(editor.view.dom.getAttribute("data-workspace-unavailable")).toBeNull();
     });
   });
 

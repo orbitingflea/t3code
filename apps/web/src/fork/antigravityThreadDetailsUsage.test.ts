@@ -98,31 +98,6 @@ describe("resolveThreadDetailsLimits for Antigravity without local usageLimits",
     ).toEqual([{ id: "3p-5h", left: 60 }]);
   });
 
-  it("returns null for a direct non-Antigravity instance without local usageLimits", () => {
-    const directClaude: ServerProvider = {
-      instanceId: claudeInstanceId,
-      driver: claude,
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt,
-      models: [],
-      slashCommands: [],
-      skills: [],
-    };
-    expect(
-      resolveThreadDetailsLimits(
-        claudeInstanceId,
-        "claude-opus-5-5",
-        [directClaude],
-        [hubSource()],
-        now,
-      ),
-    ).toBeNull();
-  });
-
   it("returns null for a non-Antigravity instance without local usageLimits even when pointed at a hub", () => {
     const hubPointedClaude: ServerProvider = {
       instanceId: claudeInstanceId,

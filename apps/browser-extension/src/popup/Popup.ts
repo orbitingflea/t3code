@@ -96,28 +96,23 @@ const pairing = (request: Effect.Effect<void, RequestError>) =>
 
 const Reply = Schema.Union([PopupMessage, Component.Noop]);
 
+const callWorker = <Args, Out>(
+  wrap: (request: Effect.Effect<void, RequestError>) => Effect.Effect<Out>,
+  run: (worker: PopupClient["Service"], args: Args) => Effect.Effect<void, RequestError>,
+) => Effect.map(Effect.service(PopupClient), (worker) => (args: Args) => wrap(run(worker, args)));
+
 export class PairFromLink extends Command.Service<PairFromLink>()("t3/Popup/PairFromLink", {
   args: { link: Schema.String },
   success: PopupMessage,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => pairing(worker.PairFromLink(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(pairing, (w, args) => w.PairFromLink(args)));
 }
 
 export class PairFromActiveTab extends Command.Service<PairFromActiveTab>()(
   "t3/Popup/PairFromActiveTab",
   { args: {}, success: PopupMessage },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => () => pairing(worker.PairFromActiveTab({})),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(pairing, (w) => w.PairFromActiveTab({})));
 }
 
 export class AcceptPairingOffer extends Command.Service<AcceptPairingOffer>()(
@@ -125,10 +120,7 @@ export class AcceptPairingOffer extends Command.Service<AcceptPairingOffer>()(
   { args: { origin: Schema.String }, success: PopupMessage },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => pairing(worker.AcceptPairingOffer(args)),
-    ),
+    callWorker(pairing, (w, args) => w.AcceptPairingOffer(args)),
   );
 }
 
@@ -137,10 +129,7 @@ export class DismissPairingOffer extends Command.Service<DismissPairingOffer>()(
   { args: { origin: Schema.String }, success: Reply },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.DismissPairingOffer(args)),
-    ),
+    callWorker(quietly, (w, args) => w.DismissPairingOffer(args)),
   );
 }
 
@@ -149,10 +138,7 @@ export class SetEnvironmentEnabled extends Command.Service<SetEnvironmentEnabled
   { args: { environmentId: EnvironmentId, enabled: Schema.Boolean }, success: Reply },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.SetEnvironmentEnabled(args)),
-    ),
+    callWorker(quietly, (w, args) => w.SetEnvironmentEnabled(args)),
   );
 }
 
@@ -160,12 +146,7 @@ export class SetLocalNetwork extends Command.Service<SetLocalNetwork>()(
   "t3/Popup/SetLocalNetwork",
   { args: { environmentId: EnvironmentId, allowed: Schema.Boolean }, success: Reply },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.SetLocalNetwork(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.SetLocalNetwork(args)));
 }
 
 export class ForgetAllowedOrigin extends Command.Service<ForgetAllowedOrigin>()(
@@ -173,10 +154,7 @@ export class ForgetAllowedOrigin extends Command.Service<ForgetAllowedOrigin>()(
   { args: { environmentId: EnvironmentId, origin: Schema.String }, success: Reply },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.ForgetAllowedOrigin(args)),
-    ),
+    callWorker(quietly, (w, args) => w.ForgetAllowedOrigin(args)),
   );
 }
 
@@ -184,84 +162,49 @@ export class RemoveEnvironment extends Command.Service<RemoveEnvironment>()(
   "t3/Popup/RemoveEnvironment",
   { args: { environmentId: EnvironmentId }, success: Reply },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.RemoveEnvironment(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.RemoveEnvironment(args)));
 }
 
 export class SetBrowserName extends Command.Service<SetBrowserName>()("t3/Popup/SetBrowserName", {
   args: { name: Schema.String },
   success: Reply,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.SetBrowserName(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.SetBrowserName(args)));
 }
 
 export class DecideOrigin extends Command.Service<DecideOrigin>()("t3/Popup/DecideOrigin", {
   args: { approvalId: TrimmedNonEmptyString, decision: ExternalBrowserOriginDecision },
   success: Reply,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.DecideOrigin(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.DecideOrigin(args)));
 }
 
 export class FocusAgentTab extends Command.Service<FocusAgentTab>()("t3/Popup/FocusAgentTab", {
   args: { tabId: PreviewTabId },
   success: Reply,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.FocusAgentTab(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.FocusAgentTab(args)));
 }
 
 export class CloseAgentTab extends Command.Service<CloseAgentTab>()("t3/Popup/CloseAgentTab", {
   args: { tabId: PreviewTabId },
   success: Reply,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.CloseAgentTab(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.CloseAgentTab(args)));
 }
 
 export class TakeBackAgentTab extends Command.Service<TakeBackAgentTab>()(
   "t3/Popup/TakeBackAgentTab",
   { args: { tabId: PreviewTabId }, success: Reply },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.TakeBackAgentTab(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.TakeBackAgentTab(args)));
 }
 
 export class HandOverActiveTab extends Command.Service<HandOverActiveTab>()(
   "t3/Popup/HandOverActiveTab",
   { args: { environmentId: EnvironmentId }, success: Reply },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      Effect.service(PopupClient),
-      (worker) => (args) => quietly(worker.HandOverActiveTab(args)),
-    ),
-  );
+  static readonly layer = this.toLayer(callWorker(quietly, (w, args) => w.HandOverActiveTab(args)));
 }
 
 const CONNECTION_LABEL = {
