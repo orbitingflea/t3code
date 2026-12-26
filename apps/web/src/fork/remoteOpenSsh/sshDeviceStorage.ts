@@ -4,13 +4,13 @@ import * as Schema from "effect/Schema";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 
 /** Per-environment flag indicating this browser/device confirmed its SSH key is on the server. */
-export const REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY = "t3code:fork:remote-open-ssh-device-confirmed";
+const REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY = "t3code:fork:remote-open-ssh-device-confirmed";
 
 /** Per-environment desktop vs VSCode Web choice saved only on this browser/device. */
-export const REMOTE_OPEN_SSH_PREFERENCE_KEY = "t3code:fork:remote-open-ssh-preference";
+const REMOTE_OPEN_SSH_PREFERENCE_KEY = "t3code:fork:remote-open-ssh-preference";
 
 /** Per-environment flag indicating this browser/device has already seen the first-launch hint. */
-export const REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY = "t3code:fork:remote-open-ssh-launch-hint-seen";
+const REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY = "t3code:fork:remote-open-ssh-launch-hint-seen";
 
 type RemoteEditorModePreference = "desktop" | "vscode-web";
 

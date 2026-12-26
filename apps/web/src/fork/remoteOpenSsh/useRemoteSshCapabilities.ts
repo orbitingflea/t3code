@@ -184,9 +184,3 @@ export function useRemoteSshCapabilities(
 
   return capabilities;
 }
-
-export function resetRemoteSshCapabilitiesCache(): void {
-  capabilitiesByEnv.clear();
-  inflightProbes.clear();
-  notifyListeners();
-}

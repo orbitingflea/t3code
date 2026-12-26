@@ -1,20 +1,30 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  type AndroidNativeDownloadResult,
-  type AndroidNativeUpdateInfo,
-  type AndroidSelfUpdateAdapter,
   createAndroidSelfUpdateController,
   describeAndroidSelfUpdate,
-  isAllowedAndroidUpdateDownloadUrl,
   parseAndroidNativeDownloadResult,
   parseAndroidNativeInstallResult,
   parseAndroidNativeUpdateInfo,
-  resolveAndroidUpdateFeedUrl,
 } from "./androidAppUpdate.ts";
+
+type AndroidSelfUpdateAdapter = Parameters<typeof createAndroidSelfUpdateController>[0];
+type AndroidNativeUpdateInfo = NonNullable<ReturnType<typeof parseAndroidNativeUpdateInfo>>;
+type AndroidNativeDownloadResult = ReturnType<typeof parseAndroidNativeDownloadResult>;
 
 const VALID_SHA = "a".repeat(64);
 const TEST_PACKAGE = "com.t3tools.t3code.preview";
+
+function makeManifestFetch(fn: (url: string) => Promise<string>): typeof globalThis.fetch {
+  return (async (input) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    return new Response(await fn(url), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof globalThis.fetch;
+}
 
 function makeManifest(versionCode = 12, downloadUrl?: string): string {
   return JSON.stringify({
@@ -36,18 +46,23 @@ function makeManifest(versionCode = 12, downloadUrl?: string): string {
   });
 }
 
+function baseInfo(overrides: Partial<AndroidNativeUpdateInfo> = {}): AndroidNativeUpdateInfo {
+  return {
+    packageName: TEST_PACKAGE,
+    versionName: "0.1.16",
+    versionCode: 10,
+    repository: "acme/t3code",
+    canRequestPackageInstalls: true,
+    isSelfInstaller: true,
+    ...overrides,
+  };
+}
+
 function makeController(overrides: Partial<AndroidSelfUpdateAdapter>) {
   return createAndroidSelfUpdateController({
-    getUpdateInfo: () => ({
-      packageName: TEST_PACKAGE,
-      versionName: "0.1.16",
-      versionCode: 10,
-      repository: "acme/t3code",
-      canRequestPackageInstalls: true,
-      isSelfInstaller: true,
-    }),
+    getUpdateInfo: () => baseInfo(),
     openUnknownAppSourcesSettings: () => true,
-    fetchManifest: async () => makeManifest(12),
+    fetchFn: makeManifestFetch(async () => makeManifest(12)),
     downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
     installApk: async () => ({ status: "success" }),
     ...overrides,
@@ -55,32 +70,48 @@ function makeController(overrides: Partial<AndroidSelfUpdateAdapter>) {
 }
 
 describe("androidAppUpdate", () => {
-  it("resolves feed URLs and enforces download URL allowlists", () => {
-    const feedUrl = resolveAndroidUpdateFeedUrl({ repository: "acme/t3code" });
-    expect(feedUrl).toBe(
-      "https://github.com/acme/t3code/releases/download/update-feed/android.json",
+  it("resolves feed URLs and enforces download URL allowlists", async () => {
+    const requestedUrls: Array<string> = [];
+    const githubController = makeController({
+      fetchFn: makeManifestFetch(async (url) => {
+        requestedUrls.push(url);
+        return makeManifest(12, "https://release-assets.githubusercontent.com/assets/app.apk");
+      }),
+    });
+    expect((await githubController.checkForUpdates("manual")).phase).toBe("available");
+    expect(requestedUrls[0]).toMatch(
+      /^https:\/\/github\.com\/acme\/t3code\/releases\/download\/update-feed\/android\.json\?t=\d+$/,
     );
-    expect(resolveAndroidUpdateFeedUrl({ repository: "../bad" })).toBeNull();
-    expect(
-      resolveAndroidUpdateFeedUrl({ feedUrlOverride: "http://127.0.0.1:8787/android.json" }),
-    ).toBe("http://127.0.0.1:8787/android.json");
-    expect(
-      resolveAndroidUpdateFeedUrl({ feedUrlOverride: "http://example.com/android.json" }),
-    ).toBeNull();
 
     expect(
-      isAllowedAndroidUpdateDownloadUrl(
-        "https://release-assets.githubusercontent.com/assets/app.apk",
-        feedUrl!,
-      ),
-    ).toBe(true);
-    expect(isAllowedAndroidUpdateDownloadUrl("https://evil.example/app.apk", feedUrl!)).toBe(false);
+      makeController({ getUpdateInfo: () => baseInfo({ repository: "../bad" }) }).getState().phase,
+    ).toBe("disabled");
     expect(
-      isAllowedAndroidUpdateDownloadUrl(
-        "http://127.0.0.1:8787/app.apk",
-        "http://127.0.0.1:8787/android.json",
-      ),
-    ).toBe(true);
+      makeController({
+        getUpdateInfo: () =>
+          baseInfo({ repository: "", feedUrlOverride: "http://example.com/android.json" }),
+      }).getState().phase,
+    ).toBe("disabled");
+
+    const loopbackUrls: Array<string> = [];
+    const loopbackController = makeController({
+      getUpdateInfo: () =>
+        baseInfo({ repository: "", feedUrlOverride: "http://127.0.0.1:8787/android.json" }),
+      fetchFn: makeManifestFetch(async (url) => {
+        loopbackUrls.push(url);
+        return makeManifest(12, "http://127.0.0.1:8787/app.apk");
+      }),
+    });
+    expect((await loopbackController.checkForUpdates("manual")).phase).toBe("available");
+    expect(loopbackUrls[0]).toMatch(/^http:\/\/127\.0\.0\.1:8787\/android\.json\?t=\d+$/);
+
+    const blockedController = makeController({
+      fetchFn: makeManifestFetch(async () => makeManifest(12, "https://evil.example/app.apk")),
+    });
+    expect(await blockedController.checkForUpdates("manual")).toMatchObject({
+      phase: "error",
+      message: expect.stringContaining("not allowed"),
+    });
   });
 
   it("parses native bridge payloads safely", () => {
@@ -124,7 +155,7 @@ describe("androidAppUpdate", () => {
         settingsOpened += 1;
         return true;
       },
-      fetchManifest: async () => makeManifest(12),
+      fetchFn: makeManifestFetch(async () => makeManifest(12)),
       downloadApk: async (_opts, onProgress) => {
         onProgress(0.5);
         return { ok: true, cachedPath: "/cache/update-12.apk" };
@@ -164,7 +195,7 @@ describe("androidAppUpdate", () => {
         isSelfInstaller: true,
       }),
       openUnknownAppSourcesSettings: () => true,
-      fetchManifest: async () => makeManifest(12),
+      fetchFn: makeManifestFetch(async () => makeManifest(12)),
       downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
       installApk: async ({ allowUserPrompt }) => {
         installCalls.push({ allowUserPrompt });
@@ -186,6 +217,7 @@ describe("androidAppUpdate", () => {
 
   it("chains manual install behind an in-flight background prefetch and clears stale cache on install error", async () => {
     let finishPrefetch!: (result: { readonly ok: true; readonly cachedPath: string }) => void;
+    const prefetchStarted = Promise.withResolvers<void>();
     let downloads = 0;
     let installs = 0;
     const controller = createAndroidSelfUpdateController({
@@ -198,10 +230,11 @@ describe("androidAppUpdate", () => {
         isSelfInstaller: false,
       }),
       openUnknownAppSourcesSettings: () => true,
-      fetchManifest: async () => makeManifest(12),
+      fetchFn: makeManifestFetch(async () => makeManifest(12)),
       downloadApk: () => {
         downloads += 1;
         if (downloads === 1) {
+          prefetchStarted.resolve();
           return new Promise((resolve) => {
             finishPrefetch = resolve;
           });
@@ -217,8 +250,7 @@ describe("androidAppUpdate", () => {
     });
 
     const bgCheck = controller.checkForUpdates("background");
-    await Promise.resolve();
-    await Promise.resolve();
+    await prefetchStarted.promise;
     expect(controller.getState().phase).toBe("available");
 
     const firstInstall = controller.installUpdate();
@@ -246,7 +278,7 @@ describe("androidAppUpdate", () => {
         isSelfInstaller: false,
       }),
       openUnknownAppSourcesSettings: () => true,
-      fetchManifest: async () => makeManifest(12, "https://evil.example/t3code.apk"),
+      fetchFn: makeManifestFetch(async () => makeManifest(12, "https://evil.example/t3code.apk")),
       downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
       installApk: async () => ({ status: "success" }),
     });
@@ -258,7 +290,7 @@ describe("androidAppUpdate", () => {
 
   it("shows a manual check that joins a background check, including its failure", async () => {
     const feed = Promise.withResolvers<string>();
-    const controller = makeController({ fetchManifest: () => feed.promise });
+    const controller = makeController({ fetchFn: makeManifestFetch(() => feed.promise) });
 
     void controller.checkForUpdates("background");
     expect(controller.getState().phase).toBe("idle");
@@ -266,7 +298,10 @@ describe("androidAppUpdate", () => {
     expect(controller.getState().phase).toBe("checking");
 
     feed.reject(new Error("offline"));
-    expect(await manual).toMatchObject({ phase: "error", message: "offline" });
+    expect(await manual).toMatchObject({
+      phase: "error",
+      message: expect.stringContaining("Transport error"),
+    });
   });
 
   it("shows progress for an install requested during a background download", async () => {
@@ -300,7 +335,9 @@ describe("androidAppUpdate", () => {
     const recheck = Promise.withResolvers<string>();
     let fetches = 0;
     const controller = makeController({
-      fetchManifest: async () => (++fetches === 1 ? makeManifest(12) : recheck.promise),
+      fetchFn: makeManifestFetch(async () =>
+        ++fetches === 1 ? makeManifest(12) : recheck.promise,
+      ),
     });
     await controller.checkForUpdates("manual");
 

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { buildWebVscodeFolderUrl, resolveWebVscodeBaseUrl } from "./sshIdentityClient";
+import { openWebVscodeTab, resolveWebVscodeBaseUrl } from "./sshIdentityClient";
 import {
   isLikelyPrivateKey,
   parseGitHubUsernameInput,
@@ -34,7 +34,6 @@ describe("sshKeyValidation", () => {
       keyType: "ssh-ed25519",
       body: SAMPLE_ED25519_BODY,
       comment: "alice@laptop",
-      canonical: `ssh-ed25519 ${SAMPLE_ED25519_BODY}`,
       canonicalWithComment: `ssh-ed25519 ${SAMPLE_ED25519_BODY} alice@laptop`,
     });
 
@@ -183,37 +182,45 @@ describe("web URL resolution", () => {
       }),
     ).toBeNull();
 
-    expect(
-      buildWebVscodeFolderUrl("https://host.example.com/vscode/", "/home/dev/my project"),
-    ).toBe("https://host.example.com/vscode/?folder=%2Fhome%2Fdev%2Fmy%20project");
-    expect(buildWebVscodeFolderUrl("https://code.example.com/?tkn=1", "/work")).toBe(
-      "https://code.example.com/?tkn=1&folder=%2Fwork",
-    );
-    expect(
-      buildWebVscodeFolderUrl(
+    const opened: Array<string> = [];
+    vi.stubGlobal("window", {
+      open: (url: string) => {
+        opened.push(url);
+        return null;
+      },
+    });
+    try {
+      const openUrl = (baseUrl: string, cwd: string | null, isFile = false) => {
+        opened.length = 0;
+        expect(openWebVscodeTab(baseUrl, cwd, isFile)).toBe(true);
+        return opened[0];
+      };
+      expect(openUrl("https://host.example.com/vscode/", "/home/dev/my project")).toBe(
+        "https://host.example.com/vscode/?folder=%2Fhome%2Fdev%2Fmy%20project",
+      );
+      expect(openUrl("https://code.example.com/?tkn=1", "/work")).toBe(
+        "https://code.example.com/?tkn=1&folder=%2Fwork",
+      );
+      expect(
+        openUrl("https://host.example.com/vscode/", "/home/dev/my project/src/main.ts", true),
+      ).toBe("https://host.example.com/vscode/?folder=%2Fhome%2Fdev%2Fmy%20project%2Fsrc");
+      expect(openUrl("https://host.example.com/vscode/", "/main.ts", true)).toBe(
+        "https://host.example.com/vscode/?folder=%2F",
+      );
+      expect(openUrl("https://host.example.com/vscode/", "C:\\work\\project\\main.ts", true)).toBe(
+        "https://host.example.com/vscode/?folder=C%3A%5Cwork%5Cproject",
+      );
+      expect(openUrl("https://host.example.com/vscode/", "C:\\main.ts", true)).toBe(
+        "https://host.example.com/vscode/?folder=C%3A%5C",
+      );
+      expect(openUrl("https://host.example.com/vscode/", "/C:/main.ts", true)).toBe(
+        "https://host.example.com/vscode/?folder=%2FC%3A%2F",
+      );
+      expect(openUrl("https://host.example.com/vscode/", "main.ts", true)).toBe(
         "https://host.example.com/vscode/",
-        "/home/dev/my project/src/main.ts",
-        true,
-      ),
-    ).toBe("https://host.example.com/vscode/?folder=%2Fhome%2Fdev%2Fmy%20project%2Fsrc");
-    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "/main.ts", true)).toBe(
-      "https://host.example.com/vscode/?folder=%2F",
-    );
-    expect(
-      buildWebVscodeFolderUrl(
-        "https://host.example.com/vscode/",
-        "C:\\work\\project\\main.ts",
-        true,
-      ),
-    ).toBe("https://host.example.com/vscode/?folder=C%3A%5Cwork%5Cproject");
-    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "C:\\main.ts", true)).toBe(
-      "https://host.example.com/vscode/?folder=C%3A%5C",
-    );
-    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "/C:/main.ts", true)).toBe(
-      "https://host.example.com/vscode/?folder=%2FC%3A%2F",
-    );
-    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "main.ts", true)).toBe(
-      "https://host.example.com/vscode/",
-    );
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

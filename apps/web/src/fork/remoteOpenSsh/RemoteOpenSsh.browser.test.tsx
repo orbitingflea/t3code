@@ -13,15 +13,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { ToastProvider } from "~/components/ui/toast";
 import type { RemoteOpenState } from "~/remoteOpen";
-import { REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY } from "./remoteOpenSshOverride";
-import {
-  REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY,
-  REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY,
-  REMOTE_OPEN_SSH_PREFERENCE_KEY,
-} from "./sshDeviceStorage";
 import { SSH_LAUNCH_HINT_TIMEOUT_MS } from "./SshLaunchHintCard";
 import type { SshIdentityEntry } from "./sshIdentityClient";
-import { resetRemoteSshCapabilitiesCache } from "./useRemoteSshCapabilities";
+
+const REMOTE_OPEN_SSH_OVERRIDES_STORAGE_KEY = "t3code:fork:remote-open-ssh-overrides";
+const REMOTE_OPEN_SSH_DEVICE_CONFIRMED_KEY = "t3code:fork:remote-open-ssh-device-confirmed";
+const REMOTE_OPEN_SSH_PREFERENCE_KEY = "t3code:fork:remote-open-ssh-preference";
+const REMOTE_OPEN_SSH_LAUNCH_HINT_SEEN_KEY = "t3code:fork:remote-open-ssh-launch-hint-seen";
 
 const state = vi.hoisted(() => ({
   remote: { mode: "remote-unavailable" } as RemoteOpenState,
@@ -77,7 +75,8 @@ import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { editorLabelForPlatform } from "~/editorLabels";
 import { RemoteOpenSshSetting } from "./RemoteOpenSshSetting";
 
-const envId = EnvironmentId.make("env-web-1");
+let nextEnvIndex = 0;
+let envId = EnvironmentId.make("env-web-1");
 const VALID_ED25519 =
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockPublicKeyMaterialForBrowserTests123 alice@laptop";
 
@@ -154,9 +153,6 @@ function installMockFetch(api: MockApiState) {
             comment: null,
           },
         ],
-        createdAt: "2026-12-06T00:00:00.000Z",
-        updatedAt: "2026-12-06T00:00:00.000Z",
-        lastSyncedAt: "2026-12-06T00:00:00.000Z",
       };
       api.entries = [...api.entries, entry];
       return Response.json({ entry }, { status: 201 });
@@ -178,8 +174,6 @@ function installMockFetch(api: MockApiState) {
           fingerprint: "SHA256:mockPubkeyFingerprint",
           comment: "alice@laptop",
         },
-        createdAt: "2026-12-06T00:00:00.000Z",
-        updatedAt: "2026-12-06T00:00:00.000Z",
       };
       api.entries = [...api.entries, entry];
       return Response.json({ entry }, { status: 201 });
@@ -224,9 +218,6 @@ function makeGitHubEntry(id = "gh-seed"): SshIdentityEntry {
         comment: null,
       },
     ],
-    createdAt: "2026-12-06T00:00:00.000Z",
-    updatedAt: "2026-12-06T00:00:00.000Z",
-    lastSyncedAt: "2026-12-06T00:00:00.000Z",
   };
 }
 
@@ -257,8 +248,8 @@ function mockViewport(matchesTouchNarrow: boolean) {
 }
 
 function makeTestScope(api?: MockApiState) {
+  envId = EnvironmentId.make(`env-web-${++nextEnvIndex}`);
   window.localStorage.clear();
-  resetRemoteSshCapabilitiesCache();
   state.openUrl.mockReset();
   state.openInEditorRun.mockReset();
   state.canOperateHost = true;
@@ -273,7 +264,6 @@ function makeTestScope(api?: MockApiState) {
       fetchSpy.mockRestore();
       openSpy.mockRestore();
       window.localStorage.clear();
-      resetRemoteSshCapabilitiesCache();
       state.openUrl.mockReset();
       state.openInEditorRun.mockReset();
       state.navigate.mockReset();

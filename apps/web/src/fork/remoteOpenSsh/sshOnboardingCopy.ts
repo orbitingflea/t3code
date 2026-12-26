@@ -3,18 +3,12 @@ import { getLocale, useLocale } from "gt-react";
 
 import { editorLabelForPlatform } from "~/editorLabels";
 
-type SshUiLocale = "en" | "zh";
-
-function resolveSshUiLocale(locale: string | null | undefined): SshUiLocale {
-  return locale?.toLowerCase().startsWith("zh") ? "zh" : "en";
-}
-
-export function formatDesktopEditorDisplayName(
-  editorId: EditorId,
-  platform: string = typeof navigator !== "undefined" ? navigator.platform : "",
-): string {
+export function formatDesktopEditorDisplayName(editorId: EditorId): string {
   if (editorId === "vscode") return "VSCode";
-  return editorLabelForPlatform(editorId, platform);
+  return editorLabelForPlatform(
+    editorId,
+    typeof navigator !== "undefined" ? navigator.platform : "",
+  );
 }
 
 const EDITOR_DOWNLOAD_URLS: Partial<Readonly<Record<EditorId, string>>> = {
@@ -313,11 +307,7 @@ const ZH_COPY: SshOnboardingCopy = {
   dismissLaunchHint: "关闭",
 };
 
-function getSshOnboardingCopy(locale: string = getLocale()): SshOnboardingCopy {
-  return resolveSshUiLocale(locale) === "zh" ? ZH_COPY : EN_COPY;
-}
-
 export function useSshOnboardingCopy(): SshOnboardingCopy {
-  const locale = useLocale();
-  return getSshOnboardingCopy(locale || getLocale());
+  const locale = useLocale() || getLocale();
+  return locale?.toLowerCase().startsWith("zh") ? ZH_COPY : EN_COPY;
 }
