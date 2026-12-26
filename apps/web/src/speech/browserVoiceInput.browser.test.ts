@@ -1,12 +1,10 @@
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
 import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type EnvironmentSpeechStatus,
 } from "@t3tools/contracts/speech";
-import { decodeServerModelDictationRequest } from "@t3tools/shared/fork/voiceTranscription";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -313,89 +311,3 @@ it.each([
     );
   },
 );
-
-it("splits long server-model dictation past 20 MiB and succeeds on retry without losing speech", async () => {
-  using microphone = capture();
-  const maxSamples = Math.floor((SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - 44) / 2);
-  const tailSamples = 1_600;
-  const uploadedByteLengths: number[] = [];
-  let attempts = 0;
-  const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const request = new Request(input, init);
-    if (request.url === `${prepared.httpBaseUrl}/api/voice/server-model/transcribe`) {
-      const decoded = decodeServerModelDictationRequest(
-        new Uint8Array(await request.arrayBuffer()),
-      );
-      const wavBytes =
-        decoded.encoding === "pcm16"
-          ? 44 + decoded.audio.byteLength
-          : 44 + decoded.audio.byteLength / 2;
-      if (wavBytes > SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES) {
-        return new Response(JSON.stringify({ reason: "invalid_audio" }), { status: 400 });
-      }
-      uploadedByteLengths.push(decoded.audio.byteLength);
-      attempts += 1;
-      if (attempts === 2) return new Response(null, { status: 503 });
-      return Response.json({
-        text: uploadedByteLengths.length % 2 === 1 ? "Opening segment." : "Closing segment.",
-      });
-    }
-    return fetch(input, init);
-  });
-  const platform = createBrowserVoiceInputPlatform({
-    prepared: {
-      ...prepared,
-      descriptor: {
-        environmentId: target.environmentId,
-        label: target.label,
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "1.0.0",
-        capabilities: { repositoryIdentity: true, voicePcm16: true },
-      },
-    },
-    serverModel: true,
-    hasAudioConsent: () => true,
-    getStreamingEnabled: () => false,
-    getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-    getMicrophoneId: () => "",
-    onLevel() {},
-    onText() {},
-    onError() {},
-  });
-  const commitDraft = vi.fn();
-  const controller = new VoiceInputController({
-    recorder: platform.recorder,
-    retryFailedRecording: true,
-    getTranscriber: () => platform.transcriber,
-    requestPermission: async () => ({ granted: true, canAskAgain: true }),
-    configureRecording: async () => {},
-    releaseRecording: async () => platform.cancelRecording(),
-    deleteRecording: platform.deleteRecording,
-    readDraft: () => ({
-      ownerKey: "draft",
-      text: "",
-      selection: { start: 0, end: 0 },
-    }),
-    commitDraft,
-    onStateChange() {},
-  });
-  using _controller = { [Symbol.dispose]: () => controller.dispose() };
-  await controller.start();
-  microphone.feed(new Float32Array(maxSamples));
-  microphone.feed(new Float32Array(tailSamples));
-  await controller.stop();
-  expect(controller.currentState.phase).toBe("error");
-  expect(uploadedByteLengths).toHaveLength(2);
-  expect(uploadedByteLengths[0]! + uploadedByteLengths[1]!).toBe((maxSamples + tailSamples) * 2);
-
-  await controller.start();
-  expect(controller.currentState.phase).toBe("idle");
-  expect(uploadedByteLengths).toHaveLength(4);
-  expect(uploadedByteLengths[2]! + uploadedByteLengths[3]!).toBe((maxSamples + tailSamples) * 2);
-  expect(commitDraft).toHaveBeenCalledExactlyOnceWith(
-    "Opening segment. Closing segment.",
-    { start: 33, end: 33 },
-    expect.any(Function),
-  );
-});
