@@ -1109,6 +1109,7 @@ export const make = Effect.gen(function* () {
     "PI_CODING_AGENT_SESSION_DIR",
     "GROK_HOME",
     "OPENCODE_DATA_DIR",
+    "OPENCODE_DB",
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
     "MUSE_HOME",
