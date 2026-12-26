@@ -1,6 +1,6 @@
 import type * as Undici from "undici";
 import { SpeechSynthesisError } from "@t3tools/contracts/readAloud";
-import { loadUndici } from "../../outboundHttp.ts";
+import { loadUndici, makeOutboundDispatcher } from "../../outboundHttp.ts";
 
 const STREAMING_SYNTHESIZE_URL =
   "https://texttospeech.googleapis.com/google.cloud.texttospeech.v1.TextToSpeech/StreamingSynthesize";
@@ -13,16 +13,8 @@ const chirpError = (reason: SpeechSynthesisError["reason"], cause?: unknown) =>
 
 /** An HTTP/2 dispatcher, which gRPC needs, on the proxy settings that fetch uses. */
 export function makeGrpcDispatcher(): Undici.Dispatcher {
-  const undici = loadUndici();
   // Keeps the connection warm between the sentences of a spoken call.
-  const options = { allowH2: true, keepAliveTimeout: 60_000 };
-  return undici.getGlobalDispatcher().constructor.name === "EnvHttpProxyAgent"
-    ? new undici.EnvHttpProxyAgent({
-        ...options,
-        // CONNECT to an HTTPS proxy stays on HTTP/1.1; only the tunnel inside it is HTTP/2.
-        clientFactory: (origin) => new undici.Pool(origin, { allowH2: false }),
-      })
-    : new undici.Agent(options);
+  return makeOutboundDispatcher(loadUndici(), { allowH2: true, keepAliveTimeout: 60_000 });
 }
 
 function encodeVarint(value: number): Uint8Array {
