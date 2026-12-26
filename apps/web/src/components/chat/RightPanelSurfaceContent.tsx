@@ -15,9 +15,7 @@ import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { CiteAssistantText } from "../../fork/dashboard/dashboardCitation";
-import { TaskboardPanel } from "../../fork/taskboard/TaskboardPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
-import { TreeChatPanel } from "../../fork/treeChat/TreeChatPanel";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -54,6 +52,12 @@ const DevicePanel = lazyPanel(async () => ({
 }));
 const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
+const TaskboardPanel = lazyPanel(async () => ({
+  default: (await import("../../fork/taskboard/TaskboardPanel")).TaskboardPanel,
+}));
+const TreeChatPanel = lazyPanel(async () => ({
+  default: (await import("../../fork/treeChat/TreeChatPanel")).TreeChatPanel,
+}));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -415,16 +419,22 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       );
     case "taskboard":
       return (
-        <TaskboardPanel
-          threadRef={threadRef}
-          visible={visible}
-          onCiteAssistantText={props.onCiteAssistantText}
-        />
+        <Suspense fallback={null}>
+          <TaskboardPanel
+            threadRef={threadRef}
+            visible={visible}
+            onCiteAssistantText={props.onCiteAssistantText}
+          />
+        </Suspense>
       );
     case "whiteboard":
       return <WhiteboardPanel threadRef={threadRef} />;
     case "tree-chat":
-      return <TreeChatPanel threadRef={threadRef} visible={visible} />;
+      return (
+        <Suspense fallback={null}>
+          <TreeChatPanel threadRef={threadRef} visible={visible} />
+        </Suspense>
+      );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":
