@@ -35,6 +35,7 @@ import {
   SHOWCASE_THREADS,
   seedShowcaseEnvironment,
 } from "./mobile-showcase-environment.ts";
+import { assertOwnWorktreePackages } from "./lib/mobile-own-packages.cjs";
 
 const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 const MOBILE_ROOT = NodePath.join(REPO_ROOT, "apps/mobile");
@@ -794,6 +795,7 @@ async function buildIos(): Promise<string> {
 }
 
 async function buildAndroid(abis: ReadonlyArray<string>): Promise<string> {
+  assertOwnWorktreePackages(MOBILE_ROOT, REPO_ROOT);
   await runCommand("pnpm", ["exec", "expo", "prebuild", "--clean", "--platform", "android"], {
     cwd: MOBILE_ROOT,
     env: MOBILE_BUILD_ENV,
@@ -1553,6 +1555,9 @@ async function main(): Promise<void> {
   }
   const hasIos = captures.some((capture) => capture.device.platform === "ios");
   const hasAndroid = captures.some((capture) => capture.device.platform === "android");
+  if (hasAndroid && !options.skipBuild) {
+    assertOwnWorktreePackages(MOBILE_ROOT, REPO_ROOT);
+  }
   const metroHost = hasIos ? lanIpv4Address() : "127.0.0.1";
   await NodeFSP.mkdir(outputDirectory, { recursive: true });
   for (const capture of captures) {

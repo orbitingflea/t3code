@@ -25,6 +25,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { isPathInsideWorktree, OWN_WORKTREE_PACKAGES_MESSAGE } from "./lib/mobile-own-packages.cjs";
+
 export type NativePlatform = "ios" | "android";
 const NativeClientRecord = Schema.Struct({ fingerprint: Schema.String, binary: Schema.String });
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(NativeClientRecord));
@@ -310,10 +312,9 @@ const fingerprint = Effect.fn("nativeClient.fingerprint")(function* (platform: N
   const path = yield* Path.Path;
   const { repo, app } = yield* roots;
   const expo = yield* fs.realPath(path.join(app, "node_modules/expo"));
-  if (path.relative(yield* fs.realPath(repo), expo).startsWith(".."))
+  if (!isPathInsideWorktree(yield* fs.realPath(repo), expo, path))
     return yield* new NativeClientError({
-      message:
-        "Native builds need this worktree's own package copies. Run PNPM_CONFIG_VIRTUAL_STORE_TYPE=project node scripts/setup-worktree.ts, then retry.",
+      message: OWN_WORKTREE_PACKAGES_MESSAGE,
     });
   const output = yield* command(yield* HostProcess.ExecutablePath, [
     "--eval",
