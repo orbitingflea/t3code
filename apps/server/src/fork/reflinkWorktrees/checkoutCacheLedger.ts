@@ -67,8 +67,10 @@ export const makeCheckoutCacheLedger = Effect.fn("CheckoutCacheLedger.make")(fun
         Effect.flatMap(fileSystem.open(temporary, { flag: "wx" }), (handle) =>
           Effect.andThen(handle.writeAll(contents), handle.sync),
         ),
-      ).pipe(Effect.tapError(() => fileSystem.remove(temporary).pipe(Effect.ignore)));
-      yield* fileSystem.rename(temporary, file);
+      ).pipe(
+        Effect.andThen(fileSystem.rename(temporary, file)),
+        Effect.tapError(() => fileSystem.remove(temporary).pipe(Effect.ignore)),
+      );
       yield* Effect.scoped(Effect.flatMap(fileSystem.open(input.stateDir), (dir) => dir.sync));
       ledger = next;
       return true;

@@ -1,5 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPaths, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { resolveCommandPaths } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -74,38 +74,25 @@ export const makeWorktreeDeduper = Effect.fn("WorktreeDeduper.make")(function* (
   const jobs = yield* FiberSet.make<void>();
   const permits = yield* Semaphore.make(1);
 
-  const withDeps = <A, E>(
-    effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
-  ): Effect.Effect<A, E> =>
-    effect.pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
-
   const run = Effect.fn("WorktreeDeduper.run")(function* (
     deduperCommand: string,
     worktreePath: string,
   ) {
     const env = yield* HostProcess.Environment;
-    const commandPath = yield* withDeps(
-      resolveExternalWorktreeDeduper(deduperCommand).pipe(
-        Effect.provideService(HostProcess.Environment, env),
-      ),
+    const commandPath = yield* resolveExternalWorktreeDeduper(deduperCommand).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
     if (commandPath === null) return;
     if (options?.onExternalDetected !== undefined) {
       yield* options.onExternalDetected;
     }
-    const resolved = yield* resolveSpawnCommand(commandPath, ["--dedupe-only", worktreePath], {
-      env,
-    });
 
     const outcome = yield* Effect.gen(function* () {
       const child = yield* spawner.spawn(
-        ChildProcess.make(resolved.command, [...resolved.args], {
+        ChildProcess.make(commandPath, ["--dedupe-only", worktreePath], {
           env,
           extendEnv: false,
-          shell: resolved.shell,
           stdin: "ignore",
           stdout: "ignore",
           stderr: "pipe",
@@ -122,13 +109,13 @@ export const makeWorktreeDeduper = Effect.fn("WorktreeDeduper.make")(function* (
       }
     }).pipe(
       Effect.scoped,
-      Effect.timeoutOption(DEDUPE_TIMEOUT),
       Effect.catch((cause) =>
         Effect.logWarning("git-worktree-add deduplication failed", {
           worktreePath,
           cause,
-        }).pipe(Effect.as(Option.some(undefined))),
+        }),
       ),
+      Effect.timeoutOption(DEDUPE_TIMEOUT),
     );
 
     if (Option.isNone(outcome)) {
