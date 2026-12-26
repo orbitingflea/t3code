@@ -5,6 +5,7 @@ import {
   markdownForNativeRendering,
   markdownHtmlContent,
   markdownWithHtml,
+  markdownWithTableBreakHtml,
   markdownWithFileEmbeds,
   parseMarkdownDocument,
   type MarkdownNode,
@@ -105,6 +106,16 @@ describe("HTML in native Markdown", () => {
       "| Status |\n| --- |\n| A&#10;B |",
     );
     expect(markdownWithHtml("<br-label>New</br-label> release")).toBe("New release");
+  });
+
+  it("rewrites only table-cell <br> tags in markdownWithTableBreakHtml", () => {
+    expect(markdownWithTableBreakHtml("Use `<br>` in code")).toBe("Use `<br>` in code");
+    expect(markdownWithTableBreakHtml("| Col |\n| --- |\n| **A<br>B**</BR > |")).toBe(
+      "| Col |\n| --- |\n| **A&#10;B**&#10; |",
+    );
+    expect(markdownWithTableBreakHtml("Line one<br>Line two")).toBeNull();
+    expect(markdownWithTableBreakHtml("| Col |\n| --- |\n| A<br><b>B</b> |")).toBeNull();
+    expect(markdownWithTableBreakHtml("| Col |\n| --- |\n| <a title=x<br>> |")).toBeNull();
   });
 
   it.each([
