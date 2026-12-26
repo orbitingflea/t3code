@@ -17,6 +17,17 @@ const OPENSSH_PRIVATE_KEY_PREFIX = "b3BlbnNzaC1rZXktdjE";
 const SECOND_KEY = /AAAA[A-Za-z0-9+/]{40}/;
 
 const isPublicKeyType = Schema.is(SshPublicKeyType);
+type PublicKeyType = typeof SshPublicKeyType.Type;
+
+const EXPECTED_BLOB_FIELDS: Readonly<Record<PublicKeyType, number>> = {
+  "ssh-ed25519": 2,
+  "ssh-rsa": 3,
+  "ecdsa-sha2-nistp256": 3,
+  "ecdsa-sha2-nistp384": 3,
+  "ecdsa-sha2-nistp521": 3,
+  "sk-ssh-ed25519@openssh.com": 3,
+  "sk-ecdsa-sha2-nistp256@openssh.com": 4,
+};
 
 export function sanitizeLabel(raw: string | null | undefined): string | null {
   const label = (raw ?? "").replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
@@ -24,7 +35,7 @@ export function sanitizeLabel(raw: string | null | undefined): string | null {
 }
 
 /** A key blob is a run of length-prefixed fields: its key type, then the key material. */
-function isBlobOfType(keyType: string, bytes: Uint8Array): boolean {
+function isBlobOfType(keyType: PublicKeyType, bytes: Uint8Array): boolean {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const fields: Array<Uint8Array> = [];
   let offset = 0;
@@ -35,12 +46,12 @@ function isBlobOfType(keyType: string, bytes: Uint8Array): boolean {
   }
   return (
     offset === bytes.byteLength &&
-    fields.length >= 2 &&
+    fields.length === EXPECTED_BLOB_FIELDS[keyType] &&
     new TextDecoder().decode(fields[0]) === keyType
   );
 }
 
-function decodeValidKeyBlob(keyType: string, keyData: string): Uint8Array | null {
+function decodeValidKeyBlob(keyType: PublicKeyType, keyData: string): Uint8Array | null {
   const blob = Base64.decode(keyData);
   if (
     Result.isFailure(blob) ||
@@ -53,37 +64,33 @@ function decodeValidKeyBlob(keyType: string, keyData: string): Uint8Array | null
 }
 
 /** Joins terminal-wrapped base64 lines without gluing a newline-separated comment onto keyData. */
-function splitKeyAndComment(keyType: string, rest: string) {
+function splitKeyAndComment(keyType: PublicKeyType, rest: string) {
+  const [, joinedKey = "", joinedComment = ""] =
+    /^(\S+)([\s\S]*)$/.exec(rest.replace(/[\r\n]+/g, "")) ?? [];
+  const joinedBlob = decodeValidKeyBlob(keyType, joinedKey);
+  if (joinedBlob !== null) {
+    return { keyData: joinedKey, blob: joinedBlob, comment: joinedComment };
+  }
+
   const lines = rest.split(/\r\n?|\n/);
   let keyData = "";
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
+    if (line.length === 0) continue;
     const [, part = "", tail = ""] = /^(\S*)([\s\S]*)$/.exec(line) ?? [];
-    if (part.length === 0) {
-      return {
-        keyData,
-        blob: decodeValidKeyBlob(keyType, keyData),
-        comment: lines.slice(index).join("\n"),
-      };
-    }
+    if (part.length === 0) break;
     keyData += part;
-    if (tail.length > 0) {
-      return {
-        keyData,
-        blob: decodeValidKeyBlob(keyType, keyData),
-        comment: [tail, ...lines.slice(index + 1)].join("\n"),
-      };
-    }
     const blob = decodeValidKeyBlob(keyType, keyData);
     if (blob !== null) {
       return {
         keyData,
         blob,
-        comment: lines.slice(index + 1).join("\n"),
+        comment: [tail, ...lines.slice(index + 1)].join("\n"),
       };
     }
+    if (tail.length > 0) break;
   }
-  return { keyData, blob: null, comment: "" };
+  return { keyData: joinedKey, blob: null, comment: joinedComment };
 }
 
 export const parseAndValidateSshPublicKey = Effect.fn("ForkSshIdentities.parsePublicKey")(

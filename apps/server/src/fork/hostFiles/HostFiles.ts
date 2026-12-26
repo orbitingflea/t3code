@@ -337,7 +337,12 @@ const openFile = Effect.fnUntraced(function* (rules: Rules, canonical: string) {
   const path = yield* Path.Path;
   // Top-level HTML answers with a framing page and never streams the file itself.
   if (rules.grant === undefined && HTML_EXTENSIONS.has(path.extname(canonical).toLowerCase())) {
-    return { _tag: "HtmlPage", path: canonical } satisfies HtmlPage;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const readable = yield* fileSystem.access(canonical, { readable: true }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    return readable ? ({ _tag: "HtmlPage", path: canonical } satisfies HtmlPage) : NOT_FOUND;
   }
   const file = yield* openMediaFile(canonical).pipe(Effect.orElseSucceed(() => null));
   if (file === null) return NOT_FOUND;

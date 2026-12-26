@@ -101,21 +101,32 @@ describe("SSH public key validator", () => {
       const rsaKey = makeRsaPublicKey(0x2a, 256, "alice@workstation");
       const singleLine = yield* runParse(rsaKey);
 
-      // Wrap mid-base64 across 64-column lines with CRLF.
-      const wrapped = wrapAtColumn(rsaKey, 64).replaceAll("\n", "\r\n");
-      const parsedWrapped = yield* runParse(wrapped);
-      expect(parsedWrapped.keyType).toBe(singleLine.keyType);
-      expect(parsedWrapped.keyData).toBe(singleLine.keyData);
-      expect(parsedWrapped.fingerprint).toBe(singleLine.fingerprint);
+      // Wrap mid-base64 across 64-column and 32-column lines (including blank lines and newline comments).
+      for (const wrapped of [
+        wrapAtColumn(rsaKey, 64).replaceAll("\n", "\r\n"),
+        wrapAtColumn(rsaKey, 32),
+        `${wrapAtColumn(makeRsaPublicKey(0x2a, 256), 32)}\nalice@workstation`,
+      ]) {
+        const parsedWrapped = yield* runParse(wrapped);
+        expect(parsedWrapped.keyType).toBe(singleLine.keyType);
+        expect(parsedWrapped.keyData).toBe(singleLine.keyData);
+        expect(parsedWrapped.fingerprint).toBe(singleLine.fingerprint);
+        expect(parsedWrapped.comment).toBe("alice@workstation");
+      }
 
-      // Wrap right after key type.
+      // Wrap right after key type, including empty lines inside the wrapped payload.
       const edKey = makeEd25519PublicKey(0x42);
       const [keyType, keyData] = edKey.split(" ");
-      const wrappedSegments = `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)} laptop`;
-      const parsedSegments = yield* runParse(wrappedSegments);
-      expect(parsedSegments.keyType).toBe("ssh-ed25519");
-      expect(parsedSegments.keyData).toBe(keyData);
-      expect(parsedSegments.comment).toBe("laptop");
+      for (const wrappedSegments of [
+        `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)} laptop`,
+        `${keyType}\n${keyData!.slice(0, 30)}\n\n${keyData!.slice(30)} laptop`,
+        `${keyType}\n${keyData!.slice(0, 30)}\n\n${keyData!.slice(30)}\nlaptop`,
+      ]) {
+        const parsedSegments = yield* runParse(wrappedSegments);
+        expect(parsedSegments.keyType).toBe("ssh-ed25519");
+        expect(parsedSegments.keyData).toBe(keyData);
+        expect(parsedSegments.comment).toBe("laptop");
+      }
 
       const comment = "frontend private key AAAA-team";
       expect((yield* runParse(`${edKey} ${comment}`)).comment).toBe(comment);
@@ -189,6 +200,8 @@ describe("SSH public key validator", () => {
         `ssh-rsa ${edBase64}`,
         // Unsupported key type.
         `ssh-dss ${edBase64}`,
+        // Truncated RSA blob missing its modulus (only keyType + exponent).
+        `ssh-rsa ${rsaBase64.slice(0, 24)}`,
         // Truncated or trailing bytes in base64 payload.
         `ssh-ed25519 ${Base64.encode(new Uint8Array([0, 0, 0, 11, ...new TextEncoder().encode("ssh-ed25519"), 0, 0, 0, 32, ...new Uint8Array(33)]))}`,
         // Non-canonical base64 / garbage.

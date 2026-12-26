@@ -319,9 +319,11 @@ describe("host file grants", () => {
 
   it.effect("openPath returns HtmlPage without opening a file descriptor for framed HTML", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const { roots, policy, at } = yield* tree({
         "reports/report.html": "<h1>hi</h1>",
         "site/index.html": "<h1>site</h1>",
+        "site/notes.txt": "ok",
       });
       const rootPrefix = roots[0]!.urlPrefix;
       const htmlTarget = yield* HostFiles.openPath(policy, `${rootPrefix}/reports/report.html`);
@@ -329,6 +331,22 @@ describe("host file grants", () => {
 
       expect(htmlTarget).toEqual({ _tag: "HtmlPage", path: at("reports/report.html") });
       expect(indexTarget).toEqual({ _tag: "HtmlPage", path: at("site/index.html") });
+
+      if ((yield* HostProcess.Platform) !== "win32" && process.getuid?.() !== 0) {
+        yield* fileSystem.chmod(at("reports/report.html"), 0o000);
+        yield* fileSystem.chmod(at("site/index.html"), 0o000);
+        yield* Effect.addFinalizer(() =>
+          Effect.all([
+            fileSystem.chmod(at("reports/report.html"), 0o600).pipe(Effect.ignore),
+            fileSystem.chmod(at("site/index.html"), 0o600).pipe(Effect.ignore),
+          ]),
+        );
+        expect(yield* HostFiles.openPath(policy, `${rootPrefix}/reports/report.html`)).toEqual(
+          NOT_FOUND,
+        );
+        const listing = yield* HostFiles.openPath(policy, `${rootPrefix}/site/`);
+        expect(listing._tag).toBe("Listing");
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 });

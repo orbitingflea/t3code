@@ -1,10 +1,8 @@
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { parseAndValidateSshPublicKey } from "./publicKey.ts";
 import { isSshIdentityError, SshIdentityError, sshIdentityError } from "./schema.ts";
@@ -28,13 +26,6 @@ export function normalizeGitHubUsername(raw: string): Effect.Effect<string, SshI
 const fetchFailed = (message: string) =>
   new SshIdentityError({ code: "github_fetch_failed", message });
 
-const cancelResponseBody = (response: HttpClientResponse.HttpClientResponse) =>
-  Option.match(HttpClientResponse.toWeb(response), {
-    onNone: () => Effect.void,
-    onSome: (web) =>
-      Effect.promise(() => web.body?.cancel().catch(() => undefined) ?? Promise.resolve()),
-  });
-
 export const fetchGitHubSshKeys = Effect.fn("ForkSshIdentities.fetchGitHubSshKeys")(function* (
   username: string,
   { timeoutMs = 10_000, maxBytes = 65_536 }: FetchGitHubSshKeysOptions = {},
@@ -50,14 +41,12 @@ export const fetchGitHubSshKeys = Effect.fn("ForkSshIdentities.fetchGitHubSshKey
     Effect.gen(function* () {
       const response = yield* httpClient.execute(request);
       if (response.status === 404) {
-        yield* cancelResponseBody(response);
         return yield* sshIdentityError(
           "github_not_found",
           `GitHub user "${username}" was not found.`,
         );
       }
       if (response.status < 200 || response.status >= 300) {
-        yield* cancelResponseBody(response);
         return yield* fetchFailed(
           `GitHub returned status ${response.status} while fetching SSH keys.`,
         );
