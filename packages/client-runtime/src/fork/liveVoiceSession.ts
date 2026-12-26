@@ -149,6 +149,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private pendingHangUp: Promise<void> | null = null;
   private hangingUp = false;
   private gen = 0;
+  private startSeq = 0;
 
   constructor(deps: LiveVoiceSessionDeps<Target>) {
     this.deps = deps;
@@ -207,19 +208,21 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     });
   }
 
-  private readonly translate: M = (message) => (this.deps.translate ?? mSource)(message);
+  private readonly translate: M = (m) => (this.deps.translate ?? mSource)(m);
   private errorText(error: unknown, fallback: string): string {
     return errorDisplayMessage(error, this.translate) ?? this.translate(fallback);
   }
 
   readonly subscribe = (listener: () => void) => subscribeSet(this.listeners, listener);
-  readonly getSnapshot = (): LiveVoiceSessionSnapshot<Target> => this.snapshot;
+  readonly getSnapshot = () => this.snapshot;
   readonly subscribeLevel = (listener: () => void) => subscribeSet(this.levelListeners, listener);
-  readonly getLevelHistory = (): Float32Array => this.levelHistory;
+  readonly getLevelHistory = () => this.levelHistory;
 
   async start(target: Target, options?: LiveVoiceSessionStartOptions): Promise<void> {
     const mode: LiveVoiceReplyMode = options?.mode ?? "text";
-    if (this.pendingHangUp || this.snapshot.phase !== "idle") await this.hangUp();
+    const seq = ++this.startSeq;
+    if (this.pendingHangUp || this.snapshot.phase !== "idle") await this.runHangUp();
+    if (seq !== this.startSeq) return;
 
     const gen = ++this.gen;
     const isGen = () => gen === this.gen;
@@ -373,7 +376,12 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     return true;
   }
 
-  async hangUp(): Promise<void> {
+  hangUp(): Promise<void> {
+    this.startSeq += 1;
+    return this.runHangUp();
+  }
+
+  private runHangUp(): Promise<void> {
     if (this.pendingHangUp) return this.pendingHangUp;
     if (isLiveVoiceActive(this.snapshot)) {
       this.hangingUp = true;
@@ -405,7 +413,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       this.hangingUp = false;
     });
     this.pendingHangUp = pending;
-    await pending;
+    return pending;
   }
 
   dismissError(): void {
@@ -453,34 +461,35 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     if (!target) return;
     for (const action of actions) {
       if (action.type === "check_turn_endpoint") {
-        if (!this.pendingHangUp) {
-          this.abortPause();
-          const abort = new AbortController();
-          this.pauseAbort = abort;
-          const settle = (complete: boolean | null) => {
-            if (gen !== this.gen || abort.signal.aborted || !this.fsm) return;
-            const actions = this.fsm.resolvePauseCheck(
+        if (this.pendingHangUp) continue;
+        this.abortPause();
+        const abort = new AbortController();
+        this.pauseAbort = abort;
+        const settle = (complete: boolean | null) => {
+          if (gen !== this.gen || abort.signal.aborted || !this.fsm) return;
+          this.handleActions(
+            this.fsm.resolvePauseCheck(
               action.checkId,
               complete === null ? { kind: "error" } : { kind: "result", complete },
-            );
-            this.handleActions(actions, gen);
-            this.syncActiveSnapshot(gen);
-          };
-          void this.deps
-            .detectTurnEndpoint(
-              target.environmentId,
-              encodeSpeechWav(action.trailingPcm),
-              abort.signal,
-            )
-            .then(
-              (r) => settle(r.complete),
-              () => settle(null),
-            );
-        }
+            ),
+            gen,
+          );
+          this.syncActiveSnapshot(gen);
+        };
+        void this.deps
+          .detectTurnEndpoint(
+            target.environmentId,
+            encodeSpeechWav(action.trailingPcm),
+            abort.signal,
+          )
+          .then(
+            (r) => settle(r.complete),
+            () => settle(null),
+          );
       } else if (action.type === "send") {
         if (this.mode === "spoken") this.spokenCall.stop("barge_in");
         this.turns.enqueue(target, this.mode, action.pcm, action.chunkRole, action.utteranceId);
-      } else if (action.type === "draft") {
+      } else {
         void this.turns.attachDraft(target, encodeSpeechWav(action.pcm));
       }
     }
@@ -523,7 +532,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.releaseMic = null;
   }
 
-  private readonly isMidUtterance = (): boolean => {
+  private readonly isMidUtterance = () => {
     const phase = this.fsm?.getSnapshot().phase;
     return phase === "speaking" || phase === "checking_pause";
   };
