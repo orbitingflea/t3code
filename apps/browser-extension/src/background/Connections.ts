@@ -395,17 +395,50 @@ export const layer = Layer.effect(
       yield* FiberMap.run(sockets, environmentId, run(environmentId));
     });
 
+    const disconnect = Effect.fn("Connections.disconnect")(function* (
+      environmentId: EnvironmentId,
+    ) {
+      yield* FiberMap.remove(sockets, environmentId);
+    });
+
+    const connectIfMissing = (environmentId: EnvironmentId) =>
+      FiberMap.run(sockets, environmentId, run(environmentId), { onlyIfMissing: true });
+
+    yield* state.recovered.pipe(
+      Effect.flatMap((recovered) =>
+        Effect.forEach(
+          recovered,
+          ({ environmentId, reconnect }) =>
+            reconnect
+              ? disconnect(environmentId).pipe(
+                  Effect.andThen(automation.closeEnvironment(environmentId)),
+                  Effect.andThen(
+                    Effect.flatMap(state.get, (current) => {
+                      const paired = current.environments.find(
+                        (candidate) => candidate.environmentId === environmentId,
+                      );
+                      return paired !== undefined && paired.enabled && !paired.revoked
+                        ? connect(environmentId)
+                        : Effect.void;
+                    }),
+                  ),
+                )
+              : connectIfMissing(environmentId),
+          { discard: true },
+        ),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+
     yield* Effect.forEach(
       (yield* state.get).environments,
-      (paired) => connect(paired.environmentId),
+      (paired) => connectIfMissing(paired.environmentId),
       { discard: true },
     );
 
     return Connections.of({
       connect,
-      disconnect: Effect.fn("Connections.disconnect")(function* (environmentId) {
-        yield* FiberMap.remove(sockets, environmentId);
-      }),
+      disconnect,
     });
   }),
 );
