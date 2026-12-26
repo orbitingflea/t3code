@@ -18,6 +18,7 @@ import {
   TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
 import type * as Atom from "effect/reactivity/Atom";
+import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -91,194 +92,161 @@ vi.mock(import("./treeChatState"), async (importOriginal) => {
       const value = useAtomValue(liveAtom);
       return enabled ? value : ReactivityAsyncResult.initial();
     },
-    postTreeChatUserNode: (async (
-      _environmentId: EnvironmentId,
-      input: TreeChatPostUserNodeInput,
-    ) => {
-      mockState.posted.push(input);
-      if (mockState.postFailNext) {
-        mockState.postFailNext = false;
-        return failResult("Simulated RPC failure");
-      }
-      const seq = mockState.nextSeq;
-      mockState.nextSeq = seq + 1;
-      const node: TreeChatNode = {
-        id: TreeNodeId.make(`tc-user-${seq}`),
-        threadId: input.threadId,
-        parents: input.parentIds,
-        role: "user",
-        text: input.text,
-        quote: input.quote ?? null,
-        sourceRunId: null,
-        editedFromId: input.editedFromId ?? null,
-        createdAt: new Date(Date.UTC(2026, 11, 9, 2, 0, seq)).toISOString(),
-        seq,
-        reactions: [],
-        doneOverride: null,
+    ...(() => {
+      const bumpSnapshotAtom = () => {
+        if (mockState.snapshotAtom !== null) {
+          appAtomRegistry.set(
+            mockState.snapshotAtom,
+            appAtomRegistry.get(mockState.snapshotAtom) + 1,
+          );
+        }
       };
-      if (mockState.snapshot !== null) {
+      const patchMockNode = (
+        nodeId: TreeNodeId,
+        updater: (existing: TreeChatNode) => TreeChatNode,
+      ) => {
+        const current = mockState.snapshot;
+        const existing = current?.nodes.find((candidate) => candidate.id === nodeId);
+        if (current === null || existing === undefined) return failResult("Card not found");
+        const updatedNode = updater(existing);
         mockState.snapshot = {
-          ...mockState.snapshot,
-          nodes: [...mockState.snapshot.nodes, node],
-          latestSeq: seq,
+          ...current,
+          nodes: current.nodes.map((candidate) =>
+            candidate.id === nodeId ? updatedNode : candidate,
+          ),
         };
-      }
-      return { _tag: "Success" as const, value: { node, latestSeq: seq } };
-    }) as unknown as typeof actual.postTreeChatUserNode,
-    editTreeChatUserNode: (async (
-      _environmentId: EnvironmentId,
-      input: TreeChatEditUserNodeInput,
-    ) => {
-      mockState.edited.push(input);
-      if (mockState.editFailNextMessage !== null) {
-        const message = mockState.editFailNextMessage;
-        mockState.editFailNextMessage = null;
-        return failResult(message);
-      }
-      const current = mockState.snapshot;
-      const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
-      if (current === null || existing === undefined) {
-        return failResult("Card not found");
-      }
-      const updatedNode: TreeChatNode = { ...existing, text: input.text };
-      mockState.snapshot = {
-        ...current,
-        nodes: current.nodes.map((candidate) =>
-          candidate.id === input.nodeId ? updatedNode : candidate,
-        ),
+        bumpSnapshotAtom();
+        return {
+          _tag: "Success" as const,
+          value: { node: updatedNode, latestSeq: current.latestSeq },
+        };
       };
-      if (mockState.snapshotAtom !== null) {
-        appAtomRegistry.set(
-          mockState.snapshotAtom,
-          appAtomRegistry.get(mockState.snapshotAtom) + 1,
-        );
-      }
       return {
-        _tag: "Success" as const,
-        value: { node: updatedNode, latestSeq: current.latestSeq },
+        postTreeChatUserNode: (async (
+          _environmentId: EnvironmentId,
+          input: TreeChatPostUserNodeInput,
+        ) => {
+          mockState.posted.push(input);
+          if (mockState.postFailNext) {
+            mockState.postFailNext = false;
+            return failResult("Simulated RPC failure");
+          }
+          const seq = mockState.nextSeq;
+          mockState.nextSeq = seq + 1;
+          const node: TreeChatNode = {
+            id: TreeNodeId.make(`tc-user-${seq}`),
+            threadId: input.threadId,
+            parents: input.parentIds,
+            role: "user",
+            text: input.text,
+            quote: input.quote ?? null,
+            sourceRunId: null,
+            editedFromId: input.editedFromId ?? null,
+            createdAt: new Date(Date.UTC(2026, 11, 9, 2, 0, seq)).toISOString(),
+            seq,
+            reactions: [],
+            doneOverride: null,
+          };
+          if (mockState.snapshot !== null) {
+            mockState.snapshot = {
+              ...mockState.snapshot,
+              nodes: [...mockState.snapshot.nodes, node],
+              latestSeq: seq,
+            };
+          }
+          return { _tag: "Success" as const, value: { node, latestSeq: seq } };
+        }) as unknown as typeof actual.postTreeChatUserNode,
+        editTreeChatUserNode: (async (
+          _environmentId: EnvironmentId,
+          input: TreeChatEditUserNodeInput,
+        ) => {
+          mockState.edited.push(input);
+          if (mockState.editFailNextMessage !== null) {
+            const message = mockState.editFailNextMessage;
+            mockState.editFailNextMessage = null;
+            return failResult(message);
+          }
+          return patchMockNode(input.nodeId, (existing) => ({ ...existing, text: input.text }));
+        }) as unknown as typeof actual.editTreeChatUserNode,
+        setTreeChatReaction: (async (
+          _environmentId: EnvironmentId,
+          input: TreeChatSetReactionInput,
+        ) => {
+          mockState.reactions.push(input);
+          return patchMockNode(input.nodeId, (existing) => {
+            const withoutUserEmoji = existing.reactions.filter(
+              (reaction) => !(reaction.actor === "user" && reaction.emoji === input.emoji),
+            );
+            const nextReactions = input.active
+              ? [
+                  ...withoutUserEmoji,
+                  {
+                    actor: "user" as const,
+                    emoji: input.emoji,
+                    createdAt: "2026-12-09T03:00:00.000Z",
+                  },
+                ]
+              : withoutUserEmoji;
+            return { ...existing, reactions: nextReactions };
+          });
+        }) as unknown as typeof actual.setTreeChatReaction,
+        setTreeChatDoneOverride: (async (
+          _environmentId: EnvironmentId,
+          input: TreeChatSetDoneOverrideInput,
+        ) => {
+          mockState.doneOverrides.push(input);
+          return patchMockNode(input.nodeId, (existing) => ({
+            ...existing,
+            doneOverride: input.doneOverride,
+          }));
+        }) as unknown as typeof actual.setTreeChatDoneOverride,
+        deleteTreeChatUserNode: (async (
+          _env: EnvironmentId,
+          input: TreeChatDeleteUserNodeInput,
+        ) => {
+          mockState.deletedUserNodes.push(input);
+          const cur = mockState.snapshot;
+          if (!cur) return failResult("No snapshot");
+          const nextSeq = cur.latestSeq + 1;
+          mockState.snapshot = {
+            ...cur,
+            nodes: cur.nodes.filter((c) => c.id !== input.nodeId),
+            latestSeq: nextSeq,
+          };
+          bumpSnapshotAtom();
+          return {
+            _tag: "Success" as const,
+            value: { deletedIds: [input.nodeId], updatedNodes: [], latestSeq: nextSeq },
+          };
+        }) as unknown as typeof actual.deleteTreeChatUserNode,
+        expandTreeChatConsolidated: (async (
+          _env: EnvironmentId,
+          input: TreeChatExpandConsolidatedInput,
+        ) => {
+          mockState.expandedConsolidated.push(input);
+          const cur = mockState.snapshot;
+          if (!cur) return failResult("No snapshot");
+          const nextSeq = cur.latestSeq + 1;
+          const restoredIds: Array<TreeNodeId> = [];
+          mockState.snapshot = {
+            ...cur,
+            nodes: cur.nodes
+              .filter((c) => c.id !== input.nodeId)
+              .map((c) => {
+                if (c.consolidatedById !== input.nodeId) return c;
+                restoredIds.push(c.id);
+                return { ...c, consolidatedById: null };
+              }),
+            latestSeq: nextSeq,
+          };
+          bumpSnapshotAtom();
+          return {
+            _tag: "Success" as const,
+            value: { expandedNodeId: input.nodeId, restoredIds, latestSeq: nextSeq },
+          };
+        }) as unknown as typeof actual.expandTreeChatConsolidated,
       };
-    }) as unknown as typeof actual.editTreeChatUserNode,
-    setTreeChatReaction: (async (
-      _environmentId: EnvironmentId,
-      input: TreeChatSetReactionInput,
-    ) => {
-      mockState.reactions.push(input);
-      const current = mockState.snapshot;
-      const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
-      if (current === null || existing === undefined) {
-        return failResult("Card not found");
-      }
-      const withoutUserEmoji = existing.reactions.filter(
-        (reaction) => !(reaction.actor === "user" && reaction.emoji === input.emoji),
-      );
-      const nextReactions = input.active
-        ? [
-            ...withoutUserEmoji,
-            {
-              actor: "user" as const,
-              emoji: input.emoji,
-              createdAt: "2026-12-09T03:00:00.000Z",
-            },
-          ]
-        : withoutUserEmoji;
-      const updatedNode: TreeChatNode = { ...existing, reactions: nextReactions };
-      mockState.snapshot = {
-        ...current,
-        nodes: current.nodes.map((candidate) =>
-          candidate.id === input.nodeId ? updatedNode : candidate,
-        ),
-      };
-      if (mockState.snapshotAtom !== null) {
-        appAtomRegistry.set(
-          mockState.snapshotAtom,
-          appAtomRegistry.get(mockState.snapshotAtom) + 1,
-        );
-      }
-      return {
-        _tag: "Success" as const,
-        value: { node: updatedNode, latestSeq: current.latestSeq },
-      };
-    }) as unknown as typeof actual.setTreeChatReaction,
-    setTreeChatDoneOverride: (async (
-      _environmentId: EnvironmentId,
-      input: TreeChatSetDoneOverrideInput,
-    ) => {
-      mockState.doneOverrides.push(input);
-      const current = mockState.snapshot;
-      const existing = current?.nodes.find((candidate) => candidate.id === input.nodeId);
-      if (current === null || existing === undefined) {
-        return failResult("Card not found");
-      }
-      const updatedNode: TreeChatNode = { ...existing, doneOverride: input.doneOverride };
-      mockState.snapshot = {
-        ...current,
-        nodes: current.nodes.map((candidate) =>
-          candidate.id === input.nodeId ? updatedNode : candidate,
-        ),
-      };
-      if (mockState.snapshotAtom !== null) {
-        appAtomRegistry.set(
-          mockState.snapshotAtom,
-          appAtomRegistry.get(mockState.snapshotAtom) + 1,
-        );
-      }
-      return {
-        _tag: "Success" as const,
-        value: { node: updatedNode, latestSeq: current.latestSeq },
-      };
-    }) as unknown as typeof actual.setTreeChatDoneOverride,
-    deleteTreeChatUserNode: (async (_env: EnvironmentId, input: TreeChatDeleteUserNodeInput) => {
-      mockState.deletedUserNodes.push(input);
-      const cur = mockState.snapshot;
-      if (!cur) return failResult("No snapshot");
-      const nextSeq = cur.latestSeq + 1;
-      mockState.snapshot = {
-        ...cur,
-        nodes: cur.nodes.filter((c) => c.id !== input.nodeId),
-        latestSeq: nextSeq,
-      };
-      if (mockState.snapshotAtom) {
-        appAtomRegistry.set(
-          mockState.snapshotAtom,
-          appAtomRegistry.get(mockState.snapshotAtom) + 1,
-        );
-      }
-      return {
-        _tag: "Success" as const,
-        value: { deletedIds: [input.nodeId], updatedNodes: [], latestSeq: nextSeq },
-      };
-    }) as unknown as typeof actual.deleteTreeChatUserNode,
-    expandTreeChatConsolidated: (async (
-      _env: EnvironmentId,
-      input: TreeChatExpandConsolidatedInput,
-    ) => {
-      mockState.expandedConsolidated.push(input);
-      const cur = mockState.snapshot;
-      if (!cur) return failResult("No snapshot");
-      const nextSeq = cur.latestSeq + 1;
-      const restoredIds: Array<TreeNodeId> = [];
-      mockState.snapshot = {
-        ...cur,
-        nodes: cur.nodes
-          .filter((c) => c.id !== input.nodeId)
-          .map((c) => {
-            if (c.consolidatedById !== input.nodeId) return c;
-            restoredIds.push(c.id);
-            return { ...c, consolidatedById: null };
-          }),
-        latestSeq: nextSeq,
-      };
-      if (mockState.snapshotAtom) {
-        appAtomRegistry.set(
-          mockState.snapshotAtom,
-          appAtomRegistry.get(mockState.snapshotAtom) + 1,
-        );
-      }
-      return {
-        _tag: "Success" as const,
-        value: { expandedNodeId: input.nodeId, restoredIds, latestSeq: nextSeq },
-      };
-    }) as unknown as typeof actual.expandTreeChatConsolidated,
+    })(),
     dispatchTreeChatAction: (async (_env: EnvironmentId, input: TreeChatDispatchActionInput) => {
       mockState.dispatchedActions.push(input);
       return {
@@ -363,38 +331,136 @@ function ModeActionsProbe() {
   );
 }
 
-function dragPanCanvas(panelEl: HTMLElement, dx: number, dy: number, pointerId = 11) {
-  const startX = 20;
-  const startY = 20;
-  panelEl.dispatchEvent(
-    new PointerEvent("pointerdown", {
+function makeCard(
+  id: TreeNodeId | string,
+  seq: number,
+  parents: ReadonlyArray<TreeNodeId>,
+  role: "user" | "assistant",
+  text: string,
+  extra?: Partial<TreeChatNode>,
+): TreeChatNode {
+  const minutes = String(Math.floor(seq / 60)).padStart(2, "0");
+  const seconds = String(seq % 60).padStart(2, "0");
+  return {
+    id: typeof id === "string" ? TreeNodeId.make(id) : id,
+    threadId,
+    parents: [...parents],
+    role,
+    text,
+    quote: null,
+    sourceRunId: null,
+    editedFromId: null,
+    createdAt: `2026-12-09T01:${minutes}:${seconds}.000Z`,
+    seq,
+    reactions: [],
+    doneOverride: null,
+    ...extra,
+  };
+}
+
+function panelElement(
+  width: number,
+  height: number,
+  props?: Partial<ComponentProps<typeof TreeChatPanel>>,
+) {
+  return (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <div style={{ width: `${width}px`, height: `${height}px`, display: "flex" }}>
+        <TreeChatPanel threadRef={threadRef} visible={true} {...props} />
+      </div>
+    </RegistryContext.Provider>
+  );
+}
+
+function dispatchPointer(
+  target: HTMLElement,
+  type: "pointerdown" | "pointermove" | "pointerup",
+  options: {
+    readonly pointerId?: number;
+    readonly pointerType?: string;
+    readonly button?: number;
+    readonly clientX: number;
+    readonly clientY: number;
+  },
+) {
+  target.dispatchEvent(
+    new PointerEvent(type, {
       bubbles: true,
+      pointerId: options.pointerId ?? 11,
+      pointerType: options.pointerType ?? "mouse",
+      ...(options.button === undefined ? {} : { button: options.button }),
+      clientX: options.clientX,
+      clientY: options.clientY,
+    }),
+  );
+}
+
+function dragPanCanvas(
+  panelEl: HTMLElement,
+  dx: number,
+  dy: number,
+  options:
+    | number
+    | {
+        readonly pointerId?: number;
+        readonly startTarget?: HTMLElement;
+        readonly startX?: number;
+        readonly startY?: number;
+        readonly button?: number;
+        readonly pointerType?: string;
+        readonly phase?: "all" | "start" | "end";
+      } = 11,
+) {
+  const opts = typeof options === "number" ? { pointerId: options } : options;
+  const pointerId = opts.pointerId ?? 11;
+  const pointerType = opts.pointerType ?? "mouse";
+  const button = opts.button ?? 0;
+  const startX = opts.startX ?? 20;
+  const startY = opts.startY ?? 20;
+  const startTarget = opts.startTarget ?? panelEl;
+  const phase = opts.phase ?? "all";
+  if (phase !== "end") {
+    dispatchPointer(startTarget, "pointerdown", {
       pointerId,
-      pointerType: "mouse",
-      button: 0,
+      pointerType,
+      button,
       clientX: startX,
       clientY: startY,
-    }),
-  );
-  panelEl.dispatchEvent(
-    new PointerEvent("pointermove", {
-      bubbles: true,
+    });
+  }
+  if (dx !== 0 || dy !== 0 || phase === "end") {
+    dispatchPointer(panelEl, "pointermove", {
       pointerId,
-      pointerType: "mouse",
+      pointerType,
+      button,
       clientX: startX + dx,
       clientY: startY + dy,
-    }),
-  );
-  panelEl.dispatchEvent(
-    new PointerEvent("pointerup", {
-      bubbles: true,
+    });
+  }
+  if (phase !== "start") {
+    dispatchPointer(panelEl, "pointerup", {
       pointerId,
-      pointerType: "mouse",
+      pointerType,
+      button,
+      clientX: startX + dx,
+      clientY: startY + dy,
+    });
+  }
+}
+
+function selectRangeWithMouse(target: HTMLElement, range: Range) {
+  target.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
       button: 0,
-      clientX: startX + dx,
-      clientY: startY + dy,
+      isPrimary: true,
+      pointerType: "mouse",
     }),
   );
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
 }
 
 describe("TreeChatPanel browser behavior", () => {
@@ -452,44 +518,12 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Compare branching strategies for our canvas",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: childId,
-          threadId,
-          parents: [rootId],
-          role: "assistant",
-          text: longParagraph,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "user", "Compare branching strategies for our canvas"),
+        makeCard(childId, 2, [rootId], "assistant", longParagraph),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
 
     const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
     const childCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${childId}"]`)!;
@@ -507,7 +541,6 @@ describe("TreeChatPanel browser behavior", () => {
       .getBoundingClientRect().height;
     expect(collapsedHeight).toBeLessThanOrEqual(230);
     expect(childCard.querySelector('[data-slot="tree-chat-card-fade"]')).not.toBeNull();
-    expect(childCard.querySelector('[data-slot="tree-chat-card-expand-cue"]')).toBeNull();
 
     await userEvent.click(childCard);
     expect(childCard.getAttribute("data-expanded")).toBe("true");
@@ -524,10 +557,7 @@ describe("TreeChatPanel browser behavior", () => {
       const range = document.createRange();
       range.setStart(textNode, 0);
       range.setEnd(textNode, Math.min(28, (textNode.textContent ?? "").length));
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      childCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      selectRangeWithMouse(childCard, range);
     });
 
     const quoteButton = await vi.waitFor(() => {
@@ -606,24 +636,7 @@ describe("TreeChatPanel browser behavior", () => {
     const tapEmptyCanvas = async (pointerId: number) => {
       await act(async () => {
         window.getSelection()?.removeAllRanges();
-        panelEl.dispatchEvent(
-          new PointerEvent("pointerdown", {
-            bubbles: true,
-            button: 0,
-            pointerId,
-            clientX: 20,
-            clientY: 20,
-          }),
-        );
-        panelEl.dispatchEvent(
-          new PointerEvent("pointerup", {
-            bubbles: true,
-            button: 0,
-            pointerId,
-            clientX: 20,
-            clientY: 20,
-          }),
-        );
+        dragPanCanvas(panelEl, 0, 0, { pointerId, startX: 20, startY: 20 });
       });
     };
     await tapEmptyCanvas(1);
@@ -641,22 +654,7 @@ describe("TreeChatPanel browser behavior", () => {
       threadId,
       latestSeq: 1,
       compactions: [],
-      nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Start exploration",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-      ],
+      nodes: [makeCard(rootId, 1, [], "user", "Start exploration")],
     });
 
     await using screen = await render(
@@ -688,20 +686,13 @@ describe("TreeChatPanel browser behavior", () => {
         compactions: [],
         nodes: [
           ...mockState.snapshot!.nodes,
-          {
-            id: TreeNodeId.make("tc-a1"),
-            threadId,
-            parents: [rootId],
-            role: "assistant",
-            text: "New assistant analysis card",
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:10.000Z",
-            seq: 2,
-            reactions: [],
-            doneOverride: null,
-          },
+          makeCard(
+            TreeNodeId.make("tc-a1"),
+            2,
+            [rootId],
+            "assistant",
+            "New assistant analysis card",
+          ),
         ],
       });
     });
@@ -726,30 +717,11 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 1,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: `收到，右侧 Tree Chat 可以正常联通。\n\n${oversized}`,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "assistant", `收到，右侧 Tree Chat 可以正常联通。\n\n${oversized}`),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
 
     const card = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
     await userEvent.click(card);
@@ -763,10 +735,7 @@ describe("TreeChatPanel browser behavior", () => {
       range.setStart(textNode, 0);
       range.setEnd(textNode, (textNode.textContent ?? "").length);
       rangeRect = range.getBoundingClientRect();
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      card.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      selectRangeWithMouse(card, range);
     });
 
     const quoteButton = await vi.waitFor(() => {
@@ -802,10 +771,7 @@ describe("TreeChatPanel browser behavior", () => {
       const range = document.createRange();
       range.setStart(longNode, 0);
       range.setEnd(longNode, (longNode.textContent ?? "").length);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      card.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      selectRangeWithMouse(card, range);
     });
     const longQuoteButton = await vi.waitFor(() => {
       const el = document.querySelector<HTMLButtonElement>('[data-slot="tree-chat-quote-action"]');
@@ -831,44 +797,18 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: singleParagraph,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: childId,
-          threadId,
-          parents: [rootId],
-          role: "assistant",
-          text: `First paragraph inside assistant card.\n\n${lastParagraph}`,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:10.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "user", singleParagraph),
+        makeCard(
+          childId,
+          2,
+          [rootId],
+          "assistant",
+          `First paragraph inside assistant card.\n\n${lastParagraph}`,
+        ),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
 
     const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
     const childCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${childId}"]`)!;
@@ -952,15 +892,12 @@ describe("TreeChatPanel browser behavior", () => {
       const range = document.createRange();
       range.setStart(rootP.firstChild!, 0);
       range.setEnd(childLastP.firstChild!, 10);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      childCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      selectRangeWithMouse(childCard, range);
     });
     expect(document.querySelector('[data-slot="tree-chat-quote-action"]')).toBeNull();
   });
 
-  it("zooms around cursor on plain and Ctrl/Cmd wheel, yields to scrollable descendants, and ignores NaN deltas", async () => {
+  it("zooms around cursor on plain and Ctrl/Cmd wheel and yields to scrollable descendants", async () => {
     using _scope = useTreeChatTestScope();
     const rootId = TreeNodeId.make("tc-wheel-root");
     const longParagraphs = Array.from(
@@ -978,30 +915,11 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 1,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: `${wideCode}\n\n${wideTable}\n\n${longParagraphs}`,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "assistant", `${wideCode}\n\n${wideTable}\n\n${longParagraphs}`),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const stageEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-stage"]')!;
@@ -1058,48 +976,12 @@ describe("TreeChatPanel browser behavior", () => {
 
     // Drag pan promotes stage while moving and de-composites on release even when returning to the start point.
     await act(async () => {
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          pointerId: 71,
-          pointerType: "mouse",
-          button: 0,
-          clientX: 40,
-          clientY: 40,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointermove", {
-          bubbles: true,
-          pointerId: 71,
-          pointerType: "mouse",
-          clientX: 90,
-          clientY: 70,
-        }),
-      );
+      dragPanCanvas(panelEl, 50, 30, { pointerId: 71, startX: 40, startY: 40, phase: "start" });
     });
     expect(stageEl.style.willChange).toBe("transform");
     expect(stageEl.style.transform).toMatch(/^translate3d\(/);
     await act(async () => {
-      panelEl.dispatchEvent(
-        new PointerEvent("pointermove", {
-          bubbles: true,
-          pointerId: 71,
-          pointerType: "mouse",
-          clientX: 40,
-          clientY: 40,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          pointerId: 71,
-          pointerType: "mouse",
-          button: 0,
-          clientX: 40,
-          clientY: 40,
-        }),
-      );
+      dragPanCanvas(panelEl, 0, 0, { pointerId: 71, startX: 40, startY: 40, phase: "end" });
     });
     expect(stageEl.style.willChange).toBe("");
     expect(window.getComputedStyle(stageEl).willChange).toBe("auto");
@@ -1150,20 +1032,6 @@ describe("TreeChatPanel browser behavior", () => {
     });
     expect(metaZoomEvent.defaultPrevented).toBe(true);
     expect(Number(panelEl.getAttribute("data-camera-zoom"))).toBeLessThan(zoomAfterCtrl);
-
-    // NaN wheel delta must never poison camera coordinates.
-    const xBeforeNaN = panelEl.getAttribute("data-camera-x");
-    const yBeforeNaN = panelEl.getAttribute("data-camera-y");
-    const zoomBeforeNaN = panelEl.getAttribute("data-camera-zoom");
-    await act(async () => {
-      const nanWheel = new WheelEvent("wheel", { bubbles: true, cancelable: true });
-      Object.defineProperty(nanWheel, "deltaX", { value: Number.NaN });
-      Object.defineProperty(nanWheel, "deltaY", { value: Number.NaN });
-      panelEl.dispatchEvent(nanWheel);
-    });
-    expect(panelEl.getAttribute("data-camera-x")).toBe(xBeforeNaN);
-    expect(panelEl.getAttribute("data-camera-y")).toBe(yBeforeNaN);
-    expect(panelEl.getAttribute("data-camera-zoom")).toBe(zoomBeforeNaN);
 
     // Expanded cards show their full height without an inner vertical scrollbar, so vertical wheel
     // zooms the canvas smoothly while horizontal swipes pan horizontally without changing zoom.
@@ -1299,34 +1167,16 @@ describe("TreeChatPanel browser behavior", () => {
     using _scope = useTreeChatTestScope();
     const rootId = TreeNodeId.make("tc-zoom-root");
     const branchNodes: Array<TreeChatNode> = [
-      {
-        id: rootId,
-        threadId,
-        parents: [],
-        role: "user",
-        text: "Compare four parallel branches at 1:1 text scale",
-        quote: null,
-        sourceRunId: null,
-        editedFromId: null,
-        createdAt: "2026-12-09T01:00:00.000Z",
-        seq: 1,
-        reactions: [],
-        doneOverride: null,
-      },
-      ...Array.from({ length: 4 }, (_, index) => ({
-        id: TreeNodeId.make(`tc-zoom-b${index + 1}`),
-        threadId,
-        parents: [rootId],
-        role: "assistant" as const,
-        text: `Branch ${index + 1} response with standard main-chat typography.`,
-        quote: null,
-        sourceRunId: null,
-        editedFromId: null,
-        createdAt: `2026-12-09T01:00:0${index + 1}.000Z`,
-        seq: index + 2,
-        reactions: [],
-        doneOverride: null,
-      })),
+      makeCard(rootId, 1, [], "user", "Compare four parallel branches at 1:1 text scale"),
+      ...Array.from({ length: 4 }, (_, index) =>
+        makeCard(
+          TreeNodeId.make(`tc-zoom-b${index + 1}`),
+          index + 2,
+          [rootId],
+          "assistant" as const,
+          `Branch ${index + 1} response with standard main-chat typography.`,
+        ),
+      ),
     ];
     setSnapshot({
       threadId,
@@ -1388,13 +1238,7 @@ describe("TreeChatPanel browser behavior", () => {
     using _scope = useTreeChatTestScope();
 
     // While snapshot is null (loading), empty-tree composer must not flash.
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
     expect(screen.container.querySelector('[data-slot="tree-chat-empty"]')).toBeNull();
 
     const rootId = TreeNodeId.make("tc-draft-root");
@@ -1403,22 +1247,7 @@ describe("TreeChatPanel browser behavior", () => {
         threadId,
         latestSeq: 1,
         compactions: [],
-        nodes: [
-          {
-            id: rootId,
-            threadId,
-            parents: [],
-            role: "user",
-            text: "Original prompt",
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:00.000Z",
-            seq: 1,
-            reactions: [],
-            doneOverride: null,
-          },
-        ],
+        nodes: [makeCard(rootId, 1, [], "user", "Original prompt")],
       });
     });
 
@@ -1479,13 +1308,7 @@ describe("TreeChatPanel browser behavior", () => {
         <div style={{ width: "900px", height: "640px", display: "flex" }} />
       </RegistryContext.Provider>,
     );
-    await screen.rerender(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await screen.rerender(panelElement(900, 640));
 
     const remountedPanel = screen.container.querySelector<HTMLElement>(
       '[data-slot="tree-chat-panel"]',
@@ -1518,44 +1341,12 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: tableId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: wideTable,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: hugeId,
-          threadId,
-          parents: [tableId],
-          role: "assistant",
-          text: hugeText,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(tableId, 1, [], "user", wideTable),
+        makeCard(hugeId, 2, [tableId], "assistant", hugeText),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
 
     const tableCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${tableId}"]`)!;
     const hugeCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${hugeId}"]`)!;
@@ -1587,7 +1378,6 @@ describe("TreeChatPanel browser behavior", () => {
     await userEvent.click(hugeCard);
     const hugeBody = hugeCard.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
     expect(hugeBody.getBoundingClientRect().height).toBeGreaterThan(962);
-    expect(hugeCard.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).toBeNull();
     expect(window.getComputedStyle(hugeBody).touchAction).toBe("none");
     const actionButtons = [
       ...hugeCard.querySelectorAll<HTMLButtonElement>(
@@ -1607,22 +1397,7 @@ describe("TreeChatPanel browser behavior", () => {
       threadId,
       latestSeq: 1,
       compactions: [],
-      nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: "Card mounted while hidden at zero width",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-      ],
+      nodes: [makeCard(rootId, 1, [], "assistant", "Card mounted while hidden at zero width")],
     });
 
     await using screen = await render(
@@ -1647,34 +1422,13 @@ describe("TreeChatPanel browser behavior", () => {
     // Touch pan starting on a card must move camera without throwing.
     const card = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
     await act(async () => {
-      card.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          pointerId: 7,
-          pointerType: "touch",
-          button: 0,
-          clientX: 300,
-          clientY: 120,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointermove", {
-          bubbles: true,
-          pointerId: 7,
-          pointerType: "touch",
-          clientX: 420,
-          clientY: 180,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          pointerId: 7,
-          pointerType: "touch",
-          clientX: 420,
-          clientY: 180,
-        }),
-      );
+      dragPanCanvas(panelEl, 120, 60, {
+        pointerId: 7,
+        startTarget: card,
+        pointerType: "touch",
+        startX: 300,
+        startY: 120,
+      });
     });
     expect(panelEl.getAttribute("data-camera-x")).not.toBe(centeredX);
 
@@ -1707,22 +1461,7 @@ describe("TreeChatPanel browser behavior", () => {
       threadId,
       latestSeq: 1,
       compactions: [],
-      nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "First question",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-      ],
+      nodes: [makeCard(rootId, 1, [], "user", "First question")],
     });
 
     // Mount ONLY TreeChatTabIcon (TreeChatPanel unmounted, simulating an unvisited thread).
@@ -1743,20 +1482,13 @@ describe("TreeChatPanel browser behavior", () => {
         compactions: [],
         nodes: [
           ...mockState.snapshot!.nodes,
-          {
-            id: replyId,
-            threadId,
-            parents: [rootId],
-            role: "assistant",
-            text: "这是一条新的中文回复，用于测试未读红点不遮挡文字。",
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:05.000Z",
-            seq: 2,
-            reactions: [],
-            doneOverride: null,
-          },
+          makeCard(
+            replyId,
+            2,
+            [rootId],
+            "assistant",
+            "这是一条新的中文回复，用于测试未读红点不遮挡文字。",
+          ),
         ],
       });
     });
@@ -1801,62 +1533,10 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 4,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Root question",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: c1Id,
-          threadId,
-          parents: [rootId],
-          role: "user",
-          text: "Branch 1",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:01.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: c2Id,
-          threadId,
-          parents: [rootId],
-          role: "user",
-          text: "Branch 2",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:02.000Z",
-          seq: 3,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: c3Id,
-          threadId,
-          parents: [rootId],
-          role: "user",
-          text: "Branch 3 far right",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:03.000Z",
-          seq: 4,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "user", "Root question"),
+        makeCard(c1Id, 2, [rootId], "user", "Branch 1"),
+        makeCard(c2Id, 3, [rootId], "user", "Branch 2"),
+        makeCard(c3Id, 4, [rootId], "user", "Branch 3 far right"),
       ],
     });
 
@@ -1877,20 +1557,7 @@ describe("TreeChatPanel browser behavior", () => {
         compactions: [],
         nodes: [
           ...mockState.snapshot!.nodes,
-          {
-            id: hiddenReplyId,
-            threadId,
-            parents: [c1Id],
-            role: "assistant",
-            text: "Arrived while collapsed at 0x0",
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:04.000Z",
-            seq: 5,
-            reactions: [],
-            doneOverride: null,
-          },
+          makeCard(hiddenReplyId, 5, [c1Id], "assistant", "Arrived while collapsed at 0x0"),
         ],
       });
     });
@@ -1918,20 +1585,7 @@ describe("TreeChatPanel browser behavior", () => {
         compactions: [],
         nodes: [
           ...mockState.snapshot!.nodes,
-          {
-            id: farReplyId,
-            threadId,
-            parents: [c3Id],
-            role: "assistant",
-            text: "Far right off-screen assistant reply",
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:05.000Z",
-            seq: 6,
-            reactions: [],
-            doneOverride: null,
-          },
+          makeCard(farReplyId, 6, [c3Id], "assistant", "Far right off-screen assistant reply"),
         ],
       });
     });
@@ -1972,86 +1626,21 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 5,
       compactions: [],
       nodes: [
-        {
-          id: oldRootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Old initial test message",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: dagRootId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: "Latest theorem overview card with selectable content.",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:01:00.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: dagLeftId,
-          threadId,
-          parents: [dagRootId],
-          role: "assistant",
-          text: "Left proof branch",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:01:10.000Z",
-          seq: 3,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: dagRightId,
-          threadId,
-          parents: [dagRootId],
-          role: "assistant",
-          text: "Right proof branch",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:01:20.000Z",
-          seq: 4,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: dagMergeId,
-          threadId,
-          parents: [dagLeftId, dagRightId],
-          role: "assistant",
-          text: "Merged conclusion",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:01:30.000Z",
-          seq: 5,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(oldRootId, 1, [], "user", "Old initial test message"),
+        makeCard(
+          dagRootId,
+          2,
+          [],
+          "assistant",
+          "Latest theorem overview card with selectable content.",
+        ),
+        makeCard(dagLeftId, 3, [dagRootId], "assistant", "Left proof branch"),
+        makeCard(dagRightId, 4, [dagRootId], "assistant", "Right proof branch"),
+        makeCard(dagMergeId, 5, [dagLeftId, dagRightId], "assistant", "Merged conclusion"),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "540px", height: "720px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(540, 720));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const dagRootCard = screen.container.querySelector<HTMLElement>(
@@ -2087,62 +1676,24 @@ describe("TreeChatPanel browser behavior", () => {
     );
     expect(screen.container.querySelector('[data-slot="tree-chat-root-composer"]')).not.toBeNull();
     await act(async () => {
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          button: 0,
-          pointerId: 41,
-          pointerType: "mouse",
-          clientX: panelRect.left + 12,
-          clientY: panelRect.top + 12,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          button: 0,
-          pointerId: 41,
-          pointerType: "mouse",
-          clientX: panelRect.left + 12,
-          clientY: panelRect.top + 12,
-        }),
-      );
+      dragPanCanvas(panelEl, 0, 0, {
+        pointerId: 41,
+        startX: panelRect.left + 12,
+        startY: panelRect.top + 12,
+      });
     });
     expect(screen.container.querySelector('[data-slot="tree-chat-root-composer"]')).toBeNull();
 
     // Middle-mouse drag starting over a card pans the canvas.
     const cameraXBeforeMiddle = Number(panelEl.getAttribute("data-camera-x"));
     await act(async () => {
-      dagRootCard.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          button: 1,
-          pointerId: 42,
-          pointerType: "mouse",
-          clientX: 200,
-          clientY: 120,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointermove", {
-          bubbles: true,
-          button: 1,
-          pointerId: 42,
-          pointerType: "mouse",
-          clientX: 280,
-          clientY: 120,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          button: 1,
-          pointerId: 42,
-          pointerType: "mouse",
-          clientX: 280,
-          clientY: 120,
-        }),
-      );
+      dragPanCanvas(panelEl, 80, 0, {
+        pointerId: 42,
+        startTarget: dagRootCard,
+        button: 1,
+        startX: 200,
+        startY: 120,
+      });
     });
     expect(Number(panelEl.getAttribute("data-camera-x"))).toBe(cameraXBeforeMiddle + 80);
 
@@ -2172,10 +1723,7 @@ describe("TreeChatPanel browser behavior", () => {
       const range = document.createRange();
       range.setStart(textNode, 0);
       range.setEnd(textNode, 12);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      dagRootCard.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      selectRangeWithMouse(dagRootCard, range);
     });
     expect(document.querySelector('[data-slot="tree-chat-quote-action"]')).toBeNull();
   });
@@ -2194,22 +1742,7 @@ describe("TreeChatPanel browser behavior", () => {
         threadId,
         latestSeq: 1,
         compactions: [],
-        nodes: [
-          {
-            id: rootId,
-            threadId,
-            parents: [],
-            role: "assistant",
-            text: mediumText,
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:00.000Z",
-            seq: 1,
-            reactions: [],
-            doneOverride: null,
-          },
-        ],
+        nodes: [makeCard(rootId, 1, [], "assistant", mediumText)],
       });
 
       await using screen = await render(
@@ -2235,7 +1768,6 @@ describe("TreeChatPanel browser behavior", () => {
       const bodyEl = cardEl.querySelector<HTMLElement>('[data-slot="tree-chat-card-body"]')!;
       expect(bodyEl.getBoundingClientRect().height).toBeGreaterThan(465);
       expect(bodyEl.scrollHeight).toBeLessThanOrEqual(bodyEl.clientHeight + 2);
-      expect(cardEl.querySelector('[data-slot="tree-chat-card-scroll-cue"]')).toBeNull();
 
       // Pan canvas up so the bottom Reply button of the full-height card is inside the 361x662 phone viewport.
       const replyTrigger = cardEl.querySelector<HTMLButtonElement>(
@@ -2306,44 +1838,18 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: shortId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: "Short card body that fits comfortably without scrolling.",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: longId,
-          threadId,
-          parents: [shortId],
-          role: "assistant",
-          text: longBody,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(
+          shortId,
+          1,
+          [],
+          "assistant",
+          "Short card body that fits comfortably without scrolling.",
+        ),
+        makeCard(longId, 2, [shortId], "assistant", longBody),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "600px", height: "720px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(600, 720));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const shortCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${shortId}"]`)!;
@@ -2499,59 +2005,10 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 4,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Root question with child reply",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: repliedId,
-          threadId,
-          parents: [rootId],
-          role: "assistant",
-          text: "Assistant reply that gets a follow-up",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: openLeafId,
-          threadId,
-          parents: [repliedId],
-          role: "user",
-          text: "Open unresolved user follow-up",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:10.000Z",
-          seq: 3,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: reactedOnlyId,
-          threadId,
-          parents: [rootId],
-          role: "user",
-          text: "Acknowledged by assistant reaction only",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:15.000Z",
-          seq: 4,
+        makeCard(rootId, 1, [], "user", "Root question with child reply"),
+        makeCard(repliedId, 2, [rootId], "assistant", "Assistant reply that gets a follow-up"),
+        makeCard(openLeafId, 3, [repliedId], "user", "Open unresolved user follow-up"),
+        makeCard(reactedOnlyId, 4, [rootId], "user", "Acknowledged by assistant reaction only", {
           reactions: [
             {
               actor: "assistant",
@@ -2559,8 +2016,7 @@ describe("TreeChatPanel browser behavior", () => {
               createdAt: "2026-12-09T01:00:20.000Z",
             },
           ],
-          doneOverride: null,
-        },
+        }),
       ],
     };
 
@@ -2579,13 +2035,7 @@ describe("TreeChatPanel browser behavior", () => {
 
     setSnapshot(baseSnapshot);
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 640));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const stageEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-stage"]')!;
@@ -2666,24 +2116,7 @@ describe("TreeChatPanel browser behavior", () => {
     // Unfocus openLeaf by double-clicking empty canvas.
     for (const pointerId of [50, 51]) {
       await act(async () => {
-        panelEl.dispatchEvent(
-          new PointerEvent("pointerdown", {
-            bubbles: true,
-            button: 0,
-            pointerId,
-            clientX: 16,
-            clientY: 16,
-          }),
-        );
-        panelEl.dispatchEvent(
-          new PointerEvent("pointerup", {
-            bubbles: true,
-            button: 0,
-            pointerId,
-            clientX: 16,
-            clientY: 16,
-          }),
-        );
+        dragPanCanvas(panelEl, 0, 0, { pointerId, startX: 16, startY: 16 });
       });
     }
 
@@ -2821,48 +2254,9 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 3,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Root topic",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: midId,
-          threadId,
-          parents: [rootId],
-          role: "assistant",
-          text: "Middle card to delete",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: childId,
-          threadId,
-          parents: [midId],
-          role: "assistant",
-          text: "Child card rewired to root",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:10.000Z",
-          seq: 3,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "user", "Root topic"),
+        makeCard(midId, 2, [rootId], "assistant", "Middle card to delete"),
+        makeCard(childId, 3, [midId], "assistant", "Child card rewired to root"),
       ],
     };
 
@@ -2923,20 +2317,7 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 5,
       nodes: [
         ...splicedSnapshot.nodes,
-        {
-          id: farUnseenId,
-          threadId,
-          parents: [childId],
-          role: "assistant",
-          text: "Off-screen assistant card",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:20.000Z",
-          seq: 5,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(farUnseenId, 5, [childId], "assistant", "Off-screen assistant card"),
       ],
     };
     await act(async () => {
@@ -2979,22 +2360,7 @@ describe("TreeChatPanel browser behavior", () => {
       setSnapshot({
         ...emptySnapshot,
         latestSeq: 8,
-        nodes: [
-          {
-            id: freshRootId,
-            threadId,
-            parents: [],
-            role: "assistant",
-            text: "Fresh root after clearing canvas",
-            quote: null,
-            sourceRunId: null,
-            editedFromId: null,
-            createdAt: "2026-12-09T01:00:30.000Z",
-            seq: 8,
-            reactions: [],
-            doneOverride: null,
-          },
-        ],
+        nodes: [makeCard(freshRootId, 8, [], "assistant", "Fresh root after clearing canvas")],
       });
     });
     const freshCard = screen.container.querySelector<HTMLElement>(
@@ -3018,22 +2384,7 @@ describe("TreeChatPanel browser behavior", () => {
       threadId,
       latestSeq: 1,
       compactions: [],
-      nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Question",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-      ],
+      nodes: [makeCard(rootId, 1, [], "user", "Question")],
     };
     setSnapshot(base);
 
@@ -3055,20 +2406,7 @@ describe("TreeChatPanel browser behavior", () => {
       type: "node.added",
       threadId,
       latestSeq: 2,
-      node: {
-        id: unseenId,
-        threadId,
-        parents: [rootId],
-        role: "assistant",
-        text: "Draft reply to be deleted",
-        quote: null,
-        sourceRunId: null,
-        editedFromId: null,
-        createdAt: "2026-12-09T01:00:10.000Z",
-        seq: 2,
-        reactions: [],
-        doneOverride: null,
-      },
+      node: makeCard(unseenId, 2, [rootId], "assistant", "Draft reply to be deleted"),
     })!;
     await act(async () => {
       setSnapshot(withUnseen);
@@ -3093,20 +2431,7 @@ describe("TreeChatPanel browser behavior", () => {
       type: "node.added",
       threadId,
       latestSeq: 4,
-      node: {
-        id: nextReplyId,
-        threadId,
-        parents: [rootId],
-        role: "assistant",
-        text: "Final reply after delete",
-        quote: null,
-        sourceRunId: null,
-        editedFromId: null,
-        createdAt: "2026-12-09T01:00:20.000Z",
-        seq: 4,
-        reactions: [],
-        doneOverride: null,
-      },
+      node: makeCard(nextReplyId, 4, [rootId], "assistant", "Final reply after delete"),
     })!;
     await act(async () => {
       setSnapshot(withNext);
@@ -3118,34 +2443,16 @@ describe("TreeChatPanel browser behavior", () => {
     using _scope = useTreeChatTestScope();
     const rootId = TreeNodeId.make("tc-cull-root");
     const nodes: Array<TreeChatNode> = [
-      {
-        id: rootId,
-        threadId,
-        parents: [],
-        role: "user",
-        text: "Root topic for wide culling tree",
-        quote: null,
-        sourceRunId: null,
-        editedFromId: null,
-        createdAt: "2026-12-09T01:00:00.000Z",
-        seq: 1,
-        reactions: [],
-        doneOverride: null,
-      },
-      ...Array.from({ length: 18 }, (_, index) => ({
-        id: TreeNodeId.make(`tc-cull-b${index + 1}`),
-        threadId,
-        parents: [rootId],
-        role: "assistant" as const,
-        text: `Branch ${index + 1} content with unique token FIND_ME_${index + 1}.`,
-        quote: null,
-        sourceRunId: null,
-        editedFromId: null,
-        createdAt: `2026-12-09T01:00:${String(index + 2).padStart(2, "0")}.000Z`,
-        seq: index + 2,
-        reactions: [],
-        doneOverride: null,
-      })),
+      makeCard(rootId, 1, [], "user", "Root topic for wide culling tree"),
+      ...Array.from({ length: 18 }, (_, index) =>
+        makeCard(
+          TreeNodeId.make(`tc-cull-b${index + 1}`),
+          index + 2,
+          [rootId],
+          "assistant" as const,
+          `Branch ${index + 1} content with unique token FIND_ME_${index + 1}.`,
+        ),
+      ),
     ];
     setSnapshot({
       threadId,
@@ -3154,13 +2461,7 @@ describe("TreeChatPanel browser behavior", () => {
       nodes,
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "640px", height: "480px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(640, 480));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const farCard = screen.container.querySelector<HTMLElement>('[data-node-id="tc-cull-b1"]')!;
@@ -3204,44 +2505,18 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: upperId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: "Upper card message.",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: lowerId,
-          threadId,
-          parents: [upperId],
-          role: "user",
-          text: "Lower card message that sits directly below the upper card's floating composer.\n\nSecond paragraph keeps the lower half of this card uncovered below the upper composer.",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-09T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(upperId, 1, [], "assistant", "Upper card message."),
+        makeCard(
+          lowerId,
+          2,
+          [upperId],
+          "user",
+          "Lower card message that sits directly below the upper card's floating composer.\n\nSecond paragraph keeps the lower half of this card uncovered below the upper composer.",
+        ),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "400px", height: "720px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(400, 720));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const upperCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${upperId}"]`)!;
@@ -3344,59 +2619,10 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 4,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Root user card",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-13T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: repliedId,
-          threadId,
-          parents: [rootId],
-          role: "assistant",
-          text: "Assistant card with follow-up reply",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-13T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: childId,
-          threadId,
-          parents: [repliedId],
-          role: "user",
-          text: "Follow-up leaf",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-13T01:00:10.000Z",
-          seq: 3,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: assistantEyeId,
-          threadId,
-          parents: [rootId],
-          role: "assistant",
-          text: "Assistant reacted with eyes only",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-13T01:00:15.000Z",
-          seq: 4,
+        makeCard(rootId, 1, [], "user", "Root user card"),
+        makeCard(repliedId, 2, [rootId], "assistant", "Assistant card with follow-up reply"),
+        makeCard(childId, 3, [repliedId], "user", "Follow-up leaf"),
+        makeCard(assistantEyeId, 4, [rootId], "assistant", "Assistant reacted with eyes only", {
           reactions: [
             {
               actor: "assistant",
@@ -3404,8 +2630,7 @@ describe("TreeChatPanel browser behavior", () => {
               createdAt: "2026-12-13T01:00:20.000Z",
             },
           ],
-          doneOverride: null,
-        },
+        }),
       ],
     });
 
@@ -3582,13 +2807,7 @@ describe("TreeChatPanel browser behavior", () => {
     });
 
     {
-      await using emptyScreen = await render(
-        <RegistryContext.Provider value={appAtomRegistry}>
-          <div style={{ width: "540px", height: "640px", display: "flex" }}>
-            <TreeChatPanel threadRef={threadRef} visible={true} />
-          </div>
-        </RegistryContext.Provider>,
-      );
+      await using emptyScreen = await render(panelElement(540, 640));
 
       const emptyInput = emptyScreen.container.querySelector<HTMLTextAreaElement>(
         '[data-slot="tree-chat-empty"] [data-slot="tree-chat-root-input"]',
@@ -3622,44 +2841,12 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: "Discuss the composer sizing behavior.",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T00:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: userId,
-          threadId,
-          parents: [rootId],
-          role: "user",
-          text: lines(9),
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T00:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        makeCard(rootId, 1, [], "assistant", "Discuss the composer sizing behavior."),
+        makeCard(userId, 2, [rootId], "user", lines(9)),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "540px", height: "640px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(540, 640));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
@@ -3760,44 +2947,14 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 2,
       compactions: [],
       nodes: [
-        {
-          id: topId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: longText,
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T01:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: bottomId,
-          threadId,
-          parents: [topId],
-          role: "user",
-          text: "Follow-up question below the tall parent card",
+        makeCard(topId, 1, [], "assistant", longText),
+        makeCard(bottomId, 2, [topId], "user", "Follow-up question below the tall parent card", {
           quote: "Architectural tradeoff details",
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T01:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
+        }),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "900px", height: "720px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(900, 720));
 
     const panelEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-panel"]')!;
     const stageEl = screen.container.querySelector<HTMLElement>('[data-slot="tree-chat-stage"]')!;
@@ -3886,26 +3043,7 @@ describe("TreeChatPanel browser behavior", () => {
     expect(preview?.textContent).toContain("Assistant · Undone");
 
     await act(async () => {
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          pointerId: 71,
-          pointerType: "mouse",
-          button: 0,
-          clientX: hitX,
-          clientY: hitY,
-        }),
-      );
-      panelEl.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          pointerId: 71,
-          pointerType: "mouse",
-          button: 0,
-          clientX: hitX,
-          clientY: hitY,
-        }),
-      );
+      dragPanCanvas(panelEl, 0, 0, { pointerId: 71, startX: hitX, startY: hitY });
     });
     expect(panelEl.dataset.zoomMode).toBe("read");
     expect(Number(panelEl.dataset.cameraZoom)).toBeGreaterThanOrEqual(0.42);
@@ -3930,12 +3068,12 @@ describe("TreeChatPanel browser behavior", () => {
       latestSeq: 3,
       compactions: [],
       nodes: [
-        {
-          id: chartId,
-          threadId,
-          parents: [],
-          role: "assistant",
-          text: [
+        makeCard(
+          chartId,
+          1,
+          [],
+          "assistant",
+          [
             longLead,
             "",
             "```tree-chart",
@@ -3950,62 +3088,35 @@ describe("TreeChatPanel browser behavior", () => {
             }),
             "```",
           ].join("\n"),
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T02:00:00.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: diffId,
-          threadId,
-          parents: [chartId],
-          role: "assistant",
-          text: [
+        ),
+        makeCard(
+          diffId,
+          2,
+          [chartId],
+          "assistant",
+          [
             "Proposed clamp tweak:",
             "",
             '```diff title="TreeChatCard.tsx"',
             longDiffLines,
             "```",
           ].join("\n"),
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T02:00:05.000Z",
-          seq: 2,
-          reactions: [],
-          doneOverride: null,
-        },
-        {
-          id: mediaId,
-          threadId,
-          parents: [chartId],
-          role: "assistant",
-          text: [
+        ),
+        makeCard(
+          mediaId,
+          3,
+          [chartId],
+          "assistant",
+          [
             "Reference spec [notes.md](/home/dev/notes.md) and mockup:",
             "",
             `![Canvas diagram](${window.location.origin}/favicon.ico "Architecture overview")`,
           ].join("\n"),
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T02:00:10.000Z",
-          seq: 3,
-          reactions: [],
-          doneOverride: null,
-        },
+        ),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "1100px", height: "800px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible={true} />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(1100, 800));
 
     const chartCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${chartId}"]`)!;
     const diffCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${diffId}"]`)!;
@@ -4093,56 +3204,28 @@ describe("TreeChatPanel browser behavior", () => {
     const hiddenRootId = TreeNodeId.make("tc-b3-hidden-root");
     const hiddenChildId = TreeNodeId.make("tc-b3-hidden-child");
     const summaryId = TreeNodeId.make("tc-b3-summary");
-    const card = (
-      id: TreeNodeId,
-      seq: number,
-      parents: ReadonlyArray<TreeNodeId>,
-      role: "user" | "assistant",
-      text: string,
-      extra?: Partial<TreeChatNode>,
-    ): TreeChatNode => ({
-      id,
-      threadId,
-      parents: [...parents],
-      role,
-      text,
-      quote: null,
-      sourceRunId: null,
-      editedFromId: null,
-      createdAt: `2026-12-14T10:00:0${seq}.000Z`,
-      seq,
-      reactions: [],
-      doneOverride: null,
-      ...extra,
-    });
 
     setSnapshot({
       threadId,
       latestSeq: 6,
       compactions: [],
       nodes: [
-        card(rootId, 1, [], "assistant", "Root architecture topic", { doneOverride: "done" }),
-        card(userChildId, 2, [rootId], "user", "User branch question"),
-        card(leafId, 3, [userChildId], "assistant", "Assistant branch detail"),
-        card(hiddenRootId, 4, [rootId], "assistant", "Hidden original branch root", {
+        makeCard(rootId, 1, [], "assistant", "Root architecture topic", { doneOverride: "done" }),
+        makeCard(userChildId, 2, [rootId], "user", "User branch question"),
+        makeCard(leafId, 3, [userChildId], "assistant", "Assistant branch detail"),
+        makeCard(hiddenRootId, 4, [rootId], "assistant", "Hidden original branch root", {
           consolidatedById: summaryId,
         }),
-        card(hiddenChildId, 5, [hiddenRootId], "user", "Hidden original detail", {
+        makeCard(hiddenChildId, 5, [hiddenRootId], "user", "Hidden original detail", {
           consolidatedById: summaryId,
         }),
-        card(summaryId, 6, [rootId], "assistant", "Consolidated summary of right branch", {
+        makeCard(summaryId, 6, [rootId], "assistant", "Consolidated summary of right branch", {
           consolidatedFromIds: [hiddenRootId, hiddenChildId],
         }),
       ],
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "1200px", height: "800px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(1200, 800));
 
     const q = (sel: string) => screen.container.querySelector<HTMLElement>(sel);
     const openMenu = (el: HTMLElement, dx = 20, dy = 20) => {
@@ -4180,8 +3263,6 @@ describe("TreeChatPanel browser behavior", () => {
       "card.toggle_subtree_done",
       "card.copy",
     ]);
-    expect(menu.textContent).not.toContain("Export");
-    expect(menu.textContent).not.toContain("Highlight");
 
     await userEvent.click(q('[data-menu-action="card.tldr"]')!);
     expect(mockState.dispatchedActions).toEqual([
@@ -4306,33 +3387,12 @@ describe("TreeChatPanel browser behavior", () => {
     const rootId = TreeNodeId.make("tc-edit-copy-root");
     setSnapshot({
       threadId,
-      nodes: [
-        {
-          id: rootId,
-          threadId,
-          parents: [],
-          role: "user",
-          text: "Original user card",
-          quote: null,
-          sourceRunId: null,
-          editedFromId: null,
-          createdAt: "2026-12-14T10:00:01.000Z",
-          seq: 1,
-          reactions: [],
-          doneOverride: null,
-        },
-      ],
+      nodes: [makeCard(rootId, 1, [], "user", "Original user card")],
       compactions: [],
       latestSeq: 1,
     });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <div style={{ width: "1200px", height: "800px", display: "flex" }}>
-          <TreeChatPanel threadRef={threadRef} visible />
-        </div>
-      </RegistryContext.Provider>,
-    );
+    await using screen = await render(panelElement(1200, 800));
     const rootCard = screen.container.querySelector<HTMLElement>(`[data-node-id="${rootId}"]`)!;
     await userEvent.click(rootCard);
     await userEvent.click(

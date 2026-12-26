@@ -33,13 +33,8 @@ export function useTreeChatOfferedFor(threadRef: ScopedThreadRef | null): boolea
   return threadRef !== null && status === "on";
 }
 
-function readTreeChatPanelStatus(environmentId: EnvironmentId | null): TreeChatPanelStatus {
-  if (environmentId === null) return "unknown";
-  return appAtomRegistry.get(treeChatPanelStatusAtomFamily(environmentId));
-}
-
 /** Synchronous capability read for outside-React checks such as Reopen Closed Tab. */
 export function treeChatOfferedFor(threadRef: ScopedThreadRef | null): boolean {
   if (threadRef === null) return false;
-  return readTreeChatPanelStatus(threadRef.environmentId) === "on";
+  return appAtomRegistry.get(treeChatPanelStatusAtomFamily(threadRef.environmentId)) === "on";
 }

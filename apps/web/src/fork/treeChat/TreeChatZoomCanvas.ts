@@ -123,50 +123,23 @@ function drawRoundedRectPath(
 ): void {
   const r = Math.max(0, Math.min(radius, width / 2, height / 2));
   ctx.beginPath();
-  if (typeof ctx.roundRect === "function") {
-    ctx.roundRect(x, y, width, height, r);
-    return;
-  }
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + width - r, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-  ctx.lineTo(x + width, y + height - r);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-  ctx.lineTo(x + r, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-function isDarkThemeRoot(el: HTMLElement): boolean {
-  const root = el.ownerDocument.documentElement;
-  if (root.classList.contains("dark")) return true;
-  if (root.classList.contains("light")) return false;
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
+  ctx.roundRect(x, y, width, height, r);
 }
 
 export function readTreeChatZoomPalette(
   el: HTMLElement,
-  resolvedTheme?: string,
+  resolvedTheme: string,
 ): TreeChatZoomPalette {
-  const dark = resolvedTheme ? resolvedTheme === "dark" : isDarkThemeRoot(el);
+  const dark = resolvedTheme === "dark";
   const css = getComputedStyle(el);
-  const readVar = (name: string, fallback: string): string => {
-    const value = css.getPropertyValue(name).trim();
-    return value.length > 0 ? value : fallback;
-  };
+  const readVar = (name: string): string => css.getPropertyValue(name).trim();
   return {
-    card: readVar("--card", dark ? "#181b1f" : "#ffffff"),
-    message: readVar("--message-surface", dark ? "#1e2630" : "#eff4fb"),
-    border: readVar("--contrast-border", dark ? "#2b3139" : "#dde3ea"),
+    card: readVar("--card"),
+    message: readVar("--message-surface"),
+    border: readVar("--contrast-border"),
     edge: dark ? "#566371" : "#96a4b3",
-    text: readVar("--foreground", dark ? "#eceff2" : "#182026"),
-    muted: readVar("--contrast-muted-foreground", dark ? "#98a3b0" : "#5a6673"),
+    text: readVar("--foreground"),
+    muted: readVar("--contrast-muted-foreground"),
     live: dark ? "#34d399" : "#0f9d7a",
     closed: dark ? "#434e5a" : "#b8c3ce",
   };

@@ -18,6 +18,7 @@ import {
   type TreeChatLineChartBlock,
   type TreeChatMetricCompareBlock,
   type TreeChatRichBlock,
+  type TreeChatRichColorToken,
 } from "./treeChatRichBlocks";
 
 interface RichItemCallbacks {
@@ -35,18 +36,17 @@ const RICH_HIT_CLASS =
   "cursor-pointer outline-none transition-opacity duration-150 hover:opacity-85 focus-visible:rounded-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 function interactiveRichProps(tooltip: string, quoteText: string, callbacks: RichItemCallbacks) {
+  const showTooltip = (event: ReactPointerEvent) => {
+    callbacks.onShowTooltip(tooltip, event.clientX, event.clientY);
+  };
   return {
     tabIndex: 0,
     role: "button" as const,
     "aria-label": tooltip,
     "data-slot": "tree-chat-rich-hit",
     "data-rich-quote": quoteText,
-    onPointerEnter: (event: ReactPointerEvent) => {
-      callbacks.onShowTooltip(tooltip, event.clientX, event.clientY);
-    },
-    onPointerMove: (event: ReactPointerEvent) => {
-      callbacks.onShowTooltip(tooltip, event.clientX, event.clientY);
-    },
+    onPointerEnter: showTooltip,
+    onPointerMove: showTooltip,
     onPointerLeave: () => {
       callbacks.onHideTooltip();
     },
@@ -179,6 +179,67 @@ function BarChartView(props: {
   );
 }
 
+function ChartLegend(props: {
+  readonly series: ReadonlyArray<{
+    readonly key: string;
+    readonly name: string;
+    readonly color?: TreeChatRichColorToken | undefined;
+  }>;
+}) {
+  return (
+    <div className={RICH_LEGEND_CLASS}>
+      {props.series.map((series, idx) => (
+        <span key={series.key} className={RICH_LEGEND_ITEM_CLASS}>
+          <span
+            className="inline-block size-2.5 flex-none rounded-xs"
+            style={{ backgroundColor: richColorCssVar(series.color, idx) }}
+          />
+          <span>{series.name}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function YAxisTicks(props: {
+  readonly ticks: ReadonlyArray<number>;
+  readonly yAt: (value: number) => number;
+  readonly padL: number;
+  readonly x2: number;
+  readonly highlightZero: boolean;
+}) {
+  return (
+    <>
+      {props.ticks.map((tick) => {
+        const y = props.yAt(tick);
+        const isZeroLine = props.highlightZero && tick === 0;
+        return (
+          <g key={tick}>
+            <line
+              x1={props.padL}
+              y1={y}
+              x2={props.x2}
+              y2={y}
+              stroke={isZeroLine ? "var(--muted-foreground)" : "var(--border)"}
+              strokeOpacity={isZeroLine ? 0.5 : 1}
+              strokeWidth={1}
+            />
+            <text
+              x={props.padL - 6}
+              y={y + 4}
+              textAnchor="end"
+              fill="var(--muted-foreground)"
+              fontSize={11.5}
+            >
+              {formatAxisTick(tick)}
+            </text>
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
 function LineChartView(props: {
   readonly block: TreeChatLineChartBlock;
   readonly callbacks: RichItemCallbacks;
@@ -208,44 +269,15 @@ function LineChartView(props: {
   return (
     <div data-slot="tree-chat-rich-block" data-rich-type="line-chart" className={RICH_BLOCK_CLASS}>
       {block.title.length > 0 ? <div className={RICH_TITLE_CLASS}>{block.title}</div> : null}
-      <div className={RICH_LEGEND_CLASS}>
-        {block.series.map((series, idx) => (
-          <span key={series.key} className={RICH_LEGEND_ITEM_CLASS}>
-            <span
-              className="inline-block size-2.5 flex-none rounded-xs"
-              style={{ backgroundColor: richColorCssVar(series.color, idx) }}
-            />
-            <span>{series.name}</span>
-          </span>
-        ))}
-      </div>
+      <ChartLegend series={block.series} />
       <svg className={RICH_SVG_CLASS} viewBox={`0 0 ${W} ${H}`} height={H}>
-        {axis.ticks.map((val) => {
-          const y = yAt(val);
-          const isZeroLine = axis.min < 0 && val === 0;
-          return (
-            <g key={val}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={W - padR}
-                y2={y}
-                stroke={isZeroLine ? "var(--muted-foreground)" : "var(--border)"}
-                strokeOpacity={isZeroLine ? 0.5 : 1}
-                strokeWidth={1}
-              />
-              <text
-                x={padL - 6}
-                y={y + 4}
-                textAnchor="end"
-                fill="var(--muted-foreground)"
-                fontSize={11.5}
-              >
-                {formatAxisTick(val)}
-              </text>
-            </g>
-          );
-        })}
+        <YAxisTicks
+          ticks={axis.ticks}
+          yAt={yAt}
+          padL={padL}
+          x2={W - padR}
+          highlightZero={axis.min < 0}
+        />
 
         {block.xLabelItems.map((item, idx) => (
           <text
@@ -348,44 +380,15 @@ function GroupedBarView(props: {
   return (
     <div data-slot="tree-chat-rich-block" data-rich-type="grouped-bar" className={RICH_BLOCK_CLASS}>
       {block.title.length > 0 ? <div className={RICH_TITLE_CLASS}>{block.title}</div> : null}
-      <div className={RICH_LEGEND_CLASS}>
-        {block.series.map((series, idx) => (
-          <span key={series.key} className={RICH_LEGEND_ITEM_CLASS}>
-            <span
-              className="inline-block size-2.5 flex-none rounded-xs"
-              style={{ backgroundColor: richColorCssVar(series.color, idx) }}
-            />
-            <span>{series.name}</span>
-          </span>
-        ))}
-      </div>
+      <ChartLegend series={block.series} />
       <svg className={RICH_SVG_CLASS} viewBox={`0 0 ${W} ${H}`} height={H}>
-        {axis.ticks.map((tick) => {
-          const y = yAt(tick);
-          const isZeroLine = hasNegative && tick === 0;
-          return (
-            <g key={tick}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={W - padR}
-                y2={y}
-                stroke={isZeroLine ? "var(--muted-foreground)" : "var(--border)"}
-                strokeOpacity={isZeroLine ? 0.5 : 1}
-                strokeWidth={1}
-              />
-              <text
-                x={padL - 6}
-                y={y + 4}
-                textAnchor="end"
-                fill="var(--muted-foreground)"
-                fontSize={11.5}
-              >
-                {formatAxisTick(tick)}
-              </text>
-            </g>
-          );
-        })}
+        <YAxisTicks
+          ticks={axis.ticks}
+          yAt={yAt}
+          padL={padL}
+          x2={W - padR}
+          highlightZero={hasNegative}
+        />
 
         {block.categoryItems.map((category) => {
           const gx = padL + category.index * groupW;

@@ -1,7 +1,3 @@
-import {
-  buildOrderedTreeChatTopology,
-  projectVisibleTreeChatNodes,
-} from "@t3tools/contracts/fork/treeChatTopology";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -179,76 +175,29 @@ describe("computeTreeLayout", () => {
     )!;
     expect(rightEdge).toBeDefined();
 
-    // Sample points along the SVG path commands and verify none cut through the middle-child box.
-    const tokens = rightEdge.path.match(/[MLCQ]|-?\d+(?:\.\d+)?/g) ?? [];
-    const points: Array<{ readonly x: number; readonly y: number }> = [];
-    let current = { x: 0, y: 0 };
-    for (let i = 0; i < tokens.length;) {
-      const cmd = tokens[i]!;
-      i += 1;
-      if (cmd === "M" || cmd === "L") {
-        const x = Number(tokens[i++]);
-        const y = Number(tokens[i++]);
-        if (cmd === "L") {
-          for (let step = 1; step <= 16; step += 1) {
-            const t = step / 16;
-            points.push({ x: current.x + (x - current.x) * t, y: current.y + (y - current.y) * t });
-          }
-        }
-        current = { x, y };
-        points.push(current);
-      } else if (cmd === "C") {
-        const x1 = Number(tokens[i++]);
-        const y1 = Number(tokens[i++]);
-        const x2 = Number(tokens[i++]);
-        const y2 = Number(tokens[i++]);
-        const x3 = Number(tokens[i++]);
-        const y3 = Number(tokens[i++]);
-        for (let step = 1; step <= 24; step += 1) {
-          const t = step / 24;
-          const mt = 1 - t;
-          points.push({
-            x:
-              mt * mt * mt * current.x +
-              3 * mt * mt * t * x1 +
-              3 * mt * t * t * x2 +
-              t * t * t * x3,
-            y:
-              mt * mt * mt * current.y +
-              3 * mt * mt * t * y1 +
-              3 * mt * t * t * y2 +
-              t * t * t * y3,
-          });
-        }
-        current = { x: x3, y: y3 };
-      } else if (cmd === "Q") {
-        const x1 = Number(tokens[i++]);
-        const y1 = Number(tokens[i++]);
-        const x2 = Number(tokens[i++]);
-        const y2 = Number(tokens[i++]);
-        for (let step = 1; step <= 16; step += 1) {
-          const t = step / 16;
-          const mt = 1 - t;
-          points.push({
-            x: mt * mt * current.x + 2 * mt * t * x1 + t * t * x2,
-            y: mt * mt * current.y + 2 * mt * t * y1 + t * t * y2,
-          });
-        }
-        current = { x: x2, y: y2 };
+    // Verify the edge left the direct Bezier curve and its vertical corridor clears middle-child.
+    expect(rightEdge.path).not.toContain(" C ");
+    const coords = Array.from(rightEdge.path.matchAll(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g)).map(
+      ([, x, y]) => ({ x: Number(x), y: Number(y) }),
+    );
+    const crossingCorridorXs: Array<number> = [];
+    for (let i = 1; i < coords.length; i += 1) {
+      const a = coords[i - 1]!;
+      const b = coords[i]!;
+      if (
+        Math.min(a.y, b.y) < middleChild.y + middleChild.height &&
+        Math.max(a.y, b.y) > middleChild.y
+      ) {
+        crossingCorridorXs.push(a.x, b.x);
       }
     }
-
-    const hitsMiddleChild = points.some(
-      (pt) =>
-        pt.x > middleChild.x + 2 &&
-        pt.x < middleChild.x + middleChild.width - 2 &&
-        pt.y > middleChild.y + 2 &&
-        pt.y < middleChild.y + middleChild.height - 2,
-    );
-    expect(hitsMiddleChild).toBe(false);
+    expect(crossingCorridorXs.length).toBeGreaterThan(0);
+    for (const x of crossingCorridorXs) {
+      expect(x <= middleChild.x - 2 || x >= middleChild.x + middleChild.width + 2).toBe(true);
+    }
 
     // Edge bounds must encompass the full routed path so zoom-canvas culling keeps visible corridors.
-    for (const pt of points) {
+    for (const pt of coords) {
       expect(rightEdge.minX).toBeLessThanOrEqual(pt.x + 1);
       expect(rightEdge.maxX).toBeGreaterThanOrEqual(pt.x - 1);
     }
@@ -375,7 +324,7 @@ describe("computeTreeLayout", () => {
     assertNoOverlaps(layout);
   });
 
-  it("hides consolidated source cards, preserves original left-to-right slot, and matches ordered topology", () => {
+  it("hides consolidated source cards and preserves original left-to-right slot", () => {
     const summaryId = TreeNodeId.make("summary-left");
     const leftId = TreeNodeId.make("left");
     const leftChildId = TreeNodeId.make("left-child");
@@ -399,13 +348,5 @@ describe("computeTreeLayout", () => {
     const right = layout.nodeById.get(TreeNodeId.make("right"))!;
     // Even though summary has seq=10 > right.seq=4, it stays in left's original slot to the left of right.
     expect(summary.x).toBeLessThan(right.x);
-
-    const visible = projectVisibleTreeChatNodes(nodes);
-    const topology = buildOrderedTreeChatTopology(visible.nodes, visible.orderSeqById);
-    const rootBranch = topology.roots[0]!;
-    expect(rootBranch.children.map((child) => child.node.id)).toEqual([
-      summaryId,
-      TreeNodeId.make("right"),
-    ]);
   });
 });

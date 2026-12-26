@@ -24,7 +24,7 @@ interface OffscreenCullContext {
   readonly visible: boolean;
   readonly viewportWidth: number;
   readonly viewportHeight: number;
-  readonly layout: TreeLayoutResult | null;
+  readonly layout: TreeLayoutResult;
   readonly heightsById: Readonly<Record<string, number>>;
   readonly focusedNodeId: TreeNodeId | null;
   readonly composerByNodeId: Readonly<Record<string, TreeCardComposerMode>>;
@@ -121,17 +121,17 @@ function isLiveViewportNearCullEdge(
   viewportHeight: number,
   safeBounds: WorldBounds,
 ): boolean {
-  const visMinX = -camera.x / camera.zoom;
-  const visMaxX = (viewportWidth - camera.x) / camera.zoom;
-  const visMinY = -camera.y / camera.zoom;
-  const visMaxY = (viewportHeight - camera.y) / camera.zoom;
-  const marginX = (viewportWidth * OFFSCREEN_CULL_APPROACH_MARGIN) / camera.zoom;
-  const marginY = (viewportHeight * OFFSCREEN_CULL_APPROACH_MARGIN) / camera.zoom;
+  const approach = computeCullBounds(
+    camera,
+    viewportWidth,
+    viewportHeight,
+    OFFSCREEN_CULL_APPROACH_MARGIN,
+  );
   return (
-    visMinX - marginX < safeBounds.minX ||
-    visMaxX + marginX > safeBounds.maxX ||
-    visMinY - marginY < safeBounds.minY ||
-    visMaxY + marginY > safeBounds.maxY
+    approach.minX < safeBounds.minX ||
+    approach.maxX > safeBounds.maxX ||
+    approach.minY < safeBounds.minY ||
+    approach.maxY > safeBounds.maxY
   );
 }
 
@@ -163,7 +163,6 @@ function reconcileStageOffscreenCulling(
   const activeLayout = ctx.layout;
   if (
     !ctx.visible ||
-    activeLayout === null ||
     ctx.viewportWidth <= 0 ||
     ctx.viewportHeight <= 0 ||
     activeLayout.nodes.length < OFFSCREEN_CULL_MIN_CARDS
@@ -226,7 +225,7 @@ function scheduleIdleTask(callback: () => void): () => void {
   }, OFFSCREEN_CULL_IDLE_DELAY_MS);
   return () => {
     window.clearTimeout(timer);
-    if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+    if (idleId !== null) {
       window.cancelIdleCallback(idleId);
     }
   };
@@ -271,12 +270,7 @@ export function useTreeChatOffscreenCulling(input: {
     applyAnchoredCamera,
   } = input;
 
-  const safeBoundsRef = useRef<WorldBounds | null>(null);
-  const findRevealedIdsRef = useRef<Set<TreeNodeId>>(new Set());
-  const pendingAnchorRef = useRef<TreeChatCardAnchor | null>(null);
-  const pendingAnchorTimerRef = useRef<number | null>(null);
-  const previousLayoutRef = useRef({ layout, focusedNodeId, cardWidth });
-  const contextRef = useRef<OffscreenCullContext>({
+  const cullContext: OffscreenCullContext = {
     visible,
     viewportWidth,
     viewportHeight,
@@ -284,24 +278,21 @@ export function useTreeChatOffscreenCulling(input: {
     heightsById,
     focusedNodeId,
     composerByNodeId,
-  });
+  };
+  const safeBoundsRef = useRef<WorldBounds | null>(null);
+  const findRevealedIdsRef = useRef<Set<TreeNodeId>>(new Set());
+  const pendingAnchorRef = useRef<TreeChatCardAnchor | null>(null);
+  const pendingAnchorTimerRef = useRef<number | null>(null);
+  const previousLayoutRef = useRef({ layout, focusedNodeId, cardWidth });
+  const contextRef = useRef<OffscreenCullContext>(cullContext);
 
   // Synchronize culling context and immediately unhide cards entering view or changing width before paint.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unhides newly visible or resized cards synchronously before paint
   useLayoutEffect(() => {
-    const nextCtx: OffscreenCullContext = {
-      visible,
-      viewportWidth,
-      viewportHeight,
-      layout,
-      heightsById,
-      focusedNodeId,
-      composerByNodeId,
-    };
     const previous = previousLayoutRef.current;
     if (layout !== previous.layout)
       previousLayoutRef.current = { layout, focusedNodeId, cardWidth };
-    contextRef.current = nextCtx;
+    contextRef.current = cullContext;
     if (previous.cardWidth !== cardWidth) {
       unhideAllStageCards(getStage());
       safeBoundsRef.current = null;
@@ -359,21 +350,20 @@ export function useTreeChatOffscreenCulling(input: {
     const result = reconcileStageOffscreenCulling(
       stage,
       activeCamera,
-      nextCtx,
+      cullContext,
       findRevealedIdsRef.current,
       "unhide-only",
     );
     safeBoundsRef.current = result.bounds;
   }, [
     getStage,
+    cullContext,
     visible,
     viewportWidth,
     viewportHeight,
     layout,
     cardWidth,
-    heightsById,
     focusedNodeId,
-    composerByNodeId,
     camera,
     getLiveCamera,
     isGestureActive,
@@ -383,46 +373,18 @@ export function useTreeChatOffscreenCulling(input: {
   // Hide far-offscreen measured cards on idle using hidden="until-found" so browser Ctrl+F stays intact.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules idle hidden="until-found" culling for far-offscreen measured cards
   useEffect(() => {
-    if (
-      !visible ||
-      viewportWidth <= 0 ||
-      viewportHeight <= 0 ||
-      layout.nodes.length < OFFSCREEN_CULL_MIN_CARDS
-    ) {
-      return;
-    }
-    const ctx: OffscreenCullContext = {
-      visible,
-      viewportWidth,
-      viewportHeight,
-      layout,
-      heightsById,
-      focusedNodeId,
-      composerByNodeId,
-    };
     return scheduleIdleTask(() => {
       if (isGestureActive()) return;
       const result = reconcileStageOffscreenCulling(
         getStage(),
         camera,
-        ctx,
+        cullContext,
         findRevealedIdsRef.current,
         "full",
       );
       safeBoundsRef.current = result.bounds;
     });
-  }, [
-    getStage,
-    visible,
-    viewportWidth,
-    viewportHeight,
-    layout,
-    heightsById,
-    focusedNodeId,
-    composerByNodeId,
-    camera,
-    isGestureActive,
-  ]);
+  }, [getStage, cullContext, camera, isGestureActive]);
 
   const onLiveCameraApplied = useStableCallback((liveCamera: TreeChatCameraState) => {
     const safeBounds = safeBoundsRef.current;
@@ -457,7 +419,7 @@ export function useTreeChatOffscreenCulling(input: {
   });
 
   const captureCardAnchor = useStableCallback((nodeId: TreeNodeId) => {
-    const placed = contextRef.current.layout?.nodeById.get(nodeId);
+    const placed = contextRef.current.layout.nodeById.get(nodeId);
     if (placed === undefined) return;
     const cam = getLiveCamera();
     pendingAnchorRef.current = {
@@ -482,7 +444,7 @@ export function useTreeChatOffscreenCulling(input: {
   const pinFindRevealedCard = useStableCallback((nodeId: TreeNodeId) => {
     findRevealedIdsRef.current.add(nodeId);
     const ctx = contextRef.current;
-    const placed = ctx.layout?.nodeById.get(nodeId);
+    const placed = ctx.layout.nodeById.get(nodeId);
     if (!placed || ctx.viewportWidth <= 0 || ctx.viewportHeight <= 0) return null;
     return {
       placed,

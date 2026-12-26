@@ -207,25 +207,14 @@ export function hasOffscreenTreeNodes(input: {
   readonly viewportWidth: number;
   readonly viewportHeight: number;
 }): boolean {
-  if (input.nodeIds.size === 0 || input.viewportWidth <= 0 || input.viewportHeight <= 0) {
+  const { nodeIds, nodeById, ...viewport } = input;
+  if (nodeIds.size === 0 || viewport.viewportWidth <= 0 || viewport.viewportHeight <= 0) {
     return false;
   }
-  for (const id of input.nodeIds) {
-    const placed = input.nodeById.get(id);
+  for (const id of nodeIds) {
+    const placed = nodeById.get(id);
     if (placed === undefined) continue;
-    if (
-      !isTreeCardVisibleInViewport({
-        x: placed.x,
-        y: placed.y,
-        width: placed.width,
-        height: placed.height,
-        cameraX: input.cameraX,
-        cameraY: input.cameraY,
-        zoom: input.zoom,
-        viewportWidth: input.viewportWidth,
-        viewportHeight: input.viewportHeight,
-      })
-    ) {
+    if (!isTreeCardVisibleInViewport({ ...placed, ...viewport })) {
       return true;
     }
   }

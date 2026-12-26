@@ -8,14 +8,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   TREE_CHAT_WS_METHODS,
-  type TreeChatDeleteUserNodeInput,
-  type TreeChatDispatchActionInput,
-  type TreeChatEditUserNodeInput,
-  type TreeChatExpandConsolidatedInput,
-  type TreeChatPostUserNodeInput,
-  type TreeChatReportViewportInput,
-  type TreeChatSetDoneOverrideInput,
-  type TreeChatSetReactionInput,
   type TreeChatSnapshot,
   type TreeChatStreamEvent,
 } from "@t3tools/contracts/fork/treeChat";
@@ -33,15 +25,10 @@ export function applyTreeChatStreamEvent(
   if (event.type === "snapshot") {
     return event.snapshot;
   }
+  if (current === null) {
+    return null;
+  }
   if (event.type === "nodes.deleted") {
-    if (current === null) {
-      return {
-        threadId: event.threadId,
-        nodes: [...event.updatedNodes].toSorted((left, right) => left.seq - right.seq),
-        compactions: [],
-        latestSeq: event.latestSeq,
-      };
-    }
     const deletedSet = new Set(event.deletedIds);
     const updatedById = new Map(event.updatedNodes.map((node) => [node.id, node] as const));
     const nextNodes = [];
@@ -61,14 +48,6 @@ export function applyTreeChatStreamEvent(
       ...current,
       nodes: nextNodes.toSorted((left, right) => left.seq - right.seq),
       latestSeq: Math.max(current.latestSeq, event.latestSeq),
-    };
-  }
-  if (current === null) {
-    return {
-      threadId: event.threadId,
-      nodes: [event.node],
-      compactions: [],
-      latestSeq: event.latestSeq,
     };
   }
   if (event.type === "node.updated") {
@@ -108,138 +87,60 @@ export const treeChatSubscriptionAtom = createEnvironmentRpcSubscriptionAtomFami
   },
 );
 
-export const postTreeChatUserNodeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:post-user-node",
-  tag: TREE_CHAT_WS_METHODS.postUserNode,
-});
+type TreeChatUnaryMethod = Exclude<
+  (typeof TREE_CHAT_WS_METHODS)[keyof typeof TREE_CHAT_WS_METHODS],
+  typeof TREE_CHAT_WS_METHODS.subscribe
+>;
 
-export function postTreeChatUserNode(
-  environmentId: EnvironmentId,
-  input: TreeChatPostUserNodeInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    postTreeChatUserNodeCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
+function createTreeChatRpc<TTag extends TreeChatUnaryMethod>(label: string, tag: TTag) {
+  const command = createEnvironmentRpcCommand(connectionAtomRuntime, { label, tag });
+  type Payload = Parameters<typeof command.run>[1];
+  const run = (environmentId: EnvironmentId, input: Payload["input"]) =>
+    runAtomCommand(appAtomRegistry, command, { environmentId, input }, { reportFailure: false });
+  return { command, run } as const;
 }
 
-export const editTreeChatUserNodeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:edit-user-node",
-  tag: TREE_CHAT_WS_METHODS.editUserNode,
-});
+const postUserNodeRpc = createTreeChatRpc(
+  "fork:tree-chat:post-user-node",
+  TREE_CHAT_WS_METHODS.postUserNode,
+);
+export const postTreeChatUserNodeCommand = postUserNodeRpc.command;
+export const postTreeChatUserNode = postUserNodeRpc.run;
 
-export function editTreeChatUserNode(
-  environmentId: EnvironmentId,
-  input: TreeChatEditUserNodeInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    editTreeChatUserNodeCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
+export const editTreeChatUserNode = createTreeChatRpc(
+  "fork:tree-chat:edit-user-node",
+  TREE_CHAT_WS_METHODS.editUserNode,
+).run;
 
-export const setTreeChatReactionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:set-reaction",
-  tag: TREE_CHAT_WS_METHODS.setReaction,
-});
+export const setTreeChatReaction = createTreeChatRpc(
+  "fork:tree-chat:set-reaction",
+  TREE_CHAT_WS_METHODS.setReaction,
+).run;
 
-export function setTreeChatReaction(environmentId: EnvironmentId, input: TreeChatSetReactionInput) {
-  return runAtomCommand(
-    appAtomRegistry,
-    setTreeChatReactionCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
+export const setTreeChatDoneOverride = createTreeChatRpc(
+  "fork:tree-chat:set-done-override",
+  TREE_CHAT_WS_METHODS.setDoneOverride,
+).run;
 
-export const setTreeChatDoneOverrideCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:set-done-override",
-  tag: TREE_CHAT_WS_METHODS.setDoneOverride,
-});
+export const deleteTreeChatUserNode = createTreeChatRpc(
+  "fork:tree-chat:delete-user-node",
+  TREE_CHAT_WS_METHODS.deleteUserNode,
+).run;
 
-export function setTreeChatDoneOverride(
-  environmentId: EnvironmentId,
-  input: TreeChatSetDoneOverrideInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    setTreeChatDoneOverrideCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
+export const expandTreeChatConsolidated = createTreeChatRpc(
+  "fork:tree-chat:expand-consolidated",
+  TREE_CHAT_WS_METHODS.expandConsolidated,
+).run;
 
-const deleteTreeChatUserNodeCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:delete-user-node",
-  tag: TREE_CHAT_WS_METHODS.deleteUserNode,
-});
+export const dispatchTreeChatAction = createTreeChatRpc(
+  "fork:tree-chat:dispatch-action",
+  TREE_CHAT_WS_METHODS.dispatchAction,
+).run;
 
-export function deleteTreeChatUserNode(
-  environmentId: EnvironmentId,
-  input: TreeChatDeleteUserNodeInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    deleteTreeChatUserNodeCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
-
-const expandTreeChatConsolidatedCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:expand-consolidated",
-  tag: TREE_CHAT_WS_METHODS.expandConsolidated,
-});
-
-export function expandTreeChatConsolidated(
-  environmentId: EnvironmentId,
-  input: TreeChatExpandConsolidatedInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    expandTreeChatConsolidatedCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
-
-const dispatchTreeChatActionCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:dispatch-action",
-  tag: TREE_CHAT_WS_METHODS.dispatchAction,
-});
-
-export function dispatchTreeChatAction(
-  environmentId: EnvironmentId,
-  input: TreeChatDispatchActionInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    dispatchTreeChatActionCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
-
-const reportTreeChatViewportCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
-  label: "fork:tree-chat:report-viewport",
-  tag: TREE_CHAT_WS_METHODS.reportViewport,
-});
-
-export function reportTreeChatViewport(
-  environmentId: EnvironmentId,
-  input: TreeChatReportViewportInput,
-) {
-  return runAtomCommand(
-    appAtomRegistry,
-    reportTreeChatViewportCommand,
-    { environmentId, input },
-    { reportFailure: false },
-  );
-}
+export const reportTreeChatViewport = createTreeChatRpc(
+  "fork:tree-chat:report-viewport",
+  TREE_CHAT_WS_METHODS.reportViewport,
+).run;
 
 const EMPTY_RESULT_ATOM = Atom.make<AsyncResult.AsyncResult<TreeChatSnapshot, unknown>>(
   AsyncResult.initial(),

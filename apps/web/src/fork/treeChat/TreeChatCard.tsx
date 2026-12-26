@@ -184,24 +184,20 @@ function TreeChatSpeakerAvatar(props: {
   );
 }
 
-interface TreeChatInlineComposerProps {
+interface TreeChatInlineComposerProps extends Pick<
+  TreeChatCardProps,
+  | "threadRef"
+  | "focused"
+  | "onFocus"
+  | "onClearQuote"
+  | "onCloseComposer"
+  | "onSubmitReply"
+  | "onSubmitEdit"
+> {
   readonly nodeId: TreeNodeId;
   readonly nodeText: string;
-  readonly threadRef: ScopedThreadRef;
   readonly panelVisible: boolean;
-  readonly focused: boolean;
   readonly composer: TreeCardComposerMode;
-  readonly onFocus: (
-    nodeId: TreeNodeId,
-    options?: { readonly reveal?: "article" | "composer" | "none" },
-  ) => void;
-  readonly onClearQuote: (nodeId: TreeNodeId) => void;
-  readonly onCloseComposer: (nodeId: TreeNodeId) => void;
-  readonly onSubmitReply: (input: TreeChatUserNodeSubmitInput) => Promise<boolean>;
-  readonly onSubmitEdit: (input: {
-    readonly nodeId: TreeNodeId;
-    readonly text: string;
-  }) => Promise<boolean>;
 }
 
 function TreeChatInlineComposer(props: TreeChatInlineComposerProps) {
@@ -420,6 +416,10 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
         onHeightChange(node.id, measuredHeight);
       }
       if (bodyEl) {
+        const hasOverflowingDiffWrap = () =>
+          Array.from(
+            bodyEl.querySelectorAll<HTMLElement>('[data-slot="tree-chat-diff-wrap"]'),
+          ).some((diffWrap) => diffWrap.scrollHeight > TREE_CARD_DIFF_COLLAPSE_THRESHOLD);
         let nextOverflows = false;
         if (richKind === "visual") {
           const proseSegments = bodyEl.querySelectorAll<HTMLElement>(
@@ -434,25 +434,10 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
             segmentEl.dataset.overflows = segOverflows ? "true" : "false";
             if (segOverflows) nextOverflows = true;
           }
-          const diffWraps = bodyEl.querySelectorAll<HTMLElement>(
-            '[data-slot="tree-chat-diff-wrap"]',
-          );
-          for (const diffWrap of diffWraps) {
-            if (diffWrap.scrollHeight > TREE_CARD_DIFF_COLLAPSE_THRESHOLD) {
-              nextOverflows = true;
-            }
-          }
+          if (hasOverflowingDiffWrap()) nextOverflows = true;
         } else if (richKind === "code-diff") {
-          const diffWraps = bodyEl.querySelectorAll<HTMLElement>(
-            '[data-slot="tree-chat-diff-wrap"]',
-          );
-          let diffOverflows = false;
-          for (const diffWrap of diffWraps) {
-            if (diffWrap.scrollHeight > TREE_CARD_DIFF_COLLAPSE_THRESHOLD) {
-              diffOverflows = true;
-            }
-          }
-          nextOverflows = bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD || diffOverflows;
+          nextOverflows =
+            bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD || hasOverflowingDiffWrap();
         } else {
           nextOverflows = bodyEl.scrollHeight > TREE_CARD_COLLAPSE_THRESHOLD;
         }
@@ -546,6 +531,23 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
   const dimmed =
     props.dimResolved && props.resolved && !focused && composer === null && !pickerOpen;
   const doneLabel = formatDoneToggleLabel(doneState);
+  const speakerAvatar = (
+    <TreeChatSpeakerAvatar
+      role={node.role}
+      unseen={props.unseen}
+      done={doneState.done}
+      assistantAvatar={props.assistantAvatar}
+    />
+  );
+  const renderMarkdown = (text: string) => (
+    <TreeChatMarkdown
+      text={text}
+      role={node.role}
+      threadRef={props.threadRef}
+      cwd={props.cwd}
+      onQuote={handleRichQuote}
+    />
+  );
 
   return (
     <div
@@ -621,24 +623,11 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
               clampWholeBody ? "cursor-pointer overflow-y-hidden" : "cursor-auto",
             )}
           >
-            {node.voice !== undefined && props.threadRef !== undefined ? (
+            {node.voice !== undefined ? (
               <div className="flow-root min-w-0">
-                <TreeChatSpeakerAvatar
-                  role={node.role}
-                  unseen={props.unseen}
-                  done={doneState.done}
-                  assistantAvatar={props.assistantAvatar}
-                />
+                {speakerAvatar}
                 <div className="flex min-w-0 flex-col gap-1.5">
-                  {node.text.trim().length > 0 ? (
-                    <TreeChatMarkdown
-                      text={node.text}
-                      role={node.role}
-                      threadRef={props.threadRef}
-                      cwd={props.cwd}
-                      onQuote={handleRichQuote}
-                    />
-                  ) : null}
+                  {node.text.trim().length > 0 ? renderMarkdown(node.text) : null}
                   <VoiceTranscriptSegment
                     attachmentId={node.voice.attachmentId}
                     entry={node.voice}
@@ -647,24 +636,16 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
                     bubbleVariant={false}
                     onRetry={async () => {
                       const result = await retryChatVoiceTranscription(
-                        props.threadRef!.environmentId,
+                        props.threadRef.environmentId,
                         {
-                          threadId: props.threadRef!.threadId,
+                          threadId: props.threadRef.threadId,
                           messageId: treeChatVoiceMessageId(node.id),
                           attachmentId: node.voice!.attachmentId,
                         },
                       );
                       return result._tag === "Success" && result.value.retried;
                     }}
-                    renderText={(segmentText) => (
-                      <TreeChatMarkdown
-                        text={segmentText}
-                        role={node.role}
-                        threadRef={props.threadRef}
-                        cwd={props.cwd}
-                        onQuote={handleRichQuote}
-                      />
-                    )}
+                    renderText={renderMarkdown}
                   />
                 </div>
               </div>
@@ -687,21 +668,8 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
                           clamped && "cursor-pointer overflow-y-hidden",
                         )}
                       >
-                        {isFirst ? (
-                          <TreeChatSpeakerAvatar
-                            role={node.role}
-                            unseen={props.unseen}
-                            done={doneState.done}
-                            assistantAvatar={props.assistantAvatar}
-                          />
-                        ) : null}
-                        <TreeChatMarkdown
-                          text={segment.markdown}
-                          role={node.role}
-                          threadRef={props.threadRef}
-                          cwd={props.cwd}
-                          onQuote={handleRichQuote}
-                        />
+                        {isFirst ? speakerAvatar : null}
+                        {renderMarkdown(segment.markdown)}
                       </div>
                       <div
                         data-slot="tree-chat-prose-fade"
@@ -720,41 +688,15 @@ export const TreeChatCard = memo(function TreeChatCard(props: TreeChatCardProps)
                     data-slot="tree-chat-visual-segment"
                     className={cn("min-w-0", !isFirst && "mt-1.5")}
                   >
-                    {isFirst ? (
-                      <div className="mb-1.5 flow-root">
-                        <TreeChatSpeakerAvatar
-                          role={node.role}
-                          unseen={props.unseen}
-                          done={doneState.done}
-                          assistantAvatar={props.assistantAvatar}
-                        />
-                      </div>
-                    ) : null}
-                    <TreeChatMarkdown
-                      text={segment.markdown}
-                      role={node.role}
-                      threadRef={props.threadRef}
-                      cwd={props.cwd}
-                      onQuote={handleRichQuote}
-                    />
+                    {isFirst ? <div className="mb-1.5 flow-root">{speakerAvatar}</div> : null}
+                    {renderMarkdown(segment.markdown)}
                   </div>
                 );
               })
             ) : (
               <>
-                <TreeChatSpeakerAvatar
-                  role={node.role}
-                  unseen={props.unseen}
-                  done={doneState.done}
-                  assistantAvatar={props.assistantAvatar}
-                />
-                <TreeChatMarkdown
-                  text={node.text}
-                  role={node.role}
-                  threadRef={props.threadRef}
-                  cwd={props.cwd}
-                  onQuote={handleRichQuote}
-                />
+                {speakerAvatar}
+                {renderMarkdown(node.text)}
               </>
             )}
           </div>

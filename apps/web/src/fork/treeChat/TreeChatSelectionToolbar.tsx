@@ -224,18 +224,9 @@ export function TreeChatSelectionToolbar(props: {
     });
     actionsRef.current = actions;
 
-    // Also handle direct mouseup events (including synthetic test dispatches without pointerdown).
-    const onViewportMouseUp = (event: MouseEvent) => {
-      if (event.button !== 0) return;
-      if (toolbarRef.current?.contains(event.target as Node)) return;
-      update();
-    };
-
-    viewport.addEventListener("mouseup", onViewportMouseUp);
     viewport.addEventListener("tree-chat-camera-move", clear);
     document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      viewport.removeEventListener("mouseup", onViewportMouseUp);
       viewport.removeEventListener("tree-chat-camera-move", clear);
       document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();

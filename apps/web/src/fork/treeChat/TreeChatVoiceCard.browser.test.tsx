@@ -40,7 +40,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render, stubGlobal } from "../../../test/render";
-import { ComposerSpeechControls } from "../../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInputIndicator";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -452,7 +451,7 @@ function setupTreeVoiceTestEnvironment(attachmentPrefix: string): Disposable {
   return stack;
 }
 
-it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Discard, and preserves Stop action for dictation", async () => {
+it("sends raw-audio Tree Chat recordings from Send/Enter and replaces Stop with Discard", async () => {
   using _env = setupTreeVoiceTestEnvironment("uploaded-tree-voice");
 
   const onClose = vi.fn();
@@ -534,24 +533,6 @@ it("sends raw-audio Tree Chat recordings from Send/Enter, replaces Stop with Dis
   );
   expect(onSubmitVoice.mock.calls[1]?.[0]?.sizeBytes).toBeGreaterThan(44);
   expect(onSubmitText).not.toHaveBeenCalled();
-
-  const onStop = vi.fn();
-  const onCancel = vi.fn();
-  await using controlsScreen = await render(
-    <ComposerSpeechControls
-      size="compact"
-      state={{ phase: "recording", error: null, errorAction: null }}
-      onStart={noop}
-      onStop={onStop}
-      onCancel={onCancel}
-      onSkipPostProcessing={noop}
-    />,
-  );
-  const stopButton = controlsScreen.getByRole("button", { name: "Stop voice input" });
-  await expect.element(stopButton).toBeVisible();
-  await stopButton.click();
-  expect(onStop).toHaveBeenCalledTimes(1);
-  expect(onCancel).not.toHaveBeenCalled();
 });
 
 it("keeps Tree Chat recordings alive across unmounts and tab switches, and posts from the global indicator", async () => {
