@@ -1280,5 +1280,73 @@ describe("Antigravity forwarded child tool updates", () => {
         hasAssistantReply: false,
       }),
     ).toBe("none");
+
+    expect(
+      boundary.onSessionUpdate({
+        notification: {
+          sessionId,
+          update: {
+            sessionUpdate: "plan",
+            entries: [{ content: "Step 1", priority: "medium", status: "in_progress" }],
+          },
+        },
+        ingestsOutput: true,
+        hasReadySteers: true,
+        hasDeferredSteers: false,
+        isKnownToolCall: false,
+        promptSettled: false,
+      }),
+    ).toBe("none");
+    expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId,
+          toolCall: { toolCallId: "call_sibling_perm", title: "Run 2", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasReadySteers: true,
+        isKnownToolCall: false,
+      }),
+    ).toBe("none");
+    expect(boundary.onUserInputRequest?.({ hasReadySteers: true })).toBe("none");
+
+    send(
+      {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_perm",
+        status: "completed",
+      },
+      true,
+    );
+    send({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_sibling_perm",
+      title: "Run 2",
+      kind: "execute",
+      status: "completed",
+    });
+    expect(
+      boundary.onSteerQueued({
+        previousPromptSettled: false,
+        hasPendingSteers: false,
+        hasAssistantReply: false,
+      }),
+    ).toBe("defer");
+
+    expect(
+      boundary.onSessionUpdate({
+        notification: {
+          sessionId,
+          update: { sessionUpdate: "usage_update", used: 300, size: 1000 },
+        },
+        ingestsOutput: false,
+        hasReadySteers: true,
+        hasDeferredSteers: false,
+        isKnownToolCall: false,
+        promptSettled: false,
+      }),
+    ).toBe("step_completed");
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
+    expect(send({ sessionUpdate: "usage_update", used: 400, size: 1000 })).toBe("finalize_reply");
   });
 });

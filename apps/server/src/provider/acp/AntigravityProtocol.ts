@@ -1577,7 +1577,10 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         replyEndsInText = false;
         const previousReplyComplete = awaitingOwnToolCall && !answered;
         awaitingOwnToolCall = answered;
-        if (hasReadySteers || hasDeferredSteers) return "step_completed";
+        if (hasReadySteers || hasDeferredSteers) {
+          if (hasReadySteers) answeringSteer = true;
+          return "step_completed";
+        }
         if (previousReplyComplete) return "finalize_substantive_reply";
         if (!answeringSteer || !answered) return "none";
         answeringSteer = false;
@@ -1587,28 +1590,45 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       if (isAntigravityForwardedChildToolUpdate(notification)) {
         return "none";
       }
-      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-        const finished = update.status === "completed" || update.status === "failed";
-        if (!isKnownToolCall && ingestsOutput) {
+      if (
+        update.sessionUpdate === "plan" ||
+        update.sessionUpdate === "plan_update" ||
+        update.sessionUpdate === "plan_removed"
+      ) {
+        if (ingestsOutput) {
           answeredSteer = false;
           replyEndsInText = false;
           awaitingOwnToolCall = false;
-          if (!finished) {
-            activeTools.add(update.toolCallId);
-            phase = "tools";
-          } else if (activeTools.size === 0 && !promptSettled) {
+          if (activeTools.size === 0 && !promptSettled) {
+            phase = "generating";
+          }
+        }
+        return "none";
+      }
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        const finished = update.status === "completed" || update.status === "failed";
+        if (finished) {
+          const removed = activeTools.delete(update.toolCallId);
+          if (!isKnownToolCall && ingestsOutput) {
+            answeredSteer = false;
+            replyEndsInText = false;
+            awaitingOwnToolCall = false;
+          }
+          if (
+            (removed || (!isKnownToolCall && ingestsOutput)) &&
+            activeTools.size === 0 &&
+            !promptSettled
+          ) {
             phase = "generating";
           }
           return "none";
         }
-        if (
-          finished &&
-          activeTools.delete(update.toolCallId) &&
-          activeTools.size === 0 &&
-          !promptSettled
-        ) {
-          phase = "generating";
-        }
+        if (isKnownToolCall || !ingestsOutput) return "none";
+        activeTools.add(update.toolCallId);
+        phase = "tools";
+        answeredSteer = false;
+        replyEndsInText = false;
+        awaitingOwnToolCall = false;
         return "none";
       }
       if (!ingestsOutput) {
@@ -1635,20 +1655,22 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ) {
         return "none";
       }
+      const alreadyInTools = phase === "tools";
       activeTools.add(request.toolCall.toolCallId);
       phase = "tools";
       if (isKnownToolCall) return "none";
       answeredSteer = false;
       awaitingOwnToolCall = false;
-      if (!hasReadySteers) return "none";
+      if (alreadyInTools || !hasReadySteers) return "none";
       answeringSteer = true;
       return "release_ready";
     },
     onUserInputRequest: ({ hasReadySteers }) => {
+      const alreadyInTools = phase === "tools";
       phase = "tools";
       answeredSteer = false;
       awaitingOwnToolCall = false;
-      if (!hasReadySteers) return "none";
+      if (alreadyInTools || !hasReadySteers) return "none";
       answeringSteer = true;
       return "release_ready";
     },
