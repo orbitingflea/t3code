@@ -193,4 +193,26 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       }),
     );
   });
+
+  it.effect("rejects checkpoint rollback while a run is active", () => {
+    const t1 = Thread.ref("rollback-during-active-run");
+    return story(
+      Story.runningTurn(t1, "turn 1"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.send(t1, "turn 2")),
+      Story.turnStarts(t1, "turn 2"),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.rejected("OrchestratorDispatchError", /active run/),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed"]),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+      Story.runs(t1, ["completed", "rolled_back"]),
+    );
+  });
 });

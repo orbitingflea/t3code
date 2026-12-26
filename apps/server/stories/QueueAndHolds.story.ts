@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -331,4 +332,57 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect.each([
+    { label: "fresh-context", text: "fresh prompt", options: { freshContext: true } },
+    {
+      label: "structured-output",
+      text: "structured prompt",
+      options: { outputSchema: { type: "object", properties: {} } },
+    },
+    { label: "skill", text: "$skill prompt", options: {} },
+  ] as const)(
+    "starting a selected $label prompt behind a parked steer keeps it out of the steer line",
+    ({ label, text, options }) => {
+      const story = Story.make({
+        name: `start-selected-own-turn-${label}`,
+        providers: {
+          codex: {
+            driver: "codex",
+            needsOwnTurn: ({ text: prompt }) => Effect.succeed(prompt.startsWith("$skill")),
+          },
+        },
+      });
+      const t1 = Thread.ref(`own-turn-${label}`);
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+        Story.when(Thread.steer(t1, "parked")),
+        Story.when(Thread.queue(t1, "later")),
+        Story.when(Thread.queue(t1, text, options)),
+        Story.when(Thread.stop(t1)),
+        Story.runs(t1, ["interrupted", "queued:held", "queued:held", "queued:held"]),
+
+        // Starting the selected own-turn prompt moves it first in `later`, not into `now`.
+        Story.when(Thread.startQueued(t1, 2)),
+        Story.turnStarts(t1, /parked$/),
+        Story.projection(t1, (p) => {
+          const selected = p.runs.find(
+            (run) =>
+              run.status === "queued" &&
+              p.messages.find((msg) => msg.id === run.userMessageId)?.text === text,
+          );
+          assert.isDefined(selected);
+          assert.isNotTrue(selected?.deliverNow);
+        }),
+        // Later steers are not blocked behind the selected own-turn prompt.
+        Story.when(Thread.steer(t1, "urgent")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "urgent" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, new RegExp(text.replace("$", "\\$"))),
+      );
+    },
+  );
 });

@@ -3155,27 +3155,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const threadLine = Effect.fn("Orchestrator.threadLine")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
-    settledRunId?: RunId,
   ) {
     const threadId = projection.thread.id;
     const [steer] = yield* effectOutbox.listUnsettledSteers(threadId);
     const latest = projection.runs.find(isActiveRun) ?? latestStartedRun(projection.runs);
-    // What an ended run left unread is queued again, once its checkpoint capture settles.
-    const reads =
-      latest !== undefined &&
-      (isActiveRun(latest) ||
-        (latest.id !== settledRunId && (yield* awaitsCheckpointCapture(latest))));
-    const { turnItems } = reads
-      ? yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemTypes: ["user_message", "notification"],
-          turnItemStatuses: ["pending"],
-          turnItemRunIds: [latest.id],
-        })
-      : { turnItems: [] };
+    // An active or ended run's unread steers stay ahead of later messages until requeued.
+    const { turnItems } =
+      latest !== undefined && latest.status !== "rolled_back"
+        ? yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+            turnItemTypes: ["user_message", "notification"],
+            turnItemStatuses: ["pending"],
+            turnItemRunIds: [latest.id],
+          })
+        : { turnItems: [] };
+    const unread = turnItems.filter(isUnreadSteer);
+    // Notification items keep the message's derived item id but omit the message id.
+    const turnItemMessageIds =
+      latest !== undefined && unread.some((item) => item.type === "notification")
+        ? new Map(
+            (yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+              messageRunIds: [latest.id],
+              messageRoles: ["user"],
+            })).messages.map((message) => [
+              idAllocator.derive.userTurnItem({ messageId: message.id }),
+              message.id,
+            ]),
+          )
+        : undefined;
     // Nobody knows whether the turn took a steer that failed, so nothing passes it until the turn ends.
-    const pendingMessageIds = turnItems.flatMap((item) =>
-      item.type === "user_message" ? [item.messageId] : [],
-    );
+    const pendingMessageIds = unread.flatMap((item) => {
+      if (item.type === "user_message") return [item.messageId];
+      const messageId = turnItemMessageIds?.get(item.id);
+      return messageId === undefined ? [] : [messageId];
+    });
     const failed =
       pendingMessageIds.length === 0
         ? undefined
@@ -3186,7 +3198,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       steer,
       line: readLine(projection, {
         flight: steer?.messageId ?? failed?.[0],
-        turnItems,
+        turnItems: unread,
+        ...(turnItemMessageIds === undefined ? {} : { turnItemMessageIds }),
         isPaused: (run) =>
           run.queueHeld === true || pullRequestWatchWakeAwaitsRead(projection, run),
       }),
@@ -3195,9 +3208,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const nextQueuedRun = Effect.fn("Orchestrator.nextQueuedRun")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
-    settledRunId?: RunId,
   ) {
-    const { steer, line } = yield* threadLine(projection, settledRunId);
+    const { steer, line } = yield* threadLine(projection);
     const next = nextInLine(line.live, "start");
     if (steer !== undefined && next.type === "wait") {
       yield* advanceAfterSteer(projection.thread.id, steer.effectId);
@@ -3295,7 +3307,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
-      let storedQueuedRun = yield* nextQueuedRun(projection, options?.endedRunId);
+      let storedQueuedRun = yield* nextQueuedRun(projection);
       while (
         storedQueuedRun !== undefined &&
         isStalePullRequestWatchWake(projection, storedQueuedRun)
@@ -3304,7 +3316,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = yield* nextQueuedRun(projection, options?.endedRunId);
+        storedQueuedRun = yield* nextQueuedRun(projection);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -9100,19 +9112,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // The agent would decline such a steer, so the message waits for a turn of its own.
-  const needsOwnTurn = (target: OrchestrationV2Run | undefined, text: string) =>
-    target === undefined || !isLiveRun(target)
+  const providerNeedsOwnTurn = (
+    providerInstanceId: ProviderInstanceId,
+    providerThreadId: ProviderThreadId | null,
+    text: string,
+  ) =>
+    providerThreadId === null
       ? Effect.succeed(false)
-      : providerAdapters.get(target.providerInstanceId).pipe(
+      : providerAdapters.get(providerInstanceId).pipe(
           Effect.flatMap(
             (adapter) =>
-              (target.providerThreadId === null
-                ? undefined
-                : adapter.needsOwnTurn?.({ text, providerThreadId: target.providerThreadId })) ??
-              Effect.succeed(false),
+              adapter.needsOwnTurn?.({ text, providerThreadId }) ?? Effect.succeed(false),
           ),
           Effect.orElseSucceed(() => false),
         );
+
+  const needsOwnTurn = (target: OrchestrationV2Run | undefined, text: string) =>
+    target === undefined || !isLiveRun(target)
+      ? Effect.succeed(false)
+      : providerNeedsOwnTurn(target.providerInstanceId, target.providerThreadId, text);
 
   /** The Stop that reached this run, or null. */
   const interruptRequest = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
@@ -18157,6 +18175,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is archived.`,
         });
       }
+      if (projection.runs.some(isActiveRun)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} has an active run and cannot be rolled back.`,
+        });
+      }
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );
@@ -20302,9 +20327,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           selectedMessage === undefined
             ? []
             : queuedRunsOfMessage(projection, selectedMessage).map((run) => run.userMessageId);
+        const selectedNeedsOwnTurn =
+          selectedRun !== undefined &&
+          selectedMessage !== undefined &&
+          (isSlashCommand(selectedMessage) ||
+            selectedRun.freshContext === true ||
+            selectedRun.outputSchema !== undefined ||
+            (yield* providerNeedsOwnTurn(
+              nextInstanceId,
+              selectedRun.providerThreadId ?? thread.activeProviderThreadId,
+              selectedMessage.text,
+            )));
         const updates = queueUpdates(
           projection,
-          selectedMessage !== undefined && isSlashCommand(selectedMessage)
+          selectedNeedsOwnTurn
             ? moveToNextTurn(released, selectedIds)
             : promoteInLine(released, selectedIds),
           now,
@@ -21013,19 +21049,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       DispatchCommand,
       { readonly type: "thread.delete" | "thread.archive" | "thread.unarchive" }
     >,
-  ) =>
-    (command.type === "thread.delete"
-      ? liveDeletionCascadeIds(command.threadId)
-      : liveSideChatIds(command.threadId)
-    ).pipe(
-      Effect.flatMap((cascadeIds) =>
-        // reduceRight takes the first id's lock first, so ancestors lock before descendants.
-        cascadeIds.reduceRight(
-          (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
-          dispatchWithReceiptEffect(command, cascadeIds),
+  ) => {
+    if (command.type !== "thread.delete") {
+      return liveSideChatIds(command.threadId).pipe(
+        Effect.flatMap((cascadeIds) =>
+          // reduceRight takes the first id's lock first, so ancestors lock before descendants.
+          cascadeIds.reduceRight(
+            (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
+            dispatchWithReceiptEffect(command, cascadeIds),
+          ),
         ),
-      ),
-    );
+      );
+    }
+    const lockUntilStable = (
+      lockedIds: ReadonlySet<ThreadId>,
+    ): ReturnType<typeof dispatchWithReceiptEffect> =>
+      liveDeletionCascadeIds(command.threadId).pipe(
+        Effect.flatMap((cascadeIds) => {
+          const missing = cascadeIds.filter((id) => !lockedIds.has(id));
+          if (missing.length === 0) {
+            return dispatchWithReceiptEffect(command, cascadeIds);
+          }
+          const nextLocked = new Set([...lockedIds, ...missing]);
+          // reduceRight takes the first id's lock first, so ancestors lock before descendants.
+          return missing.reduceRight(
+            (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
+            lockUntilStable(nextLocked),
+          );
+        }),
+      );
+    return lockUntilStable(new Set());
+  };
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {

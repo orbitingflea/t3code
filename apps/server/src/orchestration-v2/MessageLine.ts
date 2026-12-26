@@ -1,4 +1,4 @@
-import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
@@ -72,6 +72,7 @@ export function readLine(
     /** The message of the thread's unsettled steer. */
     readonly flight?: MessageId | undefined;
     readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly turnItemMessageIds?: ReadonlyMap<TurnItemId, MessageId>;
     readonly isPaused: (run: OrchestrationV2Run) => boolean;
   },
 ): ThreadLine {
@@ -83,7 +84,11 @@ export function readLine(
   const handed = (options.turnItems ?? [])
     .filter(isUnreadSteer)
     .toSorted((left, right) => left.ordinal - right.ordinal)
-    .map((item) => (item.type === "user_message" ? item.messageId : item.id))
+    .map((item) =>
+      item.type === "user_message"
+        ? item.messageId
+        : (options.turnItemMessageIds?.get(item.id) ?? item.id),
+    )
     .filter((id) => id !== flight && !waiting.has(id as MessageId));
   const section = (paused: boolean, deliverNow: boolean) =>
     queued

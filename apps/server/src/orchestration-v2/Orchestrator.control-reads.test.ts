@@ -42,12 +42,14 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
+import { readLine } from "./MessageLine.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -5233,4 +5235,530 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     assert.equal((yield* send("joins-owner", "wake")).delegatedTaskId, first.delegatedTaskId);
     assert.lengthOf(yield* tasks, 4);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps an ended run's unread steer ahead of a racing send and preserves Stop holds", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+
+    const setupEndedWithUnreadSteer = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      status: "completed" | "interrupted",
+    ) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        threadId,
+        projectId: ProjectId.make("project:m1-unread-steer"),
+        title: threadId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`start:${threadId}`),
+        threadId,
+        messageId: MessageId.make(`msg:first:${threadId}`),
+        text: "first",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run1 = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+      const steerMessageId = MessageId.make(`msg:steer:${threadId}`);
+      const steerItemId = IdAllocator.derive.userTurnItem({ messageId: steerMessageId });
+      const stopEvents: Array<OrchestrationV2DomainEvent> =
+        status === "interrupted"
+          ? [
+              {
+                id: EventId.make(`event:stop:${threadId}`),
+                type: "turn-item.updated",
+                threadId,
+                runId: run1.id,
+                nodeId: run1.rootNodeId!,
+                occurredAt: now,
+                payload: {
+                  id: IdAllocator.derive.runSignalTurnItem({
+                    runId: run1.id,
+                    signal: "interrupt-request",
+                  }),
+                  threadId,
+                  runId: run1.id,
+                  nodeId: run1.rootNodeId!,
+                  providerThreadId: run1.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "run_interrupt_request",
+                  message: "Stopped by user",
+                },
+              },
+            ]
+          : [];
+      // runtime-reconcile prefix skips the run.updated reactor so requeueUnreadSteers has not run.
+      yield* eventSink.write({
+        commandId: CommandId.make(`command:runtime-reconcile:${run1.id}`),
+        events: [
+          {
+            id: EventId.make(`event:steer-msg:${threadId}`),
+            type: "message.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: steerMessageId,
+              threadId,
+              runId: run1.id,
+              nodeId: run1.rootNodeId!,
+              role: "user",
+              text: "unread steer",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`event:steer-item:${threadId}`),
+            type: "turn-item.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: steerItemId,
+              threadId,
+              runId: run1.id,
+              nodeId: run1.rootNodeId!,
+              providerThreadId: run1.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "pending",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              createdBy: "user",
+              creationSource: "web",
+              type: "user_message",
+              messageId: steerMessageId,
+              inputIntent: "steer",
+              text: "unread steer",
+              attachments: [],
+            },
+          },
+          ...stopEvents,
+          {
+            id: EventId.make(`event:end:${threadId}`),
+            type: "run.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              ...run1,
+              status,
+              startedAt: now,
+              completedAt: now,
+              checkpointId:
+                status === "completed" ? CheckpointId.make(`cp:${threadId}`) : run1.checkpointId,
+            },
+          },
+        ],
+      });
+      return { run1, steerMessageId };
+    });
+
+    // Case 1: completed run with unread steer; racing user send must not start before the steer.
+    const completedThread = ThreadId.make("thread:m1-completed");
+    const { steerMessageId: completedSteerId } = yield* setupEndedWithUnreadSteer(
+      completedThread,
+      "completed",
+    );
+    const racingMsgId = MessageId.make("msg:m1-racing-send");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:m1-racing"),
+      threadId: completedThread,
+      messageId: racingMsgId,
+      text: "racing send",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const afterCompleted = yield* projections.getThreadRecords(completedThread, ["runs"]);
+    const startedRun = afterCompleted.runs.find((run) => run.status === "starting");
+    const queuedRacingRun = afterCompleted.runs.find((run) => run.userMessageId === racingMsgId);
+    assert.equal(startedRun?.userMessageId, completedSteerId);
+    assert.equal(queuedRacingRun?.status, "queued");
+
+    // Case 2: stopped run (holdQueue) with unread steer; non-user send must preserve the Stop hold.
+    const stoppedThread = ThreadId.make("thread:m1-stopped");
+    const { steerMessageId: stoppedSteerId } = yield* setupEndedWithUnreadSteer(
+      stoppedThread,
+      "interrupted",
+    );
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:m1-agent-after-stop"),
+      threadId: stoppedThread,
+      messageId: MessageId.make("msg:m1-agent-after-stop"),
+      text: "agent wake",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    const afterStop = yield* projections.getThreadRecords(stoppedThread, ["runs"]);
+    const heldSteerRun = afterStop.runs.find((run) => run.userMessageId === stoppedSteerId);
+    assert.equal(heldSteerRun?.status, "queued");
+    assert.isTrue(heldSteerRun?.queueHeld);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "resolves unread notification steers to message ids so failed notices block later steers",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:m2-failed-notice");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:m2"),
+        threadId,
+        projectId: ProjectId.make("project:m2"),
+        title: "M2",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start:m2"),
+        threadId,
+        messageId: MessageId.make("msg:m2-first"),
+        text: "first",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const run1 = runs[0]!;
+      const providerTurnId = ProviderTurnId.make("pturn:m2");
+      const noticeMessageId = MessageId.make("msg:m2-notice");
+      const noticeItemId = IdAllocator.derive.userTurnItem({ messageId: noticeMessageId });
+      const noticeItem = {
+        id: noticeItemId,
+        threadId,
+        runId: run1.id,
+        nodeId: run1.rootNodeId!,
+        providerThreadId: run1.providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "pending" as const,
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "notification" as const,
+        source: { kind: "command" as const },
+        outcome: "completed" as const,
+        summary: "Command finished",
+      };
+
+      // Unit check: readLine maps notification item id to its message id and deduplicates flight.
+      const unitLine = readLine(
+        { runs: [] },
+        {
+          flight: noticeMessageId,
+          turnItems: [noticeItem],
+          turnItemMessageIds: new Map([[noticeItemId, noticeMessageId]]),
+          isPaused: () => false,
+        },
+      );
+      assert.equal(unitLine.live.flight, noticeMessageId);
+      assert.deepEqual(unitLine.live.handed, []);
+
+      // Orchestrator check: a failed notification steer blocks later steers until the turn ends.
+      yield* eventSink.write({
+        commandId: CommandId.make("command:m2-setup"),
+        events: [
+          {
+            id: EventId.make("event:m2-run-running"),
+            type: "run.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: { ...run1, status: "running", startedAt: now },
+          },
+          {
+            id: EventId.make("event:m2-turn-running"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: providerTurnId,
+              providerThreadId: run1.providerThreadId!,
+              nodeId: run1.rootNodeId!,
+              runAttemptId: run1.activeAttemptId!,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            id: EventId.make("event:m2-notice-msg"),
+            type: "message.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: noticeMessageId,
+              threadId,
+              runId: run1.id,
+              nodeId: run1.rootNodeId!,
+              role: "user",
+              text: "Command finished",
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "server",
+              notification: {
+                source: { kind: "command" },
+                outcome: "completed",
+                summary: "Command finished",
+              },
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:m2-notice-item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run1.id,
+            nodeId: run1.rootNodeId!,
+            occurredAt: now,
+            payload: noticeItem,
+          },
+        ],
+      });
+      // Settle the initial start effect, then enqueue and permanently fail the notice steer effect.
+      const startEffect = yield* outbox.claimNext({
+        lane: "turns",
+        workerId: "m2-test",
+      });
+      assert.isTrue(Option.isSome(startEffect));
+      if (Option.isSome(startEffect)) {
+        yield* outbox.succeed({ effectId: startEffect.value.id, workerId: "m2-test" });
+      }
+      yield* outbox.enqueue([
+        {
+          id: "effect:m2-failed-notice-steer",
+          commandId: CommandId.make("command:m2-notice-steer"),
+          threadId,
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: ProviderSessionId.make(
+              "provider-session:provider-instance:codex:shared",
+            ),
+            providerThreadId: run1.providerThreadId!,
+            providerTurnId,
+            messageId: noticeMessageId,
+            modelSelection,
+          },
+        },
+      ]);
+      const claimed = yield* outbox.claimNext({
+        lane: "turns",
+        workerId: "m2-test",
+      });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isSome(claimed)) {
+        assert.equal(claimed.value.id, "effect:m2-failed-notice-steer");
+        yield* outbox.fail({
+          effectId: claimed.value.id,
+          workerId: "m2-test",
+          error: "permanent steer failure",
+        });
+      }
+      assert.deepEqual(yield* outbox.listUnsettledSteers(threadId), []);
+
+      const laterSteerId = MessageId.make("msg:m2-later-steer");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("steer:m2-later"),
+        threadId,
+        messageId: laterSteerId,
+        text: "later steer",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: run1.id },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const after = yield* projections.getThreadRecords(threadId, ["runs"]);
+      const queuedLater = after.runs.find((run) => run.userMessageId === laterSteerId);
+      assert.equal(queuedLater?.status, "queued");
+      assert.isTrue(queuedLater?.deliverNow);
+      const laterSteers = yield* outbox.lastSteers(threadId, [laterSteerId]);
+      assert.isUndefined(laterSteers.get(laterSteerId));
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("thread.delete cascade locks grandchildren spawned while waiting on a child's lock", () =>
+  Effect.gen(function* () {
+    let childThreadId: ThreadId | undefined;
+    const childHoldsLock = yield* Deferred.make<void>();
+    const releaseChild = yield* Deferred.make<void>();
+    const parentReadCascade = yield* Deferred.make<void>();
+    let gateGrandchild = false;
+    let gatedOnce = false;
+    let parentReadOnce = false;
+
+    const gatedLayer = makeTestLayer((store) => ({
+      ...store,
+      getRunProviderRecords: (threadId, runId, nodeId) =>
+        Effect.gen(function* () {
+          if (gateGrandchild && !gatedOnce && threadId === childThreadId) {
+            gatedOnce = true;
+            yield* Deferred.succeed(childHoldsLock, undefined);
+            yield* Deferred.await(releaseChild);
+          }
+          return yield* store.getRunProviderRecords(threadId, runId, nodeId);
+        }),
+      listLiveNestedThreads: (threadId) =>
+        store.listLiveNestedThreads(threadId).pipe(
+          Effect.tap(() => {
+            if (!gateGrandchild || parentReadOnce) return Effect.void;
+            parentReadOnce = true;
+            return Deferred.succeed(parentReadCascade, undefined);
+          }),
+        ),
+    }));
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parentThreadId = ThreadId.make("thread:cascade-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:cascade-parent"),
+        threadId: parentThreadId,
+        projectId: ProjectId.make("project:cascade-delete"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start:cascade-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("msg:cascade-parent"),
+        text: "parent work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate:cascade-child"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "child work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const childTask = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+      childThreadId = childTask.childThreadId!;
+      const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
+
+      // Hold child's lock while it spawns a grandchild, then start deleting parent.
+      gateGrandchild = true;
+      const spawnGrandchild = yield* Effect.forkChild(
+        orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("delegate:cascade-grandchild"),
+          parentThreadId: childThreadId,
+          parentRunId: childRun.id,
+          parentNodeId: childRun.rootNodeId!,
+          task: "grandchild work",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }),
+      );
+      yield* Deferred.await(childHoldsLock);
+
+      const deleteParent = yield* Effect.forkChild(
+        orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("delete:cascade-parent"),
+          threadId: parentThreadId,
+        }),
+      );
+      yield* Deferred.await(parentReadCascade);
+      yield* Deferred.succeed(releaseChild, undefined);
+
+      yield* Fiber.join(spawnGrandchild);
+      yield* Fiber.join(deleteParent);
+
+      const grandchildTask = (yield* projections.getThreadProjection(childThreadId)).subagents[0]!;
+      const grandchildThreadId = grandchildTask.childThreadId!;
+      for (const id of [parentThreadId, childThreadId, grandchildThreadId]) {
+        const thread = yield* projections.getThread(id);
+        assert.isNotNull(thread.deletedAt, `${id} should be deleted`);
+      }
+    }).pipe(Effect.provide(gatedLayer));
+  }),
 );
