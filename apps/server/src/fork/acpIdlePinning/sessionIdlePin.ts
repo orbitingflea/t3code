@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -6,7 +7,16 @@ export const probeSessionIdlePinState = (
 ): Effect.Effect<ProviderAdapter.ProviderAdapterV2IdlePinState> =>
   runtime.idlePinState === undefined
     ? Effect.succeed({ active: false })
-    : runtime.idlePinState.pipe(Effect.catchCause(() => Effect.succeed({ active: false })));
+    : runtime.idlePinState.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("ProviderSessionManagerV2 idlePinState probe failed", {
+              providerSessionId: runtime.providerSessionId,
+              cause,
+            }).pipe(Effect.as({ active: false })),
+        ),
+      );
 
 export function resolveIdlePinSinceMs(input: {
   readonly entryPinnedSinceMs: number | null;

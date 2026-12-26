@@ -59,6 +59,62 @@ const makeRegistryTestLayer = (baseDir: string) =>
     Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
   );
 
+const makeSessionProviderThread = (
+  threadId: ThreadId,
+  id: string,
+  driverName: string,
+  sessionId: string,
+  now: DateTime.Utc,
+  options?: {
+    readonly firstRunOrdinal?: number | null;
+    readonly lastRunOrdinal?: number | null;
+    readonly ownerNodeId?: NodeId | null;
+  },
+) => {
+  const driver = ProviderDriverKind.make(driverName);
+  const firstRunOrdinal = options?.firstRunOrdinal ?? null;
+  const lastRunOrdinal =
+    options !== undefined && "lastRunOrdinal" in options
+      ? (options.lastRunOrdinal ?? null)
+      : firstRunOrdinal;
+  return makeProviderThread(threadId, ProviderThreadId.make(id), now, {
+    driver,
+    providerInstanceId: ProviderInstanceId.make(driverName),
+    ownerNodeId: options?.ownerNodeId ?? null,
+    nativeThreadRef: { driver, nativeId: sessionId, strength: "strong" },
+    firstRunOrdinal,
+    lastRunOrdinal,
+  });
+};
+
+const expectPublishedSession = Effect.fnUntraced(function* (input: {
+  readonly baseDir: string;
+  readonly agent: string;
+  readonly sessionId: string;
+  readonly threadId: ThreadId;
+  readonly scheduledFresh: boolean;
+  readonly runId?: RunId;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const hash = Hex.encode(
+    yield* digest.digest(Digest.sha256, new TextEncoder().encode(input.sessionId)),
+  );
+  const parsed = yield* decodeUnknownJson(
+    yield* fs.readFileString(
+      path.join(input.baseDir, "public", "sessions", `${input.agent}-${hash}.json`),
+    ),
+  );
+  assert.deepStrictEqual(parsed, {
+    v: 1,
+    sessionId: input.sessionId,
+    threadId: input.threadId,
+    scheduledFresh: input.scheduledFresh,
+    ...(input.runId === undefined ? {} : { runId: input.runId }),
+  });
+});
+
 const makeUserMessageItem = (
   now: DateTime.Utc,
   input: {
@@ -101,7 +157,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
         const now = yield* DateTime.now;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-" });
 
@@ -206,20 +261,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             threadId: ThreadId,
             lastRunOrdinal: number | null,
             ownerNodeId: NodeId | null = null,
-          ) => {
-            const driver = ProviderDriverKind.make(driverName);
-            const pt = makeProviderThread(threadId, ProviderThreadId.make(id), now, {
-              driver,
-              providerInstanceId: ProviderInstanceId.make(driverName),
-              ownerNodeId,
-              nativeThreadRef: { driver, nativeId: sessionId, strength: "strong" },
-              firstRunOrdinal: lastRunOrdinal,
-              lastRunOrdinal,
+          ) =>
+            sink.write({
+              events: [
+                providerThreadUpdatedEvent(
+                  eventId,
+                  makeSessionProviderThread(threadId, id, driverName, sessionId, now, {
+                    firstRunOrdinal: lastRunOrdinal,
+                    ownerNodeId,
+                  }),
+                  now,
+                ),
+              ],
             });
-            return sink.write({
-              events: [providerThreadUpdatedEvent(eventId, pt, now)],
-            });
-          };
 
           yield* writeProviderThread(
             "evt-pt-1",
@@ -284,14 +338,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           ["codex", "codex-sid-1", delegatedThreadId, false, undefined],
           ["agy", "agy-sid-1", topThreadId, true, fallbackSchedRunId],
         ] as const) {
-          const hash = Hex.encode(
-            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
-          );
-          const parsed = yield* decodeUnknownJson(
-            yield* fs.readFileString(path.join(sessionsDir, `${agent}-${hash}.json`)),
-          );
-          assert.deepStrictEqual(parsed, {
-            v: 1,
+          yield* expectPublishedSession({
+            baseDir,
+            agent,
             sessionId,
             threadId,
             scheduledFresh,
@@ -307,13 +356,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
         const now = yield* DateTime.now;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-tx-" });
 
         const threadA = ThreadId.make("thread-a");
         const threadB = ThreadId.make("thread-b");
-        const driver = ProviderDriverKind.make("codex");
 
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
@@ -326,35 +373,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             ],
           });
 
-          const missingRunPt = makeProviderThread(
+          const missingRunPt = makeSessionProviderThread(
             threadA,
-            ProviderThreadId.make("pt-missing-run"),
+            "pt-missing-run",
+            "codex",
+            "sid-missing-run",
             now,
-            {
-              driver,
-              providerInstanceId: ProviderInstanceId.make("codex"),
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "sid-missing-run", strength: "strong" },
-              firstRunOrdinal: 99,
-              lastRunOrdinal: 99,
-            },
+            { firstRunOrdinal: 99 },
           );
           yield* sink.write({
             events: [providerThreadUpdatedEvent("evt-missing-run", missingRunPt, now)],
           });
 
-          const rolledBackPt = makeProviderThread(
+          const rolledBackPt = makeSessionProviderThread(
             threadA,
-            ProviderThreadId.make("pt-rollback"),
+            "pt-rollback",
+            "codex",
+            "sid-rollback",
             now,
-            {
-              driver,
-              providerInstanceId: ProviderInstanceId.make("codex"),
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "sid-rollback", strength: "strong" },
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-            },
           );
           const rollbackExit = yield* Effect.exit(
             sink.withProviderBatch(
@@ -369,22 +405,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           assert.isTrue(Exit.isFailure(rollbackExit));
 
           const cmdId = CommandId.make("cmd-dup-1");
-          const initialPt = makeProviderThread(threadA, ProviderThreadId.make("pt-dup"), now, {
-            driver,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "sid-shared", strength: "strong" },
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-          });
-          const newerPt = makeProviderThread(threadB, ProviderThreadId.make("pt-dup-2"), now, {
-            driver,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "sid-shared", strength: "strong" },
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-          });
+          const initialPt = makeSessionProviderThread(
+            threadA,
+            "pt-dup",
+            "codex",
+            "sid-shared",
+            now,
+          );
+          const newerPt = makeSessionProviderThread(
+            threadB,
+            "pt-dup-2",
+            "codex",
+            "sid-shared",
+            now,
+          );
 
           const first = yield* sink.commitCommand({
             commandId: cmdId,
@@ -420,14 +454,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const files = yield* fs.readDirectory(sessionsDir);
         assert.strictEqual(files.length, 1);
 
-        const hash = Hex.encode(
-          yield* digest.digest(Digest.sha256, new TextEncoder().encode("sid-shared")),
-        );
-        const parsed = yield* decodeUnknownJson(
-          yield* fs.readFileString(path.join(sessionsDir, `codex-${hash}.json`)),
-        );
-        assert.deepStrictEqual(parsed, {
-          v: 1,
+        yield* expectPublishedSession({
+          baseDir,
+          agent: "codex",
           sessionId: "sid-shared",
           threadId: threadB,
           scheduledFresh: false,
@@ -440,8 +469,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
     () =>
       Effect.gen(function* () {
         const baseFs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
         const now = yield* DateTime.now;
         const baseDir = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-ord-" });
         const quiescence = Quiescence.makeController();
@@ -469,16 +496,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const threadA = ThreadId.make("thread-race-a");
         const threadB = ThreadId.make("thread-race-b");
         const threadC = ThreadId.make("thread-race-c");
-        const driver = ProviderDriverKind.make("codex");
         const makePt = (id: string, threadId: ThreadId) =>
-          makeProviderThread(threadId, ProviderThreadId.make(id), now, {
-            driver,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "sid-ordered", strength: "strong" },
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-          });
+          makeSessionProviderThread(threadId, id, "codex", "sid-ordered", now);
 
         const gatedLayer = RuntimeLayer.layerEventSink.pipe(
           Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -517,16 +536,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         assert.strictEqual(renameCount, 2);
         assert.isTrue(quiescence.isIdle());
 
-        const hash = Hex.encode(
-          yield* digest.digest(Digest.sha256, new TextEncoder().encode("sid-ordered")),
-        );
-        const parsed = yield* decodeUnknownJson(
-          yield* baseFs.readFileString(
-            path.join(baseDir, "public", "sessions", `codex-${hash}.json`),
-          ),
-        );
-        assert.deepStrictEqual(parsed, {
-          v: 1,
+        yield* expectPublishedSession({
+          baseDir,
+          agent: "codex",
           sessionId: "sid-ordered",
           threadId: threadB,
           scheduledFresh: false,
@@ -540,7 +552,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
         const now = yield* DateTime.now;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-reuse-" });
         const threadId = ThreadId.make("thread-reuse");
@@ -549,7 +560,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
         const schedMsgId = MessageId.make("msg-sched-1");
         const steerMsgId = MessageId.make("msg-steer-1");
         const followUpMsgId = MessageId.make("msg-followup-2");
-        const driver = ProviderDriverKind.make("claudeAgent");
 
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
@@ -607,31 +617,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
             ],
           });
 
-          const reusedPt = makeProviderThread(threadId, ProviderThreadId.make("pt-reuse"), now, {
-            driver,
-            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "sid-reused-sched", strength: "strong" },
-            firstRunOrdinal: 1,
-            lastRunOrdinal: 2,
-          });
+          const reusedPt = makeSessionProviderThread(
+            threadId,
+            "pt-reuse",
+            "claudeAgent",
+            "sid-reused-sched",
+            now,
+            { firstRunOrdinal: 1, lastRunOrdinal: 2 },
+          );
           yield* sink.write({
             events: [providerThreadUpdatedEvent("evt-pt-reuse", reusedPt, now)],
           });
 
           // Outer transaction rollback outside withProviderBatch must not publish a file.
-          const rolledBackPt = makeProviderThread(
+          const rolledBackPt = makeSessionProviderThread(
             threadId,
-            ProviderThreadId.make("pt-outer-rb"),
+            "pt-outer-rb",
+            "claudeAgent",
+            "sid-outer-rollback",
             now,
-            {
-              driver,
-              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "sid-outer-rollback", strength: "strong" },
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-            },
           );
           const rbExit = yield* Effect.exit(
             sql.withTransaction(
@@ -646,18 +650,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           assert.isTrue(Exit.isFailure(rbExit));
 
           // Outer transaction commit outside withProviderBatch still publishes after commit.
-          const committedPt = makeProviderThread(
+          const committedPt = makeSessionProviderThread(
             threadId,
-            ProviderThreadId.make("pt-outer-ok"),
+            "pt-outer-ok",
+            "claudeAgent",
+            "sid-outer-commit",
             now,
-            {
-              driver,
-              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "sid-outer-commit", strength: "strong" },
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-            },
           );
           yield* sql.withTransaction(
             sink.write({
@@ -674,14 +672,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           ["sid-reused-sched", true, schedRunId],
           ["sid-outer-commit", false, undefined],
         ] as const) {
-          const hash = Hex.encode(
-            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
-          );
-          const parsed = yield* decodeUnknownJson(
-            yield* fs.readFileString(path.join(sessionsDir, `claude-${hash}.json`)),
-          );
-          assert.deepStrictEqual(parsed, {
-            v: 1,
+          yield* expectPublishedSession({
+            baseDir,
+            agent: "claude",
             sessionId,
             threadId,
             scheduledFresh,
@@ -755,23 +748,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           order.length = 0;
           hookEvents.length = 0;
 
-          const driver = ProviderDriverKind.make("codex");
-          const pt1 = makeProviderThread(threadId, ProviderThreadId.make("pt-b1"), now, {
-            driver,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "sid-b1", strength: "strong" },
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-          });
-          const pt2 = makeProviderThread(threadId, ProviderThreadId.make("pt-b2"), now, {
-            driver,
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "sid-b2", strength: "strong" },
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-          });
+          const pt1 = makeSessionProviderThread(threadId, "pt-b1", "codex", "sid-b1", now);
+          const pt2 = makeSessionProviderThread(threadId, "pt-b2", "codex", "sid-b2", now);
 
           yield* sink.withProviderBatch(
             Effect.gen(function* () {
@@ -821,12 +799,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const digest = yield* Digest.Digest;
         const now = yield* DateTime.now;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agent-sessions-plan-" });
         const threadId = ThreadId.make("thread-long");
-        const driver = ProviderDriverKind.make("claudeAgent");
 
         yield* Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
@@ -874,14 +849,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
 
           const captureSelects = (eventId: string, sessionId: string, originRunOrdinal: number) => {
             const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-            const pt = makeProviderThread(threadId, ProviderThreadId.make("pt-long"), now, {
-              driver,
-              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: sessionId, strength: "strong" },
-              firstRunOrdinal: originRunOrdinal,
-              lastRunOrdinal: originRunOrdinal,
-            });
+            const pt = makeSessionProviderThread(
+              threadId,
+              "pt-long",
+              "claudeAgent",
+              sessionId,
+              now,
+              { firstRunOrdinal: originRunOrdinal },
+            );
             return sink.write({ events: [providerThreadUpdatedEvent(eventId, pt, now)] }).pipe(
               Effect.provideService(Statement.CurrentTransformer, (statement) => {
                 statements.push(statement.compile());
@@ -1029,16 +1004,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agentSessionRegi
           ["sid-fallback", true, RunId.make("run-25")],
           ["sid-steered", true, RunId.make("run-26")],
         ] as const) {
-          const hash = Hex.encode(
-            yield* digest.digest(Digest.sha256, new TextEncoder().encode(sessionId)),
-          );
-          const parsed = yield* decodeUnknownJson(
-            yield* fs.readFileString(
-              path.join(baseDir, "public", "sessions", `claude-${hash}.json`),
-            ),
-          );
-          assert.deepStrictEqual(parsed, {
-            v: 1,
+          yield* expectPublishedSession({
+            baseDir,
+            agent: "claude",
             sessionId,
             threadId,
             scheduledFresh,

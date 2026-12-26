@@ -143,6 +143,89 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerPlatformTest),
 );
 
+const setupLeadWithCompletedAndRunningDelegations = Effect.fnUntraced(function* <
+  E = never,
+  R = never,
+>(input: {
+  readonly suffix: string;
+  readonly threadId: ThreadId;
+  readonly projectId?: ProjectId;
+  readonly worktreePath?: string | null;
+  readonly afterLeadDispatch?: Effect.Effect<void, E, R>;
+  readonly afterDelegations?: Effect.Effect<void, E, R>;
+}) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: CommandId.make(`create-thread:${input.suffix}`),
+    threadId: input.threadId,
+    projectId: input.projectId ?? ProjectId.make(`project:${input.suffix}`),
+    title: "Lead",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: input.worktreePath ?? null,
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    createdBy: "user",
+    creationSource: "web",
+    commandId: CommandId.make(`send:${input.suffix}`),
+    threadId: input.threadId,
+    messageId: MessageId.make(`message:${input.suffix}:lead`),
+    text: "Delegate the work and keep going",
+    attachments: [],
+    modelSelection,
+    dispatchMode: { type: "start_immediately" },
+  });
+  if (input.afterLeadDispatch !== undefined) yield* input.afterLeadDispatch;
+  const lead = (yield* orchestrator.getThreadProjection(input.threadId)).runs.at(-1)!;
+  for (const [tag, task] of [
+    ["done", "Write the report"],
+    ["running", "Keep researching"],
+  ] as const) {
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      createdBy: "agent",
+      creationSource: "mcp",
+      commandId: CommandId.make(`delegate:${input.suffix}:${tag}`),
+      parentThreadId: input.threadId,
+      parentRunId: lead.id,
+      parentNodeId: lead.rootNodeId!,
+      task,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+    });
+  }
+  if (input.afterDelegations !== undefined) yield* input.afterDelegations;
+  const delegated = (yield* orchestrator.getThreadProjection(input.threadId)).subagents;
+  const task = delegated.find((candidate) => candidate.prompt === "Write the report")!;
+  const running = delegated.find((candidate) => candidate.prompt === "Keep researching")!;
+  const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
+  const now = yield* DateTime.now;
+  const beforeResult = yield* sink.latestSequence();
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`event:${childRun.id}:completed`),
+        type: "run.updated",
+        threadId: task.childThreadId!,
+        runId: childRun.id,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: { ...childRun, status: "completed", completedAt: now },
+      },
+    ],
+  });
+  return { lead, task, running, beforeResult };
+});
+
 it.layer(layerTest)("interrupting a run whose finished results wait in a queued wake", (it) => {
   it.effect("keeps that wake, which starts after the interrupt, and disposes a running task", () =>
     Effect.gen(function* () {
@@ -157,80 +240,12 @@ it.layer(layerTest)("interrupting a run whose finished results wait in a queued 
         title: "Interrupt keeps results",
         workspaceRoot: "/workspace/interrupt-keeps-results",
       });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("create-thread:interrupt-keeps-results"),
-        threadId,
-        projectId,
-        title: "Lead",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("send:interrupt-keeps-results"),
-        threadId,
-        messageId: MessageId.make("message:interrupt-keeps-results:lead"),
-        text: "Delegate the work and keep going",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-      });
-      const lead = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-      yield* orchestrator.dispatch({
-        type: "delegated_task.request",
-        createdBy: "agent",
-        creationSource: "mcp",
-        commandId: CommandId.make("delegate:interrupt-keeps-results"),
-        parentThreadId: threadId,
-        parentRunId: lead.id,
-        parentNodeId: lead.rootNodeId!,
-        task: "Write the report",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-      });
-      yield* orchestrator.dispatch({
-        type: "delegated_task.request",
-        createdBy: "agent",
-        creationSource: "mcp",
-        commandId: CommandId.make("delegate:interrupt-keeps-results:running"),
-        parentThreadId: threadId,
-        parentRunId: lead.id,
-        parentNodeId: lead.rootNodeId!,
-        task: "Keep researching",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        completionWake: "always",
-      });
-      const delegated = (yield* orchestrator.getThreadProjection(threadId)).subagents;
-      const task = delegated.find((candidate) => candidate.prompt === "Write the report")!;
-      const running = delegated.find((candidate) => candidate.prompt === "Keep researching")!;
-      const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
-      const now = yield* DateTime.now;
-      const beforeResult = yield* sink.latestSequence();
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make(`event:${childRun.id}:completed`),
-            type: "run.updated",
-            threadId: task.childThreadId!,
-            runId: childRun.id,
-            providerInstanceId: modelSelection.instanceId,
-            occurredAt: now,
-            payload: { ...childRun, status: "completed", completedAt: now },
-          },
-        ],
-      });
+      const { lead, task, running, beforeResult } =
+        yield* setupLeadWithCompletedAndRunningDelegations({
+          suffix: "interrupt-keeps-results",
+          threadId,
+          projectId,
+        });
       const resultReserved = yield* sink
         .stream({ afterSequence: beforeResult, eventType: "message.updated" })
         .pipe(
@@ -313,82 +328,12 @@ describe("interrupting a run whose finished result is reserved but not yet dispa
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const sink = yield* EventSink.EventSinkV2;
-          const projectId = ProjectId.make("project:interrupt-keeps-reserved");
           const threadId = ThreadId.make("thread:interrupt-keeps-reserved");
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make("create-thread:interrupt-keeps-reserved"),
-            threadId,
-            projectId,
-            title: "Lead",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make("send:interrupt-keeps-reserved"),
-            threadId,
-            messageId: MessageId.make("message:interrupt-keeps-reserved:lead"),
-            text: "Delegate the work and keep going",
-            attachments: [],
-            modelSelection,
-            dispatchMode: { type: "start_immediately" },
-          });
-          const lead = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-          yield* orchestrator.dispatch({
-            type: "delegated_task.request",
-            createdBy: "agent",
-            creationSource: "mcp",
-            commandId: CommandId.make("delegate:interrupt-keeps-reserved:done"),
-            parentThreadId: threadId,
-            parentRunId: lead.id,
-            parentNodeId: lead.rootNodeId!,
-            task: "Write the report",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            completionWake: "always",
-          });
-          yield* orchestrator.dispatch({
-            type: "delegated_task.request",
-            createdBy: "agent",
-            creationSource: "mcp",
-            commandId: CommandId.make("delegate:interrupt-keeps-reserved:running"),
-            parentThreadId: threadId,
-            parentRunId: lead.id,
-            parentNodeId: lead.rootNodeId!,
-            task: "Keep researching",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            completionWake: "always",
-          });
-          const delegated = (yield* orchestrator.getThreadProjection(threadId)).subagents;
-          const task = delegated.find((candidate) => candidate.prompt === "Write the report")!;
-          const running = delegated.find((candidate) => candidate.prompt === "Keep researching")!;
-          const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
-          const now = yield* DateTime.now;
-          const beforeResult = yield* sink.latestSequence();
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make(`event:${childRun.id}:completed`),
-                type: "run.updated",
-                threadId: task.childThreadId!,
-                runId: childRun.id,
-                providerInstanceId: modelSelection.instanceId,
-                occurredAt: now,
-                payload: { ...childRun, status: "completed", completedAt: now },
-              },
-            ],
-          });
+          const { lead, task, running, beforeResult } =
+            yield* setupLeadWithCompletedAndRunningDelegations({
+              suffix: "interrupt-keeps-reserved",
+              threadId,
+            });
           yield* sink.stream({ afterSequence: beforeResult, eventType: "subagent.updated" }).pipe(
             Stream.filter(
               (stored) =>
@@ -647,91 +592,23 @@ it.effect.each(["pending", "in-flight-fail", "in-flight-ok"] as const)(
             Effect.forkScoped,
           );
 
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`create-thread:interrupt-keeps-steered:${steerTiming}`),
-          threadId,
-          projectId: ProjectId.make(`project:interrupt-keeps-steered:${steerTiming}`),
-          title: "Lead",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`send:interrupt-keeps-steered:${steerTiming}`),
-          threadId,
-          messageId: MessageId.make(`message:interrupt-keeps-steered:${steerTiming}:lead`),
-          text: "Delegate the work and keep going",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-        });
-        const leadRunning = yield* watch(
-          (event) =>
-            event.threadId === threadId &&
-            event.type === "provider-turn.updated" &&
-            event.payload.status === "running",
-        );
-        yield* worker.drain();
-        yield* Fiber.join(leadRunning);
-
-        const lead = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-        yield* orchestrator.dispatch({
-          type: "delegated_task.request",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make(`delegate:interrupt-keeps-steered:${steerTiming}:done`),
-          parentThreadId: threadId,
-          parentRunId: lead.id,
-          parentNodeId: lead.rootNodeId!,
-          task: "Write the report",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          completionWake: "always",
-        });
-        yield* orchestrator.dispatch({
-          type: "delegated_task.request",
-          createdBy: "agent",
-          creationSource: "mcp",
-          commandId: CommandId.make(`delegate:interrupt-keeps-steered:${steerTiming}:running`),
-          parentThreadId: threadId,
-          parentRunId: lead.id,
-          parentNodeId: lead.rootNodeId!,
-          task: "Keep researching",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          completionWake: "always",
-        });
-        yield* worker.drain();
-
-        const delegated = (yield* orchestrator.getThreadProjection(threadId)).subagents;
-        const task = delegated.find((candidate) => candidate.prompt === "Write the report")!;
-        const running = delegated.find((candidate) => candidate.prompt === "Keep researching")!;
-        const childRun = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
-        const now = yield* DateTime.now;
-        const beforeResult = yield* sink.latestSequence();
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make(`event:${childRun.id}:completed`),
-              type: "run.updated",
-              threadId: task.childThreadId!,
-              runId: childRun.id,
-              providerInstanceId: modelSelection.instanceId,
-              occurredAt: now,
-              payload: { ...childRun, status: "completed", completedAt: now },
-            },
-          ],
-        });
+        const { lead, task, running, beforeResult } =
+          yield* setupLeadWithCompletedAndRunningDelegations({
+            suffix: `interrupt-keeps-steered:${steerTiming}`,
+            threadId,
+            worktreePath: cwd,
+            afterLeadDispatch: Effect.gen(function* () {
+              const leadRunning = yield* watch(
+                (event) =>
+                  event.threadId === threadId &&
+                  event.type === "provider-turn.updated" &&
+                  event.payload.status === "running",
+              );
+              yield* worker.drain();
+              yield* Fiber.join(leadRunning);
+            }),
+            afterDelegations: worker.drain(),
+          });
         const steeredEvent = yield* sink
           .stream({ afterSequence: beforeResult, eventType: "message.updated" })
           .pipe(

@@ -17,7 +17,6 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 import {
   AcpProviderCapabilities,
   makeAcpAdapter,
-  type AcpAdapterFlavor,
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
@@ -53,18 +52,6 @@ const layerSession = Layer.mergeAll(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   ),
 );
-
-const withoutProfileHooks = ({
-  onTurnRuntimeReady: _onTurnRuntimeReady,
-  watchPromptOutcome: _watchPromptOutcome,
-  readPromptHistoryEpoch: _readPromptHistoryEpoch,
-  subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
-  toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
-  readSubagentTranscript: _readSubagentTranscript,
-  hasPendingReply: _hasPendingReply,
-  executedModel: _executedModel,
-  ...profileless
-}: AcpAdapterFlavor): AcpAdapterFlavor => profileless;
 
 function makeInMemoryAcpRuntime(options: {
   readonly sessionId: string;
@@ -199,10 +186,9 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
     | undefined;
   let terminate: AcpAdapterRuntimeInput["onTermination"] | undefined;
 
-  const fullFlavor = makeAntigravityAcpAdapterFlavor({
+  const flavor = makeAntigravityAcpAdapterFlavor({
     instanceId,
     selfInvocation,
-    profileDirectory: "antigravity-profile-unused",
     random: yield* SecureRandom.SecureRandom,
     fileSystem: yield* FileSystem.FileSystem,
     path: yield* Path.Path,
@@ -230,7 +216,7 @@ const openAntigravitySession = Effect.fnUntraced(function* (options: {
 
   const adapter = yield* makeAcpAdapter({
     instanceId,
-    flavor: withoutProfileHooks(fullFlavor),
+    flavor,
     selfInvocation,
     continuationRequests: {
       offer: (request) =>
