@@ -719,9 +719,10 @@ const makeWithPendingWork = Effect.gen(function* () {
 
   const terminateRecord = Effect.fn("BackgroundJobService.terminateRecord")(function* (
     record: BackgroundJobRecord,
+    forceReap: boolean,
   ) {
     if (record.unit !== undefined) {
-      if (agentScope.reapScope) {
+      if ((forceReap || record.limits !== undefined) && agentScope.reapScope) {
         if (!(yield* agentScope.reapScope(record.unit)).reaped) {
           yield* stateLock.withPermits(1)(
             Effect.gen(function* () {
@@ -801,7 +802,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     );
 
     if (decision.kind === "done") return decision.result;
-    if (!(yield* terminateRecord(decision.record))) {
+    if (!(yield* terminateRecord(decision.record, false))) {
       return yield* new BackgroundJobStartError({
         message: "Stop was requested, but process group termination could not be confirmed.",
       });
@@ -864,7 +865,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       yield* forgetLimitedUnit(decision.record);
       return;
     }
-    if (!(yield* terminateRecord(decision.record))) {
+    if (!(yield* terminateRecord(decision.record, true))) {
       yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
         jobId: decision.record.id,
         threadId: decision.record.threadId,

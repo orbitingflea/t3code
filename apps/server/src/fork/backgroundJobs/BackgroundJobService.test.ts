@@ -867,6 +867,10 @@ it.live(
               events.push(`exitReason:${unit}:${clear}`);
               return undefined;
             }),
+          stop: (unit) =>
+            Effect.sync(() => {
+              events.push(`stop:${unit}`);
+            }),
           reapScope: (unit) =>
             Effect.sync(() => {
               events.push(`reap:${unit}`);
@@ -885,9 +889,10 @@ it.live(
           maxTimeoutSeconds: 86400,
           maxMemoryMiB: 4096,
         };
-        for (const [id, unit, pid] of [
-          ["job_stop_clean", "t3code-job-stop.scope", process.pid],
-          ["job_deliver_clean", "t3code-job-deliver.scope", 999_999],
+        for (const [id, unit, pid, jobLimits] of [
+          ["job_stop_clean", "t3code-job-stop.scope", process.pid, limits],
+          ["job_stop_unlimited", "t3code-job-unlimited.scope", process.pid, undefined],
+          ["job_deliver_clean", "t3code-job-deliver.scope", 999_999, limits],
         ] as const) {
           const paths = store.jobPaths(id)!;
           yield* fs.makeDirectory(paths.dir, { recursive: true });
@@ -899,7 +904,7 @@ it.live(
             cwd: dir,
             unit,
             pid,
-            limits,
+            ...(jobLimits ? { limits: jobLimits } : {}),
             startedAt: "2020-01-01T00:00:00.000Z",
           });
         }
@@ -922,6 +927,11 @@ it.live(
             "reap:t3code-job-stop.scope",
             "exitReason:t3code-job-stop.scope:true",
           ]);
+
+          events.length = 0;
+          const stoppedUnlimited = yield* jobs.stop({ threadId, id: "job_stop_unlimited" });
+          expect(stoppedUnlimited.status).toBe("stopped");
+          expect(events).toEqual(["stop:t3code-job-unlimited.scope"]);
 
           const deliveredRecord = (yield* store.readRecord("job_deliver_clean"))!;
           events.length = 0;
