@@ -588,37 +588,23 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (slice: DevDbSli
   for (const projectId of slice.projectIds) {
     yield* sql`INSERT INTO kept_projects VALUES (${projectId})`;
   }
-  yield* sql`CREATE TEMP TABLE kept_threads AS
-    SELECT thread_id FROM orchestration_v2_projection_threads`;
-
-  const threadTables = yield* sql<{ name: string }>`
-    SELECT m.name FROM sqlite_master m, pragma_table_info(m.name) c
-    WHERE m.type = 'table' AND c.name = 'thread_id'
-      AND m.name <> ${PROVIDER_SESSIONS_TABLE}`;
 
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`DELETE FROM projection_projects
         WHERE project_id NOT IN (SELECT project_id FROM kept_projects)`;
       yield* sql`DELETE FROM ${sql(PROVIDER_SESSIONS_TABLE)}
-        WHERE COALESCE(thread_id, '') NOT IN (SELECT thread_id FROM kept_threads)
+        WHERE COALESCE(thread_id, '') NOT IN (SELECT thread_id FROM orchestration_v2_projection_threads)
           AND provider_session_id NOT IN (
             SELECT provider_session_id FROM orchestration_v2_projection_provider_session_bindings
-            WHERE thread_id IN (SELECT thread_id FROM kept_threads)
+            WHERE thread_id IN (SELECT thread_id FROM orchestration_v2_projection_threads)
           )`;
-      for (const { name } of threadTables) {
-        yield* sql.unsafe(
-          `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)`,
-        ).unprepared;
-      }
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers
-        WHERE source_thread_id NOT IN (SELECT thread_id FROM kept_threads)
-           OR target_thread_id NOT IN (SELECT thread_id FROM kept_threads)`;
+        WHERE source_thread_id NOT IN (SELECT thread_id FROM orchestration_v2_projection_threads)
+           OR target_thread_id NOT IN (SELECT thread_id FROM orchestration_v2_projection_threads)`;
       yield* sql`DELETE FROM orchestration_events
-        WHERE (aggregate_kind = 'thread'
-            AND stream_id NOT IN (SELECT thread_id FROM kept_threads))
-           OR (aggregate_kind = 'project'
-            AND stream_id NOT IN (SELECT project_id FROM kept_projects))`;
+        WHERE aggregate_kind = 'project'
+          AND stream_id NOT IN (SELECT project_id FROM kept_projects)`;
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.pullRequests', json((
           SELECT json_group_array(json_remove(link.value, '$.watch') ORDER BY link.key)
