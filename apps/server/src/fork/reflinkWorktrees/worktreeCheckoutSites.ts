@@ -398,7 +398,6 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     mode === "probed" && deduperCommand !== null
       ? resolveExternalWorktreeDeduper(deduperCommand).pipe(
           Effect.map((commandPath) => commandPath !== null),
-          Effect.provideService(HostProcess.Platform, platform),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         )

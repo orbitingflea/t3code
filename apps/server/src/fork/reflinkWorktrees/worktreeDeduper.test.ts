@@ -201,6 +201,9 @@ const setupFixture = (options: {
           !entry.args.includes("--no-checkout"),
       );
 
+    const applySettings = (enabled = true) =>
+      provide(driver.applyWorktreeCheckoutSettings({ enabled, current: worktreesRoot }));
+
     return {
       commandName,
       fileSystem,
@@ -210,6 +213,7 @@ const setupFixture = (options: {
       cacheDir,
       driver,
       provide,
+      applySettings,
       create,
       readLog,
       spawned,
@@ -222,6 +226,50 @@ const setupFixture = (options: {
     };
   });
 
+const setupHangingPathFixture = (options: {
+  readonly prefix: string;
+  readonly withBinary?: boolean;
+}) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const hostEnv = yield* HostProcess.Environment;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: `${options.prefix}-` }),
+    );
+    const firstDir = path.join(root, options.withBinary ? "bin" : "empty");
+    const hungDir = path.join(root, "hung");
+    yield* fileSystem.makeDirectory(firstDir, { recursive: true });
+    const commandName = `t3-test-${options.prefix}-${process.pid}-${++testId}`;
+    const binaryPath = path.join(firstDir, commandName);
+    if (options.withBinary) {
+      yield* fileSystem.writeFileString(binaryPath, "#!/bin/sh\nexit 0\n");
+      yield* fileSystem.chmod(binaryPath, 0o755);
+    }
+    const hungReached = yield* Deferred.make<void>();
+    let hungCalls = 0;
+
+    const hangingFs: FileSystem.FileSystem = {
+      ...fileSystem,
+      stat: (target) =>
+        target.startsWith(`${hungDir}${path.sep}`)
+          ? Effect.suspend(() => {
+              hungCalls += 1;
+              return Deferred.succeed(hungReached, undefined).pipe(Effect.andThen(Effect.never));
+            })
+          : fileSystem.stat(target),
+    };
+
+    return {
+      commandName,
+      binaryPath,
+      hangingFs,
+      env: { ...hostEnv, PATH: `${firstDir}:${hungDir}` },
+      hungReached,
+      hungCalls: () => hungCalls,
+    };
+  });
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "git-worktree-add integration",
   () => {
@@ -231,12 +279,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         () =>
           Effect.gen(function* () {
             const fixture = yield* setupFixture({ withTool: true });
-            yield* fixture.provide(
-              fixture.driver.applyWorktreeCheckoutSettings({
-                enabled: true,
-                current: fixture.worktreesRoot,
-              }),
-            );
+            yield* fixture.applySettings();
 
             const wt = yield* fixture.create("one");
             yield* fixture.waitForDedupe;
@@ -263,12 +306,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           );
           yield* fixture.runProcess("git", ["add", "."], fixture.repo);
           yield* fixture.runProcess("git", ["commit", "-qm", "enable sparse"], fixture.repo);
-          yield* fixture.provide(
-            fixture.driver.applyWorktreeCheckoutSettings({
-              enabled: true,
-              current: fixture.worktreesRoot,
-            }),
-          );
+          yield* fixture.applySettings();
 
           const wt = yield* fixture.create("sparse");
           yield* fixture.waitForDedupe;
@@ -283,12 +321,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         () =>
           Effect.gen(function* () {
             const fixture = yield* setupFixture({ withTool: false });
-            yield* fixture.provide(
-              fixture.driver.applyWorktreeCheckoutSettings({
-                enabled: true,
-                current: fixture.worktreesRoot,
-              }),
-            );
+            yield* fixture.applySettings();
 
             const first = yield* fixture.create("first");
             assert.isTrue(fixture.checkedOutWithGit(first));
@@ -307,12 +340,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       it.effect("still succeeds when git-worktree-add exits non-zero", () =>
         Effect.gen(function* () {
           const fixture = yield* setupFixture({ withTool: true, exitCode: 1 });
-          yield* fixture.provide(
-            fixture.driver.applyWorktreeCheckoutSettings({
-              enabled: true,
-              current: fixture.worktreesRoot,
-            }),
-          );
+          yield* fixture.applySettings();
 
           const wt = yield* fixture.create("non-zero");
           yield* fixture.waitForDedupe;
@@ -324,12 +352,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       it.effect("skips both cache and git-worktree-add when fastCheckout is disabled", () =>
         Effect.gen(function* () {
           const fixture = yield* setupFixture({ withTool: true });
-          yield* fixture.provide(
-            fixture.driver.applyWorktreeCheckoutSettings({
-              enabled: false,
-              current: fixture.worktreesRoot,
-            }),
-          );
+          yield* fixture.applySettings(false);
 
           const disabled = yield* fixture.create("disabled", false);
           assert.isTrue(yield* fixture.fileSystem.exists(fixture.path.join(disabled, "README.md")));
@@ -338,12 +361,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           );
           // Barrier through the deduper's single-permit queue: any accidental background dedupe
           // for `disabled` would complete before `enabled`'s dedupe does.
-          yield* fixture.provide(
-            fixture.driver.applyWorktreeCheckoutSettings({
-              enabled: true,
-              current: fixture.worktreesRoot,
-            }),
-          );
+          yield* fixture.applySettings(true);
           const enabled = yield* fixture.create("enabled", true);
           yield* fixture.waitForDedupe;
           assert.deepEqual(
@@ -361,12 +379,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         () =>
           Effect.gen(function* () {
             const fixture = yield* setupFixture({ withTool: false });
-            yield* fixture.provide(
-              fixture.driver.applyWorktreeCheckoutSettings({
-                enabled: true,
-                current: fixture.worktreesRoot,
-              }),
-            );
+            yield* fixture.applySettings();
             yield* fixture.create("before-install");
             yield* fixture.waitForCachePublished;
             const marker = fixture.path.join(fixture.cacheDir, "marker");
@@ -388,12 +401,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         () =>
           Effect.gen(function* () {
             const fixture = yield* setupFixture({ withTool: false });
-            yield* fixture.provide(
-              fixture.driver.applyWorktreeCheckoutSettings({
-                enabled: true,
-                current: fixture.worktreesRoot,
-              }),
-            );
+            yield* fixture.applySettings();
             yield* fixture.create("before-sparse-install");
             yield* fixture.waitForCachePublished;
             const marker = fixture.path.join(fixture.cacheDir, "marker");
@@ -424,12 +432,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       it.effect("does not invoke git-worktree-add on macOS", () =>
         Effect.gen(function* () {
           const fixture = yield* setupFixture({ withTool: true, platform: "darwin" });
-          yield* fixture.provide(
-            fixture.driver.applyWorktreeCheckoutSettings({
-              enabled: true,
-              current: fixture.worktreesRoot,
-            }),
-          );
+          yield* fixture.applySettings();
 
           const wt = yield* fixture.create("macos");
           yield* fixture.waitForCachePublished;
@@ -446,45 +449,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
       it.effect("bounds PATH scan time when a later PATH entry hangs", () =>
         Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const hostEnv = yield* HostProcess.Environment;
-          const root = yield* fileSystem.realPath(
-            yield* fileSystem.makeTempDirectoryScoped({ prefix: "worktree-deduper-hang-" }),
-          );
-          const emptyDir = path.join(root, "empty");
-          const hungDir = path.join(root, "hung");
-          yield* fileSystem.makeDirectory(emptyDir, { recursive: true });
-          const commandName = `t3-test-worktree-deduper-hang-${process.pid}-${++testId}`;
-          const hungReached = yield* Deferred.make<void>();
-          let hungCalls = 0;
-
-          const hangingFs: FileSystem.FileSystem = {
-            ...fileSystem,
-            stat: (target) =>
-              target.startsWith(`${hungDir}${path.sep}`)
-                ? Effect.suspend(() => {
-                    hungCalls += 1;
-                    return Deferred.succeed(hungReached, undefined).pipe(
-                      Effect.andThen(Effect.never),
-                    );
-                  })
-                : fileSystem.stat(target),
-          };
+          const fixture = yield* setupHangingPathFixture({ prefix: "worktree-deduper-hang" });
 
           const fiber = yield* Effect.forkChild(
-            resolveExternalWorktreeDeduper(commandName).pipe(
-              Effect.provideService(FileSystem.FileSystem, hangingFs),
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.provideService(HostProcess.Environment, {
-                ...hostEnv,
-                PATH: `${emptyDir}:${hungDir}`,
-              }),
+            resolveExternalWorktreeDeduper(fixture.commandName).pipe(
+              Effect.provideService(FileSystem.FileSystem, fixture.hangingFs),
+              Effect.provideService(HostProcess.Environment, fixture.env),
             ),
           );
 
-          yield* Deferred.await(hungReached);
-          assert.strictEqual(hungCalls, 1);
+          yield* Deferred.await(fixture.hungReached);
+          assert.strictEqual(fixture.hungCalls(), 1);
           yield* TestClock.adjust("5 seconds");
           const exit = fiber.pollUnsafe();
           if (exit === undefined) yield* Fiber.interrupt(fiber);
@@ -501,43 +476,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         "returns an earlier PATH match immediately without probing a later hung entry",
         () =>
           Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const hostEnv = yield* HostProcess.Environment;
-            const root = yield* fileSystem.realPath(
-              yield* fileSystem.makeTempDirectoryScoped({ prefix: "worktree-deduper-fast-" }),
-            );
-            const binDir = path.join(root, "bin");
-            const hungDir = path.join(root, "hung");
-            yield* fileSystem.makeDirectory(binDir, { recursive: true });
-            const commandName = `t3-test-worktree-deduper-fast-${process.pid}-${++testId}`;
-            const binaryPath = path.join(binDir, commandName);
-            yield* fileSystem.writeFileString(binaryPath, "#!/bin/sh\nexit 0\n");
-            yield* fileSystem.chmod(binaryPath, 0o755);
-            let hungCalls = 0;
+            const fixture = yield* setupHangingPathFixture({
+              prefix: "worktree-deduper-fast",
+              withBinary: true,
+            });
 
-            const hangingFs: FileSystem.FileSystem = {
-              ...fileSystem,
-              stat: (target) =>
-                target.startsWith(`${hungDir}${path.sep}`)
-                  ? Effect.suspend(() => {
-                      hungCalls += 1;
-                      return Effect.never;
-                    })
-                  : fileSystem.stat(target),
-            };
-
-            const resolved = yield* resolveExternalWorktreeDeduper(commandName).pipe(
-              Effect.provideService(FileSystem.FileSystem, hangingFs),
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.provideService(HostProcess.Environment, {
-                ...hostEnv,
-                PATH: `${binDir}:${hungDir}`,
-              }),
+            const resolved = yield* resolveExternalWorktreeDeduper(fixture.commandName).pipe(
+              Effect.provideService(FileSystem.FileSystem, fixture.hangingFs),
+              Effect.provideService(HostProcess.Environment, fixture.env),
             );
 
-            assert.strictEqual(resolved, binaryPath);
-            assert.strictEqual(hungCalls, 0);
+            assert.strictEqual(resolved, fixture.binaryPath);
+            assert.strictEqual(fixture.hungCalls(), 0);
           }),
       );
 
@@ -545,44 +495,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         "bounds checkout-site PATH scanning to a single timeout window on first select",
         () =>
           Effect.gen(function* () {
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const hostEnv = yield* HostProcess.Environment;
-            const root = yield* fileSystem.realPath(
-              yield* fileSystem.makeTempDirectoryScoped({ prefix: "worktree-sites-hang-" }),
-            );
-            const emptyDir = path.join(root, "empty");
-            const hungDir = path.join(root, "hung");
-            yield* fileSystem.makeDirectory(emptyDir, { recursive: true });
-            const commandName = `t3-test-worktree-sites-hang-${process.pid}-${++testId}`;
-            const hungReached = yield* Deferred.make<void>();
-            let hungCalls = 0;
-
-            const hangingFs: FileSystem.FileSystem = {
-              ...fileSystem,
-              stat: (target) =>
-                target.startsWith(`${hungDir}${path.sep}`)
-                  ? Effect.suspend(() => {
-                      hungCalls += 1;
-                      return Deferred.succeed(hungReached, undefined).pipe(
-                        Effect.andThen(Effect.never),
-                      );
-                    })
-                  : fileSystem.stat(target),
-            };
+            const fixture = yield* setupHangingPathFixture({ prefix: "worktree-sites-hang" });
 
             const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
               effect.pipe(
                 Effect.provideService(CheckoutCloner.CheckoutCloner, (source, destination) =>
                   Effect.fail(new CheckoutCloner.CheckoutCloneError({ source, destination })),
                 ),
-                Effect.provideService(FileSystem.FileSystem, hangingFs),
-                Effect.provideService(WorktreeDeduperCommand, commandName),
+                Effect.provideService(FileSystem.FileSystem, fixture.hangingFs),
+                Effect.provideService(WorktreeDeduperCommand, fixture.commandName),
                 Effect.provideService(HostProcess.Platform, "linux"),
-                Effect.provideService(HostProcess.Environment, {
-                  ...hostEnv,
-                  PATH: `${emptyDir}:${hungDir}`,
-                }),
+                Effect.provideService(HostProcess.Environment, fixture.env),
               );
 
             const sites = yield* provide(
@@ -592,12 +515,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
             );
 
             const fiber = yield* Effect.forkChild(provide(sites.select("relative-non-absolute")));
-            yield* Deferred.await(hungReached);
+            yield* Deferred.await(fixture.hungReached);
             yield* TestClock.adjust("5 seconds");
             const lease = yield* Fiber.join(fiber);
 
             assert.isUndefined(lease);
-            assert.strictEqual(hungCalls, 1);
+            assert.strictEqual(fixture.hungCalls(), 1);
           }),
       );
     });

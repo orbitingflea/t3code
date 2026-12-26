@@ -3,14 +3,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as CheckoutCloner from "../../vcs/CheckoutCloner.ts";
-import { WorktreeDeduperCommand } from "./worktreeDeduper.ts";
-
-const MAX_STDERR_CHARS = 4096;
+import { collectStderrAndExitCode, WorktreeDeduperCommand } from "./worktreeDeduper.ts";
 
 /**
  * GNU `cp --reflink=always`, which fails rather than copy where the drive cannot share blocks. It
@@ -44,20 +41,7 @@ export const makeReflinkCloner = Effect.gen(function* () {
           { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
         ),
       );
-      const [stderr, exitCode] = yield* Effect.all(
-        [
-          child.stderr.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (text, chunk) =>
-                text.length >= MAX_STDERR_CHARS ? text : (text + chunk).slice(0, MAX_STDERR_CHARS),
-            ),
-          ),
-          child.exitCode,
-        ],
-        { concurrency: 2 },
-      );
+      const [stderr, exitCode] = yield* collectStderrAndExitCode(child);
       if (exitCode !== 0) {
         return yield* failure(new Error(stderr.trim() || `cp exited with code ${exitCode}`));
       }
