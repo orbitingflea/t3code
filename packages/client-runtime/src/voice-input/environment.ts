@@ -39,7 +39,7 @@ import {
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { translatableError } from "../errors/translatable.ts";
-import { joinServerModelTranscripts, splitServerModelPcm } from "../fork/serverModelPcmChunks.ts";
+import { splitServerModelPcm } from "../fork/serverModelPcmChunks.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
@@ -293,7 +293,14 @@ export const transcribeServerModelPcm: typeof sendServerModelChunk = (
 ) =>
   Effect.forEach(splitServerModelPcm(pcm), (chunk) =>
     sendServerModelChunk(prepared, chunk, options, canSend, context),
-  ).pipe(Effect.map((results) => ({ text: joinServerModelTranscripts(results) })));
+  ).pipe(
+    Effect.map((results) => ({
+      text: results
+        .map(({ text }) => text.trim())
+        .filter((text) => text.length > 0)
+        .join(" "),
+    })),
+  );
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
   let endpoint = prepared.httpBaseUrl;

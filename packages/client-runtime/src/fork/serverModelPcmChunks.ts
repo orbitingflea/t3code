@@ -11,11 +11,6 @@ const MAX_SERVER_MODEL_SAMPLES = Math.floor(
   (SERVER_MODEL_DICTATION_MAX_AUDIO_BYTES - WAV_HEADER_BYTES) / 2,
 );
 
-const ENDS_WITH_SPACELESS_SCRIPT =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]$/u;
-const STARTS_WITH_SPACELESS_SCRIPT =
-  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-
 function findQuietestCutSample(
   view: DataView,
   bytesPerSample: 2 | 4,
@@ -73,22 +68,4 @@ export function splitServerModelPcm(pcm: SpeechUpload): ReadonlyArray<SpeechUplo
     startSample = cutSample;
   }
   return chunks;
-}
-
-export function joinServerModelTranscripts(
-  results: ReadonlyArray<{ readonly text: string }>,
-): string {
-  let joined = "";
-  for (const result of results) {
-    const part = result.text.trim();
-    if (part.length === 0) continue;
-    if (joined.length === 0) {
-      joined = part;
-      continue;
-    }
-    const separator =
-      ENDS_WITH_SPACELESS_SCRIPT.test(joined) || STARTS_WITH_SPACELESS_SCRIPT.test(part) ? "" : " ";
-    joined += `${separator}${part}`;
-  }
-  return joined;
 }
