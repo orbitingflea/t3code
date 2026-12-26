@@ -437,6 +437,50 @@ describe("YourBrowsersView", () => {
       { name: "Helium", local: true, environments: [local, nucbox] },
     ]);
   });
+
+  it("prefers appName over overlapping custom names and merges mixed-version remote hosts", () => {
+    const envsOf = (list: ReturnType<typeof groupBrowsers>) =>
+      list.map((e) => [e.name, e.connections.map((c) => c.environmentId)]);
+    const chrome = { browserId: "bc", browserName: "Research", appName: "Google Chrome" };
+    const helium = { browserId: "bh", browserName: "Personal Chrome", appName: "Helium" };
+    const renamed = groupBrowsers(
+      [source("chrome", "Chrome"), source("arc", "Arc"), source("helium", "Helium")],
+      [
+        {
+          environmentId: local,
+          local: true,
+          hosts: [
+            host("lc", { ...chrome, loopbackShared: true }),
+            host("lh", { ...helium, loopbackShared: true }),
+          ],
+        },
+        { environmentId: nucbox, local: false, hosts: [host("rc", chrome), host("rh", helium)] },
+      ],
+    );
+    expect(envsOf(renamed)).toEqual([
+      ["Chrome", [local, nucbox]],
+      ["Arc", []],
+      ["Helium", [local, nucbox]],
+    ]);
+
+    const work = { label: "Work laptop", browserName: "Chrome", os: "Windows" };
+    const updated = {
+      environmentId: nucbox,
+      local: false,
+      hosts: [host("u", { browserId: "bw", ...work })],
+    };
+    const legacy = { environmentId: cups, local: false, hosts: [host("o", work)] };
+    expect(envsOf(groupBrowsers([], [updated, legacy]))).toEqual([["Chrome", [nucbox, cups]]]);
+    expect(envsOf(groupBrowsers([], [legacy, updated]))).toEqual([["Chrome", [cups, nucbox]]]);
+    const two = {
+      environmentId: nucbox,
+      local: false,
+      hosts: [host("a", { browserId: "b1" }), host("b", { browserId: "b2" })],
+    };
+    expect(
+      groupBrowsers([], [two, { environmentId: cups, local: false, hosts: [host("c")] }]),
+    ).toHaveLength(3);
+  });
 });
 
 describe("OtherWaysToPair", () => {

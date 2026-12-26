@@ -24,11 +24,18 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { toastManager } from "../ui/toast";
 import { addBrowserExtensionExtraLinks, resolveBrowserExtensionPairingUrl } from "./pairingUrls";
 
+const browserWords = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
 /** Whether a paired browser is this installed one: "Chrome" is "Google Chrome", "Brave" is "Brave Browser". */
 function isSameBrowser(installedName: string, pairedBrowserName: string): boolean {
-  const installed = installedName.toLowerCase();
-  const paired = pairedBrowserName.toLowerCase();
-  return installed.includes(paired) || paired.includes(installed);
+  const installed = browserWords(installedName);
+  const paired = browserWords(pairedBrowserName);
+  if (installed === "" || paired === "") return false;
+  return ` ${installed} `.includes(` ${paired} `) || ` ${paired} `.includes(` ${installed} `);
 }
 
 export interface BrowserConnection {
@@ -57,17 +64,13 @@ export interface BrowserEnvironmentHosts {
 const legacyHostIdentity = (host: ExternalBrowserHostSummary) =>
   `${host.label}\n${host.browserName}\n${host.os}`;
 
-const hostIdentity = (host: ExternalBrowserHostSummary) =>
-  host.browserId ?? legacyHostIdentity(host);
-
 const matchLocalSource = (
   sources: ReadonlyArray<BrowserImportSource>,
   host: ExternalBrowserHostSummary,
 ): BrowserImportSource | undefined => {
-  const byName = sources.find((source) => isSameBrowser(source.name, host.browserName));
-  if (byName !== undefined || host.appName === undefined) return byName;
-  const appName = host.appName;
-  return sources.find((source) => isSameBrowser(source.name, appName));
+  const name = browserWords(host.browserName);
+  const exact = name === "" ? undefined : sources.find((s) => browserWords(s.name) === name);
+  return exact ?? sources.find((s) => isSameBrowser(s.name, host.appName ?? host.browserName));
 };
 
 /**
@@ -132,11 +135,25 @@ export function groupBrowsers(
     };
   });
 
+  const uniqueIdByLegacy = new Map<string, string | null>();
+  for (const { environmentId, hosts } of environments) {
+    for (const host of hosts) {
+      if (isClaimed(environmentId, host) || host.browserId === undefined) continue;
+      const legacy = legacyHostIdentity(host);
+      const prev = uniqueIdByLegacy.get(legacy);
+      uniqueIdByLegacy.set(
+        legacy,
+        prev === undefined || prev === host.browserId ? host.browserId : null,
+      );
+    }
+  }
+
   const others = new Map<string, BrowserEntry>();
   for (const { environmentId, hosts } of environments) {
     for (const host of hosts) {
       if (isClaimed(environmentId, host)) continue;
-      const key = `host:${hostIdentity(host)}`;
+      const legacy = legacyHostIdentity(host);
+      const key = `host:${host.browserId ?? uniqueIdByLegacy.get(legacy) ?? legacy}`;
       const entry = others.get(key);
       others.set(key, {
         key,
