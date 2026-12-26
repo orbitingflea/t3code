@@ -68,13 +68,15 @@ export function pruneRecordKeys<T>(
   record: Readonly<Record<string, T>>,
   liveIds: ReadonlyMap<TreeNodeId, unknown>,
 ): Readonly<Record<string, T>> {
-  let changed = false;
-  const next: Record<string, T> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (liveIds.has(key as TreeNodeId)) next[key] = value;
-    else changed = true;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key) || liveIds.has(key as TreeNodeId)) continue;
+    const next: Record<string, T> = {};
+    for (const [entryKey, value] of Object.entries(record)) {
+      if (liveIds.has(entryKey as TreeNodeId)) next[entryKey] = value;
+    }
+    return next;
   }
-  return changed ? next : record;
+  return record;
 }
 
 function updateScopeState(
