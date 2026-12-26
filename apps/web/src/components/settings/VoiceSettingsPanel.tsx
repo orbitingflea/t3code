@@ -1830,8 +1830,7 @@ export function VoiceSettingsPanel() {
           <ServerModelDictationSummary
             key={destination.environmentId}
             environmentId={destination.environmentId}
-            projectId={project?.id ?? null}
-            projectName={project?.title ?? null}
+            project={project ?? null}
           />
         ) : null}
         {prepared ? (

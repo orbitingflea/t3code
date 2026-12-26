@@ -4,7 +4,12 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
@@ -718,4 +723,73 @@ it("keeps Refresh microphones live while a project is selected", async () => {
   const refresh = screen.getByRole("button", { name: "Refresh microphones" });
   await expect.element(refresh).toBeInTheDocument();
   expect(refresh.element().closest("[inert]")).toBeNull();
+});
+
+it("scopes server-model Test model project context to the destination environment", async () => {
+  const destinationEnvironmentId = EnvironmentId.make("voice-server-dest");
+  const otherEnvironmentId = EnvironmentId.make("voice-server-other");
+  const otherProjectId = ProjectId.make("project-other");
+  const sameProjectId = ProjectId.make("project-dest");
+  const now = IsoDateTime.make("2026-12-25T00:00:00.000Z");
+  const makeMember = (environmentId: EnvironmentId, id: ProjectId, title: string) => ({
+    environmentId,
+    id,
+    title: TrimmedNonEmptyString.make(title),
+    workspaceRoot: TrimmedNonEmptyString.make(`/workspace/${id}`),
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: now,
+    updatedAt: now,
+    physicalProjectKey: `${environmentId}:${id}`,
+    environmentLabel: environmentId,
+  });
+  let activeMember = makeMember(otherEnvironmentId, otherProjectId, "Other project");
+
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: destinationEnvironmentId,
+    label: "Server model via Dest",
+    grantId: "test",
+    prepared: null,
+    serverModel: true,
+    serverModelSettings: null,
+    serverModelProviders: null,
+  }));
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return {
+      ...context,
+      target: {
+        environmentId: activeMember.environmentId,
+        label: activeMember.title,
+        projectId: activeMember.id,
+      } as typeof context.target,
+      scope: {
+        ...context.scope,
+        kind: "project",
+        members: [activeMember],
+      } as typeof context.scope,
+    };
+  });
+  const speechMock = vi.mocked(useEnvironmentSpeechInput);
+  speechMock.mockClear();
+
+  const panel = () => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>
+  );
+  await using screen = await render(panel());
+  expect(speechMock.mock.lastCall?.[0]).toMatchObject({
+    environmentId: destinationEnvironmentId,
+    projectId: null,
+    projectName: null,
+  });
+
+  activeMember = makeMember(destinationEnvironmentId, sameProjectId, "Dest project");
+  await screen.rerender(panel());
+  expect(speechMock.mock.lastCall?.[0]).toMatchObject({
+    environmentId: destinationEnvironmentId,
+    projectId: sameProjectId,
+    projectName: "Dest project",
+  });
 });
