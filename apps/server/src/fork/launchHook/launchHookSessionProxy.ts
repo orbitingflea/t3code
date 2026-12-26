@@ -165,6 +165,19 @@ type RotationTrigger =
       readonly reason: string;
     };
 
+type Step4Signal =
+  | {
+      readonly _tag: "usage_limit";
+      readonly trigger: Extract<RotationTrigger, { readonly kind: "usage_limit" }>;
+    }
+  | { readonly _tag: "stream_closed" };
+
+interface Step4State {
+  readonly expectedGeneration: number;
+  readonly signal: Deferred.Deferred<Step4Signal>;
+  usageLimitDeferred: boolean;
+}
+
 type RolloverPhase =
   | { readonly _tag: "idle" }
   | {
@@ -179,6 +192,7 @@ type RolloverPhase =
       readonly fromGeneration: number;
       readonly abort: Deferred.Deferred<void>;
       readonly done: Deferred.Deferred<void>;
+      readonly step4?: Step4State;
     };
 
 const IDLE_ROLLOVER: RolloverPhase = { _tag: "idle" };
@@ -366,6 +380,28 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     const hasPendingRestartForCurrentLease = () => matchesLease(pendingRestart, currentPrepared());
     const isRolloverActive = (turn: ActiveProxyTurn | null = activeTurn) =>
       turn !== null && turn.rollover._tag !== "idle";
+    const step4ForGeneration = (
+      turn: ActiveProxyTurn | null,
+      gen: number,
+    ): Step4State | undefined =>
+      turn !== null &&
+      turn.rollover._tag === "swapping" &&
+      turn.rollover.step4?.expectedGeneration === gen
+        ? turn.rollover.step4
+        : undefined;
+    const isRolloverSuppressingGeneration = (turn: ActiveProxyTurn | null, gen: number) =>
+      turn !== null &&
+      ((turn.rollover._tag !== "idle" && turn.rollover.fromGeneration === gen) ||
+        step4ForGeneration(turn, gen)?.usageLimitDeferred === true);
+
+    const endOrFailProxyStream = (
+      exit: Exit.Exit<void, ProviderAdapter.ProviderAdapterError>,
+    ): Effect.Effect<void> =>
+      Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+        ? Effect.sync(() => {
+            Queue.offerUnsafe(proxyEvents, { type: "fail", cause: exit.cause });
+          })
+        : Queue.end(proxyEvents).pipe(Effect.ignore);
 
     const emitEvent = (event: ProviderAdapter.ProviderAdapterEvent): Effect.Effect<void> =>
       Effect.sync(() => {
@@ -762,7 +798,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
           if (event.type === "provider_session.updated") {
             lastProviderSessionSnapshot = event.providerSession;
-            if (isRolloverActive() && event.providerSession.status === "stopped") {
+            if (
+              isRolloverSuppressingGeneration(activeTurn, gen) &&
+              event.providerSession.status === "stopped"
+            ) {
               return;
             }
             yield* emitEvent(event);
@@ -784,7 +823,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           const turn = activeTurn;
           if (
             options.driver === "antigravity" &&
-            (hasPendingRestartForCurrentLease() || isRolloverActive(turn)) &&
+            (hasPendingRestartForCurrentLease() || isRolloverSuppressingGeneration(turn, gen)) &&
             isSpuriousAntigravityProxyAuthEvent(event)
           ) {
             return;
@@ -816,7 +855,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 event.providerTurn.status === "failed" ||
                 ((event.providerTurn.status === "interrupted" ||
                   event.providerTurn.status === "cancelled") &&
-                  turn.rollover._tag === "interrupting")
+                  turn.rollover._tag === "interrupting" &&
+                  turn.rollover.fromGeneration === gen)
               ) {
                 // Hold terminal provider_turn.updated until turn.terminal clarifies whether we roll over.
                 turn.heldTerminalProviderTurnEvent = event;
@@ -919,7 +959,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               yield* clearActiveTurn(turn);
             });
 
-            if (turn.rollover._tag === "interrupting") {
+            if (turn.rollover._tag === "interrupting" && turn.rollover.fromGeneration === gen) {
               const { settled } = turn.rollover;
               if (event.status === "completed") {
                 yield* emitRootTerminal;
@@ -942,8 +982,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             const cannotReplayBrokenResume =
               turn.startedViaResume && (event.threadDisposition === "broken" || !hasKnownNativeId);
 
-            const shouldAutoContinueUsageLimit =
-              turn.rollover._tag === "idle" &&
+            const eligibleForUsageLimitRollover =
               !turn.isCompact &&
               !turn.userInterruptRequested &&
               !cannotReplayBrokenResume &&
@@ -952,7 +991,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               event.failure.class === "usage_limit" &&
               event.failure.code !== "no_available_account";
 
-            if (shouldAutoContinueUsageLimit) {
+            if (eligibleForUsageLimitRollover && turn.rollover._tag === "idle") {
               const started = yield* startRotation(turn, gen, {
                 kind: "usage_limit",
                 failure: event.failure,
@@ -963,6 +1002,25 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 discardHeldTerminalProviderTurnForRollover(turn);
                 return;
               }
+            }
+
+            const step4 = step4ForGeneration(turn, gen);
+            if (eligibleForUsageLimitRollover && step4 !== undefined && !step4.usageLimitDeferred) {
+              step4.usageLimitDeferred = true;
+              discardHeldTerminalProviderTurnForRollover(turn);
+              Deferred.doneUnsafe(
+                step4.signal,
+                Exit.succeed({
+                  _tag: "usage_limit",
+                  trigger: {
+                    kind: "usage_limit",
+                    failure: event.failure,
+                    promptDropped: event.promptDropped === true,
+                    threadDisposition: event.threadDisposition,
+                  },
+                }),
+              );
+              return;
             }
 
             yield* emitRootTerminal;
@@ -977,8 +1035,22 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           Effect.gen(function* () {
             if (closed || gen !== generation) return;
             const turn = activeTurn;
-            if (turn !== null && turn.rollover._tag === "swapping") return;
-            if (turn !== null && turn.rollover._tag === "interrupting") {
+            if (
+              turn !== null &&
+              turn.rollover._tag === "swapping" &&
+              turn.rollover.fromGeneration === gen
+            ) {
+              return;
+            }
+            const step4 = step4ForGeneration(turn, gen);
+            if (step4?.usageLimitDeferred === true) {
+              return;
+            }
+            if (
+              turn !== null &&
+              turn.rollover._tag === "interrupting" &&
+              turn.rollover.fromGeneration === gen
+            ) {
               Deferred.doneUnsafe(turn.rollover.settled, Exit.succeed({ _tag: "stream_closed" }));
               return;
             }
@@ -986,10 +1058,9 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               yield* flushHeldTerminalProviderTurn(turn);
               yield* clearActiveTurn(turn);
             }
-            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-              Queue.offerUnsafe(proxyEvents, { type: "fail", cause: exit.cause });
-            } else {
-              yield* Queue.end(proxyEvents).pipe(Effect.ignore);
+            yield* endOrFailProxyStream(exit);
+            if (step4 !== undefined) {
+              Deferred.doneUnsafe(step4.signal, Exit.succeed({ _tag: "stream_closed" }));
             }
           }),
         ),
@@ -1176,368 +1247,427 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
     const executeRotation = Effect.fn("launchHook.executeRotation")(function* (
       turn: ActiveProxyTurn,
-      expectedGeneration: number,
-      trigger: RotationTrigger,
-      initialPhase: Exclude<RolloverPhase, { readonly _tag: "idle" }>,
+      initialExpectedGeneration: number,
+      initialTrigger: RotationTrigger,
+      initialPhaseArg: Exclude<RolloverPhase, { readonly _tag: "idle" }>,
     ): Effect.fn.Return<boolean> {
       return yield* rotationPermit.withPermit(
         Effect.gen(function* () {
-          if (
-            closed ||
-            activeTurn !== turn ||
-            turn.terminalEmitted ||
-            expectedGeneration !== generation ||
-            turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
-          ) {
-            return false;
-          }
+          let expectedGeneration = initialExpectedGeneration;
+          let trigger = initialTrigger;
+          let initialPhase = initialPhaseArg;
 
-          const finishWithTerminalAndStop = Effect.fnUntraced(function* (
-            outcome:
-              | { readonly status: "interrupted" }
-              | {
-                  readonly status: "failed";
-                  readonly failure: OrchestrationV2ProviderFailure;
-                  readonly threadDisposition?: "reusable" | "broken" | undefined;
-                },
-          ) {
-            yield* emitSyntheticTerminal(turn, outcome);
-            yield* endProxyStreamWithStoppedSession();
-          });
-
-          if (turn.userInterruptRequested && trigger.kind === "usage_limit") {
-            yield* options.launchHook.reportFailure(options.providerSessionId, trigger.failure);
-            options.launchHook.noteReleaseReason(options.providerSessionId, "quota_exhausted");
-            yield* tearDownCurrentInner("quota_exhausted");
-            yield* finishWithTerminalAndStop({ status: "interrupted" });
-            return false;
-          }
-
-          yield* stopSafepointWatcher(turn);
-
-          const raceAbort = <A, E>(
-            effect: Effect.Effect<A, E>,
-          ): Effect.Effect<typeof ABORTED | Exit.Exit<A, E>> =>
-            Effect.raceFirst(
-              Effect.exit(effect),
-              Deferred.await(initialPhase.abort).pipe(Effect.as(ABORTED)),
-            );
-
-          const stoppedSubagents: Array<StoppedLaunchHookSubagent> =
-            options.driver === "antigravity"
-              ? Array.from(turn.nativeSubagents.values())
-                  .filter((subagent) => isOrchestrationV2WorkActive(subagent.status))
-                  .map((subagent) => ({
-                    nativeTaskId: subagent.nativeTaskRef?.nativeId ?? subagent.id,
-                    title: subagent.title,
-                  }))
-              : [];
-
-          let effectiveFailure: OrchestrationV2ProviderFailure | undefined =
-            trigger.kind === "usage_limit" ? trigger.failure : undefined;
-          let settledFailure: OrchestrationV2ProviderFailure | undefined = effectiveFailure;
-          let promptDropped =
-            trigger.kind === "usage_limit"
-              ? trigger.promptDropped
-              : turn.currentInnerProviderTurnId === undefined && !turn.originalPromptPersisted;
-          let threadDisposition: "reusable" | "broken" =
-            trigger.kind === "usage_limit" ? trigger.threadDisposition : "reusable";
-          let releaseReason =
-            trigger.kind === "usage_limit" ? "quota_exhausted" : "credentials_changed";
-
-          // Step 1: For mid-turn restart_required (graceful or deadline), cleanly interrupt the active turn first.
-          if (initialPhase._tag === "interrupting") {
-            const runtime = currentRuntime();
-            const targetProviderTurnId = turn.currentInnerProviderTurnId;
-            if (runtime === null) {
+          while (true) {
+            if (
+              closed ||
+              activeTurn !== turn ||
+              turn.terminalEmitted ||
+              expectedGeneration !== generation ||
+              turn.rolloverCount >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN
+            ) {
               return false;
             }
-            const alreadySettled = yield* Deferred.isDone(initialPhase.settled);
-            if (alreadySettled || targetProviderTurnId !== undefined) {
-              const interruptFiber = alreadySettled
-                ? undefined
-                : yield* Effect.forkIn(
-                    runtime
-                      .interruptTurn({
-                        providerThread: latestProviderThread ?? turn.turnInput.providerThread,
-                        providerTurnId: targetProviderTurnId!,
-                      })
-                      .pipe(Effect.ignore),
-                    options.sessionScope,
-                  );
 
-              const interruptOutcome = yield* raceAbort(
-                Deferred.await(initialPhase.settled).pipe(
-                  Effect.timeoutOrElse({
-                    duration: Duration.millis(interruptTimeoutMs),
-                    orElse: () => Effect.succeed("timeout" as const),
-                  }),
-                ),
-              ).pipe(
-                Effect.ensuring(
-                  interruptFiber === undefined
-                    ? Effect.void
-                    : Fiber.interrupt(interruptFiber).pipe(Effect.forkDetach, Effect.asVoid),
-                ),
+            const finishWithTerminalAndStop = Effect.fnUntraced(function* (
+              outcome:
+                | { readonly status: "interrupted" }
+                | {
+                    readonly status: "failed";
+                    readonly failure: OrchestrationV2ProviderFailure;
+                    readonly threadDisposition?: "reusable" | "broken" | undefined;
+                  },
+            ) {
+              yield* emitSyntheticTerminal(turn, outcome);
+              yield* endProxyStreamWithStoppedSession();
+            });
+
+            if (turn.userInterruptRequested && trigger.kind === "usage_limit") {
+              yield* options.launchHook.reportFailure(options.providerSessionId, trigger.failure);
+              options.launchHook.noteReleaseReason(options.providerSessionId, "quota_exhausted");
+              yield* tearDownCurrentInner("quota_exhausted");
+              yield* finishWithTerminalAndStop({ status: "interrupted" });
+              return false;
+            }
+
+            yield* stopSafepointWatcher(turn);
+
+            const raceAbort = <A, E>(
+              effect: Effect.Effect<A, E>,
+            ): Effect.Effect<typeof ABORTED | Exit.Exit<A, E>> =>
+              Effect.raceFirst(
+                Effect.exit(effect),
+                Deferred.await(initialPhase.abort).pipe(Effect.as(ABORTED)),
               );
 
-              // Check clean inner terminal outcomes (including an already-settled Deferred) before
-              // userInterruptRequested so a clean user interrupt keeps the live session.
-              const polled = yield* Deferred.poll(initialPhase.settled);
-              const settledNow =
-                interruptOutcome !== ABORTED &&
-                Exit.isSuccess(interruptOutcome) &&
-                interruptOutcome.value !== "timeout"
-                  ? interruptOutcome.value
-                  : Option.isSome(polled)
-                    ? yield* polled.value
-                    : undefined;
-              if (
-                settledNow !== undefined &&
-                (settledNow._tag === "completed" || settledNow._tag === "user_interrupted")
-              ) {
+            const stoppedSubagents: Array<StoppedLaunchHookSubagent> =
+              options.driver === "antigravity"
+                ? Array.from(turn.nativeSubagents.values())
+                    .filter((subagent) => isOrchestrationV2WorkActive(subagent.status))
+                    .map((subagent) => ({
+                      nativeTaskId: subagent.nativeTaskRef?.nativeId ?? subagent.id,
+                      title: subagent.title,
+                    }))
+                : [];
+
+            let effectiveFailure: OrchestrationV2ProviderFailure | undefined =
+              trigger.kind === "usage_limit" ? trigger.failure : undefined;
+            let settledFailure: OrchestrationV2ProviderFailure | undefined = effectiveFailure;
+            let promptDropped =
+              trigger.kind === "usage_limit"
+                ? trigger.promptDropped
+                : turn.currentInnerProviderTurnId === undefined && !turn.originalPromptPersisted;
+            let threadDisposition: "reusable" | "broken" =
+              trigger.kind === "usage_limit" ? trigger.threadDisposition : "reusable";
+            let releaseReason =
+              trigger.kind === "usage_limit" ? "quota_exhausted" : "credentials_changed";
+
+            // Step 1: For mid-turn restart_required (graceful or deadline), cleanly interrupt the active turn first.
+            if (initialPhase._tag === "interrupting") {
+              const runtime = currentRuntime();
+              const targetProviderTurnId = turn.currentInnerProviderTurnId;
+              if (runtime === null) {
                 return false;
               }
-              if (interruptOutcome === ABORTED || turn.userInterruptRequested) {
-                options.launchHook.noteReleaseReason(options.providerSessionId, "manual_shutdown");
-                yield* tearDownCurrentInner("manual_shutdown");
-                yield* finishWithTerminalAndStop({ status: "interrupted" });
-                return false;
-              }
-              if (Exit.isFailure(interruptOutcome) || interruptOutcome.value === "timeout") {
-                options.launchHook.noteReleaseReason(options.providerSessionId, releaseReason);
-                yield* tearDownCurrentInner(releaseReason);
-                yield* finishWithTerminalAndStop({
-                  status: "failed",
-                  failure: makeProviderFailure({
-                    class: "provider_error",
-                    retryable: true,
-                    message: "Launch hook rollover timed out while stopping the active turn.",
-                  }),
-                });
-                return false;
-              }
-              const resolved = interruptOutcome.value;
-              if (resolved._tag === "settled") {
-                promptDropped = resolved.event.promptDropped === true || promptDropped;
-                threadDisposition = resolved.event.threadDisposition;
-                if (resolved.event.status === "failed") {
-                  settledFailure = resolved.event.failure;
-                  if (
-                    resolved.event.failure.class === "usage_limit" &&
-                    resolved.event.failure.code !== "no_available_account"
-                  ) {
-                    effectiveFailure = resolved.event.failure;
-                    releaseReason = "quota_exhausted";
+              const alreadySettled = yield* Deferred.isDone(initialPhase.settled);
+              if (alreadySettled || targetProviderTurnId !== undefined) {
+                const interruptFiber = alreadySettled
+                  ? undefined
+                  : yield* Effect.forkIn(
+                      runtime
+                        .interruptTurn({
+                          providerThread: latestProviderThread ?? turn.turnInput.providerThread,
+                          providerTurnId: targetProviderTurnId!,
+                        })
+                        .pipe(Effect.ignore),
+                      options.sessionScope,
+                    );
+
+                const interruptOutcome = yield* raceAbort(
+                  Deferred.await(initialPhase.settled).pipe(
+                    Effect.timeoutOrElse({
+                      duration: Duration.millis(interruptTimeoutMs),
+                      orElse: () => Effect.succeed("timeout" as const),
+                    }),
+                  ),
+                ).pipe(
+                  Effect.ensuring(
+                    interruptFiber === undefined
+                      ? Effect.void
+                      : Fiber.interrupt(interruptFiber).pipe(Effect.forkDetach, Effect.asVoid),
+                  ),
+                );
+
+                // Check clean inner terminal outcomes (including an already-settled Deferred) before
+                // userInterruptRequested so a clean user interrupt keeps the live session.
+                const polled = yield* Deferred.poll(initialPhase.settled);
+                const settledNow =
+                  interruptOutcome !== ABORTED &&
+                  Exit.isSuccess(interruptOutcome) &&
+                  interruptOutcome.value !== "timeout"
+                    ? interruptOutcome.value
+                    : Option.isSome(polled)
+                      ? yield* polled.value
+                      : undefined;
+                if (
+                  settledNow !== undefined &&
+                  (settledNow._tag === "completed" || settledNow._tag === "user_interrupted")
+                ) {
+                  return false;
+                }
+                if (interruptOutcome === ABORTED || turn.userInterruptRequested) {
+                  options.launchHook.noteReleaseReason(
+                    options.providerSessionId,
+                    "manual_shutdown",
+                  );
+                  yield* tearDownCurrentInner("manual_shutdown");
+                  yield* finishWithTerminalAndStop({ status: "interrupted" });
+                  return false;
+                }
+                if (Exit.isFailure(interruptOutcome) || interruptOutcome.value === "timeout") {
+                  options.launchHook.noteReleaseReason(options.providerSessionId, releaseReason);
+                  yield* tearDownCurrentInner(releaseReason);
+                  yield* finishWithTerminalAndStop({
+                    status: "failed",
+                    failure: makeProviderFailure({
+                      class: "provider_error",
+                      retryable: true,
+                      message: "Launch hook rollover timed out while stopping the active turn.",
+                    }),
+                  });
+                  return false;
+                }
+                const resolved = interruptOutcome.value;
+                if (resolved._tag === "settled") {
+                  promptDropped = resolved.event.promptDropped === true || promptDropped;
+                  threadDisposition = resolved.event.threadDisposition;
+                  if (resolved.event.status === "failed") {
+                    settledFailure = resolved.event.failure;
+                    if (
+                      resolved.event.failure.class === "usage_limit" &&
+                      resolved.event.failure.code !== "no_available_account"
+                    ) {
+                      effectiveFailure = resolved.event.failure;
+                      releaseReason = "quota_exhausted";
+                    }
                   }
                 }
               }
             }
-          }
 
-          // Step 2: Report failure / release reason and tear down the old inner scope (strict stop-before-write).
-          turn.rollover = {
-            _tag: "swapping",
-            fromGeneration: expectedGeneration,
-            abort: initialPhase.abort,
-            done: initialPhase.done,
-          };
-          if (effectiveFailure !== undefined) {
-            yield* options.launchHook.reportFailure(options.providerSessionId, effectiveFailure);
-          }
-          options.launchHook.noteReleaseReason(options.providerSessionId, releaseReason);
-
-          const knownProviderThread = latestProviderThread ?? turn.turnInput.providerThread;
-          const knownNativeId = knownProviderThread.nativeThreadRef?.nativeId ?? undefined;
-          const canResumeNativeThread =
-            knownNativeId !== undefined && threadDisposition !== "broken";
-
-          if (turn.startedViaResume && !canResumeNativeThread) {
-            yield* tearDownCurrentInner(releaseReason);
-            yield* finishWithTerminalAndStop({
-              status: "failed",
-              threadDisposition,
-              failure:
-                settledFailure ??
-                makeProviderFailure({
-                  class: "provider_error",
-                  retryable: true,
-                  message:
-                    "Launch hook rollover cannot replay a resumed turn after the native thread became unusable.",
-                }),
-            });
-            return false;
-          }
-
-          if (!canResumeNativeThread) {
-            turn.originalPromptPersisted = false;
-            turn.needsInterruptedContinuationPrompt = false;
-          } else {
-            if (!promptDropped) {
-              turn.originalPromptPersisted = true;
+            // Step 2: Report failure / release reason and tear down the old inner scope (strict stop-before-write).
+            turn.rollover = {
+              _tag: "swapping",
+              fromGeneration: expectedGeneration,
+              abort: initialPhase.abort,
+              done: initialPhase.done,
+            };
+            if (effectiveFailure !== undefined) {
+              yield* options.launchHook.reportFailure(options.providerSessionId, effectiveFailure);
             }
-            if (options.driver === "codex" && trigger.kind !== "usage_limit") {
-              turn.needsInterruptedContinuationPrompt = true;
-            } else if (!promptDropped) {
-              turn.needsInterruptedContinuationPrompt = false;
-            }
-          }
-          const replayOriginalPrompt =
-            !turn.startedViaResume && (!canResumeNativeThread || !turn.originalPromptPersisted);
-          const resumeNativeThreadId = canResumeNativeThread ? knownNativeId : undefined;
-          const resumeItemIdentityVersion =
-            knownProviderThread.nativeMetadata?.itemIdentityVersion === 2 ? 2 : undefined;
+            options.launchHook.noteReleaseReason(options.providerSessionId, releaseReason);
 
-          yield* tearDownCurrentInner(releaseReason);
+            const knownProviderThread = latestProviderThread ?? turn.turnInput.providerThread;
+            const knownNativeId = knownProviderThread.nativeThreadRef?.nativeId ?? undefined;
+            const canResumeNativeThread =
+              knownNativeId !== undefined && threadDisposition !== "broken";
 
-          if (closed || turn.userInterruptRequested) {
-            yield* finishWithTerminalAndStop({ status: "interrupted" });
-            return false;
-          }
-
-          // Step 3: Prepare replacement lease and open replacement inner session using active turn config.
-          const opened = yield* raceAbort(
-            openGeneration({
-              resumeNativeThreadId,
-              resumeItemIdentityVersion,
-              modelSelection: turn.turnInput.modelSelection,
-              cwd: turn.turnInput.runtimePolicy.cwd ?? options.cwd,
-              runtimePolicy: turn.turnInput.runtimePolicy,
-            }),
-          );
-          if (opened === ABORTED || closed || turn.userInterruptRequested) {
-            if (opened !== ABORTED && Exit.isSuccess(opened)) {
-              yield* closeScope(opened.value.innerScope, "manual_shutdown");
-            }
-            yield* finishWithTerminalAndStop({ status: "interrupted" });
-            return false;
-          }
-          if (Exit.isFailure(opened)) {
-            const squashed = Cause.squash(opened.cause);
-            const noAccount = findLaunchHookNoAvailableAccountError(squashed);
-            const failure =
-              noAccount !== undefined
-                ? launchHookNoAvailableAccountFailure(noAccount, yield* DateTime.now)
-                : makeProviderFailure({
-                    cause: squashed,
+            if (turn.startedViaResume && !canResumeNativeThread) {
+              yield* tearDownCurrentInner(releaseReason);
+              yield* finishWithTerminalAndStop({
+                status: "failed",
+                threadDisposition,
+                failure:
+                  settledFailure ??
+                  makeProviderFailure({
                     class: "provider_error",
                     retryable: true,
-                    message: `Launch hook rollover failed to open a replacement ${options.driver} session.`,
-                  });
-            yield* finishWithTerminalAndStop({ status: "failed", failure });
-            return false;
-          }
-
-          const next = opened.value;
-          yield* installGeneration(next);
-
-          // Step 4: Resume (or recreate) the native thread and continue the turn seamlessly inside the same run.
-          turn.rolloverCount += 1;
-          turn.currentProviderTurnOrdinal += 1;
-          turn.currentInnerProviderTurnId = undefined;
-          turn.openForegroundItems.clear();
-          turn.openStreamingItems.clear();
-          turn.pendingRuntimeRequests.clear();
-          turn.pendingSteers.clear();
-          turn.nativeSubagents.clear();
-          turn.heldTerminalProviderTurnEvent = undefined;
-
-          const continueEffect = Effect.gen(function* () {
-            const threadForSegment = canResumeNativeThread
-              ? yield* next.runtime.resumeThread({
-                  providerThread: knownProviderThread,
-                  threadId: turn.turnInput.threadId,
-                  modelSelection: turn.turnInput.modelSelection,
-                  runtimePolicy: turn.turnInput.runtimePolicy,
-                })
-              : yield* next.runtime.ensureThread({
-                  threadId: turn.turnInput.threadId,
-                  ...(turn.turnInput.appThread.title == null
-                    ? {}
-                    : { title: turn.turnInput.appThread.title }),
-                  modelSelection: turn.turnInput.modelSelection,
-                  runtimePolicy: turn.turnInput.runtimePolicy,
-                  providerSessionId: options.providerSessionId,
-                  existingProviderThread: knownProviderThread,
-                  ...(threadDisposition === "broken" ? { forceNewNativeThread: true } : {}),
-                });
-            latestProviderThread = threadForSegment;
-            yield* options.launchHook.observeProviderThread(
-              options.providerSessionId,
-              threadForSegment,
-            );
-            if (!canResumeNativeThread) {
-              yield* emitEvent({
-                type: "provider_thread.updated",
-                driver: options.driver,
-                providerThread: threadForSegment,
-              });
-            }
-
-            if (replayOriginalPrompt) {
-              yield* next.runtime.startTurn({
-                ...turn.turnInput,
-                providerThread: threadForSegment,
-                providerTurnOrdinal: turn.currentProviderTurnOrdinal,
-              });
-            } else if (
-              next.runtime.resumeTurn !== undefined &&
-              !turn.needsInterruptedContinuationPrompt
-            ) {
-              yield* next.runtime.resumeTurn({
-                ...turn.turnInput,
-                providerThread: threadForSegment,
-                providerTurnOrdinal: turn.currentProviderTurnOrdinal,
-                nativeThreadHasTurns: true,
-                messageId: turn.turnInput.message.messageId,
-              });
-            } else {
-              const {
-                resume: _resume,
-                restartContinuationOfRunId: _restartContinuationOfRunId,
-                inlineContextLength: _inlineContextLength,
-                ...baseTurnInput
-              } = turn.turnInput;
-              yield* next.runtime.startTurn({
-                ...baseTurnInput,
-                providerThread: threadForSegment,
-                providerTurnOrdinal: turn.currentProviderTurnOrdinal,
-                nativeThreadHasTurns: true,
-                message: {
-                  ...turn.turnInput.message,
-                  text: buildLaunchHookRolloverPrompt(stoppedSubagents, {
-                    ignoreTurnAbortedNotice: turn.needsInterruptedContinuationPrompt,
+                    message:
+                      "Launch hook rollover cannot replay a resumed turn after the native thread became unusable.",
                   }),
-                  attachments: [],
-                },
               });
+              return false;
             }
-          });
 
-          const continued = yield* raceAbort(continueEffect);
-          if (continued === ABORTED || closed || turn.userInterruptRequested) {
-            options.launchHook.noteReleaseReason(options.providerSessionId, "manual_shutdown");
-            yield* tearDownCurrentInner("manual_shutdown");
-            yield* finishWithTerminalAndStop({ status: "interrupted" });
-            return false;
-          }
-          if (Exit.isFailure(continued)) {
-            const squashed = Cause.squash(continued.cause);
-            options.launchHook.noteReleaseReason(options.providerSessionId, "runtime_error");
-            yield* tearDownCurrentInner("runtime_error");
-            yield* finishWithTerminalAndStop({
-              status: "failed",
-              failure: makeProviderFailure({
-                cause: squashed,
-                class: "provider_error",
-                retryable: true,
-                message: `Launch hook rollover failed to resume the ${options.driver} turn.`,
+            if (!canResumeNativeThread) {
+              turn.originalPromptPersisted = false;
+              turn.needsInterruptedContinuationPrompt = false;
+            } else {
+              if (!promptDropped) {
+                turn.originalPromptPersisted = true;
+              }
+              if (options.driver === "codex" && trigger.kind !== "usage_limit") {
+                turn.needsInterruptedContinuationPrompt = true;
+              } else if (!promptDropped) {
+                turn.needsInterruptedContinuationPrompt = false;
+              }
+            }
+            const replayOriginalPrompt =
+              !turn.startedViaResume && (!canResumeNativeThread || !turn.originalPromptPersisted);
+            const resumeNativeThreadId = canResumeNativeThread ? knownNativeId : undefined;
+            const resumeItemIdentityVersion =
+              knownProviderThread.nativeMetadata?.itemIdentityVersion === 2 ? 2 : undefined;
+
+            yield* tearDownCurrentInner(releaseReason);
+
+            if (closed || turn.userInterruptRequested) {
+              yield* finishWithTerminalAndStop({ status: "interrupted" });
+              return false;
+            }
+
+            // Step 3: Prepare replacement lease and open replacement inner session using active turn config.
+            const opened = yield* raceAbort(
+              openGeneration({
+                resumeNativeThreadId,
+                resumeItemIdentityVersion,
+                modelSelection: turn.turnInput.modelSelection,
+                cwd: turn.turnInput.runtimePolicy.cwd ?? options.cwd,
+                runtimePolicy: turn.turnInput.runtimePolicy,
               }),
-            });
-            return false;
-          }
+            );
+            if (opened === ABORTED || closed || turn.userInterruptRequested) {
+              if (opened !== ABORTED && Exit.isSuccess(opened)) {
+                yield* closeScope(opened.value.innerScope, "manual_shutdown");
+              }
+              yield* finishWithTerminalAndStop({ status: "interrupted" });
+              return false;
+            }
+            if (Exit.isFailure(opened)) {
+              const squashed = Cause.squash(opened.cause);
+              const noAccount = findLaunchHookNoAvailableAccountError(squashed);
+              const failure =
+                noAccount !== undefined
+                  ? launchHookNoAvailableAccountFailure(noAccount, yield* DateTime.now)
+                  : makeProviderFailure({
+                      cause: squashed,
+                      class: "provider_error",
+                      retryable: true,
+                      message: `Launch hook rollover failed to open a replacement ${options.driver} session.`,
+                    });
+              yield* finishWithTerminalAndStop({ status: "failed", failure });
+              return false;
+            }
 
-          return true;
+            const next = opened.value;
+            const step4: Step4State = {
+              expectedGeneration: next.gen,
+              signal: Deferred.makeUnsafe<Step4Signal>(),
+              usageLimitDeferred: false,
+            };
+
+            // Step 4: Resume (or recreate) the native thread and continue the turn seamlessly inside the same run.
+            turn.rolloverCount += 1;
+            turn.currentProviderTurnOrdinal += 1;
+            turn.currentInnerProviderTurnId = undefined;
+            turn.openForegroundItems.clear();
+            turn.openStreamingItems.clear();
+            turn.pendingRuntimeRequests.clear();
+            turn.pendingSteers.clear();
+            turn.nativeSubagents.clear();
+            turn.heldTerminalProviderTurnEvent = undefined;
+            turn.rollover = {
+              _tag: "swapping",
+              fromGeneration: expectedGeneration,
+              abort: initialPhase.abort,
+              done: initialPhase.done,
+              step4,
+            };
+
+            yield* installGeneration(next);
+
+            const continueEffect = Effect.gen(function* () {
+              const threadForSegment = canResumeNativeThread
+                ? yield* next.runtime.resumeThread({
+                    providerThread: knownProviderThread,
+                    threadId: turn.turnInput.threadId,
+                    modelSelection: turn.turnInput.modelSelection,
+                    runtimePolicy: turn.turnInput.runtimePolicy,
+                  })
+                : yield* next.runtime.ensureThread({
+                    threadId: turn.turnInput.threadId,
+                    ...(turn.turnInput.appThread.title == null
+                      ? {}
+                      : { title: turn.turnInput.appThread.title }),
+                    modelSelection: turn.turnInput.modelSelection,
+                    runtimePolicy: turn.turnInput.runtimePolicy,
+                    providerSessionId: options.providerSessionId,
+                    existingProviderThread: knownProviderThread,
+                    ...(threadDisposition === "broken" ? { forceNewNativeThread: true } : {}),
+                  });
+              latestProviderThread = threadForSegment;
+              yield* options.launchHook.observeProviderThread(
+                options.providerSessionId,
+                threadForSegment,
+              );
+              if (!canResumeNativeThread) {
+                yield* emitEvent({
+                  type: "provider_thread.updated",
+                  driver: options.driver,
+                  providerThread: threadForSegment,
+                });
+              }
+
+              if (replayOriginalPrompt) {
+                yield* next.runtime.startTurn({
+                  ...turn.turnInput,
+                  providerThread: threadForSegment,
+                  providerTurnOrdinal: turn.currentProviderTurnOrdinal,
+                });
+              } else if (
+                next.runtime.resumeTurn !== undefined &&
+                !turn.needsInterruptedContinuationPrompt
+              ) {
+                yield* next.runtime.resumeTurn({
+                  ...turn.turnInput,
+                  providerThread: threadForSegment,
+                  providerTurnOrdinal: turn.currentProviderTurnOrdinal,
+                  nativeThreadHasTurns: true,
+                  messageId: turn.turnInput.message.messageId,
+                });
+              } else {
+                const {
+                  resume: _resume,
+                  restartContinuationOfRunId: _restartContinuationOfRunId,
+                  inlineContextLength: _inlineContextLength,
+                  ...baseTurnInput
+                } = turn.turnInput;
+                yield* next.runtime.startTurn({
+                  ...baseTurnInput,
+                  providerThread: threadForSegment,
+                  providerTurnOrdinal: turn.currentProviderTurnOrdinal,
+                  nativeThreadHasTurns: true,
+                  message: {
+                    ...turn.turnInput.message,
+                    text: buildLaunchHookRolloverPrompt(stoppedSubagents, {
+                      ignoreTurnAbortedNotice: turn.needsInterruptedContinuationPrompt,
+                    }),
+                    attachments: [],
+                  },
+                });
+              }
+            });
+
+            const continued = yield* Effect.raceFirst(
+              Effect.exit(continueEffect),
+              Effect.raceFirst(
+                Deferred.await(initialPhase.abort).pipe(Effect.as(ABORTED)),
+                Deferred.await(step4.signal),
+              ),
+            );
+            const polledStep4 = yield* Deferred.poll(step4.signal);
+            const step4Outcome = Option.isSome(polledStep4) ? yield* polledStep4.value : undefined;
+            if (continued === ABORTED || closed || turn.userInterruptRequested) {
+              if (step4Outcome?._tag === "usage_limit") {
+                yield* options.launchHook.reportFailure(
+                  options.providerSessionId,
+                  step4Outcome.trigger.failure,
+                );
+                options.launchHook.noteReleaseReason(options.providerSessionId, "quota_exhausted");
+                yield* tearDownCurrentInner("quota_exhausted");
+              } else {
+                options.launchHook.noteReleaseReason(options.providerSessionId, "manual_shutdown");
+                yield* tearDownCurrentInner("manual_shutdown");
+              }
+              yield* finishWithTerminalAndStop({ status: "interrupted" });
+              return false;
+            }
+            if (step4Outcome?._tag === "usage_limit") {
+              expectedGeneration = next.gen;
+              trigger = step4Outcome.trigger;
+              initialPhase = {
+                _tag: "swapping",
+                fromGeneration: next.gen,
+                abort: initialPhase.abort,
+                done: initialPhase.done,
+              };
+              turn.rollover = initialPhase;
+              continue;
+            }
+            if (step4Outcome?._tag === "stream_closed") {
+              options.launchHook.noteReleaseReason(options.providerSessionId, "runtime_error");
+              yield* tearDownCurrentInner("runtime_error");
+              return false;
+            }
+            if (turn.terminalEmitted) {
+              return false;
+            }
+            if (Exit.isExit(continued) && Exit.isFailure(continued)) {
+              const squashed = Cause.squash(continued.cause);
+              options.launchHook.noteReleaseReason(options.providerSessionId, "runtime_error");
+              yield* tearDownCurrentInner("runtime_error");
+              yield* finishWithTerminalAndStop({
+                status: "failed",
+                failure: makeProviderFailure({
+                  cause: squashed,
+                  class: "provider_error",
+                  retryable: true,
+                  message: `Launch hook rollover failed to resume the ${options.driver} turn.`,
+                }),
+              });
+              return false;
+            }
+
+            return true;
+          }
         }),
       );
     });

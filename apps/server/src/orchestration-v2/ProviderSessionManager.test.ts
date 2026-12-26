@@ -3827,3 +3827,90 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
     );
   }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 closes scope before unblocking reopen when release is interrupted",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const retireEntered = yield* Deferred.make<void>();
+      const retireGate = yield* Deferred.make<void>();
+      const scopeCloseReached = yield* Deferred.make<void>();
+      const scopeCloseGate = yield* Deferred.make<void>();
+      const closeCountsBeforeOpen: Array<number> = [];
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-interrupted-release");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const releaseFiber = yield* manager
+          .releaseUnlessBusy({
+            providerSessionId,
+            reason: "manual_shutdown",
+            ownProviderThreadIds: [],
+            throughRunOrdinal: 0,
+            retireProcess: true,
+          })
+          .pipe(Effect.forkChild);
+
+        yield* Deferred.await(retireEntered);
+
+        const interruptFiber = yield* Fiber.interrupt(releaseFiber).pipe(Effect.forkChild);
+        const reopenFiber = yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.forkScoped);
+
+        yield* Deferred.succeed(retireGate, undefined);
+        yield* Deferred.await(scopeCloseReached);
+
+        assert.strictEqual((yield* Ref.get(state)).openCount, 1);
+
+        yield* Deferred.succeed(scopeCloseGate, undefined);
+        yield* Fiber.join(interruptFiber);
+        yield* Fiber.join(reopenFiber);
+
+        const finalState = yield* Ref.get(state);
+        assert.strictEqual(finalState.closeCount, 1);
+        assert.strictEqual(finalState.openCount, 2);
+        assert.deepEqual(closeCountsBeforeOpen, [0, 1]);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            hangSessionScopeClose: true,
+            scopeCloseReached,
+            scopeCloseGate,
+            beforeOpen: () =>
+              Ref.get(state).pipe(
+                Effect.tap((snapshot) =>
+                  Effect.sync(() => {
+                    closeCountsBeforeOpen.push(snapshot.closeCount);
+                  }),
+                ),
+                Effect.asVoid,
+              ),
+            runtime: {
+              waitForCloseBeforeReopen: true,
+              retireProcess: Deferred.succeed(retireEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(retireGate)),
+              ),
+            },
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);

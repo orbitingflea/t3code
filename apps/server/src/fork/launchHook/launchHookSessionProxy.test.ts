@@ -5287,4 +5287,223 @@ rl.on("close", () => process.exit(0));
         }
       }),
   );
+
+  it.effect(
+    "scopes swapping suppression to fromGeneration and defers Step-4 usage_limit rollovers",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const instanceId = ProviderInstanceId.make("codex-default");
+        const threadId = ThreadId.make("thread-step4-swapping-scope");
+        const providerSessionId = ProviderSessionId.make("psess-step4-swapping-scope");
+        const providerThreadId = ProviderThreadId.make("pth-step4-swapping-scope");
+        const pThread = makeProviderThread({
+          driver,
+          instanceId,
+          threadId,
+          providerSessionId,
+          providerThreadId,
+          nativeId: "native-step4-scope",
+        });
+
+        // 1. Replacement stream closing during Step 4 (even if startTurn hangs) forwards stopped and ends proxyEvents.
+        {
+          const rig = makeFakeCoordinatorRig();
+          const attemptId = RunAttemptId.make("attempt-step4-eof");
+          const turn1Id = ProviderTurnId.make("pturn-step4-eof-1");
+          const emit = makeProxyEvents({ driver, threadId, providerThreadId, attemptId });
+          const gen2ForwarderExited = yield* Deferred.make<void>();
+          const factory = makeFakeInnerFactory({
+            driver,
+            instanceId,
+            providerSessionId,
+            supportsResumeTurn: false,
+            timeline: rig.timeline,
+            onCreated: (handle) => {
+              if (handle.gen === 1) {
+                handle.onStartTurn = () =>
+                  Effect.sync(() => {
+                    emit.turn(handle, turn1Id, "running");
+                    emit.terminal(handle, turn1Id, "failed", {
+                      failure: makeProviderFailure({
+                        class: "usage_limit",
+                        message: "rate limited",
+                        retryable: true,
+                      }),
+                    });
+                  });
+              } else if (handle.gen === 2) {
+                handle.onStartTurn = () =>
+                  Effect.gen(function* () {
+                    Queue.offerUnsafe(handle.events, {
+                      type: "provider_session.updated",
+                      driver,
+                      providerSession: {
+                        ...makeProviderSession(driver, instanceId, providerSessionId),
+                        status: "stopped",
+                      },
+                    });
+                    yield* Queue.end(handle.events).pipe(Effect.ignore);
+                    // Wait until Gen 2's forwarder processes stopped + EOF, then hang to prove Step 4 aborts cleanly.
+                    yield* Deferred.await(gen2ForwarderExited);
+                    return yield* Effect.never;
+                  });
+              }
+            },
+          });
+
+          const wrappedOpenInner: typeof factory.openInnerSession = (args) =>
+            factory.openInnerSession(args).pipe(
+              Effect.map((runtime) =>
+                factory.handles.length === 2
+                  ? {
+                      ...runtime,
+                      events: runtime.events.pipe(
+                        Stream.ensuring(Deferred.succeed(gen2ForwarderExited, undefined)),
+                      ),
+                    }
+                  : runtime,
+              ),
+            );
+
+          const sessionScope = yield* Scope.make();
+          const proxy = yield* openSessionWithLaunchHookRollover({
+            launchHook: rig.coordinator,
+            sessionScope,
+            providerSessionId,
+            threadId,
+            driver,
+            modelSelection: { instanceId, model: "test-model" },
+            cwd: "/tmp/workspace",
+            openInnerSession: wrappedOpenInner,
+          });
+          const streamFiber = yield* Stream.runCollect(proxy.events).pipe(
+            Effect.forkIn(sessionScope),
+          );
+
+          yield* proxy.startTurn(
+            makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            }),
+          );
+
+          const collected = yield* Fiber.join(streamFiber);
+          assert.isTrue(
+            collected.some(
+              (event) =>
+                event.type === "provider_session.updated" &&
+                event.providerSession.status === "stopped",
+            ),
+          );
+          yield* Scope.close(sessionScope, Exit.void);
+        }
+
+        // 2. Replacement hitting usage_limit during Step 4 chains rollover #2 whether startTurn succeeds, fails, or hangs.
+        for (const startTurnOutcome of ["succeed", "fail", "hang"] as const) {
+          const rig = makeFakeCoordinatorRig();
+          const attemptId = RunAttemptId.make(`attempt-step4-limit-${startTurnOutcome}`);
+          const turn1Id = ProviderTurnId.make(`pturn-step4-limit-${startTurnOutcome}-1`);
+          const turn2Id = ProviderTurnId.make(`pturn-step4-limit-${startTurnOutcome}-2`);
+          const turn3Id = ProviderTurnId.make(`pturn-step4-limit-${startTurnOutcome}-3`);
+          const emit = makeProxyEvents({ driver, threadId, providerThreadId, attemptId });
+          const gen2ForwarderExited = yield* Deferred.make<void>();
+          const factory = makeFakeInnerFactory({
+            driver,
+            instanceId,
+            providerSessionId,
+            supportsResumeTurn: false,
+            timeline: rig.timeline,
+            onCreated: (handle) => {
+              if (handle.gen === 1) {
+                handle.onStartTurn = () =>
+                  Effect.sync(() => {
+                    emit.turn(handle, turn1Id, "running");
+                    emit.terminal(handle, turn1Id, "failed", {
+                      failure: makeProviderFailure({
+                        class: "usage_limit",
+                        message: "gen1 rate limited",
+                        retryable: true,
+                      }),
+                    });
+                  });
+              } else if (handle.gen === 2) {
+                handle.onStartTurn = () =>
+                  Effect.gen(function* () {
+                    emit.turn(handle, turn2Id, "running");
+                    emit.turn(handle, turn2Id, "failed");
+                    emit.terminal(handle, turn2Id, "failed", {
+                      failure: makeProviderFailure({
+                        class: "usage_limit",
+                        message: "gen2 immediate 429 during step 4",
+                        retryable: true,
+                      }),
+                    });
+                    yield* Queue.end(handle.events).pipe(Effect.ignore);
+                    // Ensure Gen 2's terminal + EOF are consumed while rollover #1 is still swapping.
+                    yield* Deferred.await(gen2ForwarderExited);
+                    if (startTurnOutcome === "fail") {
+                      return yield* Effect.die("startTurn failed after usage_limit");
+                    }
+                    if (startTurnOutcome === "hang") {
+                      return yield* Effect.never;
+                    }
+                  });
+              } else if (handle.gen === 3) {
+                handle.onStartTurn = () =>
+                  Effect.sync(() => {
+                    emit.turn(handle, turn3Id, "running");
+                    emit.terminal(handle, turn3Id, "completed");
+                  });
+              }
+            },
+          });
+
+          const wrappedOpenInner: typeof factory.openInnerSession = (args) =>
+            factory.openInnerSession(args).pipe(
+              Effect.map((runtime) =>
+                factory.handles.length === 2
+                  ? {
+                      ...runtime,
+                      events: runtime.events.pipe(
+                        Stream.ensuring(Deferred.succeed(gen2ForwarderExited, undefined)),
+                      ),
+                    }
+                  : runtime,
+              ),
+            );
+
+          const sessionScope = yield* Scope.make();
+          const { proxy, observed } = yield* openProxyRig({
+            launchHook: rig.coordinator,
+            sessionScope,
+            providerSessionId,
+            threadId,
+            driver,
+            instanceId,
+            openInnerSession: wrappedOpenInner,
+          });
+          yield* proxy.startTurn(
+            makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            }),
+          );
+          const events = yield* collectUntilMatch(observed, (list) =>
+            list.some((e) => e.type === "turn.terminal"),
+          );
+          const terminals = events.filter((e) => e.type === "turn.terminal");
+          assert.strictEqual(terminals.length, 1);
+          assert.strictEqual(terminals[0]!.status, "completed");
+          assert.strictEqual(factory.handles.length, 3);
+          yield* Scope.close(sessionScope, Exit.void);
+        }
+      }),
+  );
 });
