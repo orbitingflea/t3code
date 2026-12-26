@@ -377,6 +377,39 @@ describe("LiveVoiceSessionController", () => {
       });
     });
     await h2.controller.hangUp();
+
+    const revisit: { rejectFirst: ((error: Error) => void) | null } = { rejectFirst: null };
+    let revisitCalls = 0;
+    const h3 = createHarness({
+      prepareEndpoint: async (environmentId) => {
+        if (environmentId === EnvironmentId.make("env-revisit")) {
+          revisitCalls += 1;
+          if (revisitCalls === 1) {
+            await new Promise<void>((_, reject) => {
+              revisit.rejectFirst = reject;
+            });
+          }
+        }
+        return { earlyChunkSupported: true };
+      },
+    });
+    const a2 = makeTarget("a2", "env-1");
+    const b1 = makeTarget("b1", "env-revisit");
+    const b2 = makeTarget("b2", "env-revisit");
+    await h3.controller.start(a);
+    await h3.controller.retarget(b1);
+    await vi.waitFor(() => expect(revisit.rejectFirst).not.toBeNull());
+    await h3.controller.retarget(a2);
+    await h3.controller.retarget(b2);
+    revisit.rejectFirst?.(new Error("Stale connection reset."));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h3.controller.getSnapshot()).toMatchObject({
+      phase: "listening",
+      target: b2,
+      error: null,
+    });
+    await h3.controller.hangUp();
   });
 
   it("drains final audio on hangUp, keeps speech when draft attach fails, and isolates claim tokens", async () => {
