@@ -276,10 +276,9 @@ class GlobalVoiceSession {
   }
 
   retry(): Promise<void> {
-    const { state } = this.snapshot;
-    if (!this.target || state.phase !== "error") return Promise.resolve();
-    // A fresh recording needs the composer's current model and attachment limits.
-    if (this.target.recordingHandler && !state.retainsRecording) return Promise.resolve();
+    // Attaching a recording needs the composer's current model and attachment limits.
+    if (!this.target || this.target.recordingHandler || this.snapshot.state.phase !== "error")
+      return Promise.resolve();
     return this.start(this.target);
   }
 
@@ -559,7 +558,7 @@ export function useGlobalVoiceInput() {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
-    canRetry: snapshot.rawAudio ? snapshot.state.retainsRecording === true : isAvailable,
+    canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),
