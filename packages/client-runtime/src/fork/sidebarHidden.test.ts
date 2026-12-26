@@ -15,7 +15,12 @@ import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "../state/environm
 import { makeThreadTriageOutbox } from "../state/threadTriageOutbox.ts";
 import { partitionThreadList } from "../state/threadList.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
-import { showHidden, showUnhidden, stripHiddenTagFromOptimisticPin } from "./sidebarHidden.ts";
+import {
+  hideMatchesSeen,
+  showHidden,
+  showUnhidden,
+  stripHiddenTagFromOptimisticPin,
+} from "./sidebarHidden.ts";
 
 const NOW = DateTime.makeUnsafe("2026-12-13T12:00:00.000Z");
 const EARLIER = DateTime.makeUnsafe("2026-12-12T12:00:00.000Z");
@@ -166,8 +171,8 @@ describe("Hide queued offline on a running thread", () => {
     ["gives way to a later pin", running, { ...worked, pinnedAt: NOW }, 0],
     [
       "is sent after a message clears snooze",
-      makeShell({ snoozedUntil: NOW, snoozedAt: EARLIER }),
-      makeShell({ status: "running", itemCount: 1, snoozedUntil: null, snoozedAt: null }),
+      makeShell({ itemCount: 1, snoozedUntil: NOW, snoozedAt: EARLIER }),
+      makeShell({ status: "running", itemCount: 2, snoozedUntil: null, snoozedAt: null }),
       1,
     ],
     [
@@ -175,6 +180,19 @@ describe("Hide queued offline on a running thread", () => {
       running,
       makeShell({ status: "running", itemCount: 2, unsettledAt: NOW }),
       1,
+    ],
+    ["gives way to a later snooze", running, { ...worked, snoozedUntil: NOW, snoozedAt: NOW }, 0],
+    [
+      "gives way to a later remote unhide",
+      makeShell({ itemCount: 1 }),
+      makeShell({ itemCount: 1, unsettledAt: NOW }),
+      0,
+    ],
+    [
+      "gives way to a later remote unsettle",
+      makeShell({ itemCount: 1, settledOverride: "settled", settledAt: EARLIER }),
+      makeShell({ itemCount: 1, settledOverride: "active", unsettledAt: NOW }),
+      0,
     ],
   ] as const)("%s", ([, queued, onReconnect, expectedSends]) =>
     Effect.gen(function* () {
@@ -204,4 +222,36 @@ describe("Hide queued offline on a running thread", () => {
       ),
     ),
   );
+
+  it("accepts a legacy queued Hide seen string with raw timestamps and rejects invalid JSON", () => {
+    const t = DateTime.toEpochMillis(NOW);
+    const legacySeen = JSON.stringify([
+      null,
+      "idle",
+      0,
+      null,
+      null,
+      null,
+      t,
+      t,
+      t,
+      null,
+      [null, null],
+    ]);
+    const liveSeen = JSON.stringify([
+      "run-1",
+      "completed",
+      3,
+      null,
+      null,
+      null,
+      t,
+      t,
+      t,
+      null,
+      [null, null],
+    ]);
+    assert.isTrue(hideMatchesSeen(legacySeen, liveSeen));
+    assert.isFalse(hideMatchesSeen("not-json", liveSeen));
+  });
 });

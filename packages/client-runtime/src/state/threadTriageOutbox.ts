@@ -24,7 +24,7 @@ import {
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
-import { judgedThread, showHidden } from "../fork/sidebarHidden.ts";
+import { hideMatchesSeen, showHidden } from "../fork/sidebarHidden.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -194,8 +194,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           if (
             thread !== undefined &&
             // A change stored before order keys were compared has none, so it matches without them.
-            (seenState(judgedThread(entry.action, thread)) === entry.seen ||
-              seenState(thread, false) === entry.seen) &&
+            (seenState(thread) === entry.seen ||
+              seenState(thread, false) === entry.seen ||
+              (entry.action.type === "hide" && hideMatchesSeen(entry.seen, seenState(thread)))) &&
             applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
           ) {
             let present = false;
@@ -314,7 +315,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               commandId,
               action,
               queuedAt,
-              seen: seenState(judgedThread(action, thread)),
+              seen: seenState(thread),
               attempted: current.some(
                 (entry) =>
                   sameThread(entry) &&
