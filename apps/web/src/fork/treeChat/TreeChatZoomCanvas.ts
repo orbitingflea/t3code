@@ -254,16 +254,11 @@ export function drawTreeChatZoomCanvas(input: {
   ctx.strokeStyle = palette.edge;
   ctx.lineWidth = Math.max(1, Math.min(1.6, z * 1.45)) / Math.max(0.001, z);
   for (const edge of layout.edges) {
-    const sx1 = camera.x + edge.x1 * z;
-    const sy1 = camera.y + edge.y1 * z;
-    const sx2 = camera.x + edge.x2 * z;
-    const sy2 = camera.y + edge.y2 * z;
-    if (
-      Math.max(sx1, sx2) < -40 ||
-      Math.min(sx1, sx2) > width + 40 ||
-      Math.max(sy1, sy2) < -40 ||
-      Math.min(sy1, sy2) > height + 40
-    ) {
+    const sMinX = camera.x + edge.minX * z;
+    const sMaxX = camera.x + edge.maxX * z;
+    const sMinY = camera.y + edge.minY * z;
+    const sMaxY = camera.y + edge.maxY * z;
+    if (sMaxX < -40 || sMinX > width + 40 || sMaxY < -40 || sMinY > height + 40) {
       continue;
     }
     const dimmed = isNodeDimmed(edge.toId);

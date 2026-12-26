@@ -7,6 +7,7 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
 } from "@t3tools/contracts/workflow";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
@@ -16,6 +17,11 @@ import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import {
+  activeWorkflowPaneTab,
+  toggleWorkflowPaneTab,
+  type WorkflowPaneState,
+} from "./workflowPane.logic";
 import { WorkflowInbox } from "./WorkflowInbox";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -307,5 +313,71 @@ describe("WorkflowInbox", () => {
         atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
     expect(press("о", "KeyJ")).toBe(false);
     expect(selectedRow()).toContain("#1 Crash");
+  });
+
+  it("keeps the linked item open when moving to another question in the same run", async () => {
+    setup();
+    await using _ = await desktop();
+    const issueSubject = {
+      kind: "issue",
+      key: "owner/repo#42",
+      address: { projectId: "proj-1", tracker: "github", scope: "owner/repo", key: "42" },
+      title: "Fix crash",
+      url: "https://github.com/owner/repo/issues/42",
+    };
+    state.snapshot = {
+      workflows: [],
+      runs: [{ ...run("a", "#42 Crash"), subject: issueSubject }],
+      questions: [
+        {
+          ...question("a", 1),
+          name: "first",
+          request: { title: "First decision", choices: ["Yes"] },
+        },
+        {
+          ...question("a", 2),
+          name: "second",
+          request: { title: "Second decision", choices: ["Yes"] },
+        },
+      ],
+    };
+
+    function Harness() {
+      const [selectedRunId, setSelectedRunId] = useState<string | null>("a");
+      const [pane, setPane] = useState<WorkflowPaneState>({
+        pane: [{ kind: issueSubject.kind, key: issueSubject.key }],
+      });
+      return (
+        <WorkflowInbox
+          environmentId={environmentId}
+          scope="needs-you"
+          selectedRunId={selectedRunId}
+          runOpen={false}
+          onOpenRunDetail={vi.fn()}
+          onCloseRunDetail={vi.fn()}
+          onOpenRun={vi.fn()}
+          shownTab={activeWorkflowPaneTab(pane)}
+          onOpenReference={(runId, reference) => {
+            setPane((current) =>
+              toggleWorkflowPaneTab(runId === selectedRunId ? current : {}, {
+                kind: reference.kind,
+                key: reference.key,
+              }),
+            );
+            setSelectedRunId(runId);
+          }}
+          onCloseLinked={() => setPane({})}
+          onOpenThread={vi.fn()}
+          onOpenDefinitions={vi.fn()}
+        />
+      );
+    }
+
+    await using screen = await render(<Harness />);
+    await expect.element(screen.getByText("Issue view owner/repo#42")).toBeVisible();
+
+    await userEvent.keyboard("j");
+    await expect.element(screen.getByText("Second decision")).toBeVisible();
+    await expect.element(screen.getByText("Issue view owner/repo#42")).toBeVisible();
   });
 });

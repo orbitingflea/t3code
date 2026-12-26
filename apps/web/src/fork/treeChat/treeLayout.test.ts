@@ -4,9 +4,10 @@ import {
 } from "@t3tools/contracts/fork/treeChatTopology";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { computeTreeLayout, TREE_CARD_WIDTH, TREE_VERTICAL_GAP } from "./treeLayout";
+import { drawTreeChatZoomCanvas } from "./TreeChatZoomCanvas";
 
 const threadId = ThreadId.make("thread-layout-test");
 
@@ -245,6 +246,70 @@ describe("computeTreeLayout", () => {
         pt.y < middleChild.y + middleChild.height - 2,
     );
     expect(hitsMiddleChild).toBe(false);
+
+    // Edge bounds must encompass the full routed path so zoom-canvas culling keeps visible corridors.
+    for (const pt of points) {
+      expect(rightEdge.minX).toBeLessThanOrEqual(pt.x + 1);
+      expect(rightEdge.maxX).toBeGreaterThanOrEqual(pt.x - 1);
+    }
+    const corridorEdge = {
+      ...rightEdge,
+      x1: 0,
+      x2: 0,
+      minX: 0,
+      maxX: 300,
+      y1: 0,
+      y2: 400,
+      minY: 0,
+      maxY: 400,
+    };
+    const stroke = vi.fn();
+    const fakeCtx = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke,
+    } as unknown as CanvasRenderingContext2D;
+    const fakeCanvas = {
+      width: 200,
+      height: 200,
+      getContext: () => fakeCtx,
+    } as unknown as HTMLCanvasElement;
+    // Endpoints at world x=0 map to screen x=-100 (left of -40 cull), while corridor maxX=300 maps to x=200 (on screen).
+    drawTreeChatZoomCanvas({
+      canvas: fakeCanvas,
+      width: 200,
+      height: 200,
+      dpr: 1,
+      layout: {
+        nodes: [],
+        nodeById: new Map(),
+        edges: [corridorEdge],
+        bounds: { minX: 0, minY: 0, maxX: 300, maxY: 400, width: 300, height: 400 },
+      },
+      camera: { x: -100, y: 0, zoom: 1 },
+      doneById: new Map(),
+      hoveredNodeId: null,
+      hideResolved: false,
+      pinnedUnreadIds: new Set(),
+      palette: {
+        card: "#fff",
+        message: "#eee",
+        border: "#ccc",
+        edge: "#999",
+        text: "#111",
+        muted: "#666",
+        live: "#0a0",
+        closed: "#aaa",
+      },
+    });
+    expect(stroke).toHaveBeenCalledOnce();
   });
 
   it("centers symmetric diamond DAG merges under parents and isolates multi-root components", () => {

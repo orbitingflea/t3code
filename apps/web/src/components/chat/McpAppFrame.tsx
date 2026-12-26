@@ -37,7 +37,7 @@ import { Button } from "~/components/ui/button";
 import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { readThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -68,15 +68,22 @@ const PAGE_ACTIVATION_MS = 5_000;
 
 // Frame input does not bubble here. An app can refocus itself, so focus
 // alone cannot exclude activation from input elsewhere in T3.
-let lastPageInputAt = Number.NEGATIVE_INFINITY;
-if (typeof window !== "undefined") {
+const lastPageInputAtByWindow = new WeakMap<Window, number>();
+function watchPageInput(target: Window) {
+  if (lastPageInputAtByWindow.has(target)) return;
   const note = () => {
-    lastPageInputAt = performance.now();
+    lastPageInputAtByWindow.set(target, performance.now());
   };
-  if (navigator.userActivation?.isActive) note();
+  lastPageInputAtByWindow.set(
+    target,
+    target.navigator.userActivation?.isActive ? performance.now() : Number.NEGATIVE_INFINITY,
+  );
   for (const type of ["pointerdown", "pointerup", "touchend", "keydown"] as const) {
-    window.addEventListener(type, note, true);
+    target.addEventListener(type, note, true);
   }
+}
+if (typeof window !== "undefined") {
+  watchPageInput(window);
 }
 
 function saveBlob(blob: Blob, name: string) {
@@ -187,6 +194,7 @@ export function McpAppFrame(props: {
   // Read live values without rebuilding the host and losing the app session.
   const readLive = useStableCallback(() => ({
     navigate,
+    view,
     fromPopout: view !== window,
     openLink,
     theme,
@@ -227,7 +235,7 @@ export function McpAppFrame(props: {
     const next = event.relatedTarget;
     if (
       displayMode === "fullscreen" &&
-      next instanceof Node &&
+      isElementOfAnyWindow(next) &&
       !event.currentTarget.contains(next)
     ) {
       setDisplayMode("inline");
@@ -237,6 +245,8 @@ export function McpAppFrame(props: {
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
     if (appDocument === null) return;
     frameRef.current = frame;
+    const hostWindow = frame.ownerDocument.defaultView ?? readLive().view;
+    watchPageInput(hostWindow);
     const hostContext = (): McpAppHostContext => {
       const current = readLive();
       return {
@@ -247,8 +257,8 @@ export function McpAppFrame(props: {
         containerDimensions:
           current.displayMode === "fullscreen"
             ? {
-                width: frameRef.current?.clientWidth || window.innerWidth,
-                height: frameRef.current?.clientHeight || window.innerHeight,
+                width: frameRef.current?.clientWidth || hostWindow.innerWidth,
+                height: frameRef.current?.clientHeight || hostWindow.innerHeight,
               }
             : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
         platform: isElectron ? "desktop" : "web",
@@ -256,8 +266,8 @@ export function McpAppFrame(props: {
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         userAgent: `t3-code/${APP_VERSION}`,
         deviceCapabilities: {
-          touch: window.matchMedia("(pointer: coarse)").matches,
-          hover: window.matchMedia("(hover: hover)").matches,
+          touch: hostWindow.matchMedia("(pointer: coarse)").matches,
+          hover: hostWindow.matchMedia("(hover: hover)").matches,
         },
         safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         ...(current.toolDefinition === undefined
@@ -268,7 +278,7 @@ export function McpAppFrame(props: {
     // Return inline so approvals stay visible above the app.
     const ask = async (message: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved = await requestConfirmDialog(message, undefined, hostWindow);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -294,6 +304,7 @@ export function McpAppFrame(props: {
         else setNavigatedAway(true);
         setDisplayMode("inline");
       },
+      hostWindow,
     );
     const host = makeMcpAppHost({
       app,
@@ -331,7 +342,10 @@ export function McpAppFrame(props: {
         return result.value;
       },
       openLink: async (url) => {
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+        if (
+          hostWindow.document.activeElement !== frameRef.current ||
+          !hostWindow.navigator.userActivation?.isActive
+        ) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
         const { environmentId } = readLive().props;
@@ -374,15 +388,16 @@ export function McpAppFrame(props: {
         if (result._tag !== "Success") throw commandFailure(result);
       },
       requestDisplayMode: async (mode) => {
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const otherFullscreen = hostWindow.document.querySelector("[data-mcp-app-fullscreen]");
+        const lastInputAt = lastPageInputAtByWindow.get(hostWindow) ?? Number.NEGATIVE_INFINITY;
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
-            document.activeElement !== frameRef.current ||
-            !navigator.userActivation?.isActive ||
-            performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+            hostWindow.document.activeElement !== frameRef.current ||
+            !hostWindow.navigator.userActivation?.isActive ||
+            performance.now() - lastInputAt < PAGE_ACTIVATION_MS ||
             readLive().props.awaitingUser === true ||
-            isConfirmDialogActive() ||
+            isConfirmDialogActive(hostWindow) ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
