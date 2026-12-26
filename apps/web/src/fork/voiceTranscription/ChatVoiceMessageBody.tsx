@@ -1,3 +1,4 @@
+import { trimVoiceTextSegment } from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type {
@@ -192,7 +193,7 @@ export function ChatVoiceMessageBody(props: {
     <div className="flex min-w-0 flex-col gap-1.5" data-voice-message-body="">
       {segments.map((segment) => {
         if (segment.type === "text") {
-          const trimmedText = segment.text.trim();
+          const trimmedText = trimVoiceTextSegment(segment);
           if (trimmedText.length === 0) return null;
           return <div key={`text-${segment.start}`}>{props.renderText(trimmedText)}</div>;
         }
