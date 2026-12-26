@@ -45,6 +45,11 @@ interface RecordedSend {
   readonly input: ThreadManagementService.ThreadManagementSendInput;
 }
 
+const makeTestSqliteLayer = () =>
+  Layer.effectDiscard(Effect.flatMap(SqlClient.SqlClient, ensureTreeChatSchema)).pipe(
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+  );
+
 function makeTestLayer(options?: {
   readonly enabled?: boolean;
   readonly compactions?: ReadonlyArray<
@@ -133,7 +138,7 @@ function makeTestLayer(options?: {
           }),
         );
 
-  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+  const sqliteLayer = makeTestSqliteLayer();
   const serviceLayer = TreeChatService.layerWithOptions({
     isEnabled: () => options?.enabled ?? true,
   }).pipe(
@@ -775,7 +780,7 @@ it.effect(
     let exitCode = 0;
 
     const codexInstanceId = ProviderInstanceId.make("codex");
-    const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+    const sqliteLayer = makeTestSqliteLayer();
     const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
       getThreadShell: (id) =>
         Effect.succeed({
@@ -1396,4 +1401,111 @@ it.effect(
       expect((yield* service.getTree(ThreadId.make("thread-tree-draft-read"))).nodes).toEqual([]);
     }).pipe(Effect.provide(makeTestLayer({ enabled: true, deletedThreads, archivedThreads })));
   },
+);
+
+it.effect(
+  "enforces consolidated edit guards, idempotent consolidateSubtree, updated_seq latestSeq, expand editedFromId cleanup, and cycle-safe summary deletion",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* TreeChatService.TreeChatService;
+      const sql = yield* SqlClient.SqlClient;
+      const postUser = (
+        parentIds: ReadonlyArray<TreeNodeId>,
+        text: string,
+        clientRequestId: string,
+        editedFromId?: TreeNodeId,
+      ) =>
+        s.postUserNode({
+          threadId,
+          parentIds,
+          text,
+          clientRequestId,
+          ...(editedFromId === undefined ? {} : { editedFromId }),
+        });
+      const postAsst = (parentIds: ReadonlyArray<TreeNodeId>, text: string) =>
+        s.postAssistantNode({ threadId, parentIds, text });
+      const nodesById = () =>
+        s
+          .getTree(threadId)
+          .pipe(Effect.map((snap) => new Map(snap.nodes.map((n) => [n.id, n] as const))));
+
+      const root = yield* postUser([], "Root", "cf-root");
+      const branch = yield* postUser([root.node.id], "Branch question", "cf-branch");
+      const leaf = yield* postAsst([branch.node.id], "Branch answer");
+
+      const cons1 = yield* s.consolidateSubtree({
+        threadId,
+        rootNodeId: branch.node.id,
+        text: "Summary",
+        clientRequestId: "cf-cons",
+      });
+      const cons2 = yield* s.consolidateSubtree({
+        threadId,
+        rootNodeId: branch.node.id,
+        text: "Summary",
+        clientRequestId: "cf-cons",
+      });
+      expect([cons2.node.id, cons2.hiddenIds, cons2.latestSeq]).toEqual([
+        cons1.node.id,
+        cons1.hiddenIds,
+        cons1.latestSeq,
+      ]);
+
+      expect(
+        (yield* Effect.flip(
+          s.editUserNode({
+            threadId,
+            nodeId: branch.node.id,
+            text: "No",
+            clientRequestId: "cf-eu",
+          }),
+        )).code,
+      ).toBe("invalid_request");
+      expect(
+        (yield* Effect.flip(s.editNode({ threadId, nodeId: leaf.node.id, text: "No" }))).code,
+      ).toBe("invalid_request");
+
+      const followUp = yield* postAsst([cons1.node.id], "Follow-up");
+      const sibling = yield* postUser([root.node.id], "Sibling", "cf-sib", cons1.node.id);
+      yield* sql`
+        UPDATE fork_tree_chat_nodes SET edited_from_id = ${cons1.node.id}
+        WHERE thread_id = ${threadId} AND id = ${branch.node.id}
+      `;
+      yield* s.expandConsolidated({ threadId, nodeId: cons1.node.id });
+      const expanded = yield* nodesById();
+      expect(expanded.get(branch.node.id)?.editedFromId).toBeNull();
+      expect(expanded.get(sibling.node.id)?.editedFromId).toBe(branch.node.id);
+      expect(expanded.get(followUp.node.id)?.parents).toEqual([branch.node.id]);
+
+      const cons3 = yield* s.consolidateSubtree({
+        threadId,
+        rootNodeId: branch.node.id,
+        text: "Summary 2",
+      });
+      const afterCons3 = yield* postAsst([cons3.node.id], "After summary 2");
+      yield* sql`
+        UPDATE fork_tree_chat_nodes SET parents_json = ${JSON.stringify([afterCons3.node.id])}
+        WHERE thread_id = ${threadId} AND id = ${branch.node.id}
+      `;
+      yield* s.deleteNodes({ threadId, nodeIds: [cons3.node.id], cascade: false });
+      const afterDelete = yield* nodesById();
+      expect(afterDelete.get(afterCons3.node.id)?.parents).toEqual([root.node.id]);
+      expect(afterDelete.get(branch.node.id)?.consolidatedById).toBeUndefined();
+
+      const agentEdited = yield* s.editNode({ threadId, nodeId: root.node.id, text: "Root v2" });
+      const userEdited = yield* s.editUserNode({
+        threadId,
+        nodeId: root.node.id,
+        text: "Root v3",
+        clientRequestId: "cf-ue",
+      });
+      expect(userEdited.node.updatedSeq).toBe(agentEdited.node.updatedSeq);
+
+      yield* sql`DELETE FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}`;
+      yield* sql`
+        UPDATE fork_tree_chat_nodes SET updated_seq = 99
+        WHERE thread_id = ${threadId} AND id = ${root.node.id}
+      `;
+      expect((yield* s.getTree(threadId)).latestSeq).toBe(99);
+    }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
 );

@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
@@ -43,6 +44,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
 import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
+import { ensureTreeChatSchema } from "./TreeChatStore.ts";
 
 const environmentId = EnvironmentId.make("env-tree-mcp");
 const projectId = ProjectId.make("proj-tree-mcp");
@@ -121,7 +123,9 @@ function makeToolkitLayer(
       }),
   });
 
-  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+  const sqliteLayer = Layer.effectDiscard(
+    Effect.flatMap(SqlClient.SqlClient, ensureTreeChatSchema),
+  ).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })));
   const baseServices = Layer.mergeAll(
     sqliteLayer,
     Layer.mock(ProjectService)({

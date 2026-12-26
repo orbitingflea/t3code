@@ -7,20 +7,21 @@ export interface TreeChatGraphNode {
   readonly editedFromId: TreeNodeId | null;
   readonly seq: number;
   readonly consolidatedById?: TreeNodeId | null | undefined;
+  readonly consolidatedFromIds?: ReadonlyArray<TreeNodeId> | undefined;
 }
 
-export interface TreeChatGraphError {
+interface TreeChatGraphError {
   readonly code: "not_found" | "invalid_request";
   readonly message: string;
 }
 
-export interface RewiredTreeChatNode {
+interface RewiredTreeChatNode {
   readonly id: TreeNodeId;
   readonly parents: ReadonlyArray<TreeNodeId>;
   readonly editedFromId: TreeNodeId | null;
 }
 
-export type TreeChatGraphResult<T> =
+type TreeChatGraphResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: TreeChatGraphError };
 
@@ -35,18 +36,24 @@ export function sameParentList(
   return true;
 }
 
-function collectDescendantIds(
-  nodes: ReadonlyArray<Pick<TreeChatGraphNode, "id" | "parents">>,
-  rootId: TreeNodeId,
-): Set<TreeNodeId> {
+function buildChildrenByParent(
+  entries: Iterable<readonly [TreeNodeId, ReadonlyArray<TreeNodeId>]>,
+): Map<TreeNodeId, Array<TreeNodeId>> {
   const childrenByParent = new Map<TreeNodeId, Array<TreeNodeId>>();
-  for (const node of nodes) {
-    for (const parentId of node.parents) {
+  for (const [childId, parents] of entries) {
+    for (const parentId of parents) {
       const list = childrenByParent.get(parentId) ?? [];
-      list.push(node.id);
+      list.push(childId);
       childrenByParent.set(parentId, list);
     }
   }
+  return childrenByParent;
+}
+
+function collectDescendants(
+  childrenByParent: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>,
+  rootId: TreeNodeId,
+): Set<TreeNodeId> {
   const visited = new Set<TreeNodeId>([rootId]);
   const stack: Array<TreeNodeId> = [rootId];
   while (stack.length > 0) {
@@ -59,6 +66,23 @@ function collectDescendantIds(
     }
   }
   return visited;
+}
+
+function resolveRestoredSummaryRoot(
+  summaryId: TreeNodeId,
+  deletedSet: ReadonlySet<TreeNodeId>,
+  nodeById: ReadonlyMap<TreeNodeId, TreeChatGraphNode>,
+): TreeNodeId | null {
+  let currentId: TreeNodeId | undefined = summaryId;
+  const seen = new Set<TreeNodeId>();
+  while (currentId !== undefined && !seen.has(currentId)) {
+    seen.add(currentId);
+    const rootId: TreeNodeId | undefined = nodeById.get(currentId)?.consolidatedFromIds?.[0];
+    if (rootId === undefined || !nodeById.has(rootId)) return null;
+    if (!deletedSet.has(rootId)) return rootId;
+    currentId = rootId;
+  }
+  return null;
 }
 
 export function resolveEditedParents(input: {
@@ -130,7 +154,10 @@ export function resolveEditedParents(input: {
       }
     }
 
-    const descendants = collectDescendantIds(input.nodes, input.nodeId);
+    const descendants = collectDescendants(
+      buildChildrenByParent(input.nodes.map((node) => [node.id, node.parents] as const)),
+      input.nodeId,
+    );
     for (const parentId of parentsToValidate) {
       if (descendants.has(parentId)) {
         return {
@@ -156,17 +183,16 @@ export function resolveEditedParents(input: {
 
 function collectNearestSurvivingAncestors(
   startDeletedId: TreeNodeId,
+  targetNodeId: TreeNodeId,
   deletedSet: ReadonlySet<TreeNodeId>,
+  nodeById: ReadonlyMap<TreeNodeId, TreeChatGraphNode>,
   parentsById: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>,
+  liveChildrenByParent: Map<TreeNodeId, Array<TreeNodeId>>,
 ): ReadonlyArray<TreeNodeId> {
   const result: Array<TreeNodeId> = [];
   const seenResult = new Set<TreeNodeId>();
-  const visitedDeleted = new Set<TreeNodeId>([startDeletedId]);
-  const stack: Array<TreeNodeId> = [];
-  const startParents = parentsById.get(startDeletedId) ?? [];
-  for (let index = startParents.length - 1; index >= 0; index -= 1) {
-    stack.push(startParents[index]!);
-  }
+  const visitedDeleted = new Set<TreeNodeId>();
+  const stack: Array<TreeNodeId> = [startDeletedId];
 
   while (stack.length > 0) {
     const current = stack.pop()!;
@@ -180,6 +206,22 @@ function collectNearestSurvivingAncestors(
     }
     if (visitedDeleted.has(current)) continue;
     visitedDeleted.add(current);
+    const restoredRoot = resolveRestoredSummaryRoot(current, deletedSet, nodeById);
+    if (
+      restoredRoot !== null &&
+      !collectDescendants(liveChildrenByParent, targetNodeId).has(restoredRoot)
+    ) {
+      if (!seenResult.has(restoredRoot)) {
+        seenResult.add(restoredRoot);
+        result.push(restoredRoot);
+        const children = liveChildrenByParent.get(restoredRoot) ?? [];
+        if (!children.includes(targetNodeId)) {
+          children.push(targetNodeId);
+          liveChildrenByParent.set(restoredRoot, children);
+        }
+      }
+      continue;
+    }
     const nextParents = parentsById.get(current) ?? [];
     for (let index = nextParents.length - 1; index >= 0; index -= 1) {
       stack.push(nextParents[index]!);
@@ -241,19 +283,13 @@ export function planTreeChatDeletion(input: {
   }
 
   const deletedSet = new Set<TreeNodeId>(dedupedTargetIds);
+  const childrenByParent = buildChildrenByParent(parentsById);
 
   if (input.cascade) {
-    const childrenByParent = new Map<TreeNodeId, Array<TreeNodeId>>();
     const hiddenBySummary = new Map<TreeNodeId, Array<TreeNodeId>>();
     const remainingParents = new Map<TreeNodeId, number>();
     for (const node of sortedNodes) {
-      const validParents = parentsById.get(node.id) ?? [];
-      remainingParents.set(node.id, validParents.length);
-      for (const parentId of validParents) {
-        const children = childrenByParent.get(parentId) ?? [];
-        children.push(node.id);
-        childrenByParent.set(parentId, children);
-      }
+      remainingParents.set(node.id, (parentsById.get(node.id) ?? []).length);
       if (node.consolidatedById) {
         const hidden = hiddenBySummary.get(node.consolidatedById) ?? [];
         hidden.push(node.id);
@@ -302,7 +338,14 @@ export function planTreeChatDeletion(input: {
       if (!deletedSet.has(parentId)) {
         appendParent(parentId);
       } else if (!input.cascade) {
-        const ancestors = collectNearestSurvivingAncestors(parentId, deletedSet, parentsById);
+        const ancestors = collectNearestSurvivingAncestors(
+          parentId,
+          node.id,
+          deletedSet,
+          nodeById,
+          parentsById,
+          childrenByParent,
+        );
         for (const ancestorId of ancestors) {
           appendParent(ancestorId);
         }

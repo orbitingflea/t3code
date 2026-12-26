@@ -330,7 +330,24 @@ const readNodeWrite = Effect.fn("TreeChatStore.readNodeWrite")(function* (
   return { node: node!, latestSeq, changed } satisfies TreeChatNodeWrite;
 });
 
-export interface InsertTreeChatNodeInput {
+const requireUnconsolidated = (row: TreeChatNodeRow, action: "editing" | "deleting") =>
+  row.consolidated_by_id === null
+    ? Effect.void
+    : treeChatInvalid(
+        `Expand consolidated card ${row.consolidated_by_id} before ${action} ${row.id}.`,
+      );
+
+const rowsToGraphNodes = (rows: ReadonlyArray<TreeChatNodeRow>) =>
+  rows.map((row) => ({
+    id: TreeNodeId.make(row.id),
+    parents: parseNodeIdsJson(row.parents_json),
+    editedFromId: nullableNodeId(row.edited_from_id),
+    seq: row.seq,
+    consolidatedById: nullableNodeId(row.consolidated_by_id),
+    consolidatedFromIds: parseNodeIdsJson(row.consolidated_from_json),
+  }));
+
+interface InsertTreeChatNodeInput {
   readonly id: TreeNodeId;
   readonly threadId: ThreadId;
   readonly parents: ReadonlyArray<TreeNodeId>;
@@ -388,7 +405,7 @@ export const getTreeChatLatestSeq = Effect.fn("TreeChatStore.getLatestSeq")(func
   const rows = yield* sql<{ readonly latest_seq: number }>`
     SELECT MAX(val) AS latest_seq
     FROM (
-      SELECT COALESCE(MAX(seq), 0) AS val
+      SELECT COALESCE(MAX(CASE WHEN updated_seq > seq THEN updated_seq ELSE seq END), 0) AS val
       FROM fork_tree_chat_nodes
       WHERE thread_id = ${threadId}
       UNION ALL
@@ -531,6 +548,7 @@ export const updateTreeChatUserNode = Effect.fn("TreeChatStore.updateUserNode")(
   if (row.role !== "user") {
     return yield* treeChatInvalid(`Tree Chat card ${input.nodeId} is not a user card.`);
   }
+  yield* requireUnconsolidated(row, "editing");
   yield* sql`
     UPDATE fork_tree_chat_nodes SET text = ${text}
     WHERE thread_id = ${input.threadId} AND id = ${input.nodeId}
@@ -570,6 +588,7 @@ export const updateTreeChatNode = Effect.fn("TreeChatStore.updateNode")(function
   }
 
   const row = yield* requireNodeRow(sql, input.threadId, input.nodeId);
+  yield* requireUnconsolidated(row, "editing");
   const existingParents = parseNodeIdsJson(row.parents_json);
   let parents = existingParents;
   if (hasParentEdit) {
@@ -625,21 +644,45 @@ export const deleteTreeChatNodes = Effect.fn("TreeChatStore.deleteNodes")(functi
     threadId: input.threadId,
     targetIds: input.nodeIds,
     cascade: input.cascade ?? false,
-    nodes: rows.map((row) => ({
-      id: TreeNodeId.make(row.id),
-      parents: parseNodeIdsJson(row.parents_json),
-      editedFromId: nullableNodeId(row.edited_from_id),
-      seq: row.seq,
-      consolidatedById: nullableNodeId(row.consolidated_by_id),
-    })),
+    nodes: rowsToGraphNodes(rows),
   });
   if (!plan.ok) return yield* new TreeChatError(plan.error);
 
   const deletedIds = plan.value.deletedIds;
   const deleted = new Set<string>(deletedIds);
+  const rowById = new Map(rows.map((row) => [row.id, row] as const));
   const rewiredById = new Map<string, (typeof plan.value.rewiredNodes)[number]>(
     plan.value.rewiredNodes.map((node) => [node.id, node]),
   );
+
+  const survivingConsolidator = (id: string | null): string | null => {
+    let current = id;
+    const seen = new Set<string>();
+    while (current !== null && deleted.has(current) && !seen.has(current)) {
+      seen.add(current);
+      current = rowById.get(current)?.consolidated_by_id ?? null;
+    }
+    return current !== null && deleted.has(current) ? null : current;
+  };
+  const expandSurvivingSources = (sources: ReadonlyArray<TreeNodeId>): Array<TreeNodeId> => {
+    const result: Array<TreeNodeId> = [];
+    const seen = new Set<TreeNodeId>();
+    const visit = (ids: ReadonlyArray<TreeNodeId>, visiting: Set<TreeNodeId>) => {
+      for (const id of ids) {
+        if (!deleted.has(id)) {
+          if (!seen.has(id)) {
+            seen.add(id);
+            result.push(id);
+          }
+        } else if (!visiting.has(id)) {
+          visiting.add(id);
+          visit(parseNodeIdsJson(rowById.get(id)?.consolidated_from_json ?? null), visiting);
+        }
+      }
+    };
+    visit(sources, new Set());
+    return result;
+  };
 
   // Advance before deleting: a thread without a fork_tree_chat_sequences row still reads MAX(seq).
   const latestSeq = yield* advanceTreeChatLatestSeq(sql, input.threadId);
@@ -657,14 +700,20 @@ export const deleteTreeChatNodes = Effect.fn("TreeChatStore.deleteNodes")(functi
     if (deleted.has(row.id)) continue;
     const rewired = rewiredById.get(row.id);
     const sources = parseNodeIdsJson(row.consolidated_from_json);
-    const keptSources = sources.filter((id) => !deleted.has(id));
-    const losesSummary = row.consolidated_by_id !== null && deleted.has(row.consolidated_by_id);
-    if (rewired === undefined && !losesSummary && keptSources.length === sources.length) continue;
+    const keptSources = expandSurvivingSources(sources);
+    const nextConsolidatedById = survivingConsolidator(row.consolidated_by_id);
+    if (
+      rewired === undefined &&
+      nextConsolidatedById === row.consolidated_by_id &&
+      sameParentList(sources, keptSources)
+    ) {
+      continue;
+    }
     const next = {
       ...row,
       parents_json: rewired === undefined ? row.parents_json : encodeNodeIdsJson(rewired.parents),
       edited_from_id: rewired === undefined ? row.edited_from_id : rewired.editedFromId,
-      consolidated_by_id: losesSummary ? null : row.consolidated_by_id,
+      consolidated_by_id: nextConsolidatedById,
       consolidated_from_json: keptSources.length === 0 ? null : encodeNodeIdsJson(keptSources),
     };
     yield* sql`
@@ -691,11 +740,7 @@ export const deleteTreeChatUserNode = Effect.fn("TreeChatStore.deleteUserNode")(
   if (row.role !== "user") {
     return yield* treeChatInvalid(`Tree Chat card ${input.nodeId} is not a user card.`);
   }
-  if (row.consolidated_by_id !== null) {
-    return yield* treeChatInvalid(
-      `Expand consolidated card ${row.consolidated_by_id} before deleting ${input.nodeId}.`,
-    );
-  }
+  yield* requireUnconsolidated(row, "deleting");
   return yield* deleteTreeChatNodes(sql, { threadId: input.threadId, nodeIds: [input.nodeId] });
 }, storeTransaction("delete Tree Chat user card"));
 
@@ -809,7 +854,9 @@ export const consolidateTreeChatSubtree = Effect.fn("TreeChatStore.consolidateSu
   });
   yield* sql`
     UPDATE fork_tree_chat_nodes SET consolidated_by_id = ${input.id}
-    WHERE thread_id = ${input.threadId} AND id IN ${sql.in(hiddenIds)}
+    WHERE thread_id = ${input.threadId}
+      AND id IN ${sql.in(hiddenIds)}
+      AND consolidated_by_id IS NULL
   `;
   return { ...inserted, hiddenIds };
 }, storeTransaction("consolidate Tree Chat subtree"));
@@ -828,26 +875,36 @@ export const expandConsolidatedTreeChatNode = Effect.fn("TreeChatStore.expandCon
       );
     }
     const rootId = parseNodeIdsJson(target.consolidated_from_json)[0];
-    if (!rootId)
+    if (!rootId) {
       return yield* treeChatInvalid(
         `Tree Chat card ${input.nodeId} is not a consolidated subtree.`,
       );
+    }
+    const plan = planTreeChatDeletion({
+      threadId: input.threadId,
+      targetIds: [input.nodeId],
+      cascade: false,
+      nodes: rowsToGraphNodes(rows),
+    });
+    if (!plan.ok) return yield* new TreeChatError(plan.error);
+
+    const rowById = new Map(rows.map((row) => [row.id, row] as const));
+    const survivingRootId = rootId !== input.nodeId && rowById.has(rootId) ? rootId : null;
     const latestSeq = yield* advanceTreeChatLatestSeq(sql, input.threadId);
     const restoredIds = rows
       .filter((r) => r.consolidated_by_id === input.nodeId)
       .map((r) => TreeNodeId.make(r.id));
     yield* sql`UPDATE fork_tree_chat_nodes SET consolidated_by_id = NULL WHERE thread_id = ${input.threadId} AND consolidated_by_id = ${input.nodeId}`;
-    for (const row of rows) {
-      if (row.id === input.nodeId) continue;
-      const parents = parseNodeIdsJson(row.parents_json);
-      const hasP = parents.includes(input.nodeId);
-      const hasE = row.edited_from_id === input.nodeId;
-      if (!hasP && !hasE) continue;
-      const nextParents = [
-        ...new Set(parents.map((p) => (p === input.nodeId ? rootId : p))),
-      ].filter((p) => p !== row.id);
-      const nextEditedFrom = hasE && rootId !== row.id ? rootId : row.edited_from_id;
-      yield* sql`UPDATE fork_tree_chat_nodes SET parents_json = ${encodeNodeIdsJson(nextParents)}, edited_from_id = ${nextEditedFrom} WHERE thread_id = ${input.threadId} AND id = ${row.id}`;
+    for (const rewired of plan.value.rewiredNodes) {
+      const row = rowById.get(rewired.id);
+      if (row === undefined) continue;
+      const nextEditedFrom =
+        row.edited_from_id === input.nodeId
+          ? survivingRootId !== null && survivingRootId !== row.id
+            ? survivingRootId
+            : null
+          : rewired.editedFromId;
+      yield* sql`UPDATE fork_tree_chat_nodes SET parents_json = ${encodeNodeIdsJson(rewired.parents)}, edited_from_id = ${nextEditedFrom} WHERE thread_id = ${input.threadId} AND id = ${rewired.id}`;
     }
     yield* sql`DELETE FROM fork_tree_chat_reactions WHERE thread_id = ${input.threadId} AND node_id = ${input.nodeId}`;
     yield* sql`DELETE FROM fork_tree_chat_nodes WHERE thread_id = ${input.threadId} AND id = ${input.nodeId}`;
