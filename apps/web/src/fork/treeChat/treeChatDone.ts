@@ -16,6 +16,11 @@ const DEFAULT_DONE_STATE: TreeChatNodeDoneState = {
   manualOverride: null,
 };
 
+const doneStateCache = new WeakMap<
+  ReadonlyArray<TreeChatNode>,
+  ReadonlyMap<TreeNodeId, TreeChatNodeDoneState>
+>();
+
 /**
  * Derives per-card done state from replies, confirmation reactions (👍/👌/✅), and manual locks.
  * Quote-replies and non-confirm reactions do not auto-complete; persisted overrides always win.
@@ -23,7 +28,11 @@ const DEFAULT_DONE_STATE: TreeChatNodeDoneState = {
 export function computeTreeChatDoneState(
   nodes: ReadonlyArray<TreeChatNode>,
 ): ReadonlyMap<TreeNodeId, TreeChatNodeDoneState> {
-  return computeTreeChatDoneStateMap(nodes);
+  const cached = doneStateCache.get(nodes);
+  if (cached !== undefined) return cached;
+  const byId = computeTreeChatDoneStateMap(nodes);
+  doneStateCache.set(nodes, byId);
+  return byId;
 }
 
 export function getTreeChatNodeDoneState(
