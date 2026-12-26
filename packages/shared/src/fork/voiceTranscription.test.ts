@@ -492,9 +492,12 @@ describe("voiceTranscription shared helpers", () => {
       ).savedAvailable,
     ).toBe(false);
     const rows = buildVoiceTranscriptionChoiceRows(providers, {
-      instanceId: agy,
-      model: "gemini-helium",
-      options: [{ id: "thinking_level", value: "low" }],
+      voiceTranscriptionModelSelection: {
+        instanceId: agy,
+        model: "gemini-helium",
+        options: [{ id: "thinking_level", value: "low" }],
+      },
+      providerModelPreferences: null,
     });
     expect(rows.map((row) => [row.label, row.selected])).toEqual([
       ["Default (Gemini Helium · Medium)", false],
@@ -504,8 +507,11 @@ describe("voiceTranscription shared helpers", () => {
     ]);
     expect(
       buildVoiceTranscriptionChoiceRows(providers, {
-        instanceId: ProviderInstanceId.make("missing"),
-        model: "gemini-4-neon",
+        voiceTranscriptionModelSelection: {
+          instanceId: ProviderInstanceId.make("missing"),
+          model: "gemini-4-neon",
+        },
+        providerModelPreferences: null,
       }).at(-1),
     ).toMatchObject({ label: "gemini-4-neon (unavailable)", selected: true });
     const duplicateAccounts = [
@@ -517,10 +523,77 @@ describe("voiceTranscription shared helpers", () => {
       },
     ];
     expect(
-      buildVoiceTranscriptionChoiceRows(duplicateAccounts, null)
+      buildVoiceTranscriptionChoiceRows(duplicateAccounts, {
+        voiceTranscriptionModelSelection: null,
+        providerModelPreferences: null,
+      })
         .slice(1)
         .map((row) => row.description),
     ).toEqual(["Antigravity (antigravity)", "Antigravity (antigravity-work)"]);
+
+    const audioCatalog: ReadonlyArray<ServerProvider> = [
+      {
+        ...providers[0]!,
+        models: [
+          providers[0]!.models[0]!,
+          {
+            slug: "gemini-3.8-flash",
+            name: "Gemini 3.8 Flash",
+            isCustom: false,
+            supportsAudioInput: true,
+            capabilities: null,
+          },
+          {
+            slug: "gemini-custom",
+            name: "Gemini Custom",
+            isCustom: true,
+            supportsAudioInput: true,
+            capabilities: null,
+          },
+        ],
+      },
+    ];
+    const hiddenPreferences = {
+      [agy]: {
+        hiddenModels: ["gemini-helium", "gemini-custom"],
+        modelOrder: ["gemini-custom", "gemini-3.8-flash"],
+      },
+    };
+    expect(
+      buildVoiceTranscriptionChoiceRows(audioCatalog, {
+        voiceTranscriptionModelSelection: null,
+        providerModelPreferences: hiddenPreferences,
+      }).map((row) => [row.label, row.selected]),
+    ).toEqual([
+      ["Default (Gemini Helium · Medium)", true],
+      ["Gemini Custom", false],
+      ["Gemini 3.8 Flash", false],
+    ]);
+    expect(
+      buildVoiceTranscriptionChoiceRows(audioCatalog, {
+        voiceTranscriptionModelSelection: {
+          instanceId: agy,
+          model: "gemini-helium",
+          options: [{ id: "thinking_level", value: "low" }],
+        },
+        providerModelPreferences: hiddenPreferences,
+      }).map((row) => [row.label, row.selected]),
+    ).toEqual([
+      ["Default (Gemini Helium · Medium)", false],
+      ["Gemini Custom", false],
+      ["Gemini 3.8 Flash", false],
+      ["Gemini Helium", true],
+      ["Thinking: Low", true],
+      ["Thinking: Medium", false],
+    ]);
+    expect(
+      buildVoiceTranscriptionChoiceRows(duplicateAccounts, {
+        voiceTranscriptionModelSelection: null,
+        providerModelPreferences: {
+          [agy]: { hiddenModels: ["gemini-helium"], modelOrder: [] },
+        },
+      }).map((row) => row.key),
+    ).toEqual(["default", "antigravity-work:gemini-helium"]);
   });
 
   it("encodes and decodes server-model dictation payloads", () => {

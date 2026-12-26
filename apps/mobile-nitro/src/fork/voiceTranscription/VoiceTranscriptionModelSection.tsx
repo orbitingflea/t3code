@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { buildVoiceTranscriptionChoiceRows } from "@t3tools/shared/fork/voiceTranscription";
 
 import { ChoiceRow } from "../../features/settings/controls.tsx";
@@ -14,14 +14,14 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 function EnvironmentVoiceTranscriptionModelSection(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
-  readonly saved: ModelSelection | null;
+  readonly settings: ServerSettings;
   readonly managed: boolean;
 }) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
   const canUpdate = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(props.environmentId),
   );
-  const rows = buildVoiceTranscriptionChoiceRows(providers, props.saved);
+  const rows = buildVoiceTranscriptionChoiceRows(providers, props.settings);
   if (rows.length === 0) return null;
 
   const disabled = props.managed || !canUpdate;
@@ -63,7 +63,7 @@ export function VoiceTranscriptionModelSection() {
           ? `Voice transcription model · ${item.entry.target.label}`
           : "Voice transcription model"
       }
-      saved={item.serverConfig!.settings.voiceTranscriptionModelSelection}
+      settings={item.serverConfig!.settings}
       managed={isManagedSettingPath(
         item.serverConfig!.managedPolicy,
         "voiceTranscriptionModelSelection",

@@ -334,10 +334,37 @@ export interface VoiceTranscriptionChoiceRow {
   readonly selection: ModelSelection | null;
 }
 
+type VoiceTranscriptionChoiceSettings = Pick<
+  ServerSettings,
+  "voiceTranscriptionModelSelection" | "providerModelPreferences"
+>;
+
+function visibleVoiceTranscriptionModels(
+  models: ReadonlyArray<VoiceTranscriptionModel>,
+  preferences:
+    | NonNullable<ServerSettings["providerModelPreferences"]>[ProviderInstanceId]
+    | undefined,
+  selectedModel: VoiceTranscriptionModel | undefined,
+): ReadonlyArray<VoiceTranscriptionModel> {
+  const hidden = new Set(preferences?.hiddenModels ?? []);
+  const visible = models.filter(
+    (model) => model.isCustom || !hidden.has(model.slug) || model.slug === selectedModel?.slug,
+  );
+  const choices = selectedModel ? [...withModel(visible, selectedModel)] : visible;
+  const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
+  if (order.size > 0) {
+    choices.sort(
+      (left, right) => (order.get(left.slug) ?? Infinity) - (order.get(right.slug) ?? Infinity),
+    );
+  }
+  return choices;
+}
+
 export function buildVoiceTranscriptionChoiceRows(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
-  saved: ModelSelection | null,
+  settings: VoiceTranscriptionChoiceSettings,
 ): ReadonlyArray<VoiceTranscriptionChoiceRow> {
+  const saved = settings.voiceTranscriptionModelSelection;
   const voiceProviders = (providers ?? [])
     .filter((provider) => isProviderEnabledForVoiceTranscription(provider))
     .map((provider) => ({ provider, models: voiceTranscriptionModels(provider) }))
@@ -374,8 +401,11 @@ export function buildVoiceTranscriptionChoiceRows(
         : (displayNameCounts.get(baseLabel) ?? 0) > 1 && baseLabel !== provider.instanceId
           ? `${baseLabel} (${provider.instanceId})`
           : baseLabel;
-    const choices =
-      provider === savedProvider && selectedModel ? withModel(models, selectedModel) : models;
+    const choices = visibleVoiceTranscriptionModels(
+      models,
+      settings.providerModelPreferences?.[provider.instanceId],
+      provider === savedProvider ? selectedModel : undefined,
+    );
     for (const model of choices) {
       const selected = provider === savedProvider && model.slug === selectedModel?.slug;
       const options = defaultVoiceTranscriptionModelOptions(model);
