@@ -153,6 +153,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
+    readonly shouldProbeUsage?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -171,6 +172,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
+      ...(options.shouldProbeUsage ? { shouldProbeUsage: options.shouldProbeUsage } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
@@ -1034,6 +1036,91 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       } satisfies ServerProviderUsageLimits;
       yield* Deferred.succeed(readResult, limits);
       expect((yield* published)?.usageLimits).toEqual(limits);
+    }),
+  );
+
+  it.effect.each(["health check", "session start"])(
+    "drops an address read during a %s when hub usage access is revoked",
+    (operation) =>
+      Effect.gen(function* () {
+        let allowed = true;
+        const reading = yield* Deferred.make<void>();
+        const address = yield* Deferred.make<string>();
+        const read = yield* Ref.make<Effect.Effect<string | undefined>>(Effect.undefined);
+        const harness = yield* makeHarness({
+          usageAccess: Effect.sync(() => allowed),
+          shouldProbeUsage: Effect.succeed(false),
+          probeUsage: Effect.die("unexpected local probe"),
+          readAccountEmail: Effect.flatten(Ref.get(read)),
+        });
+        yield* harness.initialize;
+        yield* Ref.set(
+          read,
+          Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(address))),
+        );
+        const { snapshot, onSessionStarted } = harness.provider;
+        const pending = yield* (
+          operation === "health check" ? Effect.asVoid(snapshot.refresh) : onSessionStarted(started)
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(reading);
+        allowed = false;
+        yield* snapshot.refreshUsage!({ fresh: true });
+        yield* Deferred.succeed(address, "revoked@example.com");
+        yield* Fiber.join(pending);
+        expect((yield* snapshot.getSnapshot).auth.email).toBeUndefined();
+        const checked = yield* snapshot.refresh;
+        const saved = {
+          ...checked,
+          auth: { status: "authenticated", email: "revoked@example.com" },
+        } as const;
+        expect(mergeProviderSnapshot(saved, checked).auth.email).toBeUndefined();
+        allowed = true;
+        expect((yield* snapshot.refresh).auth.email).toBe("revoked@example.com");
+      }),
+  );
+
+  it.effect("clears local usage on revocation while switching to a hub stalls", () =>
+    Effect.gen(function* () {
+      let local = true;
+      let allowed = true;
+      const harness = yield* makeHarness({
+        usageAccess: Effect.sync(() => allowed),
+        shouldProbeUsage: Effect.sync(() => local),
+        readAccountEmail: Effect.succeed("revoked@example.com"),
+        probeUsage: Effect.succeed({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 75 }],
+        }),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits?.windows.length);
+      yield* harness.initialize;
+      expect((yield* initial)?.auth.email).toBe("revoked@example.com");
+      local = false;
+      const checking = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<EffectAcpSchema.InitializeResponse>();
+      yield* Ref.set(
+        harness.probe,
+        Deferred.succeed(checking, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+      );
+      const switching = yield* harness.provider.onSignedIn.pipe(Effect.forkChild);
+      yield* Deferred.await(checking);
+      const { snapshot } = harness.provider;
+      const updates: ServerProvider[] = [];
+      yield* snapshot.streamChanges.pipe(
+        Stream.runForEach((s) => Effect.sync(() => updates.push(s))),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      allowed = false;
+      yield* snapshot.refreshUsage!({ fresh: true });
+      yield* TestClock.adjust(0);
+      expect(updates.length).toBeGreaterThan(0);
+      for (const update of updates) {
+        expect(update.auth).toHaveProperty("email", undefined);
+        expect(update.usageLimits).toBeUndefined();
+      }
+      yield* Deferred.succeed(resume, initializeResult);
+      yield* Fiber.join(switching);
+      expect((yield* snapshot.refresh).usageLimits).toBeUndefined();
     }),
   );
 
