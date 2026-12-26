@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -34,6 +34,7 @@ export interface LiveVoiceTargetInput {
   readonly ownerKey: string;
   readonly label: string | null | undefined;
   readonly draftTarget: ComposerThreadTarget;
+  readonly createBlockReason?: string | null | undefined;
   readonly modelSelection: ModelSelection;
   readonly lockedProvider?: ProviderDriverKind | null | undefined;
   readonly runtimeMode: RuntimeMode;
@@ -41,6 +42,8 @@ export interface LiveVoiceTargetInput {
   readonly openDraftRoute: () => void;
   readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
 }
+
+export const createBlocks = new Set<string>();
 
 /** What live voice needs to send to and reopen a composer's thread, also once it is off screen. */
 export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTarget | null {
@@ -101,6 +104,9 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
       threadHasStarted(threadShell) ||
       (serverProjection !== undefined &&
         (serverProjection.turnItems.length > 0 || projectionRuntime !== null));
+    if (!threadStarted && worktreePath === null && createBlocks.has(scopedThreadKey(threadRef))) {
+      return null;
+    }
     const sendConfig = resolveForkComposerSendConfig({
       environmentId,
       projectId: activeProjectId,
