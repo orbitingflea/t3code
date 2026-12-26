@@ -1,9 +1,17 @@
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import type { PullRequestBodySegment } from "@t3tools/client-runtime/pull-request-markdown";
+import {
+  splitPullRequestBody,
+  type PullRequestBodySegment,
+} from "@t3tools/client-runtime/pull-request-markdown";
 import { videoMimeType } from "@t3tools/shared/video";
 import { mSource, msg } from "gt-react-native";
-import type { MarkdownNode } from "../../lib/markdownDocument";
+import {
+  markdownReferenceDefinitions,
+  parseMarkdownDocument,
+  type MarkdownNode,
+} from "../../lib/markdownDocument";
 import type { MessageResolver } from "../../i18n/messages";
+import { isBotBadgeImage } from "./botBadgeImages";
 
 function isWebUrl(url: string): boolean {
   try {
@@ -63,4 +71,27 @@ export function pullRequestDescriptionContent(
   };
   media.forEach(collect);
   return { preview: text.join("").trim(), attachments: [...attachments.values()] };
+}
+
+export function pullRequestDescriptionAttachments(
+  markdown: string,
+  resolve: MessageResolver = mSource,
+  resolveUrl: (url: string) => string = (url) => url,
+) {
+  const media = splitPullRequestBody(markdown, markdownReferenceDefinitions, resolveUrl);
+  // Images need `![` unless HTML normalization rewrites raw HTML; standalone media and table
+  // media become non-markdown segments in `splitPullRequestBody`.
+  if (
+    !markdown.includes("![") &&
+    !markdown.includes("<") &&
+    media.every((segment) => segment.kind === "markdown")
+  ) {
+    return [];
+  }
+  return pullRequestDescriptionContent(
+    parseMarkdownDocument(markdown),
+    media,
+    resolve,
+    resolveUrl,
+  ).attachments.filter((attachment) => !isBotBadgeImage(attachment.uri));
 }
