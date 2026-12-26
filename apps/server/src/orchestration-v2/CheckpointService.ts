@@ -126,6 +126,11 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 /** Per scope, the other scopes' folders inside its own: relative, `/`-separated. */
 type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 
+type CheckpointRestoreTarget = {
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
+};
+
 /**
  * A scope leaves a folder that has its own scope to that scope, so a clone inside another checkout
  * is not also recorded as that checkout's gitlink. A submodule stays: its gitlink is the commit
@@ -261,16 +266,16 @@ export interface CheckpointServiceV2Shape {
     }>,
     CheckpointServiceV2Error
   >;
+  readonly validateRestoreTargets: (
+    targets: ReadonlyArray<CheckpointRestoreTarget>,
+  ) => Effect.Effect<void, CheckpointRestoreError>;
   /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
    * each folder is snapshotted first, so a restore that fails puts back the ones already
    * restored: a rewind changes all of them or none.
    */
   readonly restore: (input: {
-    readonly targets: ReadonlyArray<{
-      readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
-      readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
-    }>;
+    readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
@@ -278,6 +283,14 @@ export interface CheckpointServiceV2Shape {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
+  /**
+   * Drops snapshots taken at these run ordinals in `scope` even when no checkpoint record was
+   * committed yet. A failure is logged, not raised.
+   */
+  readonly discardScopeSnapshots: (input: {
+    readonly scope: OrchestrationV2CheckpointScope;
+    readonly ordinals: ReadonlyArray<number>;
+  }) => Effect.Effect<void>;
   /**
    * Drops the snapshots the thread's tracked repositories took at these run ordinals. A rollback
    * reuses the ordinals, and a snapshot left behind would pass for a later turn's baseline. Most
@@ -936,47 +949,53 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
       );
 
+    const restoreError = (target: CheckpointRestoreTarget, cause: unknown) =>
+      isCheckpointRestoreError(cause)
+        ? Effect.succeed(cause)
+        : Effect.map(
+            checkpointIdForScopeOrdinal(idAllocator, {
+              scopeId: target.scope.id,
+              ordinalWithinScope: target.checkpoint.ordinalWithinScope,
+            }),
+            (checkpointId) =>
+              new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
+          );
+
+    const validateRestoreTargets: CheckpointServiceV2Shape["validateRestoreTargets"] = Effect.fn(
+      "CheckpointService.validateRestoreTargets",
+    )(function* (targets) {
+      for (const target of targets) {
+        if (target.checkpoint.status !== "ready") {
+          return yield* Effect.flip(
+            restoreError(target, `Checkpoint status is ${target.checkpoint.status}.`),
+          );
+        }
+      }
+      yield* Effect.forEach(
+        targets,
+        (target) =>
+          checkpointStore
+            .hasCheckpointRef({
+              cwd: target.scope.cwd,
+              checkpointRef: target.checkpoint.ref,
+            })
+            .pipe(
+              Effect.catch((cause) => Effect.flip(restoreError(target, cause))),
+              Effect.flatMap((exists) =>
+                exists
+                  ? Effect.void
+                  : Effect.flip(restoreError(target, "Checkpoint ref is unavailable.")),
+              ),
+            ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      );
+    });
+
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
-        type Target = (typeof input.targets)[number];
-        const failed = (target: Target, cause: unknown) =>
-          isCheckpointRestoreError(cause)
-            ? Effect.succeed(cause)
-            : Effect.map(
-                checkpointIdForScopeOrdinal(idAllocator, {
-                  scopeId: target.scope.id,
-                  ordinalWithinScope: target.checkpoint.ordinalWithinScope,
-                }),
-                (checkpointId) =>
-                  new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
-              );
-        for (const target of input.targets) {
-          if (target.checkpoint.status !== "ready") {
-            return yield* Effect.flip(
-              failed(target, `Checkpoint status is ${target.checkpoint.status}.`),
-            );
-          }
-        }
         const { nested } = yield* Effect.all(
           {
-            validated: Effect.forEach(
-              input.targets,
-              (target) =>
-                checkpointStore
-                  .hasCheckpointRef({
-                    cwd: target.scope.cwd,
-                    checkpointRef: target.checkpoint.ref,
-                  })
-                  .pipe(
-                    Effect.catch((cause) => Effect.flip(failed(target, cause))),
-                    Effect.flatMap((exists) =>
-                      exists
-                        ? Effect.void
-                        : Effect.flip(failed(target, "Checkpoint ref is unavailable.")),
-                    ),
-                  ),
-              { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
-            ),
+            validated: validateRestoreTargets(input.targets),
             nested: resolveNestedScopePaths(input.scopes),
           },
           { concurrency: "unbounded" },
@@ -1075,7 +1094,7 @@ export const layer: Layer.Layer<
                 });
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
               }),
-            ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
+            ).pipe(Effect.catch((cause) => Effect.flip(restoreError(target, cause)))),
           { concurrency: restoreConcurrency, discard: true },
         ).pipe(
           Effect.onError(() =>
@@ -1369,6 +1388,31 @@ export const layer: Layer.Layer<
       if (Exit.isFailure(root)) return yield* Effect.failCause(root.cause);
     });
 
+    const discardScopeSnapshots: CheckpointServiceV2Shape["discardScopeSnapshots"] = Effect.fn(
+      "CheckpointService.discardScopeSnapshots",
+    )(function* (input) {
+      if (input.ordinals.length === 0) return;
+      yield* withWorkspaceLock(
+        input.scope.cwd,
+        Effect.gen(function* () {
+          if (!(yield* checkpointStore.isGitRepository(input.scope.cwd))) return;
+          yield* checkpointStore.deleteCheckpointRefs({
+            cwd: input.scope.cwd,
+            checkpointRefs: yield* Effect.forEach(input.ordinals, (ordinalWithinScope) =>
+              checkpointRefFor({ scopeId: input.scope.id, ordinalWithinScope }),
+            ),
+          });
+        }),
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("orchestration V2 stale scope snapshots kept", {
+            scopeId: input.scope.id,
+            cause: String(cause),
+          }),
+        ),
+      );
+    });
+
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
@@ -1407,8 +1451,10 @@ export const layer: Layer.Layer<
       capture,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
+      validateRestoreTargets,
       restore,
       deleteStaleRefs,
+      discardScopeSnapshots,
       discardRepositorySnapshots,
     } satisfies CheckpointServiceV2Shape);
   }),
