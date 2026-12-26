@@ -11,20 +11,22 @@ const requireUndici = NodeModule.createRequire(import.meta.url);
 const GLOBAL_DISPATCHER_V1 = Symbol.for("undici.globalDispatcher.1");
 const GLOBAL_DISPATCHER_V2 = Symbol.for("undici.globalDispatcher.2");
 
-function hasLegacyEnvProxy(): boolean {
+function legacyGlobalDispatcher(): { constructor?: { name?: string } } | undefined {
   const globals = globalThis as Record<symbol, { constructor?: { name?: string } } | undefined>;
-  return (
-    globals[GLOBAL_DISPATCHER_V2] === undefined &&
-    globals[GLOBAL_DISPATCHER_V1]?.constructor?.name === "EnvHttpProxyAgent"
-  );
+  return globals[GLOBAL_DISPATCHER_V2] === undefined ? globals[GLOBAL_DISPATCHER_V1] : undefined;
 }
 
 export const loadUndici = (): typeof Undici => {
   // Node 22/24 bundle undici 6/7 (globalDispatcher.1 only). Loading npm undici 8 writes a direct
-  // Agent to both symbols, dropping --use-env-proxy / NODE_USE_ENV_PROXY.
-  const restoreEnvProxy = hasLegacyEnvProxy();
+  // Agent to both symbols, dropping Node's v1 dispatcher and --use-env-proxy / NODE_USE_ENV_PROXY.
+  const legacy = legacyGlobalDispatcher();
   const undici = requireUndici("undici") as typeof Undici;
-  if (restoreEnvProxy) undici.setGlobalDispatcher(makeHttp1Dispatcher(undici, {}, {}));
+  if (legacy !== undefined) {
+    if (legacy.constructor?.name === "EnvHttpProxyAgent") {
+      undici.setGlobalDispatcher(makeHttp1Dispatcher(undici, {}, {}));
+    }
+    (globalThis as Record<symbol, unknown>)[GLOBAL_DISPATCHER_V1] = legacy;
+  }
   return undici;
 };
 
@@ -66,7 +68,7 @@ export function installHttp1FetchDispatcher(): void {
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
 export function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
-  else if (hasLegacyEnvProxy()) loadUndici();
+  else if (legacyGlobalDispatcher() !== undefined) loadUndici();
 }
 
 // @types/node does not declare setTypeOfService yet.

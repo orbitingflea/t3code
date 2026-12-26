@@ -115,14 +115,17 @@ describe("installHttp1FetchDispatcher", () => {
     });
     await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
     const proxyPort = (proxy.address() as NodeNet.AddressInfo).port;
-    vi.stubEnv("HTTPS_PROXY", `http://127.0.0.1:${proxyPort}`);
+    const proxyUrl = `http://127.0.0.1:${proxyPort}`;
+    vi.stubEnv("https_proxy", proxyUrl);
+    vi.stubEnv("HTTPS_PROXY", proxyUrl);
+    vi.stubEnv("http_proxy", "");
+    vi.stubEnv("HTTP_PROXY", "");
     vi.stubEnv("NO_PROXY", "");
     vi.stubEnv("no_proxy", "");
 
     const globals = globalThis as Record<symbol, unknown>;
-    globals[Symbol.for("undici.globalDispatcher.1")] = {
-      constructor: { name: "EnvHttpProxyAgent" },
-    };
+    const legacy = { constructor: { name: "EnvHttpProxyAgent" } };
+    globals[Symbol.for("undici.globalDispatcher.1")] = legacy;
     globals[Symbol.for("undici.globalDispatcher.2")] = undefined;
 
     let restored: Undici.Dispatcher | undefined;
@@ -130,6 +133,7 @@ describe("installHttp1FetchDispatcher", () => {
       const undici = loadUndici();
       restored = undici.getGlobalDispatcher();
       expect(restored).toBeInstanceOf(undici.EnvHttpProxyAgent);
+      expect(globals[Symbol.for("undici.globalDispatcher.1")]).toBe(legacy);
       expect(await versionViaGlobalDispatcher()).toBe("1.1");
       expect(proxyHits).toBe(1);
     } finally {
