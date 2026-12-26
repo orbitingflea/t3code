@@ -29,7 +29,6 @@ import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-const DEFAULT_PLAYBACK_TIMEOUT_MS = 5 * 60 * 1000;
 /** How long a client that lost the call may take to say how much of the speech was heard. */
 const FINAL_REPORT_GRACE = "2 seconds";
 
@@ -53,39 +52,37 @@ interface PendingUtterance {
   readonly deferred: Deferred.Deferred<PlaybackResolution>;
 }
 
-export interface SpokenCallSpeakInput {
+interface SpokenCallSpeakInput {
   readonly threadId: ThreadId;
   readonly text: string;
   readonly afterMessageId: MessageId;
 }
 
-export interface SpokenCallSpeakResult {
+interface SpokenCallSpeakResult {
   readonly spokenMessage: SpokenCallMessageResult;
   readonly message: string;
 }
 
-export interface SpokenCallServiceShape {
-  readonly subscribe: (
-    input: SpokenCallSubscribeInput,
-  ) => Stream.Stream<SpokenCallStreamEvent, SpokenCallError>;
-  readonly reportClientState: (
-    input: SpokenCallReportClientStateInput,
-  ) => Effect.Effect<SpokenCallAck, SpokenCallError>;
-  readonly reportPlayback: (
-    input: SpokenCallReportPlaybackInput,
-  ) => Effect.Effect<SpokenCallAck, SpokenCallError>;
-  readonly speak: (
-    input: SpokenCallSpeakInput,
-  ) => Effect.Effect<SpokenCallSpeakResult, SpokenCallError>;
-}
+export class SpokenCallService extends Context.Service<
+  SpokenCallService,
+  {
+    readonly subscribe: (
+      input: SpokenCallSubscribeInput,
+    ) => Stream.Stream<SpokenCallStreamEvent, SpokenCallError>;
+    readonly reportClientState: (
+      input: SpokenCallReportClientStateInput,
+    ) => Effect.Effect<SpokenCallAck, SpokenCallError>;
+    readonly reportPlayback: (
+      input: SpokenCallReportPlaybackInput,
+    ) => Effect.Effect<SpokenCallAck, SpokenCallError>;
+    readonly speak: (
+      input: SpokenCallSpeakInput,
+    ) => Effect.Effect<SpokenCallSpeakResult, SpokenCallError>;
+  }
+>()("t3/fork/spokenCall/SpokenCallService") {}
 
-export class SpokenCallService extends Context.Service<SpokenCallService, SpokenCallServiceShape>()(
-  "t3/fork/spokenCall/SpokenCallService",
-) {}
-
-export interface MakeSpokenCallServiceOptions {
-  readonly playbackTimeoutMs?: number | undefined;
-  readonly resolveLatestUserMessageId?: (
+interface MakeSpokenCallServiceOptions {
+  readonly resolveLatestUserMessageId: (
     threadId: ThreadId,
   ) => Effect.Effect<MessageId | undefined, SpokenCallError>;
 }
@@ -217,23 +214,17 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
 ) {
   const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
   const scope = yield* Effect.scope;
-  const playbackTimeoutMs = options?.playbackTimeoutMs ?? DEFAULT_PLAYBACK_TIMEOUT_MS;
 
   const subscribersByThread = new Map<ThreadId, ActiveSubscriber>();
   const pendingByUtterance = new Map<SpokenCallUtteranceId, PendingUtterance>();
   let nextUtteranceSeq = 0;
 
-  const resolveLatestUserMessageId = (
-    threadId: ThreadId,
-  ): Effect.Effect<MessageId | undefined, SpokenCallError> => {
-    if (options?.resolveLatestUserMessageId !== undefined) {
-      return options.resolveLatestUserMessageId(threadId);
-    }
-    if (Option.isNone(sqlOption)) {
-      return Effect.undefined;
-    }
-    return resolveLatestHumanUserMessageIdFromSql(sqlOption.value, threadId);
-  };
+  const resolveLatestUserMessageId =
+    options?.resolveLatestUserMessageId ??
+    ((threadId: ThreadId) =>
+      Option.isSome(sqlOption)
+        ? resolveLatestHumanUserMessageIdFromSql(sqlOption.value, threadId)
+        : Effect.undefined);
 
   /** Stops what a client that lost the call was playing, and lets it report what was heard. */
   const retire = Effect.fn("SpokenCallService.retire")(function* (
@@ -252,33 +243,25 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     yield* Queue.end(subscriber.queue);
   });
 
-  const subscribe: SpokenCallServiceShape["subscribe"] = (input) =>
+  const subscribe: SpokenCallService["Service"]["subscribe"] = ({ threadId, clientId }) =>
     Stream.unwrap(
-      Effect.gen(function* () {
-        const queue = yield* Queue.unbounded<SpokenCallStreamEvent, Cause.Done>();
-        const subscriber: ActiveSubscriber = {
-          clientId: input.clientId,
-          queue,
-          userSpeaking: false,
-        };
-
-        const previous = subscribersByThread.get(input.threadId);
-        if (previous !== undefined) {
-          yield* retire(previous, "superseded");
-        }
-
-        subscribersByThread.set(input.threadId, subscriber);
-        yield* Queue.offer(queue, { type: "ready" });
-
-        const cleanup = Effect.gen(function* () {
-          if (subscribersByThread.get(input.threadId) === subscriber) {
-            subscribersByThread.delete(input.threadId);
-          }
-          yield* retire(subscriber, "hang_up");
-        });
-
-        return Stream.fromQueue(queue).pipe(Stream.ensuring(cleanup));
-      }),
+      Effect.acquireRelease(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<SpokenCallStreamEvent, Cause.Done>();
+          const subscriber: ActiveSubscriber = { clientId, queue, userSpeaking: false };
+          yield* Queue.offer(queue, { type: "ready" });
+          const previous = subscribersByThread.get(threadId);
+          subscribersByThread.set(threadId, subscriber);
+          if (previous) yield* retire(previous, "superseded");
+          return subscriber;
+        }),
+        (subscriber) =>
+          Effect.gen(function* () {
+            if (subscribersByThread.get(threadId) !== subscriber) return;
+            subscribersByThread.delete(threadId);
+            yield* retire(subscriber, "hang_up");
+          }),
+      ).pipe(Effect.map(({ queue }) => Stream.fromQueue(queue))),
     );
 
   const reportClientState = Effect.fn("SpokenCallService.reportClientState")(
@@ -338,24 +321,6 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
       });
     }
 
-    if (subscriber.userSpeaking) {
-      return yield* new SpokenCallError({
-        code: "user_speaking",
-        message:
-          "Speech blocked: the user is currently speaking. Nothing was spoken aloud. End your turn now without calling voice_speak again and wait for their message.",
-      });
-    }
-
-    for (const entry of pendingByUtterance.values()) {
-      if (entry.subscriber === subscriber) {
-        return yield* new SpokenCallError({
-          code: "already_speaking",
-          message:
-            "Another voice_speak call is already playing on this thread. Wait for it to finish before calling voice_speak again.",
-        });
-      }
-    }
-
     const utteranceId = SpokenCallUtteranceId.make(`utt_${++nextUtteranceSeq}`);
     const deferred = yield* Deferred.make<PlaybackResolution>();
     const pending: PendingUtterance = {
@@ -366,23 +331,41 @@ const makeSpokenCallService = Effect.fn("SpokenCallService.make")(function* (
     };
     const sentenceTexts = spans.map((span) => span.text);
     const play = Effect.gen(function* () {
-      pendingByUtterance.set(utteranceId, pending);
-      const offered = yield* Queue.offer(subscriber.queue, {
-        type: "play",
-        utteranceId,
-        text: trimmedText,
-        sentences: sentenceTexts,
-      });
-      if (!offered) {
+      if (subscribersByThread.get(input.threadId) !== subscriber) {
         return yield* new SpokenCallError({
           code: "no_active_call",
           message: "The live voice call disconnected before playback started. Nothing was spoken.",
         });
       }
+      if (subscriber.userSpeaking) {
+        return yield* new SpokenCallError({
+          code: "user_speaking",
+          message:
+            "Speech blocked: the user is currently speaking. Nothing was spoken aloud. End your turn now without calling voice_speak again and wait for their message.",
+        });
+      }
+
+      for (const entry of pendingByUtterance.values()) {
+        if (entry.subscriber === subscriber) {
+          return yield* new SpokenCallError({
+            code: "already_speaking",
+            message:
+              "Another voice_speak call is already playing on this thread. Wait for it to finish before calling voice_speak again.",
+          });
+        }
+      }
+
+      pendingByUtterance.set(utteranceId, pending);
+      Queue.offerUnsafe(subscriber.queue, {
+        type: "play",
+        utteranceId,
+        text: trimmedText,
+        sentences: sentenceTexts,
+      });
       const cancel = Queue.offer(subscriber.queue, { type: "cancel", utteranceId });
       return yield* Deferred.await(deferred).pipe(
         Effect.timeoutOrElse({
-          duration: playbackTimeoutMs,
+          duration: "5 minutes",
           orElse: () =>
             Effect.andThen(
               cancel,
@@ -464,11 +447,11 @@ const unavailableService = SpokenCallService.of({
   speak: failUnavailable,
 });
 
-export const orUnavailable: Effect.Effect<SpokenCallServiceShape> = Effect.serviceOption(
+export const orUnavailable: Effect.Effect<SpokenCallService["Service"]> = Effect.serviceOption(
   SpokenCallService,
 ).pipe(Effect.map(Option.getOrElse(() => unavailableService)));
 
-export const makeSpokenCallWsRpcHandlers = (spokenCall: SpokenCallServiceShape) => ({
+export const makeSpokenCallWsRpcHandlers = (spokenCall: SpokenCallService["Service"]) => ({
   [SPOKEN_CALL_WS_METHODS.subscribe]: (input: SpokenCallSubscribeInput) =>
     spokenCall.subscribe(input),
   [SPOKEN_CALL_WS_METHODS.reportClientState]: (input: SpokenCallReportClientStateInput) =>

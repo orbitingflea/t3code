@@ -363,7 +363,7 @@ const insertUserItem = (
 const withSubscribedCall = <A, E>(
   threadId: ThreadId,
   body: (
-    service: SpokenCallService.SpokenCallServiceShape,
+    service: SpokenCallService.SpokenCallService["Service"],
     events: Queue.Queue<SpokenCallStreamEvent>,
   ) => Effect.Effect<A, E>,
 ) =>

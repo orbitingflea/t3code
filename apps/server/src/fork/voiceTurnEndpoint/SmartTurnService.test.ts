@@ -17,10 +17,12 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";
 import * as SmartTurnService from "./SmartTurnService.ts";
+import * as SmartTurnRuntime from "./smartTurnRuntime.ts";
 import { buildSyntheticSmartTurnOnnx, makeToneSamples } from "./testFixture.ts";
 
 const decodeResult = Schema.decodeUnknownSync(VoiceTurnEndpointResult);
@@ -171,4 +173,50 @@ it.live(
       );
       expect(timeoutErr).toBeInstanceOf(SmartTurnService.SmartTurnModelDownloadError);
     }).pipe(Effect.scoped, Effect.provide(baseDeps)),
+);
+
+it.live("shares a failed worker reload across queued predictions and lets a later call retry", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* makeHarness();
+    const started = Promise.withResolvers<void>();
+    const queued = Promise.withResolvers<void>();
+    const prediction = Promise.withResolvers<number>();
+    let running = true;
+    let waiting: number | undefined;
+    using load = vi
+      .spyOn(SmartTurnRuntime, "loadSmartTurnRuntime")
+      .mockResolvedValueOnce({
+        isRunning: () => {
+          if (waiting !== undefined && ++waiting === 2) queued.resolve();
+          return running;
+        },
+        predict: () => {
+          waiting = 0;
+          started.resolve();
+          return prediction.promise;
+        },
+        dispose: () => Promise.resolve(),
+      })
+      .mockRejectedValue(new Error("Worker unavailable"));
+    yield* withService(layer, (service) =>
+      Effect.gen(function* () {
+        const check = Effect.exit(service.detectEndOfTurn(makeToneSamples()));
+        const first = yield* Effect.forkChild(check);
+        yield* Effect.promise(() => started.promise);
+        const second = yield* Effect.forkChild(check);
+        const third = yield* Effect.forkChild(check);
+        yield* Effect.promise(() => queued.promise);
+        running = false;
+        prediction.reject(new Error("Worker stopped"));
+        expect(failError(yield* Fiber.join(first))).toMatchObject({ stage: "infer" });
+        const failed = failError(yield* Fiber.join(second));
+        expect(failed).toMatchObject({ stage: "load" });
+        const other = failError(yield* Fiber.join(third));
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(other).toBe(failed);
+        expect(failError(yield* Effect.exit(service.prepare))).toMatchObject({ stage: "load" });
+        expect(load).toHaveBeenCalledTimes(3);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(baseDeps)),
 );
