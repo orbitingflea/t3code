@@ -1,3 +1,4 @@
+import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -878,6 +879,89 @@ describe("QuotaForecastTab loading and shared history cache", () => {
             .provider,
         ).toBe("budget:env-local:gcp");
       });
+    }
+    window.localStorage.clear();
+  });
+
+  it("matches loading placeholder height to the 480px container threshold", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+
+    for (const [containerWidth, expectedHeight] of [
+      [400, 224],
+      [500, 264],
+    ] as const) {
+      using stack = new DisposableStack();
+      const loadingRegistry = stack.adopt(
+        makeRegistry([claude], {
+          usageLimitSources: [{ id: "pool-1", kind: "pool" }],
+          historyResult: AsyncResult.initial(true),
+        }),
+        (value) => value.dispose(),
+      );
+      const loadedRegistry = stack.adopt(
+        makeRegistry([claude], {
+          usageLimitSources: [{ id: "pool-1", kind: "pool" }],
+          historyResult: AsyncResult.success(multiProviderHistory),
+        }),
+        (value) => value.dispose(),
+      );
+
+      await using screen = await render(
+        <div style={{ width: `${containerWidth}px` }}>
+          <RegistryContext.Provider value={loadingRegistry}>
+            <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+          </RegistryContext.Provider>
+        </div>,
+        { router: false },
+      );
+
+      const status = screen.getByRole("status", { name: "Loading Claude quota forecast" });
+      await expect.element(status).toBeVisible();
+      const skeletonCard = status.element().querySelector('[data-slot="skeleton"]');
+      expect(Math.round(skeletonCard!.getBoundingClientRect().height)).toBe(expectedHeight);
+
+      await screen.rerender(
+        <div style={{ width: `${containerWidth}px` }}>
+          <RegistryContext.Provider value={loadedRegistry}>
+            <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+          </RegistryContext.Provider>
+        </div>,
+      );
+
+      const chart = screen.container.querySelector('svg[role="img"]');
+      await vi.waitFor(() => {
+        expect(chart?.getAttribute("height")).toBe(String(expectedHeight));
+      });
+    }
+
+    window.localStorage.setItem(
+      "t3code:quota-forecast-preferences:v1",
+      JSON.stringify({ provider: `budget:${ENV_ID}:gcp`, horizon: "7d", family: null }),
+    );
+    for (const [containerWidth, expectedHeight] of [
+      [400, 224],
+      [500, 264],
+    ] as const) {
+      using stack = new DisposableStack();
+      const budgetLoadingRegistry = stack.adopt(
+        makeRegistry([claude], { budgetsResult: AsyncResult.initial(true) }),
+        (value) => value.dispose(),
+      );
+      await using screen = await render(
+        <div style={{ width: `${containerWidth}px` }}>
+          <RegistryContext.Provider value={budgetLoadingRegistry}>
+            <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+          </RegistryContext.Provider>
+        </div>,
+        { router: false },
+      );
+      const status = screen.getByRole("status", { name: "Loading monthly budget forecast" });
+      await expect.element(status).toBeVisible();
+      const skeletons = status.element().querySelectorAll('[data-slot="skeleton"]');
+      const card = skeletons.item(skeletons.length - 1);
+      expect(Math.round(card.getBoundingClientRect().height)).toBe(expectedHeight);
     }
     window.localStorage.clear();
   });
