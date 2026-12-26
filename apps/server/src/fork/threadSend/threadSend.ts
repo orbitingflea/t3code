@@ -5,11 +5,11 @@ import {
 } from "@t3tools/contracts/fork/threadSendOptions";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2Run,
-  OrchestrationV2ServerCommand,
-  OrchestrationV2ThreadProjection,
+import {
+  isOrchestrationV2TerminalRunStatus,
+  type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestratorMcpThreadSendInput } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -50,20 +50,6 @@ const IDLE_ONLY_PROJECTION_FILTER = {
   turnItemTypes: ["error", "user_message"] as const,
   turnItemStatuses: ["failed", "pending"] as const,
   runtimeRequestStatuses: ["pending"] as const,
-};
-
-const ENDED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-  "rolled_back",
-]);
-
-const epochMs = (iso: string | null) => {
-  if (iso === null) return undefined;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : undefined;
 };
 
 export function validateThreadSendOptions(
@@ -158,7 +144,10 @@ export const shouldSkipIdleOnlyWorktreeRestoreEffect = (
  * is busy or ineligible so no message, run, or queued turn is created.
  */
 export function idleOnlyDispatchRefusal(
-  command: { readonly idleOnly?: true | undefined },
+  command: {
+    readonly idleOnly?: true | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
+  },
   projection: IdleOnlyProjectionSlice,
   context: {
     readonly nowMs: number;
@@ -177,7 +166,9 @@ export function idleOnlyDispatchRefusal(
     return "snoozed";
   }
   if (projection.runs.some((run) => run.status === "queued")) return "queued_run";
-  if (projection.runs.some((run) => !ENDED_RUN_STATUSES.has(run.status))) return "live_run";
+  if (projection.runs.some((run) => !isOrchestrationV2TerminalRunStatus(run.status))) {
+    return "live_run";
+  }
   if (
     projection.turnItems.some(
       (item) =>
@@ -203,13 +194,15 @@ export function idleOnlyDispatchRefusal(
   }
   if (context.worktreePreparing) return "worktree_preparing";
   if (!context.providerEnabled) return "provider_disabled";
+  const targetProviderInstanceId =
+    command.modelSelection?.instanceId ?? projection.thread.providerInstanceId;
   const failure =
-    latestRun?.providerInstanceId === projection.thread.providerInstanceId
+    latestRun?.providerInstanceId === targetProviderInstanceId
       ? latestRootProviderFailure(latestRun, projection.turnItems)
       : null;
   if (failure?.class === "usage_limit") {
-    const resetAtMs = epochMs(failure.resetAt ?? null);
-    if (resetAtMs === undefined || resetAtMs > context.nowMs) {
+    const resetAtMs = failure.resetAt == null ? Number.NaN : Date.parse(failure.resetAt);
+    if (!Number.isFinite(resetAtMs) || resetAtMs > context.nowMs) {
       return "usage_limit";
     }
   }

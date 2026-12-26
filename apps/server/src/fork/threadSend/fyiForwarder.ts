@@ -28,13 +28,6 @@ import { getPrunedWorkerRecordForService } from "../workerThreadPrune/sealedWork
 import { FyiForwardCommand } from "./fyiForwardCommand.ts";
 import { validateThreadSendOptions } from "./threadSend.ts";
 
-export {
-  captureAndStripFyiForwardCommand,
-  captureAndStripFyiForwardCommandFromEnv,
-  FYI_FORWARD_COMMAND_ENV,
-  FyiForwardCommand,
-} from "./fyiForwardCommand.ts";
-
 const encodeFyiForwardPayloadJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const FYI_FORWARD_DESCRIPTION = " `fyi`: non-urgent note; starts no turn.";
@@ -72,46 +65,40 @@ function stripFyiFromModeSchema<S>(inputSchema: S): S {
   };
 }
 
-/** Hides `fyi` from advertised `t3_thread_send` metadata unless a forwarder is configured. */
-export const customizeThreadSendToolMetadata = Effect.fn(
-  "fork.threadSend.customizeThreadSendToolMetadata",
-)(function* <S>(name: string, description: string | undefined, inputSchema: S) {
-  if (name !== "t3_thread_send") return { description, inputSchema };
-  if ((yield* FyiForwardCommand) !== undefined) {
-    return {
-      description:
-        description === undefined
-          ? FYI_FORWARD_DESCRIPTION.trimStart()
-          : `${description}${FYI_FORWARD_DESCRIPTION}`,
-      inputSchema,
-    };
-  }
-  return { description, inputSchema: stripFyiFromModeSchema(inputSchema) };
-});
-
 /** Rewrites advertised `t3_thread_send` tool metadata in `McpHttpServer.withAdvertisedSchemas`. */
-export const customizeAdvertisedTool = <Options extends { readonly tool: McpSchema.Tool }>(
-  options: Options,
-  inputSchema: ConstructorParameters<typeof McpSchema.Tool>[0]["inputSchema"],
-): Effect.Effect<Options> =>
-  customizeThreadSendToolMetadata(options.tool.name, options.tool.description, inputSchema).pipe(
-    Effect.map((customized) => ({
+export const customizeAdvertisedTool = Effect.fn("fork.threadSend.customizeAdvertisedTool")(
+  function* <Options extends { readonly tool: McpSchema.Tool }>(
+    options: Options,
+    inputSchema: ConstructorParameters<typeof McpSchema.Tool>[0]["inputSchema"],
+  ) {
+    let description = options.tool.description;
+    let effectiveSchema = inputSchema;
+    if (options.tool.name === "t3_thread_send") {
+      if ((yield* FyiForwardCommand) !== undefined) {
+        description =
+          description === undefined
+            ? FYI_FORWARD_DESCRIPTION.trimStart()
+            : `${description}${FYI_FORWARD_DESCRIPTION}`;
+      } else {
+        effectiveSchema = stripFyiFromModeSchema(inputSchema);
+      }
+    }
+    return {
       ...options,
       tool: new McpSchema.Tool({
         ...options.tool,
-        ...(customized.description === undefined ? {} : { description: customized.description }),
-        inputSchema: customized.inputSchema,
+        ...(description === undefined ? {} : { description }),
+        inputSchema: effectiveSchema,
       }),
-    })),
-  );
+    };
+  },
+);
 
 /** Returns true when a thread can accept an external FYI instead of failing on dispatch. */
 export function canForwardFyiToThread(
   thread: Pick<OrchestrationV2AppThread, "archivedAt" | "handoff" | "lineage" | "creationSource">,
-  isPrunedWorker = false,
 ): boolean {
   return (
-    !isPrunedWorker &&
     thread.archivedAt === null &&
     thread.handoff?.state !== "departing" &&
     thread.handoff?.state !== "departed" &&
@@ -243,15 +230,12 @@ export const makeFyiForwarder = Effect.gen(function* () {
     }
     const messageId =
       args.input.silent === true ? silentTriggerMessageId(args.messageId) : args.messageId;
-    const isPrunedWorker =
-      requestedMode === "fyi"
-        ? (yield* getPrunedWorkerRecordForService(threadManagement, args.target.id)) !== null
-        : false;
     if (
       requestedMode === "fyi" &&
-      canForwardFyiToThread(args.target, isPrunedWorker) &&
       processRunner !== undefined &&
-      (yield* FyiForwardCommand) !== undefined
+      (yield* FyiForwardCommand) !== undefined &&
+      canForwardFyiToThread(args.target) &&
+      (yield* getPrunedWorkerRecordForService(threadManagement, args.target.id)) === null
     ) {
       const driverKind = yield* resolveDriverKind(args.target.providerInstanceId);
       const held = yield* forwardFyi({

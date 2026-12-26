@@ -33,7 +33,8 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import * as ProcessRunner from "../../processRunner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
-import { FyiForwardCommand, type FyiForwardPayload } from "../threadSend/fyiForwarder.ts";
+import { FyiForwardCommand } from "../threadSend/fyiForwardCommand.ts";
+import type { FyiForwardPayload } from "../threadSend/fyiForwarder.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 import { ensureTreeChatSchema } from "./TreeChatStore.ts";
 

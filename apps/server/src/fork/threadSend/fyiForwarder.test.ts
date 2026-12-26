@@ -68,11 +68,11 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import {
   captureAndStripFyiForwardCommand,
-  captureAndStripFyiForwardCommandFromEnv,
-  customizeAdvertisedTool,
-  customizeThreadSendToolMetadata,
   FYI_FORWARD_COMMAND_ENV,
   FyiForwardCommand,
+} from "./fyiForwardCommand.ts";
+import {
+  customizeAdvertisedTool,
   forwardFyi,
   normalizeForwardedThreadSendArgsOrFail,
   type FyiForwardPayload,
@@ -115,14 +115,6 @@ const providerInstance: ProviderInstance = {
   textGeneration: {} as ProviderInstance["textGeneration"],
 };
 
-const makeProcessRunnerStub = (
-  impl: (
-    input: ProcessRunner.ProcessRunInput,
-  ) => Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>,
-): ProcessRunner.ProcessRunner["Service"] => ({
-  run: impl,
-});
-
 const okRunOutput = (code = 0, timedOut = false): ProcessRunner.ProcessRunOutput => ({
   stdout: "",
   stderr: "",
@@ -137,24 +129,25 @@ const okRunOutput = (code = 0, timedOut = false): ProcessRunner.ProcessRunOutput
 describe("fyiForwarder unit helpers", () => {
   it.effect("captures and strips every case-variant of T3CODE_FYI_FORWARD_COMMAND from env", () =>
     Effect.gen(function* () {
+      const capture = (env: NodeJS.ProcessEnv) =>
+        captureAndStripFyiForwardCommand.pipe(Effect.provideService(HostProcess.Environment, env));
+
       const emptyEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
-      expect(captureAndStripFyiForwardCommandFromEnv(emptyEnv)).toBeUndefined();
+      expect(yield* capture(emptyEnv)).toBeUndefined();
       expect(emptyEnv).toEqual({ PATH: "/usr/bin" });
 
       const blankEnv: NodeJS.ProcessEnv = {
         [FYI_FORWARD_COMMAND_ENV]: "   \t\n ",
         PATH: "/usr/bin",
       };
-      expect(captureAndStripFyiForwardCommandFromEnv(blankEnv)).toBeUndefined();
+      expect(yield* capture(blankEnv)).toBeUndefined();
       expect(blankEnv).toEqual({ PATH: "/usr/bin" });
 
       const lowerOnlyEnv: NodeJS.ProcessEnv = {
         t3code_fyi_forward_command: "  /usr/local/bin/forward-lower  ",
         PATH: "/usr/bin",
       };
-      expect(captureAndStripFyiForwardCommandFromEnv(lowerOnlyEnv)).toBe(
-        "/usr/local/bin/forward-lower",
-      );
+      expect(yield* capture(lowerOnlyEnv)).toBe("/usr/local/bin/forward-lower");
       expect(lowerOnlyEnv).toEqual({ PATH: "/usr/bin" });
 
       const mixedEnv: NodeJS.ProcessEnv = {
@@ -162,10 +155,7 @@ describe("fyiForwarder unit helpers", () => {
         [FYI_FORWARD_COMMAND_ENV]: "  /usr/local/bin/forward-fyi  ",
         PATH: "/usr/bin",
       };
-      const captured = yield* captureAndStripFyiForwardCommand.pipe(
-        Effect.provideService(HostProcess.Environment, mixedEnv),
-      );
-      expect(captured).toBe("/usr/local/bin/forward-fyi");
+      expect(yield* capture(mixedEnv)).toBe("/usr/local/bin/forward-fyi");
       expect(mixedEnv).toEqual({ PATH: "/usr/bin" });
     }),
   );
@@ -208,60 +198,56 @@ describe("fyiForwarder unit helpers", () => {
   );
 
   it.effect(
-    "customizeThreadSendToolMetadata and customizeAdvertisedTool hide fyi when unconfigured and advertise it when configured",
+    "customizeAdvertisedTool hides fyi when unconfigured and advertises it when configured",
     () =>
       Effect.gen(function* () {
         const sendTool = OrchestratorToolkit.tools.t3_thread_send;
         const baseSchema = advertisedJsonSchema(sendTool);
+        const makeOptions = (name: string, description: string | undefined) => ({
+          tool: new McpSchema.Tool({
+            name,
+            ...(description === undefined ? {} : { description }),
+            inputSchema: baseSchema,
+          }),
+        });
 
-        const unconfigured = yield* customizeThreadSendToolMetadata(
-          sendTool.name,
-          sendTool.description,
+        const unconfigured = yield* customizeAdvertisedTool(
+          makeOptions(sendTool.name, sendTool.description),
           baseSchema,
         );
 
-        assert.strictEqual(unconfigured.description, sendTool.description);
-        assert.notInclude(unconfigured.description ?? "", "fyi");
+        assert.strictEqual(unconfigured.tool.description, sendTool.description);
+        assert.notInclude(unconfigured.tool.description ?? "", "fyi");
         const unconfiguredMode = (
-          unconfigured.inputSchema as { properties?: { mode?: { enum?: ReadonlyArray<string> } } }
+          unconfigured.tool.inputSchema as {
+            properties?: { mode?: { enum?: ReadonlyArray<string> } };
+          }
         ).properties?.mode?.enum;
         assert.deepEqual(unconfiguredMode, ["auto", "queue", "steer", "restart"]);
 
-        const configured = yield* customizeThreadSendToolMetadata(
-          sendTool.name,
-          sendTool.description,
+        const configured = yield* customizeAdvertisedTool(
+          makeOptions(sendTool.name, sendTool.description),
           baseSchema,
         ).pipe(Effect.provideService(FyiForwardCommand, "custom-fyi-handler"));
 
-        assert.include(configured.description ?? "", "`fyi`: non-urgent note; starts no turn.");
+        assert.include(
+          configured.tool.description ?? "",
+          "`fyi`: non-urgent note; starts no turn.",
+        );
         const configuredMode = (
-          configured.inputSchema as { properties?: { mode?: { enum?: ReadonlyArray<string> } } }
+          configured.tool.inputSchema as {
+            properties?: { mode?: { enum?: ReadonlyArray<string> } };
+          }
         ).properties?.mode?.enum;
         assert.deepEqual(configuredMode, ["auto", "queue", "steer", "restart", "fyi"]);
 
-        const advertised = yield* customizeAdvertisedTool(
-          {
-            tool: new McpSchema.Tool({
-              name: sendTool.name,
-              ...(sendTool.description === undefined ? {} : { description: sendTool.description }),
-              inputSchema: baseSchema,
-            }),
-          },
-          baseSchema,
-        ).pipe(Effect.provideService(FyiForwardCommand, "custom-fyi-handler"));
-        assert.include(
-          advertised.tool.description ?? "",
-          "`fyi`: non-urgent note; starts no turn.",
-        );
-
         // Other tools are never altered.
-        const other = yield* customizeThreadSendToolMetadata(
-          "t3_thread_read",
-          "Read a thread.",
+        const other = yield* customizeAdvertisedTool(
+          makeOptions("t3_thread_read", "Read a thread."),
           baseSchema,
         );
-        assert.strictEqual(other.description, "Read a thread.");
-        assert.strictEqual(other.inputSchema, baseSchema);
+        assert.strictEqual(other.tool.description, "Read a thread.");
+        assert.deepEqual(other.tool.inputSchema, baseSchema);
       }),
   );
 
@@ -323,9 +309,10 @@ describe("fyiForwarder unit helpers", () => {
           ProcessRunner.ProcessRunError
         > = Effect.succeed(okRunOutput(0));
 
-        const processRunner = makeProcessRunnerStub((input) =>
-          Ref.update(calls, (prev) => [...prev, input]).pipe(Effect.andThen(nextResult)),
-        );
+        const processRunner: ProcessRunner.ProcessRunner["Service"] = {
+          run: (input) =>
+            Ref.update(calls, (prev) => [...prev, input]).pipe(Effect.andThen(nextResult)),
+        };
 
         const baseInput = {
           baseDir: "/tmp/t3-base-dir",
