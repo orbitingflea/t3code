@@ -47,32 +47,33 @@ function run(text: string): string {
   const instance: WebAssembly.Instance = new WebAssembly.Instance(compiled, {
     rattle: {
       abort(kind: number) {
-        throw new Error(`The message line aborted: ${kind}`);
+        const detail = NodeBuffer.Buffer.concat(complaints).toString().trim();
+        throw new Error(
+          detail.length > 0
+            ? `The message line aborted (${kind}): ${detail}`
+            : `The message line aborted: ${kind}`,
+        );
       },
-      trap(pointer: number, size: number) {
-        const reason = bytes(BigInt(pointer), BigInt(size));
-        throw new Error(`The message line trapped: ${new TextDecoder().decode(reason)}`);
+      report(pointer: bigint, size: bigint) {
+        complaints.push(bytes(pointer, size).slice());
+        return size;
       },
-      remainder: (a: number, b: number) => a % b,
-    },
-    sys: {
-      read(_file: bigint, pointer: bigint, size: bigint) {
+      read(file: bigint, pointer: bigint, size: bigint) {
+        if (file !== 0n) return -9n;
         const part = input.subarray(at, at + Number(size));
         bytes(pointer, BigInt(part.length)).set(part);
         at += part.length;
         return BigInt(part.length);
       },
       write(file: bigint, pointer: bigint, size: bigint) {
+        if (file !== 1n && file !== 2n) return -9n;
         (file === 1n ? written : complaints).push(bytes(pointer, size).slice());
         return size;
       },
-      report(pointer: bigint, size: bigint) {
-        complaints.push(bytes(pointer, size).slice());
-        return size;
-      },
+      wait() {},
     },
   });
-  const status = (instance.exports._start as () => number)();
+  const status = (instance.exports.main as () => number)();
   if ((status & 0xff) !== 0) {
     throw new Error(`The message line failed: ${NodeBuffer.Buffer.concat(complaints).toString()}`);
   }

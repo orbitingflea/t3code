@@ -30,8 +30,12 @@ jobs:
         with:
           sparse-checkout: packages/message-line
 
-      - name: Install Rattle
-        uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931 # v1
+      - name: Setup Node
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
 
       - name: Check the proofs
         run: packages/message-line/scripts/prove.sh
