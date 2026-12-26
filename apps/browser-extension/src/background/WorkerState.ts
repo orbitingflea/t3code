@@ -212,7 +212,6 @@ const originOf = (url: string) => {
 const mergeEnvironment = (
   stored: PairedEnvironment,
   inMemory: PairedEnvironment,
-  forgotten: ReadonlySet<string> | undefined,
 ): PairedEnvironment => {
   const storedOrigin = originOf(stored.httpBaseUrl);
   if (storedOrigin === null || storedOrigin !== originOf(inMemory.httpBaseUrl)) {
@@ -221,12 +220,7 @@ const mergeEnvironment = (
   return {
     ...inMemory,
     localNetwork: stored.localNetwork && inMemory.localNetwork,
-    allowedOrigins: [
-      ...new Set([
-        ...stored.allowedOrigins.filter((origin) => !forgotten?.has(origin)),
-        ...inMemory.allowedOrigins,
-      ]),
-    ],
+    allowedOrigins: [...new Set([...stored.allowedOrigins, ...inMemory.allowedOrigins])],
   };
 };
 
@@ -256,29 +250,6 @@ export const layer = Layer.effect(
       ),
     );
     let canSavePaired = initialCanSavePaired;
-    const forgottenOrigins = new Map<EnvironmentId, Set<string>>();
-    const recordForgottenOrigins = (previous: State, next: State) => {
-      if (canSavePaired) return;
-      for (const prev of previous.environments) {
-        const curr = next.environments.find((env) => env.environmentId === prev.environmentId);
-        if (curr === undefined) continue;
-        const currSet = new Set(curr.allowedOrigins);
-        for (const origin of prev.allowedOrigins) {
-          if (!currSet.has(origin)) {
-            let forgotten = forgottenOrigins.get(prev.environmentId);
-            if (forgotten === undefined) {
-              forgotten = new Set();
-              forgottenOrigins.set(prev.environmentId, forgotten);
-            }
-            forgotten.add(origin);
-          }
-        }
-        const forgotten = forgottenOrigins.get(prev.environmentId);
-        if (forgotten !== undefined) {
-          for (const origin of curr.allowedOrigins) forgotten.delete(origin);
-        }
-      }
-    };
     const { environments, dismissedOrigins = [] } = pairedState;
     const restored = yield* retryStorageRead(() => agents.get(AGENTS_KEY)).pipe(
       Effect.map(Option.getOrElse(() => NO_AGENTS)),
@@ -372,23 +343,10 @@ export const layer = Layer.effect(
                   current.environments.map((env) => [env.environmentId, env]),
                 );
                 const existingIds = new Set(existing.environments.map((env) => env.environmentId));
-                const changedIds = new Set<EnvironmentId>();
                 const mergedEnvironments = [
                   ...existing.environments.map((stored) => {
                     const inMemory = currentById.get(stored.environmentId);
-                    if (inMemory === undefined) return stored;
-                    const resolved = mergeEnvironment(
-                      stored,
-                      inMemory,
-                      forgottenOrigins.get(stored.environmentId),
-                    );
-                    if (
-                      resolved.localNetwork !== inMemory.localNetwork ||
-                      resolved.httpBaseUrl !== inMemory.httpBaseUrl
-                    ) {
-                      changedIds.add(stored.environmentId);
-                    }
-                    return resolved;
+                    return inMemory === undefined ? stored : mergeEnvironment(stored, inMemory);
                   }),
                   ...current.environments.filter((env) => !existingIds.has(env.environmentId)),
                 ];
@@ -401,26 +359,12 @@ export const layer = Layer.effect(
                     ...current,
                     environments: mergedEnvironments,
                     dismissedOrigins: mergedDismissed,
-                    approvals:
-                      changedIds.size === 0
-                        ? current.approvals
-                        : current.approvals.filter(
-                            (approval) => !changedIds.has(approval.environmentId),
-                          ),
-                    allowances:
-                      changedIds.size === 0
-                        ? current.allowances
-                        : current.allowances.filter(
-                            (allowance) => !changedIds.has(allowance.environmentId),
-                          ),
                   },
                 ] as const;
               });
-              forgottenOrigins.clear();
               yield* savePaired(merged);
               return;
             }
-            forgottenOrigins.clear();
           }
           yield* savePaired(next);
         }),
@@ -458,18 +402,10 @@ export const layer = Layer.effect(
       changes: SubscriptionRef.changes(ref),
       // Untraced: both are called for every tab event and every request.
       update: Effect.fnUntraced(function* (change) {
-        yield* SubscriptionRef.update(ref, (current) => {
-          const next = change(current);
-          recordForgottenOrigins(current, next);
-          return next;
-        });
+        yield* SubscriptionRef.update(ref, change);
       }),
       modify: Effect.fnUntraced(function* (change) {
-        return yield* SubscriptionRef.modify(ref, (current) => {
-          const result = change(current);
-          recordForgottenOrigins(current, result[1]);
-          return result;
-        });
+        return yield* SubscriptionRef.modify(ref, change);
       }),
     });
   }),

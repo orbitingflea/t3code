@@ -85,21 +85,6 @@ class EnvironmentOutdated extends Schema.TaggedError<EnvironmentOutdated>()(
   "EnvironmentOutdated",
   {},
 ) {}
-class EnvironmentPolicyChanged extends Schema.TaggedError<EnvironmentPolicyChanged>()(
-  "EnvironmentPolicyChanged",
-  {},
-) {}
-
-const policyChanged = (current: State, environment: PairedEnvironment) => {
-  const latest = current.environments.find(
-    (candidate) => candidate.environmentId === environment.environmentId,
-  );
-  return (
-    latest !== undefined &&
-    (latest.localNetwork !== environment.localNetwork ||
-      latest.httpBaseUrl !== environment.httpBaseUrl)
-  );
-};
 
 // Until the other side updates there is nothing to retry, but it may update at any time.
 const OUTDATED_RECHECK = "5 minutes";
@@ -236,9 +221,7 @@ export const layer = Layer.effect(
       const send = (message: ExternalBrowserWsClientMessage) =>
         writer.write(encodeMessage(message));
       let welcomed = false;
-      const currentState = yield* state.get;
-      if (policyChanged(currentState, environment)) return "reconfigure" as const;
-      const chosenName = currentState.browserName;
+      const chosenName = (yield* state.get).browserName;
 
       yield* send({
         type: "hello",
@@ -318,15 +301,6 @@ export const layer = Layer.effect(
         }
       });
 
-      const watchPolicy = state.changes.pipe(
-        Stream.runForEach((current) =>
-          policyChanged(current, environment)
-            ? Effect.fail(new EnvironmentPolicyChanged())
-            : Effect.void,
-        ),
-        Effect.andThen(Effect.never),
-      );
-
       const ended = yield* reader.pull.pipe(
         Effect.timeoutOrElse({
           duration: SILENCE_LIMIT,
@@ -335,7 +309,6 @@ export const layer = Layer.effect(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),
         Effect.forever,
         Effect.raceFirst(keepRenewed(environment)),
-        Effect.raceFirst(watchPolicy),
         Effect.flip,
       );
       if (
@@ -354,7 +327,6 @@ export const layer = Layer.effect(
         return "extensionOutdated" as const;
       }
       if (ended._tag === "EnvironmentOutdated") return "environmentOutdated" as const;
-      if (ended._tag === "EnvironmentPolicyChanged") return "reconfigure" as const;
       if (welcomed) return "closed" as const;
       return yield* ended;
     });
@@ -405,17 +377,8 @@ export const layer = Layer.effect(
                 outcome === "extensionOutdated" || outcome === "environmentOutdated"
                   ? outcome
                   : "offline",
-              ).pipe(
-                Effect.andThen(
-                  outcome === "reconfigure"
-                    ? automation.closeEnvironment(environmentId)
-                    : Effect.void,
-                ),
               ),
         ),
-        Effect.repeat({
-          while: (outcome) => outcome === "reconfigure",
-        }),
         // A socket that had connected and dropped is dialed again, from a short wait.
         Effect.repeat({
           schedule: Schedule.spaced("1 second"),

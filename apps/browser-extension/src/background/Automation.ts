@@ -245,14 +245,7 @@ export const layer = Layer.effect(
     /** Requests waiting on an answer. An approval outlives them, so a retry finds the answer. */
     const waiting = new Map<
       string,
-      {
-        readonly environmentId: EnvironmentId;
-        readonly deferred: Deferred.Deferred<ExternalBrowserOriginDecision, AutomationFailure>;
-      }
-    >();
-    const openedFor = new Map<
-      string,
-      { readonly localNetwork: boolean; readonly httpBaseUrl: string }
+      Deferred.Deferred<ExternalBrowserOriginDecision, AutomationFailure>
     >();
 
     // One set of rules names every protected tab, so each change rewrites the set, in turn.
@@ -387,7 +380,6 @@ export const layer = Layer.effect(
       if (tab === undefined) return;
       activities.delete(tabId);
       handBacks.delete(tabId);
-      openedFor.delete(tabId);
       const left = leaving.get(tabId);
       leaving.delete(tabId);
       const dropped = yield* state.modify((current) => {
@@ -396,9 +388,9 @@ export const layer = Layer.effect(
       });
       // What still runs there, or waits for the user, hears why the tab is gone.
       for (const { approvalId } of dropped) {
-        const entry = waiting.get(approvalId);
+        const answer = waiting.get(approvalId);
         waiting.delete(approvalId);
-        if (entry !== undefined) yield* Deferred.fail(entry.deferred, executionFailure(why));
+        if (answer !== undefined) yield* Deferred.fail(answer, executionFailure(why));
       }
       if (left !== undefined) yield* Deferred.fail(left, executionFailure(why));
       yield* engine.release(tab.browserTabId);
@@ -587,12 +579,11 @@ export const layer = Layer.effect(
           : ([asked, current] as const);
       });
       if (approval === undefined) return origin;
-      const entry = waiting.get(approval.approvalId) ?? {
-        environmentId,
-        deferred: Deferred.makeUnsafe<ExternalBrowserOriginDecision, AutomationFailure>(),
-      };
-      waiting.set(approval.approvalId, entry);
-      if ((yield* Deferred.await(entry.deferred)) === "deny") {
+      const answer =
+        waiting.get(approval.approvalId) ??
+        Deferred.makeUnsafe<ExternalBrowserOriginDecision, AutomationFailure>();
+      waiting.set(approval.approvalId, answer);
+      if ((yield* Deferred.await(answer)) === "deny") {
         return yield* executionFailure(`The user did not allow ${origin}.`);
       }
       return origin;
@@ -630,9 +621,9 @@ export const layer = Layer.effect(
         return [true, next] as const;
       });
       if (!decided) return;
-      const entry = waiting.get(approvalId);
+      const answer = waiting.get(approvalId);
       waiting.delete(approvalId);
-      if (entry !== undefined) yield* Deferred.succeed(entry.deferred, decision);
+      if (answer !== undefined) yield* Deferred.succeed(answer, decision);
     });
 
     /** Sends a tab to `url`, and with `waitForLoad` returns once the page has loaded. */
@@ -877,10 +868,6 @@ export const layer = Layer.effect(
             usedAtMs: yield* Clock.currentTimeMillis,
             hudNonce: yield* random.uuidV4(),
           };
-          openedFor.set(tabId, {
-            localNetwork: environment.localNetwork,
-            httpBaseUrl: environment.httpBaseUrl,
-          });
           yield* state.update((current) => ({ ...current, tabs: [...current.tabs, opened] }));
           return opened;
         }),
@@ -1030,17 +1017,11 @@ export const layer = Layer.effect(
         usedAtMs: yield* Clock.currentTimeMillis,
         hudNonce: yield* random.uuidV4(),
       };
-      const added = yield* state.modify((now) =>
+      yield* state.update((now) =>
         now.tabs.some((known) => known.browserTabId === browserTabId)
-          ? ([false, now] as const)
-          : ([true, { ...now, tabs: [...now.tabs, handed] }] as const),
+          ? now
+          : { ...now, tabs: [...now.tabs, handed] },
       );
-      if (added) {
-        openedFor.set(tabId, {
-          localNetwork: environment.localNetwork,
-          httpBaseUrl: environment.httpBaseUrl,
-        });
-      }
       yield* drawHud(tabId);
     });
 
@@ -1397,25 +1378,6 @@ export const layer = Layer.effect(
         ),
     );
 
-    yield* state.changes.pipe(
-      Stream.runForEach((current) => {
-        const stale = current.tabs.filter((tab) => {
-          const policy = openedFor.get(tab.tabId);
-          if (policy === undefined) return false;
-          const environment = current.environments.find(
-            (paired) => paired.environmentId === tab.environmentId,
-          );
-          return (
-            environment !== undefined &&
-            (environment.localNetwork !== policy.localNetwork ||
-              environment.httpBaseUrl !== policy.httpBaseUrl)
-          );
-        });
-        return Effect.forEach(stale, (tab) => closeTab(tab.tabId), { discard: true });
-      }),
-      Effect.forkScoped({ startImmediately: true }),
-    );
-
     return Automation.of({
       execute,
       decide,
@@ -1431,20 +1393,6 @@ export const layer = Layer.effect(
           (tab) => closeTab(tab.tabId),
           { discard: true },
         );
-        yield* state.update((current) => ({
-          ...current,
-          approvals: current.approvals.filter(
-            (approval) => approval.environmentId !== environmentId,
-          ),
-          allowances: current.allowances.filter(
-            (allowance) => allowance.environmentId !== environmentId,
-          ),
-        }));
-        for (const [approvalId, entry] of waiting) {
-          if (entry.environmentId !== environmentId) continue;
-          waiting.delete(approvalId);
-          yield* Deferred.fail(entry.deferred, executionFailure(CLOSED));
-        }
       }),
     });
   }),
