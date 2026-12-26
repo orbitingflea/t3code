@@ -45,7 +45,7 @@ import { GlobalVoiceInputIndicator } from "../../components/chat/GlobalVoiceInpu
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { chooseAudioDestination } from "../../speech/voiceConsent";
+import { chooseAudioDestination, useRawAudioChoice } from "../../speech/voiceConsent";
 import { attachmentEnvironment } from "../../state/attachments";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
@@ -66,8 +66,10 @@ import {
   patchTreeChatViewState,
   readTreeChatViewState,
   resetTreeChatViewStore,
+  treeChatPendingSubmissions,
   type TreeChatCapturedSubmission,
   updateTreeChatViewDraft,
+  useTreeChatComposerMap,
   useTreeChatNodeDraft,
   useTreeChatRootComposerOpen,
   useTreeChatRootDraft,
@@ -187,7 +189,7 @@ function VoiceComposerHarness(props: {
   readonly onSubmitText: () => Promise<boolean>;
   readonly onSubmitVoice: (
     voice: TreeChatVoiceAttachment,
-    submission?: TreeChatCapturedSubmission,
+    submission: TreeChatCapturedSubmission,
   ) => Promise<boolean>;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -744,7 +746,7 @@ it("retains failed Tree Chat voice recordings for retry, freezes draft text at S
         onDraftChange={(text) => updateTreeChatViewDraft(scopeKey, parentId, text)}
         onClose={submit.clearPending}
         onSubmitText={() => submit.submitText(draft, "quoted")}
-        onSubmitVoice={(voice, submission) => submit.submitVoice(voice, submission!)}
+        onSubmitVoice={submit.submitVoice}
       />
     );
   }
@@ -886,8 +888,8 @@ it("shows the voice button on the first Tree Chat card of a new local draft thre
             text: "",
             quote: null,
             voice,
-            expectedProjectId: submission?.projectId,
-            clientRequestId: submission?.clientRequestId,
+            expectedProjectId: submission.projectId,
+            clientRequestId: submission.clientRequestId,
           });
           return outcome._tag === "Success";
         }}
@@ -1133,7 +1135,7 @@ it("clears a leftover root voice error when a text topic is sent", async () => {
               patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
             }}
             onSubmitText={() => submit.submitText(draft, null)}
-            onSubmitVoice={(voice, submission) => submit.submitVoice(voice, submission!)}
+            onSubmitVoice={noopAsync}
           />
         ) : null}
       </>
@@ -1165,4 +1167,304 @@ it("clears a leftover root voice error when a text topic is sent", async () => {
   patchTreeChatViewState(scopeKey, { rootComposerOpen: true });
   await expect.element(screen.getByRole("button", { name: "Start voice input" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry transcription" }).query()).toBeNull();
+});
+
+it("clears a failed raw-audio error when Raw audio is turned off and a text topic is sent", async () => {
+  using _env = setupTreeVoiceTestEnvironment("uploaded-tree-raw-off");
+  const scopeKey = scopedThreadKey(threadRef);
+  const postedInputs: TreeChatPostUserNodeInput[] = [];
+  let shouldFailPost = true;
+  using _postNode = vi
+    .spyOn(postTreeChatUserNodeCommand, "run")
+    .mockImplementation((_registry, payload) => {
+      postedInputs.push(payload.input);
+      if (shouldFailPost) {
+        return Effect.fail(new TreeChatError({ code: "internal", message: "offline" }));
+      }
+      return Effect.succeed({
+        node: makeVoiceNode(undefined, payload.input.text),
+        latestSeq: postedInputs.length,
+      });
+    });
+
+  function RootComposerHarness() {
+    const [rawAudio, setRawAudio] = useRawAudioChoice();
+    const open = useTreeChatRootComposerOpen(scopeKey);
+    const draft = useTreeChatRootDraft(scopeKey);
+    const submit = useTreeChatNodeSubmit({
+      threadRef,
+      target: { kind: "root" },
+      onSubmit: async (in1) =>
+        (await submitTreeChatUserNode(in1.threadRef, in1))._tag === "Success",
+      onCleared: () => patchTreeChatViewState(scopeKey, { rootComposerOpen: false }),
+    });
+    return (
+      <>
+        <button type="button" onClick={() => setRawAudio(!rawAudio)}>
+          Toggle raw audio
+        </button>
+        <GlobalVoiceInputIndicator />
+        {open ? (
+          <VoiceComposerHarness
+            draft={draft}
+            submitting={submit.submitting}
+            target={{ kind: "root" }}
+            visible
+            onDraftChange={(text) => patchTreeChatViewState(scopeKey, { rootDraft: text })}
+            onClose={() => {
+              submit.clearPending();
+              patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
+            }}
+            onSubmitText={() => submit.submitText(draft, null)}
+            onSubmitVoice={submit.submitVoice}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "voice caption" });
+  await using screen = await render(<RootComposerHarness />);
+  const toggleRawAudio = screen.getByRole("button", { name: "Toggle raw audio" });
+
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(1));
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  await toggleRawAudio.click();
+  await expect.element(screen.getByRole("button", { name: "Record again" })).toBeVisible();
+  await screen.getByPlaceholder("Reply...").fill("typed fallback");
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
+  expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(true);
+  await toggleRawAudio.click();
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  await toggleRawAudio.click();
+  await expect.element(screen.getByRole("button", { name: "Record again" })).toBeVisible();
+  shouldFailPost = false;
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(3));
+  expect(postedInputs[2]).toMatchObject({ text: "typed fallback" });
+  expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(false);
+  expect(page.getByRole("button", { name: "Tree voice thread" }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Dismiss voice input error" }).query()).toBeNull();
+  expect(treeChatPendingSubmissions.size).toBe(0);
+
+  await toggleRawAudio.click();
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true });
+  await expect.element(screen.getByRole("button", { name: "Record audio" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" }).query()).toBeNull();
+});
+
+it("preserves a new recording and pending voice submission when an earlier text send finishes after close and reopen", async () => {
+  using _env = setupTreeVoiceTestEnvironment("uploaded-tree-reopen");
+  using cleanup = new DisposableStack();
+  const previousAudioGrant = window.localStorage.getItem("t3code:voice-audio-grant:v1");
+  cleanup.defer(() => {
+    if (previousAudioGrant === null) {
+      window.localStorage.removeItem("t3code:voice-audio-grant:v1");
+    } else {
+      window.localStorage.setItem("t3code:voice-audio-grant:v1", previousAudioGrant);
+    }
+  });
+  chooseAudioDestination({ kind: "server-model", environmentId: threadRef.environmentId });
+  const presentationAtom = Atom.make({
+    entry: { target: { label: "Tree voice env" } },
+    serverConfig: {
+      environment: {
+        capabilities: {
+          serverModelVoiceTranscription: true,
+        },
+      },
+      settings: DEFAULT_SERVER_SETTINGS,
+    },
+  } as unknown as EnvironmentPresentation);
+  const emptyPresentationAtom = Atom.make<EnvironmentPresentation | null>(null);
+  using _presentation = vi
+    .spyOn(environmentPresentations, "presentationAtom")
+    .mockImplementation((envId) =>
+      envId === threadRef.environmentId ? presentationAtom : emptyPresentationAtom,
+    );
+
+  const scopeKey = scopedThreadKey(threadRef);
+  const postedInputs: TreeChatPostUserNodeInput[] = [];
+  const gates: Array<PromiseWithResolvers<boolean>> = [];
+  using _postNode = vi
+    .spyOn(postTreeChatUserNodeCommand, "run")
+    .mockImplementation((_registry, payload) => {
+      postedInputs.push(payload.input);
+      const gate = gates.shift();
+      const seq = postedInputs.length;
+      const succeed = () => ({
+        node: makeVoiceNode(undefined, payload.input.text),
+        latestSeq: seq,
+      });
+      if (!gate) return Effect.succeed(succeed());
+      return Effect.promise(() => gate.promise).pipe(
+        Effect.flatMap((ok) =>
+          ok
+            ? Effect.succeed(succeed())
+            : Effect.fail(new TreeChatError({ code: "internal", message: "failed" })),
+        ),
+      );
+    });
+
+  let lastSubmitTextDone: Promise<boolean> | null = null;
+  function RootComposer() {
+    const draft = useTreeChatRootDraft(scopeKey);
+    const submit = useTreeChatNodeSubmit({
+      threadRef,
+      target: { kind: "root" },
+      onSubmit: async (in1) =>
+        (await submitTreeChatUserNode(in1.threadRef, in1))._tag === "Success",
+      onCleared: () => patchTreeChatViewState(scopeKey, { rootComposerOpen: false }),
+    });
+    return (
+      <VoiceComposerHarness
+        draft={draft}
+        submitting={submit.submitting}
+        target={{ kind: "root" }}
+        visible
+        onDraftChange={(text) => patchTreeChatViewState(scopeKey, { rootDraft: text })}
+        onClose={() => {
+          submit.clearPending();
+          patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
+        }}
+        onSubmitText={() => {
+          const pending = submit.submitText(draft, null);
+          lastSubmitTextDone = pending;
+          return pending;
+        }}
+        onSubmitVoice={submit.submitVoice}
+      />
+    );
+  }
+  const otherNodeId = TreeNodeId.make("tc-other-owner");
+  function RootComposerHarness() {
+    const [rawAudio, setRawAudio] = useRawAudioChoice();
+    const open = useTreeChatRootComposerOpen(scopeKey);
+    const otherOpen = useTreeChatComposerMap(scopeKey)[otherNodeId]?.kind === "reply";
+    return (
+      <>
+        <button type="button" onClick={() => setRawAudio(!rawAudio)}>
+          Toggle raw audio
+        </button>
+        <GlobalVoiceInputIndicator />
+        {open ? <RootComposer /> : null}
+        {otherOpen ? (
+          <VoiceComposerHarness
+            draft=""
+            target={{ kind: "reply", nodeId: otherNodeId }}
+            visible
+            onClose={noop}
+            onSubmitText={noopAsync}
+            onSubmitVoice={noopAsync}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  const firstTextGate = Promise.withResolvers<boolean>();
+  gates.push(firstTextGate);
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "first topic" });
+  await using screen = await render(<RootComposerHarness />);
+  const toggleRawAudio = screen.getByRole("button", { name: "Toggle raw audio" });
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(1));
+
+  await screen.getByRole("button", { name: "Cancel" }).click();
+  await vi.waitFor(() => expect(screen.getByPlaceholder("Reply...").query()).toBeNull());
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "new voice caption" });
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await expect.element(screen.getByRole("button", { name: "Discard recording" })).toBeVisible();
+
+  firstTextGate.resolve(true);
+  await lastSubmitTextDone;
+  await Promise.resolve();
+  await expect.element(screen.getByRole("button", { name: "Discard recording" })).toBeVisible();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
+  expect(postedInputs[1]).toMatchObject({
+    text: "new voice caption",
+    voice: { mimeType: "audio/wav" },
+  });
+
+  const failFirstVoice = Promise.withResolvers<boolean>();
+  failFirstVoice.resolve(false);
+  const secondTextGate = Promise.withResolvers<boolean>();
+  const failNewVoice = Promise.withResolvers<boolean>();
+  failNewVoice.resolve(false);
+  gates.push(failFirstVoice, secondTextGate, failNewVoice);
+
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "old caption" });
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(3));
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  await toggleRawAudio.click();
+  await expect.element(screen.getByRole("button", { name: "Record again" })).toBeVisible();
+  await screen.getByPlaceholder("Reply...").fill("second topic");
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(4));
+
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
+  await vi.waitFor(() => expect(screen.getByPlaceholder("Reply...").query()).toBeNull());
+  await toggleRawAudio.click();
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "fresh recording" });
+  await screen.getByRole("button", { name: "Dismiss voice input error" }).click();
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(5));
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  const newVoiceRequestId = postedInputs[4]!.clientRequestId;
+
+  secondTextGate.resolve(true);
+  await lastSubmitTextDone;
+  await Promise.resolve();
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(6));
+  expect(postedInputs[5]).toMatchObject({
+    text: "fresh recording",
+    voice: { mimeType: "audio/wav" },
+    clientRequestId: newVoiceRequestId,
+  });
+
+  const originalFetch = window.fetch.bind(window);
+  using _fetch = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/api/voice/server-model/transcribe")) {
+      return new Response(JSON.stringify({ message: "dictation failed" }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return originalFetch(input, init);
+  });
+  const thirdTextGate = Promise.withResolvers<boolean>();
+  gates.push(thirdTextGate);
+  await toggleRawAudio.click();
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: true, rootDraft: "" });
+  await screen.getByRole("button", { name: "Start voice input" }).click();
+  await screen.getByRole("button", { name: "Stop voice input" }).click();
+  await expect.element(screen.getByRole("button", { name: "Retry transcription" })).toBeVisible();
+  await screen.getByPlaceholder("Reply...").fill("third topic");
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(7));
+
+  patchTreeChatViewState(scopeKey, { rootComposerOpen: false });
+  await vi.waitFor(() => expect(screen.getByPlaceholder("Reply...").query()).toBeNull());
+  openTreeChatComposer(scopeKey, otherNodeId, { kind: "reply", quote: null }, "");
+  await screen.getByRole("button", { name: "Start voice input" }).click();
+  await screen.getByRole("button", { name: "Stop voice input" }).click();
+  await expect.element(screen.getByRole("button", { name: "Retry transcription" })).toBeVisible();
+
+  thirdTextGate.resolve(true);
+  await lastSubmitTextDone;
+  await Promise.resolve();
+  await expect.element(screen.getByRole("button", { name: "Retry transcription" })).toBeVisible();
 });

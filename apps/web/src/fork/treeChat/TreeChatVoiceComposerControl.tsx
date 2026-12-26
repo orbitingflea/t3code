@@ -129,9 +129,8 @@ const treeChatOwnerKey = (scopeKey: string, target: TreeChatSubmissionTarget) =>
     ? `tree-chat-reply:${scopeKey}:${target.nodeId}`
     : `tree-chat-root:${scopeKey}`;
 
-function clearPendingSubmission(key: string, clientRequestId?: string): void {
-  const existing = treeChatPendingSubmissions.get(key);
-  if (existing && (clientRequestId === undefined || existing.clientRequestId === clientRequestId))
+function clearPendingSubmission(key: string, clientRequestId: string | undefined): void {
+  if (clientRequestId && treeChatPendingSubmissions.get(key)?.clientRequestId === clientRequestId)
     treeChatPendingSubmissions.delete(key);
 }
 
@@ -735,12 +734,12 @@ function TreeChatVoiceComposerFields({
       onSubmit={resolveComposerSubmit({
         ...rest,
         onSubmitText: async () => {
-          const voiceSession = speech.bindRecording();
+          const dismissError = speech.bindError();
+          const pendingId = dismissError
+            ? treeChatPendingSubmissions.get(voiceSubmissionKey)?.clientRequestId
+            : undefined;
           const ok = await rest.onSubmitText();
-          if (ok) {
-            treeChatPendingSubmissions.delete(voiceSubmissionKey);
-            voiceSession.cancel();
-          }
+          if (ok && dismissError?.()) clearPendingSubmission(voiceSubmissionKey, pendingId);
           return ok;
         },
         speech: {
