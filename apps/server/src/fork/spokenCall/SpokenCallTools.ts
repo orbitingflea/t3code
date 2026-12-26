@@ -70,7 +70,7 @@ export const layerHandlers = McpToolAccess.toLayer(
     return {
       [VOICE_SPEAK_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
         Effect.gen(function* () {
-          yield* refuseSendToUserForSubagent();
+          yield* refuseSendToUserForSubagent(VOICE_SPEAK_TOOL_NAME);
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const caller = yield* McpInvocationContext.requireThreadScope(
             scope,

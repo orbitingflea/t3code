@@ -14,10 +14,7 @@ export function takeHeldResult<TResult>(
   context: { heldResult: TResult | undefined },
   isAbortResult: (result: TResult) => boolean,
 ): { readonly status: "completed" | "interrupted"; readonly result: TResult } {
-  const result = context.heldResult;
-  if (result === undefined) {
-    throw new Error("Expected heldResult to be defined");
-  }
+  const result = context.heldResult!;
   context.heldResult = undefined;
   return {
     status: isAbortResult(result) ? "interrupted" : "completed",

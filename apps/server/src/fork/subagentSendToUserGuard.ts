@@ -14,13 +14,12 @@ export const nonSubagentThreadsOnly = (): boolean => {
 
 export const refuseSendToUserForSubagent = Effect.fn(
   "SubagentSendToUserGuard.refuseSendToUserForSubagent",
-)(function* () {
+)(function* (toolName = "send_to_user") {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   if (scope.thread !== undefined && scope.thread.subagent === true) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message:
-        "`send_to_user` is not available in delegated subagent threads. Put your result in your final reply.",
+      message: `\`${toolName}\` is not available in delegated subagent threads. Put your result in your final reply.`,
     });
   }
 });

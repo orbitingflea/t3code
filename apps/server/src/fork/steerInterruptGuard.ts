@@ -34,7 +34,7 @@ export interface SteerInterruptTarget {
   readonly providerTurnId: ProviderTurnId;
 }
 
-export type SteerInterruptStage = "beforeDelivery" | "inFlight";
+type SteerInterruptStage = "beforeDelivery" | "inFlight";
 
 const STEER_INTERRUPT_CAUSE: Record<SteerInterruptStage, string> = {
   beforeDelivery: "The target run is being interrupted before the steering message was delivered.",

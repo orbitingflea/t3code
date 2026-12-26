@@ -36,6 +36,7 @@ export function readPcm16Wav(bytes: Uint8Array): Pcm16Wav {
     const end = start + size;
     if (end > riffEnd) return invalid("WAV chunk exceeds the file length.");
     if (tag === TAG_FMT) {
+      if (format !== undefined) return invalid("WAV file must hold one format chunk.");
       if (
         size < 16 ||
         view.getUint16(start, true) !== 1 ||
@@ -43,10 +44,12 @@ export function readPcm16Wav(bytes: Uint8Array): Pcm16Wav {
       ) {
         return invalid("WAV audio must be 16-bit PCM.");
       }
-      format = {
-        channels: view.getUint16(start + 2, true),
-        sampleRate: view.getUint32(start + 4, true),
-      };
+      const channels = view.getUint16(start + 2, true);
+      const sampleRate = view.getUint32(start + 4, true);
+      if (channels === 0 || sampleRate === 0) {
+        return invalid("WAV format must specify non-zero channels and sample rate.");
+      }
+      format = { channels, sampleRate };
     } else if (tag === TAG_DATA) {
       if (s16le !== undefined) return invalid("WAV file must hold one data chunk.");
       s16le = bytes.subarray(start, end);

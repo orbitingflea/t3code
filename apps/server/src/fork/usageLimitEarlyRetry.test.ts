@@ -49,7 +49,7 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { earlyLimitRecoveryCommand } from "./usageLimitEarlyRetry.ts";
+import { earlyLimitRecoveryCommand, nextThreadRetry } from "./usageLimitEarlyRetry.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -474,3 +474,38 @@ it.each([
       );
   },
 );
+
+it("does not schedule +2m early retries when autoResume is disabled", () => {
+  const failedAt = DateTime.makeUnsafe("2026-07-01T09:00:00.000Z");
+  const resetAt = "2026-07-01T14:00:00.000Z";
+  const runId = RunId.make("run");
+  const baseThread = {
+    id: ThreadId.make("thread"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    status: "failed" as const,
+    lastErrorClass: "usage_limit" as const,
+    latestRunId: runId,
+    latestRunMessageId: MessageId.make("user-message"),
+    latestRunCompletedAt: failedAt,
+    usageLimitResetAt: resetAt,
+    updatedAt: failedAt,
+    archivedAt: null,
+    settledOverride: null,
+    pendingRuntimeRequest: null,
+    snoozedUntil: null,
+  };
+  assert.strictEqual(
+    nextThreadRetry({
+      ...baseThread,
+      limitRecovery: { runId, resetAt, autoResume: false },
+    }).atMs,
+    Infinity,
+  );
+  assert.strictEqual(
+    nextThreadRetry({
+      ...baseThread,
+      limitRecovery: null,
+    }).atMs,
+    Infinity,
+  );
+});

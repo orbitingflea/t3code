@@ -73,7 +73,6 @@
   "src/fork/generalRoleParity.test.ts": 24.0,
   "src/fork/hideNativeSubagents/hideNativeSubagents.contract.test.ts": 21.7,
   "src/fork/hostFiles/http.test.ts": 0.5,
-  "src/fork/hostMonitor/hostMonitor.linux.test.ts": 1.6,
   "src/fork/idleCompaction/antigravityAutoCompactCaptureRace.test.ts": 0.7,
   "src/fork/idleCompaction/idleCompactionLevels.test.ts": 0.9,
   "src/fork/interruptKeepsFinishedResults.test.ts": 9.7,

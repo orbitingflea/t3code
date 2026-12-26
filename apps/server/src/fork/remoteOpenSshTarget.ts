@@ -27,13 +27,19 @@ const readConfiguredRemoteOpenTarget = Effect.fn("ForkRemoteOpenSshTarget.read")
   let username = parsed.target.username;
   const rawUser = env[REMOTE_OPEN_SSH_USER_ENV]?.trim();
   if (rawUser !== undefined && rawUser.length > 0) {
-    const withExplicitUser = parseRemoteOpenSshTarget(`${rawUser}@${parsed.target.host}`);
-    if (withExplicitUser._tag === "ok") {
-      username = withExplicitUser.target.username;
-    } else {
+    if (rawUser.includes("://")) {
       yield* Effect.logWarning("Ignoring invalid T3CODE_REMOTE_OPEN_SSH_USER.", {
-        reason: withExplicitUser._tag === "invalid" ? withExplicitUser.reason : "Empty username.",
+        reason: "SSH username cannot include a URI scheme.",
       });
+    } else {
+      const withExplicitUser = parseRemoteOpenSshTarget(`${rawUser}@${parsed.target.host}`);
+      if (withExplicitUser._tag === "ok") {
+        username = withExplicitUser.target.username;
+      } else if (withExplicitUser._tag === "invalid") {
+        yield* Effect.logWarning("Ignoring invalid T3CODE_REMOTE_OPEN_SSH_USER.", {
+          reason: withExplicitUser.reason,
+        });
+      }
     }
   }
 
