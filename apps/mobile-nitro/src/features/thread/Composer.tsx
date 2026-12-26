@@ -15,6 +15,7 @@ import {
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { resolveComposerAudioSupport } from "@t3tools/client-runtime/fork/composer-voice-mode";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -67,7 +68,6 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
-import { canRecordRawAudioForModel } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -1042,12 +1042,24 @@ export const Composer = memo(function Composer(props: {
       : picks.config?.providers.find(
           (provider) => provider.instanceId === audioModelSelection.instanceId,
         )?.driver;
-  const acceptsAudio =
-    maxAudioBytes !== undefined &&
-    canRecordRawAudioForModel(picks.config?.providers, audioModelSelection, {
-      settings: picks.config?.settings,
-      projectId: picks.projectId,
-    });
+  const audioSupport = resolveComposerAudioSupport({
+    maxAudioBytes,
+    providers: picks.config?.providers,
+    selection: audioModelSelection,
+    settings: picks.config?.settings,
+    projectId: picks.projectId,
+  });
+  const acceptsAudio = maxAudioBytes !== undefined && audioSupport === "supported";
+  const liveAudioSupport =
+    queuedEdit && !queuedEdit.followsThreadSelection
+      ? resolveComposerAudioSupport({
+          maxAudioBytes,
+          providers: picks.config?.providers,
+          selection: picks.current?.selection ?? null,
+          settings: picks.config?.settings,
+          projectId: picks.projectId,
+        })
+      : audioSupport;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
@@ -1221,13 +1233,17 @@ export const Composer = memo(function Composer(props: {
   const liveAllowed = props.run !== undefined && props.onSend === undefined;
   const liveHere = useLiveVoiceFollow(
     liveVoiceTarget,
-    liveAllowed && acceptsAudio && !workspaceBlocked && !operateDenied && !modelUnavailable,
+    liveAllowed &&
+      liveAudioSupport === "supported" &&
+      !workspaceBlocked &&
+      !operateDenied &&
+      !modelUnavailable,
   );
   const voiceButton = useComposerVoiceButton({
     target: liveVoiceTarget,
     liveAllowed,
     liveHere,
-    acceptsAudio,
+    audioSupport: liveAudioSupport,
     canSend: sendOpen && queuedEdit === null && !redirectsApproval && props.run?.userInput == null,
     sendBlockClearsItself: sendInFlight || importsPending || savingPaste,
     dictation: {
