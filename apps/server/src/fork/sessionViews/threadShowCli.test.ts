@@ -20,7 +20,11 @@ import {
 } from "../../serverRuntimeState.ts";
 import { threadCommand, ThreadToolSessionConnector } from "../../cli/thread.ts";
 import type { SessionViewOutput } from "./sessionViewReader.ts";
-import { makeSessionViewThreadDetail, makeSessionViewTimelineItem } from "./sessionView.testkit.ts";
+import {
+  makeSessionViewReadPage,
+  makeSessionViewThreadDetail,
+  makeSessionViewTimelineItem,
+} from "./sessionView.testkit.ts";
 
 vi.mock("../../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../auth/EnvironmentAuth.ts")>();
@@ -58,6 +62,18 @@ const makeItem = (
     readonly type: string;
   },
 ) => makeSessionViewTimelineItem({ sourceThreadId: threadId, runId, ...overrides });
+
+const structuredPage = (
+  itemCount: number,
+  items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
+  overrides: Parameters<typeof makeSessionViewReadPage>[2] = {},
+) =>
+  Effect.succeed({
+    structuredContent: makeSessionViewReadPage(threadDetail(itemCount), items, {
+      earlierPosition: null,
+      ...overrides,
+    }),
+  });
 
 const runShow = (baseDir: string, argv: ReadonlyArray<string>, call: McpToolSession["call"]) =>
   Effect.gen(function* () {
@@ -132,31 +148,22 @@ it.effect(
         calls.push(args);
         if (args.itemId === "item-1") {
           const offset = Number(args.textOffset ?? 0);
-          return Effect.succeed({
-            structuredContent: {
-              thread: threadDetail(allItems.length),
-              recentRuns: [],
-              items: [
-                makeItem({
-                  position: 1,
-                  itemId: "item-1",
-                  type: "dynamic_tool",
-                  kind: "tool_call",
-                  toolName: "delegate_task",
-                  proxyName: "tool_call",
-                  callId: "call-1",
-                  isError: false,
-                  output: null,
-                  text: fullTraceToolText.slice(offset),
-                  textTruncated: false,
-                  nextTextOffset: null,
-                }),
-              ],
-              nextPosition: 1,
-              hasMore: false,
-              earlierPosition: null,
-            },
-          });
+          return structuredPage(allItems.length, [
+            makeItem({
+              position: 1,
+              itemId: "item-1",
+              type: "dynamic_tool",
+              kind: "tool_call",
+              toolName: "delegate_task",
+              proxyName: "tool_call",
+              callId: "call-1",
+              isError: false,
+              output: null,
+              text: fullTraceToolText.slice(offset),
+              textTruncated: false,
+              nextTextOffset: null,
+            }),
+          ]);
         }
         const view = args.view ?? "messages";
         const filtered =
@@ -169,15 +176,8 @@ it.effect(
         const pageSize = view === "trace" ? 2 : Number(args.limit ?? 10);
         const matching = filtered.filter((item) => item.position > after);
         const page = matching.slice(0, pageSize);
-        return Effect.succeed({
-          structuredContent: {
-            thread: threadDetail(allItems.length),
-            recentRuns: [],
-            items: page,
-            nextPosition: page.at(-1)?.position ?? null,
-            hasMore: matching.length > page.length,
-            earlierPosition: null,
-          },
+        return structuredPage(allItems.length, page, {
+          hasMore: matching.length > page.length,
         });
       };
 
@@ -286,16 +286,7 @@ it.effect(
         const matching = activityItems.filter((item) => item.position < before);
         const page = matching.slice(-1);
         const earlierPosition = matching.length > page.length ? (page[0]?.position ?? null) : null;
-        return Effect.succeed({
-          structuredContent: {
-            thread: threadDetail(activityItems.length),
-            recentRuns: [],
-            items: page,
-            nextPosition: page.at(-1)?.position ?? null,
-            hasMore: false,
-            earlierPosition,
-          },
-        });
+        return structuredPage(activityItems.length, page, { earlierPosition });
       };
 
       const lines = yield* runShow(
@@ -359,17 +350,7 @@ it.effect(
         }),
       ];
 
-      const call: McpToolSession["call"] = () =>
-        Effect.succeed({
-          structuredContent: {
-            thread: threadDetail(voiceItems.length),
-            recentRuns: [],
-            items: voiceItems,
-            nextPosition: 1,
-            hasMore: false,
-            earlierPosition: null,
-          },
-        });
+      const call: McpToolSession["call"] = () => structuredPage(voiceItems.length, voiceItems);
 
       const lines = yield* runShow(
         baseDir,
@@ -429,52 +410,25 @@ it.effect("t3 thread show supports --after-position incremental reads and --item
       if (typeof args.itemId === "string") {
         const offset = Number(args.textOffset ?? 0);
         if (args.itemId === "inc-1") {
-          return Effect.succeed({
-            structuredContent: {
-              thread: threadDetail(timeline.length),
-              recentRuns: [],
-              items: [
-                makeItem({
-                  position: 1,
-                  itemId: "inc-1",
-                  type: "assistant_message",
-                  kind: "assistant",
-                  createdBy: "agent",
-                  creationSource: "provider",
-                  text: longBody.slice(offset),
-                  textTruncated: false,
-                  nextTextOffset: null,
-                }),
-              ],
-              nextPosition: 1,
-              hasMore: false,
-              earlierPosition: null,
-            },
-          });
+          return structuredPage(timeline.length, [
+            makeItem({
+              position: 1,
+              itemId: "inc-1",
+              type: "assistant_message",
+              kind: "assistant",
+              createdBy: "agent",
+              creationSource: "provider",
+              text: longBody.slice(offset),
+              textTruncated: false,
+              nextTextOffset: null,
+            }),
+          ]);
         }
-        return Effect.succeed({
-          structuredContent: {
-            thread: threadDetail(timeline.length),
-            recentRuns: [],
-            items: [],
-            nextPosition: null,
-            hasMore: false,
-            earlierPosition: null,
-          },
-        });
+        return structuredPage(timeline.length, []);
       }
       const after = typeof args.afterPosition === "number" ? args.afterPosition : -1;
       const matching = timeline.filter((item) => item.position > after);
-      return Effect.succeed({
-        structuredContent: {
-          thread: threadDetail(timeline.length),
-          recentRuns: [],
-          items: matching,
-          nextPosition: matching.at(-1)?.position ?? null,
-          hasMore: false,
-          earlierPosition: null,
-        },
-      });
+      return structuredPage(timeline.length, matching);
     };
 
     const incLines = yield* runShow(

@@ -12,18 +12,11 @@ import {
 import {
   CommandId,
   EventId,
-  MessageId,
-  ProjectId,
   ProviderSessionId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -32,6 +25,7 @@ import * as Layer from "effect/Layer";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import * as Command from "effect/cli/Command";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -68,77 +62,33 @@ import {
   VerifiedPruneTargetsError,
 } from "./verifiedPruneTargets.ts";
 import { planWorkerThreadPrune, pruneWorkerThreads } from "./workerThreadPrune.ts";
+import {
+  at,
+  childLineage,
+  makePruneBaseLayer,
+  makePruneMessageEvent,
+  makePruneThreadEvents,
+  PRUNE_TEST_OLD as OLD,
+  PRUNE_TEST_PROVIDER as provider,
+  type PruneThreadEventsOptions,
+} from "./workerThreadPrune.testkit.ts";
 
-const makeMemoryLayer = () => {
-  const layerDb = Layer.mergeAll(
-    SqlitePersistence.layerMemory,
-    NodeCrypto.layer,
-    NodeServices.layer,
+const makeMemoryLayer = () =>
+  Layer.mergeAll(ProjectionMaintenance.layer, IdAllocator.layer, ThreadCommandExecutor.layer).pipe(
+    Layer.provideMerge(Layer.mergeAll(makePruneBaseLayer(), NodeServices.layer)),
   );
-  const layerStores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-    Layer.provideMerge(layerDb),
-  );
-  return Layer.mergeAll(
-    EventSink.layer,
-    ProjectionMaintenance.layer,
-    IdAllocator.layer,
-    ThreadCommandExecutor.layer,
-  ).pipe(Layer.provideMerge(layerStores));
-};
 
-const at = (iso: string) => DateTime.makeUnsafe(iso);
 const NOW = "2026-11-10T12:00:00.000Z";
-const OLD = "2026-10-20T12:00:00.000Z";
-const provider = ProviderInstanceId.make("codex");
 
-type Lineage = OrchestrationV2AppThread["lineage"];
+const buildMessageEvent = (id: string, ordinal: number, time: string, text = `hello ${ordinal}`) =>
+  makePruneMessageEvent(id, ordinal, time, text);
 
-const rootLineage = (id: string): Lineage => ({
-  parentThreadId: null,
-  relationshipToParent: null,
-  rootThreadId: ThreadId.make(id),
-});
-
-const childLineage = (
-  parent: string,
-  relationship: "subagent" | "fork",
-  options?: { readonly root?: string; readonly sideChat?: boolean },
-): Lineage => ({
-  parentThreadId: ThreadId.make(parent),
-  relationshipToParent: relationship,
-  rootThreadId: ThreadId.make(options?.root ?? parent),
-  ...(options?.sideChat ? { sideChat: true } : {}),
-});
-
-function buildMessageEvent(
-  id: string,
-  ordinal: number,
-  time: string,
-  text = `hello ${ordinal}`,
-): OrchestrationV2DomainEvent {
-  const threadId = ThreadId.make(id);
-  return {
-    type: "message.updated",
-    id: EventId.make(`event:${id}:msg:${ordinal}`),
-    threadId,
-    providerInstanceId: provider,
-    occurredAt: at(time),
-    payload: {
-      createdBy: "agent",
-      creationSource: "provider",
-      id: MessageId.make(`message:${id}:${ordinal}`),
-      threadId,
-      runId: null,
-      nodeId: null,
-      role: "assistant",
-      text,
-      attachments: [],
-      streaming: false,
-      createdAt: at(time),
-      updatedAt: at(time),
-    },
-  };
-}
+const buildThreadEvents = (id: string, options: PruneThreadEventsOptions = {}) =>
+  makePruneThreadEvents(id, {
+    projectId: "project:verified-prune",
+    title: `Title for ${id}`,
+    ...options,
+  });
 
 function buildDetachedEvent(id: string, seqKey: string, time: string): OrchestrationV2DomainEvent {
   return {
@@ -153,82 +103,6 @@ function buildDetachedEvent(id: string, seqKey: string, time: string): Orchestra
       reason: "idle_cleanup",
     },
   };
-}
-
-function buildThreadEvents(
-  id: string,
-  options: {
-    readonly lineage?: Lineage;
-    readonly createdAt?: string;
-    readonly lastActivity?: string;
-    readonly runStatus?: OrchestrationV2Run["status"];
-    readonly forkedFrom?: OrchestrationV2AppThread["forkedFrom"];
-    readonly threadOverrides?: Partial<OrchestrationV2AppThread>;
-  } = {},
-): ReadonlyArray<OrchestrationV2DomainEvent> {
-  const threadId = ThreadId.make(id);
-  const created = at(options.createdAt ?? OLD);
-  const activity = options.lastActivity ?? OLD;
-  const runId = RunId.make(`run:${id}`);
-  const lineage = options.lineage ?? rootLineage(id);
-  return [
-    {
-      type: "thread.created",
-      id: EventId.make(`event:${id}:created`),
-      threadId,
-      occurredAt: created,
-      payload: {
-        createdBy: lineage.parentThreadId === null ? "user" : "agent",
-        creationSource: "web",
-        id: threadId,
-        projectId: ProjectId.make("project:verified-prune"),
-        title: `Title for ${id}`,
-        providerInstanceId: provider,
-        modelSelection: { instanceId: provider, model: "gpt-6.1" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage,
-        forkedFrom: options.forkedFrom ?? null,
-        createdAt: created,
-        updatedAt: created,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-        ...options.threadOverrides,
-      },
-    },
-    {
-      type: "run.created",
-      id: EventId.make(`event:${id}:run`),
-      threadId,
-      runId,
-      occurredAt: created,
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId: provider,
-        modelSelection: { instanceId: provider, model: "gpt-6.1" },
-        providerThreadId: null,
-        userMessageId: MessageId.make(`message:${id}:1`),
-        rootNodeId: null,
-        activeAttemptId: null,
-        status: options.runStatus ?? "completed",
-        queuePosition: null,
-        requestedAt: created,
-        startedAt: created,
-        completedAt: options.runStatus === "running" ? null : created,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    },
-    buildMessageEvent(id, 1, activity),
-  ];
 }
 
 const seedEvents = Effect.fnUntraced(function* (
@@ -347,15 +221,18 @@ describe("verifiedPruneTargets", () => {
         );
 
         yield* sql`ANALYZE`;
-        const queryPlan = yield* sql<{ readonly detail: string }>`
-          EXPLAIN QUERY PLAN
-          SELECT sequence
-          FROM orchestration_events
-          WHERE aggregate_kind = 'thread'
-            AND stream_id = ${"t-seq"}
-          ORDER BY stream_version DESC
-          LIMIT 1
-        `;
+        let capturedQuery: readonly [string, ReadonlyArray<unknown>] | undefined;
+        yield* readThreadEventSequence(sql, "t-seq").pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            capturedQuery = statement.compile();
+            return Effect.succeed(statement);
+          }),
+        );
+        assert.isDefined(capturedQuery);
+        const queryPlan = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${capturedQuery![0]}`,
+          capturedQuery![1],
+        );
         assert.isTrue(
           queryPlan.some(
             (row) =>
@@ -817,81 +694,48 @@ describe("verifiedPruneTargets", () => {
             );
             yield* Effect.addFinalizer(() => Effect.promise(dispose));
 
-            const missingTargetsRes = yield* Effect.promise(() =>
-              handler(
-                new Request(
-                  `http://localhost${TopLevelThreadPruneHttp.PRUNE_THREADS_VERIFIED_HTTP_PATH}`,
-                  {
+            const post = (path: string, body: unknown) =>
+              Effect.promise(() =>
+                handler(
+                  new Request(`http://localhost${path}`, {
                     method: "POST",
                     headers: {
                       "content-type": "application/json",
                       authorization: `Bearer ${adminSession.token}`,
                     },
-                    body: JSON.stringify({ dryRun: true, idleDays: 7 }),
-                  },
+                    body: JSON.stringify(body),
+                  }),
                 ),
-              ),
+              );
+
+            const missingTargetsRes = yield* post(
+              TopLevelThreadPruneHttp.PRUNE_THREADS_VERIFIED_HTTP_PATH,
+              { dryRun: true, idleDays: 7 },
             );
             assert.equal(missingTargetsRes.status, 400);
 
-            const arrayTargetsRes = yield* Effect.promise(() =>
-              handler(
-                new Request(
-                  `http://localhost${TopLevelThreadPruneHttp.PRUNE_THREADS_VERIFIED_HTTP_PATH}`,
-                  {
-                    method: "POST",
-                    headers: {
-                      "content-type": "application/json",
-                      authorization: `Bearer ${adminSession.token}`,
-                    },
-                    body: JSON.stringify({ dryRun: true, idleDays: 7, verifiedTargets: [] }),
-                  },
-                ),
-              ),
+            const arrayTargetsRes = yield* post(
+              TopLevelThreadPruneHttp.PRUNE_THREADS_VERIFIED_HTTP_PATH,
+              { dryRun: true, idleDays: 7, verifiedTargets: [] },
             );
             assert.equal(arrayTargetsRes.status, 400);
 
-            const baseDryRes = yield* Effect.promise(() =>
-              handler(
-                new Request(`http://localhost${TopLevelThreadPruneHttp.PRUNE_THREADS_HTTP_PATH}`, {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    authorization: `Bearer ${adminSession.token}`,
-                  },
-                  body: JSON.stringify({
-                    dryRun: true,
-                    idleDays: 7,
-                    verifiedTargets: { "t-http-allow": allowSeq },
-                  }),
-                }),
-              ),
-            );
+            const baseDryRes = yield* post(TopLevelThreadPruneHttp.PRUNE_THREADS_HTTP_PATH, {
+              dryRun: true,
+              idleDays: 7,
+              verifiedTargets: { "t-http-allow": allowSeq },
+            });
             assert.equal(baseDryRes.status, 200);
             const baseDryBody = (yield* Effect.promise(() =>
               baseDryRes.json(),
             )) as TopLevelThreadPruneHttp.PruneTopLevelThreadsHttpResponse;
             assert.equal(baseDryBody.plan.candidateThreadCount, 1);
 
-            const pruneRes = yield* Effect.promise(() =>
-              handler(
-                new Request(
-                  `http://localhost${TopLevelThreadPruneHttp.PRUNE_THREADS_VERIFIED_HTTP_PATH}`,
-                  {
-                    method: "POST",
-                    headers: {
-                      "content-type": "application/json",
-                      authorization: `Bearer ${adminSession.token}`,
-                    },
-                    body: JSON.stringify({
-                      dryRun: false,
-                      idleDays: 7,
-                      verifiedTargets: { "t-http-allow": allowSeq },
-                    }),
-                  },
-                ),
-              ),
-            );
+            const pruneRes = yield* post(TopLevelThreadPruneHttp.PRUNE_THREADS_VERIFIED_HTTP_PATH, {
+              dryRun: false,
+              idleDays: 7,
+              verifiedTargets: { "t-http-allow": allowSeq },
+            });
             assert.equal(pruneRes.status, 200);
             const pruneBody = (yield* Effect.promise(() =>
               pruneRes.json(),
