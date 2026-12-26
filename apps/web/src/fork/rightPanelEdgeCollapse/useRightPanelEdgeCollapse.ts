@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { create } from "zustand";
 
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
@@ -7,6 +8,12 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { setRightPanelClosePreview } from "./closePreview";
 import { type EdgeCollapseIntent, resolveEdgeCollapseIntent } from "./edgeCollapse.logic";
+
+const useMaximizePreviewStore = create<string | null>(() => null);
+export const useRightPanelMaximizePreview = (key: string | null) =>
+  useMaximizePreviewStore((active) => key !== null && active === key);
+const setMaximizePreview = (key: string, active: boolean) =>
+  useMaximizePreviewStore.setState((cur) => (active ? key : cur === key ? null : cur), true);
 
 export interface RightPanelEdgeCollapseOptions {
   readonly inlineSize: PreviewPanelInlineSize;
@@ -48,6 +55,8 @@ export function useRightPanelEdgeCollapse(
     const activeKey = widthStorageKey;
     dragKey.current = activeKey;
     const container = options.container;
+    const edge = container ?? host.parentElement ?? host;
+    const startRight = edge.getBoundingClientRect().right;
     const renderedWidth = Math.round(host.getBoundingClientRect().width);
     const startWidth = renderedWidth > 0 ? renderedWidth : inlineSize.width;
     const restingInlineWidth = `var(${RESIZABLE_WIDTH_PROPERTY})`;
@@ -69,17 +78,20 @@ export function useRightPanelEdgeCollapse(
       edge: "left",
       bounds: { min: inlineSize.minWidth, max: inlineSize.maxWidth },
       cancelOnInterrupt: true,
-      resize(clampedWidth, rawWidth) {
+      resize(_clampedWidth, rawWidth) {
         const live = readLive().inlineSize;
         const containerWidth = container?.clientWidth || host.parentElement?.clientWidth || 0;
+        const liveRawWidth = rawWidth + (edge.getBoundingClientRect().right - startRight);
+        const clampedWidth = Math.max(live.minWidth, Math.min(live.maxWidth, liveRawWidth));
         intent = resolveEdgeCollapseIntent({
           previous: intent,
-          rawWidth,
+          rawWidth: liveRawWidth,
           minWidth: live.minWidth,
           maxWidth: live.maxWidth,
           containerWidth,
         });
         syncSurfaceHidden(intent === "close-panel");
+        setMaximizePreview(activeKey, intent === "maximize-panel");
         if (intent === "close-panel") {
           host.style.width = "0px";
           host.style.borderLeftWidth = "0px";
@@ -99,6 +111,7 @@ export function useRightPanelEdgeCollapse(
       cleanup(committed) {
         dragKey.current = null;
         syncSurfaceHidden(false);
+        setMaximizePreview(activeKey, false);
         host.style.removeProperty("transition-property");
         host.style.removeProperty("border-left-width");
         // A committed edge release keeps its 0 or 100% width until React renders the
@@ -131,23 +144,26 @@ export function useRightPanelEdgeCollapse(
     };
   });
 
-  const { cancel, refresh } = drag;
+  const { ref: dragRef, refresh } = drag;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reapplies the live drag pointer position to the DOM before paint when the bounds change
   useLayoutEffect(
     () => refresh({ min: inlineSize.minWidth, max: inlineSize.maxWidth }),
     [refresh, inlineSize.minWidth, inlineSize.maxWidth],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a drag before paint when the panel stops being resizable or switches to another thread's width
-  useLayoutEffect(() => {
-    if (!enabled || widthStorageKey !== dragKey.current) cancel();
-  }, [cancel, enabled, widthStorageKey]);
+  const attachHandle = (node: HTMLElement | null) => {
+    const detach = enabled ? dragRef(node) : undefined;
+    if (!detach) return undefined;
+    return () => {
+      if (dragKey.current === widthStorageKey) detach();
+    };
+  };
 
   return {
     surfaceHidden,
     inlineSize: {
       ...inlineSize,
       handlers: {
-        ref: drag.ref,
+        ref: attachHandle,
         onPointerDown: drag.onPointerDown,
         onPointerMove: drag.onPointerMove,
         onPointerUp: drag.onPointerUp,

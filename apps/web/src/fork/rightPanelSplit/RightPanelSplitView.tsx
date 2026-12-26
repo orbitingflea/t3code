@@ -51,6 +51,7 @@ import {
   filterDisabledTreeChatSurfaces,
   useSanitizeDisabledTreeChat,
 } from "../treeChat/treeChatCapability";
+import { useRightPanelMaximizePreview } from "../rightPanelEdgeCollapse/useRightPanelEdgeCollapse";
 
 type RenderPanelSurface = (
   surface: RightPanelSurface,
@@ -83,14 +84,15 @@ export function RightPanelSplitView(props: RightPanelSplitViewProps) {
   const treeChatStatus = useSanitizeDisabledTreeChat(threadRef.environmentId);
   const visibleSurfaces = filterDisabledTreeChatSurfaces(props.surfaces, treeChatStatus);
   const sheetQuery = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const threadKey = scopedThreadKey(threadRef);
+  const fullPanel = useRightPanelMaximizePreview(threadKey) || props.maximized === true;
   const splitAllowed =
     props.mode === "inline" &&
     !sheetQuery &&
-    (props.maximized === true || (props.inlineSize?.width ?? 0) >= SPLIT_MIN_PANEL_WIDTH);
+    (fullPanel || (props.inlineSize?.width ?? 0) >= SPLIT_MIN_PANEL_WIDTH);
   const arrangement = { surfaces: visibleSurfaces, activeSurfaceId: props.activeSurfaceId, split };
   const layout = paneLayout(arrangement);
   const panes = splitAllowed && layout.kind === "split" ? layout : null;
-  const threadKey = scopedThreadKey(threadRef);
   useReportSplitRendered(threadKey, panes !== null);
   useHostedBrowserPaneFocus(threadRef, panes !== null);
   const inlineSize = props.inlineSize;
