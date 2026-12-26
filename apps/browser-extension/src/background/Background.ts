@@ -124,6 +124,18 @@ const layerPopup = PopupRpcs.toLayer(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
+        Effect.tapError(() =>
+          state.update((current) =>
+            current.pairingOffers.some((offer) => offer.link === link && !offer.failed)
+              ? {
+                  ...current,
+                  pairingOffers: current.pairingOffers.map((offer) =>
+                    offer.link === link ? { ...offer, failed: true } : offer,
+                  ),
+                }
+              : current,
+          ),
+        ),
       );
       const origin = new URL(paired.httpBaseUrl).origin;
       yield* state.update((current) => ({
@@ -208,6 +220,11 @@ const layerPopup = PopupRpcs.toLayer(
         pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
       }));
 
+    const hasUnusedLinkOffer = (current: WorkerState.State, origin: string) =>
+      current.pairingOffers.some(
+        (offer) => offer.origin === origin && offer.link !== null && !offer.failed,
+      );
+
     // Origins a page load no longer asks for a link in this run: those on this machine, which
     // pair at once or fail, and those the user accepted. The hosted app is one of these, and its
     // origin never matches the environment it pairs.
@@ -266,14 +283,20 @@ const layerPopup = PopupRpcs.toLayer(
         attempted.add(origin);
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
-      // The newest page replaces the origin's last offer, whose link may be spent or tab gone.
-      yield* state.update((current) => ({
-        ...current,
-        pairingOffers: [
-          ...current.pairingOffers.filter((offer) => offer.origin !== origin),
-          { origin, tabId: tab.id, link },
-        ],
-      }));
+      yield* state.update((current) => {
+        const existing = current.pairingOffers.find((offer) => offer.origin === origin);
+        if (link === null && existing !== undefined && existing.link !== null && !existing.failed) {
+          return current;
+        }
+        const failed = link !== null && existing?.link === link && existing.failed === true;
+        return {
+          ...current,
+          pairingOffers: [
+            ...current.pairingOffers.filter((offer) => offer.origin !== origin),
+            failed ? { origin, tabId: tab.id, link, failed } : { origin, tabId: tab.id, link },
+          ],
+        };
+      });
     });
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
@@ -326,14 +349,16 @@ const layerPopup = PopupRpcs.toLayer(
         return yield* pairFromLocalPage(tab, url);
       }
       const current = yield* state.get;
+      if (isPairedAt(current, origin)) return;
+      if (pairingPage) return yield* pairOrOffer(tab, origin, url.href);
       if (
-        isPairedAt(current, origin) ||
-        (!pairingPage && current.dismissedOrigins.includes(origin))
+        url.pathname === PAIR_BROWSER_PATH ||
+        attempted.has(origin) ||
+        current.dismissedOrigins.includes(origin) ||
+        hasUnusedLinkOffer(current, origin)
       ) {
         return;
       }
-      if (pairingPage) return yield* pairOrOffer(tab, origin, url.href);
-      if (attempted.has(origin)) return;
       const [frame] = yield* call("scripting.executeScript", () =>
         api.scripting.executeScript({
           target: { tabId: tab.id },

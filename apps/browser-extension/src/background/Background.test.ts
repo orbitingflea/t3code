@@ -939,6 +939,82 @@ it.effect("the newest T3 Code page replaces an offer that cannot pair, until one
   }),
 );
 
+it.effect("a T3 Code page keeps an unused pairing link, but replaces one that failed", () =>
+  Effect.gen(function* () {
+    const origin = "https://t3.example";
+    const loadPage = Effect.fnUntraced(function* (worker: Worker, later: string) {
+      const { api, offering } = worker.browser;
+      const tab = yield* Effect.promise(() => api.tabs.create({ url: `${origin}/` }));
+      offering.set(later, `${later}/pair#token=pair-secret`);
+      yield* Effect.promise(() => api.tabs.create({ url: `${later}/` }));
+      yield* snapshotWhere(worker, (snapshot) =>
+        snapshot.pairingOffers.some((offer) => offer.origin === later),
+      );
+      return tab;
+    });
+
+    const unused = yield* startWorker;
+    unused.browser.offering.set(origin, `${origin}/pair#token=page-secret`);
+    const pairTab = yield* Effect.promise(() =>
+      unused.browser.api.tabs.create({ url: `${origin}/pair-browser#token=pair-secret` }),
+    );
+    yield* snapshotWhere(unused, (snapshot) =>
+      snapshot.pairingOffers.some((offer) => offer.origin === origin),
+    );
+    const otherTab = yield* loadPage(unused, "https://one.example");
+    yield* Effect.promise(() => unused.browser.api.tabs.remove(otherTab.id));
+
+    yield* unused.popup.AcceptPairingOffer({ origin });
+    yield* snapshotWhere(unused, (snapshot) => snapshot.environments.length === 1);
+    assert.strictEqual(
+      unused.browser.tabs().find((tab) => tab.id === pairTab.id)?.url,
+      `${origin}/pair-browser#paired`,
+    );
+
+    const failed = yield* startWorker;
+    const deadLink = `${origin}/pair-browser#token=dead-secret`;
+    failed.browser.offering.set(origin, `${origin}/pair#token=fresh-secret`);
+    const deadTab = yield* Effect.promise(() => failed.browser.api.tabs.create({ url: deadLink }));
+    yield* snapshotWhere(failed, (snapshot) =>
+      snapshot.pairingOffers.some((offer) => offer.origin === origin),
+    );
+    failed.network.up = false;
+    yield* Effect.flip(failed.popup.AcceptPairingOffer({ origin }));
+    assert.include(
+      failed.browser.tabs().find((tab) => tab.id === deadTab.id)?.url,
+      `${origin}/pair-browser#error=`,
+    );
+
+    failed.network.up = true;
+    yield* Effect.promise(() => failed.browser.api.tabs.create({ url: deadLink }));
+    yield* loadPage(failed, "https://two.example");
+    yield* failed.popup.AcceptPairingOffer({ origin });
+    yield* snapshotWhere(failed, (snapshot) => snapshot.environments.length === 1);
+    assert.include(
+      failed.requests.findLast((request) => request.path === "/oauth/token")?.body,
+      "fresh-secret",
+    );
+
+    const directFailed = yield* startWorker;
+    directFailed.browser.offering.set(origin, `${origin}/pair#token=direct-fresh`);
+    yield* Effect.promise(() => directFailed.browser.api.tabs.create({ url: deadLink }));
+    yield* snapshotWhere(directFailed, (snapshot) =>
+      snapshot.pairingOffers.some((offer) => offer.origin === origin),
+    );
+    directFailed.network.up = false;
+    yield* Effect.flip(directFailed.popup.PairFromLink({ link: deadLink }));
+
+    directFailed.network.up = true;
+    yield* loadPage(directFailed, "https://three.example");
+    yield* directFailed.popup.AcceptPairingOffer({ origin });
+    yield* snapshotWhere(directFailed, (snapshot) => snapshot.environments.length === 1);
+    assert.include(
+      directFailed.requests.findLast((request) => request.path === "/oauth/token")?.body,
+      "direct-fresh",
+    );
+  }),
+);
+
 it("blocks an agent tab's own navigation to the local network, not only what its page loads", () => {
   // A rule that names no resource types leaves out `main_frame`. The browser's own list is
   // what the worker passes, and a browser that gives none falls back to the kinds all know.
