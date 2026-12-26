@@ -10894,6 +10894,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    skipPostCreateBackground = false,
   ) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
@@ -11013,6 +11014,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let createdBranch = false;
     let claimed = false;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
+    const schedulePostCreateBackground = (targetPath: string) =>
+      skipPostCreateBackground
+        ? Effect.void
+        : fastCheckout
+          ? checkoutCache.schedule(targetPath, cacheGeneration, checkoutWorkers)
+          : options?.fastCheckout === true
+            ? checkoutSites.scheduleDedupe(targetPath)
+            : Effect.void;
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
@@ -11059,12 +11068,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 Effect.andThen(git(worktreePath, "symbolic-ref", "HEAD", ref)),
                 Effect.andThen(Deferred.succeed(early.used, undefined)),
                 Effect.andThen(onWorktreeClaimed?.(worktreePath) ?? Effect.void),
+                Effect.andThen(
+                  Effect.sync(() => {
+                    claimed = true;
+                  }),
+                ),
                 Effect.uninterruptible,
               ),
             ),
           );
-          if (commitSha === early.commitSha && (yield* Effect.isSuccess(used)))
+          if (commitSha === early.commitSha && (yield* Effect.isSuccess(used))) {
+            yield* schedulePostCreateBackground(worktreePath);
             return { worktreePath, cloned: null };
+          }
         }
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
@@ -11146,11 +11162,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(
           Effect.tap(sparseCheckout),
           Effect.tap(
-            fastCheckout
-              ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
-              : Effect.void,
-          ),
-          Effect.tap(
             onWorktreeClaimed
               ? Effect.uninterruptible(
                   onWorktreeClaimed(worktreePath).pipe(
@@ -11163,11 +11174,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 )
               : Effect.void,
           ),
-          Effect.tap(
-            !fastCheckout && options?.fastCheckout === true
-              ? checkoutSites.scheduleDedupe(worktreePath)
-              : Effect.void,
-          ),
+          Effect.tap(schedulePostCreateBackground(worktreePath)),
         );
         return { worktreePath, cloned };
       }).pipe(
@@ -11271,7 +11278,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const detached = { cwd, refName: commitSha, path: folder };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
-      yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
+      yield* createWorktree(detached, ahead, readGitCommonDir(cwd), true).pipe(
         Effect.asVoid,
         Deferred.into(early.ready),
         // Killed midway, Git can leave a folder it refuses to remove.

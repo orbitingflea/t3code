@@ -7,7 +7,9 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
@@ -382,10 +384,34 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
       message: "Uploaded attachments need a thread id at launch.",
     });
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+  const claim = yield* AttachmentClaims.claimPendingAttachments({
     threadId: input.threadId,
     attachments: input.initialMessage.attachments,
-  });
+  }).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const messageCommandId = ThreadLaunch.initialMessageCommandId(input.commandId);
+    const hasMessageReceipt = yield* threads.hasAcceptedReceipt(messageCommandId);
+    const hasCombinedReceipt =
+      !hasMessageReceipt &&
+      input.reuseExistingThread !== true &&
+      (yield* threads.hasAcceptedReceipt(input.commandId)) &&
+      Option.isSome(
+        yield* threads
+          .streamStoredEventsFrom({
+            threadId: input.threadId,
+            throughSequence: Number.MAX_SAFE_INTEGER,
+            eventType: "run.created",
+            predicate: (stored) => stored.commandId === input.commandId,
+          })
+          .pipe(Stream.runHead, Effect.orElseSucceed(Option.none)),
+      );
+    if (hasMessageReceipt || hasCombinedReceipt) {
+      return yield* launches.launch(input);
+    }
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
   return yield* launches
     .launch({
       ...input,

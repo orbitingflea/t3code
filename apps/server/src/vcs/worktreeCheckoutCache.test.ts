@@ -71,9 +71,14 @@ const setup = Effect.gen(function* () {
 
   const spawned: Array<ReadonlyArray<string>> = [];
   const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const spawnHooks = {
+    before: (_args: ReadonlyArray<string>, _cwd: string): Effect.Effect<void> => Effect.void,
+  };
   const spawner = ChildProcessSpawner.make((command) => {
-    if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-    return delegate.spawn(command);
+    const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+    const cwd = ChildProcess.isStandardCommand(command) ? (command.options.cwd ?? "") : "";
+    if (args.length > 0) spawned.push(args);
+    return spawnHooks.before(args, cwd).pipe(Effect.andThen(delegate.spawn(command)));
   });
   const cloner = yield* testCloner;
   const cloneHooks = { count: 0, before: Effect.void };
@@ -120,6 +125,11 @@ const setup = Effect.gen(function* () {
   return {
     root,
     repo,
+    driver,
+    cache,
+    provide,
+    spawned,
+    spawnHooks,
     create,
     prepare: provide(driver.prepareWorktreeCheckout(repo, "main")),
     cloneHooks,
@@ -393,6 +403,123 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const stock = yield* fixture.create("stock", "main", false);
       assert.deepStrictEqual(snapshot(created), snapshot(stock));
       assert.equal(sh(created, ["status", "--porcelain"]), "");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("clear during fingerprinting of an initial build leaves no cache folder behind", () =>
+    Effect.gen(function* () {
+      const cacheDir = yield* Effect.gen(function* () {
+        const fixture = yield* setup;
+        const stock = yield* fixture.create("stock", "main", false);
+        const sentinel = yield* fixture.create("sentinel", "main", false);
+        // Ensure cacheDir does not exist before the first build starts.
+        NodeFS.rmSync(fixture.cacheDir, { recursive: true, force: true });
+        assert.isFalse(NodeFS.existsSync(fixture.cacheDir));
+
+        const fingerprinting = yield* Deferred.make<void>();
+        const releaseFingerprint = yield* Deferred.make<void>();
+        const sentinelAcquired = yield* Deferred.make<void>();
+        const releaseSentinel = yield* Deferred.make<void>();
+        let blocked = false;
+        let sawStockReadTree = false;
+        fixture.spawnHooks.before = (args, cwd) => {
+          if (
+            !blocked &&
+            cwd === stock &&
+            args.includes("config") &&
+            args.includes("--get-regexp")
+          ) {
+            blocked = true;
+            return Deferred.succeed(fingerprinting, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFingerprint)),
+            );
+          }
+          if (cwd === stock && args.includes("read-tree")) {
+            sawStockReadTree = true;
+          }
+          if (cwd === sentinel && args.includes("rev-parse")) {
+            return Deferred.succeed(sentinelAcquired, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSentinel)),
+            );
+          }
+          return Effect.void;
+        };
+
+        const gen0 = yield* fixture.cache.currentGeneration;
+        yield* fixture.provide(fixture.cache.schedule(stock, gen0, "0"));
+        yield* Deferred.await(fingerprinting);
+        // Clear while cacheDir still does not exist on disk.
+        yield* fixture.cache.clear;
+        // Schedule a sentinel build behind clear() on the FIFO build semaphore.
+        const gen1 = yield* fixture.cache.currentGeneration;
+        yield* fixture.provide(fixture.cache.schedule(sentinel, gen1, "0"));
+        yield* Deferred.succeed(releaseFingerprint, undefined);
+        // Reaching sentinel's describe proves both the cancelled first build and clear() finished.
+        yield* Deferred.await(sentinelAcquired);
+        assert.isFalse(sawStockReadTree);
+        assert.isFalse(NodeFS.existsSync(fixture.cacheDir));
+        // Cancel the sentinel before it creates cacheDir so the folder remains absent on scope exit.
+        yield* fixture.cache.clear;
+        yield* Deferred.succeed(releaseSentinel, undefined);
+        return fixture.cacheDir;
+      }).pipe(Effect.scoped);
+      assert.isFalse(NodeFS.existsSync(cacheDir));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("claiming an early worktree schedules cache building on the final moved path", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const earlyStarted = yield* Deferred.make<void>();
+      const buildCwd = yield* Deferred.make<string>();
+      let sawMove = false;
+      const buildCwds: Array<string> = [];
+      fixture.spawnHooks.before = (args, cwd) => {
+        if (
+          args.includes("worktree") &&
+          args.includes("add") &&
+          args.some((a) => a.includes(".early-"))
+        ) {
+          return Deferred.succeed(earlyStarted, undefined).pipe(Effect.asVoid);
+        }
+        if (
+          args.includes("worktree") &&
+          args.includes("move") &&
+          args.some((a) => a.includes(".early-"))
+        ) {
+          sawMove = true;
+        }
+        if (args.includes("read-tree") && args.includes("--reset")) {
+          buildCwds.push(cwd);
+          return Deferred.succeed(buildCwd, cwd).pipe(Effect.asVoid);
+        }
+        return Effect.void;
+      };
+
+      const ahead = yield* fixture
+        .provide(
+          fixture.driver.createWorktree(
+            { cwd: fixture.repo, refName: "main", path: null, ahead: true },
+            { fastCheckout: true },
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(earlyStarted);
+
+      const claimed = yield* fixture.provide(
+        fixture.driver.createWorktree(
+          { cwd: fixture.repo, refName: "main", newRefName: "early-final", path: null },
+          { fastCheckout: true },
+        ),
+      );
+      const finalPath = claimed.worktree.path;
+      yield* Fiber.join(ahead);
+      assert.isTrue(sawMove);
+      assert.isFalse(finalPath.includes(".early-"));
+      assert.isTrue(NodeFS.existsSync(finalPath));
+      // The scheduled background cache build must run against the final moved path, not `.early-*`.
+      assert.equal(yield* Deferred.await(buildCwd), finalPath);
+      assert.isFalse(buildCwds.some((cwd) => cwd.includes(".early-")));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

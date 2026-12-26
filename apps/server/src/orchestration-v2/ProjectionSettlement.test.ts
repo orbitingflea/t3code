@@ -34,7 +34,9 @@ import {
 } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadSettlementService from "./ThreadSettlementService.ts";
@@ -826,4 +828,182 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       [newer],
     );
   }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect(
+  "settle script skips writing on reopen, clears held state on unsettle, and runs when parent is deleted",
+  () =>
+    Effect.gen(function* () {
+      const shellPromptOpened = yield* Deferred.make<void>();
+      const releaseShellPrompt = yield* Deferred.make<void>();
+      const writeDecision = yield* Deferred.make<boolean>();
+      const childSettleStarted = yield* Deferred.make<string>();
+      const heldParked = yield* Deferred.make<void>();
+      const heldCleared = yield* Deferred.make<void>();
+      const heldA = ThreadId.make("thread:held-a");
+      let mode: "hold-reopen" | "record-child" = "hold-reopen";
+
+      const scriptRunnerLayer = Layer.succeed(
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+          runForThread: (input) => {
+            if (mode === "hold-reopen") {
+              const commandWritten = Deferred.succeed(shellPromptOpened, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseShellPrompt)),
+                Effect.andThen(input.canWriteCommand ?? Effect.succeed(true)),
+                Effect.tap((allowed) => Deferred.succeed(writeDecision, allowed)),
+              );
+              return Effect.succeed({
+                status: "started" as const,
+                scriptId: "settle",
+                scriptName: "Settle",
+                scriptCommand: "echo teardown",
+                terminalId: "settle-terminal",
+                cwd: input.worktreePath,
+                async: false,
+                commandWritten,
+              });
+            }
+            return Deferred.succeed(childSettleStarted, input.threadId).pipe(
+              Effect.as({ status: "no-script" as const }),
+            );
+          },
+        }),
+      );
+
+      const observedPendingLayer = Layer.effect(
+        PendingSettleScripts.PendingSettleScripts,
+        Effect.map(PendingSettleScripts.PendingSettleScripts, (real) =>
+          PendingSettleScripts.PendingSettleScripts.of({
+            ...real,
+            track: (threadId) => (effect) =>
+              real
+                .track(threadId)(effect)
+                .pipe(
+                  Effect.ensuring(
+                    threadId === heldA ? Deferred.succeed(heldParked, undefined) : Effect.void,
+                  ),
+                ),
+            clearUnsettled: (threadId) =>
+              real
+                .clearUnsettled(threadId)
+                .pipe(
+                  Effect.tap(() =>
+                    threadId === heldA ? Deferred.succeed(heldCleared, undefined) : Effect.void,
+                  ),
+                ),
+          }),
+        ),
+      ).pipe(Layer.provide(PendingSettleScripts.layer));
+
+      const dependencies = Layer.mergeAll(
+        observedPendingLayer,
+        pullRequestServiceTestLayer(),
+        gitManagerTestLayer(),
+        scriptRunnerLayer,
+      ).pipe(Layer.provideMerge(makeMcpTestBaseLayer()));
+
+      yield* Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped();
+        const worktreeReopen = yield* fs.makeTempDirectoryScoped();
+        const worktreeHeld = yield* fs.makeTempDirectoryScoped();
+        const worktreeFork = yield* fs.makeTempDirectoryScoped();
+
+        yield* projects.create({
+          projectId: ProjectId.make("project:settlement"),
+          commandId: CommandId.make("settlement:settle-script:project"),
+          title: "Settle Script",
+          workspaceRoot,
+        });
+
+        const service = yield* ThreadSettlementService.make;
+        yield* service.start();
+
+        const createOrchestrated = (id: string, worktreePath: string) =>
+          orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`cmd:create:${id}`),
+            threadId: ThreadId.make(id),
+            projectId: ProjectId.make("project:settlement"),
+            title: id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "feature",
+            worktreePath,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+        // 1) Reopen while shell prompt readiness is waiting must block the teardown command write.
+        const reopenId = ThreadId.make("thread:reopen-race");
+        yield* createOrchestrated(reopenId, worktreeReopen);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:reopen"),
+          threadId: reopenId,
+        });
+        yield* Deferred.await(shellPromptOpened);
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("cmd:unsettle:reopen"),
+          threadId: reopenId,
+          reason: "user",
+        });
+        yield* Deferred.succeed(releaseShellPrompt, undefined);
+        assert.isFalse(yield* Deferred.await(writeDecision));
+
+        // 2) Unsettling a held thread in a shared worktree clears pending settle state.
+        const heldB = ThreadId.make("thread:held-b");
+        yield* createOrchestrated(heldA, worktreeHeld);
+        yield* createOrchestrated(heldB, worktreeHeld);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:held-a"),
+          threadId: heldA,
+        });
+        yield* Deferred.await(heldParked);
+        assert.isTrue(pending.has(heldA));
+        assert.isTrue(yield* pending.isPersisted(heldA));
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make("cmd:unsettle:held-a"),
+          threadId: heldA,
+          reason: "user",
+        });
+        yield* Deferred.await(heldCleared);
+        assert.isFalse(pending.has(heldA));
+        assert.isFalse(yield* pending.isPersisted(heldA));
+
+        // 3) Deleting a parent without settling allows its remaining fork to run the settle script.
+        mode = "record-child";
+        const parentId = ThreadId.make("thread:deleted-parent");
+        const forkId = ThreadId.make("thread:surviving-fork");
+        yield* createOrchestrated(parentId, worktreeFork);
+        yield* createThread("surviving-fork", {
+          id: forkId,
+          worktreePath: worktreeFork,
+          lineage: {
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+            rootThreadId: parentId,
+          },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("cmd:delete:parent"),
+          threadId: parentId,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:fork"),
+          threadId: forkId,
+        });
+        assert.equal(yield* Deferred.await(childSettleStarted), forkId);
+      }).pipe(Effect.provide(dependencies), Effect.scoped);
+    }),
 );

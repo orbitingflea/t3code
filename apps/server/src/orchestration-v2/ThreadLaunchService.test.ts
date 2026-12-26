@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
@@ -211,7 +212,7 @@ function launchInput(options: {
   };
 }
 
-const preparationSettled = (threadId: ThreadId) =>
+const preparationSettled = (threadId: ThreadId, afterSequence = 0) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const initial = yield* threads.getThreadProjection(threadId);
@@ -223,7 +224,7 @@ const preparationSettled = (threadId: ThreadId) =>
     ) {
       return initial;
     }
-    yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+    yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
       Stream.filter((stored) => {
         if (stored.event.type !== "run.updated") return false;
         const status = stored.event.payload.status;
@@ -1135,4 +1136,144 @@ it.live(
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
+);
+
+it.live("retrying after a setup failure renames a still-owned temporary branch", () =>
+  withGitRepo("launch-retry-branch-rename-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const releaseName = yield* Deferred.make<void>();
+      let setupAttempt = 0;
+      let nameCalls = 0;
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () => {
+          nameCalls++;
+          return Deferred.await(releaseName).pipe(Effect.as({ branch: "feature/retried-name" }));
+        },
+        runSetup: (input) => {
+          setupAttempt++;
+          return Effect.succeed({
+            status: "started" as const,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "exit 1",
+            terminalId: `setup-${setupAttempt}`,
+            cwd: input.worktreePath,
+            async: false,
+            completion: Effect.succeed({
+              exitCode: setupAttempt === 1 ? 1 : 0,
+              durationMs: 1,
+            }),
+          });
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:retry-rename",
+            thread: "thread:retry-rename",
+            message: "Fix the bug",
+            workspace: { type: "worktree", baseRef: "HEAD" },
+          }),
+        );
+        const failed = yield* preparationSettled(launched.threadId);
+        assert.equal(failed.runs[0]?.status, "failed");
+        assert.isNotNull(failed.thread.worktreePath);
+        assert.isNotNull(failed.thread.branch);
+        assert.isTrue(isTemporaryWorktreeBranch(failed.thread.branch!));
+
+        yield* Deferred.succeed(releaseName, undefined);
+        const retriedDispatch = yield* launches.retryPreparation({
+          commandId: CommandId.make("launch:retry-rename:retry"),
+          threadId: launched.threadId,
+          runId: failed.runs[0]!.id,
+        });
+        const retried = yield* preparationSettled(launched.threadId, retriedDispatch.sequence);
+        assert.equal(retried.runs[0]?.status, "starting");
+        assert.equal(retried.thread.branch, "feature/retried-name");
+        const gitBranch = yield* git.execute({
+          operation: "launch-test",
+          cwd: retried.thread.worktreePath!,
+          args: ["branch", "--show-current"],
+        });
+        assert.equal(gitBranch.stdout.trim(), "feature/retried-name");
+        assert.isAtLeast(nameCalls, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("retrying after a setup failure keeps a manually renamed branch intact", () =>
+  withGitRepo("launch-retry-manual-rename-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const blockName = yield* Deferred.make<void>();
+      let setupAttempt = 0;
+      let nameCalls = 0;
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () => {
+          nameCalls++;
+          return Deferred.await(blockName).pipe(
+            Effect.as({ branch: "feature/should-not-overwrite" }),
+          );
+        },
+        runSetup: (input) => {
+          setupAttempt++;
+          return Effect.succeed({
+            status: "started" as const,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "exit 1",
+            terminalId: `setup-${setupAttempt}`,
+            cwd: input.worktreePath,
+            async: false,
+            completion: Effect.succeed({
+              exitCode: setupAttempt === 1 ? 1 : 0,
+              durationMs: 1,
+            }),
+          });
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:retry-manual",
+            thread: "thread:retry-manual",
+            message: "Fix the bug",
+            workspace: { type: "worktree", baseRef: "HEAD" },
+          }),
+        );
+        const failed = yield* preparationSettled(launched.threadId);
+        assert.equal(failed.runs[0]?.status, "failed");
+        const worktreePath = failed.thread.worktreePath!;
+        const tempBranch = failed.thread.branch!;
+        assert.isTrue(isTemporaryWorktreeBranch(tempBranch));
+
+        // User renames the temporary branch manually in git before retrying.
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: worktreePath,
+          args: ["branch", "-m", tempBranch, "manual/branch-name"],
+        });
+
+        const callsBeforeRetry = nameCalls;
+        const retriedDispatch = yield* launches.retryPreparation({
+          commandId: CommandId.make("launch:retry-manual:retry"),
+          threadId: launched.threadId,
+          runId: failed.runs[0]!.id,
+        });
+        const retried = yield* preparationSettled(launched.threadId, retriedDispatch.sequence);
+        assert.equal(retried.runs[0]?.status, "starting");
+        const gitBranch = yield* git.execute({
+          operation: "launch-test",
+          cwd: worktreePath,
+          args: ["branch", "--show-current"],
+        });
+        assert.equal(gitBranch.stdout.trim(), "manual/branch-name");
+        assert.equal(nameCalls, callsBeforeRetry);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
