@@ -216,6 +216,15 @@ describe("web URL resolution", () => {
       expect(openUrl("https://host.example.com/vscode/", "/C:/main.ts", true)).toBe(
         "https://host.example.com/vscode/?folder=%2FC%3A%2F",
       );
+      expect(openUrl("https://host.example.com/vscode/", "/C:/work/main.ts", true)).toBe(
+        "https://host.example.com/vscode/?folder=%2FC%3A%2Fwork",
+      );
+      expect(
+        openUrl("https://host.example.com/vscode/", "\\\\server\\share\\src\\main.ts", true),
+      ).toBe("https://host.example.com/vscode/?folder=%5C%5Cserver%5Cshare%5Csrc");
+      expect(openUrl("https://host.example.com/vscode/", "\\\\server\\share", true)).toBe(
+        "https://host.example.com/vscode/",
+      );
       expect(openUrl("https://host.example.com/vscode/", "main.ts", true)).toBe(
         "https://host.example.com/vscode/",
       );
