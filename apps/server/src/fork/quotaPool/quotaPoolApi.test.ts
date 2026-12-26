@@ -478,4 +478,119 @@ describe("quotaPoolApi", () => {
       expect(errSource?.error).toContain("HTTP 503");
     }),
   );
+
+  it.effect(
+    "splits unfiltered history reads by provider when the combined response exceeds 4 MiB",
+    () =>
+      Effect.gen(function* () {
+        const oneMiB = new Uint8Array(1024 * 1024);
+        const oversizedResponse = () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (let i = 0; i < 5; i += 1) controller.enqueue(oneMiB);
+                controller.close();
+              },
+            }),
+          );
+        const providerPayload = (provider: "claude" | "codex" | "agy", ts: number) => ({
+          now: NOW_S,
+          interval_s: 60,
+          retention_days: 14,
+          truncated: provider === "codex",
+          points: [
+            {
+              ts,
+              accounts: [
+                {
+                  id: `${provider}-acct`,
+                  provider,
+                  health: "healthy",
+                  windows: {
+                    five_hour: { used_fraction: 0.25, reset_at: NOW_S + 3_600 },
+                    seven_day: { used_fraction: 0.1, reset_at: NOW_S + 86_400 },
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        const timestamps = { claude: NOW_S - 120, codex: NOW_S - 120, agy: NOW_S - 60 } as const;
+
+        const seenProviders: Array<string | null> = [];
+        let oversizeClaude = false;
+        let oversizeAll = false;
+        const testEnv = Layer.mergeAll(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              const provider = new URL(request.url).searchParams.get("provider");
+              seenProviders.push(provider);
+              if (provider === null || oversizeAll || (oversizeClaude && provider === "claude")) {
+                return Effect.succeed(HttpClientResponse.fromWeb(request, oversizedResponse()));
+              }
+              const key = provider as keyof typeof timestamps;
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(providerPayload(key, timestamps[key])),
+                ),
+              );
+            }),
+          ),
+          ServerSettings.layerTest({
+            usageLimitSources: {
+              [UsageLimitSourceId.make("pool-large")]: {
+                kind: "pool",
+                label: "Large Pool",
+                url: "http://127.0.0.1:8731",
+                managementKey: "secret-key",
+                enabled: true,
+              },
+            },
+          }),
+          emptySecretResolver,
+          alwaysAllowBackground,
+          NodeCrypto.layer,
+          Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+        );
+
+        const query = { since: NOW_S - 3_600, until: NOW_S, stepSeconds: 60, limit: 2_000 };
+        const forecast = yield* QuotaForecastService.make.pipe(Effect.provide(testEnv));
+
+        const merged = yield* forecast.getHistory(query);
+        expect(merged.sources[0]?.error).toBeUndefined();
+        expect(merged.sources[0]?.intervalSeconds).toBe(60);
+        expect(merged.sources[0]?.retentionDays).toBe(14);
+        expect(merged.sources[0]?.truncated).toBe(true);
+        expect(merged.sources[0]?.points.map((p) => [p.ts, p.accounts.map((a) => a.id)])).toEqual([
+          [NOW_S - 120, ["claude-acct", "codex-acct"]],
+          [NOW_S - 60, ["agy-acct"]],
+        ]);
+        expect(seenProviders).toEqual([null, "claude", "codex", "agy"]);
+
+        oversizeClaude = true;
+        const partial = yield* forecast.getHistory(query);
+        expect(partial.sources[0]?.error).toContain("claude");
+        expect(partial.sources[0]?.error).toContain("4 MiB");
+        expect(partial.sources[0]?.points.map((p) => [p.ts, p.accounts.map((a) => a.id)])).toEqual([
+          [NOW_S - 120, ["codex-acct"]],
+          [NOW_S - 60, ["agy-acct"]],
+        ]);
+
+        oversizeAll = true;
+        const allFailed = yield* forecast.getHistory(query);
+        expect(allFailed.sources[0]?.points).toEqual([]);
+        expect(allFailed.sources[0]?.error).toBe(
+          "The quota pool response exceeds the 4 MiB limit.",
+        );
+
+        seenProviders.length = 0;
+        const explicitOversized = yield* forecast.getHistory({ ...query, provider: "claude" });
+        expect(explicitOversized.sources[0]?.error).toBe(
+          "The quota pool response exceeds the 4 MiB limit.",
+        );
+        expect(seenProviders).toEqual(["claude"]);
+      }),
+  );
 });
