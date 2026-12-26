@@ -90,6 +90,7 @@ export function useLiveVoiceFollow(input: {
   const composerRef = useRef<ShownComposer | null>(null);
 
   const follow = useStableCallback(() => {
+    if (isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId)) return true;
     const target = available ? createLiveVoiceTarget(input.target) : null;
     if (target === null) return false;
     void controller.retarget(target);

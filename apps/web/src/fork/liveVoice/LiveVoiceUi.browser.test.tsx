@@ -358,6 +358,22 @@ describe("Live voice UI", () => {
     expect(liveThread()).toBe("b");
     expect(h.sent).toEqual([]);
 
+    await screen.rerender([
+      <Pane key="main" id="b" available={false} />,
+      <Pane key="side" id="side" available={false} />,
+    ]);
+    await screen.rerender([
+      <Pane key="main" id="b" available={false} />,
+      <Pane key="side" id="side" available={true} />,
+    ]);
+    expect(liveThread()).toBe("b");
+    expect(h.sent).toEqual([]);
+    await screen.rerender([
+      <Pane key="main" id="b" available={true} />,
+      <Pane key="side" id="side" available={true} />,
+    ]);
+    expect(liveThread()).toBe("b");
+
     await screen.getByRole("textbox", { name: "side" }).click();
     expect(liveThread()).toBe("side");
     await screen.rerender([
