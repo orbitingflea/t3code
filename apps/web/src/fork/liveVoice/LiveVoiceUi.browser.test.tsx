@@ -313,11 +313,19 @@ describe("Live voice UI", () => {
         openDraftRoute: () => {},
       };
     };
-    function Pane({ id, available = true }: { id: string; available?: boolean }) {
+    function Pane({
+      id,
+      available = true,
+      shown = true,
+    }: {
+      id: string;
+      available?: boolean;
+      shown?: boolean;
+    }) {
       const onFocus = useLiveVoiceFollow({
         target: targetInput(id),
         available,
-        shown: true,
+        shown,
         controller: h.controller,
       });
       return <input aria-label={id} onFocus={onFocus} />;
@@ -335,15 +343,64 @@ describe("Live voice UI", () => {
     expect(liveThread()).toBe("side");
     await screen.getByRole("textbox", { name: "b" }).click();
     expect(liveThread()).toBe("b");
+
+    h.emitSpeech(20);
+    await screen.rerender([
+      <Pane key="main" id="b" shown={false} />,
+      <Pane key="side" id="side" shown={false} />,
+    ]);
+    expect(liveThread()).toBe("b");
+    expect(h.sent).toEqual([]);
+    await screen.rerender([
+      <Pane key="main" id="b" shown={true} />,
+      <Pane key="side" id="side" shown={true} />,
+    ]);
+    expect(liveThread()).toBe("b");
+    expect(h.sent).toEqual([]);
+
+    await screen.rerender([
+      <Pane key="main" id="b" available={false} />,
+      <Pane key="side" id="side" available={false} />,
+    ]);
+    await screen.rerender([
+      <Pane key="main" id="b" available={false} />,
+      <Pane key="side" id="side" available={true} />,
+    ]);
+    expect(liveThread()).toBe("b");
+    expect(h.sent).toEqual([]);
+    await screen.rerender([
+      <Pane key="main" id="b" available={true} />,
+      <Pane key="side" id="side" available={true} />,
+    ]);
+    expect(liveThread()).toBe("b");
+
     await screen.getByRole("textbox", { name: "side" }).click();
+    expect(liveThread()).toBe("side");
+    await screen.rerender([
+      <Pane key="main" id="b" shown={false} />,
+      <Pane key="side" id="side" shown={false} />,
+    ]);
+    expect(liveThread()).toBe("side");
+    await screen.rerender([
+      <Pane key="main" id="b" shown={true} />,
+      <Pane key="side" id="side" shown={true} />,
+    ]);
+    expect(liveThread()).toBe("side");
+
     await screen.rerender([<Pane key="main" id="b" />]);
     expect(liveThread()).toBe("b");
 
+    await screen.rerender([
+      <Pane key="main" id="d" />,
+      <Pane key="side" id="side-unavail" available={false} />,
+    ]);
+    expect(liveThread()).toBe("d");
+
     // Pages without a composer, and threads that cannot take speech, leave it where it was.
     await screen.rerender(<Pane id="c" available={false} />);
-    expect(liveThread()).toBe("b");
+    expect(liveThread()).toBe("d");
     await screen.rerender(null);
-    expect(liveThread()).toBe("b");
+    expect(liveThread()).toBe("d");
     expect(h.controller.getSnapshot().phase).toBe("listening");
     await h.controller.hangUp();
   });
