@@ -58,22 +58,16 @@ function json(res: NodeHttp.ServerResponse, status: number, value: unknown) {
 function parseHost(raw: string | undefined, protocol: "http:" | "https:" = "http:") {
   if (!raw || /[\s/@\\?#]/.test(raw)) return null;
   try {
-    const url = new URL(`${protocol}//${raw}`);
-    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
-    return { host: url.host, hostname: url.hostname };
+    const { host, hostname } = new URL(`${protocol}//${raw}`);
+    return { host, hostname };
   } catch {
     return null;
   }
 }
 
-const configuredHost =
-  config.host && !["0.0.0.0", "::", "[::]"].includes(config.host)
-    ? parseHost(
-        config.host.includes(":") && !config.host.startsWith("[")
-          ? `[${config.host}]`
-          : config.host,
-      )?.hostname
-    : undefined;
+const configuredHost = parseHost(
+  config.host.includes(":") && !config.host.startsWith("[") ? `[${config.host}]` : config.host,
+)?.hostname;
 
 function isAllowedHostname(hostname: string): boolean {
   if (
@@ -163,12 +157,8 @@ const server = NodeHttp.createServer(async (req, res) => {
 
 const sockets = new WebSocketServer({ noServer: true });
 server.on("upgrade", (req, socket, head) => {
-  if (!isAllowedRequest(req)) {
-    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
-    return;
-  }
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname !== "/connect") return socket.destroy();
+  if (!isAllowedRequest(req) || url.pathname !== "/connect") return socket.destroy();
   sockets.handleUpgrade(req, socket, head, (ws) =>
     room.handleSocketConnect({
       sessionId: url.searchParams.get("sessionId") ?? NodeCrypto.randomUUID(),
