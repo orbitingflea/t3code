@@ -14,7 +14,9 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
+  hasChatVoiceAttachments,
   hasPendingVoiceTranscripts,
+  isChatVoiceAttachment,
   parseTreeChatVoiceNodeId,
 } from "@t3tools/shared/fork/voiceTranscription";
 import {
@@ -41,7 +43,7 @@ import * as TreeChatService from "../treeChat/TreeChatService.ts";
 import { readChatVoiceContext, readTreeVoiceContext } from "./voiceContext.ts";
 import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
-import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
+import { precedingVoiceMessageIds, recentUnansweredRuns } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
   transcribeServerModelDictation,
@@ -253,11 +255,34 @@ const make = Effect.gen(function* () {
           messageIds: resumedRuns.map((run) => run.userMessageId),
         })
         .pipe(Effect.option);
-      const waitedForMessage =
+      let waitedForMessage =
         Option.isSome(resumed) &&
         resumed.value.messages.some((message) =>
           precedingVoiceMessageIds(message).includes(messageId),
         );
+      if (!waitedForMessage) {
+        const earlierRuns = recentUnansweredRuns(latestRun.ordinal, latest.value.runs);
+        if (earlierRuns.some((run) => run.id === messageRunId)) {
+          const earlierMessages = yield* projections
+            .getThreadRecords(threadId, ["messages"], {
+              messageRunIds: earlierRuns.map((run) => run.id),
+              messageRoles: ["user"],
+            })
+            .pipe(Effect.option);
+          waitedForMessage =
+            Option.isSome(earlierMessages) &&
+            earlierMessages.value.messages.every(
+              (message) =>
+                !hasChatVoiceAttachments(message.attachments) ||
+                message.attachments
+                  .filter(isChatVoiceAttachment)
+                  .every(
+                    (attachment) =>
+                      message.voiceTranscripts?.[attachment.id]?.status === "completed",
+                  ),
+            );
+        }
+      }
       if (!waitedForMessage) return;
     }
     yield* threads

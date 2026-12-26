@@ -61,6 +61,7 @@ import {
 import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import {
+  prepareEarlierVoiceItemsForDelivery,
   prepareVoiceMessageForDelivery,
   stripChatVoiceAttachments,
   waitForPendingVoiceTranscriptsBeforeLease,
@@ -531,6 +532,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2022,7 +2024,7 @@ export const layer: Layer.Layer<
         });
         return undefined;
       });
-      let effectiveHandoffs = handoffs;
+      let effectiveHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = handoffs;
       let resumeFellBack = false;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
@@ -2455,15 +2457,15 @@ export const layer: Layer.Layer<
             if (message !== undefined && isSlashCommandMessage(message)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
-          const attachments = missedHistory.flatMap((item) =>
-            "type" in item &&
-            item.type === "user_message" &&
-            item.runId !== null &&
-            (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
-              ? item.attachments
-              : [],
+          const userItems = missedHistory.filter(
+            (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+              "type" in item &&
+              item.type === "user_message" &&
+              item.runId !== null &&
+              (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal,
           );
-          return { handoffs, attachments };
+          const attachments = userItems.flatMap((item) => item.attachments);
+          return { handoffs, attachments, userItems };
         },
       );
       const handoffRuns = yield* Effect.cached(
@@ -3210,7 +3212,7 @@ export const layer: Layer.Layer<
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
       const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
         handoffContext;
-      const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      let retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
@@ -3253,17 +3255,48 @@ export const layer: Layer.Layer<
             .map((source) => source.id);
         }),
       );
-      const handedOffAttachments =
+      const handedOffUserItems =
         unansweredRunIds.size === 0
           ? []
-          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
-              .filter(
-                (item) =>
-                  item.type === "user_message" &&
-                  item.runId !== null &&
-                  unansweredRunIds.has(item.runId),
-              )
-              .flatMap((item) => (item.type === "user_message" ? item.attachments : []));
+          : (yield* projectionStore.getTurnStartHistory(input.threadId, [
+              ...unansweredRunIds,
+            ])).filter(
+              (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+                item.type === "user_message" &&
+                item.runId !== null &&
+                unansweredRunIds.has(item.runId),
+            );
+      if (!targetSupportsNativeAudio) {
+        const earlierVoice = yield* prepareEarlierVoiceItemsForDelivery({
+          threadId: input.threadId,
+          runId: run.id,
+          retryUserItems: retryHandoff.userItems,
+          handedOffUserItems,
+          handoffs: effectiveHandoffs,
+          attachmentsDir,
+          eventSink,
+          projectionStore,
+          isActive: isStartingAttemptActive,
+        });
+        if (earlierVoice._tag === "cancelled") {
+          return;
+        }
+        if (earlierVoice._tag === "failed") {
+          yield* settleStartFailure({
+            signal: "voice-transcription-failed",
+            title: "Voice transcription failed",
+            error: new Error(earlierVoice.error),
+            code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+            message: earlierVoice.error,
+          });
+          return;
+        }
+        effectiveHandoffs = earlierVoice.handoffs;
+        if (earlierVoice.retryUpdated) {
+          retryHandoff = yield* prepareRetryHandoff(handoffContext);
+        }
+      }
+      const handedOffAttachments = handedOffUserItems.flatMap((item) => item.attachments);
       const pendingAttachments = (retry: typeof retryHandoff) =>
         [...retry.attachments, ...handedOffAttachments].filter(
           (attachment, index, all) =>

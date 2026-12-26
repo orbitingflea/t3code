@@ -2,8 +2,14 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import {
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
+import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasChatVoiceAttachments,
@@ -17,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { withContextSources } from "../../orchestration-v2/ContextHandoffService.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
@@ -27,6 +34,15 @@ export type VoiceTurnMessageResolution =
       readonly _tag: "ready";
       readonly message: OrchestrationV2ConversationMessage;
       readonly nativeAudio: boolean;
+    }
+  | { readonly _tag: "failed"; readonly error: string }
+  | { readonly _tag: "cancelled" };
+
+export type EarlierVoiceItemsResolution =
+  | {
+      readonly _tag: "ready";
+      readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+      readonly retryUpdated: boolean;
     }
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
@@ -79,6 +95,26 @@ export function stripChatVoiceAttachments(
   attachments: ReadonlyArray<ChatAttachment>,
 ): ReadonlyArray<ChatAttachment> {
   return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
+}
+
+export function recentUnansweredRuns(
+  beforeOrdinal: number,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): ReadonlyArray<OrchestrationV2Run> {
+  const lastCompleted = Math.max(
+    0,
+    ...runs
+      .filter((source) => source.ordinal < beforeOrdinal && source.status === "completed")
+      .map((source) => source.ordinal),
+  );
+  return runs.filter(
+    (source) =>
+      source.ordinal < beforeOrdinal &&
+      source.ordinal > lastCompleted &&
+      (source.status === "failed" ||
+        source.status === "interrupted" ||
+        (source.status === "cancelled" && !cancelledBeforeStart(source))),
+  );
 }
 
 const resolveTargetModelSupportsNativeAudio = Effect.fn(
@@ -268,9 +304,28 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     const source = unsentManualContinuationSource(run, continuation);
     if (source !== undefined) messageIds.add(source.userMessageId);
   }
-  const { messages } = yield* input.projectionStore
+  const { runs: recentRuns } = yield* input.projectionStore
+    .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 8 })
+    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+  const earlierRunIds = recentUnansweredRuns(run.ordinal, recentRuns).map((source) => source.id);
+  const { messages: ownMessages } = yield* input.projectionStore
     .getThreadRecords(input.threadId, ["messages"], { messageIds: [...messageIds] })
     .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+  const { messages: earlierMessages } =
+    earlierRunIds.length === 0
+      ? { messages: [] }
+      : yield* input.projectionStore
+          .getThreadRecords(input.threadId, ["messages"], {
+            messageRunIds: earlierRunIds,
+            messageRoles: ["user"],
+          })
+          .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+  const seenMessageIds = new Set<MessageId>();
+  const messages = [...ownMessages, ...earlierMessages].filter((message) => {
+    if (seenMessageIds.has(message.id)) return false;
+    seenMessageIds.add(message.id);
+    return true;
+  });
 
   const isActive = input.projectionStore.getRun(input.threadId, run.id).pipe(
     Effect.map(
@@ -285,6 +340,86 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     const outcome = yield* awaitVoiceTranscripts({ ...input, isActive }, message.id, message);
     if (outcome._tag === "cancelled") return;
   }
+});
+
+/**
+ * Ensures earlier unanswered voice items carried by a retry or provider switch have completed
+ * transcripts before non-audio delivery strips their audio attachments, and updates pre-built
+ * handoff entries with the settled transcripts.
+ */
+export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
+  "VoiceTurnDelivery.prepareEarlierVoiceItemsForDelivery",
+)(function* (
+  input: VoiceTranscriptWait & {
+    readonly retryUserItems: ReadonlyArray<
+      Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
+    >;
+    readonly handedOffUserItems: ReadonlyArray<
+      Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>
+    >;
+    readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+    readonly attachmentsDir: string;
+  },
+): Effect.fn.Return<EarlierVoiceItemsResolution> {
+  const seenItemIds = new Set<OrchestrationV2TurnItem["id"]>();
+  const voiceItems: Array<Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>> = [];
+  for (const item of [...input.retryUserItems, ...input.handedOffUserItems]) {
+    if (seenItemIds.has(item.id) || !needsVoiceTranscripts(item)) continue;
+    seenItemIds.add(item.id);
+    voiceItems.push(item);
+  }
+  if (voiceItems.length === 0) {
+    return { _tag: "ready", handoffs: input.handoffs, retryUpdated: false };
+  }
+  const retryItemIds = new Set(input.retryUserItems.map((item) => item.id));
+  const refreshedTextByItemId = new Map<OrchestrationV2TurnItem["id"], string>();
+  let retryUpdated = false;
+  for (const item of voiceItems) {
+    const settled = yield* awaitVoiceTranscripts(input, item.messageId, item);
+    if (settled._tag === "cancelled") {
+      return { _tag: "cancelled" };
+    }
+    if (settled._tag === "failed") {
+      return {
+        _tag: "failed",
+        error: settled.error.startsWith("An earlier ")
+          ? settled.error
+          : `An earlier unanswered voice message could not be transcribed: ${settled.error}`,
+      };
+    }
+    if (retryItemIds.has(item.id) && hasPendingVoiceTranscripts(item.voiceTranscripts)) {
+      retryUpdated = true;
+    }
+    const rendered = historicalMessage(
+      limitCommandOutput(
+        withContextSources(
+          {
+            ...item,
+            ...(settled.voiceTranscripts === undefined
+              ? {}
+              : { voiceTranscripts: settled.voiceTranscripts }),
+          },
+          input.attachmentsDir,
+        ),
+      ),
+    );
+    if (rendered !== null) {
+      refreshedTextByItemId.set(item.id, rendered.text);
+    }
+  }
+  const handoffs = input.handoffs.map((handoff) => {
+    if (handoff.history === undefined) return handoff;
+    let changed = false;
+    const messages = handoff.history.messages.map((entry) => {
+      if (entry.kind !== "user_message") return entry;
+      const refreshedText = refreshedTextByItemId.get(entry.itemId);
+      if (refreshedText === undefined || refreshedText === entry.text) return entry;
+      changed = true;
+      return { ...entry, text: refreshedText };
+    });
+    return changed ? { ...handoff, history: { ...handoff.history, messages } } : handoff;
+  });
+  return { _tag: "ready", handoffs, retryUpdated };
 });
 
 /**
