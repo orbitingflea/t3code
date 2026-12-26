@@ -696,7 +696,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             ),
           isThreadArchived: (providerThread) =>
             archivedNativeThreadIds.has(providerThread.nativeThreadRef?.nativeId),
-          ...options.runtime,
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () => unimplemented("readThreadSnapshot unused in test"),
           rollbackThread: () => unimplemented("rollbackThread unused in test"),
@@ -710,6 +709,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                 nativeThreadRef: null,
               };
             }),
+          ...options.runtime,
         } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   });
@@ -2730,6 +2730,219 @@ it.effect(
 
       yield* effect.pipe(
         Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, unreadableThread })),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 blocks shared runtime operations when reattaching an unreadable thread fails",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unreadableThread = yield* Ref.make(false);
+      const calls: Array<string> = [];
+      let detachedProviderThreadRef: OrchestrationV2ProviderThread | undefined;
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const keptThread = ThreadId.make("thread-reattach-kept");
+        const detachedThread = ThreadId.make("thread-reattach-detached");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: keptThread, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: detachedThread, now }),
+          ],
+        });
+
+        const runtime = yield* manager.open({
+          threadId: keptThread,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.open({
+          threadId: detachedThread,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.detach({
+          providerSessionId,
+          threadId: detachedThread,
+          revokeMcpCredential: true,
+        });
+        assert.isUndefined(yield* mcpSessions.read(detachedThread));
+
+        const keptProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: keptThread,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-reattach-kept",
+        });
+        const detachedProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: detachedThread,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-reattach-detached",
+        });
+        detachedProviderThreadRef = detachedProviderThread;
+        const appThread = (yield* projectionStore.getThreadProjection(detachedThread)).thread;
+        const makeTurnInput = Effect.fn(function* (ordinal: number) {
+          const runId = idAllocator.derive.run({ threadId: detachedThread, ordinal });
+          const messageId = yield* idAllocator.allocate.message({
+            threadId: detachedThread,
+            ordinal,
+          });
+          return {
+            appThread,
+            threadId: detachedThread,
+            runId,
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread: detachedProviderThread,
+            message: {
+              createdBy: "user" as const,
+              creationSource: "web" as const,
+              messageId,
+              text: "turn",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          };
+        });
+
+        yield* Ref.set(unreadableThread, true);
+
+        const ensureFailure = yield* Effect.flip(
+          runtime.ensureThread({
+            threadId: detachedThread,
+            title: "detached",
+            modelSelection,
+            runtimePolicy,
+            providerSessionId,
+          }),
+        );
+        assert.instanceOf(ensureFailure, ProviderAdapter.ProviderAdapterEnsureThreadError);
+        assert.instanceOf(ensureFailure.cause, ProviderSessionManager.ProviderSessionActivityError);
+
+        const resumeFailure = yield* Effect.flip(
+          runtime.resumeThread({
+            providerThread: detachedProviderThread,
+            threadId: detachedThread,
+            modelSelection,
+            runtimePolicy,
+          }),
+        );
+        assert.instanceOf(resumeFailure, ProviderAdapter.ProviderAdapterResumeThreadError);
+        assert.instanceOf(resumeFailure.cause, ProviderSessionManager.ProviderSessionActivityError);
+
+        const forkFailure = yield* Effect.flip(
+          runtime.forkThread({
+            sourceProviderThread: keptProviderThread,
+            targetThreadId: detachedThread,
+            modelSelection,
+            runtimePolicy,
+          }),
+        );
+        assert.instanceOf(forkFailure, ProviderAdapter.ProviderAdapterForkThreadError);
+        assert.instanceOf(forkFailure.cause, ProviderSessionManager.ProviderSessionActivityError);
+
+        const startInput = yield* makeTurnInput(1);
+        const startFailure = yield* Effect.flip(runtime.startTurn(startInput));
+        assert.instanceOf(startFailure, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(startFailure.refusedBeforePrompt);
+        assert.instanceOf(startFailure.cause, ProviderSessionManager.ProviderSessionActivityError);
+
+        const { message: resumeMsg, ...resumeRest } = yield* makeTurnInput(2);
+        const resumeTurnFailure = yield* Effect.flip(
+          runtime.resumeTurn!({ ...resumeRest, messageId: resumeMsg.messageId }),
+        );
+        assert.instanceOf(resumeTurnFailure, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(resumeTurnFailure.refusedBeforePrompt);
+        assert.instanceOf(
+          resumeTurnFailure.cause,
+          ProviderSessionManager.ProviderSessionActivityError,
+        );
+
+        const compactFailure = yield* Effect.flip(runtime.compactThread!(yield* makeTurnInput(3)));
+        assert.instanceOf(compactFailure, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.isTrue(compactFailure.refusedBeforePrompt);
+        assert.instanceOf(
+          compactFailure.cause,
+          ProviderSessionManager.ProviderSessionActivityError,
+        );
+
+        assert.deepEqual(calls, []);
+        assert.equal((yield* Ref.get(state)).resumeCount, 0);
+        assert.isUndefined(yield* mcpSessions.read(detachedThread));
+
+        yield* Ref.set(unreadableThread, false);
+        yield* runtime.resumeThread({
+          providerThread: detachedProviderThread,
+          threadId: detachedThread,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal((yield* Ref.get(state)).resumeCount, 1);
+        const header = (yield* mcpSessions.read(detachedThread))?.authorizationHeader;
+        assert.isDefined(header);
+        const resolved = yield* registry.resolve(header!.replace(/^Bearer\s+/, ""));
+        assert.isFalse(resolved?.thread.subagent);
+
+        yield* runtime.startTurn(yield* makeTurnInput(4));
+        assert.deepEqual(calls, ["startTurn"]);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            unreadableThread,
+            runtime: {
+              ensureThread: () =>
+                Effect.sync(() => {
+                  calls.push("ensureThread");
+                  return detachedProviderThreadRef!;
+                }),
+              forkThread: ({ sourceProviderThread, targetThreadId }) =>
+                Effect.sync(() => {
+                  calls.push("forkThread");
+                  return {
+                    ...sourceProviderThread,
+                    appThreadId: targetThreadId,
+                    nativeThreadRef: null,
+                  };
+                }),
+              startTurn: () =>
+                Effect.sync(() => {
+                  calls.push("startTurn");
+                }),
+              resumeTurn: () =>
+                Effect.sync(() => {
+                  calls.push("resumeTurn");
+                }),
+              compactThread: () =>
+                Effect.sync(() => {
+                  calls.push("compactThread");
+                }),
+            },
+          }),
+        ),
       );
     }),
 );
