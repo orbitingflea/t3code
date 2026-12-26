@@ -111,7 +111,9 @@ export const layer = Layer.effectDiscard(
         if (d.kind !== "eligible") return Infinity;
         const key = `${threadId}:${d.runId}`;
         eligible.add(key);
-        const live = d.providerSessionId ? yield* sessions.get(d.providerSessionId) : Option.none();
+        const live = d.providerSessionId
+          ? yield* sessions.get(d.providerSessionId, { touchActivity: false })
+          : Option.none();
         const probe = Option.isSome(live) ? live.value.accountChanged : undefined;
         let changed = probe !== undefined && (yield* probe);
         if (

@@ -639,6 +639,9 @@ const withWorker = <A>(
       Option.Option<Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "accountChanged">>
     >;
     readonly sessionGetCount: Ref.Ref<number>;
+    readonly sessionGetOptions: Ref.Ref<
+      ReadonlyArray<{ readonly touchActivity?: boolean } | undefined>
+    >;
     readonly setSettings: (next: ServerSettingsValue) => Effect.Effect<void>;
     readonly fail: (ordinal: number, second: number, userMessageId?: string) => Effect.Effect<void>;
     readonly archive: () => Effect.Effect<void>;
@@ -664,6 +667,9 @@ const withWorker = <A>(
     }>();
     const settingsRef = yield* Ref.make(options?.initialSettings ?? agyEnabledSettings);
     const sessionGetCount = yield* Ref.make(0);
+    const sessionGetOptions = yield* Ref.make<
+      ReadonlyArray<{ readonly touchActivity?: boolean } | undefined>
+    >([]);
     const liveSessionRef = yield* Ref.make<
       Option.Option<Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "accountChanged">>
     >(
@@ -799,6 +805,7 @@ const withWorker = <A>(
         tokenPath,
         liveSessionRef,
         sessionGetCount,
+        sessionGetOptions,
         setSettings,
         fail,
         archive,
@@ -838,8 +845,9 @@ const withWorker = <A>(
                   streamDomainEvents: Stream.fromQueue(events),
                 }),
                 Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-                  get: () =>
-                    Ref.update(sessionGetCount, (n) => n + 1).pipe(
+                  get: (_providerSessionId, getOptions) =>
+                    Ref.update(sessionGetOptions, (list) => [...list, getOptions]).pipe(
+                      Effect.andThen(Ref.update(sessionGetCount, (n) => n + 1)),
                       Effect.andThen(
                         Ref.get(liveSessionRef) as Effect.Effect<
                           Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>
@@ -918,7 +926,7 @@ describe("AntigravityAccountSwitchRecoveryWorker", () => {
     Effect.gen(function* () {
       const changedRef = yield* Ref.make(false);
       yield* withWorker(
-        ({ dispatched, awaitSweep, tick }) =>
+        ({ dispatched, sessionGetOptions, awaitSweep, tick }) =>
           Effect.gen(function* () {
             yield* awaitSweep;
             assert.strictEqual(yield* Queue.size(dispatched), 0);
@@ -928,6 +936,10 @@ describe("AntigravityAccountSwitchRecoveryWorker", () => {
               (yield* Queue.clear(dispatched)).map((entry) => entry.messageId),
               [retryId(1)],
             );
+            assert.deepStrictEqual(yield* Ref.get(sessionGetOptions), [
+              { touchActivity: false },
+              { touchActivity: false },
+            ]);
           }),
         { initialLiveAccountChanged: Ref.get(changedRef) },
       );

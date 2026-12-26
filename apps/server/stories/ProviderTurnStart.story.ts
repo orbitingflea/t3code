@@ -1,11 +1,32 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  type ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import { makeProviderSession, makeProviderThread } from "../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -539,6 +560,260 @@ describe("Regressions: Provider turn startup", () => {
       }),
     );
   });
+
+  it.effect("restores pending handoff when a run stops before injectHistory returns false", () =>
+    Effect.gen(function* () {
+      const claudeInstance = ProviderInstanceId.make("claude");
+      const claudeDriver = ProviderDriverKind.make("claudeAgent");
+      const codexInstance = ProviderInstanceId.make("codex");
+      const codexDriver = ProviderDriverKind.make("codex");
+      const projectId = ProjectId.make("project:stopped-after-inject-false");
+      const threadId = Thread.ref("stopped-after-inject-false");
+      let injectCalls = 0;
+      let forceNewCalls = 0;
+      const startTurns: Array<{
+        readonly text: string;
+        readonly nativeId: string | null | undefined;
+      }> = [];
+      let stopOnFirstInject: () => Effect.Effect<void> = () => Effect.void;
+
+      const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+        instanceId: codexInstance,
+        driver: codexDriver,
+        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+        openSession: Effect.fn("test.stoppedAfterInjectFalse.openSession")(function* (session) {
+          const now = yield* DateTime.now;
+          return {
+            instanceId: codexInstance,
+            driver: codexDriver,
+            providerSessionId: session.providerSessionId,
+            providerSession: makeProviderSession(session.providerSessionId, now, {
+              driver: codexDriver,
+              providerInstanceId: codexInstance,
+              cwd: session.runtimePolicy.cwd ?? "/story",
+              model: session.modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+            }),
+            events: Stream.never,
+            ensureThread: Effect.fn("test.stoppedAfterInjectFalse.ensureThread")(
+              function* (request) {
+                if (request.forceNewNativeThread) forceNewCalls += 1;
+                const createdAt = yield* DateTime.now;
+                return makeProviderThread(
+                  request.threadId,
+                  ProviderThreadId.make(`provider-thread:codex:${request.threadId}`),
+                  createdAt,
+                  {
+                    driver: codexDriver,
+                    providerInstanceId: codexInstance,
+                    providerSessionId: session.providerSessionId,
+                    nativeThreadRef: {
+                      driver: codexDriver,
+                      nativeId: TrimmedNonEmptyString.make(
+                        request.forceNewNativeThread
+                          ? `native:codex:${request.threadId}:fresh-${forceNewCalls}`
+                          : `native:codex:${request.threadId}`,
+                      ),
+                      strength: "strong",
+                    },
+                    status: "idle",
+                  },
+                );
+              },
+            ),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            readThreadSnapshot: () => Effect.die("unexpected readThreadSnapshot"),
+            injectHistory: Effect.fn("test.stoppedAfterInjectFalse.injectHistory")(function* () {
+              injectCalls += 1;
+              if (injectCalls === 1) yield* stopOnFirstInject();
+              return false;
+            }),
+            startTurn: Effect.fn("test.stoppedAfterInjectFalse.startTurn")(function* (turn) {
+              yield* turn.onPromptOffer ?? Effect.void;
+              startTurns.push({
+                text: turn.message.text,
+                nativeId: turn.providerThread.nativeThreadRef?.nativeId,
+              });
+              return {
+                providerTurnId: ProviderTurnId.make(`turn:${startTurns.length}`),
+                nativeTurnRef: null,
+              };
+            }),
+            steerTurn: () => Effect.die("unexpected steerTurn"),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            rollbackThread: () => Effect.die("unexpected rollbackThread"),
+            applyModelSelection: () => Effect.void,
+            applyThreadTitle: () => Effect.void,
+            forkThread: () => Effect.die("unexpected forkThread"),
+            unloadThread: () => Effect.void,
+            close: Effect.void,
+          };
+        }),
+      };
+
+      const claudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
+        ...codexAdapter,
+        instanceId: claudeInstance,
+        driver: claudeDriver,
+        openSession: () => Effect.die("unexpected claude openSession"),
+      };
+
+      const runtimeLayer = ProviderReplayHarness.layerWithRegistry(
+        { name: "stopped-after-inject-false" },
+        ProviderAdapterRegistry.layerFromAdapters([claudeAdapter, codexAdapter]),
+        {
+          runEffectWorker: false,
+          settings: {
+            providerInstances: {
+              [claudeInstance]: { driver: claudeDriver, enabled: true },
+              [codexInstance]: { driver: codexDriver, enabled: true },
+            },
+          },
+        },
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const now = yield* DateTime.now;
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-thread:stopped-after-inject-false"),
+          threadId,
+          projectId,
+          title: "Stopped inject false",
+          modelSelection: { instanceId: claudeInstance, model: "claude-model" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const claudeThreadId = ProviderThreadId.make(`provider-thread:claude:${threadId}`);
+        const run1Id = RunId.make("run:stopped-after-inject-false:1");
+        const node1Id = NodeId.make("node:stopped-after-inject-false:1");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("ev:claude-pt"),
+              type: "provider-thread.updated",
+              threadId,
+              providerInstanceId: claudeInstance,
+              occurredAt: now,
+              payload: makeProviderThread(threadId, claudeThreadId, now, {
+                driver: claudeDriver,
+                providerInstanceId: claudeInstance,
+                status: "idle",
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+              }),
+            },
+            {
+              id: EventId.make("ev:run-1"),
+              type: "run.created",
+              threadId,
+              runId: run1Id,
+              providerInstanceId: claudeInstance,
+              occurredAt: now,
+              payload: {
+                id: run1Id,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: claudeInstance,
+                modelSelection: { instanceId: claudeInstance, model: "claude-model" },
+                providerThreadId: claudeThreadId,
+                userMessageId: MessageId.make("msg:1"),
+                rootNodeId: node1Id,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make("switch:codex"),
+          threadId,
+          modelSelection: { instanceId: codexInstance, model: "codex-model" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:2"),
+          messageId: MessageId.make("msg:2"),
+          threadId,
+          text: "Stopped turn",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run2 = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+
+        stopOnFirstInject = Effect.fn("test.stoppedAfterInjectFalse.stopOnFirstInject")(
+          function* () {
+            const duringInject = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(duringInject.contextHandoffs[0]?.delivery?.status, "pending");
+            const currentRun = duringInject.runs.find((candidate) => candidate.id === run2.id)!;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("ev:run-2-interrupted"),
+                  type: "run.updated",
+                  threadId,
+                  runId: currentRun.id,
+                  providerInstanceId: codexInstance,
+                  occurredAt: now,
+                  payload: { ...currentRun, status: "interrupted", completedAt: now },
+                },
+              ],
+            });
+          },
+          Effect.orDie,
+        );
+
+        yield* worker.drain();
+
+        assert.equal(injectCalls, 1);
+        assert.isEmpty(startTurns);
+        const afterStop = yield* orchestrator.getThreadProjection(threadId);
+        assert.isUndefined(afterStop.contextHandoffs[0]?.delivery);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:3"),
+          messageId: MessageId.make("msg:3"),
+          threadId,
+          text: "Follow-up turn",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+
+        assert.equal(forceNewCalls, 0);
+        assert.lengthOf(startTurns, 1);
+        assert.equal(startTurns[0]?.nativeId, `native:codex:${threadId}`);
+        assert.match(
+          startTurns[0]?.text ?? "",
+          /Context handoff \(full_thread_summary\)[\s\S]*Follow-up turn/,
+        );
+        const afterFollowUp = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(afterFollowUp.contextHandoffs[0]?.delivery?.status, "inline");
+      }).pipe(Effect.provide(runtimeLayer));
+    }),
+  );
 
   it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
     const thread = Thread.ref("inter-thread-receiver");

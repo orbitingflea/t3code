@@ -24,7 +24,10 @@ import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -888,6 +891,90 @@ describe("IdleCompactionService", () => {
       // Dispatching now spends the run's one idempotent command id while dispatch still treats
       // the run as busy, so the compaction never starts once the checkpoint lands.
       expect(dispatches).toBe(0);
+    }),
+  );
+
+  it.effect("compacts a due Claude run when its turn-end checkpoint capture fails", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = records({ cacheExpiresInMs: MINUTE_MS });
+      const dispatched: Array<string> = [];
+      let parkedOnCapture = false;
+      const reacted = yield* Deferred.make<void>();
+      const completedPasses = yield* Queue.unbounded<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          if (span.name === "EffectOutbox.awaitSettled") {
+            parkedOnCapture = true;
+            Deferred.doneUnsafe(reacted, Effect.void);
+          }
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            if (span.name === "IdleCompactionService.compactWhenDue" && Exit.isSuccess(exit)) {
+              Queue.offerUnsafe(completedPasses, undefined);
+              Deferred.doneUnsafe(reacted, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        onDispatch: (commandId) => {
+          dispatched.push(commandId);
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const captureEffectId = `effect:checkpoint.capture:${runId}`;
+        yield* sink.write({ events: seedEventsFromRecords(data, "failed-capture") });
+        yield* outbox.enqueue([
+          {
+            id: captureEffectId,
+            commandId: CommandId.make(`command:effect:checkpoint.capture:${runId}`),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId,
+              scopeId: CheckpointScopeId.make("scope:failed-capture"),
+            },
+          },
+        ]);
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("failed-capture-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        yield* Deferred.await(reacted);
+        expect(parkedOnCapture).toBe(true);
+        expect(dispatched).toEqual([]);
+        const workerId = "test-capture-worker";
+        const claimed = yield* outbox.claimNext({ workerId });
+        expect(Option.isSome(claimed)).toBe(true);
+        expect(Option.getOrThrow(claimed).id).toBe(captureEffectId);
+        expect(
+          yield* outbox.fail({
+            effectId: captureEffectId,
+            workerId,
+            error: "simulated capture failure",
+          }),
+        ).toBe(true);
+        yield* Queue.take(completedPasses);
+      }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+      expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
     }),
   );
 
