@@ -12,6 +12,7 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  loadUndici,
   trustSystemCertificates,
 } from "./outboundHttp.ts";
 
@@ -92,6 +93,51 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+
+  it("preserves a legacy v1 EnvHttpProxyAgent when loading undici 8", async () => {
+    let proxyHits = 0;
+    const proxy = NodeNet.createServer((clientSocket) => {
+      clientSocket.once("data", (chunk) => {
+        const match = /^CONNECT ([^:\s]+):(\d+) HTTP\/1\.1\r\n/i.exec(chunk.toString("latin1"));
+        if (!match) {
+          clientSocket.destroy();
+          return;
+        }
+        proxyHits += 1;
+        const upstream = NodeNet.connect(Number(match[2]), match[1], () => {
+          clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+          upstream.pipe(clientSocket);
+          clientSocket.pipe(upstream);
+        });
+        upstream.on("error", () => clientSocket.destroy());
+        clientSocket.on("error", () => upstream.destroy());
+      });
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyPort = (proxy.address() as NodeNet.AddressInfo).port;
+    vi.stubEnv("HTTPS_PROXY", `http://127.0.0.1:${proxyPort}`);
+    vi.stubEnv("NO_PROXY", "");
+    vi.stubEnv("no_proxy", "");
+
+    const globals = globalThis as Record<symbol, unknown>;
+    globals[Symbol.for("undici.globalDispatcher.1")] = {
+      constructor: { name: "EnvHttpProxyAgent" },
+    };
+    globals[Symbol.for("undici.globalDispatcher.2")] = undefined;
+
+    let restored: Undici.Dispatcher | undefined;
+    try {
+      const undici = loadUndici();
+      restored = undici.getGlobalDispatcher();
+      expect(restored).toBeInstanceOf(undici.EnvHttpProxyAgent);
+      expect(await versionViaGlobalDispatcher()).toBe("1.1");
+      expect(proxyHits).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+      await restored?.destroy();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  });
 });
 
 describe("trustSystemCertificates", () => {
