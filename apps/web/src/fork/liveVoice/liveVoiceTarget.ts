@@ -81,22 +81,28 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
       threadShell?.projectId ??
       draftSession?.projectId ??
       draftSeed.projectId;
+    const worktreePath =
+      (serverThread
+        ? serverThread.worktreePath
+        : threadShell
+          ? threadShell.worktreePath
+          : draftSession
+            ? draftSession.worktreePath
+            : draftSeed.worktreePath) ?? null;
+    const sameWorkspaceAsStart =
+      activeProjectId === draftSeed.projectId && worktreePath === (draftSeed.worktreePath ?? null);
     const sendConfig = resolveForkComposerSendConfig({
       environmentId,
       projectId: activeProjectId,
-      worktreePath:
-        serverThread?.worktreePath ??
-        threadShell?.worktreePath ??
-        draftSession?.worktreePath ??
-        draftSeed.worktreePath,
+      worktreePath,
       draft: composerDraft,
       draftSession,
       threadModelSelection: serverThread?.modelSelection ?? threadShell?.modelSelection,
-      threadProviderInstanceId: threadShell?.providerInstanceId,
+      threadProviderInstanceId: threadShell?.runtime?.providerInstanceId,
       threadRuntimeMode: serverThread?.runtimeMode ?? threadShell?.runtimeMode,
       threadInteractionMode: serverThread?.interactionMode ?? threadShell?.interactionMode,
       threadStarted: threadHasStarted(threadShell),
-      fallbackModelSelection: initialSelection,
+      fallbackModelSelection: sameWorkspaceAsStart ? initialSelection : null,
       fallbackRuntimeMode: initialRuntimeMode,
       lockedProvider,
     });

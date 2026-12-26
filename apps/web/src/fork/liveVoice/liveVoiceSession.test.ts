@@ -2,7 +2,10 @@ import {
   LiveVoiceSessionController,
   type LiveVoiceSessionDeps,
 } from "@t3tools/client-runtime/fork/live-voice-session";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -11,14 +14,24 @@ import {
   type SpokenCallPlaybackOutcome,
 } from "@t3tools/contracts/fork/spokenCall";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DraftId, restoreFailedDraftThread, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  DraftId,
+  clearComposerDraftsEnvironment,
+  restoreFailedDraftThread,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../voiceMicrophone";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentProjects } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells, startComposerTurn, threadEnvironment } from "../../state/threads";
 import {
   createDefaultLiveVoiceSessionDeps,
@@ -656,6 +669,126 @@ describe("LiveVoiceSessionController", () => {
       shellSpy.mockRestore();
       store.clearDraftThread(draftId);
     }
+  });
+
+  it("matches composer provider, workspace, unstarted thread, and fallback model rules (#1446, #1447, #1448, #1453)", () => {
+    const envId = EnvironmentId.make("env-model-parity");
+    const projId = ProjectId.make("proj-model-parity");
+    const threadId = ThreadId.make("thread-model-parity");
+    const draftId = DraftId.make("draft-model-parity");
+    const codexId = ProviderInstanceId.make("codex");
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const ts = "2026-12-25T00:00:00.000Z";
+    const m = (slug: string, extra?: Partial<ServerProvider["models"][number]>) =>
+      ({ slug, name: slug, isCustom: false, capabilities: null, ...extra }) as const;
+    const p = (id: ProviderInstanceId, driver: string, extra?: Partial<ServerProvider>) =>
+      ({
+        instanceId: id,
+        driver: ProviderDriverKind.make(driver),
+        displayName: driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [m(`${driver}-default`, { isDefault: true })],
+        ...extra,
+      }) as ServerProvider;
+    const targetFor = (modelSelection: ModelSelection, draft?: DraftId, wt?: string) =>
+      createLiveVoiceTarget({
+        environmentId: envId,
+        threadId,
+        ownerKey: draft ?? `${envId}:${threadId}`,
+        label: "Model parity",
+        draftTarget: draft ?? { environmentId: envId, threadId },
+        modelSelection,
+        runtimeMode: "full-access",
+        draftSeed: {
+          projectId: projId,
+          isLocalDraft: draft !== undefined,
+          title: null,
+          branch: null,
+          worktreePath: wt ?? null,
+          createdAt: ts,
+        },
+        openDraftRoute: () => {},
+      })!;
+
+    const store = useComposerDraftStore.getState();
+    const providers = Atom.make<ReadonlyArray<ServerProvider> | null>([]);
+    const settings = Atom.make<ServerSettings | null>(DEFAULT_SERVER_SETTINGS);
+    const shellAtom = Atom.make<EnvironmentThreadShell | null>(null);
+    const projectAtom = Atom.make({ id: projId, workspaceRoot: "/repo" } as EnvironmentProject);
+    using _p = vi.spyOn(serverEnvironment, "providersValueAtom").mockReturnValue(providers);
+    using _s = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settings);
+    using _pr = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(projectAtom);
+    using _sh = vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom);
+    using _cleanup = { [Symbol.dispose]: () => clearComposerDraftsEnvironment(envId) };
+    const codexPick = { instanceId: codexId, model: "codex-default" };
+    const claudePick = { instanceId: claudeId, model: "claudeAgent-default" };
+    const projRef = { environmentId: envId, projectId: projId };
+    const snap = (cwd: string, slug: string) =>
+      ({ cwd, checkedAt: ts, models: [m(slug, { isDefault: true })] }) as never;
+
+    store.setModelSelection({ environmentId: envId, threadId }, codexPick);
+    expect.soft(targetFor(codexPick).readSendOptions()).toBeNull();
+    clearComposerDraftsEnvironment(envId);
+
+    const oldWt = "/repo/.worktrees/old";
+    appAtomRegistry.set(providers, [
+      p(codexId, "codex", { workspaceSnapshots: [snap(oldWt, "wt"), snap("/repo", "root")] }),
+    ]);
+    store.setLogicalProjectDraftThreadId("p", projRef, draftId, { threadId, worktreePath: oldWt });
+    const draftTarget = targetFor({ instanceId: codexId, model: "wt" }, draftId, oldWt);
+    store.setDraftThreadContext(draftId, { worktreePath: null, envMode: "local" });
+    expect.soft(draftTarget.readSendOptions()?.modelSelection.model).toBe("root");
+    expect.soft(draftTarget.readSendOptions()?.bootstrap?.createThread?.worktreePath).toBeNull();
+    store.clearDraftThread(draftId);
+
+    appAtomRegistry.set(providers, [
+      p(codexId, "codex", { installed: false, status: "warning" }),
+      p(claudeId, "claudeAgent"),
+    ]);
+    const shell = {
+      id: threadId,
+      ...projRef,
+      providerInstanceId: codexId,
+      modelSelection: codexPick,
+      latestRun: null,
+      itemCount: 0,
+      runtime: null,
+    } as unknown as EnvironmentThreadShell;
+    appAtomRegistry.set(shellAtom, shell);
+    expect.soft(targetFor(claudePick).readSendOptions()?.modelSelection).toEqual(claudePick);
+    appAtomRegistry.set(shellAtom, { ...shell, itemCount: 1 });
+    expect.soft(targetFor(claudePick).readSendOptions()?.modelSelection).toEqual(codexPick);
+    appAtomRegistry.set(shellAtom, null);
+
+    const effort = {
+      id: "effort",
+      label: "Effort",
+      type: "select" as const,
+      options: ["high", "max"].map((id, i) => ({ id, label: id, isDefault: i === 0 })),
+    };
+    appAtomRegistry.set(providers, [
+      p(codexId, "codex"),
+      p(claudeId, "claudeAgent", {
+        models: [
+          m("claude-sonnet", { isDefault: true }),
+          m("claude-opus", { capabilities: { optionDescriptors: [effort] } }),
+        ],
+      }),
+    ]);
+    const override = { [projId]: { defaultModelSelection: codexPick } };
+    appAtomRegistry.set(settings, {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: override,
+    });
+    const startSel = {
+      instanceId: claudeId,
+      model: "claude-opus",
+      options: [{ id: "effort", value: "max" }],
+    };
+    expect.soft(targetFor(startSel).readSendOptions()?.modelSelection).toEqual(startSel);
   });
 
   it("syncs runtimeMode on existing threads even when thread details are unavailable (#1370)", async () => {
