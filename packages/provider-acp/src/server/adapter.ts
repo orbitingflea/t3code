@@ -12791,21 +12791,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const rememberedContextUsage = (yield* Ref.get(contextUsageBySessionId)).get(
               requestedSessionId,
             );
-            const rememberedNativeMetadata = (yield* Ref.get(nativeMetadataBySessionId)).get(
+            const initialNativeMetadata = promptDelivery.resolveInitialMetadataSync(
               requestedSessionId,
+              turnInput.providerThread.nativeMetadata,
             );
-            const initialNativeMetadata =
-              rememberedNativeMetadata === undefined
-                ? (turnInput.providerThread.nativeMetadata ?? null)
-                : {
-                    ...turnInput.providerThread.nativeMetadata,
-                    ...rememberedNativeMetadata,
-                  };
-            if (initialNativeMetadata !== null) {
-              yield* Ref.update(nativeMetadataBySessionId, (current) =>
-                new Map(current).set(requestedSessionId, initialNativeMetadata),
-              );
-            }
             const resolvedProviderThread: OrchestrationV2ProviderThread =
               turnInput.providerThread.nativeThreadRef === null
                 ? {

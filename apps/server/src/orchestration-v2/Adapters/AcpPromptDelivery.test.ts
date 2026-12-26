@@ -1011,18 +1011,6 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
           [],
         );
 
-        // Corrupt/unreadable DB fails closed (never saves baseline, always resends).
-        const rbSid = rolledBack.providerThread.nativeThreadRef!.nativeId!;
-        yield* fs.writeFileString(harness.db.dbPathFor(rbSid), "corrupt-not-sqlite");
-        yield* s1.session.startTurn(
-          harness.makeTurn(rolledBack.providerThread, "t15 unreadable", { appContext: notesV2 }),
-        );
-        const afterUnreadable = lastUpdatedThread(
-          yield* s1.until((e) => e.type === "turn.terminal"),
-        );
-        assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
-        assert.isUndefined(afterUnreadable.nativeMetadata?.acpPromptDelivery);
-
         // Cold reopen with providerThread.status === "error" never seeds acpPromptDelivery.
         yield* s1.close();
         const s2 = yield* harness.openSession("i2-error-status");
@@ -1035,6 +1023,17 @@ describe("ACP persistent prompt delivery digests (PR 1)", () => {
         );
         yield* s2.until((e) => e.type === "turn.terminal");
         assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
+
+        // Corrupt/unreadable DB fails closed (never saves baseline, always resends).
+        yield* fs.writeFileString(harness.db.dbPathFor(sid), "corrupt-not-sqlite");
+        yield* s2.session.startTurn(
+          harness.makeTurn(thread, "t15 unreadable", { appContext: notesV2 }),
+        );
+        const afterUnreadable = lastUpdatedThread(
+          yield* s2.until((e) => e.type === "turn.terminal"),
+        );
+        assert.include(promptTextBlocks(harness.prompts.at(-1)!.prompt), "<t3_code_instructions>");
+        assert.isUndefined(afterUnreadable.nativeMetadata?.acpPromptDelivery);
       }).pipe(Effect.provide(layerSession)),
   );
 
