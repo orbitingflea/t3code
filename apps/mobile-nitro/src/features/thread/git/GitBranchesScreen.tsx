@@ -95,7 +95,7 @@ export function GitBranchesScreen() {
   const failed = results.find((result) => result._tag === "Failure");
   const error = failed?._tag === "Failure" ? formatQueryError(failed.cause, m) : null;
   const nextCursor = pages.length === results.length ? (pages.at(-1)?.nextCursor ?? null) : null;
-  const loading = results.length > 0 && pages.length === 0 && failed === undefined;
+  const loading = pages.length === 0 && failed === undefined;
   const retryBranches = () => {
     for (const [index, atom] of pageAtoms.entries()) {
       if (results[index]?._tag === "Failure") appAtomRegistry.refresh(atom);
