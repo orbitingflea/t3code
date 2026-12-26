@@ -168,11 +168,8 @@ export function clearTreeChatComposerIfUnchanged(
   updateScopeState(scopeKey, (current) => {
     if (target.kind === "reply") {
       const mode = current.composerByNodeId[target.nodeId];
-      if (
-        mode?.kind !== "reply" ||
-        mode.quote !== expected.quote ||
-        (current.draftByNodeId[target.nodeId] ?? "") !== expected.draft
-      )
+      const draft = current.draftByNodeId[target.nodeId] ?? "";
+      if (mode?.kind !== "reply" || mode.quote !== expected.quote || draft !== expected.draft)
         return current;
       cleared = true;
       return {

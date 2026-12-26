@@ -131,17 +131,15 @@ async function submitTreeVoiceRecording(
   }
 }
 
-function treeChatOwnerKey(scopeKey: string, target: TreeChatSubmissionTarget): string {
-  return target.kind === "reply"
+const treeChatOwnerKey = (scopeKey: string, target: TreeChatSubmissionTarget) =>
+  target.kind === "reply"
     ? `tree-chat-reply:${scopeKey}:${target.nodeId}`
     : `tree-chat-root:${scopeKey}`;
-}
 
 function clearPendingSubmission(key: string, clientRequestId?: string): void {
   const existing = treeChatPendingSubmissions.get(key);
-  if (existing && (clientRequestId === undefined || existing.clientRequestId === clientRequestId)) {
+  if (existing && (clientRequestId === undefined || existing.clientRequestId === clientRequestId))
     treeChatPendingSubmissions.delete(key);
-  }
 }
 
 function readMatchingLocalDraft(
@@ -161,13 +159,10 @@ function readMatchingLocalDraft(
     : null;
 }
 
-function readThreadProjectId(threadRef: ScopedThreadRef): ProjectId | null {
-  return (
-    readThreadShell(threadRef)?.projectId ??
-    readMatchingLocalDraft(threadRef)?.draftThread.projectId ??
-    null
-  );
-}
+const readThreadProjectId = (threadRef: ScopedThreadRef): ProjectId | null =>
+  readThreadShell(threadRef)?.projectId ??
+  readMatchingLocalDraft(threadRef)?.draftThread.projectId ??
+  null;
 
 function readComposerSnapshot(
   threadRef: ScopedThreadRef,
@@ -178,10 +173,10 @@ function readComposerSnapshot(
   const view = readTreeChatViewState(scopeKey);
   const mode = target.kind === "reply" ? view.composerByNodeId[target.nodeId] : null;
   if (target.kind === "reply" && liveDraft === undefined && mode?.kind !== "reply") return null;
+  const stored =
+    target.kind === "reply" ? (view.draftByNodeId[target.nodeId] ?? "") : view.rootDraft;
   return {
-    draft:
-      liveDraft ??
-      (target.kind === "reply" ? (view.draftByNodeId[target.nodeId] ?? "") : view.rootDraft),
+    draft: liveDraft ?? stored,
     quote: mode?.kind === "reply" ? mode.quote : null,
     projectId: readThreadProjectId(threadRef),
   };
@@ -207,13 +202,13 @@ export function useTreeChatNodeSubmit(input: {
       parentIds: input.target.kind === "reply" ? [input.target.nodeId] : [],
       text: trimmed,
       quote: submission.quote,
-      ...(voice === undefined ? {} : { voice }),
+      ...(voice ? { voice } : {}),
       expectedProjectId: submission.projectId,
       clientRequestId: submission.clientRequestId,
     });
     setSubmitting(false);
     if (succeeded) {
-      if (voice === undefined) clearPendingSubmission(textKey, submission.clientRequestId);
+      if (!voice) clearPendingSubmission(textKey, submission.clientRequestId);
       if (clearTreeChatComposerIfUnchanged(scopeKey, input.target, submission)) input.onCleared();
     }
     return succeeded;
@@ -240,10 +235,7 @@ export function useTreeChatNodeSubmit(input: {
   };
 }
 
-const MOVED_DRAFT_RESULT = {
-  kind: "unavailable",
-  reason: "The draft moved before sending.",
-} as const;
+const movedDraft = { kind: "unavailable", reason: "The draft moved before sending." } as const;
 
 async function resolveTreeDraftCreateThread(
   threadRef: ScopedThreadRef,
@@ -254,27 +246,24 @@ async function resolveTreeDraftCreateThread(
   | { readonly kind: "unavailable"; readonly reason: string }
 > {
   const existingShell = readThreadShell(threadRef);
-  if (existingShell !== null) {
+  if (existingShell !== null)
     return expectedProjectId != null && existingShell.projectId !== expectedProjectId
-      ? MOVED_DRAFT_RESULT
+      ? movedDraft
       : { kind: "none" };
-  }
   const initial = readMatchingLocalDraft(threadRef, expectedProjectId);
-  if (initial === null) return expectedProjectId != null ? MOVED_DRAFT_RESULT : { kind: "none" };
+  if (initial === null) return expectedProjectId != null ? movedDraft : { kind: "none" };
   const originProjectId = expectedProjectId ?? initial.draftThread.projectId;
   const pendingWorkspace = readPendingWorkspaceDefault(initial.draftId);
   if (pendingWorkspace !== null) {
     const outcome = await pendingWorkspace;
-    if (outcome === false || outcome === "moved") {
+    if (outcome === false || outcome === "moved")
       return { kind: "unavailable", reason: "The draft workspace changed before sending." };
-    }
     const promotedShell = readThreadShell(threadRef);
-    if (promotedShell !== null) {
-      return promotedShell.projectId === originProjectId ? { kind: "none" } : MOVED_DRAFT_RESULT;
-    }
+    if (promotedShell !== null)
+      return promotedShell.projectId === originProjectId ? { kind: "none" } : movedDraft;
   }
   const current = readMatchingLocalDraft(threadRef, originProjectId, initial.draftId);
-  if (current === null) return MOVED_DRAFT_RESULT;
+  if (current === null) return movedDraft;
   const { store, draftId, draftThread } = current;
   const composerDraft = store.getComposerDraft(draftId);
   const sendConfig = resolveForkComposerSendConfig({
@@ -375,15 +364,15 @@ function resolveComposerSubmit(input: {
     readonly rawAudio: boolean;
     readonly state: VoiceInputState;
     readonly stop: () => Promise<void>;
+    readonly retry: () => Promise<void>;
   };
 }): (() => void) | null {
   if (input.submitting) return null;
   if (input.speech !== undefined) {
-    if (input.speech.rawAudio && input.speech.state.phase === "recording") {
-      const stop = input.speech.stop;
-      return () => void stop();
-    }
-    if (voiceInputBlocksSubmission(input.speech.state)) return null;
+    const { rawAudio, state, stop, retry } = input.speech;
+    if (rawAudio && state.phase === "recording") return () => void stop();
+    if (rawAudio && state.phase === "error" && state.retainsRecording) return () => void retry();
+    if (voiceInputBlocksSubmission(state)) return null;
   }
   if (input.draft.trim().length === 0) return null;
   const submitText = input.onSubmitText;
@@ -671,6 +660,23 @@ function TreeChatVoiceComposerFields({
     attachAudio,
   });
 
+  const startOrRetrySpeech = () => {
+    const existing =
+      speech.state.phase === "error" && speech.state.retainsRecording
+        ? treeChatPendingSubmissions.get(voiceSubmissionKey)
+        : null;
+    const projectId = existing ? readThreadProjectId(threadRef) : null;
+    if (!existing) treeChatPendingSubmissions.delete(voiceSubmissionKey);
+    else if (existing.projectId !== projectId) {
+      treeChatPendingSubmissions.set(voiceSubmissionKey, {
+        ...existing,
+        projectId,
+        clientRequestId: randomUUID(),
+      });
+    }
+    return speech.start();
+  };
+
   const phase = speech.state.phase;
   const showLevel =
     phase === "recording" || phase === "transcribing" || phase === "post-processing";
@@ -690,20 +696,8 @@ function TreeChatVoiceComposerFields({
           shortcutLabel={null}
           disabled={controlDisabled}
           onStart={() => {
-            const retrying = speech.state.phase === "error" && speech.state.retainsRecording;
-            const existing = retrying ? treeChatPendingSubmissions.get(voiceSubmissionKey) : null;
-            const projectId = existing ? readThreadProjectId(threadRef) : null;
-            if (!retrying) {
-              treeChatPendingSubmissions.delete(voiceSubmissionKey);
-            } else if (existing && existing.projectId !== projectId) {
-              treeChatPendingSubmissions.set(voiceSubmissionKey, {
-                ...existing,
-                projectId,
-                clientRequestId: randomUUID(),
-              });
-            }
             textareaRef.current?.focus({ preventScroll: true });
-            void speech.start();
+            void startOrRetrySpeech();
           }}
           onPrewarm={speech.prewarm}
           onStop={() => void speech.stop()}
@@ -743,6 +737,7 @@ function TreeChatVoiceComposerFields({
         ...rest,
         speech: {
           ...speech,
+          retry: startOrRetrySpeech,
           stop: () => {
             treeChatPendingSubmissions.set(voiceSubmissionKey, {
               ...readLiveVoiceSnapshot(),
