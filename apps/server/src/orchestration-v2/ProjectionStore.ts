@@ -2191,6 +2191,20 @@ const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
 export const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+// Narrow decode for shell, awareness, and settlement reads; skips unused fields like contextUsage and nativeMetadata.
+const ShellProviderThread = OrchestrationV2ProviderThreadJsonSchema.mapFields((fields) => ({
+  id: fields.id,
+  appThreadId: fields.appThreadId,
+  ownerNodeId: fields.ownerNodeId,
+  providerInstanceId: fields.providerInstanceId,
+  pendingBackgroundTasks: fields.pendingBackgroundTasks,
+  goal: fields.goal,
+  createdAt: fields.createdAt,
+}));
+type ShellProviderThread = typeof ShellProviderThread.Type;
+const decodeShellProviderThread = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ShellProviderThread),
+);
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
@@ -2830,9 +2844,7 @@ export function threadShellFromProjection(
 
 function providerInstanceHistoryForShell(input: {
   readonly threadId: ThreadId;
-  readonly providerThreads: ReadonlyArray<
-    OrchestrationV2ThreadProjection["providerThreads"][number]
-  >;
+  readonly providerThreads: ReadonlyArray<ShellProviderThread>;
 }): ReadonlyArray<ProviderInstanceId> {
   const history: Array<ProviderInstanceId> = [];
   for (const providerThread of input.providerThreads
@@ -2850,7 +2862,7 @@ function providerInstanceHistoryForShell(input: {
 }
 
 function activeProviderGoalForShell(
-  providerThreads: ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>,
+  providerThreads: ReadonlyArray<ShellProviderThread>,
   activeProviderThreadId: OrchestrationV2ThreadProjection["thread"]["activeProviderThreadId"],
 ): OrchestrationV2ThreadShell["goal"] {
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
@@ -13888,12 +13900,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly providerThreadRows: ReadonlyArray<PayloadRow & { readonly thread_id: string }>;
       readonly pendingTurnItemRows: ReadonlyArray<ShellPendingTurnItemRow>;
     }) {
-      const providerThreadsByThreadId = new Map<
-        ThreadId,
-        Array<OrchestrationV2ThreadProjection["providerThreads"][number]>
-      >();
+      const providerThreadsByThreadId = new Map<ThreadId, Array<ShellProviderThread>>();
       for (const row of input.providerThreadRows) {
-        const providerThread = yield* decodeProviderThreadPayload(row.payload_json);
+        const providerThread = yield* decodeShellProviderThread(row.payload_json);
         const threadId =
           row.thread_id.length > 0 ? ThreadId.make(row.thread_id) : providerThread.appThreadId;
         if (threadId === null) {
@@ -14256,7 +14265,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly itemCount: number;
         readonly providerThreadsByThreadId: ReadonlyMap<
           ThreadId,
-          ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>
+          ReadonlyArray<ShellProviderThread>
         >;
         readonly pendingTurnItemsByThreadId: ReadonlyMap<
           ThreadId,
