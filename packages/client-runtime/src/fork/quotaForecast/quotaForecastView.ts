@@ -3,7 +3,6 @@ import type {
   GetQuotaForecastHistoryResult,
   QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
-import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
@@ -131,15 +130,17 @@ export function selectQuotaForecast(
   preferences: QuotaForecastPreferences,
   { budgets, loading }: QuotaForecastBudgets,
 ) {
-  const accounts = collectLimitAccounts(presentations);
-  const available = FORECAST_PROVIDERS.find((item) =>
-    accounts.some((account) => account.driver === item.driver && !account.limits.unavailable),
+  const horizon = HORIZON_BY_LABEL[preferences.horizon];
+  const available = FORECAST_PROVIDERS.find(
+    (item) =>
+      extractLiveForecastAccounts(presentations, item.id, horizon.windowKind, undefined, 0).length >
+      0,
   )?.id;
   const { provider: saved } = preferences;
   const savedIsBudget = saved?.startsWith(BUDGET_KEY_PREFIX) === true;
   const savedBudget = savedIsBudget
     ? (budgets.find((entry) => budgetKey(entry) === saved) ??
-      budgets.find((entry) => legacyBudgetKey(entry.budget) === saved))
+      (loading ? undefined : budgets.find((entry) => legacyBudgetKey(entry.budget) === saved)))
     : undefined;
   const savedBudgetMissing = savedIsBudget && savedBudget === undefined;
   const savedBudgetEnvKey = savedIsBudget ? saved.slice(BUDGET_KEY_PREFIX.length) : "";
@@ -168,7 +169,6 @@ export function selectQuotaForecast(
     const envLabel = presentations.get(entry.environmentId)?.entry.target.label;
     return envLabel ? `${entry.budget.label} · ${envLabel}` : entry.budget.label;
   };
-  const horizon = HORIZON_BY_LABEL[preferences.horizon];
   const environmentId = poolEnvironment(presentations);
   return {
     /** The provider or budget on screen; `waitingForBudget` when its budget has not loaded. */

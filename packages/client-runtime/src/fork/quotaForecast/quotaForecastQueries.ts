@@ -94,15 +94,13 @@ export function createQuotaForecastQueries<R, ER>(
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
   ) => {
-    const config = presentations.get(environmentId)?.serverConfig;
-    const sources = config?.settings?.usageLimitSources
-      ? Object.entries(config.settings.usageLimitSources)
-          .filter(([, s]) => s.enabled && s.kind === "pool")
-          .map(([id, s]) => JSON.stringify([id, s.url ?? ""]))
-      : (config?.usageLimitSources ?? [])
-          .filter((s) => s.kind === "pool")
-          .map((s) => JSON.stringify([s.id, s.origin ?? ""]));
-    return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
+    const poolSources = Object.entries(
+      presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
+    )
+      .filter(([, s]) => s.enabled && s.kind === "pool")
+      .map(([id, s]) => JSON.stringify([id, s.url]))
+      .sort();
+    return historyQueryAtom({ environmentId, input: { ...input, poolSources } });
   };
 
   const environmentBudgetsAtom = createEnvironmentQueryAtomFamily(runtime, {
