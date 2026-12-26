@@ -74,6 +74,7 @@ export function ReadAloudSection() {
   const [setupTarget, setSetupTarget] = useState<{
     readonly provider: SpeechSynthesisProvider;
     readonly environmentId: EnvironmentId;
+    readonly version: number;
   } | null>(null);
   const inspectedProvider = setupTarget?.provider ?? settings.provider;
   const inspectedEnvironmentId = setupTarget?.environmentId ?? settings.environmentId;
@@ -120,7 +121,9 @@ export function ReadAloudSection() {
   const model = setupTarget ? catalog.defaultModel : settings.model || catalog.defaultModel;
   const [voices, setVoices] = useState<Speech.Voice[]>([]);
   const [error, setError] = useState("");
-  const [key, setKey] = useState("");
+  const [keyDraft, setKeyDraft] = useState({ key: "", value: "" });
+  const key = keyDraft.key === catalogKey ? keyDraft.value : "";
+  const setKey = (value: string) => setKeyDraft({ key: catalogKey, value });
   const keyRequestVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
@@ -304,8 +307,10 @@ export function ReadAloudSection() {
     setSheet(null);
     switchAbort.current?.abort();
     switchAbort.current = null;
+    keyRequestVersion.current++;
     installSourceVersion.current++;
     setSetupTarget(null);
+    setKey("");
     setError("");
     if (settings.provider === provider && settings.environmentId === environmentId) return;
     const abort = new AbortController();
@@ -335,7 +340,7 @@ export function ReadAloudSection() {
         keyRequestVersion.current++;
         installSourceVersion.current++;
         setKey("");
-        setSetupTarget({ provider, environmentId });
+        setSetupTarget({ provider, environmentId, version: installSourceVersion.current });
       }
       setError(readiness.message);
       return;
@@ -548,6 +553,7 @@ export function ReadAloudSection() {
               <OpenRouterSignIn
                 prepared={prepared}
                 onSignedIn={() => {
+                  if (setupTarget && setupTarget.version !== installSourceVersion.current) return;
                   setCatalogVersion((value) => value + 1);
                   if (setupTarget)
                     void chooseEnvironmentProvider(setupTarget.provider, setupTarget.environmentId);
@@ -656,6 +662,7 @@ export function ReadAloudSection() {
                       onPress={() => {
                         switchAbort.current?.abort();
                         switchAbort.current = null;
+                        keyRequestVersion.current++;
                         installSourceVersion.current++;
                         setSetupTarget(null);
                         setError("");
