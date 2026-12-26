@@ -56,7 +56,7 @@ function timelineTurn(item: OrchestrationV2TurnItem): VoiceTranscriptionContextT
     case "assistant_message":
       return item.streaming ? null : { role: "assistant", text: item.text };
     case "proposed_plan":
-      return { role: "assistant", text: item.markdown };
+      return item.streaming ? null : { role: "assistant", text: item.markdown };
     default:
       return null;
   }
