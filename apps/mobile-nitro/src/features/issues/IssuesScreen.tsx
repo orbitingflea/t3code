@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
-  continueIssuePage,
+  applyIssueContinuations,
+  createIssuePageRereader,
   type EnvironmentIssueEntry,
   groupIssues,
   type HeldIssuePage,
@@ -18,6 +19,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueInvolvement,
+  IssueListCursors,
   IssueListInput,
   IssueListSort,
   IssueListState,
@@ -319,7 +321,8 @@ export function IssuesScreen() {
         (project === null || environment.environmentId === project.environmentId),
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
-  const list = useAtomValue(mergedIssueLists.atom(targets));
+  const listAtom = mergedIssueLists.atom(targets);
+  const list = useAtomValue(listAtom);
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);
 
@@ -351,7 +354,32 @@ export function IssuesScreen() {
     () => holdIssuePages(list.answers, pagesState.map, listKey),
     [list.answers, pagesState.map, listKey],
   );
-  const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      issues.listPage,
+      { environmentId, input: { ...input, cursors } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") return result.value;
+    return { failure: commandError(result) ?? mNow(msg("The next page failed.")) };
+  };
+  const [rereadPages] = useState(createIssuePageRereader);
+  useEffect(() => {
+    const requestListKey = listKey;
+    const requestGeneration = pagesState.generation;
+    rereadPages(held, readPage, (environmentId, next) => {
+      if (activeListKey.current !== requestListKey) return;
+      setPagesState((current) =>
+        current.generation === requestGeneration
+          ? { ...current, map: new Map(current.map).set(environmentId, next) }
+          : current,
+      );
+    });
+  });
+  const continuable = [...held].filter(
+    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+  );
 
   const loadMore = (retry: boolean) => {
     if (pagesState.loadingMore || continuable.length === 0) return;
@@ -363,31 +391,23 @@ export function IssuesScreen() {
       current.generation === requestGeneration ? { ...current, loadingMore: true } : current,
     );
     void Promise.all(
-      continuable.map(async ([environmentId, page]) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          issues.listPage,
-          { environmentId, input: { ...input, cursors: page.nextCursors } },
-          { reportFailure: false },
-        );
-        const failure = commandError(result);
-        return [
-          environmentId,
-          continueIssuePage(
-            page,
-            result._tag === "Success"
-              ? result.value
-              : { failure: failure ?? mNow(msg("The next page failed.")) },
-          ),
-        ] as const;
-      }),
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
     ).then((loaded) => {
       if (activeListKey.current !== requestListKey) return;
       setPagesState((current) =>
         current.generation === requestGeneration
           ? {
               generation: current.generation,
-              map: new Map([...held, ...loaded]),
+              map: applyIssueContinuations(
+                current.map,
+                appAtomRegistry.get(listAtom).answers,
+                requestListKey,
+                loaded,
+              ),
               loadingMore: false,
             }
           : current,
