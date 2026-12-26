@@ -215,7 +215,7 @@ describe("code preview persisted line-link reveal behavior", () => {
     });
   });
 
-  it("does not overwrite a newer cross-tab code scroll offset when an idle tab fires pagehide", async () => {
+  it("does not overwrite a newer cross-tab code scroll offset when an idle tab fires pagehide or unmounts", async () => {
     using _env = setup();
     const relativePath = "src/idle-pagehide.ts";
     await prepareCodeFile(relativePath, "row");
@@ -224,18 +224,21 @@ describe("code preview persisted line-link reveal behavior", () => {
     let clock = 1_700_000_000_000;
     using _now = vi.spyOn(Date, "now").mockImplementation(() => clock);
 
-    await using _screen = await render(renderPanel(relativePath, null));
-    await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(2000));
-    expect(scroller()?.scrollTop).toBe(0);
+    {
+      await using _screen = await render(renderPanel(relativePath, null));
+      await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(2000));
+      expect(scroller()?.scrollTop).toBe(0);
 
-    // Another tab saves a newer scroll position for the same file while this tab sits idle
-    clock += 5_000;
-    localStorage.setItem(entryKey, JSON.stringify({ v: 1850, t: clock }));
+      // Another tab saves a newer scroll position for the same file while this tab sits idle
+      clock += 5_000;
+      localStorage.setItem(entryKey, JSON.stringify({ v: 1850, t: clock }));
 
-    // Closing the idle tab later fires pagehide
-    clock += 5_000;
-    window.dispatchEvent(new Event("pagehide"));
+      // Closing the idle tab later fires pagehide, followed by unmount
+      clock += 5_000;
+      window.dispatchEvent(new Event("pagehide"));
+    }
 
+    flushAllPersistedPreviewPositions();
     expect(readSavedCodeEntry(relativePath).scrollTop).toBe(1850);
   });
 
@@ -277,10 +280,11 @@ describe("code preview persisted line-link reveal behavior", () => {
       window.dispatchEvent(new Event("pagehide"));
     }
 
+    flushAllPersistedPreviewPositions();
     expect(readSavedCodeEntry(relativePath)).toEqual({ scrollTop: 3800, t: newerTimestamp });
   });
 
-  it("restores saved scroll offset for a streamed log after the rest of the text arrives past 30 frames", async () => {
+  it("keeps and restores saved scroll offset for a streamed log closed or completed past 30 frames", async () => {
     using _env = setup();
     const relativePath = "logs/streamed.log";
     const lines = Array.from({ length: 500 }, (_, i) => `log line ${i + 1}`);
@@ -330,10 +334,22 @@ describe("code preview persisted line-link reveal behavior", () => {
       .spyOn(window, "requestAnimationFrame")
       .mockImplementation((cb) => origRaf((ts) => (cb(ts), (frames += 1))));
 
+    {
+      await using _incomplete = await render(renderPanel(relativePath, null));
+      await vi.waitFor(() => {
+        expect(scroller()?.scrollHeight).toBeGreaterThan(400);
+        expect(controller).not.toBeNull();
+        expect(frames).toBeGreaterThanOrEqual(31);
+      });
+      expect(scroller()?.scrollTop).toBe(0);
+    }
+    flushAllPersistedPreviewPositions();
+    expect(readSavedCodeEntry(relativePath).scrollTop).toBe(4200);
+
+    frames = 0;
     await using _screen = await render(renderPanel(relativePath, null));
     await vi.waitFor(() => {
       expect(scroller()?.scrollHeight).toBeGreaterThan(400);
-      expect(controller).not.toBeNull();
       expect(frames).toBeGreaterThanOrEqual(31);
     });
     expect(scroller()?.scrollTop).toBe(0);
