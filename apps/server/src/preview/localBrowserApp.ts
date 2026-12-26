@@ -18,7 +18,6 @@ const LINUX_BINARY_NAMES: Readonly<Record<string, string>> = {
   "google-chrome": "Google Chrome",
   msedge: "Microsoft Edge",
   "chromium-browse": "Chromium",
-  "chromium-browser": "Chromium",
   "firefox-bin": "Firefox",
   "vivaldi-bin": "Vivaldi",
 };

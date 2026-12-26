@@ -1086,41 +1086,46 @@ it.effect(
         dismissedOrigins: ["https://dismissed.example"],
       });
 
-      const makeFlakyStore = (failReadsPerKey: number) => {
-        const data = new Map<string, string>([
-          ["client-id", "ext-saved-id"],
-          ["state", savedPaired],
-        ]);
-        const failures = new Map<string, number>();
-        const writes: Array<string> = [];
-        const area: Storage.StorageArea = {
-          get: async (key) => {
-            if (key === null) return Object.fromEntries(data);
-            const seen = failures.get(key) ?? 0;
-            if (seen < failReadsPerKey) {
-              failures.set(key, seen + 1);
-              throw new Error("transient storage failure");
-            }
-            const value = data.get(key);
-            return value === undefined ? {} : { [key]: value };
-          },
-          set: async (items) => {
-            for (const [key, value] of Object.entries(items)) {
-              writes.push(key);
-              if (typeof value === "string") data.set(key, value);
-            }
-          },
-          remove: async (keys) => {
-            for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
-          },
-          clear: async () => {
-            data.clear();
-          },
-        };
-        return { data, writes, layer: Storage.layer(area) };
-      };
+      const makeFlakyStore = (failReadsPerKey: number) =>
+        Effect.gen(function* () {
+          const data = new Map<string, string>([
+            ["client-id", "ext-saved-id"],
+            ["state", savedPaired],
+          ]);
+          const failures = new Map<string, number>();
+          const writes: Array<string> = [];
+          const failedReads = yield* Queue.unbounded<string>();
+          const written = yield* Queue.unbounded<string>();
+          const area: Storage.StorageArea = {
+            get: async (key) => {
+              if (key === null) return Object.fromEntries(data);
+              const seen = failures.get(key) ?? 0;
+              if (seen < failReadsPerKey) {
+                failures.set(key, seen + 1);
+                Queue.offerUnsafe(failedReads, key);
+                throw new Error("transient storage failure");
+              }
+              const value = data.get(key);
+              return value === undefined ? {} : { [key]: value };
+            },
+            set: async (items) => {
+              for (const [key, value] of Object.entries(items)) {
+                writes.push(key);
+                if (typeof value === "string") data.set(key, value);
+                Queue.offerUnsafe(written, key);
+              }
+            },
+            remove: async (keys) => {
+              for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+            },
+            clear: async () => {
+              data.clear();
+            },
+          };
+          return { data, writes, failedReads, written, layer: Storage.layer(area) };
+        });
 
-      const transient = makeFlakyStore(1);
+      const transient = yield* makeFlakyStore(1);
       const recovered = yield* Effect.provide(
         Effect.gen(function* () {
           const workerState = yield* WorkerState.WorkerState;
@@ -1141,16 +1146,18 @@ it.effect(
       assert.deepStrictEqual(recovered.state.dismissedOrigins, ["https://dismissed.example"]);
       assert.deepStrictEqual(transient.writes, []);
 
-      const persistent = makeFlakyStore(10);
+      const persistent = yield* makeFlakyStore(10);
       yield* Effect.scoped(
         Effect.provide(
           Effect.gen(function* () {
             const workerState = yield* WorkerState.WorkerState;
+            yield* Queue.clear(persistent.failedReads);
             yield* workerState.update((current) => ({
               ...current,
               dismissedOrigins: ["https://other.example"],
             }));
-            yield* Effect.yieldNow;
+            // Wait for the save stream's probe read to fail before closing the scope.
+            assert.strictEqual(yield* Queue.take(persistent.failedReads), "state");
           }),
           WorkerState.layer.pipe(
             Layer.provide(
@@ -1166,5 +1173,42 @@ it.effect(
       assert.strictEqual(persistent.data.get("client-id"), "ext-saved-id");
       assert.strictEqual(persistent.data.get("state"), savedPaired);
       assert.deepStrictEqual(persistent.writes, []);
+
+      // Fails all 3 startup attempts, then recovers before a later write: merges saved pairings instead of clobbering.
+      const laterRecovery = yield* makeFlakyStore(3);
+      yield* Effect.scoped(
+        Effect.provide(
+          Effect.gen(function* () {
+            const workerState = yield* WorkerState.WorkerState;
+            yield* workerState.update((current) => ({
+              ...current,
+              dismissedOrigins: ["https://later.example"],
+            }));
+            assert.strictEqual(yield* Queue.take(laterRecovery.written), "state");
+          }),
+          WorkerState.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                laterRecovery.layer,
+                Storage.layerSessionMemory,
+                SecureRandom.layerWebCrypto,
+              ),
+            ),
+          ),
+        ),
+      );
+      const merged = JSON.parse(laterRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+        readonly dismissedOrigins: ReadonlyArray<string>;
+      };
+      assert.deepStrictEqual(
+        merged.environments.map((env) => env.environmentId),
+        ["env-work"],
+      );
+      assert.deepStrictEqual(merged.dismissedOrigins, [
+        "https://dismissed.example",
+        "https://later.example",
+      ]);
+      assert.strictEqual(laterRecovery.data.get("client-id"), "ext-saved-id");
     }),
 );

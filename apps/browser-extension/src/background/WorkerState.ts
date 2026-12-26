@@ -212,7 +212,7 @@ export const layer = Layer.effect(
     // Storage that cannot be read starts the extension over rather than stopping it,
     // without overwriting unreadable persisted identity or pairings.
     const nothingPaired: Paired = { environments: [] };
-    const { pairedState, canSavePaired } = yield* retryStorageRead(() =>
+    const { pairedState, canSavePaired: initialCanSavePaired } = yield* retryStorageRead(() =>
       paired.get(PAIRED_KEY),
     ).pipe(
       Effect.map((stored) => ({
@@ -226,6 +226,7 @@ export const layer = Layer.effect(
         }),
       ),
     );
+    let canSavePaired = initialCanSavePaired;
     const { environments, dismissedOrigins = [] } = pairedState;
     const restored = yield* retryStorageRead(() => agents.get(AGENTS_KEY)).pipe(
       Effect.map(Option.getOrElse(() => NO_AGENTS)),
@@ -270,33 +271,77 @@ export const layer = Layer.effect(
           Effect.catch((cause) => Effect.logWarning("browser name could not be saved", { cause })),
         ),
       ),
-      Effect.forkScoped,
+      Effect.forkScoped({ startImmediately: true }),
     );
 
-    if (canSavePaired) {
-      yield* SubscriptionRef.changes(ref).pipe(
-        Stream.map(({ environments, dismissedOrigins }): Paired => ({
-          environments,
-          dismissedOrigins,
-        })),
-        Stream.changesWith(
-          (left, right) =>
-            left.environments === right.environments &&
-            left.dismissedOrigins === right.dismissedOrigins,
-        ),
-        Stream.drop(1),
-        Stream.runForEach((next) =>
-          paired
-            .set(PAIRED_KEY, next)
-            .pipe(
+    const savePaired = (next: Paired) =>
+      paired
+        .set(PAIRED_KEY, next)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("paired environments could not be saved", { cause }),
+          ),
+        );
+
+    yield* SubscriptionRef.changes(ref).pipe(
+      Stream.map(({ environments, dismissedOrigins }): Paired => ({
+        environments,
+        dismissedOrigins,
+      })),
+      Stream.changesWith(
+        (left, right) =>
+          left.environments === right.environments &&
+          left.dismissedOrigins === right.dismissedOrigins,
+      ),
+      Stream.drop(1),
+      Stream.runForEach((next) =>
+        Effect.gen(function* () {
+          if (!canSavePaired) {
+            const probe = yield* paired.get(PAIRED_KEY).pipe(
+              Effect.map((stored) => ({ ok: true as const, stored })),
               Effect.catch((cause) =>
-                Effect.logWarning("paired environments could not be saved", { cause }),
+                Effect.as(
+                  Effect.logWarning(
+                    "paired environments could not be saved after failed startup read",
+                    { cause },
+                  ),
+                  cause._tag === "KeyValueStoreError"
+                    ? ({ ok: false as const } as const)
+                    : ({ ok: true as const, stored: Option.none<Paired>() } as const),
+                ),
               ),
-            ),
-        ),
-        Effect.forkScoped,
-      );
-    }
+            );
+            if (!probe.ok) return;
+            canSavePaired = true;
+            if (Option.isSome(probe.stored)) {
+              const existing = probe.stored.value;
+              const merged = yield* SubscriptionRef.modify(ref, (current) => {
+                const currentIds = new Set(current.environments.map((env) => env.environmentId));
+                const mergedEnvironments = [
+                  ...existing.environments.filter((env) => !currentIds.has(env.environmentId)),
+                  ...current.environments,
+                ];
+                const mergedDismissed = [
+                  ...new Set([...(existing.dismissedOrigins ?? []), ...current.dismissedOrigins]),
+                ];
+                return [
+                  { environments: mergedEnvironments, dismissedOrigins: mergedDismissed },
+                  {
+                    ...current,
+                    environments: mergedEnvironments,
+                    dismissedOrigins: mergedDismissed,
+                  },
+                ] as const;
+              });
+              yield* savePaired(merged);
+              return;
+            }
+          }
+          yield* savePaired(next);
+        }),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
     yield* SubscriptionRef.changes(ref).pipe(
       Stream.map(({ tabs, approvals, allowances, pairingOffers }): Agents => ({
         tabs,
@@ -319,7 +364,7 @@ export const layer = Layer.effect(
             Effect.catch((cause) => Effect.logWarning("agent tabs could not be saved", { cause })),
           ),
       ),
-      Effect.forkScoped,
+      Effect.forkScoped({ startImmediately: true }),
     );
 
     return WorkerState.of({
