@@ -3,14 +3,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
-import {
-  canOpenLinksInApp,
-  resolveBrowserLinkTargetPreference,
-  resolveLinkTarget,
-} from "~/browser/browserLinkTarget";
+import { canOpenLinksInApp, resolveBrowserLinkTargetPreference } from "~/browser/browserLinkTarget";
 import { canOpenUrlInSystemBrowser } from "~/browser/browserTargetResolver";
 import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
@@ -50,15 +47,14 @@ export async function openTerminalLinkInPreview<E>(
     input.threadRef.environmentId,
     input.url,
   );
-  const target = resolveLinkTarget({
-    url: input.url,
-    event: { metaKey: input.forceBrowser, ctrlKey: false },
-    preference: await resolveBrowserLinkTargetPreference(),
-    canOpenInApp: input.threadRef.threadId.length > 0 && canOpenLinksInApp(input.threadRef),
-    canOpenInSystemBrowser,
-  });
+  const supportsPreview =
+    !input.forceBrowser &&
+    isWebUrl(input.url) &&
+    input.threadRef.threadId.length > 0 &&
+    canOpenLinksInApp(input.threadRef) &&
+    (!canOpenInSystemBrowser || (await resolveBrowserLinkTargetPreference()) === "app");
 
-  if (target !== "app") {
+  if (!supportsPreview) {
     input.fallbackToBrowser();
     return;
   }
