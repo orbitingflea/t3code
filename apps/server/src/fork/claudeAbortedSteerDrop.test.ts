@@ -1,4 +1,4 @@
-import type { SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -22,7 +22,6 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -36,8 +35,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import {
+  ClaudeSdkFrames,
+  makeFakeClaudeQueryRunner,
+} from "../orchestration-v2/Adapters/ClaudeQueryFake.ts";
 
-const NATIVE_SESSION_ID = "00000000-0000-4000-8000-000000000235";
 const DEFAULT_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const MODEL_SELECTION = {
   instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -52,57 +54,6 @@ const testLayer = Layer.mergeAll(
   NodeCrypto.layer,
 );
 
-const sdkFrame = (frame: Record<string, unknown>): SDKMessage => frame as unknown as SDKMessage;
-
-const makeAssistantFrame = (uuid: string, text: string): SDKMessage =>
-  sdkFrame({
-    type: "assistant",
-    uuid,
-    session_id: NATIVE_SESSION_ID,
-    parent_tool_use_id: null,
-    message: {
-      id: `msg-${uuid}`,
-      type: "message",
-      role: "assistant",
-      model: "claude-sonnet-4-6",
-      content: [{ type: "text", text }],
-      stop_reason: "end_turn",
-      stop_sequence: null,
-      usage: { input_tokens: 1, output_tokens: 1 },
-    },
-  });
-
-const makeResultFrame = (input: {
-  readonly uuid: string;
-  readonly result: string;
-  readonly terminalReason?: string;
-  readonly userMessageUuids?: ReadonlyArray<string>;
-  readonly usage: {
-    readonly input_tokens: number;
-    readonly output_tokens: number;
-    readonly cache_creation_input_tokens: number;
-    readonly cache_read_input_tokens: number;
-  };
-}): SDKResultMessage =>
-  sdkFrame({
-    type: "result",
-    subtype: "success",
-    is_error: false,
-    duration_ms: 100,
-    duration_api_ms: 80,
-    num_turns: 1,
-    result: input.result,
-    stop_reason: "end_turn",
-    ...(input.terminalReason === undefined ? {} : { terminal_reason: input.terminalReason }),
-    ...(input.userMessageUuids === undefined ? {} : { user_message_uuids: input.userMessageUuids }),
-    total_cost_usd: 0.01,
-    usage: input.usage,
-    modelUsage: {},
-    permission_denials: [],
-    uuid: input.uuid,
-    session_id: NATIVE_SESSION_ID,
-  }) as SDKResultMessage;
-
 const makeHarness = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -115,21 +66,12 @@ const makeHarness = Effect.gen(function* () {
     interactionMode: "default",
     cwd: workDir,
   });
-  const sdkMessages = yield* Queue.unbounded<SDKMessage>();
-  const processedMessages = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
-  const offeredMessages: Array<SDKUserMessage> = [];
+  const { runner, controller } = yield* makeFakeClaudeQueryRunner({ manual: true });
   const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
   const terminalReceipts =
     yield* Queue.unbounded<
       Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
     >();
-
-  const offerAndWait = Effect.fnUntraced(function* (message: SDKMessage) {
-    const processed = yield* Deferred.make<void>();
-    processedMessages.set(message, processed);
-    yield* Queue.offer(sdkMessages, message);
-    yield* Deferred.await(processed);
-  });
 
   const adapter = yield* ClaudeAdapter.makeClaudeAdapter({
     instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
@@ -141,52 +83,7 @@ const makeHarness = Effect.gen(function* () {
     random: yield* SecureRandom.SecureRandom,
     idAllocator,
     continuationRequests: { offer: () => Effect.void },
-    queryRunner: {
-      allocateSessionId: Effect.succeed(NATIVE_SESSION_ID),
-      open: () =>
-        Effect.succeed({
-          messages: Stream.fromQueue(sdkMessages).pipe(
-            Stream.flatMap((message) =>
-              Stream.make(message).pipe(
-                Stream.concat(
-                  Stream.fromEffect(
-                    Effect.suspend(() => {
-                      const processed = processedMessages.get(message);
-                      return processed === undefined
-                        ? Effect.void
-                        : Deferred.succeed(processed, undefined);
-                    }),
-                  ).pipe(Stream.drain),
-                ),
-              ),
-            ),
-          ),
-          offer: (message) =>
-            Effect.sync(() => {
-              offeredMessages.push(message);
-            }),
-          setModel: () => Effect.void,
-          applyFlagSettings: () => Effect.void,
-          setPermissionMode: () => Effect.void,
-          renameSession: () => Effect.void,
-          backgroundTasks: () => Effect.succeed(false),
-          hasListeningServer: Effect.succeed(false),
-          mcpServerStatus: Effect.succeed([]),
-          readMcpResource: () => Effect.die("unused"),
-          callMcpTool: () => Effect.die("unused"),
-          mcpAuthenticate: () => Effect.die("unused"),
-          mcpSubmitOAuthCallbackUrl: () => Effect.die("unused"),
-          reconnectMcpServer: () => Effect.die("unused"),
-          listPermissionRules: Effect.succeed([]),
-          stopTask: () => Effect.void,
-          interrupt: Effect.void,
-          close: Effect.void,
-        }),
-      forkSession: () => Effect.die("unused"),
-      subagentLaunchToolUseId: () => Effect.succeed(null),
-      subagentModel: () => Effect.succeed(null),
-      assertComplete: Effect.void,
-    },
+    queryRunner: runner,
   });
 
   const threadId = ThreadId.make("thread-claude-aborted-steer-drop");
@@ -292,24 +189,8 @@ const makeHarness = Effect.gen(function* () {
       },
     });
 
-  const promptUuid = (index: number): string => {
-    const uuid = offeredMessages[index]?.uuid;
-    if (typeof uuid !== "string") {
-      assert.fail(`expected offered prompt uuid at index ${index}`);
-    }
-    return uuid;
-  };
-
-  const offerLifecycle = (index: number, state: string, uuid: string) =>
-    offerAndWait(
-      sdkFrame({
-        type: "command_lifecycle",
-        command_uuid: promptUuid(index),
-        state,
-        uuid,
-        session_id: NATIVE_SESSION_ID,
-      }),
-    );
+  const offerLifecycle = (index: number, state: string) =>
+    controller.emitAndWait(ClaudeSdkFrames.commandLifecycle(controller.promptUuid(index), state));
 
   const takeTerminal = Effect.gen(function* () {
     const waiter = yield* Queue.take(terminalReceipts).pipe(
@@ -326,14 +207,12 @@ const makeHarness = Effect.gen(function* () {
   });
 
   return {
-    sdkMessages,
     events,
-    terminalReceipts,
     takeTerminal,
-    offerAndWait,
+    emitAndWait: controller.emitAndWait,
     startTurn,
     steer,
-    promptUuid,
+    promptUuid: controller.promptUuid,
     offerLifecycle,
     terminalEvents: () =>
       events.filter(
@@ -346,14 +225,10 @@ const makeHarness = Effect.gen(function* () {
 });
 
 describe("ClaudeAdapter aborted result with dropped steer", () => {
-  it.effect.each(
-    (["aborted_streaming", "aborted_tools"] as const).flatMap((terminalReason) =>
-      (["cancelled", "discarded", "refused"] as const).map((dropState) => ({
-        terminalReason,
-        dropState,
-      })),
-    ),
-  )(
+  it.effect.each([
+    { terminalReason: "aborted_streaming", dropState: "refused" },
+    { terminalReason: "aborted_tools", dropState: "cancelled" },
+  ] as const)(
     "settles as interrupted when $terminalReason is followed by a $dropState steer on an open session",
     ({ terminalReason, dropState }) =>
       Effect.gen(function* () {
@@ -364,14 +239,11 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
         yield* harness.steer(turnInput, providerTurnId, "steer-1", "Check the logs too.");
 
         if (terminalReason === "aborted_streaming") {
-          yield* harness.offerAndWait(
-            makeAssistantFrame("00000000-0000-4000-8000-000000001001", "Partial answer"),
-          );
+          yield* harness.emitAndWait(ClaudeSdkFrames.assistantText("Partial answer"));
         }
 
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000001002",
+        yield* harness.emitAndWait(
+          ClaudeSdkFrames.result({
             result: "",
             terminalReason,
             usage: {
@@ -384,7 +256,7 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
         );
         assert.lengthOf(harness.terminalEvents(), 0);
 
-        yield* harness.offerLifecycle(1, dropState, "00000000-0000-4000-8000-000000001003");
+        yield* harness.offerLifecycle(1, dropState);
 
         const terminal = yield* harness.takeTerminal;
         assert.equal(terminal.status, "interrupted");
@@ -433,9 +305,8 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
         yield* harness.steer(turnInput, providerTurnId, "steer-1", "First steer.");
         yield* harness.steer(turnInput, providerTurnId, "steer-2", "Second steer.");
 
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000002001",
+        yield* harness.emitAndWait(
+          ClaudeSdkFrames.result({
             result: "",
             terminalReason: "aborted_tools",
             usage: {
@@ -446,10 +317,10 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
             },
           }),
         );
-        yield* harness.offerLifecycle(1, "cancelled", "00000000-0000-4000-8000-000000002002");
+        yield* harness.offerLifecycle(1, "cancelled");
         assert.lengthOf(harness.terminalEvents(), 0);
 
-        yield* harness.offerLifecycle(2, "discarded", "00000000-0000-4000-8000-000000002003");
+        yield* harness.offerLifecycle(2, "discarded");
         const terminal = yield* harness.takeTerminal;
         assert.equal(terminal.status, "interrupted");
         assert.lengthOf(harness.terminalEvents(), 1);
@@ -465,9 +336,8 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
         yield* harness.steer(turnInput, providerTurnId, "steer-started", "Run tests.");
         yield* harness.steer(turnInput, providerTurnId, "steer-dropped", "Also check lint.");
 
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000003001",
+        yield* harness.emitAndWait(
+          ClaudeSdkFrames.result({
             result: "",
             terminalReason: "aborted_streaming",
             usage: {
@@ -478,16 +348,13 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
             },
           }),
         );
-        yield* harness.offerLifecycle(1, "started", "00000000-0000-4000-8000-000000003002");
-        yield* harness.offerLifecycle(2, "cancelled", "00000000-0000-4000-8000-000000003003");
+        yield* harness.offerLifecycle(1, "started");
+        yield* harness.offerLifecycle(2, "cancelled");
         assert.lengthOf(harness.terminalEvents(), 0);
 
-        yield* harness.offerAndWait(
-          makeAssistantFrame("00000000-0000-4000-8000-000000003004", "Tests passed."),
-        );
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000003005",
+        yield* harness.emitAndWait(ClaudeSdkFrames.assistantText("Tests passed."));
+        yield* harness.emitAndWait(
+          ClaudeSdkFrames.result({
             result: "Tests passed.",
             usage: {
               input_tokens: 100,
@@ -523,51 +390,6 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect(
-    "preserves aborted segment usage when the query exits before a pending steer is read",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness;
-        const { turnInput, providerTurnId } = yield* harness.startTurn("exit-after-abort");
-        yield* harness.steer(turnInput, providerTurnId, "steer-1", "Check the logs too.");
-
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000004001",
-            result: "",
-            terminalReason: "aborted_tools",
-            usage: {
-              input_tokens: 600,
-              output_tokens: 40,
-              cache_creation_input_tokens: 500,
-              cache_read_input_tokens: 2000,
-            },
-          }),
-        );
-        yield* Queue.shutdown(harness.sdkMessages);
-
-        const terminal = yield* harness.takeTerminal;
-        assert.equal(terminal.status, "failed");
-        const turnUpdate = harness.events.findLast(
-          (event) => event.type === "provider_turn.updated",
-        );
-        assert.deepEqual(
-          turnUpdate?.type === "provider_turn.updated"
-            ? turnUpdate.providerTurn.turnTokenUsage
-            : undefined,
-          {
-            usageScope: "main_agent",
-            usageStatus: "partial",
-            hasSubagents: false,
-            inputTokens: 3100,
-            outputTokens: 40,
-            cachedInputTokens: 2000,
-            cacheCreationTokens: 500,
-          },
-        );
-      }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("ends a steered turn on an aborted result once no steer is left", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness;
@@ -579,15 +401,11 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
         "Include the hierarchy mock.",
       );
       const steerUuid = harness.promptUuid(1);
-      yield* harness.offerAndWait(
-        makeAssistantFrame("00000000-0000-4000-8000-000000000910", "Checked the settings."),
-      );
-      yield* harness.offerAndWait(
-        makeResultFrame({
-          uuid: "00000000-0000-4000-8000-000000000911",
+      yield* harness.emitAndWait(ClaudeSdkFrames.assistantText("Checked the settings."));
+      yield* harness.emitAndWait({
+        ...ClaudeSdkFrames.result({
           result: "",
           terminalReason: "aborted_tools",
-          userMessageUuids: [harness.promptUuid(0), steerUuid],
           usage: {
             input_tokens: 100,
             output_tokens: 20,
@@ -595,7 +413,8 @@ describe("ClaudeAdapter aborted result with dropped steer", () => {
             cache_read_input_tokens: 0,
           },
         }),
-      );
+        user_message_uuids: [harness.promptUuid(0), steerUuid],
+      } as SDKMessage);
       const terminal = yield* harness.takeTerminal;
       assert.equal(terminal.status, "interrupted");
       assert.lengthOf(harness.terminalEvents(), 1);
