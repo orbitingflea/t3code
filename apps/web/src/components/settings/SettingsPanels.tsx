@@ -82,7 +82,7 @@ import {
   COMPACT_WHEN_IDLE_LABEL,
   FORK_SETTING_TITLES,
 } from "~/fork/forkCopy";
-import { TerminalDrawerButtonSetting } from "~/fork/terminalDrawerButton/terminalDrawerButton";
+import { TerminalDrawerButtonSetting } from "~/fork/terminalDrawerButton/TerminalDrawerButtonSetting";
 import { RemoteOpenSshSetting } from "~/fork/remoteOpenSsh/RemoteOpenSshSetting";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
