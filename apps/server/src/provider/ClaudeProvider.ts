@@ -604,10 +604,10 @@ const probeClaudeCapabilities = (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
-  includeStatus: boolean | "usageOnly" = true,
+  includeStatus: boolean | "usageOnly" | "settingsOnly" = true,
 ) => {
-  const includeUsage = includeStatus !== false;
-  const includeSettings = includeStatus === true;
+  const includeUsage = includeStatus === true || includeStatus === "usageOnly";
+  const includeSettings = includeStatus === true || includeStatus === "settingsOnly";
   const abort = new AbortController();
   const abortProbe = Effect.sync(() => {
     if (!abort.signal.aborted) abort.abort();

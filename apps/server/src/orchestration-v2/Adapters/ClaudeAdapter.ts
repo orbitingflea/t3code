@@ -9467,7 +9467,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               sessionId: nativeThreadId,
               agentId: taskId,
               dir: context.input.runtimePolicy.cwd,
-              environment: adapterOptions.environment,
+              environment: hostEnvironmentForReads,
               threadId: context.input.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -9504,7 +9504,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               sessionId: resume.nativeThreadId,
               agentId: resume.taskId,
               dir: resume.context.input.runtimePolicy.cwd,
-              environment: adapterOptions.environment,
+              environment: hostEnvironmentForReads,
               threadId: resume.context.input.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -16921,7 +16921,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
-              environment: adapterOptions.environment,
+              environment: hostEnvironmentForReads,
               cwd: turnInput.runtimePolicy.cwd,
               threadId: turnInput.threadId,
               resumedSessionId: nativeThreadId,
@@ -18591,7 +18591,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 .forkSession({
                   sessionId: sourceNativeThreadId,
                   options: { upToMessageId: cutPoint, title: CLAUDE_COMPACTION_TITLE },
-                  environment: adapterOptions.environment,
+                  environment: hostEnvironmentForReads,
                   threadId,
                   providerSessionId: input.providerSessionId,
                 })
