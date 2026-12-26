@@ -51,7 +51,6 @@ import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threa
 import {
   buildForkDraftCreateThread,
   draftCreatesWorktreeAtom,
-  findLocalDraftThreadId,
   getForkDraftCreateBlockReason,
   resolveForkComposerSendConfig,
   resolveForkProviderModelSelection,
@@ -140,7 +139,7 @@ function readMatchingLocalDraft(
   expectedDraftId?: string,
 ) {
   const store = useComposerDraftStore.getState();
-  const draftId = findLocalDraftThreadId(store.draftThreadsByThreadKey, threadRef);
+  const draftId = store.getDraftIdByRef(threadRef);
   const draftThread = draftId ? store.draftThreadsByThreadKey[draftId] : undefined;
   return draftId &&
     draftThread &&
@@ -455,9 +454,7 @@ function TreeChatVoiceComposerFields({
   const navigate = useNavigate();
   const threadShell = useQuietThreadShell(voice.threadRef);
   const draftId = useComposerDraftStore((state) =>
-    threadShell === null
-      ? findLocalDraftThreadId(state.draftThreadsByThreadKey, voice.threadRef)
-      : null,
+    threadShell === null ? state.getDraftIdByRef(voice.threadRef) : null,
   );
   const draftThread = useComposerDraftStore((state) =>
     draftId === null ? null : (state.draftThreadsByThreadKey[draftId] ?? null),
@@ -635,10 +632,7 @@ function TreeChatVoiceComposerFields({
         }
         useRightPanelStore.getState().open(threadRef, "tree-chat");
         if (readThreadShell(threadRef) === null) {
-          const currentDraftId = findLocalDraftThreadId(
-            useComposerDraftStore.getState().draftThreadsByThreadKey,
-            threadRef,
-          );
+          const currentDraftId = useComposerDraftStore.getState().getDraftIdByRef(threadRef);
           if (currentDraftId !== null) {
             void navigate({
               to: "/draft/$draftId",
