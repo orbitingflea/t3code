@@ -194,7 +194,7 @@ export function issueMoreFailureForHost(page: HeldIssuePage, host: string): stri
  * cursors the page was asked to carry on: only those move, and what an earlier continuation
  * reported for any of them is replaced, so a retry that works takes its error away.
  */
-export function continueIssuePage(
+function continueIssuePage(
   page: HeldIssuePage,
   next: IssueListResult | { readonly failure: string },
   asked: IssueListCursors = page.nextCursors,
