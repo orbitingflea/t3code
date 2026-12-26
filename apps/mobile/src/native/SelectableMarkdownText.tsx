@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useGT } from "gt-react-native";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { isTaskboardCitation } from "@t3tools/shared/taskboardCitations";
 import { AssistantCitationSheet } from "../components/AssistantCitationSheet";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types";
@@ -49,16 +50,21 @@ export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
         }
         fileContextMenu={
           hasCitations
-            ? (href) =>
-                parseAssistantCitationHref(href)
+            ? (href) => {
+                const quote = parseAssistantCitationHref(href);
+                return quote
                   ? {
-                      title: gt`Assistant quote`,
+                      title: isTaskboardCitation(quote)
+                        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- Fork-only Taskboard label stays English.
+                          "Taskboard quote"
+                        : gt`Assistant quote`,
                       actions: [
                         { id: "open-quote", title: gt`Open quote` },
                         { id: "copy-quote", title: gt`Copy quote` },
                       ],
                     }
-                  : props.fileContextMenu?.(href)
+                  : props.fileContextMenu?.(href);
+              }
             : props.fileContextMenu
         }
         onFileContextMenuAction={
