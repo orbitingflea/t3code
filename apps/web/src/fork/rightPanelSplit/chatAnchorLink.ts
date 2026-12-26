@@ -1,31 +1,39 @@
 import {
-  type AtomCommandResult,
   isAtomCommandInterrupted,
+  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { getMessages, msg } from "gt-react";
 
+import {
+  isBrowserSettingsReadError,
+  openUrlInPreview,
+  type OpenPreviewMutation,
+} from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
+import { recordVisitForThread } from "~/browserHistoryStore";
 import { reportMarkdownActionFailure } from "~/components/chat/markdownActionFailure";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { getClientSettings } from "~/hooks/useSettings";
 import { issueLinkTarget, type useOpenIssueLink } from "~/lib/openIssueLink";
 import {
   pullRequestLinkPanelTarget,
   type useOpenChangeRequestLink,
 } from "~/lib/openPullRequestLink";
+import { applyPreviewServerSnapshot } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProjects, readThreadShell } from "~/state/entities";
-import {
-  rightPanelHostRef,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-} from "~/rightPanelStore";
+import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
 
 import { canShowBoardRefInPanel, showBoardRef } from "../whiteboard/boardChannel";
-import { anchorPanelLink, PLAIN_CLICK } from "./linkSources";
+import { anchorPanelLink, openedSync, PLAIN_CLICK } from "./linkSources";
 import type { OpenedSurface, PanelLink } from "./panelLinkDrag";
 
 /** The pull request opener's own panel check (`useOpenChangeRequestLink`), read at dragstart. */
@@ -55,6 +63,49 @@ function issueInPanel(
   );
 }
 
+async function openDroppedUrlInPreview(
+  threadRef: ScopedThreadRef,
+  url: string,
+  openPreview: OpenPreviewMutation<unknown>,
+  signal?: AbortSignal,
+): Promise<OpenedSurface> {
+  if (signal?.aborted) return null;
+  const panelRef = rightPanelHostRef(threadRef);
+  const openPanel = startPanelOpen();
+  const captured: { snapshot: PreviewSessionSnapshot | null } = { snapshot: null };
+  const result = await openUrlInPreview({
+    threadRef: panelRef,
+    url,
+    background: true,
+    openPreview: async (request) => {
+      if (signal?.aborted) return AsyncResult.failure(Cause.interrupt());
+      const res = await openPreview(request);
+      if (res._tag === "Success") captured.snapshot = res.value;
+      return res;
+    },
+  });
+  if (result._tag === "Success") {
+    recordVisitForThread(threadRef, url);
+    if (signal?.aborted || captured.snapshot === null) return null;
+    const { snapshot } = captured;
+    applyPreviewServerSnapshot(panelRef, snapshot);
+    return openedSync(panelRef, () =>
+      openPanel(() => useRightPanelStore.getState().openBrowser(panelRef, snapshot.tabId)),
+    );
+  }
+  if (!isAtomCommandInterrupted(result) && !signal?.aborted) {
+    const error = squashAtomCommandFailure(result);
+    if (isBrowserSettingsReadError(error)) {
+      const title = (await getMessages())(msg("Unable to open link in browser"));
+      if (!signal?.aborted) {
+        toastManager.add(stackedThreadToast({ type: "error", title, description: error.message }));
+      }
+    }
+    reportMarkdownActionFailure({ operation: "open-link-in-preview", target: url }, result.cause);
+  }
+  return null;
+}
+
 /** A chat renderer's anchors, as panel links built at dragstart with the click's own openers. */
 export function chatAnchorPanelLinks(input: {
   readonly threadRef: ScopedThreadRef | undefined;
@@ -62,12 +113,7 @@ export function chatAnchorPanelLinks(input: {
   readonly issueTrackers: IssueTrackerConnectionList | undefined;
   readonly openChangeRequestLink: ReturnType<typeof useOpenChangeRequestLink>;
   readonly openIssueLink: ReturnType<typeof useOpenIssueLink>;
-  /** The chat's own preview open; `onOpened` runs right after it opens the tab. */
-  readonly openExternalLinkInPreview: (
-    url: string,
-    onOpened: () => void,
-    signal?: AbortSignal,
-  ) => Promise<AtomCommandResult<void, unknown>>;
+  readonly openPreview: OpenPreviewMutation<unknown>;
 }): (href: string | undefined, autolink: string) => PanelLink | null {
   return (href, autolink) => {
     const { threadRef, issueTrackers } = input;
@@ -85,27 +131,8 @@ export function chatAnchorPanelLinks(input: {
       openChangeRequest: () =>
         input.openChangeRequestLink(PLAIN_CLICK, href, undefined, environmentId) ||
         input.openIssueLink(PLAIN_CLICK, href, environmentId, issueTrackers),
-      openInPreview: async (signal) => {
-        const panelRef = rightPanelHostRef(threadRef);
-        let opened: OpenedSurface = null;
-        const result = await input.openExternalLinkInPreview(
-          href,
-          () => {
-            opened = selectThreadRightPanelState(
-              useRightPanelStore.getState().byThreadKey,
-              panelRef,
-            ).activeSurfaceId;
-          },
-          signal,
-        );
-        if (result._tag === "Failure" && !isAtomCommandInterrupted(result) && !signal?.aborted) {
-          reportMarkdownActionFailure(
-            { operation: "open-link-in-preview", target: href },
-            result.cause,
-          );
-        }
-        return result._tag === "Success" ? opened : null;
-      },
+      openInPreview: (signal) =>
+        openDroppedUrlInPreview(threadRef, href, input.openPreview, signal),
     });
   };
 }

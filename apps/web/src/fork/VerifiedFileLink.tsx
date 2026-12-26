@@ -44,10 +44,10 @@ interface InvalidateBatch {
 
 // Coalesce missing-path invalidations triggered in one commit so a workspace mutation
 // issues one command per environment and lets RequestResolver batch the re-stats.
-const pendingInvalidations = new Map<object, Map<EnvironmentId, InvalidateBatch>>();
+const pendingInvalidations = new Map<unknown, Map<EnvironmentId, InvalidateBatch>>();
 
 function scheduleFileMetadataInvalidation(
-  registry: object,
+  registry: unknown,
   environmentId: EnvironmentId,
   path: string,
   run: (paths: ReadonlyArray<string>) => void,
@@ -200,4 +200,17 @@ export function VerifiedFileLink(props: {
     workspaceMutationId: props.workspaceMutationId,
   });
   return shouldRenderFileLinkChip(state) ? props.children : props.fallback;
+}
+
+export function markdownFileLinkFallback(
+  source: string,
+  label: string,
+  children: ReactNode,
+  fallbackText: string,
+): ReactNode {
+  return (
+    <span data-markdown-copy={source.startsWith("[") && source.includes("](") ? source : undefined}>
+      {label ? children : fallbackText}
+    </span>
+  );
 }
