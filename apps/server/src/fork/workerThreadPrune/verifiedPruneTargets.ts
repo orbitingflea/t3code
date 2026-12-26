@@ -117,11 +117,7 @@ export const isThreadVerifiedAtSequence = Effect.fnUntraced(function* (
 ) {
   if (verifiedTargets === undefined) return true;
   const verifiedSequence = verifiedTargets.get(threadId);
-  if (
-    verifiedSequence === undefined ||
-    !Number.isSafeInteger(verifiedSequence) ||
-    verifiedSequence < 0
-  ) {
+  if (verifiedSequence === undefined) {
     return false;
   }
   const currentSequence = yield* readThreadEventSequence(sql, threadId);

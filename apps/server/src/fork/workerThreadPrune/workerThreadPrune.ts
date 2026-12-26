@@ -201,13 +201,10 @@ const checkBaseWorkerEligibility = Effect.fnUntraced(function* (
   threadId: string,
   now: DateTime.Utc,
   idleDays: number,
-  options?: { readonly sealedOverride?: ReadonlySet<string> },
 ) {
-  const isSealed =
-    options?.sealedOverride !== undefined
-      ? options.sealedOverride.has(threadId)
-      : (yield* getPrunedWorkerRecord(sql, threadId)) !== null;
-  if (isSealed) return { idle: false, eligible: false };
+  if ((yield* getPrunedWorkerRecord(sql, threadId)) !== null) {
+    return { idle: false, eligible: false };
+  }
 
   const idleState = yield* readThreadIdleState(sql, threadId, now, idleDays);
   if (!idleState.idle) {
@@ -240,9 +237,8 @@ const checkBaseWorkerEligibility = Effect.fnUntraced(function* (
 const hasLiveUnsealedDescendant = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
-  sealedOverride?: ReadonlySet<string>,
 ) {
-  const hasLedger = sealedOverride === undefined ? yield* hasPrunedWorkerLedgerTable(sql) : false;
+  const hasLedger = yield* hasPrunedWorkerLedgerTable(sql);
   const visited = new Set<string>([threadId]);
   const queue: Array<string> = [threadId];
 
@@ -274,14 +270,12 @@ const hasLiveUnsealedDescendant = Effect.fnUntraced(function* (
       visited.add(child.thread_id);
       if (child.deleted_at === null) {
         const childSealed =
-          sealedOverride !== undefined
-            ? sealedOverride.has(child.thread_id)
-            : hasLedger &&
-              (yield* sql`
-                SELECT 1 FROM fork_pruned_worker_threads
-                WHERE thread_id = ${child.thread_id}
-                LIMIT 1
-              `).length > 0;
+          hasLedger &&
+          (yield* sql`
+            SELECT 1 FROM fork_pruned_worker_threads
+            WHERE thread_id = ${child.thread_id}
+            LIMIT 1
+          `).length > 0;
         if (!childSealed) return true;
       }
       queue.push(child.thread_id);
@@ -376,9 +370,7 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
           workerThreadCount += 1;
           if (existingSealed.has(threadId)) continue;
 
-          const base = yield* checkBaseWorkerEligibility(sql, threadId, now, idleDays, {
-            sealedOverride: simulatedSealed,
-          });
+          const base = yield* checkBaseWorkerEligibility(sql, threadId, now, idleDays);
           if (!base.idle) continue;
           if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) {
             continue;

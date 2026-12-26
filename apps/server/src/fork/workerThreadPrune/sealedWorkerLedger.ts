@@ -183,17 +183,7 @@ export const getPrunedWorkerRecord = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId | string,
 ) {
-  if (!(yield* hasPrunedWorkerLedgerTable(sql))) return null;
-  const rows = yield* sql<{ readonly thread_id: string; readonly pruned_at: string }>`
-    SELECT thread_id, pruned_at
-    FROM fork_pruned_worker_threads
-    WHERE thread_id = ${threadId}
-    LIMIT 1
-  `;
-  const row = rows[0];
-  return row === undefined
-    ? null
-    : { threadId: ThreadId.make(row.thread_id), prunedAt: row.pruned_at };
+  return (yield* getPrunedWorkerRecords(sql, [threadId])).get(threadId) ?? null;
 });
 
 export const getPrunedWorkerRecords = Effect.fnUntraced(function* (

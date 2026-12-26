@@ -104,22 +104,21 @@ export function formatRootConversationBlock(
 ): string | null {
   if (entries.length === 0 || !entries.some((entry) => entry.role === "user")) return null;
   const header = `[T3 Code: Root human conversation (thread ${JSON.stringify(rootThreadId)}), for reference only. Use it to check user boundaries and preferences while following the current task above.]`;
-  const footer = "[End of root human conversation]";
-  const wrapperChars = header.length + footer.length + 4;
+  const wrapperChars = header.length + ROOT_CONVERSATION_FOOTER.length + 4;
   const bodyBudget = Math.max(0, maxChars - wrapperChars);
   if (bodyBudget === 0) return null;
 
   const formatted = entries.map(renderEntry);
   const fullBody = formatted.join("\n\n");
   if (fullBody.length <= bodyBudget) {
-    return `${header}\n\n${fullBody}\n\n${footer}`;
+    return `${header}\n\n${fullBody}\n\n${ROOT_CONVERSATION_FOOTER}`;
   }
 
   const first = entries[0]!;
   if (entries.length === 1) {
     const tagOverhead = `<${first.role}>\n\n</${first.role}>`.length;
     const clipped = clipTextHeadTail(first.text, Math.max(0, bodyBudget - tagOverhead));
-    return `${header}\n\n${renderEntry({ role: first.role, text: clipped })}\n\n${footer}`;
+    return `${header}\n\n${renderEntry({ role: first.role, text: clipped })}\n\n${ROOT_CONVERSATION_FOOTER}`;
   }
 
   const firstBlock = formatted[0]!;
@@ -143,7 +142,7 @@ export function formatRootConversationBlock(
     const omittedCount = entries.length - 1 - keptTail.length;
     const middle = omittedCount > 0 ? [omittedLine(omittedCount)] : [];
     const body = [firstBlock, ...middle, ...keptTail].join("\n\n");
-    return `${header}\n\n${body}\n\n${footer}`;
+    return `${header}\n\n${body}\n\n${ROOT_CONVERSATION_FOOTER}`;
   }
 
   const last = entries.at(-1)!;
@@ -169,7 +168,7 @@ export function formatRootConversationBlock(
     middle === null
       ? `${clippedFirst}\n\n${clippedLast}`
       : `${clippedFirst}\n\n${middle}\n\n${clippedLast}`;
-  return `${header}\n\n${body}\n\n${footer}`;
+  return `${header}\n\n${body}\n\n${ROOT_CONVERSATION_FOOTER}`;
 }
 
 const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(function* (
@@ -177,7 +176,6 @@ const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(
   startThread: OrchestrationV2AppThread,
 ) {
   let current = startThread;
-  const seen = new Set<ThreadId>([current.id]);
   for (let hop = 0; hop < MAX_ANCESTOR_HOPS; hop += 1) {
     if (
       current.lineage.relationshipToParent !== "subagent" ||
@@ -186,8 +184,6 @@ const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(
       return current.deletedAt === null ? current : null;
     }
     const parentId = current.lineage.parentThreadId;
-    if (seen.has(parentId)) return null;
-    seen.add(parentId);
     const parent = yield* projectionStore.getThreadRecords(parentId, []).pipe(
       Effect.map((records) => records.thread),
       Effect.orElseSucceed(() => null),

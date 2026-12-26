@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import {
   OrchestrationV2AppThreadJson,
   type OrchestrationV2DomainEvent,
@@ -23,33 +25,6 @@ const encodeAppThreadJson = Schema.encodeEffect(
 );
 const encodeRunJson = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJson));
 const encodeSubagentJson = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2SubagentJson));
-
-function jsonDeepEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (typeof left !== typeof right || left === null || right === null) return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
-      return false;
-    }
-    for (let i = 0; i < left.length; i += 1) {
-      if (!jsonDeepEqual(left[i], right[i])) return false;
-    }
-    return true;
-  }
-  if (typeof left === "object" && typeof right === "object") {
-    const leftRecord = left as Record<string, unknown>;
-    const rightRecord = right as Record<string, unknown>;
-    const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
-    const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
-    if (leftKeys.length !== rightKeys.length) return false;
-    for (const key of leftKeys) {
-      if (!Object.prototype.hasOwnProperty.call(rightRecord, key)) return false;
-      if (!jsonDeepEqual(leftRecord[key], rightRecord[key])) return false;
-    }
-    return true;
-  }
-  return false;
-}
 
 function parseJsonRecord(raw: string): Record<string, unknown> | null {
   try {
@@ -291,7 +266,7 @@ export const assertSealedWriteAllowed = Effect.fnUntraced(function* (
         );
         const { delegatedCompletion: _a, ...existingRest } = existing;
         const { delegatedCompletion: _b, ...nextRest } = next;
-        if (!jsonDeepEqual(existingRest, nextRest)) {
+        if (!NodeUtil.isDeepStrictEqual(existingRest, nextRest)) {
           return yield* new PrunedWorkerHistoryError(sealed);
         }
         stagedRuns.set(event.payload.id, next);
@@ -320,7 +295,7 @@ export const assertSealedWriteAllowed = Effect.fnUntraced(function* (
         );
         const { completionDelivery: _a, updatedAt: _u1, ...existingRest } = existing;
         const { completionDelivery: _b, updatedAt: _u2, ...nextRest } = next;
-        if (!jsonDeepEqual(existingRest, nextRest)) {
+        if (!NodeUtil.isDeepStrictEqual(existingRest, nextRest)) {
           return yield* new PrunedWorkerHistoryError(sealed);
         }
         stagedSubagents.set(event.payload.id, next);
@@ -349,14 +324,26 @@ export const assertSealedWriteAllowed = Effect.fnUntraced(function* (
         );
         const titleRegenNewlyNonNull =
           (next.titleRegeneration ?? null) !== null &&
-          !jsonDeepEqual(existing.titleRegeneration ?? null, next.titleRegeneration ?? null);
-        const handoffChanged = !jsonDeepEqual(existing.handoff ?? null, next.handoff ?? null);
+          !NodeUtil.isDeepStrictEqual(
+            existing.titleRegeneration ?? null,
+            next.titleRegeneration ?? null,
+          );
+        const handoffChanged = !NodeUtil.isDeepStrictEqual(
+          existing.handoff ?? null,
+          next.handoff ?? null,
+        );
         const limitRecoveryNewlyArmed =
           isArmedLimitRecoveryJson(next.limitRecovery) &&
-          !jsonDeepEqual(existing.limitRecovery ?? null, next.limitRecovery ?? null);
+          !NodeUtil.isDeepStrictEqual(existing.limitRecovery ?? null, next.limitRecovery ?? null);
         const rollbackMutated =
-          !jsonDeepEqual(existing.rollbackFailure ?? null, next.rollbackFailure ?? null) ||
-          !jsonDeepEqual(existing.rollbackRequestId ?? null, next.rollbackRequestId ?? null);
+          !NodeUtil.isDeepStrictEqual(
+            existing.rollbackFailure ?? null,
+            next.rollbackFailure ?? null,
+          ) ||
+          !NodeUtil.isDeepStrictEqual(
+            existing.rollbackRequestId ?? null,
+            next.rollbackRequestId ?? null,
+          );
         const providerChanged = existing.providerInstanceId !== next.providerInstanceId;
         if (
           titleRegenNewlyNonNull ||
