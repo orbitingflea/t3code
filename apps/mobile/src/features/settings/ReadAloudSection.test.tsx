@@ -18,6 +18,7 @@ import { ReadAloudSection } from "./ReadAloudSection";
 const mocks = vi.hoisted(() => ({
   settings: null as ReadAloudSettings | null,
   failures: 0,
+  catalogFailures: 0,
   pendingKey: null as Promise<void> | null,
   pendingDownload: null as Promise<void> | null,
   catalogError: "",
@@ -154,13 +155,18 @@ vi.mock("../../components/ui/Dialog", () => ({
 }));
 vi.mock("../voice-input/voiceDestination", () => ({
   runSpeech: async (operation: string) => {
-    if (operation === "catalog")
+    if (operation === "catalog") {
+      if (mocks.catalogFailures > 0) {
+        mocks.catalogFailures--;
+        throw new Error("catalog load failed");
+      }
       return {
         ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
         apiKeyProvider: "xai",
         error: mocks.catalogError,
         ...mocks.catalogOverride,
       };
+    }
     if (operation === "keys") return mocks.keys;
     if (operation.startsWith("download:")) {
       if (mocks.pendingDownload) await mocks.pendingDownload;
@@ -486,4 +492,69 @@ it("ignores stale OpenRouter sign-in completions after switching away or unmount
   });
   expect(mocks.confirmCalls).toBe(0);
   expect(mocks.settings?.provider).toBe("off");
+});
+
+it("keeps the last model list and keeps polling when a reload fails during download", async () => {
+  vi.useFakeTimers();
+  try {
+    Object.assign(mocks, {
+      settings: {
+        ...DEFAULT_READ_ALOUD_SETTINGS,
+        provider: "local",
+        environmentId: EnvironmentId.make("voice-host"),
+        model: "kokoro",
+      },
+      failures: 0,
+      catalogFailures: 0,
+      pendingKey: null,
+      pendingDownload: null,
+      catalogError: "",
+      catalogOverride: {
+        defaultModel: "kokoro",
+        models: [
+          {
+            id: "kokoro",
+            name: "Kokoro",
+            voices: ["v1"],
+            install: { state: "downloading", downloaded: 25, size: 100 },
+          },
+        ],
+      },
+      connected: true,
+      canOperate: true,
+    });
+    await using screen = await mount();
+    const buttons = () => [...screen.host.querySelectorAll("button")].map((b) => b.textContent);
+    expect(buttons()).toContain("Cancel Kokoro download");
+    expect(screen.host.querySelector('[role="alert"]')).toBeNull();
+
+    mocks.catalogFailures = 1;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(buttons()).toContain("Cancel Kokoro download");
+    expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not load speech models",
+    );
+
+    mocks.catalogOverride = {
+      defaultModel: "kokoro",
+      models: [
+        {
+          id: "kokoro",
+          name: "Kokoro",
+          voices: ["v1"],
+          install: { state: "installed", size: 100 },
+        },
+      ],
+    };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(buttons()).toContain("Remove Kokoro");
+    expect(screen.host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    mocks.catalogFailures = 0;
+    vi.useRealTimers();
+  }
 });
