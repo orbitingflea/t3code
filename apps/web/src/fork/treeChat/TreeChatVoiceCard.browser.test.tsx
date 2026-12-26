@@ -1093,10 +1093,14 @@ it("clears a leftover root voice error when a text topic is sent", async () => {
     );
 
   const postedInputs: TreeChatPostUserNodeInput[] = [];
+  let shouldFailPost = true;
   using _postNode = vi
     .spyOn(postTreeChatUserNodeCommand, "run")
     .mockImplementation((_registry, payload) => {
       postedInputs.push(payload.input);
+      if (shouldFailPost) {
+        return Effect.fail(new TreeChatError({ code: "internal", message: "offline" }));
+      }
       return Effect.succeed({
         node: makeVoiceNode(undefined, payload.input.text),
         latestSeq: postedInputs.length,
@@ -1147,7 +1151,13 @@ it("clears a leftover root voice error when a text topic is sent", async () => {
   await screen.getByPlaceholder("Reply...").fill("typed topic after dictation error");
   await screen.getByRole("button", { name: "Send" }).click();
   await vi.waitFor(() => expect(postedInputs).toHaveLength(1));
-  expect(postedInputs[0]).toMatchObject({ text: "typed topic after dictation error" });
+  expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(true);
+  await expect.element(screen.getByRole("button", { name: "Retry transcription" })).toBeVisible();
+
+  shouldFailPost = false;
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
+  expect(postedInputs[1]).toMatchObject({ text: "typed topic after dictation error" });
   expect(readTreeChatViewState(scopeKey).rootComposerOpen).toBe(false);
   expect(page.getByRole("button", { name: "Tree voice thread" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "Dismiss voice input error" }).query()).toBeNull();

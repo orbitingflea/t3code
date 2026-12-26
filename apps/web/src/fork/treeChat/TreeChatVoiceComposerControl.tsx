@@ -734,10 +734,14 @@ function TreeChatVoiceComposerFields({
       }}
       onSubmit={resolveComposerSubmit({
         ...rest,
-        onSubmitText: () => {
-          treeChatPendingSubmissions.delete(voiceSubmissionKey);
-          speech.cancel();
-          return rest.onSubmitText();
+        onSubmitText: async () => {
+          const voiceSession = speech.bindRecording();
+          const ok = await rest.onSubmitText();
+          if (ok) {
+            treeChatPendingSubmissions.delete(voiceSubmissionKey);
+            voiceSession.cancel();
+          }
+          return ok;
         },
         speech: {
           ...speech,
