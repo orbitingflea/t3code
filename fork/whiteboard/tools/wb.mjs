@@ -615,14 +615,17 @@ function boundTerminal(byId, arrow, binding) {
 // Deleting a group or frame deletes the shapes inside it, and with them every binding that would
 // otherwise point at a missing shape. Surviving arrows keep their bound end's current position.
 async function remove(ids) {
+  if (ids.length === 0) fail("usage: wb delete <id...>");
   const board = await loadBoard();
   const byId = new Map(board.map((record) => [record.id, record]));
+  const missing = [...new Set(ids.filter((id) => byId.get(id)?.typeName !== "shape"))];
+  if (missing.length > 0) fail(`no shape ${missing.join(", ")} on the board`);
+  const requested = new Set(ids);
   const inside = (id) =>
-    ids.includes(id) || (byId.get(id)?.typeName === "shape" && inside(byId.get(id).parentId));
-  const shapes = new Set([
-    ...ids,
-    ...board.filter((record) => record.typeName === "shape" && inside(record.id)).map((r) => r.id),
-  ]);
+    requested.has(id) || (byId.get(id)?.typeName === "shape" && inside(byId.get(id).parentId));
+  const shapes = new Set(
+    board.filter((record) => record.typeName === "shape" && inside(record.id)).map((r) => r.id),
+  );
   const bindings = board.filter(
     (record) =>
       record.typeName === "binding" && (shapes.has(record.fromId) || shapes.has(record.toId)),

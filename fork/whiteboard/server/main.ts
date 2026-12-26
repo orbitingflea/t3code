@@ -55,8 +55,72 @@ function json(res: NodeHttp.ServerResponse, status: number, value: unknown) {
   res.end(JSON.stringify(value));
 }
 
+function parseHost(raw: string | undefined, protocol: "http:" | "https:" = "http:") {
+  if (!raw || /[\s/@\\?#]/.test(raw)) return null;
+  try {
+    const url = new URL(`${protocol}//${raw}`);
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    return { host: url.host, hostname: url.hostname };
+  } catch {
+    return null;
+  }
+}
+
+const configuredHost =
+  config.host && !["0.0.0.0", "::", "[::]"].includes(config.host)
+    ? parseHost(
+        config.host.includes(":") && !config.host.startsWith("[")
+          ? `[${config.host}]`
+          : config.host,
+      )?.hostname
+    : undefined;
+
+function isAllowedHostname(hostname: string): boolean {
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    (configuredHost !== undefined && hostname === configuredHost)
+  )
+    return true;
+  return config.allowedHosts.some((raw) => {
+    const pattern = raw.trim().toLowerCase();
+    if (!pattern) return false;
+    return pattern.length > 1 && pattern.startsWith(".")
+      ? hostname === pattern.slice(1) || hostname.endsWith(pattern)
+      : hostname === pattern;
+  });
+}
+
+function isAllowedRequest(req: NodeHttp.IncomingMessage): boolean {
+  const hostHeader = req.headers.host;
+  const parsedHost = parseHost(hostHeader);
+  if (!parsedHost || !isAllowedHostname(parsedHost.hostname)) return false;
+  const rawOrigin = req.headers.origin;
+  if (rawOrigin === undefined) return true;
+  let origin: URL;
+  try {
+    origin = new URL(rawOrigin);
+  } catch {
+    return false;
+  }
+  if (
+    (origin.protocol !== "http:" && origin.protocol !== "https:") ||
+    origin.username ||
+    origin.password ||
+    origin.pathname !== "/" ||
+    origin.search ||
+    origin.hash
+  )
+    return false;
+  const expected = parseHost(hostHeader, origin.protocol);
+  return expected !== null && origin.host === expected.host;
+}
+
 const server = NodeHttp.createServer(async (req, res) => {
   try {
+    if (!isAllowedRequest(req)) return json(res, 403, { error: "forbidden" });
     const url = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "GET" && url.pathname === "/api/board")
       return json(
@@ -70,6 +134,9 @@ const server = NodeHttp.createServer(async (req, res) => {
       return json(res, 400, {
         error: "room query parameter is not supported; omit room and use pages instead",
       });
+    const contentType = req.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+    if (contentType !== "application/json")
+      return json(res, 415, { error: "content-type must be application/json" });
     const body = JSON.parse(await NodeStreamConsumers.text(req)) as {
       puts: Array<{ typeName?: string; props?: { richText?: unknown } }>;
       deletes: string[];
@@ -96,6 +163,10 @@ const server = NodeHttp.createServer(async (req, res) => {
 
 const sockets = new WebSocketServer({ noServer: true });
 server.on("upgrade", (req, socket, head) => {
+  if (!isAllowedRequest(req)) {
+    socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    return;
+  }
   const url = new URL(req.url ?? "/", "http://localhost");
   if (url.pathname !== "/connect") return socket.destroy();
   sockets.handleUpgrade(req, socket, head, (ws) =>
