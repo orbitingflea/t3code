@@ -138,10 +138,15 @@ function hostPath(meta: FileLinkPathMeta, { home, windows }: FileLinkPathView): 
   // Only a path outside the workspace may be a Windows drive written after a slash; inside a
   // workspace at `/`, `/C:/a.md` names a POSIX folder `C:`.
   if (meta.workspaceRelativePath !== null) return meta.filePath;
-  // A Windows server reads Git Bash's `/c/x` as `C:/x`.
-  if (windows) {
+  const path = stripSlashPrefixedWindowsDrive(meta.filePath);
+  // A Windows server reads Git Bash's `/c/x` as `C:/x`, and `/x` on its drive.
+  if (windows && path === meta.filePath) {
     const drive = /^\/([a-zA-Z])(?=\/|$)/.exec(meta.filePath);
     if (drive !== null) return `${drive[1]!.toUpperCase()}:${meta.filePath.slice(2) || "/"}`;
+    const homeDrive = home ? /^([a-zA-Z]:)(?:[\\/]|$)/.exec(home)?.[1] : undefined;
+    if (homeDrive && /^[\\/](?![\\/])/.test(meta.filePath)) {
+      return `${homeDrive.toUpperCase()}${meta.filePath}`;
+    }
   }
-  return stripSlashPrefixedWindowsDrive(meta.filePath);
+  return path;
 }

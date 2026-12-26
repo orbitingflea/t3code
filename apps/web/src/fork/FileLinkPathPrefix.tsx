@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
-import { useLayoutEffect, useRef } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { observeResize } from "../lib/observeResize";
@@ -50,39 +49,30 @@ export function FileLinkPathLabel({
 }
 
 function PrefixedFileLinkLabel({ prefix, label }: { prefix: string; label: string }) {
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const textRef = useRef<HTMLSpanElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refits the clipped label when either box resizes
-  useLayoutEffect(() => {
-    const box = boxRef.current;
-    const text = textRef.current;
-    if (!box || !text) return;
-    return observeResize([box, text], () => scheduleFit(box, text));
-  }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refits after commit when label text changes without changing box size
-  useLayoutEffect(() => {
-    const box = boxRef.current;
-    const text = textRef.current;
-    if (box && text) scheduleFit(box, text);
-  });
   // 1.2em is the chip icon and its gap. Inline boxes only: a flex item would end a
   // triple-click selection at the chip. The text stays left to right, since a right-to-left
   // box maps the pointer at its edges to the wrong end of the text.
   return (
     <span
-      ref={boxRef}
+      ref={(box) => {
+        const text = box?.firstElementChild;
+        if (!box || !(text instanceof HTMLElement)) return;
+        if (prefix || label || box.hasAttribute("data-clipped")) scheduleFit(box, text);
+        return observeResize([box, text], () => scheduleFit(box, text));
+      }}
       className="group/file-link-label inline-block max-w-[calc(100%-1.2em)] overflow-x-clip whitespace-nowrap align-bottom data-clipped:before:pl-(--file-link-cut-gap) data-clipped:before:text-muted-foreground data-clipped:before:content-['…']"
     >
-      <span
-        ref={textRef}
-        className="inline-block group-data-clipped/file-link-label:[clip-path:inset(-0.25em_0_-0.25em_var(--file-link-cut))] group-data-clipped/file-link-label:[translate:calc(-1*var(--file-link-cut))_0]"
-      >
+      <span className="inline-block group-data-clipped/file-link-label:[clip-path:inset(-0.25em_0_-0.25em_var(--file-link-cut))] group-data-clipped/file-link-label:[translate:calc(-1*var(--file-link-cut))_0]">
         <span
           data-file-link-prefix=""
           dir="ltr"
           className="text-muted-foreground [unicode-bidi:isolate]"
         >
-          {prefix}
+          {Array.from(prefix.matchAll(/[^/]*\/|[^/]+$/g), (match) => (
+            <span key={match.index} dir="ltr" className="[unicode-bidi:isolate]">
+              {match[0]}
+            </span>
+          ))}
         </span>
         <span data-slot="context-chip-label" dir="ltr" className="[unicode-bidi:isolate]">
           {label}
@@ -136,7 +126,7 @@ function measureCut(box: HTMLElement, text: HTMLElement) {
   // Scan all characters rather than assuming monotonic offsets so RTL folder names work too.
   const range = document.createRange();
   const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-  let hidden = Number.POSITIVE_INFINITY;
+  let hidden = Math.max(textRect.width, overflow);
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
     for (let offset = 0; offset < node.length;) {
@@ -148,5 +138,5 @@ function measureCut(box: HTMLElement, text: HTMLElement) {
       offset += step;
     }
   }
-  return { overflow, hidden: Number.isFinite(hidden) ? hidden : overflow };
+  return { overflow, hidden };
 }
