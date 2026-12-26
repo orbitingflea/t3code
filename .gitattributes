@@ -10,3 +10,4 @@ apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
 packages/shared/src/htmlRender/assets.generated.ts linguist-generated
 packages/message-line/src/lineWasm.generated.ts linguist-generated -diff
+packages/transcript-order/src/transcriptWasm.generated.ts linguist-generated -diff

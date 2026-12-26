@@ -1,0 +1,396 @@
+-- What the screen shows of an agent whose steps begin when the reports say.
+from Prim.Native.Nat use suc, zero
+from Rattle.transcript.crate.proofs.Facts use Item, keep, keep-append, messages, out, placed, waiting
+from Rattle.transcript.crate.proofs.Screens use
+    Report, Screen, Sound, after, begins, calls, display, ends, halves, says, writes
+from Rattle.transcript.crate.proofs.Story use adds, none-new, outs-placed, opening, opening-sound, outs, stays-sound
+from Rattle.transcript.specs use busy, due
+from Rattle.transcript.types use Between, Phase, Step, Tools, Turn
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, false, ltb, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub data Doing : Type 0 where
+  -- A step runs.
+  thinking : Doing
+  -- The last step has a tool call that it has not reported yet.
+  owing : Doing
+  -- Every tool call of the last step is reported, and the tools run.
+  using : Doing
+  resting : Doing
+
+-- The transcript is what the agent itself has: a step begins with every message sent before it.
+pub record Agent : Type 0 where
+  pub doing : Doing
+  pub transcript : List Item
+  pub sent : ℕ
+  pub seen : ℕ
+
+pub data Act : Type 0 where
+  -- The person sends a message.
+  hears : Act
+  puts : ℕ → Act
+  uses : ℕ → Act
+  -- The step ends, and says whether it owes tool calls.
+  stops : Bool → Act
+  -- The tools that were reported are done, but another call of the same step comes.
+  pauses : Act
+  goes-on : Act
+
+abbrev pub step : Agent → Agent
+step a = record {
+  doing = thinking; transcript = a.transcript ++ messages a.seen (a.sent - a.seen); sent = a.sent; seen = a.sent
+}
+
+-- A step begins unless one runs.
+abbrev pub awake : Agent → Agent
+awake a = elim a.doing [ thinking ↦ a | owing ↦ a | using ↦ step a | resting ↦ step a ]
+
+abbrev pub said : Agent → Agent
+said a = record a { sent = a.sent + 1 }
+
+abbrev pub does : Agent → Act → Agent
+does a hears = elim a.doing [ thinking ↦ said a | owing ↦ said a | using ↦ said a | resting ↦ step (said a) ]
+does a (puts i) = record (awake a) { transcript = (awake a).transcript ++ [ out i ] }
+does a (uses i) = record a { doing = using; transcript = a.transcript ++ [ out i ] }
+does a (stops true) = record (awake a) { doing = owing }
+does a (stops false) =
+  cond (ltb (awake a).seen (awake a).sent) (step (awake a)) (record (awake a) { doing = resting })
+does a pauses = record a { doing = owing }
+does a goes-on = awake a
+
+-- An agent that owes a tool call reports that first, and only a step that ended has tool calls.
+abbrev pub Can : Doing → Act → Type 0
+Can _ hears = ⊤
+Can d (puts _) = d ≢ owing
+Can d (uses _) = (d ≡ owing) ⊎ (d ≡ using)
+Can d (stops _) = d ≢ owing
+Can d pauses = d ≡ using
+Can d goes-on = d ≢ owing
+
+abbrev pub reported : Act → Report
+reported hears = says
+reported (puts i) = writes i
+reported (uses i) = calls i
+reported (stops _) = ends
+reported pauses = begins
+reported goes-on = begins
+
+abbrev pub Knows : Doing → ℕ → Turn → Type 0
+Knows thinking seen t = (t.due ≡ seen) × (t.phase ≢ Tools) × (busy t ≡ true)
+Knows owing seen t = t.read ≡ seen
+Knows using seen t = (t.read ≡ seen) × (t.phase ≡ Tools)
+Knows resting seen t = (t.read ≡ seen) × (t.sent ≡ seen) × (t.phase ≡ Between) × (t.due ≡ seen)
+
+pub record Follows (a : Agent) (s : Screen) : Type 0 where
+  pub sound : Sound s
+  pub sent : a.sent ≡ s.turn.sent
+  pub low : s.turn.read ≤ a.seen
+  pub high : a.seen ≤ a.sent
+  pub same : a.transcript ≡ placed s.turn.read s.log ++ messages s.turn.read (a.seen - s.turn.read)
+  pub knows : Knows a.doing a.seen s.turn
+
+-- What the agent has, once the messages up to `b` and then those up to `c` came.
+join : (front : List Item) (a b c : ℕ) → a ≤ b → b ≤ c
+    → front ++ messages a (b - a) ++ messages b (c - b) ≡ front ++ messages a (c - a)
+join front a b c low high =
+  append_assoc front (messages a (b - a)) (messages b (c - b)) ∙ ap (λ l. front ++ l) (sym (halves a b c low high))
+
+nothing-more : (l : List Item) (a : ℕ) → l ≡ l ++ messages a (a - a)
+nothing-more l a =
+  let none : a - a ≡ 0 = omega in
+  sym (append-nil l) ∙ ap (λ n. l ++ messages a n) (sym none)
+
+-- A step that runs, or that begins now, has just the messages that the turn counts as due.
+record Runs (b : Agent) (s : Screen) : Type 0 where
+  doing : b.doing ≡ thinking
+  transcript : b.transcript ≡ placed s.turn.read s.log ++ messages s.turn.read (b.seen - s.turn.read)
+  seen : b.seen ≡ due s.turn
+  sent : b.sent ≡ s.turn.sent
+  low : s.turn.read ≤ b.seen
+  high : b.seen ≤ b.sent
+
+begun : (a : Agent) (s : Screen) → Follows a s → due s.turn ≡ a.sent → Runs (step a) s
+begun a s f all = record {
+  doing = refl;
+  transcript =
+    ap (λ l. l ++ messages a.seen (a.sent - a.seen)) f.same
+      ∙ join (placed s.turn.read s.log) s.turn.read a.seen a.sent f.low f.high;
+  seen = sym all;
+  sent = f.sent;
+  low = omega (f.low, f.high);
+  high = omega;
+}
+
+wakes : (d : Doing) (l : List Item) (sent seen : ℕ) (s : Screen)
+    → let a : Agent = record { doing = d; transcript = l; sent = sent; seen = seen } in Follows a s → d ≢ owing → Runs (awake a) s
+wakes thinking l sent seen s f _ = record {
+  doing = refl;
+  transcript = f.same;
+  seen = by_phase s.turn f.knows.0 f.knows.1;
+  sent = f.sent;
+  low = f.low;
+  high = f.high;
+}
+  where
+    by_phase : (t : Turn) → t.due ≡ seen → t.phase ≢ Tools → seen ≡ due t
+    by_phase t known other = grind_qf
+wakes owing l sent seen s f other = absurd (other refl)
+wakes using l sent seen s f _ = begun _ s f (by_phase s.turn f.knows.1 ∙ sym f.sent)
+  where
+    by_phase : (t : Turn) → t.phase ≡ Tools → due t ≡ t.sent
+    by_phase t tools = grind_qf
+wakes resting l sent seen s f _ = begun _ s f (by_phase s.turn f.knows.2 ∙ f.knows.3 ∙ sym f.knows.1 ∙ sym f.sent)
+  where
+    by_phase : (t : Turn) → t.phase ≡ Between → due t ≡ t.due
+    by_phase t between = grind_qf
+
+says-nothing : (s : Screen) → Sound s → placed s.turn.read (after s says).log ≡ placed s.turn.read s.log
+says-nothing s sound = adds s sound says ∙ sym (none-new s.turn.read (placed s.turn.read s.log))
+
+still-busy : (t : Turn) → t.phase ≢ Tools → busy t ≡ true
+    → let u = (after (record { turn = t; log = [] }) says).turn in (u.due ≡ t.due) × (busy u ≡ true)
+still-busy t other runs = (by_due t runs, by_busy t runs)
+  where
+    by_due : (t : Turn) → busy t ≡ true → (after (record { turn = t; log = [] }) says).turn.due ≡ t.due
+    by_due t runs = grind_qf
+    by_busy : (t : Turn) → busy t ≡ true → busy (after (record { turn = t; log = [] }) says).turn ≡ true
+    by_busy t runs = grind
+
+taken-up : (t : Turn) → t.phase ≡ Between → t.read ≡ t.sent
+    → let u = (after (record { turn = t; log = [] }) says).turn in (u.due ≡ t.sent + 1) × (busy u ≡ true)
+taken-up t between all = (by_due t between all, by_busy t between all)
+  where
+    by_due : (t : Turn) → t.phase ≡ Between → t.read ≡ t.sent → (after (record { turn = t; log = [] }) says).turn.due ≡ t.sent + 1
+    by_due t between all = grind
+    by_busy : (t : Turn) → t.phase ≡ Between → t.read ≡ t.sent → busy (after (record { turn = t; log = [] }) says).turn ≡ true
+    by_busy t between all = grind
+
+heard : (d : Doing) (l : List Item) (sent seen : ℕ) (s : Screen)
+    → let a : Agent = record { doing = d; transcript = l; sent = sent; seen = seen } in Follows a s → Follows (does a hears) (after s says)
+heard thinking l sent seen s f =
+  let busy = still-busy s.turn f.knows.1 f.knows.2 in
+  record {
+    sound = stays-sound s f.sound says;
+    sent = ap (λ n. n + 1) f.sent;
+    low = f.low;
+    high = omega f.high;
+    same = f.same ∙ ap (λ p. p ++ messages s.turn.read (seen - s.turn.read)) (sym (says-nothing s f.sound));
+    knows = (busy.0 ∙ f.knows.0, f.knows.1, busy.1);
+  }
+heard owing l sent seen s f = record {
+  sound = stays-sound s f.sound says;
+  sent = ap (λ n. n + 1) f.sent;
+  low = f.low;
+  high = omega f.high;
+  same = f.same ∙ ap (λ p. p ++ messages s.turn.read (seen - s.turn.read)) (sym (says-nothing s f.sound));
+  knows = f.knows;
+}
+heard using l sent seen s f = record {
+  sound = stays-sound s f.sound says;
+  sent = ap (λ n. n + 1) f.sent;
+  low = f.low;
+  high = omega f.high;
+  same = f.same ∙ ap (λ p. p ++ messages s.turn.read (seen - s.turn.read)) (sym (says-nothing s f.sound));
+  knows = f.knows;
+}
+heard resting l sent seen s f =
+  let busy = taken-up s.turn f.knows.2 (f.knows.0 ∙ sym f.knows.1) in
+  record {
+    sound = stays-sound s f.sound says;
+    sent = ap (λ n. n + 1) f.sent;
+    low = omega (f.low, f.high);
+    high = omega;
+    same =
+      ap (λ l. l ++ messages seen (sent + 1 - seen)) f.same
+        ∙ join (placed s.turn.read s.log) s.turn.read seen (sent + 1) f.low (omega f.high)
+        ∙ ap (λ p. p ++ messages s.turn.read (sent + 1 - s.turn.read)) (sym (says-nothing s f.sound));
+    knows = (busy.0 ∙ ap (λ n. n + 1) (sym f.sent), between s.turn f.knows.2, busy.1);
+  }
+  where
+    between : (t : Turn) → t.phase ≡ Between → t.phase ≢ Tools
+    between t is = grind_qf
+
+-- What the running step wrote comes below all that it began with.
+adds-out : (b : Agent) (s : Screen) → Runs b s → (i : ℕ) (now : ℕ) → now ≡ b.seen
+    → placed now (after s (writes i)).log ≡ b.transcript ++ [ out i ]
+    → b.transcript ++ [ out i ] ≡ placed now (after s (writes i)).log ++ messages now (b.seen - now)
+adds-out b s r i now is new =
+  let none : b.seen - now ≡ 0 = omega in
+  sym new ∙ sym (append-nil _) ∙ ap (λ n. placed now (after s (writes i)).log ++ messages now n) (sym none)
+
+up-to-now : (b : Agent) (s : Screen) → Runs b s
+    → placed s.turn.read s.log ++ messages s.turn.read (due s.turn - s.turn.read) ≡ b.transcript
+up-to-now b s r = ap (λ n. placed s.turn.read s.log ++ messages s.turn.read (n - s.turn.read)) (sym r.seen) ∙ sym r.transcript
+
+put : (b : Agent) (s : Screen) → Sound s → Runs b s → (i : ℕ)
+    → Follows (record b { transcript = b.transcript ++ [ out i ] }) (after s (writes i))
+put b s sound r i = record {
+  sound = stays-sound s sound (writes i);
+  sent = r.sent;
+  low = omega r.seen;
+  high = r.high;
+  same = adds-out b s r i (due s.turn) (sym r.seen)
+    (adds s sound (writes i)
+      ∙ sym (append_assoc (placed s.turn.read s.log) (messages s.turn.read (due s.turn - s.turn.read)) [ out i ])
+      ∙ ap (λ l. l ++ [ out i ]) (up-to-now b s r));
+  knows = subst (λ d. Knows d b.seen (after s (writes i)).turn) (sym r.doing) (sym r.seen, apart, refl);
+}
+  where
+    apart : Step ≢ Tools
+    apart = grind_qf
+
+stopped : (b : Agent) (s : Screen) → Sound s → Runs b s
+    → placed (due s.turn) (after s ends).log ≡ b.transcript
+stopped b s sound r =
+  adds s sound ends
+    ∙ ap (λ l. placed s.turn.read s.log ++ l) (append-nil (messages s.turn.read (due s.turn - s.turn.read)))
+    ∙ up-to-now b s r
+
+stop-owing : (b : Agent) (s : Screen) → Sound s → Runs b s → Follows (record b { doing = owing }) (after s ends)
+stop-owing b s sound r = record {
+  sound = stays-sound s sound ends;
+  sent = r.sent;
+  low = omega r.seen;
+  high = r.high;
+  same = sym (stopped b s sound r) ∙ nothing-more _ (due s.turn) ∙ ap (λ n. placed (due s.turn) (after s ends).log ++ messages (due s.turn) (n - due s.turn)) (sym r.seen);
+  knows = sym r.seen;
+}
+
+stop-free : (b : Agent) (s : Screen) → Sound s → Runs b s → (more : Bool) → ltb b.seen b.sent ≡ more
+    → Follows (cond more (step b) (record b { doing = resting })) (after s ends)
+stop-free b s sound r true more = record {
+  sound = stays-sound s sound ends;
+  sent = r.sent;
+  low = omega (r.seen, r.high);
+  high = omega;
+  same =
+    ap (λ l. l ++ messages b.seen (b.sent - b.seen)) (sym (stopped b s sound r))
+      ∙ ap (λ n. placed (due s.turn) (after s ends).log ++ messages n (b.sent - n)) r.seen;
+  knows = (sym r.sent, apart, grind (more, r.seen, r.sent));
+}
+  where
+    apart : Between ≢ Tools
+    apart = grind_qf
+stop-free b s sound r false more =
+  let all : b.sent ≡ b.seen = grind (more, r.high) in
+  record {
+    sound = stays-sound s sound ends;
+    sent = r.sent;
+    low = omega r.seen;
+    high = r.high;
+    same = (stop-owing b s sound r).same;
+    knows = (sym r.seen, sym r.sent ∙ all, refl, sym r.sent ∙ all);
+  }
+
+went-on : (b : Agent) (s : Screen) → Sound s → Runs b s → Follows b (after s begins)
+went-on b s sound r = record {
+  sound = stays-sound s sound begins;
+  sent = r.sent;
+  low = r.low;
+  high = r.high;
+  same = r.transcript;
+  knows = subst (λ d. Knows d b.seen (after s begins).turn) (sym r.doing) (sym r.seen, apart, refl);
+}
+  where
+    apart : Step ≢ Tools
+    apart = grind_qf
+
+used : (a : Agent) (s : Screen) → Follows a s → s.turn.read ≡ a.seen → (i : ℕ)
+    → Follows (record a { doing = using; transcript = a.transcript ++ [ out i ] }) (after s (calls i))
+used a s f all i = record {
+  sound = stays-sound s f.sound (calls i);
+  sent = f.sent;
+  low = f.low;
+  high = f.high;
+  same =
+    let none : a.seen - s.turn.read ≡ 0 = omega in
+    let whole : placed s.turn.read s.log ≡ a.transcript =
+      sym (append-nil _) ∙ ap (λ n. placed s.turn.read s.log ++ messages s.turn.read n) (sym none) ∙ sym f.same in
+    ap (λ l. l ++ [ out i ]) (sym whole) ∙ sym (keep-append _ s.log [ out i ])
+      ∙ nothing-more _ s.turn.read ∙ ap (λ n. placed s.turn.read (s.log ++ [ out i ]) ++ messages s.turn.read (n - s.turn.read)) all;
+  knows = (all, refl);
+}
+
+one-act : (d : Doing) (l : List Item) (sent seen : ℕ) (s : Screen)
+    → let a : Agent = record { doing = d; transcript = l; sent = sent; seen = seen } in
+      Follows a s → (act : Act) → Can d act → Follows (does a act) (after s (reported act))
+one-act d l sent seen s f hears _ = heard d l sent seen s f
+one-act d l sent seen s f (puts i) can = put _ s f.sound (wakes d l sent seen s f can) i
+one-act owing l sent seen s f (uses i) _ = used _ s f f.knows i
+one-act using l sent seen s f (uses i) _ = used _ s f f.knows.0 i
+one-act thinking l sent seen s f (uses i) (inl is) = absurd grind
+one-act thinking l sent seen s f (uses i) (inr is) = absurd grind
+one-act resting l sent seen s f (uses i) (inl is) = absurd grind
+one-act resting l sent seen s f (uses i) (inr is) = absurd grind
+one-act d l sent seen s f (stops true) can = stop-owing _ s f.sound (wakes d l sent seen s f can)
+one-act d l sent seen s f (stops false) can = stop-free _ s f.sound (wakes d l sent seen s f can) _ refl
+one-act using l sent seen s f pauses _ = record {
+  sound = stays-sound s f.sound begins;
+  sent = f.sent;
+  low = f.low;
+  high = f.high;
+  same = f.same;
+  knows = f.knows.0;
+}
+one-act thinking l sent seen s f pauses is = absurd grind
+one-act owing l sent seen s f pauses is = absurd grind
+one-act resting l sent seen s f pauses is = absurd grind
+one-act d l sent seen s f goes-on can = went-on _ s f.sound (wakes d l sent seen s f can)
+
+-- Every history of an agent and the screen that its reports made.
+pub data History : Agent → Screen → Type 0 where
+  opens : (running : Bool) (before : List ℕ)
+      → History
+        (record { doing = cond running thinking resting; transcript = outs before; sent = 0; seen = 0 })
+        (opening running before)
+  then : {a : Agent} {s : Screen} → History a s → (act : Act) → Can a.doing act
+      → History (does a act) (after s (reported act))
+
+opens-right : (running : Bool) (before : List ℕ)
+    → Follows
+      (record { doing = cond running thinking resting; transcript = outs before; sent = 0; seen = 0 })
+      (opening running before)
+opens-right running before = record {
+  sound = opening-sound running before;
+  sent = refl;
+  low = omega;
+  high = omega;
+  same = sym (outs-placed 0 before) ∙ nothing-more (placed 0 (outs before)) 0;
+  knows = right running;
+}
+  where
+    apart : Step ≢ Tools
+    apart = grind_qf
+    right : (running : Bool) → Knows (cond running thinking resting) 0 (opening running before).turn
+    right true = (refl, apart, refl)
+    right false = (refl, refl, refl, refl)
+
+pub follows : {a : Agent} {s : Screen} → History a s → Follows a s
+follows (opens running before) = opens-right running before
+follows (then {a} {s} history act can) = one-act a.doing a.transcript a.sent a.seen s (follows history) act can
+
+-- 4. The screen shows the agent's own transcript, and below it the messages that the agent has
+-- not read.
+pub faithful : {a : Agent} {s : Screen} → History a s
+    → display s ≡ a.transcript ++ messages a.seen (a.sent - a.seen)
+faithful {a} {s} history =
+  let f = follows history in
+  ap (λ l. placed s.turn.read s.log ++ l) (f.sound.waits ∙ ap (λ n. messages s.turn.read (n - s.turn.read)) (sym f.sent))
+    ∙ sym (join (placed s.turn.read s.log) s.turn.read a.seen a.sent f.low f.high)
+    ∙ ap (λ l. l ++ messages a.seen (a.sent - a.seen)) (sym f.same)
+
+-- That holds whatever the reader chooses to hide.
+pub faithful-hidden : {a : Agent} {s : Screen} → History a s → (shown : Item → Bool)
+    → keep shown (display s) ≡ keep shown a.transcript ++ keep shown (messages a.seen (a.sent - a.seen))
+faithful-hidden {a} history shown =
+  ap (keep shown) (faithful history) ∙ keep-append shown a.transcript (messages a.seen (a.sent - a.seen))
+
+-- 5. Once a step wrote something, the turn says of just the messages that the step began with
+-- that they are read.
+pub answered : {a : Agent} {s : Screen} → History a s → (i : ℕ) → (can : Can a.doing (puts i))
+    → (after s (writes i)).turn.read ≡ (does a (puts i)).seen
+answered {a} {s} history i can =
+  sym (wakes a.doing a.transcript a.sent a.seen s (follows history) can).seen

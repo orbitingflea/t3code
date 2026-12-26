@@ -1,0 +1,149 @@
+-- What the reports of a turn do to a screen, whether or not they tell when a step begins.
+from Prim.Native.Nat use suc, zero
+from Rattle.transcript.crate.proofs.Facts use
+    Item, all-placed, all-waiting, is_read, keep, keep-append, message, messages, messages-split, none-placed,
+    none-waiting, not, out, placed, waiting
+from Rattle.transcript.specs use began, busy, called, due, ended, moves, sent, start, wrote
+from Rattle.transcript.types use Between, Phase, Step, Tools, Turn
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub data Report : Type 0 where
+  says : Report
+  calls : ℕ → Report
+  begins : Report
+  writes : ℕ → Report
+  ends : Report
+
+-- The log holds each message where it came, or where it moved. That is what the server stores.
+pub record Screen : Type 0 where
+  pub turn : Turn
+  pub log : List Item
+
+-- Unread messages stand last.
+abbrev pub display : Screen → List Item
+display s = placed s.turn.read s.log ++ waiting s.turn.read s.log
+
+abbrev pub among : ℕ → ℕ → Item → Bool
+among _ _ (out _) = false
+among a b (message t) = cond (ltb t a) false (ltb t b)
+
+-- The messages from ticket `a` up to `b` leave their places and go last.
+abbrev pub sunk : ℕ → ℕ → List Item → List Item
+sunk a b log = keep (λ x. not (among a b x)) log ++ messages a (b - a)
+
+abbrev pub reading : Turn → Turn → List Item → List Item
+reading before after log = cond (moves before) (sunk before.read after.read log) log
+
+abbrev pub after : Screen → Report → Screen
+after s says = record { turn = sent s.turn; log = s.log ++ [ message s.turn.sent ] }
+after s (calls i) = record { turn = called s.turn; log = s.log ++ [ out i ] }
+after s begins = record { turn = began s.turn; log = s.log }
+after s (writes i) = record { turn = wrote s.turn; log = reading s.turn (wrote s.turn) s.log ++ [ out i ] }
+after s ends = record { turn = ended s.turn; log = reading s.turn (ended s.turn) s.log }
+
+abbrev pub run : Screen → List Report → Screen
+run s [] = s
+run s (report ∷ reports) = run (after s report) reports
+
+abbrev pub written : Report → List Item
+written says = []
+written (calls i) = [ out i ]
+written begins = []
+written (writes i) = [ out i ]
+written ends = []
+
+-- What holds of every screen.
+pub record Sound (s : Screen) : Type 0 where
+  pub known : s.turn.read ≤ s.turn.due
+  pub sent : s.turn.due ≤ s.turn.sent
+  pub under : s.turn.buried ≤ s.turn.sent
+  pub waits : waiting s.turn.read s.log ≡ messages s.turn.read (s.turn.sent - s.turn.read)
+  pub free : s.turn.buried ≤ s.turn.read
+      → s.log ≡ placed s.turn.read s.log ++ messages s.turn.read (s.turn.sent - s.turn.read)
+
+still-placed : (a b : ℕ) (log : List Item) → a ≤ b → placed b (placed a log) ≡ placed a log
+still-placed a b [] _ = refl
+still-placed a b (out i ∷ log) small = ap (λ l. out i ∷ l) (still-placed a b log small)
+still-placed a b (message t ∷ log) small = grind (still-placed a b log small)
+
+none-left : (a b : ℕ) (log : List Item) → a ≤ b → waiting b (placed a log) ≡ []
+none-left a b [] _ = refl
+none-left a b (out i ∷ log) small = none-left a b log small
+none-left a b (message t ∷ log) small = grind (none-left a b log small)
+
+placed-rest : (a b : ℕ) (log : List Item) → a ≤ b → placed b (keep (λ x. not (among a b x)) log) ≡ placed a log
+placed-rest a b [] _ = refl
+placed-rest a b (out i ∷ log) small = ap (λ l. out i ∷ l) (placed-rest a b log small)
+placed-rest a b (message t ∷ log) small = grind (placed-rest a b log small)
+
+waiting-rest : (a b : ℕ) (log : List Item) → a ≤ b
+    → waiting b (keep (λ x. not (among a b x)) log) ≡ waiting b (waiting a log)
+waiting-rest a b [] _ = refl
+waiting-rest a b (out i ∷ log) small = waiting-rest a b log small
+waiting-rest a b (message t ∷ log) small = grind (waiting-rest a b log small)
+
+pub all-there : (a : ℕ) (log : List Item) → waiting a log ≡ [] → log ≡ placed a log
+all-there a [] _ = refl
+all-there a (out i ∷ log) none = ap (λ l. out i ∷ l) (all-there a log none)
+all-there a (message t ∷ log) none = grind (all-there a log)
+
+-- The messages from `a` to `c`, once those below `b` are read.
+pub halves : (a b c : ℕ) → a ≤ b → b ≤ c → messages a (c - a) ≡ messages a (b - a) ++ messages b (c - b)
+halves a b c low high =
+  let count : c - a ≡ (b - a) + (c - b) = omega in
+  let from : a + (b - a) ≡ b = omega in
+  ap (messages a) count ∙ messages-split a (b - a) (c - b)
+    ∙ ap (λ from. messages a (b - a) ++ messages from (c - b)) from
+
+placed-half : (a b c : ℕ) → a ≤ b → b ≤ c → placed b (messages a (c - a)) ≡ messages a (b - a)
+placed-half a b c low high =
+  ap (placed b) (halves a b c low high)
+    ∙ keep-append (is_read b) (messages a (b - a)) (messages b (c - b))
+    ∙ ap (λ l. l ++ placed b (messages b (c - b))) (all-placed b a (b - a) omega)
+    ∙ ap (λ l. messages a (b - a) ++ l) (none-placed b b (c - b) omega)
+    ∙ append-nil (messages a (b - a))
+
+waiting-half : (a b c : ℕ) → a ≤ b → b ≤ c → waiting b (messages a (c - a)) ≡ messages b (c - b)
+waiting-half a b c low high =
+  ap (waiting b) (halves a b c low high)
+    ∙ keep-append (λ x. not (is_read b x)) (messages a (b - a)) (messages b (c - b))
+    ∙ ap (λ l. l ++ waiting b (messages b (c - b))) (none-waiting b a (b - a) omega)
+    ∙ all-waiting b b (c - b) omega
+
+-- Reading up to `b` puts just those messages at the end of what stands in its place.
+pub reads : (a b c buried : ℕ) (log : List Item) → a ≤ b → b ≤ c
+    → waiting a log ≡ messages a (c - a)
+    → (buried ≤ a → log ≡ placed a log ++ messages a (c - a))
+    → let next = cond (ltb a buried) (sunk a b log) log in
+      (placed b next ≡ placed a log ++ messages a (b - a)) × (waiting b next ≡ messages b (c - b))
+reads a b c buried log low high waits free =
+  let cases : (a < buried) ⊎ (buried ≤ a) = omega in
+  elim cases [
+    inl deep ↦
+      let is : ltb a buried ≡ true = grind in
+      subst (λ way. let next = cond way (sunk a b log) log in
+          (placed b next ≡ placed a log ++ messages a (b - a)) × (waiting b next ≡ messages b (c - b)))
+        (sym is)
+        (keep-append (is_read b) (keep (λ x. not (among a b x)) log) (messages a (b - a))
+            ∙ ap (λ l. l ++ placed b (messages a (b - a))) (placed-rest a b log low)
+            ∙ ap (λ l. placed a log ++ l) (all-placed b a (b - a) omega),
+          keep-append (λ x. not (is_read b x)) (keep (λ x. not (among a b x)) log) (messages a (b - a))
+            ∙ ap (λ l. l ++ waiting b (messages a (b - a))) (waiting-rest a b log low ∙ ap (waiting b) waits ∙ waiting-half a b c low high)
+            ∙ ap (λ l. messages b (c - b) ++ l) (none-waiting b a (b - a) omega)
+            ∙ append-nil (messages b (c - b)))
+  | inr shallow ↦
+      let is : ltb a buried ≡ false = grind in
+      let whole = free shallow in
+      subst (λ way. let next = cond way (sunk a b log) log in
+          (placed b next ≡ placed a log ++ messages a (b - a)) × (waiting b next ≡ messages b (c - b)))
+        (sym is)
+        (ap (placed b) whole ∙ keep-append (is_read b) (placed a log) (messages a (c - a))
+            ∙ ap (λ l. l ++ placed b (messages a (c - a))) (still-placed a b log low)
+            ∙ ap (λ l. placed a log ++ l) (placed-half a b c low high),
+          ap (waiting b) whole ∙ keep-append (λ x. not (is_read b x)) (placed a log) (messages a (c - a))
+            ∙ ap (λ l. l ++ waiting b (messages a (c - a))) (none-left a b log low)
+            ∙ waiting-half a b c low high)
+  ]

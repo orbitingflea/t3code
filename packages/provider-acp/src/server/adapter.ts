@@ -98,6 +98,7 @@ import {
   searchToolLabelParts,
 } from "@t3tools/shared/toolActivity";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import type { TranscriptOrder } from "@t3tools/transcript-order";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   canSuggestPrompt,
@@ -2081,16 +2082,15 @@ interface AcpNativeBuildConfiguration {
 }
 
 export interface AcpPromptSteerBoundary {
+  /** What the agent has read. `onSteerQueued` puts each steer last in it. */
+  readonly order: TranscriptOrder;
   readonly onSteerQueued: (input: {
     readonly previousPromptSettled: boolean;
-    readonly hasPendingSteers: boolean;
     readonly hasAssistantReply: boolean;
   }) => "finalize_prior_reply" | "defer" | "none";
   readonly onSessionUpdate: (input: {
     readonly notification: EffectAcpSchema.SessionNotification;
     readonly ingestsOutput: boolean;
-    readonly hasReadySteers: boolean;
-    readonly hasDeferredSteers: boolean;
     readonly isKnownToolCall: boolean;
     readonly promptSettled: boolean;
   }) =>
@@ -2101,12 +2101,9 @@ export interface AcpPromptSteerBoundary {
     | "none";
   readonly onPermissionRequest?: (input: {
     readonly request: EffectAcpSchema.RequestPermissionRequest;
-    readonly hasReadySteers: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "release_ready" | "none";
-  readonly onUserInputRequest?: (input: {
-    readonly hasReadySteers: boolean;
-  }) => "release_ready" | "none";
+  }) => void;
+  readonly onUserInputRequest?: () => void;
   readonly onReplyResumed?: (answeredRequest?: EffectAcpSchema.RequestPermissionRequest) => void;
 }
 
@@ -2116,8 +2113,10 @@ interface PendingPromptSteer {
   readonly dispatched: Deferred.Deferred<void, never>;
   /** Dispatch signal for the current attempt; cleared when an attempt errors. */
   attemptDispatched: Deferred.Deferred<void, never> | null;
-  readonly atPromptStart: boolean;
-  ready: boolean;
+  /** Names it in the boundary's `order`. */
+  ticket: bigint;
+  /** It went out again, so output that it did not cause can stand below it. */
+  resent: boolean;
   preSteerReply: ActiveTextSegment | null;
   pendingEmitted: boolean;
   released: boolean;
@@ -4706,19 +4705,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const reply = lastAssistantReply(context);
           const finishedReply = reply !== null && reply.text.trim().length > 0 ? reply : null;
           for (const steer of context.pendingPromptSteers) {
-            if (steer.ready) continue;
-            steer.ready = true;
-            steer.preSteerReply = finishedReply;
+            steer.preSteerReply ??= finishedReply;
           }
         };
 
-        const releaseReadyPromptSteers = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+        const sendPromptSteerAgain = (steer: PendingPromptSteer, order: TranscriptOrder) => {
+          order.sent();
+          steer.ticket = order.last();
+          steer.resent = true;
+        };
+
+        const releaseReadPromptSteers = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          order: TranscriptOrder,
+        ) {
           const ready: Array<PendingPromptSteer> = [];
           const remaining: Array<PendingPromptSteer> = [];
           for (const steer of context.pendingPromptSteers) {
+            const read = order.isRead(steer.ticket);
             const inFlight =
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
-            (steer.ready && inFlight ? ready : remaining).push(steer);
+            if (read && !inFlight) sendPromptSteerAgain(steer, order);
+            (read && inFlight ? ready : remaining).push(steer);
           }
           if (ready.length === 0) return;
           context.pendingPromptSteers.splice(0, context.pendingPromptSteers.length, ...remaining);
@@ -4745,11 +4753,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (!hasLaterInFlight) {
             ready.at(-1)?.receipt.outputArrived();
           }
+          const moves = order.moves() || ready.some((steer) => steer.resent);
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
             steer.released = true;
             steer.preSteerReply = null;
-            yield* emitSteerStatus(context, steer.messageId, "completed", steer.atPromptStart);
+            yield* emitSteerStatus(context, steer.messageId, "completed", moves);
           }
         });
 
@@ -4766,16 +4775,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const action = boundary.onSessionUpdate({
             notification,
             ingestsOutput: acpRootSessionUpdateIngestsOutput(notification),
-            hasReadySteers: context.pendingPromptSteers.some((steer) => steer.ready),
-            hasDeferredSteers: context.pendingPromptSteers.some((steer) => !steer.ready),
             isKnownToolCall,
             promptSettled: context.promptSettled,
           });
           if (action === "step_completed") {
-            yield* releaseReadyPromptSteers(context);
+            yield* releaseReadPromptSteers(context, boundary.order);
             promoteDeferredPromptSteers(context);
           } else if (action === "release_ready") {
-            yield* releaseReadyPromptSteers(context);
+            yield* releaseReadPromptSteers(context, boundary.order);
           } else if (action === "finalize_reply" || action === "finalize_substantive_reply") {
             const reply = lastAssistantReply(context);
             if (
@@ -4789,35 +4796,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const applySteerBoundaryPermissionRequest = Effect.fnUntraced(function* (
+        const applySteerBoundaryPermissionRequest = (
           context: ActiveAcpTurn,
           request: EffectAcpSchema.RequestPermissionRequest,
-        ) {
-          const boundary = context.steerBoundary;
-          if (boundary?.onPermissionRequest === undefined) return;
+        ) => {
           if (context.finalized || request.sessionId !== context.nativeThreadId) return;
-          const action = boundary.onPermissionRequest({
+          context.steerBoundary?.onPermissionRequest?.({
             request,
-            hasReadySteers: context.pendingPromptSteers.some((steer) => steer.ready),
             isKnownToolCall: context.tools.has(request.toolCall.toolCallId),
           });
-          if (action === "release_ready") {
-            yield* releaseReadyPromptSteers(context);
-          }
-        });
-
-        const applySteerBoundaryUserInputRequest = Effect.fnUntraced(function* (
-          context: ActiveAcpTurn,
-        ) {
-          const boundary = context.steerBoundary;
-          if (boundary?.onUserInputRequest === undefined || context.finalized) return;
-          const action = boundary.onUserInputRequest({
-            hasReadySteers: context.pendingPromptSteers.some((steer) => steer.ready),
-          });
-          if (action === "release_ready") {
-            yield* releaseReadyPromptSteers(context);
-          }
-        });
+        };
 
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
         // still an answer, except short pre-reasoning narration superseded by a full final reply.
@@ -9521,15 +9509,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const userInput = yield* requestUserInputWithAdmission(
                   handlerGeneration,
                   (context) =>
-                    applySteerBoundaryPermissionRequest(context, params).pipe(
-                      Effect.as({
+                    Effect.sync(() => {
+                      applySteerBoundaryPermissionRequest(context, params);
+                      return {
                         nativeItemId: `${params.sessionId}:question:${params.toolCall.toolCallId}`,
                         nativeMethod: "session/request_permission",
                         nativeRequestId: params.toolCall.toolCallId,
                         nativeSessionId: params.sessionId,
                         questions: [permissionQuestion.question],
-                      }),
-                    ),
+                      };
+                    }),
                   transportRequestId,
                 );
                 const response =
@@ -9596,7 +9585,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return { _tag: "Immediate" as const, response: permissionOutcome(optionId) };
                   }
                   const approvalContext = yield* activeContext;
-                  yield* applySteerBoundaryPermissionRequest(approvalContext, params);
+                  applySteerBoundaryPermissionRequest(approvalContext, params);
                   return {
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
@@ -9786,7 +9775,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 handlerGeneration,
                 (context) =>
                   Effect.gen(function* () {
-                    yield* applySteerBoundaryUserInputRequest(context);
+                    if (!context.finalized) context.steerBoundary?.onUserInputRequest?.();
                     const ordinal = yield* Ref.getAndUpdate(
                       nextElicitationOrdinal,
                       (current) => current + 1,
@@ -13311,9 +13300,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
                   if (trackSteer && context.steerBoundary !== undefined) {
                     const existingReply = lastAssistantReply(context);
+                    const { order } = context.steerBoundary;
                     const decision = context.steerBoundary.onSteerQueued({
                       previousPromptSettled: previousPromptSettled || wasPromptSettled,
-                      hasPendingSteers: context.pendingPromptSteers.length > 0,
                       hasAssistantReply:
                         existingReply !== null &&
                         existingReply.finalAnswer !== true &&
@@ -13328,10 +13317,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       messageId: turnInput.message.messageId,
                       dispatched,
                       attemptDispatched: null,
-                      atPromptStart:
-                        decision === "defer" ||
-                        context.pendingPromptSteers.some((steer) => steer.atPromptStart),
-                      ready: decision !== "defer",
+                      ticket: order.last(),
+                      resent: false,
                       preSteerReply: null,
                       pendingEmitted: false,
                       released: false,
@@ -13454,6 +13441,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                         return;
                                       trackedSteer.released = false;
                                       trackedSteer.pendingEmitted = false;
+                                      if (context.steerBoundary !== undefined) {
+                                        sendPromptSteerAgain(
+                                          trackedSteer,
+                                          context.steerBoundary.order,
+                                        );
+                                      }
                                       if (!context.pendingPromptSteers.includes(trackedSteer)) {
                                         context.pendingPromptSteers.push(trackedSteer);
                                       }

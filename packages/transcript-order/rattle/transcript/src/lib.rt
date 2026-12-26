@@ -1,0 +1,101 @@
+//! What the agent has read of the messages that a running turn took in, and which of them must
+//! move on the screen when it reads them.
+//!
+//! An agent reads messages only when a model step begins, and reports no reads. `specs/Lib.antt`
+//! says what each report means, and `proofs/Story.antt` that the screen then shows the agent's own
+//! transcript, and after it the messages that the agent has not read.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy, Drop)]
+pub enum Phase {
+    /// The last step ended. If messages wait, the next step has already begun with them, unless
+    /// the last one still reports a tool call.
+    Between,
+    /// Tools run, and the next step begins after them.
+    Tools,
+    Step,
+}
+
+/// Messages are named by tickets, which count them in send order.
+#[derive(Clone, Copy, Drop)]
+pub struct Turn {
+    /// The next ticket.
+    pub sent: u64,
+    /// The running step began with the tickets below this one.
+    pub due: u64,
+    /// The agent has read the tickets below this one.
+    pub read: u64,
+    /// Something may stand below the messages with tickets below this one.
+    pub buried: u64,
+    pub phase: Phase,
+}
+
+pub fn start(running: bool) -> Turn
+    ensures { result ≡ specs.start running }
+{
+    Turn { sent: 0, due: 0, read: 0, buried: 0, phase: if running { Phase::Step } else { Phase::Between } }
+}
+
+/// A message was sent. Also says whether it has to wait for the running step to end.
+pub fn sent(turn: Turn) -> (Turn, bool)
+    ensures turn { turn.sent < specs.MaxU64 → result.0 ≡ specs.sent turn }
+    ensures waits { result.1 ≡ specs.busy turn }
+{
+    let waits = match turn.phase {
+        Phase::Between => turn.read < turn.sent,
+        Phase::Tools => false,
+        Phase::Step => true,
+    };
+    if turn.sent == u64::MAX {
+        return (turn, waits);
+    }
+    let next = turn.sent + 1;
+    let due = if waits { turn.due } else { next };
+    (Turn { sent: next, due, read: turn.read, buried: turn.buried, phase: turn.phase }, waits)
+}
+
+/// A step announced a tool call.
+pub fn called(turn: Turn) -> Turn
+    ensures { result ≡ specs.called turn }
+{
+    Turn { sent: turn.sent, due: turn.due, read: turn.read, buried: turn.sent, phase: Phase::Tools }
+}
+
+/// The tools are done, or the agent goes on for another reason.
+pub fn began(turn: Turn) -> Turn
+    ensures { result ≡ specs.began turn }
+{
+    Turn { sent: turn.sent, due: due(turn), read: turn.read, buried: turn.buried, phase: Phase::Step }
+}
+
+/// The running step wrote something. The messages from `turn.read` to `result.0.read` go before
+/// it, and the second result says whether they must move there.
+pub fn wrote(turn: Turn) -> (Turn, bool)
+    ensures turn { result.0 ≡ specs.wrote turn }
+    ensures moves { result.1 ≡ specs.moves turn }
+{
+    let due = due(turn);
+    (Turn { sent: turn.sent, due, read: due, buried: turn.sent, phase: Phase::Step }, turn.read < turn.buried)
+}
+
+/// The running step ended. Reads messages as `wrote` does.
+pub fn ended(turn: Turn) -> (Turn, bool)
+    ensures turn { result.0 ≡ specs.ended turn }
+    ensures moves { result.1 ≡ specs.moves turn }
+{
+    let turn_after =
+        Turn { sent: turn.sent, due: turn.sent, read: due(turn), buried: turn.sent, phase: Phase::Between };
+    (turn_after, turn.read < turn.buried)
+}
+
+/// The messages that the running step began with.
+fn due(turn: Turn) -> u64
+    ensures { result ≡ specs.due turn }
+{
+    match turn.phase {
+        Phase::Tools => turn.sent,
+        _ => turn.due,
+    }
+}

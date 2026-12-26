@@ -2855,6 +2855,44 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect("puts steers sent between a step's tool calls above the reply that read them", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const firstId = MessageId.make("message-antigravity-before-tool-calls");
+        const secondId = MessageId.make("message-antigravity-between-tool-calls");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        const itemSeen = (id: string) =>
+          agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.nativeItemRef?.nativeId?.includes(id) === true,
+          );
+        yield* agy.send(u.thought("Thinking."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "reasoning",
+        );
+        yield* turn.steer("Before the calls", { messageId: firstId });
+        yield* agy.send(u.tc("call_a", "run a", "execute", "in_progress", { CommandLine: "a" }));
+        yield* itemSeen("call_a");
+        yield* turn.steer("Between the calls", { messageId: secondId });
+        yield* agy.send(u.tc("call_b", "run b", "execute", "in_progress", { CommandLine: "b" }));
+        yield* agy.send(u.tcu("call_a", "completed"));
+        yield* agy.send(u.tcu("call_b", "completed"));
+        yield* agy.send(u.msg("Answering both."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        assert.deepEqual(steerEvents(agy.harness.events()).slice(-2), [
+          [firstId, "completed", true],
+          [secondId, "completed", true],
+        ]);
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect.each([
       { label: "settles an absorbed steer in place", stop: false },
       {

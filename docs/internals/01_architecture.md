@@ -101,6 +101,35 @@ handling one command at a time per thread, and committing the new line together 
 Delegated completions leave the line once a turn accepts them. If that turn ends without reading
 one, the mailbox offers it again as a new message.
 
+## Transcript order
+
+The screen shows an agent's messages in the order the agent has them: what it had read before it
+wrote something stands above that, and messages that it has not read stand last. Hiding items keeps
+that order. A message whose read time nobody can tell stays where it came: below what was on the
+screen when it was sent, above everything written later.
+
+Some agents report when they read a message. Antigravity does not, so
+[`packages/transcript-order`](../../packages/transcript-order/src/index.ts) works it out from the
+steps that the agent reports. Like the message line, it is written in Rattle, proved, and compiled
+to WebAssembly, and it changes the same way. It alone decides which messages are read and whether
+they move. The [proofs](../../packages/transcript-order/rattle/transcript/proofs) cover every
+sequence of reports, also untrue ones, for these rules: what stands in its place never moves,
+everything is shown once and in order, no message waits longer than to the end of the next step, and
+a new message has to wait exactly when the next output has not read it.
+That the screen equals the agent's own transcript needs true reports as well.
+
+The proof assumes these facts from outside our code:
+
+- A step reads exactly the messages sent before it began.
+- The reports say when a step ends and which tools it called. The next step begins when those tools
+  are done, or at once if messages wait. A step that starts for another reason is not reported, so a
+  message sent early in it can stand above that step's reply.
+- The Rattle to WebAssembly translator and the JavaScript engine are right.
+
+These are our own duties, which the proof does not cover: `createAntigravityPromptSteerBoundary`
+names each update correctly, the ACP adapter completes just the steers that the order says are read,
+the ingestor keeps places except for steers that must move, and clients show unread steers last.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can
