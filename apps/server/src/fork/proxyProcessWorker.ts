@@ -29,12 +29,7 @@ interface InitMessage {
   readonly token: string;
 }
 
-// Effect's proxy client cannot say which commands may outlive the server. A command with this name
-// carries that instead: the worker releases the pid in its argument and starts no process.
-export const RELEASE_COMMAND = "t3-process-launcher-release";
-
 function runWorker(
-  RELEASE_COMMAND: string,
   ChildProcess: typeof NodeChildProcess,
   Net: typeof NodeNet,
   Util: typeof NodeUtil,
@@ -82,7 +77,7 @@ function runWorker(
   // Each command that dies with the server, by request id, with the process or group that kills it.
   const owned = new Map<
     number,
-    { child: NodeChildProcess.ChildProcess; pid: number; target: number; referenced: boolean }
+    { child: NodeChildProcess.ChildProcess; target: number; referenced: boolean }
   >();
   let closing = false;
   let disconnected = false;
@@ -93,23 +88,12 @@ function runWorker(
     } catch {}
   };
 
-  const releaseById = (id: number, referenced: boolean) => {
+  const setReferenced = (id: number, referenced: boolean) => {
     const entry = owned.get(id);
     if (entry === undefined) return;
     entry.referenced = referenced;
     if (referenced) entry.child.ref();
     else entry.child.unref();
-  };
-
-  const releaseByPid = (pid: number) => {
-    for (const [id, entry] of owned) {
-      if (entry.pid === pid) {
-        entry.referenced = false;
-        entry.child.unref();
-        owned.delete(id);
-        break;
-      }
-    }
   };
 
   const spawn = async (
@@ -143,7 +127,7 @@ function runWorker(
         const pid = child.pid!;
         const target = options.detached ? -pid : pid;
         if (disconnected && !closing) kill(target);
-        else owned.set(id, { child, pid, target, referenced: true });
+        else owned.set(id, { child, target, referenced: true });
         send({ _tag: "Spawned", id, pid });
       });
       child.on("error", (error) => send({ _tag: "Error", id, error: serializeError(error) }));
@@ -176,10 +160,7 @@ function runWorker(
       if (request._tag === "Close") {
         closing = true;
       } else if (request._tag === "Ref") {
-        releaseById(request.id, request.referenced);
-      } else if (request.command === RELEASE_COMMAND) {
-        releaseByPid(Number(request.args[0]));
-        send({ _tag: "Error", id: request.id, error: { message: "released", code: "ENOENT" } });
+        setReferenced(request.id, request.referenced);
       } else {
         void spawn(socketPath, token, request);
       }
@@ -189,11 +170,11 @@ function runWorker(
 }
 
 export function runProxyProcessWorker(): void {
-  runWorker(RELEASE_COMMAND, NodeChildProcess, NodeNet, NodeUtil);
+  runWorker(NodeChildProcess, NodeNet, NodeUtil);
 }
 
 export const PROXY_PROCESS_WORKER_ARGS: ReadonlyArray<string> = [
   "--input-type=module",
   "-e",
-  `import * as ChildProcess from "node:child_process";\nimport * as Net from "node:net";\nimport * as Util from "node:util";\n(${runWorker.toString()})(${JSON.stringify(RELEASE_COMMAND)}, ChildProcess, Net, Util);`,
+  `import * as ChildProcess from "node:child_process";\nimport * as Net from "node:net";\nimport * as Util from "node:util";\n(${runWorker.toString()})(ChildProcess, Net, Util);`,
 ];
