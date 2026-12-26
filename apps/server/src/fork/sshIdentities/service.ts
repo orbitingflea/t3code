@@ -11,7 +11,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerConfig from "../../config.ts";
 import { syncAuthorizedKeys } from "./authorizedKeys.ts";
-import { readSshIdentitiesConfig } from "./config.ts";
 import {
   fetchGitHubSshKeys,
   normalizeGitHubUsername,
@@ -63,6 +62,7 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
   /** Saves the entries that `change` returns for the owner, then syncs authorized_keys. */
   const update = Effect.fn("ForkSshIdentitiesService.update")(function* <A, E, R>(
     ownerKey: string,
+    authorizedKeysPath: string,
     change: (entries: Entries) => Effect.Effect<readonly [Entries, A], E, R>,
   ) {
     const fs = yield* FileSystem.FileSystem;
@@ -74,7 +74,6 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
         ? Record.remove(store.owners, ownerKey)
         : { ...store.owners, [ownerKey]: entries };
     const next = { ...store, owners };
-    const { authorizedKeysPath } = yield* readSshIdentitiesConfig();
 
     yield* writeFileStringAtomically({ filePath, contents: `${yield* encodeStore(next)}\n` });
     yield* syncAuthorizedKeys(authorizedKeysPath, next).pipe(
@@ -96,6 +95,7 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
   const addGitHub = Effect.fn("ForkSshIdentitiesService.addGitHub")(function* (
     ownerKey: string,
     rawUsername: string,
+    authorizedKeysPath: string,
   ) {
     const username = yield* normalizeGitHubUsername(rawUsername);
     const refuseLinked = (entries: Entries) =>
@@ -107,6 +107,7 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     const keys = yield* fetchGitHubSshKeys(username, options?.githubFetch);
     return yield* update(
       ownerKey,
+      authorizedKeysPath,
       Effect.fnUntraced(function* (entries) {
         yield* refuseLinked(entries);
         const fields = yield* newEntryFields;
@@ -125,11 +126,13 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
   const addPublicKey = Effect.fn("ForkSshIdentitiesService.addPublicKey")(function* (
     ownerKey: string,
     rawPublicKey: string,
-    rawLabel?: string | null,
+    rawLabel: string | null | undefined,
+    authorizedKeysPath: string,
   ) {
     const key = yield* parseAndValidateSshPublicKey(rawPublicKey);
     return yield* update(
       ownerKey,
+      authorizedKeysPath,
       Effect.fnUntraced(function* (entries) {
         if (
           entries.some(
@@ -152,9 +155,11 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
   const deleteEntry = Effect.fn("ForkSshIdentitiesService.deleteEntry")(function* (
     ownerKey: string,
     id: string,
+    authorizedKeysPath: string,
   ) {
     return yield* update(
       ownerKey,
+      authorizedKeysPath,
       Effect.fnUntraced(function* (entries) {
         const remaining = entries.filter((entry) => entry.id !== id);
         if (remaining.length === entries.length) {
@@ -168,6 +173,7 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
   const refreshGitHub = Effect.fn("ForkSshIdentitiesService.refreshGitHub")(function* (
     ownerKey: string,
     id: string,
+    authorizedKeysPath: string,
   ) {
     const current = (yield* list(ownerKey)).find((entry) => entry.id === id);
     if (current === undefined) {
@@ -183,6 +189,7 @@ export const makeSshIdentitiesService = Effect.fn("ForkSshIdentitiesService.make
     const keys = yield* fetchGitHubSshKeys(current.username, options?.githubFetch);
     return yield* update(
       ownerKey,
+      authorizedKeysPath,
       Effect.fnUntraced(function* (entries) {
         if (!entries.some((entry) => entry.id === id)) {
           return yield* sshIdentityError("not_found", "SSH identity was not found.");

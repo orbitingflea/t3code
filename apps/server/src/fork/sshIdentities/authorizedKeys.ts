@@ -1,4 +1,5 @@
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -55,11 +56,25 @@ export const syncAuthorizedKeys = Effect.fn("ForkSshIdentities.syncAuthorizedKey
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const filePath = yield* resolveSymlinkTarget(authorizedKeysPath);
   const directory = path.dirname(filePath);
+  const dirExisted = yield* fs.exists(directory);
 
-  yield* fs.makeDirectory(directory, { recursive: true });
-  yield* fs.chmod(directory, 0o700);
+  if (!dirExisted) {
+    yield* fs.makeDirectory(directory, { recursive: true });
+  }
+  const defaultSshDir = path.resolve(homeDirectory, ".ssh");
+  const canonicalDir = yield* fs
+    .realPath(directory)
+    .pipe(Effect.orElseSucceed(() => path.resolve(directory)));
+  const canonicalDefaultSshDir = yield* fs
+    .realPath(defaultSshDir)
+    .pipe(Effect.orElseSucceed(() => defaultSshDir));
+  // Only tighten directories we create or standard ~/.ssh, never arbitrary parent dirs.
+  if (!dirExisted || canonicalDir === canonicalDefaultSshDir) {
+    yield* fs.chmod(directory, 0o700);
+  }
   const existing = yield* fs.readFileString(filePath).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",

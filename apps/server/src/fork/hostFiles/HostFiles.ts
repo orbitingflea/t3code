@@ -38,7 +38,7 @@ const GRANT_MIME_TYPES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** A folder whose subtree answers at `<origin><urlPrefix>/…`. */
-export interface FileRoot {
+interface FileRoot {
   /** Absolute host path: "/srv/files", "D:\\files". */
   readonly directory: string;
   /** Decoded URL path of `directory`: "/srv/files", "/D:/files". */
@@ -53,7 +53,7 @@ export interface Policy {
 }
 
 /** An absolute request path checked against the roots, before the disk is touched. */
-export interface RequestPath {
+interface RequestPath {
   readonly root: FileRoot;
   readonly path: string;
   /** `path` without a trailing ":line" or ":line:col", tried only when `path` does not exist. */
@@ -103,6 +103,11 @@ export interface FileTarget {
   readonly path: string;
   readonly file: OpenMediaFile;
   readonly kind: FileKind;
+}
+interface HtmlPage {
+  readonly _tag: "HtmlPage";
+  /** Canonical path. */
+  readonly path: string;
 }
 interface Listing {
   readonly _tag: "Listing";
@@ -157,7 +162,7 @@ export const fileRoots = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const candidates = [
     yield* HostProcess.HomeDirectory,
-    environment.TMPDIR ?? environment.TMP ?? environment.TEMP,
+    environment.TMPDIR || environment.TMP || environment.TEMP,
     platform === "win32" ? undefined : "/tmp",
     ...parseExtraFileRoots(environment.T3CODE_HOST_FILES_EXTRA_ROOTS, path, platform),
   ].filter((value): value is string => !!value && !isNetworkPath(value));
@@ -285,10 +290,10 @@ const isVisible = (path: Path.Path, rules: Rules, canonical: string) =>
   !isRefused(path, rules.policy, canonical) &&
   (rules.grant === undefined || grantCovers(path, rules.grant, canonical));
 
-const identityOf = (info: FileSystem.File.Info) => ({
-  dev: String(info.dev),
-  ino: String(Option.getOrElse(info.ino, () => 0n)),
-});
+const identityOf = (info: FileSystem.File.Info) =>
+  Option.isSome(info.ino) && info.ino.value !== 0n
+    ? { dev: String(info.dev), ino: String(info.ino.value) }
+    : null;
 
 const typedMimeType = (rules: Rules, extension: string): string | undefined => {
   if (extension === ".json") return "application/json";
@@ -329,6 +334,16 @@ const fileKind = Effect.fnUntraced(function* (
 });
 
 const openFile = Effect.fnUntraced(function* (rules: Rules, canonical: string) {
+  const path = yield* Path.Path;
+  // Top-level HTML answers with a framing page and never streams the file itself.
+  if (rules.grant === undefined && HTML_EXTENSIONS.has(path.extname(canonical).toLowerCase())) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const readable = yield* fileSystem.access(canonical, { readable: true }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    return readable ? ({ _tag: "HtmlPage", path: canonical } satisfies HtmlPage) : NOT_FOUND;
+  }
   const file = yield* openMediaFile(canonical).pipe(Effect.orElseSucceed(() => null));
   if (file === null) return NOT_FOUND;
   const kind = yield* fileKind(rules, canonical, file);
@@ -355,8 +370,11 @@ const resolveCanonical = Effect.fnUntraced(function* (
   if (!trailingSlash) return { _tag: "AddSlash", location: `./${rawName}/` } satisfies AddSlash;
   const index = yield* canonicalOf(path.join(canonical, "index.html"));
   if (index !== null && isVisible(path, rules, index)) {
-    const target = yield* openFile(rules, index);
-    if (target._tag === "File") return target;
+    const indexInfo = yield* fileSystem.stat(index).pipe(Effect.option);
+    if (Option.isSome(indexInfo) && indexInfo.value.type === "File") {
+      const target = yield* openFile(rules, index);
+      if (target._tag === "File" || target._tag === "HtmlPage") return target;
+    }
   }
   return { _tag: "Folder", directory: canonical } satisfies Folder;
 });
@@ -430,7 +448,7 @@ export const openPath = Effect.fn("HostFiles.openPath")(function* (
     request.withoutLineSuffix === undefined ? null : yield* canonicalOf(request.withoutLineSuffix);
   if (stripped === null) return NOT_FOUND;
   const target = yield* resolveCanonical(rules, stripped, false, request.rawName);
-  return target._tag === "File" ? target : NOT_FOUND;
+  return target._tag === "File" || target._tag === "HtmlPage" ? target : NOT_FOUND;
 });
 
 const verifySignature = Effect.fnUntraced(function* (message: string, signature: string) {
@@ -485,10 +503,18 @@ export const mintGrant = Effect.fn("HostFiles.mintGrant")(function* (policy: Pol
     [...policy.roots.map((root) => root.directory), ...realRoots].some(
       (root) => root !== null && isWithinRoot(path, root, folder),
     );
+  const canonicalFolder = yield* canonicalOf(folder);
+  if (canonicalFolder !== folder) return null;
+  const folderInfo = yield* fileSystem.stat(folder).pipe(Effect.option);
+  const identity =
+    Option.isSome(folderInfo) && folderInfo.value.type === "Directory"
+      ? identityOf(folderInfo.value)
+      : null;
+  if (identity === null) return null;
   const claims: GrantClaims = {
     v: 1,
     folder,
-    ...identityOf(yield* fileSystem.stat(folder)),
+    ...identity,
     ...(exact ? { file: fileName } : {}),
     exp: (yield* Clock.currentTimeMillis) + GRANT_TTL_MS,
   };
@@ -506,11 +532,14 @@ const verifyGrant = Effect.fnUntraced(function* (token: string) {
 });
 
 const holdsPinnedFolder = Effect.fnUntraced(function* (claims: GrantClaims) {
+  if (claims.ino === "0" || claims.ino.length === 0) return false;
   const fileSystem = yield* FileSystem.FileSystem;
+  const canonicalFolder = yield* canonicalOf(claims.folder);
+  if (canonicalFolder !== claims.folder) return false;
   const folder = yield* fileSystem.stat(claims.folder).pipe(Effect.option);
   if (Option.isNone(folder) || folder.value.type !== "Directory") return false;
   const identity = identityOf(folder.value);
-  return identity.dev === claims.dev && identity.ino === claims.ino;
+  return identity !== null && identity.dev === claims.dev && identity.ino === claims.ino;
 });
 
 /** `rawPath` is the percent-encoded path after the token. */
@@ -524,6 +553,7 @@ export const openGrantPath = Effect.fn("HostFiles.openGrantPath")(function* (
   const path = yield* Path.Path;
   const parsed = parseSegments(rawPath);
   if (parsed === null || parsed.decoded.some(isHiddenName)) return NOT_FOUND;
+  if (!(yield* holdsPinnedFolder(claims))) return NOT_FOUND;
   const canonical = yield* canonicalOf(path.join(claims.folder, ...parsed.decoded));
   if (canonical === null) return NOT_FOUND;
   const target = yield* resolveCanonical(
@@ -532,7 +562,7 @@ export const openGrantPath = Effect.fn("HostFiles.openGrantPath")(function* (
     parsed.trailingSlash,
     parsed.raw.at(-1) ?? "",
   );
-  if (target._tag === "NotFound" || target._tag === "Folder") return NOT_FOUND;
+  if (target._tag !== "File" && target._tag !== "AddSlash") return NOT_FOUND;
   // Checked after the open, so a folder swapped in during the lookup is caught.
   return (yield* holdsPinnedFolder(claims)) ? target : NOT_FOUND;
 });

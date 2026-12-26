@@ -60,7 +60,7 @@ export class CodeServerStartError extends Schema.TaggedError<
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export type CodeServerError =
+type CodeServerError =
   | CodeServerNotInstalledError
   | CodeServerUpstreamInvalidError
   | CodeServerStartError;
@@ -79,10 +79,6 @@ interface ManagedCodeServer {
   readonly child: ChildProcessSpawner.ChildProcessHandle;
   readonly scope: Scope.Closeable;
   readonly exited: Deferred.Deferred<void>;
-}
-
-export interface MakeCodeServerManagerOptions {
-  readonly readyTimeoutMs?: number;
 }
 
 const configuredBinary = (env: NodeJS.ProcessEnv): string => {
@@ -105,10 +101,9 @@ const drainOutput = (child: ChildProcessSpawner.ChildProcessHandle) =>
 const probeCodeServerReady = Effect.fn("CodeServerManager.probeReady")(function* (
   httpClient: HttpClient.HttpClient,
   origin: string,
-  timeoutMs: number,
 ): Effect.fn.Return<void, CodeServerStartError> {
   const probeUrl = `${origin}/healthz`;
-  const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
+  const deadline = (yield* Clock.currentTimeMillis) + READY_TIMEOUT_MS;
   while (true) {
     const response = yield* httpClient.execute(HttpClientRequest.get(probeUrl)).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
@@ -118,7 +113,6 @@ const probeCodeServerReady = Effect.fn("CodeServerManager.probeReady")(function*
           Effect.as(res.status),
         ),
       ),
-      Effect.scoped,
       Effect.timeoutOption(Duration.millis(READY_PROBE_TIMEOUT_MS)),
       Effect.orElseSucceed(() => Option.none<number>()),
     );
@@ -127,16 +121,14 @@ const probeCodeServerReady = Effect.fn("CodeServerManager.probeReady")(function*
     }
     if ((yield* Clock.currentTimeMillis) >= deadline) {
       return yield* new CodeServerStartError({
-        message: `code-server did not become ready within ${timeoutMs} ms.`,
+        message: `code-server did not become ready within ${READY_TIMEOUT_MS} ms.`,
       });
     }
     yield* Effect.sleep(Duration.millis(READY_POLL_INTERVAL_MS));
   }
 });
 
-const make = Effect.fn("CodeServerManager.make")(function* (
-  options: MakeCodeServerManagerOptions = {},
-) {
+const make = Effect.fn("CodeServerManager.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -145,8 +137,6 @@ const make = Effect.fn("CodeServerManager.make")(function* (
   const serviceScope = yield* Effect.scope;
   const startLock = yield* Semaphore.make(1);
   const runningRef = yield* Ref.make<ManagedCodeServer | null>(null);
-
-  const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
 
   const resolveBinary = (binary: string, env: NodeJS.ProcessEnv) =>
     resolveCommandPath(binary, { env }).pipe(
@@ -239,7 +229,7 @@ const make = Effect.fn("CodeServerManager.make")(function* (
           ),
         ),
       );
-      yield* Effect.raceFirst(probeCodeServerReady(httpClient, origin, readyTimeoutMs), earlyExit);
+      yield* Effect.raceFirst(probeCodeServerReady(httpClient, origin), earlyExit);
       const managed: ManagedCodeServer = { origin, child, scope: childScope, exited };
       yield* Ref.set(runningRef, managed);
       yield* Effect.forkIn(
@@ -299,6 +289,3 @@ const make = Effect.fn("CodeServerManager.make")(function* (
 });
 
 export const layer = Layer.effect(CodeServerManager, make());
-
-export const layerWithOptions = (options: MakeCodeServerManagerOptions) =>
-  Layer.effect(CodeServerManager, make(options));

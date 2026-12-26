@@ -162,10 +162,13 @@ describe("builtinProxy policy", () => {
     ).toBe("https://other.example/x");
   });
 
-  it("strips proxy auth query parameters without disturbing other parameters", () => {
+  it("strips proxy auth query parameters including percent-encoded names without disturbing other parameters", () => {
     expect(stripProxyTicketFromSearch("")).toBe("");
     expect(stripProxyTicketFromSearch("?folder=/home/user/repo")).toBe("?folder=/home/user/repo");
     expect(stripProxyTicketFromSearch("?wsTicket=secret&folder=/tmp")).toBe("?folder=%2Ftmp");
     expect(stripProxyTicketFromSearch("?wsTicket=secret&dpop=proof")).toBe("");
+    expect(stripProxyTicketFromSearch("?%77sTicket=secret&folder=/tmp")).toBe("?folder=%2Ftmp");
+    expect(stripProxyTicketFromSearch("?ws%54icket=secret&%64pop=proof")).toBe("");
+    expect(stripProxyTicketFromSearch("?a=1&%64pop=proof&b=2")).toBe("?a=1&b=2");
   });
 });

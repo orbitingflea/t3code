@@ -11,7 +11,7 @@ const VSCODE_SLASH_PATTERN = /^\/vscode\//i;
 const PROXY_AUTH_QUERY_PARAMS = new Set(["wsTicket", "dpop"]);
 const OPEN_IN_EDITOR_PATH = "/__open-in-editor";
 
-export type PortProxyRoute =
+type PortProxyRoute =
   | { readonly _tag: "InvalidPort" }
   | { readonly _tag: "RedirectSlash"; readonly port: number; readonly location: string }
   | {
@@ -21,17 +21,17 @@ export type PortProxyRoute =
       readonly search: string;
     };
 
-export type VscodeProxyRoute =
+type VscodeProxyRoute =
   | { readonly _tag: "NotMatched" }
   | { readonly _tag: "RedirectSlash"; readonly location: string }
   | { readonly _tag: "Proxy"; readonly upstreamPath: string; readonly search: string };
 
-export type LoopbackHttpUpstream =
+type LoopbackHttpUpstream =
   | { readonly _tag: "Unset" }
   | { readonly _tag: "Invalid"; readonly raw: string }
   | { readonly _tag: "Valid"; readonly baseUrl: string };
 
-function splitRawUrl(rawUrl: string): {
+export function splitRawUrl(rawUrl: string): {
   readonly rawPath: string;
   readonly rawSearch: string;
 } {
@@ -47,13 +47,15 @@ function splitRawUrl(rawUrl: string): {
 
 export function stripProxyTicketFromSearch(rawSearch: string): string {
   if (rawSearch.length === 0 || rawSearch === "?") return "";
-  if (!/[?&](?:wsTicket|dpop)(?:=|&|$)/.test(rawSearch)) {
-    return rawSearch;
-  }
   const params = new URLSearchParams(rawSearch.slice(1));
+  let stripped = false;
   for (const name of PROXY_AUTH_QUERY_PARAMS) {
-    params.delete(name);
+    if (params.has(name)) {
+      params.delete(name);
+      stripped = true;
+    }
   }
+  if (!stripped) return rawSearch;
   return params.size > 0 ? `?${params.toString()}` : "";
 }
 

@@ -213,13 +213,7 @@ describe("CodeServerManager", () => {
         expect(result.failure._tag).toBe("CodeServerStartError");
         expect(result.failure.message).toContain("status 2");
       }
-    }).pipe(
-      Effect.provide(
-        CodeServerManager.layerWithOptions({ readyTimeoutMs: 5_000 }).pipe(
-          Layer.provideMerge(layerBase),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(CodeServerManager.layer.pipe(Layer.provideMerge(layerBase)))),
   );
 
   it.live("spawns a fresh code-server after an unexpected exit", () =>

@@ -9,11 +9,12 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { ASSET_ROUTE_PREFIX } from "../../assets/AssetAccess.ts";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import { assetFileResponse } from "../../http.ts";
+import { splitRawUrl } from "../builtinProxy/proxyPolicy.ts";
 import { FILE_PAGE_NETWORK_POLICY } from "../filePagePolicy.ts";
 import * as HostFiles from "./HostFiles.ts";
 import { FRAME_SANDBOX, framePage, listingPage, openPage, signInPage } from "./hostFilesPages.ts";
 
-// Under the asset prefix, so request traces skip the token and Vite's dev proxy forwards it.
+// Under the asset prefix so Vite's dev proxy forwards it; redactedParams hides the token in traces.
 const GRANT_ROUTE_PREFIX = `${ASSET_ROUTE_PREFIX}/host-files`;
 // Request traces redact a query parameter by this name.
 const OPEN_PROOF_PARAM = "sig";
@@ -36,16 +37,6 @@ const htmlPage = (status: number, html: string) =>
 
 const plain = (status: number, text: string) =>
   HttpServerResponse.text(text, { status, headers: BASE_HEADERS });
-
-const splitUrl = (request: HttpServerRequest.HttpServerRequest) => {
-  const query = request.url.indexOf("?");
-  return query === -1
-    ? { rawPath: request.url, search: new URLSearchParams() }
-    : {
-        rawPath: request.url.slice(0, query),
-        search: new URLSearchParams(request.url.slice(query + 1)),
-      };
-};
 
 const authorize = Effect.fn("HostFilesHttp.authorize")(function* (
   request: HttpServerRequest.HttpServerRequest,
@@ -105,20 +96,21 @@ const fileResponse = Effect.fn("HostFilesHttp.fileResponse")(function* (
 const framedHtml = Effect.fn("HostFilesHttp.framedHtml")(function* (
   request: HttpServerRequest.HttpServerRequest,
   policy: HostFiles.Policy,
-  target: HostFiles.FileTarget,
+  targetPath: string,
 ) {
   const path = yield* Path.Path;
-  const { rawPath, search } = splitUrl(request);
-  const proof = search.get(OPEN_PROOF_PARAM);
+  const { rawPath, rawSearch } = splitRawUrl(request.url);
+  const proof = new URLSearchParams(rawSearch.slice(1)).get(OPEN_PROOF_PARAM);
   // Browsers send no Sec-Fetch-Site over plain HTTP; there the Open page's signed link stands in.
   const trusted =
     MINTING_FETCH_SITES.has(request.headers["sec-fetch-site"]) ||
     (proof !== null && (yield* HostFiles.verifyOpenProof(rawPath, proof)));
   if (!trusted) {
     const href = `${rawPath}?${OPEN_PROOF_PARAM}=${yield* HostFiles.signOpenProof(rawPath)}`;
-    return htmlPage(200, openPage({ title: path.basename(target.path), href }));
+    return htmlPage(200, openPage({ title: path.basename(targetPath), href }));
   }
-  const grant = yield* HostFiles.mintGrant(policy, target.path);
+  const grant = yield* HostFiles.mintGrant(policy, targetPath);
+  if (grant === null) return plain(404, "Not Found");
   const src = `${GRANT_ROUTE_PREFIX}/${grant.token}/${encodeURIComponent(grant.fileName.toWellFormed())}`;
   return htmlPage(200, framePage({ title: grant.fileName, src }));
 });
@@ -129,7 +121,7 @@ const serveAbsolute = Effect.fn("HostFilesHttp.serveAbsolute")(
     const access = yield* authorize(request);
     if (access === "signedOut") return htmlPage(401, signInPage);
     if (access === "forbidden") return plain(403, "Forbidden");
-    const target = yield* HostFiles.openPath(policy, splitUrl(request).rawPath);
+    const target = yield* HostFiles.openPath(policy, splitRawUrl(request.url).rawPath);
     switch (target._tag) {
       case "NotFound":
         return plain(404, "Not Found");
@@ -137,10 +129,10 @@ const serveAbsolute = Effect.fn("HostFilesHttp.serveAbsolute")(
         return HttpServerResponse.redirect(target.location, { status: 302, headers: BASE_HEADERS });
       case "Listing":
         return htmlPage(200, listingPage(target));
+      case "HtmlPage":
+        return yield* framedHtml(request, policy, target.path);
       case "File":
-        return target.kind._tag === "Html"
-          ? yield* framedHtml(request, policy, target)
-          : yield* fileResponse(request, target);
+        return yield* fileResponse(request, target);
     }
   },
   Effect.tapError((cause) => Effect.logWarning("Failed to serve a host file.", { cause })),
@@ -150,7 +142,7 @@ const serveAbsolute = Effect.fn("HostFilesHttp.serveAbsolute")(
 const serveGrant = Effect.fn("HostFilesHttp.serveGrant")(
   function* (policy: HostFiles.Policy) {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const { rawPath } = splitUrl(request);
+    const { rawPath } = splitRawUrl(request.url);
     // The router also matched other letter cases and doubled slashes.
     if (!rawPath.startsWith(`${GRANT_ROUTE_PREFIX}/`)) return plain(404, "Not Found");
     const rest = rawPath.slice(GRANT_ROUTE_PREFIX.length + 1);
@@ -177,7 +169,9 @@ const serveGrant = Effect.fn("HostFilesHttp.serveGrant")(
 /** The router prefers these static prefixes over the app's `*` route, in either order. */
 export const layerWithPolicy = (policy: HostFiles.Policy) =>
   Layer.mergeAll(
-    HttpRouter.add("GET", `${GRANT_ROUTE_PREFIX}/*`, serveGrant(policy)),
+    HttpRouter.add("GET", `${GRANT_ROUTE_PREFIX}/*`, serveGrant(policy), {
+      redactedParams: ["*"],
+    }),
     // The router adds the bare prefix for "/*" itself, and reads "::" as a literal colon.
     ...policy.roots.map((root) =>
       HttpRouter.add(

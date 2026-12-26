@@ -13,6 +13,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Tracer from "effect/Tracer";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -404,6 +406,74 @@ describe("host file routes", () => {
       );
       openLink((yield* visit(undefined, server.url(`home/reports/other.html${proof}`))).body);
       openLink((yield* visit(undefined, `${url}?sig=${Number(exp) + 1}.${signature}`)).body);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("redacts host-file bearer grant tokens in request traces", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const root = config.baseDir;
+      const reportPath = path.join(root, "home", "reports", "report.html");
+      yield* fileSystem.makeDirectory(path.dirname(reportPath), { recursive: true });
+      yield* fileSystem.writeFileString(reportPath, "<p>report</p>");
+      const fileRoot = HostFiles.toFileRoot(path, root);
+      const policy = yield* HostFiles.makePolicy([fileRoot]);
+
+      const spans: Array<Tracer.NativeSpan> = [];
+      const layerTracer = Layer.succeed(
+        Tracer.Tracer,
+        Tracer.make({
+          span: (spanOptions) => {
+            const span = new Tracer.NativeSpan(spanOptions);
+            spans.push(span);
+            return span;
+          },
+        }),
+      );
+      const services = yield* Layer.build(
+        Layer.mergeAll(
+          layerAuth,
+          layerTracer,
+          AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer)),
+        ).pipe(
+          Layer.provideMerge(ServerConfig.layer(config)),
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeHttpPlatform.layer, NodeCrypto.layer),
+          ),
+        ),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        HostFilesHttp.layerWithPolicy(policy).pipe(Layer.provide(Layer.succeedContext(services))),
+        { disableLogger: true, middleware: HttpMiddleware.tracer },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+      const pageResponse = yield* Effect.promise(() =>
+        handler(
+          new Request(`http://t3.test${fileRoot.urlPrefix}/home/reports/report.html`, {
+            headers: ADDRESS_BAR,
+          }),
+          services,
+        ),
+      );
+      const src = frameSrc(new Uint8Array(yield* Effect.promise(() => pageResponse.arrayBuffer())));
+      const token = src.slice("/api/assets/host-files/".length).split("/")[0]!;
+      expect(token.length).toBeGreaterThan(10);
+
+      spans.length = 0;
+      const grantResponse = yield* Effect.promise(() =>
+        handler(new Request(`http://t3.test${src}`), services),
+      );
+      expect(grantResponse.status).toBe(200);
+      expect(spans.length).toBeGreaterThan(0);
+
+      const serialized = JSON.stringify(
+        spans.map((span) => ({ name: span.name, attributes: Object.fromEntries(span.attributes) })),
+      );
+      expect(serialized).toContain("REDACTED");
+      expect(serialized).not.toContain(token);
     }).pipe(Effect.provide(layerTest)),
   );
 

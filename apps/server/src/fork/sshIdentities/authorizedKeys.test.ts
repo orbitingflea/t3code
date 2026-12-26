@@ -140,52 +140,76 @@ describe("authorized_keys sync and GitHub username normalization", () => {
     }).pipe(Effect.provide(layerBase)),
   );
 
-  it.effect("atomically writes authorized_keys with 0700 parent dir and 0600 file mode", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-authkeys-" });
-      const sshDir = path.join(tempRoot, ".ssh");
-      const authKeysPath = path.join(sshDir, "authorized_keys");
+  it.effect(
+    "tightens standard ~/.ssh and newly created dirs without chmodding existing custom dirs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-authkeys-" });
+        const sshDir = path.join(tempRoot, ".ssh");
+        const authKeysPath = path.join(sshDir, "authorized_keys");
 
-      // Pre-create with overly permissive modes to verify hardening.
-      yield* fs.makeDirectory(sshDir, { recursive: true });
-      if ((yield* HostProcess.Platform) !== "win32") {
-        yield* fs.chmod(sshDir, 0o755);
-      }
-      yield* fs.writeFileString(authKeysPath, "# unmanaged\n");
-      if ((yield* HostProcess.Platform) !== "win32") {
-        yield* fs.chmod(authKeysPath, 0o644);
-      }
+        // Pre-create standard ~/.ssh with overly permissive modes to verify hardening.
+        yield* fs.makeDirectory(sshDir, { recursive: true });
+        if ((yield* HostProcess.Platform) !== "win32") {
+          yield* fs.chmod(sshDir, 0o755);
+        }
+        yield* fs.writeFileString(authKeysPath, "# unmanaged\n");
+        if ((yield* HostProcess.Platform) !== "win32") {
+          yield* fs.chmod(authKeysPath, 0o644);
+        }
 
-      const key = yield* parseAndValidateSshPublicKey(makeEd25519PublicKey(0x31));
-      yield* syncAuthorizedKeys(authKeysPath, {
-        version: 1,
-        owners: {
-          local: [
-            {
-              id: "k1",
-              kind: "public-key",
-              label: "primary",
-              key,
-              createdAt: "2026-12-06T00:00:00.000Z",
-              updatedAt: "2026-12-06T00:00:00.000Z",
-            },
-          ],
-        },
-      });
+        const key = yield* parseAndValidateSshPublicKey(makeEd25519PublicKey(0x31));
+        const store: SshIdentityStoreFile = {
+          version: 1,
+          owners: {
+            local: [
+              {
+                id: "k1",
+                kind: "public-key",
+                label: "primary",
+                key,
+                createdAt: "2026-12-06T00:00:00.000Z",
+                updatedAt: "2026-12-06T00:00:00.000Z",
+              },
+            ],
+          },
+        };
+        yield* syncAuthorizedKeys(authKeysPath, store).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, tempRoot),
+        );
 
-      const content = yield* fs.readFileString(authKeysPath);
-      expect(content).toContain("# unmanaged");
-      expect(content).toContain(`${key.keyType} ${key.keyData} t3code:key:primary`);
+        const content = yield* fs.readFileString(authKeysPath);
+        expect(content).toContain("# unmanaged");
+        expect(content).toContain(`${key.keyType} ${key.keyData} t3code:key:primary`);
 
-      if ((yield* HostProcess.Platform) !== "win32") {
-        const dirStat = yield* fs.stat(sshDir);
-        const fileStat = yield* fs.stat(authKeysPath);
-        expect(dirStat.mode & 0o777).toBe(0o700);
-        expect(fileStat.mode & 0o777).toBe(0o600);
-      }
-    }).pipe(Effect.provide(layerBase)),
+        // Pre-existing custom directory keeps its mode; newly created custom directory is tightened.
+        const customExistingDir = path.join(tempRoot, "custom-existing");
+        const customExistingFile = path.join(customExistingDir, "authorized_keys");
+        yield* fs.makeDirectory(customExistingDir, { recursive: true });
+        if ((yield* HostProcess.Platform) !== "win32") {
+          yield* fs.chmod(customExistingDir, 0o755);
+        }
+        yield* syncAuthorizedKeys(customExistingFile, store).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, tempRoot),
+        );
+
+        const customCreatedDir = path.join(tempRoot, "custom-created");
+        const customCreatedFile = path.join(customCreatedDir, "authorized_keys");
+        yield* syncAuthorizedKeys(customCreatedFile, store).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, tempRoot),
+        );
+
+        if ((yield* HostProcess.Platform) !== "win32") {
+          expect((yield* fs.stat(sshDir)).mode & 0o777).toBe(0o700);
+          expect((yield* fs.stat(authKeysPath)).mode & 0o777).toBe(0o600);
+          expect((yield* fs.stat(customExistingDir)).mode & 0o777).toBe(0o755);
+          expect((yield* fs.stat(customExistingFile)).mode & 0o777).toBe(0o600);
+          expect((yield* fs.stat(customCreatedDir)).mode & 0o777).toBe(0o700);
+          expect((yield* fs.stat(customCreatedFile)).mode & 0o777).toBe(0o600);
+        }
+      }).pipe(Effect.provide(layerBase)),
   );
 
   it.effect("normalizes valid GitHub usernames and rejects invalid inputs", () =>

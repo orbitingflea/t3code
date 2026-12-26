@@ -30,35 +30,37 @@ export const fetchGitHubSshKeys = Effect.fn("ForkSshIdentities.fetchGitHubSshKey
   username: string,
   { timeoutMs = 10_000, maxBytes = 65_536 }: FetchGitHubSshKeysOptions = {},
 ) {
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   // The request carries only the public username and generic headers, never the user's email.
   const request = HttpClientRequest.get(`https://github.com/${username}.keys`).pipe(
     HttpClientRequest.setHeader("accept", "text/plain"),
     HttpClientRequest.setHeader("user-agent", "t3code-ssh-identities"),
   );
 
-  const body = yield* Effect.gen(function* () {
-    const response = yield* httpClient.execute(request);
-    if (response.status === 404) {
-      return yield* sshIdentityError(
-        "github_not_found",
-        `GitHub user "${username}" was not found.`,
+  const body = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const response = yield* httpClient.execute(request);
+      if (response.status === 404) {
+        return yield* sshIdentityError(
+          "github_not_found",
+          `GitHub user "${username}" was not found.`,
+        );
+      }
+      if (response.status < 200 || response.status >= 300) {
+        return yield* fetchFailed(
+          `GitHub returned status ${response.status} while fetching SSH keys.`,
+        );
+      }
+      return yield* response.stream.pipe(
+        Stream.mapError(() => fetchFailed("Failed to read GitHub SSH keys response.")),
+        Stream.limitBytes(ByteSize.bytes(maxBytes), () =>
+          Stream.fail(fetchFailed("GitHub SSH keys response exceeded the maximum allowed size.")),
+        ),
+        Stream.decodeText,
+        Stream.mkString,
       );
-    }
-    if (response.status < 200 || response.status >= 300) {
-      return yield* fetchFailed(
-        `GitHub returned status ${response.status} while fetching SSH keys.`,
-      );
-    }
-    return yield* response.stream.pipe(
-      Stream.mapError(() => fetchFailed("Failed to read GitHub SSH keys response.")),
-      Stream.limitBytes(ByteSize.bytes(maxBytes), () =>
-        Stream.fail(fetchFailed("GitHub SSH keys response exceeded the maximum allowed size.")),
-      ),
-      Stream.decodeText,
-      Stream.mkString,
-    );
-  }).pipe(
+    }),
+  ).pipe(
     Effect.timeout(timeoutMs),
     Effect.tapError((cause) => Effect.logDebug("Failed to fetch GitHub SSH keys", { cause })),
     Effect.mapError((error) =>

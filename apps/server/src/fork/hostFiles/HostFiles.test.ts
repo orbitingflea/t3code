@@ -4,9 +4,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -53,6 +55,14 @@ const summary = (target: HostFiles.GrantTarget) =>
 
 const NOT_FOUND = { _tag: "NotFound" };
 
+const mintGrantOrThrow = (policy: HostFiles.Policy, html: string) =>
+  HostFiles.mintGrant(policy, html).pipe(
+    Effect.map((grant) => {
+      expect(grant).not.toBeNull();
+      return grant!;
+    }),
+  );
+
 describe("host file grants", () => {
   it.effect(
     "a folder grant reads visible files at or below the report's folder, and nothing else",
@@ -67,7 +77,7 @@ describe("host file grants", () => {
           "reports/.private.png": PNG,
           "other/a.png": PNG,
         });
-        const { token, fileName } = yield* HostFiles.mintGrant(policy, at("reports/report.html"));
+        const { token, fileName } = yield* mintGrantOrThrow(policy, at("reports/report.html"));
         const open = (rawPath: string) =>
           HostFiles.openGrantPath(policy, token, rawPath).pipe(Effect.map(summary));
 
@@ -118,15 +128,15 @@ describe("host file grants", () => {
         yield* fileSystem.symlink(config.stateDir, at("reports/state"));
         yield* fileSystem.symlink(at("other/a.png"), at("reports/a.png"));
         yield* fileSystem.symlink(at("home"), at("home-link"));
-        const { token } = yield* HostFiles.mintGrant(policy, at("reports/report.html"));
-        const exact = yield* HostFiles.mintGrant(policy, at("top.html"));
+        const { token } = yield* mintGrantOrThrow(policy, at("reports/report.html"));
+        const exact = yield* mintGrantOrThrow(policy, at("top.html"));
         yield* fileSystem.remove(at("top.html"));
         yield* fileSystem.symlink(at("taxes.pdf"), at("top.html"));
         // As if startup had kept only the linked path of this root.
         const linkedRoot = yield* HostFiles.makePolicy([
           HostFiles.toFileRoot(path, at("home-link")),
         ]);
-        const inLinkedRoot = yield* HostFiles.mintGrant(linkedRoot, at("home/top.html"));
+        const inLinkedRoot = yield* mintGrantOrThrow(linkedRoot, at("home/top.html"));
 
         expect(yield* HostFiles.openGrantPath(policy, token, "key.png")).toEqual(NOT_FOUND);
         expect(yield* HostFiles.openGrantPath(policy, token, "state/settings.json")).toEqual(
@@ -146,7 +156,7 @@ describe("host file grants", () => {
   it.effect("an open proof holds for one path for five minutes, and a grant for an hour", () =>
     Effect.gen(function* () {
       const { policy, at } = yield* tree({ "reports/report.html": "", "reports/fig.png": PNG });
-      const { token } = yield* HostFiles.mintGrant(policy, at("reports/report.html"));
+      const { token } = yield* mintGrantOrThrow(policy, at("reports/report.html"));
       const proof = yield* HostFiles.signOpenProof("/home/ana/report.html");
 
       yield* TestClock.adjust("4 minutes");
@@ -165,7 +175,7 @@ describe("host file grants", () => {
     Effect.gen(function* () {
       const signer = yield* AssetSigner.AssetSigner;
       const { policy, at } = yield* tree({ "top.html": "", "fig.png": PNG });
-      const { token } = yield* HostFiles.mintGrant(policy, at("top.html"));
+      const { token } = yield* mintGrantOrThrow(policy, at("top.html"));
       const [payload = "", signature = ""] = token.split(".");
       const { file: _file, ...folderClaims } = JSON.parse(base64UrlDecodeUtf8(payload));
       const widened = base64UrlEncode(JSON.stringify(folderClaims));
@@ -205,13 +215,13 @@ describe("host file grants", () => {
           yield* fileSystem.makeDirectory(at("reports"));
           yield* fileSystem.writeFile(at("reports/fig.png"), PNG);
         });
-      const first = yield* HostFiles.mintGrant(policy, at("reports/report.html"));
+      const first = yield* mintGrantOrThrow(policy, at("reports/report.html"));
       expect((yield* HostFiles.openGrantPath(policy, first.token, "fig.png"))._tag).toBe("File");
 
       yield* replace("reports-old");
       expect(yield* HostFiles.openGrantPath(policy, first.token, "fig.png")).toEqual(NOT_FOUND);
 
-      const second = yield* HostFiles.mintGrant(policy, at("reports/report.html"));
+      const second = yield* mintGrantOrThrow(policy, at("reports/report.html"));
       const replaced: Array<string> = [];
       // Swaps the folder when the read reaches the file, after any check made before the lookup.
       const racing = {
@@ -237,7 +247,7 @@ describe("host file grants", () => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const { base, policy, at } = yield* tree({ "top.html": "", "fig.png": PNG, "home/x": "" });
-      const inRoot = yield* HostFiles.mintGrant(policy, at("top.html"));
+      const inRoot = yield* mintGrantOrThrow(policy, at("top.html"));
 
       expect(summary(yield* HostFiles.openGrantPath(policy, inRoot.token, "top.html"))).toEqual({
         path: at("top.html"),
@@ -249,8 +259,94 @@ describe("host file grants", () => {
       const home = yield* HostFiles.makePolicy([
         HostFiles.toFileRoot(path, path.join(base, "home")),
       ]);
-      const aboveRoot = yield* HostFiles.mintGrant(home, at("top.html"));
+      const aboveRoot = yield* mintGrantOrThrow(home, at("top.html"));
       expect(yield* HostFiles.openGrantPath(home, aboveRoot.token, "fig.png")).toEqual(NOT_FOUND);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "refuses to mint or honor folder grants when inode is missing/zero or folder becomes a symlink",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const signer = yield* AssetSigner.AssetSigner;
+        const { policy, at } = yield* tree({
+          "reports/report.html": "<img src=fig.png>",
+          "reports/fig.png": PNG,
+        });
+
+        for (const ino of [Option.none<bigint>(), Option.some(0n)]) {
+          const noInoFs = {
+            ...fileSystem,
+            stat: (target: string) =>
+              fileSystem
+                .stat(target)
+                .pipe(Effect.map((info) => (target === at("reports") ? { ...info, ino } : info))),
+          };
+          expect(
+            yield* HostFiles.mintGrant(policy, at("reports/report.html")).pipe(
+              Effect.provideService(FileSystem.FileSystem, noInoFs),
+            ),
+          ).toBeNull();
+
+          const folderStat = yield* fileSystem.stat(at("reports"));
+          const zeroPayload = base64UrlEncode(
+            JSON.stringify({
+              v: 1,
+              folder: at("reports"),
+              dev: String(folderStat.dev),
+              ino: "0",
+              exp: (yield* Clock.currentTimeMillis) + 60_000,
+            }),
+          );
+          const zeroToken = `${zeroPayload}.${yield* signer.sign(`t3-host-files-v1\n${zeroPayload}`)}`;
+          expect(
+            yield* HostFiles.openGrantPath(policy, zeroToken, "fig.png").pipe(
+              Effect.provideService(FileSystem.FileSystem, noInoFs),
+            ),
+          ).toEqual(NOT_FOUND);
+        }
+
+        if (symlinksSupported) {
+          const valid = yield* mintGrantOrThrow(policy, at("reports/report.html"));
+          // Moving the folder and symlinking it back keeps dev/ino identical but breaks canonical path.
+          yield* fileSystem.rename(at("reports"), at("moved-reports"));
+          yield* fileSystem.symlink(at("moved-reports"), at("reports"));
+          expect(yield* HostFiles.openGrantPath(policy, valid.token, "fig.png")).toEqual(NOT_FOUND);
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("openPath returns HtmlPage without opening a file descriptor for framed HTML", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { roots, policy, at } = yield* tree({
+        "reports/report.html": "<h1>hi</h1>",
+        "site/index.html": "<h1>site</h1>",
+        "site/notes.txt": "ok",
+      });
+      const rootPrefix = roots[0]!.urlPrefix;
+      const htmlTarget = yield* HostFiles.openPath(policy, `${rootPrefix}/reports/report.html`);
+      const indexTarget = yield* HostFiles.openPath(policy, `${rootPrefix}/site/`);
+
+      expect(htmlTarget).toEqual({ _tag: "HtmlPage", path: at("reports/report.html") });
+      expect(indexTarget).toEqual({ _tag: "HtmlPage", path: at("site/index.html") });
+
+      if ((yield* HostProcess.Platform) !== "win32" && process.getuid?.() !== 0) {
+        yield* fileSystem.chmod(at("reports/report.html"), 0o000);
+        yield* fileSystem.chmod(at("site/index.html"), 0o000);
+        yield* Effect.addFinalizer(() =>
+          Effect.all([
+            fileSystem.chmod(at("reports/report.html"), 0o600).pipe(Effect.ignore),
+            fileSystem.chmod(at("site/index.html"), 0o600).pipe(Effect.ignore),
+          ]),
+        );
+        expect(yield* HostFiles.openPath(policy, `${rootPrefix}/reports/report.html`)).toEqual(
+          NOT_FOUND,
+        );
+        const listing = yield* HostFiles.openPath(policy, `${rootPrefix}/site/`);
+        expect(listing._tag).toBe("Listing");
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 });
@@ -299,6 +395,11 @@ describe("file roots", () => {
         ...tmp,
       ]);
       expect(yield* rootsFor(at("home"), { TMP: `${at("home")}/` })).toEqual([at("home"), ...tmp]);
+      expect(yield* rootsFor(at("home"), { TMPDIR: "", TMP: at("fallback-tmp") })).toEqual([
+        at("home"),
+        at("fallback-tmp"),
+        ...tmp,
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 

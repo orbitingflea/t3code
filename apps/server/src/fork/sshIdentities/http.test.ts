@@ -19,7 +19,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
@@ -64,36 +63,27 @@ interface MockGitHubResponse {
   readonly status: number;
   readonly body?: string;
   readonly hang?: boolean;
-  readonly networkError?: boolean;
-  readonly contentLengthHeader?: string;
 }
 
 const makeMockHttpClient = (
   handler: (
     request: HttpClientRequest.HttpClientRequest,
   ) => MockGitHubResponse | Promise<MockGitHubResponse>,
+  onAborted?: (url: string) => void,
 ) =>
-  HttpClient.make((request) =>
+  HttpClient.make((request, _url, signal) =>
     Effect.gen(function* () {
+      signal.addEventListener("abort", () => onAborted?.(request.url));
       const result = yield* Effect.promise(() => Promise.resolve(handler(request)));
       if (result.hang) {
         return yield* Effect.never;
       }
-      if (result.networkError) {
-        return yield* new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({
-            request,
-            cause: new Error("simulated network failure"),
-          }),
-        });
-      }
-      const headers = new Headers({ "content-type": "text/plain; charset=utf-8" });
-      if (result.contentLengthHeader !== undefined) {
-        headers.set("content-length", result.contentLengthHeader);
-      }
       return HttpClientResponse.fromWeb(
         request,
-        new Response(result.body ?? "", { status: result.status, headers }),
+        new Response(result.body ?? "", {
+          status: result.status,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        }),
       );
     }),
   );
@@ -118,13 +108,17 @@ const startLoopbackServer = Effect.fn("SshIdentitiesHttpTest.startLoopbackServer
     };
 
     const recordedGitHubRequests: Array<HttpClientRequest.HttpClientRequest> = [];
-    const githubClient = makeMockHttpClient((request) => {
-      recordedGitHubRequests.push(request);
-      if (input?.githubHandler) {
-        return input.githubHandler(request);
-      }
-      return { status: 404, body: "Not Found" };
-    });
+    const abortedGitHubUrls: Array<string> = [];
+    const githubClient = makeMockHttpClient(
+      (request) => {
+        recordedGitHubRequests.push(request);
+        if (input?.githubHandler) {
+          return input.githubHandler(request);
+        }
+        return { status: 404, body: "Not Found" };
+      },
+      (url) => abortedGitHubUrls.push(url),
+    );
 
     const serverLayer = HttpRouter.serve(
       SshIdentitiesHttp.layerWithOptions(input?.serviceOptions),
@@ -166,16 +160,12 @@ const startLoopbackServer = Effect.fn("SshIdentitiesHttpTest.startLoopbackServer
       options?: {
         readonly headers?: Record<string, string>;
         readonly body?: unknown;
-        readonly rawBody?: string;
       },
     ) =>
       Effect.promise(async () => {
         const headers: Record<string, string> = { ...options?.headers };
         let body: string | undefined;
-        if (options?.rawBody !== undefined) {
-          headers["content-type"] = headers["content-type"] ?? "application/json";
-          body = options.rawBody;
-        } else if (options?.body !== undefined) {
+        if (options?.body !== undefined) {
           headers["content-type"] = "application/json";
           body = JSON.stringify(options.body);
         }
@@ -195,6 +185,7 @@ const startLoopbackServer = Effect.fn("SshIdentitiesHttpTest.startLoopbackServer
       authorizedKeysPath,
       storePath: path.join(config.stateDir, "ssh-identities.json"),
       recordedGitHubRequests,
+      abortedGitHubUrls,
       requestJson,
     };
   },
@@ -455,6 +446,14 @@ describe("SSH identities HTTP API", () => {
           expect(res.response.status).toBe(502);
           expect(res.json?.code).toBe("github_fetch_failed");
         }
+        expect(server.abortedGitHubUrls).toEqual(
+          expect.arrayContaining([
+            "https://github.com/missing-user.keys",
+            "https://github.com/slow-user.keys",
+            "https://github.com/huge-user.keys",
+            "https://github.com/upstream-503.keys",
+          ]),
+        );
       }).pipe(Effect.provide(layerTestConfig)),
   );
 
