@@ -11,8 +11,9 @@ export function restoreInlineContextReference(
     (reference) => reference.contextId === contextId,
   );
   if (!removed) return prompt;
-  const lead = before.slice(0, removed.start);
+  const originalLead = before.slice(0, removed.start);
   const tail = before.slice(before[removed.end] === " " ? removed.end + 1 : removed.end);
+  const lead = tail ? originalLead : originalLead.trimEnd();
   const offset =
     tail.trim() && prompt.endsWith(tail) && !(lead.trim() && prompt.startsWith(lead))
       ? prompt.length - tail.length
