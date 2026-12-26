@@ -1,0 +1,12 @@
+[data-composer-drawer-placement="below"] [data-composer-command-drawer="true"] {
+  padding-bottom: 0;
+}
+
+[data-composer-drawer-placement="below"] [data-composer-command-drawer="true"]::before {
+  border-radius: var(--radius-2xl);
+  mask-image: none;
+}
+
+[data-composer-drawer-placement="below"] [data-composer-command-drawer="true"] > div:has(> p) {
+  padding-bottom: calc(var(--spacing) * 3.5);
+}

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import "./composerCommandMenuPlacement.css";
 
 export type ComposerCommandMenuPosition =
   | {
