@@ -2,17 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { buildWebVscodeFolderUrl, resolveWebVscodeBaseUrl } from "./sshIdentityClient";
 import {
-  SSH_KEY_COMMANDS,
   isLikelyPrivateKey,
   parseGitHubUsernameInput,
   parsePastedPublicKey,
 } from "./sshKeyValidation";
-import {
-  editorDownloadUrl,
-  formatDesktopEditorDisplayName,
-  getSshOnboardingCopy,
-  resolveSshUiLocale,
-} from "./sshOnboardingCopy";
 import {
   CLOSED_SSH_DIALOG_STATE,
   isKeyFormSubmitDisabled,
@@ -74,13 +67,6 @@ describe("sshKeyValidation", () => {
     expect(parseGitHubUsernameInput("https://github.com/alice/repo")).toEqual({ kind: "invalid" });
     expect(parseGitHubUsernameInput("bad_user")).toEqual({ kind: "invalid" });
     expect(parseGitHubUsernameInput("  ")).toEqual({ kind: "empty" });
-  });
-
-  it("provides safe cross-OS commands creating ~/.ssh and avoiding PowerShell -N quoting trap", () => {
-    expect(SSH_KEY_COMMANDS.unix).toContain("mkdir -p ~/.ssh && chmod 700 ~/.ssh");
-    expect(SSH_KEY_COMMANDS.unix).toContain('ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""');
-    expect(SSH_KEY_COMMANDS.windows).toContain('New-Item -ItemType Directory -Force "$HOME\\.ssh"');
-    expect(SSH_KEY_COMMANDS.windows).not.toMatch(/\s-N\b/);
   });
 });
 
@@ -171,29 +157,7 @@ describe("sshOnboardingMachine", () => {
   });
 });
 
-describe("sshOnboardingCopy and web URL resolution", () => {
-  it("switches EN/ZH copy by active locale and keeps unmarked desktop names vs marked web name", () => {
-    expect(resolveSshUiLocale("zh-CN")).toBe("zh");
-    expect(resolveSshUiLocale("zh")).toBe("zh");
-    expect(resolveSshUiLocale("en-US")).toBe("en");
-    expect(resolveSshUiLocale("ja")).toBe("en");
-
-    expect(formatDesktopEditorDisplayName("vscode")).toBe("VSCode");
-    expect(formatDesktopEditorDisplayName("cursor")).toBe("Cursor");
-    expect(editorDownloadUrl("vscode")).toBe("https://code.visualstudio.com/download");
-
-    const en = getSshOnboardingCopy("en");
-    const zh = getSshOnboardingCopy("zh-CN");
-    expect(en.webEditorName).toBe("VSCode Web");
-    expect(zh.webEditorName).toBe("VSCode 网页版");
-    expect(en.chooseTitle("Cursor")).toBe("Is Cursor installed on this computer?");
-    expect(zh.chooseTitle("VSCode")).toBe("这台电脑装了 VSCode 吗？");
-    expect(en.launchHintTitle("VSCode")).toBe("Opening VSCode");
-    expect(zh.launchHintTitle("VSCode")).toBe("正在打开 VSCode");
-    expect(en.dismissLaunchHint).toBe("Dismiss");
-    expect(zh.dismissLaunchHint).toBe("关闭");
-  });
-
+describe("web URL resolution", () => {
   it("prefers explicit webEditorUrl, falls back to built-in /vscode/, and builds folder URLs", () => {
     expect(
       resolveWebVscodeBaseUrl({

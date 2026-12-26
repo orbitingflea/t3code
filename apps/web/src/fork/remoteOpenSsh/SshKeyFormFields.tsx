@@ -11,6 +11,29 @@ import { SSH_KEY_COMMANDS } from "./sshKeyValidation";
 import type { SshOnboardingCopy } from "./sshOnboardingCopy";
 import type { KeyFormState, SshOnboardingDialogEvent } from "./sshOnboardingMachine";
 
+function TabButton(props: {
+  readonly selected: boolean;
+  readonly label: string;
+  readonly className: string;
+  readonly activeClassName: string;
+  readonly onSelect: () => void;
+}) {
+  return (
+    <button
+      aria-selected={props.selected}
+      className={cn(
+        props.className,
+        props.selected ? props.activeClassName : "text-muted-foreground hover:text-foreground",
+      )}
+      role="tab"
+      type="button"
+      onClick={props.onSelect}
+    >
+      {props.label}
+    </button>
+  );
+}
+
 export function SshKeyFormFields({
   form,
   copy,
@@ -37,10 +60,7 @@ export function SshKeyFormFields({
     const wasDetected = prevPrivateKeyRef.current;
     prevPrivateKeyRef.current = form.privateKeyDetected;
     if (form.privateKeyDetected && !wasDetected) {
-      const slot = alertSlotRef.current;
-      if (slot && typeof slot.scrollIntoView === "function") {
-        slot.scrollIntoView({ block: "nearest" });
-      }
+      alertSlotRef.current?.scrollIntoView({ block: "nearest" });
     }
   }, [form.privateKeyDetected]);
 
@@ -141,40 +161,24 @@ export function SshKeyFormFields({
               className="inline-flex flex-wrap gap-1"
               role="tablist"
             >
-              <button
-                aria-selected={form.cmdOs === "unix"}
-                className={cn(
-                  "cursor-pointer rounded-md px-2 py-1 text-xs transition-colors",
-                  form.cmdOs === "unix"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                role="tab"
-                type="button"
-                onClick={() => {
-                  setCopiedCmd(false);
-                  dispatch({ type: "set-cmd-os", os: "unix" });
-                }}
-              >
-                {copy.cmdOsUnix}
-              </button>
-              <button
-                aria-selected={form.cmdOs === "windows"}
-                className={cn(
-                  "cursor-pointer rounded-md px-2 py-1 text-xs transition-colors",
-                  form.cmdOs === "windows"
-                    ? "bg-background font-medium text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                role="tab"
-                type="button"
-                onClick={() => {
-                  setCopiedCmd(false);
-                  dispatch({ type: "set-cmd-os", os: "windows" });
-                }}
-              >
-                {copy.cmdOsWindows}
-              </button>
+              {(
+                [
+                  ["unix", copy.cmdOsUnix],
+                  ["windows", copy.cmdOsWindows],
+                ] as const
+              ).map(([os, label]) => (
+                <TabButton
+                  key={os}
+                  selected={form.cmdOs === os}
+                  label={label}
+                  className="cursor-pointer rounded-md px-2 py-1 text-xs transition-colors"
+                  activeClassName="bg-background font-medium text-foreground shadow-xs"
+                  onSelect={() => {
+                    setCopiedCmd(false);
+                    dispatch({ type: "set-cmd-os", os });
+                  }}
+                />
+              ))}
             </div>
             <Button size="xs" variant="outline" onClick={handleCopyCommand}>
               {copiedCmd ? copy.copiedButton : copy.copyButton}
@@ -221,40 +225,24 @@ export function SshKeyFormFields({
         className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-0.5"
         role="tablist"
       >
-        <button
-          aria-selected={form.tab === "github"}
-          className={cn(
-            "min-h-8 cursor-pointer rounded-md px-2.5 text-sm font-medium transition-colors",
-            form.tab === "github"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-          role="tab"
-          type="button"
-          onClick={() => {
-            dispatch({ type: "set-tab", tab: "github" });
-            window.setTimeout(() => ghInputRef.current?.focus(), 0);
-          }}
-        >
-          {copy.tabGitHub}
-        </button>
-        <button
-          aria-selected={form.tab === "pubkey"}
-          className={cn(
-            "min-h-8 cursor-pointer rounded-md px-2.5 text-sm font-medium transition-colors",
-            form.tab === "pubkey"
-              ? "bg-background text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-          role="tab"
-          type="button"
-          onClick={() => {
-            dispatch({ type: "set-tab", tab: "pubkey" });
-            window.setTimeout(() => pkInputRef.current?.focus(), 0);
-          }}
-        >
-          {copy.tabPublicKey}
-        </button>
+        {(
+          [
+            ["github", copy.tabGitHub, ghInputRef],
+            ["pubkey", copy.tabPublicKey, pkInputRef],
+          ] as const
+        ).map(([tab, label, inputRef]) => (
+          <TabButton
+            key={tab}
+            selected={form.tab === tab}
+            label={label}
+            className="min-h-8 cursor-pointer rounded-md px-2.5 text-sm font-medium transition-colors"
+            activeClassName="bg-background text-foreground shadow-xs"
+            onSelect={() => {
+              dispatch({ type: "set-tab", tab });
+              window.setTimeout(() => inputRef.current?.focus(), 0);
+            }}
+          />
+        ))}
       </div>
 
       {form.tab === "github" ? (

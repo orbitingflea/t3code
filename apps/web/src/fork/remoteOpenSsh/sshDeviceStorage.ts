@@ -23,7 +23,7 @@ const PreferenceByEnvironmentSchema = Schema.Record(
 const EMPTY_BOOL_MAP: Readonly<Record<string, boolean>> = {};
 const EMPTY_PREF_MAP: Readonly<Record<string, RemoteEditorModePreference>> = {};
 
-function withoutKey<T>(map: Readonly<Record<string, T>>, key: string): Record<string, T> {
+export function withoutKey<T>(map: Readonly<Record<string, T>>, key: string): Record<string, T> {
   const next: Record<string, T> = {};
   for (const [entryKey, value] of Object.entries(map)) {
     if (entryKey !== key) {

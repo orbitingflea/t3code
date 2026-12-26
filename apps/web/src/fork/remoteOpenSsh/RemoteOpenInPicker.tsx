@@ -5,12 +5,9 @@ import { use, useRef, useState } from "react";
 import { ChevronDownIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
-import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "~/components/chat/OpenInPickerShortcut";
 import { ThreadDetailsControl } from "~/components/chat/ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-  THREAD_DETAILS_PANEL_ICON_CLASS,
-  THREAD_DETAILS_PANEL_LABEL_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "~/components/chat/threadDetailsPanelStyles";
@@ -34,8 +31,8 @@ import { type RemoteOpenState, useRemoteCapableEditors, useRemoteOpenHint } from
 import { useEnvironment } from "~/state/environments";
 
 import {
+  RemoteOpenPrimaryButton,
   RemoteOpenSshMenuItem,
-  RemoteOpenSshTouchControl,
   RemoteOpenSshWebMenuItem,
 } from "./RemoteOpenSshMenuItem";
 import { useRemoteOpenSshFlow } from "./useRemoteOpenSshFlow";
@@ -103,15 +100,19 @@ export function RemoteOpenInPicker({
   });
 
   const backgroundThread = use(BackgroundThreadContext);
+  const markFavoriteShortcut = enableShortcut && !backgroundThread;
   if (remoteSsh.isTouchWebOnly) {
     return (
       <>
-        <RemoteOpenSshTouchControl
+        <RemoteOpenPrimaryButton
           isPanel={isPanel}
           compact={compact}
           disabled={!openInCwd}
-          markFavoriteShortcut={enableShortcut && !backgroundThread}
-          onOpenWeb={() => remoteSsh.openWebEditor(false)}
+          markFavoriteShortcut={markFavoriteShortcut}
+          label={isPanel ? remoteSsh.openInWebLabel : remoteSsh.webEditorLabel}
+          Icon={remoteSsh.webPrimaryIcon}
+          iconClassName="text-foreground opacity-100"
+          onClick={() => remoteSsh.openWebEditor(false)}
         />
         {remoteSsh.dialogNode}
       </>
@@ -197,52 +198,10 @@ export function RemoteOpenInPicker({
   );
 
   const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
-  const primaryControl = (
-    <ThreadDetailsControl
-      aria-label={primaryControlLabel}
-      data-toolbar-control=""
-      size={isPanel ? "sm" : "xs"}
-      variant={isPanel ? "ghost" : "outline"}
-      part="primary"
-      panel={isPanel}
-      disabled={
-        remoteSsh.webEditorSelected ? !openInCwd : !preferredEditor || !openInCwd || !canOpenEditor
-      }
-      {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
-      onClick={() => {
-        const label = remoteSsh.webEditorSelected
-          ? remoteSsh.webEditorLabel
-          : preferredEditor
-            ? editorLabelForPlatform(preferredEditor, navigator.platform)
-            : "";
-        void remoteSsh.handleRemotePrimaryClick().then((opened) => {
-          if (opened && label) announce(gt`Opened in ${{ editor: label }}`);
-        });
-      }}
-    >
-      {primaryOption?.Icon ? (
-        <primaryOption.Icon
-          aria-hidden="true"
-          className={cn(
-            isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5",
-            getOpenInIconClass(primaryOption.kind),
-          )}
-        />
-      ) : isPanel ? (
-        <SquareArrowOutUpRightIcon aria-hidden="true" className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-      ) : null}
-      <span
-        className={cn(
-          compact
-            ? "sr-only"
-            : "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-          isPanel && cn("not-sr-only ml-0 min-w-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
-        )}
-      >
-        {primaryLabel}
-      </span>
-    </ThreadDetailsControl>
-  );
+  const PrimaryIcon = primaryOption?.Icon ?? (isPanel ? SquareArrowOutUpRightIcon : undefined);
+  const primaryIconClassName = primaryOption?.Icon
+    ? getOpenInIconClass(primaryOption.kind)
+    : undefined;
 
   return (
     <ActionGroup
@@ -252,7 +211,31 @@ export function RemoteOpenInPicker({
         ? { className: THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS, ref: panelAnchorRef }
         : {})}
     >
-      <SharedTooltipTrigger render={primaryControl} label={primaryControlLabel} />
+      <RemoteOpenPrimaryButton
+        isPanel={isPanel}
+        compact={compact}
+        part="primary"
+        label={primaryLabel}
+        tooltipLabel={primaryControlLabel}
+        {...(PrimaryIcon ? { Icon: PrimaryIcon } : {})}
+        {...(primaryIconClassName ? { iconClassName: primaryIconClassName } : {})}
+        disabled={
+          remoteSsh.webEditorSelected
+            ? !openInCwd
+            : !preferredEditor || !openInCwd || !canOpenEditor
+        }
+        markFavoriteShortcut={markFavoriteShortcut}
+        onClick={() => {
+          const label = remoteSsh.webEditorSelected
+            ? remoteSsh.webEditorLabel
+            : preferredEditor
+              ? editorLabelForPlatform(preferredEditor, navigator.platform)
+              : "";
+          void remoteSsh.handleRemotePrimaryClick().then((opened) => {
+            if (opened && label) announce(gt`Opened in ${{ editor: label }}`);
+          });
+        }}
+      />
       {isPanel ? (
         <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
       ) : (

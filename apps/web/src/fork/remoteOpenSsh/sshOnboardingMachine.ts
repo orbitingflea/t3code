@@ -92,10 +92,7 @@ function updateForm(
   state: SshOnboardingDialogState,
   updater: (form: KeyFormState) => KeyFormState,
 ): SshOnboardingDialogState {
-  if (state.kind === "add-key") {
-    return { ...state, form: updater(state.form) };
-  }
-  if (state.kind === "manage") {
+  if (state.kind === "add-key" || state.kind === "manage") {
     return { ...state, form: updater(state.form) };
   }
   return state;

@@ -23,9 +23,41 @@ import {
 } from "./sshOnboardingCopy";
 import {
   isKeyFormSubmitDisabled,
+  type KeyFormState,
   type SshOnboardingDialogEvent,
   type SshOnboardingDialogState,
 } from "./sshOnboardingMachine";
+
+function ChoiceRow(props: {
+  readonly slot: string;
+  readonly title: string;
+  readonly sub: string;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/60"
+      data-slot={props.slot}
+      type="button"
+      onClick={props.onClick}
+    >
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-sm font-semibold text-foreground">{props.title}</span>
+        <span className="text-xs text-muted-foreground">{props.sub}</span>
+      </span>
+      <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
+const getKeyFormSubmitMeta = (form: KeyFormState, copy: SshOnboardingCopy, idleLabel: string) => ({
+  noKey: form.tab === "github" && form.noKeyUser.length > 0,
+  submitLabel: form.submitting
+    ? form.tab === "github"
+      ? copy.fetchingKeys
+      : copy.savingKey
+    : idleLabel,
+});
 
 function formatIdentityRow(
   entry: SshIdentityEntry,
@@ -96,40 +128,18 @@ export function SshOnboardingDialog({
             </DialogHeader>
             <DialogPanel>
               <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                <button
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/60"
-                  data-slot="ssh-choose-desktop"
-                  type="button"
+                <ChoiceRow
+                  slot="ssh-choose-desktop"
+                  title={copy.chooseDesktopTitle(editorName)}
+                  sub={copy.chooseDesktopSub}
                   onClick={() => onPickDesktop?.(state.editorId)}
-                >
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-sm font-semibold text-foreground">
-                      {copy.chooseDesktopTitle(editorName)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{copy.chooseDesktopSub}</span>
-                  </span>
-                  <ChevronRightIcon
-                    aria-hidden="true"
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                </button>
-                <button
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/60"
-                  data-slot="ssh-choose-web"
-                  type="button"
+                />
+                <ChoiceRow
+                  slot="ssh-choose-web"
+                  title={copy.chooseWebTitle}
+                  sub={copy.chooseWebSub}
                   onClick={() => onPickWeb?.()}
-                >
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-sm font-semibold text-foreground">
-                      {copy.chooseWebTitle}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{copy.chooseWebSub}</span>
-                  </span>
-                  <ChevronRightIcon
-                    aria-hidden="true"
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                </button>
+                />
               </div>
             </DialogPanel>
             {downloadUrl !== null ? (
@@ -184,12 +194,7 @@ export function SshOnboardingDialog({
 
       case "add-key": {
         const { form } = state;
-        const noKey = form.tab === "github" && form.noKeyUser.length > 0;
-        const submitLabel = form.submitting
-          ? form.tab === "github"
-            ? copy.fetchingKeys
-            : copy.savingKey
-          : copy.saveAndOpen;
+        const { noKey, submitLabel } = getKeyFormSubmitMeta(form, copy, copy.saveAndOpen);
         return (
           <>
             <DialogHeader>
@@ -251,12 +256,7 @@ export function SshOnboardingDialog({
 
       case "manage": {
         const { form } = state;
-        const noKey = form.tab === "github" && form.noKeyUser.length > 0;
-        const submitLabel = form.submitting
-          ? form.tab === "github"
-            ? copy.fetchingKeys
-            : copy.savingKey
-          : copy.addButton;
+        const { noKey, submitLabel } = getKeyFormSubmitMeta(form, copy, copy.addButton);
 
         return (
           <>

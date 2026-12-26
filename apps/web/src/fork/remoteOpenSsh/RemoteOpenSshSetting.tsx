@@ -32,21 +32,32 @@ function formatServerTargetSource(kind: RemoteOpenTarget["kind"]): string {
   }
 }
 
-function RemoteOpenSshEnvironmentRow({
-  environmentId,
-  label,
-  serverDefault,
-  isPrimarySearchTarget,
-  showEnvironmentName,
-}: {
+interface SshEnvironmentRowProps {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly serverDefault: RemoteOpenTarget | undefined;
   readonly isPrimarySearchTarget: boolean;
   readonly showEnvironmentName: boolean;
-}) {
-  const copy = useSshOnboardingCopy();
+}
+
+function useSshRowIdentity(
+  props: SshEnvironmentRowProps,
+  settingId: "remote-open-ssh" | "remote-open-ssh-keys",
+  title: string,
+) {
   const setting = useSearchableSetting();
+  return props.isPrimarySearchTarget
+    ? {
+        ...setting(settingId),
+        title: props.showEnvironmentName ? `${props.label} (${title})` : title,
+      }
+    : { id: `${settingId}-${props.environmentId}`, title: `${props.label} (${title})` };
+}
+
+function RemoteOpenSshEnvironmentRow(
+  props: SshEnvironmentRowProps & { readonly serverDefault: RemoteOpenTarget | undefined },
+) {
+  const { environmentId, label, serverDefault, showEnvironmentName } = props;
+  const copy = useSshOnboardingCopy();
   const [override, setOverride] = useRemoteOpenSshOverride(environmentId);
   const remoteState = useRemoteOpenState(environmentId);
   const [editingDraft, setEditingDraft] = useState<string | null>(null);
@@ -76,17 +87,7 @@ function RemoteOpenSshEnvironmentRow({
           )
         : copy.settingsNoServerDefaultStatus;
 
-  const rowIdentity = isPrimarySearchTarget
-    ? {
-        ...setting("remote-open-ssh"),
-        title: showEnvironmentName
-          ? `${label} (${copy.settingsHostTitle})`
-          : copy.settingsHostTitle,
-      }
-    : {
-        id: `remote-open-ssh-${environmentId}`,
-        title: `${label} (${copy.settingsHostTitle})`,
-      };
+  const rowIdentity = useSshRowIdentity(props, "remote-open-ssh", copy.settingsHostTitle);
 
   return (
     <SettingsRow
@@ -148,32 +149,10 @@ function RemoteOpenSshEnvironmentRow({
   );
 }
 
-function RemoteOpenSshKeysRow({
-  environmentId,
-  label,
-  isPrimarySearchTarget,
-  showEnvironmentName,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly isPrimarySearchTarget: boolean;
-  readonly showEnvironmentName: boolean;
-}) {
+function RemoteOpenSshKeysRow(props: SshEnvironmentRowProps) {
   const copy = useSshOnboardingCopy();
-  const setting = useSearchableSetting();
-  const { openManageDialog, dialogNode } = useManageSshKeysDialog(environmentId);
-
-  const rowIdentity = isPrimarySearchTarget
-    ? {
-        ...setting("remote-open-ssh-keys"),
-        title: showEnvironmentName
-          ? `${label} (${copy.settingsKeysTitle})`
-          : copy.settingsKeysTitle,
-      }
-    : {
-        id: `remote-open-ssh-keys-${environmentId}`,
-        title: `${label} (${copy.settingsKeysTitle})`,
-      };
+  const { openManageDialog, dialogNode } = useManageSshKeysDialog(props.environmentId);
+  const rowIdentity = useSshRowIdentity(props, "remote-open-ssh-keys", copy.settingsKeysTitle);
 
   return (
     <>
