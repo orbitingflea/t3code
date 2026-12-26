@@ -18,18 +18,34 @@ const CACHE_TTL_MS = 5 * 60_000;
 
 type Budgets = ReadonlyArray<QuotaForecastBudgetSnapshot>;
 
+const ISO_TIMESTAMP_WITH_OFFSET_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function parseIsoTimestampMs(value: string): number {
+  return ISO_TIMESTAMP_WITH_OFFSET_RE.test(value) ? Date.parse(value) : Number.NaN;
+}
+
 const hasValidDates = Schema.makeFilter(
   (
     budget: Pick<
       QuotaForecastBudgetSnapshot,
-      "periodStartAt" | "periodEndAt" | "forecastEndAt" | "refills"
+      "periodStartAt" | "periodEndAt" | "forecastEndAt" | "checkedAt" | "refills"
     >,
-  ) =>
-    Date.parse(budget.periodStartAt) < Date.parse(budget.periodEndAt) &&
-    Date.parse(budget.periodEndAt) <= Date.parse(budget.forecastEndAt ?? budget.periodEndAt) &&
-    (budget.refills ?? []).every((refill) => Number.isFinite(Date.parse(refill.at))),
+  ) => {
+    const startMs = parseIsoTimestampMs(budget.periodStartAt);
+    const endMs = parseIsoTimestampMs(budget.periodEndAt);
+    const forecastEndMs =
+      budget.forecastEndAt === undefined ? endMs : parseIsoTimestampMs(budget.forecastEndAt);
+    return (
+      startMs < endMs &&
+      endMs <= forecastEndMs &&
+      Number.isFinite(parseIsoTimestampMs(budget.checkedAt)) &&
+      (budget.refills ?? []).every((refill) => Number.isFinite(parseIsoTimestampMs(refill.at)))
+    );
+  },
   {
-    expected: "valid dates, and a billing period that ends after it starts and by the forecast end",
+    expected:
+      "valid ISO timestamps with time zones, and a billing period that ends after it starts and by the forecast end",
   },
 );
 
