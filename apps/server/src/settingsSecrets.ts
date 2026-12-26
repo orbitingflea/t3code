@@ -25,6 +25,7 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+import { definition as bitbucketDataCenterDefinition } from "@t3tools/source-control-bitbucket-data-center/shared/definition";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -303,6 +304,11 @@ const providerSecretDestinations = new Map<string, readonly [secret: string, url
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
 ]);
 
+/** Per source-control host kind, the settings field holding a secret and the one naming where it is sent. */
+const sourceControlHostSecretDestinations = new Map<string, readonly [secret: string, url: string]>(
+  [[bitbucketDataCenterDefinition.kind, ["accessToken", "serverUrl"]]],
+);
+
 /**
  * `next` with a kept secret cleared when the address it is sent to changed: a saved secret goes
  * only to the address it was saved for. A newly entered secret stays.
@@ -313,6 +319,7 @@ export function withoutRedirectedSecrets(
 ): ServerSettings {
   const kept = (secret: unknown, saved: unknown) =>
     secret === SECRET_REDACTED ||
+    (typeof secret === "string" && secret !== "" && secret === saved) ||
     (isSecretReference(secret) &&
       isSecretReference(saved) &&
       secret.provider === saved.provider &&
@@ -349,6 +356,17 @@ export function withoutRedirectedSecrets(
         ];
       }),
     ) as ServerSettings["providerInstances"],
+    sourceControlHosts: Object.fromEntries(
+      Object.entries(next.sourceControlHosts).map(([kind, fields]) => {
+        const destinationFields = sourceControlHostSecretDestinations.get(kind);
+        return [
+          kind,
+          destinationFields !== undefined
+            ? rebound(fields, current.sourceControlHosts[kind], ...destinationFields)
+            : fields,
+        ];
+      }),
+    ) as ServerSettings["sourceControlHosts"],
     usageLimitSources: Object.fromEntries(
       Object.entries(next.usageLimitSources).map(([id, source]) => [
         id,
