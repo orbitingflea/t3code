@@ -1,4 +1,3 @@
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { SourceControlProviderInfo } from "@t3tools/contracts/sourceControl";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
@@ -24,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { definition, settings as settingsSchema } from "../shared/definition.ts";
+import { definition, normalizeBaseUrl, settings as settingsSchema } from "../shared/definition.ts";
 import {
   parseHttpClonePath,
   parseTwoSegmentPath,
@@ -143,16 +142,6 @@ export class BitbucketDataCenterApi extends Context.Service<
     ) => Effect.Effect<SourceControlProviderInfo | null, BitbucketDataCenterError>;
   }
 >()("@t3tools/source-control-bitbucket-data-center/server/BitbucketDataCenterApi") {}
-
-/** The server URL as saved, tolerating a missing scheme and trailing slashes. */
-function normalizeBaseUrl(value: string): string | null {
-  const written = trimAsciiWhitespace(value);
-  if (written === "") return null;
-  const url = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//iu.test(written) ? written : `https://${written}`);
-  return url?.protocol === "https:" || url?.protocol === "http:"
-    ? `${url.origin}${url.pathname.replace(/\/+$/u, "")}`
-    : null;
-}
 
 const decodeUserName = Option.liftThrowable(decodeURIComponent);
 
