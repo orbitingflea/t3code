@@ -75,6 +75,13 @@ export function parseBlockedPorts(raw: string | undefined): ReadonlySet<number> 
   return blocked;
 }
 
+export function isBuiltinProxyPath(path: string): boolean {
+  const normalized = path.toLowerCase();
+  return [PORT_PROXY_PREFIX, WEB_VSCODE_PREFIX].some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
+}
+
 export function parsePortProxyRequest(rawUrl: string): PortProxyRoute {
   const { rawPath, rawSearch } = splitRawUrl(rawUrl);
   const prefixWithSlash = `${PORT_PROXY_PREFIX}/`;

@@ -73,6 +73,7 @@ import {
   isUtf16ByteOrderMark,
   readPinnedFilePage,
 } from "./fork/filePagePolicy.ts";
+import { isBuiltinProxyPath } from "./fork/builtinProxy/proxyPolicy.ts";
 import { spaFrameHeaders } from "./fork/sameOriginFrame.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -683,6 +684,7 @@ export const layerBrowserApiCors = Layer.unwrap(
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
+          if (request.method === "OPTIONS" && isBuiltinProxyPath(path ?? "")) return httpEffect;
           if (!withDevCors) return withWildcardCors;
           // The browser extension authenticates with DPoP, never cookies, so it gets the
           // non-credentialed wildcard a packaged server gives every origin.
