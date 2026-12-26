@@ -1,8 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- one scan reads thousands of /proc files, which is several times cheaper synchronously, and statfs has no Effect API.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import type { HostMonitorMount } from "@t3tools/contracts/fork/hostMonitor";
 import * as Effect from "effect/Effect";
@@ -29,8 +31,8 @@ const monotonicMs = Effect.clockWith((clock) =>
   Effect.sync(() => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n)),
 );
 const PROCESS_BATCH_SIZE = 64;
-const MOUNT_PROBE_TIMEOUT = "1 second";
-const MAX_HUNG_PROBES = 2;
+const MOUNT_PROBE_TIMEOUT_MS = 1_000;
+const MAX_NODE_PROBES = 2;
 
 export interface HostSampler {
   readonly vitals: Effect.Effect<VitalsSample>;
@@ -45,18 +47,33 @@ function readText(path: string): string {
   }
 }
 
-async function statMount(entry: MountEntry): Promise<HostMonitorMount | null> {
-  // Containers bind single files such as `/etc/hosts` from the host disk.
-  if (!(await NodeFSP.stat(entry.mountPoint)).isDirectory()) return null;
-  const stats = await NodeFSP.statfs(entry.mountPoint);
-  if (stats.blocks === 0) return null;
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+async function isolatedStatfs(path: string) {
+  const { stdout } = await execFile("stat", ["-f", "-c", "%S %b %f %a", "--", path], {
+    timeout: MOUNT_PROBE_TIMEOUT_MS,
+    killSignal: "SIGKILL",
+  });
+  const [bsize, blocks, bfree, bavail] = stdout.trim().split(/\s+/);
   return {
-    mountPoint: entry.mountPoint,
-    device: entry.device,
-    totalBytes: stats.blocks * stats.bsize,
-    freeBytes: stats.bavail * stats.bsize,
-    usedBytes: (stats.blocks - stats.bfree) * stats.bsize,
+    bsize: Number(bsize),
+    blocks: Number(blocks),
+    bfree: Number(bfree),
+    bavail: Number(bavail),
   };
+}
+
+async function statMount(entry: MountEntry, isolated: boolean): Promise<HostMonitorMount | null> {
+  const path = `${entry.mountPoint}/`;
+  const { blocks, bsize, bfree, bavail } = isolated
+    ? await isolatedStatfs(path)
+    : await NodeFSP.statfs(path);
+  const totalBytes = blocks * bsize;
+  const freeBytes = bavail > bfree ? 0 : Math.max(0, bavail * bsize);
+  const usedBytes = Math.max(0, (blocks - bfree) * bsize);
+  if (totalBytes <= 0 || ![totalBytes, freeBytes, usedBytes].every(Number.isSafeInteger))
+    return null;
+  return { mountPoint: entry.mountPoint, device: entry.device, totalBytes, freeBytes, usedBytes };
 }
 
 /** Hung probes cannot be cancelled and each holds one of Node's four default libuv threads. */
@@ -66,13 +83,13 @@ function makeMountReader() {
     const mounts = new Map<string, HostMonitorMount>();
     for (const entry of entries) {
       if (mounts.has(entry.deviceId) || probing.has(entry.deviceId)) continue;
-      if (probing.size >= MAX_HUNG_PROBES) break;
+      const isolated = probing.size >= MAX_NODE_PROBES;
       probing.add(entry.deviceId);
       const mount = yield* Effect.promise(() =>
-        statMount(entry)
+        statMount(entry, isolated)
           .catch(() => null)
           .finally(() => probing.delete(entry.deviceId)),
-      ).pipe(Effect.timeoutOption(MOUNT_PROBE_TIMEOUT), Effect.map(Option.getOrNull));
+      ).pipe(Effect.timeoutOption(MOUNT_PROBE_TIMEOUT_MS), Effect.map(Option.getOrNull));
       if (mount !== null) mounts.set(entry.deviceId, mount);
     }
     return [...mounts.values()].toSorted((left, right) =>

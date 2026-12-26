@@ -141,22 +141,14 @@ export function parseProcDiskstats(text: string): ReadonlyMap<string, DiskTotals
 
 const PF_KTHREAD = 0x00200000;
 
-export interface PidStat {
-  readonly name: string;
-  readonly ppid: number;
-  readonly isKernelThread: boolean;
-  readonly cpuTicks: number;
-  readonly childrenCpuTicks: number;
-  readonly startTimeTicks: string;
-}
-
-export function parseProcPidStat(text: string): PidStat | null {
+export function parseProcPidStat(text: string) {
   // `comm` may hold spaces and parentheses, so it spans the first `(` to the last `)`.
   const open = text.indexOf("(");
   const close = text.lastIndexOf(")");
+  if (open === -1 || close <= open) return null;
   const fields = text.slice(close + 2).split(" ");
   const startTimeTicks = fields[19];
-  if (open === -1 || startTimeTicks === undefined) return null;
+  if (startTimeTicks === undefined) return null;
   return {
     name: text.slice(open + 1, close),
     ppid: Number(fields[1]),
@@ -167,12 +159,7 @@ export function parseProcPidStat(text: string): PidStat | null {
   };
 }
 
-export interface PidStatus {
-  readonly uid: number | null;
-  readonly rssBytes: number;
-}
-
-export function parseProcPidStatus(text: string): PidStatus {
+export function parseProcPidStatus(text: string) {
   const uid = /^Uid:\s+(\d+)/m.exec(text)?.[1];
   return {
     uid: uid === undefined ? null : Number(uid),

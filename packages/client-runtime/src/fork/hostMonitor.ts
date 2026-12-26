@@ -3,15 +3,18 @@ import type {
   HostMonitorMetricTriplet,
   HostMonitorMode,
   HostMonitorProcess,
-  HostMonitorSnapshot,
 } from "@t3tools/contracts/fork/hostMonitor";
+
+import { formatCgroupLabels, splitCommandDisplay } from "./hostMonitorLabels.ts";
+
+export { splitCommandDisplay };
 
 export type ProcessSortBy = "cpu" | "memory" | "uptime" | "pid" | "name";
 export type SortDirection = "asc" | "desc";
 export type ProcessGroupMode = "processes" | "programs" | "cgroups";
 
 /** `cpu` is `null` until the server has two samples of the process. */
-export interface ProcessMetrics {
+interface ProcessMetrics {
   readonly cpu: number | null;
   readonly rss: number;
 }
@@ -55,35 +58,32 @@ export interface ProcessGroupRow {
 
 export type ProcessTableItem = ProcessGroupRow | ProcessLeafRow;
 
-export interface ProcessListOptions {
+interface ProcessListOptions {
   readonly sortBy: ProcessSortBy;
   readonly sortDir: SortDirection;
   readonly searchQuery: string;
 }
 
-export interface GroupedProcessListOptions {
+interface GroupedProcessListOptions extends ProcessListOptions {
   readonly groupBy: Exclude<ProcessGroupMode, "processes">;
-  readonly sortBy: ProcessSortBy;
-  readonly sortDir: SortDirection;
-  readonly searchQuery: string;
   readonly expandedGroupKeys: ReadonlySet<string>;
   readonly cgroups: ReadonlyArray<HostMonitorCgroup>;
   readonly mode: HostMonitorMode;
 }
 
-export interface GroupedProcessList {
+interface GroupedProcessList {
   readonly items: ReadonlyArray<ProcessTableItem>;
   readonly groupCount: number;
 }
 
-export interface FocusedTreeOptions {
+interface FocusedTreeOptions {
   readonly targetKey: string;
   readonly sortBy: ProcessSortBy;
   readonly sortDir: SortDirection;
   readonly collapsedKeys: ReadonlySet<string>;
 }
 
-export interface FocusedProcessTree {
+interface FocusedProcessTree {
   readonly rows: ReadonlyArray<ProcessLeafRow>;
   readonly target: ProcessNode | null;
   readonly totalCount: number;
@@ -96,115 +96,15 @@ export function metricValue(
   return triplet?.[mode] ?? null;
 }
 
-export interface CommandDisplay {
-  readonly program: string;
-  readonly args: string;
-}
+const programs = new WeakMap<HostMonitorProcess, string>();
 
-function pathBasename(path: string): string {
-  return path.split("/").findLast((segment) => segment.length > 0) ?? path;
-}
-
-function basenameSegmentStart(path: string): number {
-  let end = path.length;
-  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
-  return path.lastIndexOf("/", end - 1) + 1;
-}
-
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code <= 0x7f) {
-      bytes += 1;
-    } else if (code <= 0x7ff) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-      bytes += 4;
-      index += 1;
-    } else {
-      bytes += 3;
-    }
+function programName(process: HostMonitorProcess): string {
+  let program = programs.get(process);
+  if (program === undefined) {
+    program = splitCommandDisplay(process.command, process.name).program;
+    programs.set(process, program);
   }
-  return bytes;
-}
-
-function matchesComm(basename: string, comm: string, commTruncated: boolean): boolean {
-  if (comm === "") return false;
-  if (basename === comm) return true;
-  // Linux /proc/<pid>/stat truncates comm to 15 UTF-8 bytes.
-  return commTruncated && basename.startsWith(comm);
-}
-
-function stopsPathScan(token: string): boolean {
-  return (
-    token.startsWith("/") ||
-    token.startsWith("./") ||
-    token.startsWith("../") ||
-    token.includes("://") ||
-    (token.startsWith("-") && token.length > 1) ||
-    (token.includes("=") && !token.includes("/"))
-  );
-}
-
-/** The executable's basename and its arguments, read from the command line when it has one. */
-export function splitCommandDisplay(command: string, fallbackName: string): CommandDisplay {
-  const trimmed = command.trim();
-  if (trimmed === "") return { program: fallbackName, args: "" };
-  const trimmedComm = fallbackName.trim();
-  if (trimmedComm !== "" && trimmed === trimmedComm) return { program: trimmed, args: "" };
-  if (trimmed.startsWith("[")) {
-    const close = trimmed.indexOf("]");
-    if (close > 0) {
-      return { program: trimmed.slice(0, close + 1), args: trimmed.slice(close + 1).trim() };
-    }
-  }
-
-  // Keep raw fallbackName (including any trailing space) so a 15-byte Linux comm like
-  // "My Application " still requires the space and following word in the executable basename.
-  const comm = trimmedComm === "" ? "" : fallbackName;
-  const commTruncated = comm !== "" && utf8ByteLength(comm) === 15;
-  const firstMatch = /^\S+/.exec(trimmed)!;
-  const firstToken = firstMatch[0];
-
-  if (!firstToken.includes("/")) {
-    if (comm !== "" && trimmed.startsWith(comm)) {
-      if (/\s/.test(trimmed[comm.length]!)) {
-        return { program: comm.trimEnd(), args: trimmed.slice(comm.length).trim() };
-      }
-      if (commTruncated) {
-        const restSpace = trimmed.slice(comm.length).search(/\s/);
-        const end = restSpace === -1 ? trimmed.length : comm.length + restSpace;
-        return { program: trimmed.slice(0, end), args: trimmed.slice(end).trim() };
-      }
-    }
-    return { program: firstToken, args: trimmed.slice(firstToken.length).trim() };
-  }
-
-  let matchedSegmentStart = -1;
-  let matchedEnd: number | null = null;
-  let tokenIndex = 0;
-  for (const match of trimmed.matchAll(/\S+/g)) {
-    const token = match[0];
-    const end = match.index + token.length;
-    if (tokenIndex > 0 && stopsPathScan(token)) break;
-    const candidate = trimmed.slice(0, end);
-    const segmentStart = basenameSegmentStart(candidate);
-    if (
-      segmentStart > matchedSegmentStart &&
-      matchesComm(pathBasename(candidate), comm, commTruncated)
-    ) {
-      matchedSegmentStart = segmentStart;
-      matchedEnd = end;
-    }
-    tokenIndex += 1;
-  }
-
-  const end = matchedEnd ?? firstToken.length;
-  return {
-    program: pathBasename(trimmed.slice(0, end)),
-    args: trimmed.slice(end).trim(),
-  };
+  return program;
 }
 
 function processRowKey(process: Pick<HostMonitorProcess, "pid" | "startTimeTicks">) {
@@ -292,14 +192,7 @@ export function buildProcessTree(
     if (parent) parent.children.push(node);
     else roots.push(node);
   }
-  const postOrder: MutableNode[] = [];
-  const stack = [...roots];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    postOrder.push(node);
-    stack.push(...node.children);
-  }
-  for (const node of [...postOrder].reverse()) {
+  for (const node of collectAllNodes(roots).reverse()) {
     for (const child of node.children) {
       node.subtree = addMetrics(node.subtree, child.subtree);
       node.descendantCount += 1 + child.descendantCount;
@@ -333,9 +226,8 @@ function compareNodes(
   if (sortBy === "pid") return sign * (left.process.pid - right.process.pid);
   if (sortBy === "name") {
     const byName =
-      splitCommandDisplay(left.process.command, left.process.name).program.localeCompare(
-        splitCommandDisplay(right.process.command, right.process.name).program,
-      ) || left.process.command.localeCompare(right.process.command);
+      programName(left.process).localeCompare(programName(right.process)) ||
+      left.process.command.localeCompare(right.process.command);
     return byName === 0 ? left.process.pid - right.process.pid : sign * byName;
   }
   if (sortBy === "uptime") {
@@ -368,8 +260,10 @@ function matchesQuery(process: HostMonitorProcess, query: string): boolean {
   );
 }
 
-function collectAllNodes(forest: ReadonlyArray<ProcessNode>): ProcessNode[] {
-  const all: ProcessNode[] = [];
+function collectAllNodes<T extends { readonly children: ReadonlyArray<T> }>(
+  forest: ReadonlyArray<T>,
+): T[] {
+  const all: T[] = [];
   const stack = [...forest];
   while (stack.length > 0) {
     const node = stack.pop()!;
@@ -402,86 +296,15 @@ export function flattenProcessList(
   const all = collectAllNodes(forest).filter(
     (node) => query === "" || matchesQuery(node.process, query),
   );
-  return [...all]
+  return all
     .sort((left, right) => compareNodes(left, right, options.sortBy, options.sortDir, false))
     .map((node) => toFlatLeafRow(node, 0));
-}
-
-function cgroupSegments(path: string): ReadonlyArray<string> {
-  if (path === "/") return ["/"];
-  const parts = path.split("/").filter((segment) => segment.length > 0);
-  return parts.length > 0 ? parts : ["/"];
-}
-
-function isSystemdUnitSegment(segment: string): boolean {
-  return segment.endsWith(".scope") || segment.endsWith(".service") || segment.endsWith(".slice");
-}
-
-function initialCgroupLabelDepth(segments: ReadonlyArray<string>): number {
-  if (segments.length < 2) return 1;
-  const leaf = segments.at(-1)!;
-  const parent = segments.at(-2)!;
-  if (!isSystemdUnitSegment(leaf) && (parent.endsWith(".scope") || parent.endsWith(".service"))) {
-    return 2;
-  }
-  return 1;
-}
-
-/** Shortens cgroup paths to their leaf segment (plus parent unit for delegated sub-cgroups), adding ancestors only to break collisions. */
-export function formatCgroupLabels(paths: ReadonlyArray<string>): Map<string, string> {
-  const uniquePaths = [...new Set(paths)];
-  const segmentsByPath = new Map<string, ReadonlyArray<string>>();
-  const depthByPath = new Map<string, number>();
-  const labels = new Map<string, string>();
-
-  for (const path of uniquePaths) {
-    const segments = cgroupSegments(path);
-    const initialDepth = initialCgroupLabelDepth(segments);
-    segmentsByPath.set(path, segments);
-    depthByPath.set(path, initialDepth);
-    labels.set(path, segments.slice(-initialDepth).join("/"));
-  }
-
-  for (;;) {
-    const buckets = new Map<string, string[]>();
-    for (const path of uniquePaths) {
-      const label = labels.get(path)!;
-      const list = buckets.get(label);
-      if (list === undefined) buckets.set(label, [path]);
-      else list.push(path);
-    }
-
-    let progressed = false;
-    for (const colliding of buckets.values()) {
-      if (colliding.length < 2) continue;
-      let widenedAny = false;
-      for (const path of colliding) {
-        const segments = segmentsByPath.get(path)!;
-        const depth = depthByPath.get(path)!;
-        if (depth < segments.length) {
-          const nextDepth = depth + 1;
-          depthByPath.set(path, nextDepth);
-          labels.set(path, segments.slice(-nextDepth).join("/"));
-          widenedAny = true;
-          progressed = true;
-        }
-      }
-      if (!widenedAny) {
-        for (const path of colliding) {
-          labels.set(path, path);
-        }
-      }
-    }
-    if (!progressed) break;
-  }
-
-  return labels;
 }
 
 function summarizeTopPrograms(nodes: ReadonlyArray<ProcessNode>, limit = 3): string {
   const counts = new Map<string, { count: number; rss: number; cpu: number }>();
   for (const node of nodes) {
-    const program = splitCommandDisplay(node.process.command, node.process.name).program;
+    const program = programName(node.process);
     const existing = counts.get(program);
     if (existing === undefined) {
       counts.set(program, { count: 1, rss: node.self.rss, cpu: node.self.cpu ?? 0 });
@@ -595,7 +418,7 @@ export function flattenGroupedProcessList(
     let key: string;
     let rawValue: string | null;
     if (options.groupBy === "programs") {
-      const program = splitCommandDisplay(node.process.command, node.process.name).program;
+      const program = programName(node.process);
       key = `program:${program}`;
       rawValue = program;
     } else {
@@ -775,30 +598,4 @@ export function pressureLevel(fraction: number | null): "normal" | "warning" | "
   if (pct >= 90) return "critical";
   if (pct >= 75) return "warning";
   return "normal";
-}
-
-export interface SnapshotReceipt {
-  readonly version: number;
-  readonly sampledAt: number;
-  readonly receivedAt: number;
-}
-
-/** Keeps a snapshot's browser arrival time across `unchanged` polls and cloned objects. */
-export function resolveSnapshotReceivedAt(
-  previous: SnapshotReceipt | null,
-  snapshot: Pick<HostMonitorSnapshot, "version" | "sampledAt">,
-  observedAt: number,
-): SnapshotReceipt {
-  if (
-    previous !== null &&
-    previous.version === snapshot.version &&
-    previous.sampledAt === snapshot.sampledAt
-  ) {
-    return previous;
-  }
-  return {
-    version: snapshot.version,
-    sampledAt: snapshot.sampledAt,
-    receivedAt: observedAt,
-  };
 }
