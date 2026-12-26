@@ -205,7 +205,7 @@ export function ScheduledTaskBranchScreen() {
         title={{ text: m(msg("Base branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={12} paddingBottom={24}>
+      <ScrollPage lazy paddingTop={12} paddingBottom={24}>
         <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
           <GroupedSection
             footer={m(msg("Fetches the base branch and starts the worktree from its remote."))}

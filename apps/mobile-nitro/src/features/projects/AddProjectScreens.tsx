@@ -53,7 +53,6 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
@@ -68,6 +67,7 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
+import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -341,6 +341,7 @@ export function AddProjectRepositoryScreen() {
       setError(failureMessage(result));
       return;
     }
+    if (!navigation.isFocused()) return;
     navigation.push("AddProjectDestination", {
       environmentId: environment.environmentId,
       remoteUrl: getDefaultCloneUrl(result.value),
@@ -539,7 +540,6 @@ function LocalFolderScreen(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
-  const focused = useIsFocused();
   const environment = useEnvironmentFromParam(workspace?.environmentId ?? props.environmentId);
   const canCreate = useEnvironmentScope(
     environment?.environmentId ?? null,
@@ -596,7 +596,7 @@ function LocalFolderScreen(props: {
       setSubmitting(false);
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else if (focused) {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
       }
       return;
@@ -628,7 +628,7 @@ function LocalFolderScreen(props: {
     const project = await waitForProject({ environmentId: environment.environmentId, projectId });
     setSubmitting(false);
     if (project === null) {
-      alert(mNow(msg("Project added")), mNow(NOT_ARRIVED_MESSAGE));
+      if (navigation.isFocused()) alert(mNow(msg("Project added")), mNow(NOT_ARRIVED_MESSAGE));
       return;
     }
     openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
@@ -746,7 +746,21 @@ export function AddProjectDestinationScreen() {
     dismissKeyboard();
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
-      if (!handoff) return;
+      if (!handoff || !navigation.isFocused()) return;
+      const outboxWaiting = appAtomRegistry
+        .get(threadOutboxAtom)
+        .some(
+          (entry) =>
+            entry.environmentId === handoff.environmentId && entry.threadId === handoff.threadId,
+        );
+      if (outboxWaiting) {
+        setError(
+          mNow(
+            msg("A message is still waiting to send from this device. Send or discard it first."),
+          ),
+        );
+        return;
+      }
       const result = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,
@@ -763,9 +777,8 @@ export function AddProjectDestinationScreen() {
       );
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else {
-        navigation.goBack();
-        if (handoff.turnItemId === undefined) navigation.goBack();
+      } else if (navigation.isFocused()) {
+        navigation.pop(handoff.turnItemId === undefined ? 2 : 1);
       }
     };
     if (clonedProject !== null && handoff) {

@@ -318,7 +318,12 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
-  const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
+  const settled = sections.every(
+    ({ environment, snapshot, error }) =>
+      (!environment.connected && !environment.connecting) || snapshot !== null || error !== null,
+  );
+  const hasConnected = environments.some((environment) => environment.connected);
+  const hasError = sections.some(({ snapshot, error }) => snapshot === null && error !== null);
   const opening =
     TAB_ORDER.find((candidate) =>
       withRuns.some(
@@ -342,15 +347,19 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
-      {withRuns.length === 0 && settled ? (
+      {withRuns.length === 0 && settled && !hasError ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"
-          title={m(msg("No workflow runs yet"))}
-          detail={m(
-            msg(
-              "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
-            ),
-          )}
+          title={hasConnected ? m(msg("No workflow runs yet")) : m(msg("No environment connected"))}
+          detail={
+            hasConnected
+              ? m(
+                  msg(
+                    "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
+                  ),
+                )
+              : m(msg("Connect an environment to see its workflow runs."))
+          }
         />
       ) : (
         <ScrollPage paddingBottom={listBottomPadding}>
