@@ -1244,6 +1244,7 @@ describe("LiveVoiceSessionController", () => {
           },
           interrupt: (reason) => {
             interrupts += 1;
+            onStateChange({ status: "idle", usesSystemVoice: false });
             const resolve = activeResolve;
             activeResolve = null;
             resolve?.({
@@ -1377,7 +1378,55 @@ describe("LiveVoiceSessionController", () => {
       vi.useRealTimers();
     }
 
-    await h.controller.hangUp();
-    expect(h.controller.getSnapshot().phase).toBe("idle");
+    // Hanging up during assistant playback clears assistantPlayback immediately while draining without resuming a gated mic.
+    const hangUpUtteranceId = SpokenCallUtteranceId.make("utt-hang-up");
+    callbacks.onPlay?.({
+      utteranceId: hangUpUtteranceId,
+      text: "Closing reply.",
+      sentences: ["Closing reply."],
+    });
+    pauseMicWhileSpeaking = true;
+    callbacks.playbackState?.({
+      status: "speaking",
+      usesSystemVoice: false,
+    });
+    expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
+
+    const startsBeforeHangUp = h.captureStarts();
+    const hangUpSnapshots: Array<{
+      readonly hangingUp: boolean;
+      readonly assistantPlayback: string;
+    }> = [];
+    const unsubscribe = h.controller.subscribe(() => {
+      const snap = h.controller.getSnapshot();
+      hangUpSnapshots.push({
+        hangingUp: snap.hangingUp,
+        assistantPlayback: snap.assistantPlayback,
+      });
+    });
+    const hangUpPromise = h.controller.hangUp();
+    unsubscribe();
+
+    expect(h.controller.getSnapshot()).toMatchObject({
+      hangingUp: true,
+      assistantPlayback: "idle",
+    });
+    expect(
+      hangUpSnapshots.some((snap) => snap.hangingUp && snap.assistantPlayback !== "idle"),
+    ).toBe(false);
+    expect(h.captureStarts()).toBe(startsBeforeHangUp);
+
+    await hangUpPromise;
+    expect(h.controller.getSnapshot()).toMatchObject({
+      phase: "idle",
+      hangingUp: false,
+      assistantPlayback: "idle",
+    });
+    expect(playbackReports.at(-1)).toMatchObject({
+      utteranceId: hangUpUtteranceId,
+      outcome: "interrupted",
+      spokenSentenceCount: 0,
+      interruptReason: "hang_up",
+    });
   });
 });

@@ -177,6 +177,7 @@ export class LiveVoiceSpokenCall<Target> {
   }
 
   dispose(): void {
+    const hadStatus = this.status !== "idle";
     this.generation += 1;
     const pendingId = this.activeUtteranceId;
     this.activeUtteranceId = null;
@@ -194,6 +195,7 @@ export class LiveVoiceSpokenCall<Target> {
     this.bridge?.dispose();
     this.bridge = null;
     this.resetState();
+    if (hadStatus) this.host.onStateChange();
   }
 
   private resetState(): void {
