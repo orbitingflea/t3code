@@ -227,8 +227,11 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:");
 });
 
+const cancelVoice = vi.fn();
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: cancelVoice },
+}));
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
@@ -286,10 +289,13 @@ it("keeps a queued message's existing mention when the run starts during the edi
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
+  const editKey = composerDraftKey(target);
   const revised = `${text} and summarize`;
-  setComposerDraftText(composerDraftKey(target), revised);
+  setComposerDraftText(editKey, revised);
+  cancelVoice.mockClear();
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
 
+  expect(cancelVoice).toHaveBeenCalledWith(editKey);
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
+import { useLiveVoiceTargetFocused } from "./liveVoiceFollow.ts";
 import { liveVoiceSession, useLiveVoiceSession } from "./liveVoiceSession.ts";
 import { liveVoiceStatusLabel } from "./liveVoiceStatus.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
@@ -54,15 +55,10 @@ function useDictationPill(): VoicePill | null {
 /** A live voice conversation whose thread is off screen; its cancel button hangs up. */
 function useLiveVoicePill(): VoicePill | null {
   const snapshot = useLiveVoiceSession();
-  const { focusedOwners } = useGlobalVoiceInput();
-  const m = useMessages();
   const { target, phase } = snapshot;
-  if (
-    phase === "idle" ||
-    snapshot.hangingUp ||
-    target === null ||
-    focusedOwners.has(target.ownerKey)
-  ) {
+  const targetFocused = useLiveVoiceTargetFocused(target?.ownerKey ?? null);
+  const m = useMessages();
+  if (phase === "idle" || snapshot.hangingUp || target === null || targetFocused) {
     return null;
   }
   const failed = phase === "error";
