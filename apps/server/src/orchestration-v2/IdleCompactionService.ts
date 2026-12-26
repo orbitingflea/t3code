@@ -10,7 +10,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import {
-  idleCompactionAwaitedCapture,
   idleCompactionCopyWait,
   idleCompactionHeld,
   idleCompactionMessageId,
@@ -169,10 +168,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
-        if (
-          !latestRun?.checkpointId &&
-          (yield* idleCompactionAwaitedCapture(orchestrator, policy, threadId))
-        )
+        if (!latestRun?.checkpointId && (yield* orchestrator.awaitLatestRunCapture(threadId)))
           continue;
         // Dispatch treats the run as busy until its turn-end capture commits, and that commit
         // reports the run again, with its checkpoint, before the capture effect settles.

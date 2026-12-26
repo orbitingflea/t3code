@@ -22,7 +22,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { OrchestratorV2 } from "../../orchestration-v2/Orchestrator.ts";
 import type { LastUserInput } from "./lastUserInput.ts";
 
 /**
@@ -178,20 +177,6 @@ export const lastUserInputForPolicy = (
   policy.driver === "claudeAgent" && policy.idle !== null
     ? lastUserInput.atMs(threadId)
     : Effect.succeed(null);
-
-/**
- * Waits for the latest run's turn-end checkpoint capture, true when the thread must be checked
- * again. A failed capture does not report the run a second time, so Antigravity cannot rely on
- * that report to compact.
- */
-export const idleCompactionAwaitedCapture = (
-  orchestrator: Pick<OrchestratorV2["Service"], "awaitLatestRunCapture">,
-  policy: IdleCompactionPolicy,
-  threadId: ThreadId,
-) =>
-  policy.driver === "antigravity"
-    ? orchestrator.awaitLatestRunCapture(threadId)
-    : Effect.succeed(false);
 
 export const idleCompactionMessageId = (
   level: Exclude<IdleCompactionLevel, "onReturn">,

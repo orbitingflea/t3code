@@ -3558,25 +3558,49 @@ export const layer: Layer.Layer<
               Effect.tap(() => Effect.sync(() => unstoredHandoffIds.delete(handoff.id))),
             ),
           );
-          const delivery = yield* deliverContextHandoffs({
-            handoffs,
-            deferInline: compact || slashCommand,
-            providerThread: targetThread,
-            runId: run.id,
-            budget: deliveryTarget.budget,
-            alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
-            ...(session.injectHistory === undefined
-              ? {}
-              : {
-                  inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
-                    session.injectHistory!({
-                      providerThread: targetThread,
-                      ...history,
+          let injectReturnedFalse = false;
+          const delivery = yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const delivered = yield* deliverContextHandoffs({
+                handoffs,
+                deferInline: compact || slashCommand,
+                providerThread: targetThread,
+                runId: run.id,
+                budget: deliveryTarget.budget,
+                alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
+                ...(session.injectHistory === undefined
+                  ? {}
+                  : {
+                      inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
+                        restore(
+                          session.injectHistory!({
+                            providerThread: targetThread,
+                            ...history,
+                          }),
+                        ).pipe(
+                          Effect.tap((injected) =>
+                            Effect.sync(() => {
+                              if (!injected) injectReturnedFalse = true;
+                            }),
+                          ),
+                        ),
                     }),
-                }),
-            persist: tracking.persist,
-          }).pipe(Effect.tapError(tracking.failed));
-          if (!(yield* isCurrentAttemptInStatus("running"))) return;
+                persist: tracking.persist,
+              }).pipe(Effect.tapError(tracking.failed));
+              if (yield* isCurrentAttemptInStatus("running")) return delivered;
+              if (injectReturnedFalse) {
+                yield* delivered.unsent.pipe(
+                  Effect.catchCause(() =>
+                    Effect.logWarning("Failed to restore unsent context handoffs", {
+                      runId: run.id,
+                    }),
+                  ),
+                );
+              }
+              return undefined;
+            }),
+          );
+          if (delivery === undefined) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
