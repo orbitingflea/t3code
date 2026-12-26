@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type ComposerAudioSupport,
   type ComposerVoiceMode,
   resolveComposerVoiceMode,
 } from "@t3tools/client-runtime/fork/composer-voice-mode";
@@ -26,7 +27,7 @@ export function useComposerVoiceButton(input: {
   readonly liveAllowed: boolean;
   /** A conversation runs in this thread. */
   readonly liveHere: boolean;
-  readonly acceptsAudio: boolean;
+  readonly audioSupport: ComposerAudioSupport;
   readonly canSend: boolean;
   /** Sending resumes without the user doing anything, such as after a send in flight. */
   readonly sendBlockClearsItself: boolean;
@@ -44,9 +45,9 @@ export function useComposerVoiceButton(input: {
     (preferences) => preferences.composerVoiceMode,
   );
   const { isBusy: microphoneBusy } = useGlobalVoiceInput();
-  const liveCanStart =
-    connection !== null && input.acceptsAudio && input.canSend && !microphoneBusy;
-  const liveAvailable = liveCanStart || (input.acceptsAudio && input.sendBlockClearsItself);
+  const acceptsAudio = input.audioSupport === "supported";
+  const liveCanStart = connection !== null && acceptsAudio && input.canSend && !microphoneBusy;
+  const liveAvailable = liveCanStart || (acceptsAudio && input.sendBlockClearsItself);
   const { effectiveMode, showSwitcher } = resolveComposerVoiceMode({
     preferredMode,
     dictationShown: dictation.shown,
@@ -63,7 +64,7 @@ export function useComposerVoiceButton(input: {
 
   const liveUnavailable = liveCanStart
     ? null
-    : connection !== null && !input.acceptsAudio
+    : connection !== null && input.audioSupport === "unsupported-model"
       ? m(msg("Current model does not support audio"))
       : m(msg("Unavailable right now"));
   const items: ReadonlyArray<MenuItem> = [
