@@ -149,6 +149,7 @@ interface CachedRootScan {
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
 const OPENCODE_CACHE_VERSION = 4 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
+const MESSAGE_TABLES = ["message", "session_message"] as const;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
 const decodeCacheFile = Schema.decodeUnknownEffect(
@@ -430,6 +431,16 @@ const LEGACY_STAT_CONCURRENCY = 4;
 // Batch stats so huge directories do not stay in memory.
 const LEGACY_STAT_BATCH = 256;
 
+function pruneDatabaseSnapshots(shouldRemove: (dbPath: string) => boolean): boolean {
+  const previousSize = dbSnapshotCache.size;
+  for (const dbPath of dbSnapshotCache.keys()) {
+    if (!shouldRemove(dbPath)) continue;
+    dbSnapshotCache.delete(dbPath);
+    for (const table of MESSAGE_TABLES) rowCache.delete(`${dbPath}\0${table}`);
+  }
+  return dbSnapshotCache.size !== previousSize;
+}
+
 const rootScanCacheKey = (root: string, extraDatabasePaths: readonly string[]): string =>
   extraDatabasePaths.length === 0 ? root : `${root}\0${extraDatabasePaths.join("\0")}`;
 
@@ -610,7 +621,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         return `${session}:${seq}`;
       };
       const originals = new Set<string>();
-      for (const table of ["message", "session_message"] as const) {
+      for (const table of MESSAGE_TABLES) {
         if (!tables.has(table)) continue;
         const columns = yield* columnsOf(table);
         const timestamp = columns.has("time_created") ? "time_created" : "NULL";
@@ -814,23 +825,13 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   }
   if (!error) {
     const liveDbPaths = new Set(databasePaths);
-    const prefix = `${root}${path.sep}`;
-    for (const dbPath of dbSnapshotCache.keys()) {
-      if (extraDatabasePathSet.has(dbPath)) {
-        if (!liveDbPaths.has(dbPath)) {
-          dbSnapshotCache.delete(dbPath);
-          snapshotChanged = true;
-        }
-        continue;
-      }
-      if (!dbPath.startsWith(prefix)) continue;
-      const name = dbPath.slice(prefix.length);
-      if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
-      if (!liveDbPaths.has(dbPath)) {
-        dbSnapshotCache.delete(dbPath);
-        snapshotChanged = true;
-      }
-    }
+    const removed = pruneDatabaseSnapshots(
+      (dbPath) =>
+        !liveDbPaths.has(dbPath) &&
+        (extraDatabasePathSet.has(dbPath) ||
+          (path.dirname(dbPath) === root && OPENCODE_DB_NAME_PATTERN.test(path.basename(dbPath)))),
+    );
+    snapshotChanged ||= removed;
   }
   // A kept root would answer the next cached read as ok, hiding this failure.
   if (error) rootScanCache.delete(cacheKey);
@@ -954,8 +955,10 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
       return extraDbsByRoot.has(parent) && OPENCODE_DB_NAME_PATTERN.test(path.basename(dbPath));
     };
     const assignedExtraDbs = new Set<string>();
-    const targets: Array<{ readonly dir: string; readonly extraDatabasePaths: readonly string[] }> =
-      [];
+    const targets = new Map<
+      string,
+      { readonly dir: string; readonly extraDatabasePaths: readonly string[] }
+    >();
     for (const [dir, rawExtras] of extraDbsByRoot) {
       const extraDatabasePaths: string[] = [];
       for (const dbPath of [...rawExtras].sort()) {
@@ -963,8 +966,15 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
         assignedExtraDbs.add(dbPath);
         extraDatabasePaths.push(dbPath);
       }
-      targets.push({ dir, extraDatabasePaths });
+      targets.set(rootScanCacheKey(dir, extraDatabasePaths), { dir, extraDatabasePaths });
     }
+    for (const key of rootScanCache.keys()) {
+      if (!targets.has(key)) rootScanCache.delete(key);
+    }
+    const removed = pruneDatabaseSnapshots(
+      (dbPath) => !assignedExtraDbs.has(dbPath) && !isAutoDiscoveredDb(dbPath),
+    );
+    if (removed && stateDir !== undefined) yield* schedulePersistForStateDir(stateDir);
     const filterFiles = (
       files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[],
     ) =>
@@ -975,9 +985,8 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
     const nowMs = yield* Clock.currentTimeMillis;
     return yield* Effect.forEach(
       targets,
-      ({ dir, extraDatabasePaths }) =>
+      ([cacheKey, { dir, extraDatabasePaths }]) =>
         Effect.gen(function* () {
-          const cacheKey = rootScanCacheKey(dir, extraDatabasePaths);
           const cachedRoot = rootScanCache.get(cacheKey);
           if (
             maxStaleMs !== undefined &&

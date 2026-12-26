@@ -585,38 +585,28 @@ describe("openCodeUsageReader", () => {
       writeMessageDb(absoluteDb, "msg-absolute-db");
 
       if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
-      const sources = yield* openCodeUsageReader
-        .scan({
-          instances: [
-            {
-              instanceId: ProviderInstanceId.make("opencode-relative"),
+      const reader = openCodeUsageReader;
+      const scan = (databases: readonly string[]) =>
+        reader
+          .scan({
+            stateDir: root,
+            instances: databases.map((database, index) => ({
+              instanceId: ProviderInstanceId.make(`opencode-${index}`),
               config: undefined,
-              environment: { HOME: instanceHome, OPENCODE_DB: "work.db" },
+              environment: { HOME: instanceHome, OPENCODE_DB: database },
               configured: true,
-            },
-            {
-              instanceId: ProviderInstanceId.make("opencode-absolute"),
-              config: undefined,
-              environment: { HOME: instanceHome, OPENCODE_DB: absoluteDb },
-              configured: true,
-            },
-            {
-              instanceId: ProviderInstanceId.make("opencode-memory"),
-              config: undefined,
-              environment: { HOME: instanceHome, OPENCODE_DB: ":memory:" },
-              configured: true,
-            },
-          ],
-          settings: DEFAULT_SERVER_SETTINGS,
-          windowStartMs: 0,
-          retentionCutoffMs: 0,
-          awaitRefresh: true,
-        })
-        .pipe(
-          Effect.provideService(HostProcess.Platform, "linux"),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provideService(HostProcess.HomeDirectory, hostHome),
-        );
+            })),
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, hostHome),
+          );
+      const sources = yield* scan(["work.db", absoluteDb, ":memory:"]);
       assert.deepStrictEqual(
         sources.map((source) => source.dir),
         [instanceDataDir],
@@ -629,6 +619,19 @@ describe("openCodeUsageReader", () => {
           .sort(),
         ["opencode:msg-absolute-db", "opencode:msg-instance-default", "opencode:msg-relative-db"],
       );
+
+      const cachePath = path.join(root, "usage-opencode-cache-v1.json");
+      yield* awaitOpenCodeUsageCachePersisted(root);
+      const initial = yield* fileSystem.readFileString(cachePath);
+      assert.include(initial, "msg-relative-db");
+      assert.include(initial, "msg-absolute-db");
+
+      yield* scan([":memory:"]);
+      yield* awaitOpenCodeUsageCachePersisted(root);
+      const persisted = yield* fileSystem.readFileString(cachePath);
+      assert.include(persisted, "msg-instance-default");
+      assert.notInclude(persisted, "msg-relative-db");
+      assert.notInclude(persisted, "msg-absolute-db");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
