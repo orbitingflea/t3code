@@ -357,7 +357,7 @@ export function buildBudgetForecastSeries(
       forecastPoints,
       firstDepletionAtMs,
       startMs,
-      nowMs: measurementMs,
+      nowMs: effectiveNowMs,
       endMs,
     },
     currency: budget.currency,
