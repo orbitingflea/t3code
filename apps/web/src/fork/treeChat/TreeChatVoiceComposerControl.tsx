@@ -20,9 +20,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
+  use,
   useState,
 } from "react";
 
+import { HiddenThreadContext } from "../../components/chat/backgroundThread";
 import {
   ComposerDictationLevel,
   ComposerSpeechControls,
@@ -401,7 +403,7 @@ function TreeChatComposerLayout({
       !window.matchMedia("(pointer: coarse)").matches
     ) {
       event.preventDefault();
-      onSubmit?.();
+      if (!event.repeat) onSubmit?.();
     }
   };
 
@@ -450,6 +452,7 @@ function TreeChatVoiceComposerFields({
   readonly voice: TreeChatComposerVoiceConfig;
 }) {
   const { textareaRef } = rest;
+  const hiddenThread = use(HiddenThreadContext);
   const navigate = useNavigate();
   const threadShell = useQuietThreadShell(voice.threadRef);
   const draftId = useComposerDraftStore((state) =>
@@ -584,7 +587,7 @@ function TreeChatVoiceComposerFields({
     retryFailedAudio: true,
     ownerKey,
     label: threadShell?.title ?? (draftThread !== null ? "New thread" : null),
-    presented: voice.visible,
+    presented: voice.visible && !hiddenThread,
     disabled: draftCreateBlocked,
     offerSetup: false,
     readsActivity: false,
@@ -731,6 +734,11 @@ function TreeChatVoiceComposerFields({
       }}
       onSubmit={resolveComposerSubmit({
         ...rest,
+        onSubmitText: () => {
+          treeChatPendingSubmissions.delete(voiceSubmissionKey);
+          speech.cancel();
+          return rest.onSubmitText();
+        },
         speech: {
           ...speech,
           retry: startOrRetrySpeech,
