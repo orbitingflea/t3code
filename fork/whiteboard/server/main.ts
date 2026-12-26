@@ -148,8 +148,9 @@ const server = NodeHttp.createServer(async (req, res) => {
 
 const sockets = new WebSocketServer({ noServer: true });
 server.on("upgrade", (req, socket, head) => {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  if (!isAllowedRequest(req) || url.pathname !== "/connect") return socket.destroy();
+  if (!isAllowedRequest(req)) return socket.destroy();
+  const url = URL.parse(req.url ?? "/", "http://localhost");
+  if (!url || url.pathname !== "/connect") return socket.destroy();
   sockets.handleUpgrade(req, socket, head, (ws) =>
     room.handleSocketConnect({
       sessionId: url.searchParams.get("sessionId") ?? NodeCrypto.randomUUID(),
