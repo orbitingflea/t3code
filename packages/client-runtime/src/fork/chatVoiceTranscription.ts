@@ -43,8 +43,9 @@ export function trimVoiceTextSegment(segment: {
   const leadingBreak = /^(?:[ \t]*\r?\n)+/.exec(segment.text)?.[0] ?? "";
   const body = segment.text.slice(leadingBreak.length).trimEnd();
   if (segment.start === 0) return body;
+  if (leadingBreak.length === 0) return body.replace(/^[ \t]+/, "");
   const hasBlankLine = leadingBreak.indexOf("\n") !== leadingBreak.lastIndexOf("\n");
-  return hasBlankLine ? body : body.replace(/^[ \t]+/, "");
+  return !hasBlankLine && /^(?: {4}| {0,3}\t)/.test(body) ? body.replace(/^[ \t]+/, "") : body;
 }
 
 /** A user message as words: finished transcripts stand in for their recordings. */

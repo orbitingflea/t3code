@@ -156,12 +156,14 @@ describe("trimVoiceTextSegment", () => {
     expect(trimVoiceTextSegment({ start: 35, text: "  \r\n\t \n  " })).toBe("");
   });
 
-  it("strips leading horizontal whitespace after a recording when no blank line separates them", () => {
+  it("strips code-level indentation after a recording when no blank line separates them", () => {
     expect(trimVoiceTextSegment({ start: 22, text: "\n    - next point" })).toBe("- next point");
     expect(trimVoiceTextSegment({ start: 22, text: "\n\t- next point" })).toBe("- next point");
+    expect(trimVoiceTextSegment({ start: 22, text: "\n  \t- next point" })).toBe("- next point");
     expect(trimVoiceTextSegment({ start: 20, text: "\n    continuation text" })).toBe(
       "continuation text",
     );
     expect(trimVoiceTextSegment({ start: 22, text: " \r\n    - next point" })).toBe("- next point");
+    expect(trimVoiceTextSegment({ start: 22, text: "\n  - A\n  - B" })).toBe("  - A\n  - B");
   });
 });
