@@ -1,4 +1,7 @@
-import { createChatVoiceTranscriptionRetry } from "@t3tools/client-runtime/fork/chat-voice-transcription";
+import {
+  createChatVoiceTranscriptionRetry,
+  trimVoiceTextSegment,
+} from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { splitUserMessageFileQuotes } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
@@ -158,7 +161,7 @@ export function ChatVoiceMessageBody(props: {
     <View layout={{ gap: 6 }}>
       {splitVoiceMessageSegments(props).map((segment) => {
         if (segment.type === "text") {
-          const text = segment.text.trim();
+          const text = trimVoiceTextSegment(segment);
           return text.length === 0 ? null : (
             <View key={`text-${segment.start}`} layout={{ gap: 8 }}>
               {props.renderText(text)}
