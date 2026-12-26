@@ -2,6 +2,7 @@ import { type CommandId, MessageId, type ThreadId } from "@t3tools/contracts/bas
 import {
   idleCompactionOf,
   isDelegatedAppThread,
+  isOrchestrationV2TerminalRunStatus,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
@@ -46,13 +47,6 @@ type TransientFailureRecoveryDecision =
     };
 
 const SKIP = { kind: "skip" } as const;
-const ENDED_RUN_STATUSES: ReadonlySet<string> = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-  "rolled_back",
-]);
 
 export const loadTransientRecoveryProjection = (
   store: ProjectionStore.ProjectionStoreV2["Service"],
@@ -85,7 +79,8 @@ export function transientFailureRecoveryDecision(
     // A failed provider holds the queue; held runs wait for a person, so they do not block a retry.
     runs.some(
       (run) =>
-        !ENDED_RUN_STATUSES.has(run.status) && !(run.status === "queued" && run.queueHeld === true),
+        !isOrchestrationV2TerminalRunStatus(run.status) &&
+        !(run.status === "queued" && run.queueHeld === true),
     ) ||
     projection.runtimeRequests.some((request) => request.status === "pending")
   )
@@ -129,7 +124,7 @@ export function transientFailureRecoveryDecision(
   const failedAtMs = DateTime.toEpochMillis(latest.completedAt ?? latest.requestedAt);
   const maxAgeDeadlineMs = failedAtMs + MAX_FAILURE_AGE_MS;
   // A failure stamped in the future waits until failedAtMs + backoffMs.
-  if (!Number.isFinite(failedAtMs) || nowMs > maxAgeDeadlineMs) return SKIP;
+  if (nowMs > maxAgeDeadlineMs) return SKIP;
 
   let retries = 0;
   for (const run of executed) {
@@ -142,7 +137,7 @@ export function transientFailureRecoveryDecision(
   const dueAtMs = failedAtMs + backoffMs;
   const snoozedUntilMs =
     thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
-  if (snoozedUntilMs !== null && Number.isFinite(snoozedUntilMs) && snoozedUntilMs > nowMs) {
+  if (snoozedUntilMs !== null && snoozedUntilMs > nowMs) {
     return snoozedUntilMs + SNOOZE_WAKE_MARGIN_MS > maxAgeDeadlineMs
       ? SKIP
       : { kind: "wait", dueAtMs: Math.max(snoozedUntilMs, dueAtMs) };
@@ -177,18 +172,17 @@ export function buildTransientRetryCommand(input: {
   };
 }
 
+interface TransientRetryLockDeps {
+  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+}
+
 const isTransientRetry = (command: MessageDispatch) =>
   command.creationSource === "server" && command.messageId.startsWith(TRANSIENT_RETRY_PREFIX);
 
 const checkStaleTransientRetryUnderLock = Effect.fn(
   "fork.transientFailureRecovery.isStaleUnderLock",
-)(function* (
-  command: MessageDispatch,
-  deps: {
-    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-    readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
-  },
-) {
+)(function* (command: MessageDispatch, deps: TransientRetryLockDeps) {
   const existing = yield* deps.projectionStore.findThread(command.threadId);
   if (existing === null) return true;
   const projection = yield* loadTransientRecoveryProjection(deps.projectionStore, command.threadId);
@@ -213,10 +207,7 @@ const checkStaleTransientRetryUnderLock = Effect.fn(
  */
 export const isStaleTransientRetryUnderLock = (
   command: OrchestrationV2ServerCommand,
-  deps: {
-    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-    readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
-  },
+  deps: TransientRetryLockDeps,
 ) =>
   command.type === "message.dispatch" && isTransientRetry(command)
     ? checkStaleTransientRetryUnderLock(command, deps)
