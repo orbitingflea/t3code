@@ -37,6 +37,7 @@ export async function attachVoiceRecording(input: {
   const operation = startComposerDraftOperation(input.draftKey);
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
   try {
+    if (cancelled()) return "cancelled" as const;
     const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes);
     const name = m4aRecordingName(
       input.uri,
@@ -47,13 +48,7 @@ export async function attachVoiceRecording(input: {
       input.selectableModels,
     );
     const attachment = name
-      ? await createComposerFileAttachment({
-          uri: input.uri,
-          name,
-          mimeType: "audio/mp4",
-          sizeBytes: null,
-          maxBytes,
-        })
+      ? await createM4aAttachment(input.uri, name, maxBytes, cancelled)
       : await createWavAttachment(input.uri, maxBytes, cancelled);
     if (!attachment) return "cancelled" as const;
     const existingCount = input.readExistingCount();
@@ -82,6 +77,36 @@ export async function attachVoiceRecording(input: {
   }
 }
 
+function rejectSilentPcm(pcm: Uint8Array) {
+  if (isSilentVoiceSamples({ s16le: pcm })) {
+    throw new VoiceTranscriptionError({
+      code: "no-speech",
+      ...translatableMessage(msg("No speech was detected.")),
+    });
+  }
+}
+
+async function createM4aAttachment(
+  uri: string,
+  name: string,
+  maxBytes: number,
+  cancelled: () => boolean,
+) {
+  let pcm: Uint8Array | null = null;
+  try {
+    pcm = await decodeRecording(uri);
+  } catch {}
+  if (cancelled()) return null;
+  if (pcm && pcm.length > 0 && pcm.length % 2 === 0) rejectSilentPcm(pcm);
+  return createComposerFileAttachment({
+    uri,
+    name,
+    mimeType: "audio/mp4",
+    sizeBytes: null,
+    maxBytes,
+  });
+}
+
 async function createWavAttachment(uri: string, maxBytes: number, cancelled: () => boolean) {
   const pcm = await decodeRecording(uri);
   if (cancelled()) return null;
@@ -91,12 +116,7 @@ async function createWavAttachment(uri: string, maxBytes: number, cancelled: () 
       ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
     });
   }
-  if (isSilentVoiceSamples({ s16le: pcm })) {
-    throw new VoiceTranscriptionError({
-      code: "no-speech",
-      ...translatableMessage(msg("No speech was detected.")),
-    });
-  }
+  rejectSilentPcm(pcm);
   const contents = encodeSpeechWav({ s16le: pcm });
   const name = `recording-${Date.now()}.wav`;
   if (contents.byteLength > maxBytes) {

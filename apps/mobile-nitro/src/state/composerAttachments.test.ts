@@ -20,6 +20,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   addPastedImages,
   addPastedTextAttachment,
+  addVoiceRecording,
   clearDraftAttachments,
   draftAttachmentKeysAtom,
   draftImportsPending,
@@ -363,6 +364,96 @@ it("attaches a document pasted on iOS under its original name, within the server
     { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
   ]);
   expect(onFailure).toHaveBeenCalledTimes(1);
+});
+
+it("drops silent M4A recordings and keeps audible or undecodable ones", async () => {
+  const { environmentId } = environment("voice-m4a", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  importAttachmentFiles.mockReset();
+  importAttachmentFiles.mockResolvedValue({
+    attachments: [
+      {
+        path: "composer-attachments/clip.m4a",
+        name: "clip.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: 128,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  const base = {
+    environmentId,
+    path: "/tmp/clip.m4a",
+    driver: "antigravity",
+    durationMillis: 1500,
+    capabilities: undefined,
+    selectableModels: [{ driver: "antigravity", supportsAudioInput: true }],
+    signal: new AbortController().signal,
+    maxBytes: 1_000_000,
+    existingCount: 0,
+  };
+
+  await expect(
+    addVoiceRecording({
+      ...base,
+      key: "voice-silent",
+      decode: async () => new Int16Array([0, 10, -10]).buffer,
+    }),
+  ).rejects.toMatchObject({ _tag: "VoiceTranscriptionError", code: "no-speech" });
+  expect(readDraftAttachments("voice-silent")).toEqual([]);
+  expect(importAttachmentFiles).not.toHaveBeenCalled();
+
+  await addVoiceRecording({
+    ...base,
+    key: "voice-audible",
+    decode: async () => new Int16Array([0, 500, -500]).buffer,
+  });
+  expect(readDraftAttachments("voice-audible")).toMatchObject([
+    {
+      kind: "file",
+      mimeType: "audio/mp4",
+      name: expect.stringMatching(/^recording-\d+-1500ms\.m4a$/),
+    },
+  ]);
+
+  await addVoiceRecording({
+    ...base,
+    key: "voice-undecodable",
+    decode: async () => {
+      throw new Error("decoder failed");
+    },
+  });
+  expect(readDraftAttachments("voice-undecodable")).toMatchObject([
+    { kind: "file", mimeType: "audio/mp4" },
+  ]);
+
+  await addVoiceRecording({
+    ...base,
+    key: "voice-empty-decode",
+    decode: async () => new ArrayBuffer(0),
+  });
+  expect(readDraftAttachments("voice-empty-decode")).toMatchObject([
+    { kind: "file", mimeType: "audio/mp4" },
+  ]);
+
+  importAttachmentFiles.mockClear();
+  const controller = new AbortController();
+  await addVoiceRecording({
+    ...base,
+    key: "voice-aborted",
+    signal: controller.signal,
+    decode: async () => {
+      controller.abort();
+      return new Int16Array([0, 500, -500]).buffer;
+    },
+  });
+  expect(readDraftAttachments("voice-aborted")).toEqual([]);
+  expect(importAttachmentFiles).not.toHaveBeenCalled();
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
