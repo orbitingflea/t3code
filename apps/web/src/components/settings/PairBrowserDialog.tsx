@@ -136,9 +136,9 @@ export function groupBrowsers(
   });
 
   const uniqueIdByLegacy = new Map<string, string | null>();
-  for (const { environmentId, hosts } of environments) {
+  for (const { hosts } of environments) {
     for (const host of hosts) {
-      if (isClaimed(environmentId, host) || host.browserId === undefined) continue;
+      if (host.browserId === undefined) continue;
       const legacy = legacyHostIdentity(host);
       const prev = uniqueIdByLegacy.get(legacy);
       uniqueIdByLegacy.set(
@@ -153,14 +153,17 @@ export function groupBrowsers(
     for (const host of hosts) {
       if (isClaimed(environmentId, host)) continue;
       const legacy = legacyHostIdentity(host);
-      const key = `host:${host.browserId ?? uniqueIdByLegacy.get(legacy) ?? legacy}`;
-      const entry = others.get(key);
-      others.set(key, {
+      const groupId = host.browserId ?? uniqueIdByLegacy.get(legacy) ?? legacy;
+      const entry = others.get(groupId);
+      const connections = [...(entry?.connections ?? []), { environmentId, host }];
+      const sameLegacy = connections.every((c) => legacyHostIdentity(c.host) === legacy);
+      const key = `host:${sameLegacy && uniqueIdByLegacy.get(legacy) !== null ? legacy : groupId}`;
+      others.set(groupId, {
         key,
         name: host.browserName,
         detail: host.label === host.browserName ? host.os : host.label,
         source: null,
-        connections: [...(entry?.connections ?? []), { environmentId, host }],
+        connections,
       });
     }
   }
