@@ -420,18 +420,35 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
     shell: OrchestrationV2ThreadShell | null,
     createThread: TreeChatPostUserNodeInput["createThread"],
   ) {
+    const commandIds = sendCommandIds(node.id);
+    const messageId = treeChatVoiceMessageId(node.id);
+    const launchAccepted = shell !== null && (yield* isAccepted(commandIds.launch));
+    if (launchAccepted) {
+      if (threadLaunch === undefined) return;
+      if (createThread === undefined) {
+        const { runs } = yield* threadManagement.getThreadRecords(node.threadId, ["runs"], {
+          runStatuses: ["preparing"],
+        });
+        const preparingRun = runs.find((run) => run.userMessageId === messageId);
+        if (preparingRun !== undefined) {
+          yield* threadLaunch.prepareRun({
+            commandId: commandIds.launch,
+            threadId: node.threadId,
+            runId: preparingRun.id,
+          });
+        }
+        return;
+      }
+    }
     const parentNodes = yield* loadNodes(node.threadId, node.parents);
     const [editedFromNode] =
       node.editedFromId === null ? [] : yield* loadNodes(node.threadId, [node.editedFromId]);
     const message = {
-      messageId: treeChatVoiceMessageId(node.id),
+      messageId,
       text: formatTreeChatUserTriggerPrompt({ node, parentNodes, editedFromNode }),
       attachments: node.voice === undefined ? [] : [treeVoiceToFileAttachment(node.voice)],
     };
-    const commandIds = sendCommandIds(node.id);
-    // A launch can create the thread and then fail before it schedules the run. Only
-    // repeating the launch schedules it.
-    if (shell !== null && !(yield* isAccepted(commandIds.launch))) {
+    if (shell !== null && !launchAccepted) {
       return yield* triggerAgent(shell, { commandId: commandIds.post, ...message });
     }
     if (createThread === undefined || threadLaunch === undefined) {
