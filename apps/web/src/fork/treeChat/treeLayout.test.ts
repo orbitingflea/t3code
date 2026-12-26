@@ -349,4 +349,27 @@ describe("computeTreeLayout", () => {
     // Even though summary has seq=10 > right.seq=4, it stays in left's original slot to the left of right.
     expect(summary.x).toBeLessThan(right.x);
   });
+
+  it("breaks visible parent cycles via spanning-forest selection without overlapping cards", () => {
+    const summaryId = TreeNodeId.make("summary");
+    const hiddenId = TreeNodeId.make("hidden");
+    const visibleId = TreeNodeId.make("visible");
+    const nodes: ReadonlyArray<TreeChatNode> = [
+      { ...makeNode("hidden", 1), consolidatedById: summaryId },
+      makeNode("visible", 2, { parents: ["hidden"] }),
+      {
+        ...makeNode("summary", 3, { parents: ["visible"] }),
+        consolidatedFromIds: [hiddenId],
+      },
+    ];
+
+    const layout = computeTreeLayout(nodes, { visible: 120, summary: 120 });
+    assertNoOverlaps(layout);
+    expect(layout.nodes).toHaveLength(2);
+    const visible = layout.nodeById.get(visibleId)!;
+    const summary = layout.nodeById.get(summaryId)!;
+    expect(visible.primaryParentId).toBeNull();
+    expect(summary.primaryParentId).toBe(visibleId);
+    expect(summary.y).toBe(visible.y + 120 + TREE_VERTICAL_GAP);
+  });
 });

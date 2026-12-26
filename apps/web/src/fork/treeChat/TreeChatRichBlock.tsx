@@ -78,9 +78,8 @@ function truncateSvgLabel(label: string, maxChars: number): string {
 }
 
 function formatAxisTick(value: number): string {
-  const clean = Object.is(value, -0) ? 0 : value;
-  if (Number.isInteger(clean)) return String(clean);
-  return Number(clean.toFixed(2)).toString();
+  if (Number.isInteger(value)) return String(value);
+  return Number(value.toFixed(2)).toString();
 }
 
 function BarChartView(props: {

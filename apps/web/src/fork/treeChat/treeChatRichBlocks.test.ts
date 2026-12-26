@@ -262,6 +262,65 @@ describe("parseDiffFenceBlock", () => {
     ]);
   });
 
+  it("counts stripped blank context lines in hunks so subsequent file headers are skipped", () => {
+    const parsed = parseDiffFenceBlock(
+      [
+        "--- a/a.ts",
+        "+++ b/a.ts",
+        "@@ -1,3 +1,3 @@",
+        " a",
+        "",
+        "-b",
+        "+c",
+        "--- a/b.ts",
+        "+++ b/b.ts",
+        "@@ -1,1 +1,1 @@",
+        "-d",
+        "+e",
+      ].join("\n"),
+    );
+    expect(parsed?.filename).toBe("a.ts");
+    expect(parsed?.lines.map((line) => [line.kind, line.text])).toEqual([
+      ["ctx", "@@ -1,3 +1,3 @@"],
+      ["ctx", "a"],
+      ["ctx", ""],
+      ["del", "b"],
+      ["add", "c"],
+      ["ctx", "@@ -1,1 +1,1 @@"],
+      ["del", "d"],
+      ["add", "e"],
+    ]);
+
+    const withNoNewline = parseDiffFenceBlock(
+      [
+        "--- a/a.ts",
+        "+++ b/a.ts",
+        "@@ -1,2 +1,2 @@",
+        " a",
+        "-b",
+        "\\ No newline at end of file",
+        "+c",
+        "\\ No newline at end of file",
+        "--- a/b.ts",
+        "+++ b/b.ts",
+        "@@ -1,1 +1,1 @@",
+        "-d",
+        "+e",
+      ].join("\n"),
+    );
+    expect(withNoNewline?.lines.map((line) => [line.kind, line.text])).toEqual([
+      ["ctx", "@@ -1,2 +1,2 @@"],
+      ["ctx", "a"],
+      ["del", "b"],
+      ["ctx", "\\ No newline at end of file"],
+      ["add", "c"],
+      ["ctx", "\\ No newline at end of file"],
+      ["ctx", "@@ -1,1 +1,1 @@"],
+      ["del", "d"],
+      ["add", "e"],
+    ]);
+  });
+
   it("reports truncatedLineCount when a diff exceeds MAX_DIFF_LINES", () => {
     const body = Array.from({ length: 245 }, (_, index) => `+line ${index}`).join("\n");
     const parsed = parseDiffFenceBlock(body);

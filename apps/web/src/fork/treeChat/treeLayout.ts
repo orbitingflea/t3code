@@ -654,42 +654,50 @@ export function computeTreeLayout(
     validParentsById.set(node.id, valid);
   }
 
-  // Disjoint-set union groups nodes into weakly connected components.
-  const ufParent = new Map<TreeNodeId, TreeNodeId>();
-  const findComponent = (id: TreeNodeId): TreeNodeId => {
-    let root = id;
-    while (true) {
-      const next = ufParent.get(root);
-      if (next === undefined || next === root) break;
-      root = next;
-    }
-    let cursor = id;
-    while (cursor !== root) {
-      const next = ufParent.get(cursor)!;
-      ufParent.set(cursor, root);
-      cursor = next;
-    }
-    return root;
-  };
-  const unionComponent = (a: TreeNodeId, b: TreeNodeId) => {
-    const rootA = findComponent(a);
-    const rootB = findComponent(b);
-    if (rootA !== rootB) ufParent.set(rootB, rootA);
+  const makeUnionFind = () => {
+    const parent = new Map<TreeNodeId, TreeNodeId>();
+    const find = (id: TreeNodeId): TreeNodeId => {
+      let root = id;
+      while (true) {
+        const next = parent.get(root);
+        if (next === undefined || next === root) break;
+        root = next;
+      }
+      let cursor = id;
+      while (cursor !== root) {
+        const next = parent.get(cursor)!;
+        parent.set(cursor, root);
+        cursor = next;
+      }
+      return root;
+    };
+    const union = (a: TreeNodeId, b: TreeNodeId) => {
+      const rootA = find(a);
+      const rootB = find(b);
+      if (rootA !== rootB) parent.set(rootB, rootA);
+    };
+    return { find, union };
   };
 
+  const treeUf = makeUnionFind();
+  const wccUf = makeUnionFind();
   const primaryParent = new Map<TreeNodeId, TreeNodeId | null>();
   for (const node of sortedNodes) {
-    const parents = validParentsById.get(node.id) ?? [];
-    for (const parentId of parents) {
-      unionComponent(node.id, parentId);
+    let chosen: TreeNodeId | null = null;
+    for (const parentId of validParentsById.get(node.id) ?? []) {
+      wccUf.union(node.id, parentId);
+      if (chosen === null && treeUf.find(node.id) !== treeUf.find(parentId)) {
+        chosen = parentId;
+        treeUf.union(node.id, parentId);
+      }
     }
-    primaryParent.set(node.id, parents[0] ?? null);
+    primaryParent.set(node.id, chosen);
   }
 
   // Group nodes into weakly connected components ordered by earliest seq (keeping root edit-siblings adjacent).
   const compMap = new Map<TreeNodeId, Array<TreeChatNode>>();
   for (const node of sortedNodes) {
-    const key = findComponent(node.id);
+    const key = wccUf.find(node.id);
     const list = compMap.get(key) ?? [];
     list.push(node);
     compMap.set(key, list);
