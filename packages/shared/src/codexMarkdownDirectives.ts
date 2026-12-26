@@ -17,6 +17,7 @@ import {
 } from "./codexArtifactTemplates.ts";
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
+import { createMarkdownBlockFold } from "./markdownStreamBlocks.ts";
 
 const COLON = 58;
 const DASH = 45;
@@ -259,10 +260,12 @@ function transformCodexDirectives(node: MarkdownAstNode, source: string, insideL
   }
 }
 
-export const hasCodexDirectiveMarker = (markdown: string) =>
+const hasCodexInlineDirectiveMarker = (markdown: string) =>
   markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) ||
-  markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`) ||
-  markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`);
+  markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`);
+
+export const hasCodexDirectiveMarker = (markdown: string) =>
+  hasCodexInlineDirectiveMarker(markdown) || markdown.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`);
 
 // Remark consumes one leading BOM and excludes it from AST offsets, so the
 // transform slices a once-stripped source and matches shift back past the BOM.
@@ -353,6 +356,22 @@ function renderDirectiveMatches(
   return chunks.join("");
 }
 
+const escapeFollowUpLabel = (label: string) =>
+  label
+    .replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#")
+    .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/, "$1\\$2");
+
+function renderCodexInlineDirectivesWhole(markdown: string, gfm = false): string {
+  return renderDirectiveMatches(markdown, (match) => match.markdown, escapeFollowUpLabel, gfm);
+}
+
+const foldedCommonMarkInlineDirectives = createMarkdownBlockFold(
+  (block) => ({
+    text: hasCodexInlineDirectiveMarker(block) ? renderCodexInlineDirectivesWhole(block) : block,
+  }),
+  (blocks) => ({ text: blocks.map((block) => block.text).join("") }),
+);
+
 /**
  * `gfm` parses as chat does. Native mobile renderers read a GFM footnote's indented continuation
  * as code, so they keep CommonMark and leave a directive there as written.
@@ -361,22 +380,23 @@ export function renderCodexInlineDirectivesAsMarkdown(
   markdown: string,
   { gfm = false }: { gfm?: boolean } = {},
 ): string {
-  if (
-    !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
-    !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`)
-  ) {
+  if (!hasCodexInlineDirectiveMarker(markdown)) {
     return markdown;
   }
 
-  return renderDirectiveMatches(
-    markdown,
-    (match) => match.markdown,
-    (label) =>
-      label
-        .replace(/^( {0,3})#(?=#{0,5}(?:[ \t\r\n]|$))/, "$1\\#")
-        .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/, "$1\\$2"),
-    gfm,
-  );
+  if (gfm) {
+    return renderCodexInlineDirectivesWhole(markdown, true);
+  }
+
+  const folded = foldedCommonMarkInlineDirectives(markdown);
+  if (folded === null || folded.tail.length === markdown.length) {
+    return renderCodexInlineDirectivesWhole(markdown);
+  }
+
+  const tail = hasCodexInlineDirectiveMarker(folded.tail)
+    ? renderCodexInlineDirectivesWhole(folded.tail)
+    : folded.tail;
+  return folded.finished.text + tail;
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {

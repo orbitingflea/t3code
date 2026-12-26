@@ -151,6 +151,39 @@ describe("native Markdown adapters", () => {
     expect(gfm(code)).toBe(code);
   });
 
+  it("preserves exact output across streamed multi-block CommonMark updates and document-wide fallbacks", () => {
+    const citationA = ':codex-file-citation{path="src/a.ts" line_range_start="4"}';
+    const citationB = ':codex-file-citation{path="src/b.ts" line_range_start="9"}';
+    const headingFollowUp = ':codex-followup[# Heading label]{prompt="Run heading"}';
+    const ruleFollowUp = ':codex-followup[---]{prompt="Run rule"}';
+
+    const streamedSteps = [
+      `Intro ${citationA}.`,
+      `Intro ${citationA}.\n\nPlain paragraph without directives.`,
+      `Intro ${citationA}.\n\nPlain paragraph without directives.\n\n\`\`\`ts\n${citationB}\n\`\`\`\n\n${headingFollowUp}\n\n${ruleFollowUp}\n\nTail ${citationB}.`,
+    ];
+    expect(streamedSteps.map((step) => renderCodexInlineDirectivesAsMarkdown(step))).toEqual([
+      "Intro [a.ts](<src/a.ts#L4>).",
+      "Intro [a.ts](<src/a.ts#L4>).\n\nPlain paragraph without directives.",
+      `Intro [a.ts](<src/a.ts#L4>).\n\nPlain paragraph without directives.\n\n\`\`\`ts\n${citationB}\n\`\`\`\n\n\\# Heading label\n\n\\---\n\nTail [b.ts](<src/b.ts#L9>).`,
+    ]);
+
+    // A later reference definition turns an earlier bracketed citation into a link reference,
+    // which must suppress citation expansion even after earlier prefixes were streamed.
+    const refPrefix = `See [read ${citationA}][ref].\n\nPlain paragraph.`;
+    const refFull = `${refPrefix}\n\n[ref]: https://example.com\n\nAfter ${citationB}.`;
+    expect(renderCodexInlineDirectivesAsMarkdown(refPrefix)).toBe(
+      "See [read [a.ts](<src/a.ts#L4>)][ref].\n\nPlain paragraph.",
+    );
+    expect(renderCodexInlineDirectivesAsMarkdown(refFull)).toBe(
+      `See [read ${citationA}][ref].\n\nPlain paragraph.\n\n[ref]: https://example.com\n\nAfter [b.ts](<src/b.ts#L9>).`,
+    );
+
+    expect(renderCodexInlineDirectivesAsMarkdown(`\uFEFFStart ${citationA}.\n\nNext.`)).toBe(
+      `\uFEFFStart [a.ts](<src/a.ts#L4>).\n\nNext.`,
+    );
+  });
+
   it("splits artifact cards from surrounding native Markdown", () => {
     expect(splitCodexArtifactTemplateMarkdown(`Before\n\n${ARTIFACT_TEMPLATE}\n\nAfter`)).toEqual([
       { kind: "markdown", markdown: "Before\n\n", sourceOffset: 0 },

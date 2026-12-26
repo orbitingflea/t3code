@@ -438,6 +438,12 @@ export interface MarkdownStreamBlocks {
   readonly tail: string;
 }
 
+// Detach cached block slices from their full streaming snapshot so V8 does not retain every
+// earlier prefix string as blocks finish.
+function detachStringSlice(value: string): string {
+  return value.length < 13 ? value : (JSON.parse(JSON.stringify(value)) as string);
+}
+
 function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint) {
   if (replacedIndex !== -1) {
     cachedPrefixChars -= streamCheckpoints.splice(replacedIndex, 1)[0]!.prefix.length;
@@ -623,7 +629,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         if (finishedBlocks === null) {
           finishedBlocks = base ? [...base.finishedBlocks] : [];
         }
-        finishedBlocks.push(source.slice(blockStart, lineStart));
+        finishedBlocks.push(detachStringSlice(source.slice(blockStart, lineStart)));
         blockStart = lineStart;
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
