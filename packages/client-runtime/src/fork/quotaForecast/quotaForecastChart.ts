@@ -4,7 +4,7 @@ import type {
   ResetStepEvent,
 } from "./quotaForecastMath.ts";
 
-export interface ForecastReadout {
+interface ForecastReadout {
   readonly x: number;
   readonly y: number;
   readonly tsMs: number;
@@ -13,7 +13,7 @@ export interface ForecastReadout {
   readonly resetEvents: ReadonlyArray<ResetStepEvent>;
 }
 
-export interface ForecastPlotArea {
+interface ForecastPlotArea {
   readonly left: number;
   readonly right: number;
   readonly top: number;
@@ -77,7 +77,7 @@ function computeXTicks(
   plotWidth: number,
 ): ReadonlyArray<number> {
   const spanMs = endMs - startMs;
-  if (spanMs <= 0) return [nowMs];
+  if (spanMs <= 0 || plotWidth <= 0) return [nowMs];
   const maxTicks = Math.max(3, Math.min(7, Math.floor(plotWidth / 92)));
   const candidates = [
     3_600_000,
@@ -115,6 +115,28 @@ function computeXTicks(
   return ticks;
 }
 
+export function interpolateTimelineAt<T extends { readonly tsMs: number }>(
+  points: ReadonlyArray<T>,
+  targetMs: number,
+  valueOf: (point: T) => number,
+): { readonly tsMs: number; readonly value: number; readonly point: T } | null {
+  if (points.length === 0 || !Number.isFinite(targetMs)) return null;
+  const first = points[0]!;
+  if (targetMs <= first.tsMs) return { tsMs: first.tsMs, value: valueOf(first), point: first };
+  const last = points[points.length - 1]!;
+  if (targetMs >= last.tsMs) return { tsMs: last.tsMs, value: valueOf(last), point: last };
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    if (curr.tsMs < targetMs) continue;
+    const span = curr.tsMs - prev.tsMs;
+    const ratio = span > 0 ? (targetMs - prev.tsMs) / span : 1;
+    const a = valueOf(prev);
+    return { tsMs: targetMs, value: a + (valueOf(curr) - a) * ratio, point: curr };
+  }
+  return { tsMs: last.tsMs, value: valueOf(last), point: last };
+}
+
 function sampleSeriesAt(
   series: ForecastTimeline,
   targetTsMs: number,
@@ -146,49 +168,20 @@ function sampleSeriesAt(
 
   const historyEnd = series.historyPoints.at(-1);
   const isHistory = historyEnd !== undefined && targetTsMs <= historyEnd.tsMs;
-  const pts = isHistory ? series.historyPoints : series.forecastPoints;
-  if (pts.length === 0) return null;
-
-  const first = pts[0]!;
-  const last = pts[pts.length - 1]!;
-  if (targetTsMs <= first.tsMs) {
-    return {
-      x: toX(first.tsMs),
-      y: toY(first.remaining),
-      tsMs: first.tsMs,
-      remaining: first.remaining,
-      phase: first.phase,
-      resetEvents: [],
-    };
-  }
-  if (targetTsMs >= last.tsMs) {
-    return {
-      x: toX(last.tsMs),
-      y: toY(last.remaining),
-      tsMs: last.tsMs,
-      remaining: last.remaining,
-      phase: last.phase,
-      resetEvents: [],
-    };
-  }
-
-  for (let i = 1; i < pts.length; i += 1) {
-    const prev = pts[i - 1]!;
-    const curr = pts[i]!;
-    if (curr.tsMs < targetTsMs) continue;
-    const span = curr.tsMs - prev.tsMs;
-    const ratio = span > 0 ? (targetTsMs - prev.tsMs) / span : 1;
-    const remaining = prev.remaining + (curr.remaining - prev.remaining) * ratio;
-    return {
-      x: toX(targetTsMs),
-      y: toY(remaining),
-      tsMs: targetTsMs,
-      remaining,
-      phase: curr.phase,
-      resetEvents: [],
-    };
-  }
-  return null;
+  const sample = interpolateTimelineAt(
+    isHistory ? series.historyPoints : series.forecastPoints,
+    targetTsMs,
+    (pt) => pt.remaining,
+  );
+  if (sample === null) return null;
+  return {
+    x: toX(sample.tsMs),
+    y: toY(sample.value),
+    tsMs: sample.tsMs,
+    remaining: sample.value,
+    phase: sample.point.phase,
+    resetEvents: [],
+  };
 }
 
 export function layoutForecastChart(
@@ -199,9 +192,12 @@ export function layoutForecastChart(
   const { left, right, top, bottom } = area;
   const plotWidth = right - left;
   const spanMs = Math.max(1, series.endMs - series.startMs);
+  const safeMax = Number.isFinite(maxRemaining) && maxRemaining > 0 ? maxRemaining : 1;
   const toX = (tsMs: number) => left + ((tsMs - series.startMs) / spanMs) * plotWidth;
   const toY = (remaining: number) =>
-    bottom - (Math.max(0, Math.min(maxRemaining, remaining)) / maxRemaining) * (bottom - top);
+    bottom -
+    (Math.max(0, Math.min(safeMax, Number.isFinite(remaining) ? remaining : 0)) / safeMax) *
+      (bottom - top);
   const { historyPoints, forecastPoints } = series;
   const depletion = forecastPoints.find((point) => point.tsMs === series.firstDepletionAtMs);
   return {
@@ -222,7 +218,7 @@ export function layoutForecastChart(
       .map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
     depletion: depletion ? { x: toX(depletion.tsMs), y: toY(depletion.remaining) } : null,
     sampleAt: (x: number) => {
-      const ratio = (Math.max(left, Math.min(right, x)) - left) / plotWidth;
+      const ratio = plotWidth > 0 ? (Math.max(left, Math.min(right, x)) - left) / plotWidth : 0;
       return sampleSeriesAt(series, series.startMs + ratio * spanMs, toX, toY);
     },
   };

@@ -119,7 +119,9 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
     const output = yield* decodeBudgetCommandOutput(result.stdout).pipe(
       Effect.mapError(() => "The monthly budget command returned unexpected JSON."),
     );
-    return "budgets" in output ? output.budgets : [output];
+    if ("budgets" in output) return output.budgets;
+    const { version: _, ...budget } = output;
+    return [budget];
   });
 
   const getBudgets = Effect.fn("MonthlyBudgetSource.getBudgets")(function* (
@@ -133,13 +135,13 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
       if (!input.force && nowMs - last.atMs < CACHE_TTL_MS) return last.budgets;
       return yield* runCommand(command).pipe(
         Effect.tap((budgets) => Ref.set(lastRead, { atMs: nowMs, budgets })),
-        Effect.catch((error) => {
-          const budgets =
+        Effect.catch((error) =>
+          Effect.succeed(
             last.budgets.length === 0
               ? [unreadBudget(now, error)]
-              : last.budgets.map((budget) => ({ ...budget, error }));
-          return Ref.set(lastRead, { atMs: last.atMs, budgets }).pipe(Effect.as(budgets));
-        }),
+              : last.budgets.map((budget) => ({ ...budget, error })),
+          ),
+        ),
       );
     });
     return { now: nowMs / 1000, budgets: yield* lock.withPermit(read) };

@@ -2,7 +2,11 @@ import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaF
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildBudgetForecastSeries, formatBudgetAmount } from "./quotaBudgetMath.ts";
+import {
+  budgetAxisTicks,
+  buildBudgetForecastSeries,
+  formatBudgetAmount,
+} from "./quotaBudgetMath.ts";
 
 const START_ISO = "2026-12-01T08:00:00Z";
 const END_ISO = "2027-01-01T08:00:00Z";
@@ -242,5 +246,32 @@ describe("buildBudgetForecastSeries", () => {
 
     const laggingClock = buildBudgetForecastSeries(budget, nowMs - 2 * DAY_MS);
     expect(laggingClock.nextRefill).toEqual(result.nextRefill);
+  });
+
+  it("handles zero-cap axis ticks and non-finite forecast inputs without NaN", () => {
+    for (const value of [0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(budgetAxisTicks(value)).toEqual([0, 1]);
+    }
+    expect(formatBudgetAmount(Number.NaN, "USD")).toBe("$0");
+    const nowMs = START_MS + 10 * DAY_MS;
+    const result = buildBudgetForecastSeries(
+      makeBudget({
+        forecastEndAt: "bad",
+        accounts: [
+          { id: "z", label: "Z", active: true, spent: Number.NaN, cap: 0, reserve: Number.NaN },
+        ],
+        refills: [
+          { at: toIso(nowMs + DAY_MS), amount: Number.NaN, accountId: "z", accountLabel: "Z" },
+        ],
+      }),
+      nowMs,
+    );
+    expect(result).toMatchObject({
+      totalCap: 0,
+      totalRemaining: 0,
+      burnRatePerDay: 0,
+      nextRefill: null,
+      series: { endMs: END_MS, nowMs },
+    });
   });
 });

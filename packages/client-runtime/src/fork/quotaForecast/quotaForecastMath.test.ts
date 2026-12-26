@@ -2,6 +2,7 @@ import type { QuotaForecastHistoryPoint } from "@t3tools/contracts/fork/quotaFor
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { interpolateTimelineAt } from "./quotaForecastChart.ts";
 import {
   buildForecastSeries,
   FIVE_HOUR_DURATION_MS,
@@ -346,10 +347,40 @@ describe("quotaForecastMath", () => {
     expect(weighted.historyPoints[0]?.remaining).toBeCloseTo(split.historyPoints[0]!.remaining, 6);
   });
 
-  it("formats compact relative durations", () => {
+  it("formats compact relative durations and guards non-finite forecast inputs", () => {
     expect(formatRelativeDuration(20_000)).toBe("<1m");
     expect(formatRelativeDuration(45 * 60_000)).toBe("45m");
     expect(formatRelativeDuration(2 * HOUR_MS + 15 * 60_000)).toBe("2h 15m");
     expect(formatRelativeDuration(28 * HOUR_MS)).toBe("1d 4h");
+    expect(formatRelativeDuration(Number.NaN)).toBe("<1m");
+    const pts = [
+      { tsMs: 100, v: 10 },
+      { tsMs: 200, v: 30 },
+    ];
+    expect(interpolateTimelineAt(pts, 150, (p) => p.v)?.value).toBe(20);
+    expect(interpolateTimelineAt(pts, Number.NaN, (p) => p.v)).toBeNull();
+    const bad = {
+      id: "a1",
+      label: "Bad",
+      plan: undefined,
+      weight: 0,
+      usedFraction: Number.NaN,
+      resetsAtMs: Number.NaN,
+    };
+    const result = buildForecastSeries({
+      nowMs: NOW_MS,
+      lookbackMs: 6 * HOUR_MS,
+      horizonMs: 6 * HOUR_MS,
+      windowDurationMs: 0,
+      provider: "claude",
+      windowKind: "fiveHour",
+      family: undefined,
+      historyPoints: [{ ts: Number.NaN, accounts: [] }],
+      historyWeights: new Map([["a1", Number.NaN]]),
+      liveAccounts: [bad],
+    });
+    expect(result.currentRemainingPct).toBe(100);
+    expect(result.historyPoints).toEqual([]);
+    expect(result.forecastPoints.every((pt) => Number.isFinite(pt.remaining))).toBe(true);
   });
 });
