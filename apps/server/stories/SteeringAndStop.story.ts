@@ -1154,12 +1154,21 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
       Story.succeed(Provider.steerTurn),
       Story.runs(t1, ["running", "queued", "queued"]),
+      Story.when(Thread.queue(t1, "later")),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.when(Thread.promoteQueued(t1, 2)),
+      Story.when(Thread.send(t1, "user follow-up", { deliveryIntent: "auto" })),
+      Story.runs(t1, ["running", "queued", "queued", "queued", "queued"]),
       Story.when(Thread.respond(t1, "q-live", { answers: {} })),
       Story.call(Provider.respondToRuntimeRequest, { threadId: t1 }),
       Story.succeed(Provider.respondToRuntimeRequest),
       Story.call(Provider.steerTurn, { threadId: t1, text: /agent nudge$/ }),
       Story.succeed(Provider.steerTurn),
-      Story.runs(t1, ["running", "cancelled", "queued"]),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
+      Story.succeed(Provider.steerTurn),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "user follow-up" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t1, ["running", "cancelled", "queued", "cancelled", "cancelled"]),
     );
   });
 
