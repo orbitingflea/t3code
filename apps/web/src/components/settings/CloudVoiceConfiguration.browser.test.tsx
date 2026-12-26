@@ -497,13 +497,17 @@ it.each(["status", "code"] as const)(
         }
         await dialog.getByRole("button", { name: "Cancel" }).click();
         await expect.element(dialog).not.toBeInTheDocument();
-        response.resolve(
+        const reply =
           kind === "status"
             ? Response.json({ status: "signed-in" })
-            : new Response(null, { status: 204 }),
-        );
-        await Promise.resolve();
-        await Promise.resolve();
+            : new Response(null, { status: 204 });
+        response.resolve(reply);
+        await reply.clone().text();
+        await new Promise<void>((resolve) => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => resolve();
+          channel.port2.postMessage(null);
+        });
         await expect.element(destination).toHaveTextContent("Laptop");
       },
       kind === "code" ? "http://192.0.2.1" : "https://voice.example.test",
