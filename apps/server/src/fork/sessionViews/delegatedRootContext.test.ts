@@ -373,22 +373,36 @@ it.effect(
 
       const cycleA = ThreadId.make("thread:rc-cycle-a");
       const cycleB = ThreadId.make("thread:rc-cycle-b");
-      let lookups = 0;
+      const cycleAThread = makeThread({
+        id: cycleA,
+        parentThreadId: cycleB,
+        relationshipToParent: "subagent",
+      });
       const cycleBThread = makeThread({
         id: cycleB,
         parentThreadId: cycleA,
         relationshipToParent: "subagent",
       });
+      for (const thread of [cycleAThread, cycleBThread]) {
+        yield* store.apply({
+          id: nextEventId(),
+          type: "thread.created",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: thread,
+        });
+      }
+      let lookups = 0;
       assert.isNull(
         yield* buildDelegatedRootContextBlock(
           {
-            getThreadRecords: () => (
-              (lookups += 1),
-              Effect.succeed({ thread: cycleBThread } as never)
-            ),
-            getTimelinePage: () => Effect.die("unused"),
+            getThreadRecords: (...args) => {
+              lookups += 1;
+              return store.getThreadRecords(...args);
+            },
+            getTimelinePage: store.getTimelinePage,
           },
-          makeThread({ id: cycleA, parentThreadId: cycleB, relationshipToParent: "subagent" }),
+          cycleAThread,
         ),
       );
       assert.strictEqual(lookups, 1);

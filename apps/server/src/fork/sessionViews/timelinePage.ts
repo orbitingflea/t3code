@@ -626,7 +626,7 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   const allVisibleRows = localTimeline === null ? yield* readVisible() : null;
   const hiddenIds = localTimeline?.hidden.map((row) => row.turn_item_id);
   const visibleItemIds =
-    allVisibleRows === null
+    !isSubagent || allVisibleRows === null
       ? undefined
       : new Set(
           allVisibleRows

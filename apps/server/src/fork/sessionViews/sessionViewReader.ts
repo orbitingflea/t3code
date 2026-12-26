@@ -14,7 +14,6 @@ import { asRecord, classifyTurnItemKind, unwrapProxyToolCall } from "./itemProje
 const READ_PAGE_LIMIT = 100;
 const READ_ITEM_MAX_CHARS = 20_000;
 const MAX_ITEM_TEXT_CHUNKS = 512;
-const MAX_READ_PAGES = 500;
 const MAX_ERROR_SCAN_PAGES = 5;
 const ERROR_BUDGET_RESERVE_BYTES = READ_ITEM_MAX_CHARS + 2_048;
 const TRUNCATED_SUFFIX = "\n... [truncated]";
@@ -352,7 +351,7 @@ const paginateForward = Effect.fn("sessionViews.paginateForward")(function* <E>(
   readPage: (afterPosition: number) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
   startAfterPosition: number,
   onPage: (page: OrchestratorMcpThreadReadResult, hasMore: boolean) => boolean,
-  maxPages = MAX_READ_PAGES,
+  maxPages = Number.POSITIVE_INFINITY,
 ) {
   let afterPosition = startAfterPosition;
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
@@ -370,7 +369,7 @@ const paginateBackward = Effect.fn("sessionViews.paginateBackward")(function* <E
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
   startBeforePosition: number | undefined,
   onPage: (page: OrchestratorMcpThreadReadResult) => boolean,
-  maxPages = MAX_READ_PAGES,
+  maxPages = Number.POSITIVE_INFINITY,
 ) {
   let beforePosition = startBeforePosition;
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
@@ -415,7 +414,7 @@ const readForwardViewItems = Effect.fn("sessionViews.readForwardViewItems")(func
       }),
     startAfterPosition,
     (page, pageHasMore) => {
-      thread = page.thread;
+      thread = thread === undefined ? page.thread : { ...thread, ...page.thread };
       items.push(...page.items);
       hasMore = pageHasMore;
       return limit === undefined || items.length < limit;
@@ -486,7 +485,7 @@ const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(functi
       }),
     undefined,
     (page) => {
-      thread = page.thread;
+      thread = thread === undefined ? page.thread : { ...thread, ...page.thread };
       collected = page.items.concat(collected);
       return collected.length < count;
     },

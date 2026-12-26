@@ -150,6 +150,32 @@ it.effect("caps multi-page forward reads at limit and preserves uncapped reads w
     assert.strictEqual(uncapped.items.length, 230);
     assert.strictEqual(uncapped.hasMore, false);
     assert.strictEqual(uncappedCalls.length, 3);
+
+    const prLink = {
+      host: "github.com",
+      repository: "example/repo",
+      number: 42,
+      url: "https://example.invalid/pr/42",
+      source: "created" as const,
+      state: "open" as const,
+      watching: false,
+      watchStartedAt: null,
+    };
+    const prPreserved = yield* readSessionView(
+      (input) => {
+        const isFirst = input.beforePosition === undefined;
+        const pageDetail = threadDetail(2, {
+          pullRequestCount: 1,
+          ...(isFirst ? { pullRequests: [prLink], openPullRequestCount: 1 } : {}),
+        });
+        return readPage(pageDetail, [timeline[isFirst ? 1 : 0]!], {
+          earlierPosition: isFirst ? 1 : null,
+        });
+      },
+      { threadId, view: "messages", messagesLimit: 2 },
+    );
+    assert.deepStrictEqual(prPreserved.thread.pullRequests, [prLink]);
+    assert.strictEqual(prPreserved.thread.openPullRequestCount, 1);
   }),
 );
 
