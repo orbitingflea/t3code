@@ -508,4 +508,93 @@ describe("previewPositionStorage", () => {
     expect(session.get("app.log")?.revealKey).toBe("1:40");
     expect(table().get("app.log")).toEqual({ position: 900, revealKey: null });
   });
+
+  it("resets the debounce timer on continuous writes instead of throttling", () => {
+    vi.useFakeTimers();
+    const storage = createMemoryStorage();
+    const mem = createPersistedPositionMemory<number>({
+      storageName: "true-debounce",
+      limit: 10,
+      storage,
+      debounceMs: 300,
+    });
+
+    mem.set("doc", 10);
+    vi.advanceTimersByTime(200);
+    expect(storage.setCalls).toBe(0);
+
+    mem.set("doc", 20);
+    vi.advanceTimersByTime(200);
+    expect(storage.setCalls).toBe(0);
+
+    vi.advanceTimersByTime(100);
+    expect(storage.setCalls).toBe(1);
+
+    const reloaded = createPersistedPositionMemory<number>({
+      storageName: "true-debounce",
+      limit: 10,
+      storage,
+    });
+    expect(reloaded.get("doc")).toBe(20);
+  });
+
+  it("keeps both files when two tabs flush concurrently for different files", () => {
+    vi.useFakeTimers();
+    const backing = createMemoryStorage();
+    let clock = 1_700_000_000_000;
+    const now = () => clock;
+
+    const tabB = createPersistedPositionMemory<number>({
+      storageName: "concurrent-tabs",
+      limit: 10,
+      storage: backing,
+      now,
+      debounceMs: 300,
+    });
+
+    // Trigger Tab B's flush right after Tab A reads storage mid-flush to simulate concurrent tabs.
+    let armed = false;
+    const tabAStorage: Storage = {
+      get length() {
+        return backing.length;
+      },
+      clear: () => backing.clear(),
+      key: (index) => backing.key(index),
+      removeItem: (key) => backing.removeItem(key),
+      setItem: (key, value) => backing.setItem(key, value),
+      getItem(key) {
+        const result = backing.getItem(key);
+        if (armed) {
+          armed = false;
+          clock += 10;
+          tabB.set("beta", 222);
+          vi.advanceTimersByTime(300);
+        }
+        return result;
+      },
+    };
+
+    const tabA = createPersistedPositionMemory<number>({
+      storageName: "concurrent-tabs",
+      limit: 10,
+      storage: tabAStorage,
+      now,
+      debounceMs: 300,
+    });
+
+    // Hydrate before arming so the interleaving happens inside Tab A's flush().
+    tabA.get("alpha");
+    tabA.set("alpha", 111);
+    armed = true;
+    vi.advanceTimersByTime(300);
+
+    const reloaded = createPersistedPositionMemory<number>({
+      storageName: "concurrent-tabs",
+      limit: 10,
+      storage: backing,
+      now,
+    });
+    expect(reloaded.get("alpha")).toBe(111);
+    expect(reloaded.get("beta")).toBe(222);
+  });
 });
