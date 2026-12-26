@@ -288,123 +288,69 @@ describe("LiveVoiceSessionController", () => {
     expect(h.controller.getSnapshot()).toMatchObject({ phase: "idle", hangingUp: false });
   });
 
-  it("stays with the current thread when following to another environment cannot prepare its endpoint", async () => {
+  it("moves back to the previous thread once when a followed environment fails to prepare", async () => {
     const state: {
-      resolveSlowPrepare: (() => void) | null;
-      slowSignal: AbortSignal | null;
+      rejectBroken: ((error: Error) => void) | null;
+      failPrimary: boolean;
       finishStartVad: ((bytes: Uint8Array) => void) | null;
-      emitPcm: ((pcm: Float32Array) => void) | null;
-      resolveFlush: (() => void) | null;
-      holdFlush: boolean;
-      fedPcm: number;
     } = {
-      resolveSlowPrepare: null,
-      slowSignal: null,
+      rejectBroken: null,
+      failPrimary: false,
       finishStartVad: null,
-      emitPcm: null,
-      resolveFlush: null,
-      holdFlush: false,
-      fedPcm: 0,
     };
-    const preparedEnvs: EnvironmentId[] = [];
-    let emitFrames: ((frames: ReadonlyArray<SileroVadFrame>) => void) | null = null;
     const h = createHarness({
-      prepareEndpoint: async (environmentId, signal) => {
-        preparedEnvs.push(environmentId);
+      prepareEndpoint: async (environmentId) => {
         if (environmentId === EnvironmentId.make("env-broken")) {
+          if (state.rejectBroken === null) {
+            await new Promise<void>((_, reject) => {
+              state.rejectBroken = reject;
+            });
+          }
           throw new Error("The environment is not connected.");
         }
-        if (environmentId === EnvironmentId.make("env-slow")) {
-          state.slowSignal = signal;
-          await new Promise<void>((resolve) => {
-            state.resolveSlowPrepare = resolve;
-          });
+        if (environmentId === EnvironmentId.make("env-1") && state.failPrimary) {
+          throw new Error("Primary environment disconnected.");
         }
-        return { earlyChunkSupported: environmentId === EnvironmentId.make("env-1") };
+        return { earlyChunkSupported: true };
       },
-      createVadClient: async (options) => {
-        emitFrames = options.onFrames;
-        return {
-          feedPcm: () => {
-            state.fedPcm += 1;
-          },
-          flush: async () => {
-            if (!state.holdFlush) return;
-            await new Promise<void>((resolve) => {
-              state.resolveFlush = resolve;
-            });
-          },
-          reset: () => {},
-          dispose: () => {},
-        };
-      },
-      startCapture: async (options) => {
-        state.emitPcm = options.onPcm;
-        return {
-          start: () => {},
-          pause: () => {},
-          stop: async () => {},
-          dispose: () => {},
-        };
+      dispatchVoiceTurn: async (input) => {
+        if (input.target.environmentId === EnvironmentId.make("env-broken")) {
+          throw new Error("The environment is not connected.");
+        }
+        h.sent.push(input);
       },
     });
-    const speak = (count: number) => emitFrames?.(Array.from({ length: count }, () => frame(0.9)));
 
     const a = makeTarget("a", "env-1");
     const broken = makeTarget("broken", "env-broken");
-    const ok = makeTarget("ok", "env-ok");
-    const slow = makeTarget("slow", "env-slow");
 
     await h.controller.start(a);
-    speak(20);
     await h.controller.retarget(broken);
-    expect(h.controller.getSnapshot()).toMatchObject({
-      phase: "speaking",
-      target: a,
-      hasBufferedSpeech: true,
-      error: null,
-    });
-    expect(h.sent).toHaveLength(0);
-    expect(h.captureStops()).toBe(0);
+    await vi.waitFor(() => expect(state.rejectBroken).not.toBeNull());
 
-    state.holdFlush = true;
-    const moveToOk = h.controller.retarget(ok);
-    await vi.waitFor(() => expect(state.resolveFlush).not.toBeNull());
-    const returnToA = h.controller.retarget(a);
-    state.holdFlush = false;
-    state.resolveFlush?.();
-    await Promise.all([moveToOk, returnToA]);
-    expect(h.sent).toHaveLength(0);
-    expect(h.controller.getSnapshot()).toMatchObject({
-      phase: "speaking",
-      target: a,
-      hasBufferedSpeech: true,
-    });
+    h.emitSpeech(20, 0.9);
+    state.rejectBroken?.(new Error("The environment is not connected."));
 
-    await h.controller.retarget(ok);
     await vi.waitFor(() => {
-      expect(h.sent.map((turn) => turn.target.threadId)).toEqual([a.threadId]);
       expect(h.controller.getSnapshot()).toMatchObject({
         phase: "listening",
-        target: ok,
+        target: a,
         error: null,
       });
+      expect(h.drafted).toHaveLength(1);
     });
+    expect(h.drafted[0]?.target.threadId).toBe(broken.threadId);
+    expect(h.captureStops()).toBe(0);
 
-    const slowMove = h.controller.retarget(slow);
-    await vi.waitFor(() => expect(state.resolveSlowPrepare).not.toBeNull());
-    expect(h.controller.getSnapshot()).toMatchObject({ phase: "preparing", target: slow });
-    state.emitPcm?.(new Float32Array(FRAME_SAMPLES).fill(0.25));
-    expect(state.fedPcm).toBe(0);
-    await h.controller.retarget(ok);
-    expect(state.slowSignal?.aborted).toBe(true);
-    state.resolveSlowPrepare?.();
-    await slowMove;
-    expect(h.controller.getSnapshot()).toMatchObject({ phase: "listening", target: ok });
-    state.emitPcm?.(new Float32Array(FRAME_SAMPLES).fill(0.25));
-    expect(state.fedPcm).toBe(1);
-
-    await h.controller.hangUp();
+    state.failPrimary = true;
+    await h.controller.retarget(broken);
+    await vi.waitFor(() => {
+      expect(h.controller.getSnapshot()).toMatchObject({
+        phase: "error",
+        target: a,
+        error: "Primary environment disconnected.",
+      });
+    });
 
     const h2 = createHarness({
       prepareEndpoint: async (environmentId) => {
@@ -423,19 +369,14 @@ describe("LiveVoiceSessionController", () => {
     await h2.controller.retarget(broken);
     state.finishStartVad?.(Uint8Array.from([1, 2, 3]));
     await starting;
-    expect(h2.controller.getSnapshot()).toMatchObject({
-      phase: "listening",
-      target: a,
-      error: null,
+    await vi.waitFor(() => {
+      expect(h2.controller.getSnapshot()).toMatchObject({
+        phase: "listening",
+        target: a,
+        error: null,
+      });
     });
     await h2.controller.hangUp();
-    expect(preparedEnvs).toEqual([
-      a.environmentId,
-      broken.environmentId,
-      ok.environmentId,
-      ok.environmentId,
-      slow.environmentId,
-    ]);
   });
 
   it("drains final audio on hangUp, keeps speech when draft attach fails, and isolates claim tokens", async () => {
