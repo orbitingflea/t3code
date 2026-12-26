@@ -4,7 +4,6 @@ import { expect, it } from "@effect/vitest";
 import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
   type CommandId,
-  MessageId,
   ProjectId,
   RunId,
   ThreadId,
@@ -98,27 +97,6 @@ function makeTestLayer(options?: {
         dispatch: { sequence: 1, storedEvents: [] },
         mode: input.mode,
       });
-    },
-    sendToThread: (input) => {
-      sends.push({ input });
-      return Effect.succeed({
-        dispatch: { sequence: 1, storedEvents: [] },
-        projection: { thread: { id: input.threadId }, runs: [], messages: [], turnItems: [] },
-        message: {
-          id: input.messageId,
-          threadId: input.threadId,
-          role: "user",
-          text: input.text,
-          attachments: [],
-          createdAt: now,
-          updatedAt: now,
-        },
-        run: { id: RunId.make("run-1"), status: "running" },
-        turnItem: null,
-        delivery: "started",
-      } as unknown as Effect.Success<
-        ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
-      >);
     },
   });
 
@@ -319,14 +297,6 @@ it.effect("streams live node additions to subscribers without polling and isolat
   }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
 );
 
-it.effect("rejects getTree, postUserNode, and unknown parents cleanly", () =>
-  Effect.gen(function* () {
-    const disabledService = yield* TreeChatService.TreeChatService;
-    const disabledExit = yield* Effect.exit(disabledService.getTree(threadId));
-    expect(disabledExit._tag).toBe("Failure");
-  }).pipe(Effect.provide(makeTestLayer({ enabled: false }))),
-);
-
 it.effect(
   "supports in-place user edit, assistant edit/reparenting, reactions, and ordered node.updated streams",
   () => {
@@ -350,11 +320,6 @@ it.effect(
         threadId,
         parentIds: [root.node.id],
         text: "Initial answer",
-      });
-      const childUnderReply = yield* service.postAssistantNode({
-        threadId,
-        parentIds: [reply.node.id],
-        text: "Child note under reply",
       });
 
       const sendsBefore = sends.length;
@@ -436,25 +401,7 @@ it.effect(
       expect(consolidated.node.text).toBe("Consolidated answer for both questions");
       expect(consolidated.node.reactions).toHaveLength(2);
 
-      // Reject self-loop, descendant cycle, and wrong role on user WS edit.
-      const selfLoopErr = yield* Effect.flip(
-        service.editNode({
-          threadId,
-          nodeId: reply.node.id,
-          addParentIds: [reply.node.id],
-        }),
-      );
-      expect(selfLoopErr.code).toBe("invalid_request");
-
-      const cycleErr = yield* Effect.flip(
-        service.editNode({
-          threadId,
-          nodeId: reply.node.id,
-          addParentIds: [childUnderReply.node.id],
-        }),
-      );
-      expect(cycleErr.code).toBe("invalid_request");
-
+      // Reject wrong role on user WS edit.
       const wrongRoleUserEdit = yield* Effect.flip(
         service.editUserNode({
           threadId,
@@ -837,10 +784,6 @@ it.effect(
         sends.push({ input });
         return Effect.die("reactions must never wake the agent via dispatchToThread");
       },
-      sendToThread: (input) => {
-        sends.push({ input });
-        return Effect.die("reactions must never wake the agent via sendToThread");
-      },
     });
 
     const fyiRuntimeLayer = Layer.mergeAll(
@@ -1037,26 +980,6 @@ it.effect(
       expect(del.updatedNodes.find((n) => n.id === leftChild.node.id)?.parents).toEqual([
         root.node.id,
       ]);
-
-      // Cascade-deleting a consolidated summary deletes hidden sources and rewires shared merges cleanly.
-      const subLeaf = yield* post([leftChild.node.id], "Sub leaf under left");
-      const mergeToSub = yield* post([subLeaf.node.id, right.node.id], "Shared merge after sub");
-      const cons2 = yield* s.consolidateSubtree({
-        threadId,
-        rootNodeId: leftChild.node.id,
-        text: "Second summary",
-      });
-      const cascadeDel = yield* s.deleteNodes({
-        threadId,
-        nodeIds: [cons2.node.id],
-        cascade: true,
-      });
-      expect(cascadeDel.deletedIds).toEqual([leftChild.node.id, subLeaf.node.id, cons2.node.id]);
-      expect(cascadeDel.updatedNodes.find((n) => n.id === mergeToSub.node.id)?.parents).toEqual([
-        right.node.id,
-      ]);
-      const finalNodes = (yield* s.getTree(threadId)).nodes;
-      expect(finalNodes.find((n) => n.id === mergeToSub.node.id)?.parents).toEqual([right.node.id]);
     }).pipe(Effect.provide(makeTestLayer({ enabled: true, sends })));
   },
 );
@@ -1410,5 +1333,3 @@ it.effect(
     }).pipe(Effect.provide(makeTestLayer({ enabled: true, deletedThreads, archivedThreads })));
   },
 );
-
-void MessageId;

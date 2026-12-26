@@ -5,8 +5,7 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import { CommandId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CommandId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,48 +34,9 @@ import {
   JOB_LOG_FILE,
   makeBackgroundJobStore,
 } from "./BackgroundJobStore.ts";
+import { makeThreadShell, withTempDir } from "./backgroundJobs.testkit.ts";
 
 type DispatchedMessage = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
-
-function makeThreadShell(
-  threadId: ThreadId,
-  overrides: Partial<OrchestrationV2ThreadShell> = {},
-): OrchestrationV2ThreadShell {
-  const now = DateTime.makeUnsafe("2026-12-12T20:00:00.000Z");
-  return {
-    id: threadId,
-    projectId: ProjectId.make("project-1"),
-    title: "Test thread",
-    providerInstanceId: ProviderInstanceId.make("pi"),
-    modelSelection: {
-      instanceId: ProviderInstanceId.make("pi"),
-      model: "claude-opus-5-5",
-    },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    pullRequests: [],
-    createdBy: "user",
-    creationSource: "ui",
-    lineage: {
-      rootThreadId: threadId,
-      parentThreadId: null,
-      relationshipToParent: null,
-    },
-    tags: [],
-    createdAt: now,
-    updatedAt: now,
-    archivedAt: null,
-    deletedAt: null,
-    settledAt: null,
-    settledOverride: null,
-    autoSettleDisabledAt: null,
-    pinnedAt: null,
-    snoozedUntil: null,
-    ...overrides,
-  } as OrchestrationV2ThreadShell;
-}
 
 type DispatchFailure = "transient" | "rejected";
 
@@ -176,15 +136,6 @@ const makeReactorTestLayer = (
     Layer.provide(threadsLayer),
   );
 };
-
-const withTempDir = <A, E, R>(fn: (dir: string) => Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bg-reactor-test-" });
-      return yield* fn(dir);
-    }),
-  ).pipe(Effect.provide(NodeServices.layer));
 
 const seedJobOnDisk = Effect.fn("BackgroundJobReactor.test.seedJobOnDisk")(function* (input: {
   readonly record: BackgroundJobRecord;

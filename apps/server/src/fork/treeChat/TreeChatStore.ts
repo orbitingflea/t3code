@@ -568,12 +568,6 @@ export const updateTreeChatNode = Effect.fn("TreeChatStore.updateNode")(function
   if (trimmedText === "") {
     return yield* treeChatInvalid("Tree Chat card text cannot be empty.");
   }
-  if (
-    input.parentIds !== undefined &&
-    (input.addParentIds !== undefined || input.removeParentIds !== undefined)
-  ) {
-    return yield* treeChatInvalid("Cannot combine parentIds with addParentIds or removeParentIds.");
-  }
 
   const row = yield* requireNodeRow(sql, input.threadId, input.nodeId);
   const existingParents = parseNodeIdsJson(row.parents_json);

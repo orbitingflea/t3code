@@ -93,6 +93,25 @@ export class BackgroundJobNotFoundError extends Schema.TaggedError<BackgroundJob
   },
 ) {}
 
+const notFoundError = (id: string) =>
+  new BackgroundJobNotFoundError({
+    id,
+    message: `Background job "${id}" was not found for this thread.`,
+  });
+
+const startCommandError = (cause?: unknown) =>
+  new BackgroundJobStartError(
+    cause === undefined
+      ? { message: "Could not start background job command." }
+      : { message: "Could not start background job command.", cause },
+  );
+
+const readMetadataError = (cause: unknown) =>
+  new BackgroundJobStartError({ message: "Could not read background job metadata.", cause });
+
+const saveMetadataError = (cause: unknown) =>
+  new BackgroundJobStartError({ message: "Could not save background job metadata.", cause });
+
 export type BackgroundJobStatus = "running" | "completed" | "failed" | "stopped" | "unknown";
 
 export interface StartedBackgroundJob {
@@ -433,10 +452,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
             Effect.provideService(HostProcess.Platform, platform),
           );
-    if (!interpreter)
-      return yield* new BackgroundJobStartError({
-        message: "Could not start background job command.",
-      });
+    if (!interpreter) return yield* startCommandError();
     const wrapper = {
       command: shell,
       args: [
@@ -495,8 +511,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         if (handedOff) return;
-        if (!reaped && launch.unit !== undefined && agentScope.reapScope)
-          yield* agentScope.reapScope(launch.unit);
+        yield* reap;
         if (!keepLog) yield* fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore);
       }),
     );
@@ -517,21 +532,8 @@ const makeWithPendingWork = Effect.gen(function* () {
         }),
       )
       .pipe(
-        Effect.mapError(
-          (cause) =>
-            new BackgroundJobStartError({
-              message: `Could not start background job command.`,
-              cause,
-            }),
-        ),
-        Effect.catchDefect((cause) =>
-          Effect.fail(
-            new BackgroundJobStartError({
-              message: `Could not start background job command.`,
-              cause,
-            }),
-          ),
-        ),
+        Effect.mapError(startCommandError),
+        Effect.catchDefect((cause) => Effect.fail(startCommandError(cause))),
       );
 
     // systemd-run may start successfully and still reject the requested scope.
@@ -562,15 +564,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     // Only the atomic job.json publication lets a sweep see the command.
     // The process stays owned by this call until that handoff succeeds.
     const persist = (job: BackgroundJobRecord) =>
-      writeRecord(job).pipe(
-        Effect.mapError(
-          (cause) =>
-            new BackgroundJobStartError({
-              message: "Could not save background job metadata.",
-              cause,
-            }),
-        ),
-      );
+      writeRecord(job).pipe(Effect.mapError(saveMetadataError));
     const publish = Effect.gen(function* () {
       if (spawnToken.cancelled) return false;
       yield* persist(record);
@@ -636,25 +630,13 @@ const makeWithPendingWork = Effect.gen(function* () {
             wait === 0
               ? Option.none()
               : yield* job.exit.pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new BackgroundJobStartError({
-                        message: "Could not start background job command.",
-                        cause,
-                      }),
-                  ),
+                  Effect.mapError(startCommandError),
                   Effect.timeoutOption(Duration.seconds(wait)),
                 );
           const readOutput = () =>
             BashOutput.readBashOutput(logPath).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.mapError(
-                (cause) =>
-                  new BackgroundJobStartError({
-                    message: "Could not start background job command.",
-                    cause,
-                  }),
-              ),
+              Effect.mapError(startCommandError),
             );
           if (Option.isNone(status)) {
             const output = yield* readOutput();
@@ -719,44 +701,19 @@ const makeWithPendingWork = Effect.gen(function* () {
     input,
   ) {
     if (!isValidBackgroundJobId(input.id)) {
-      return yield* new BackgroundJobNotFoundError({
-        id: input.id,
-        message: `Background job "${input.id}" was not found for this thread.`,
-      });
+      return yield* notFoundError(input.id);
     }
-    const record = yield* store.readRecord(input.id).pipe(
-      Effect.mapError(
-        (cause) =>
-          new BackgroundJobStartError({
-            message: "Could not read background job metadata.",
-            cause,
-          }),
-      ),
-    );
+    const record = yield* store.readRecord(input.id).pipe(Effect.mapError(readMetadataError));
     if (record === undefined || record.threadId !== input.threadId) {
-      return yield* new BackgroundJobNotFoundError({
-        id: input.id,
-        message: `Background job "${input.id}" was not found for this thread.`,
-      });
+      return yield* notFoundError(input.id);
     }
     const nowMs = yield* Clock.currentTimeMillis;
     const inspected = yield* inspectRecord(record, nowMs);
     const decision = yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
-        const latest = yield* store.readRecord(input.id).pipe(
-          Effect.mapError(
-            (cause) =>
-              new BackgroundJobStartError({
-                message: "Could not read background job metadata.",
-                cause,
-              }),
-          ),
-        );
+        const latest = yield* store.readRecord(input.id).pipe(Effect.mapError(readMetadataError));
         if (latest === undefined || latest.threadId !== input.threadId) {
-          return yield* new BackgroundJobNotFoundError({
-            id: input.id,
-            message: `Background job "${input.id}" was not found for this thread.`,
-          });
+          return yield* notFoundError(input.id);
         }
         if (latest.stoppedAt !== undefined) {
           pending.delete(latest.id);
@@ -796,15 +753,7 @@ const makeWithPendingWork = Effect.gen(function* () {
           finishedAt: nowIso,
           deliveredAt: nowIso,
         };
-        yield* writeRecord(updated).pipe(
-          Effect.mapError(
-            (cause) =>
-              new BackgroundJobStartError({
-                message: "Could not save background job metadata.",
-                cause,
-              }),
-          ),
-        );
+        yield* writeRecord(updated).pipe(Effect.mapError(saveMetadataError));
         pending.delete(updated.id);
         return { kind: "stop" as const, record: latest };
       }),

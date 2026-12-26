@@ -135,6 +135,26 @@ function makeTestLayer(
   );
 }
 
+const withTempBaseDir = <A, E, R>(name: string, fn: (baseDir: string) => Effect.Effect<A, E, R>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: `t3-${name}-` });
+      return yield* fn(baseDir);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer));
+
+const withTreeVoiceTest = <E>(
+  name: string,
+  transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>,
+  body: (
+    baseDir: string,
+  ) => Effect.Effect<void, E, Layer.Success<ReturnType<typeof makeTestLayer>>>,
+) =>
+  withTempBaseDir(name, (baseDir) =>
+    body(baseDir).pipe(Effect.provide(makeTestLayer(name, baseDir, transcribeVoice))),
+  );
+
 const seedProjectAndThread = Effect.fn("treeChatVoiceTest.seed")(function* (
   projectId: ProjectId,
   threadId: ThreadId,
@@ -227,14 +247,20 @@ const awaitTreeNodeVoiceStatus = Effect.fn("treeChatVoiceTest.awaitStatus")(func
 
 it.effect(
   "transcribes Tree Chat voice cards through the shared pipeline using branch ancestor context",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-ctx-" });
-        const prompts: Array<string> = [];
-
-        yield* Effect.gen(function* () {
+  () => {
+    const prompts: Array<string> = [];
+    return withTreeVoiceTest(
+      "tree-voice-ctx",
+      (input) => {
+        prompts.push(input.prompt);
+        return Effect.succeed(
+          prompts.length === 1
+            ? "Let us redesign the voice queue."
+            : "Sounds good, keep the ancestor context.",
+        );
+      },
+      (baseDir) =>
+        Effect.gen(function* () {
           const treeChat = yield* TreeChatService.TreeChatService;
           const projectId = ProjectId.make("project-tree-voice");
           const threadId = ThreadId.make("thread-tree-voice");
@@ -318,27 +344,14 @@ it.effect(
           const exported = yield* treeChat.exportMarkdown({ threadId });
           assert.include(exported.visibleMarkdown, "Let us redesign the voice queue.");
           assert.include(exported.visibleMarkdown, "Sounds good, keep the ancestor context.");
-        }).pipe(
-          Effect.provide(
-            makeTestLayer("tree-voice-ctx", baseDir, (input) => {
-              prompts.push(input.prompt);
-              return Effect.succeed(
-                prompts.length === 1
-                  ? "Let us redesign the voice queue."
-                  : "Sounds good, keep the ancestor context.",
-              );
-            }),
-          ),
-        );
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+        }),
+    );
+  },
 );
 
 it.effect("marks failed Tree Chat transcriptions and retries through the shared retry RPC", () =>
-  Effect.scoped(
+  withTempBaseDir("tree-voice-retry", (baseDir) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-retry-" });
       const attemptQueue = yield* Queue.unbounded<number>();
       let attempts = 0;
 
@@ -369,8 +382,7 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
           yield* Queue.take(attemptQueue);
         }
 
-        const failedNode = yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "failed");
-        assert.strictEqual(failedNode.voice?.status, "failed");
+        yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "failed");
 
         const retried = yield* voiceService.retryMessage({
           threadId,
@@ -408,87 +420,76 @@ it.effect("marks failed Tree Chat transcriptions and retries through the shared 
         ),
       );
     }),
-  ).pipe(Effect.provide(NodeServices.layer)),
+  ),
 );
 
 it.effect(
   "recovers pending Tree Chat voice cards on startup through the shared recovery scan",
   () =>
-    Effect.scoped(
+    withTempBaseDir("tree-voice-recover", (baseDir) =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-recover-" });
-        const baseLayer = makeBaseLayer("tree-voice-recover", baseDir);
+        const treeChat = yield* TreeChatService.TreeChatService;
+        const projectId = ProjectId.make("project-tree-recover");
+        const threadId = ThreadId.make("thread-tree-recover");
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+
+        const voice = makeTreeVoice(
+          "pending-00000000-0000-4000-8000-000000000004-wav",
+          "Voice.wav",
+        );
+        yield* writeVoiceFile(voice);
+
+        yield* treeChat.postUserNode({
+          threadId,
+          parentIds: [],
+          text: "Keep the thread run busy",
+          clientRequestId: "req-recover-busy",
+        });
+
+        const posted = yield* treeChat.postUserNode({
+          threadId,
+          parentIds: [],
+          text: "",
+          voice,
+          clientRequestId: "req-recover",
+        });
+        assert.strictEqual(posted.node.voice?.status, "pending");
+
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const snapshot = yield* threads.getThreadSnapshot(threadId);
+        const queuedRun = snapshot.projection.runs.find((run) => run.status === "queued");
+        assert.notStrictEqual(queuedRun, undefined);
+        yield* threads.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd-cancel-tree-recover"),
+          threadId,
+          runId: queuedRun!.id,
+        });
 
         yield* Effect.gen(function* () {
-          const treeChat = yield* TreeChatService.TreeChatService;
-          const projectId = ProjectId.make("project-tree-recover");
-          const threadId = ThreadId.make("thread-tree-recover");
-          yield* seedProjectAndThread(projectId, threadId, baseDir);
-
-          const voice = makeTreeVoice(
-            "pending-00000000-0000-4000-8000-000000000004-wav",
-            "Voice.wav",
-          );
-          yield* writeVoiceFile(voice);
-
-          yield* treeChat.postUserNode({
-            threadId,
-            parentIds: [],
-            text: "Keep the thread run busy",
-            clientRequestId: "req-recover-busy",
-          });
-
-          const posted = yield* treeChat.postUserNode({
-            threadId,
-            parentIds: [],
-            text: "",
-            voice,
-            clientRequestId: "req-recover",
-          });
-          assert.strictEqual(posted.node.voice?.status, "pending");
-
-          const threads = yield* ThreadManagementService.ThreadManagementService;
-          const snapshot = yield* threads.getThreadSnapshot(threadId);
-          const queuedRun = snapshot.projection.runs.find((run) => run.status === "queued");
-          assert.notStrictEqual(queuedRun, undefined);
-          yield* threads.dispatch({
-            type: "queued-run.cancel",
-            commandId: CommandId.make("cmd-cancel-tree-recover"),
-            threadId,
-            runId: queuedRun!.id,
-          });
-
-          yield* Effect.gen(function* () {
-            const recovered = yield* awaitTreeNodeVoiceStatus(
-              threadId,
-              posted.node.id,
-              "completed",
-            );
-            assert.strictEqual(recovered.voice?.transcript, "Recovered after restart.");
-          }).pipe(
-            Effect.provide(
-              ChatVoiceTranscriptionService.layer.pipe(
-                Layer.provide(
-                  voiceProvidersLayer([
-                    { transcribeVoice: () => Effect.succeed("Recovered after restart.") },
-                  ]),
-                ),
+          const recovered = yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "completed");
+          assert.strictEqual(recovered.voice?.transcript, "Recovered after restart.");
+        }).pipe(
+          Effect.provide(
+            ChatVoiceTranscriptionService.layer.pipe(
+              Layer.provide(
+                voiceProvidersLayer([
+                  { transcribeVoice: () => Effect.succeed("Recovered after restart.") },
+                ]),
               ),
             ),
-          );
-        }).pipe(Effect.provide(baseLayer));
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+          ),
+        );
+      }).pipe(Effect.provide(makeBaseLayer("tree-voice-recover", baseDir))),
+    ),
 );
 
 it.effect("does not persist an orphan voice card when thread dispatch rejects the turn", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-reject-" });
-
-      yield* Effect.gen(function* () {
+  withTreeVoiceTest(
+    "tree-voice-reject",
+    () => Effect.succeed("Posted after reopen."),
+    (baseDir) =>
+      Effect.gen(function* () {
         const treeChat = yield* TreeChatService.TreeChatService;
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const projectId = ProjectId.make("project-tree-reject");
@@ -539,23 +540,20 @@ it.effect("does not persist an orphan voice card when thread dispatch rejects th
         });
         const completed = yield* awaitTreeNodeVoiceStatus(threadId, posted.node.id, "completed");
         assert.strictEqual(completed.voice?.transcript, "Posted after reopen.");
-      }).pipe(
-        Effect.provide(
-          makeTestLayer("tree-voice-reject", baseDir, () => Effect.succeed("Posted after reopen.")),
-        ),
-      );
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
+      }),
+  ),
 );
 
-it.effect("rejects non-pending voice attachments including colliding normalized thread ids", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-owner-" });
-      const prompts: Array<string> = [];
-
-      yield* Effect.gen(function* () {
+it.effect("rejects non-pending voice attachments including colliding normalized thread ids", () => {
+  const prompts: Array<string> = [];
+  return withTreeVoiceTest(
+    "tree-voice-owner",
+    (input) => {
+      prompts.push(input.prompt);
+      return Effect.succeed("Owned by colliding thread");
+    },
+    (baseDir) =>
+      Effect.gen(function* () {
         const treeChat = yield* TreeChatService.TreeChatService;
         const projectId = ProjectId.make("project-tree-owner");
         const threadA = ThreadId.make("thread-tree-owner-a");
@@ -613,27 +611,19 @@ it.effect("rejects non-pending voice attachments including colliding normalized 
         assert.strictEqual(collidingError.code, "invalid_request");
         assert.deepStrictEqual((yield* treeChat.getTree(threadA)).nodes, []);
         assert.lengthOf(prompts, 1);
-      }).pipe(
-        Effect.provide(
-          makeTestLayer("tree-voice-owner", baseDir, (input) => {
-            prompts.push(input.prompt);
-            return Effect.succeed("Owned by colliding thread");
-          }),
-        ),
-      );
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
-);
+      }),
+  );
+});
 
 it.effect(
   "returns the existing voice card on clientRequestId retry after the pending upload is removed, deduplicates repeated parents, and dispatches fresh commands after card deletion",
   () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-idem-" });
-
-        yield* Effect.gen(function* () {
+    withTreeVoiceTest(
+      "tree-voice-idem",
+      () => Effect.succeed("Idempotent retry"),
+      (baseDir) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
           const treeChat = yield* TreeChatService.TreeChatService;
           const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
           const config = yield* ServerConfig.ServerConfig;
@@ -713,22 +703,16 @@ it.effect(
             "completed",
           );
           assert.strictEqual(transcribed.voice?.transcript, "Idempotent retry");
-        }).pipe(
-          Effect.provide(
-            makeTestLayer("tree-voice-idem", baseDir, () => Effect.succeed("Idempotent retry")),
-          ),
-        );
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+        }),
+    ),
 );
 
 it.effect(
   "commits cards atomically across post-commit interruption and rolls back aborted writes so retries succeed",
   () =>
-    Effect.scoped(
+    withTempBaseDir("tree-voice-postfail", (baseDir) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-postfail-" });
         const postCommitReached = yield* Deferred.make<void>();
         const releasePostCommit = yield* Deferred.make<void>();
         let pauseNextAfterCommit = false;
@@ -867,16 +851,14 @@ it.effect(
           ),
         );
       }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ),
 );
 
 it.effect(
   "isolates per-thread locks so slow dispatches on one thread do not block other threads",
   () =>
-    Effect.scoped(
+    withTempBaseDir("tree-voice-lock", (baseDir) =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tree-voice-lock-" });
         const sendStarted = yield* Deferred.make<void>();
         const releaseSend = yield* Deferred.make<void>();
 
@@ -933,5 +915,5 @@ it.effect(
           ),
         );
       }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ),
 );

@@ -205,29 +205,21 @@ export const forwardFyi = Effect.fn("fork.threadSend.forwardFyi")(function* (inp
   } satisfies OrchestratorMcpThreadSendHeldResult;
 });
 
-/** Captures optional runtime services once during `OrchestratorMcpService` construction. */
+/** Captures runtime services once during `OrchestratorMcpService` construction. */
 export const makeFyiForwarder = Effect.gen(function* () {
-  const serverConfig = Option.getOrUndefined(
-    yield* Effect.serviceOption(ServerConfig.ServerConfig),
-  );
+  const serverConfig = yield* ServerConfig.ServerConfig;
   const processRunner = Option.getOrUndefined(
     yield* Effect.serviceOption(ProcessRunner.ProcessRunner),
   );
-  const providerRegistry = Option.getOrUndefined(
-    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
-  );
-  const threadManagement = Option.getOrUndefined(
-    yield* Effect.serviceOption(ThreadManagement.ThreadManagementService),
-  );
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const threadManagement = yield* ThreadManagement.ThreadManagementService;
 
   const resolveDriverKind = (instanceId: ProviderInstanceId) =>
-    providerRegistry === undefined
-      ? Effect.undefined
-      : providerRegistry.getProviders.pipe(
-          Effect.map(
-            (providers) => providers.find((provider) => provider.instanceId === instanceId)?.driver,
-          ),
-        );
+    providerRegistry.getProviders.pipe(
+      Effect.map(
+        (providers) => providers.find((provider) => provider.instanceId === instanceId)?.driver,
+      ),
+    );
 
   const prepareOrForward = Effect.fn("fork.threadSend.prepareOrForward")(function* (args: {
     readonly input: OrchestratorMcpThreadSendInput;
@@ -258,7 +250,6 @@ export const makeFyiForwarder = Effect.gen(function* () {
     if (
       requestedMode === "fyi" &&
       canForwardFyiToThread(args.target, isPrunedWorker) &&
-      serverConfig !== undefined &&
       processRunner !== undefined &&
       (yield* FyiForwardCommand) !== undefined
     ) {

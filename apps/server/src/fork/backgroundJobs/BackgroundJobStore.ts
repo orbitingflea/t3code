@@ -177,7 +177,6 @@ export function makeBackgroundJobStore(input: {
   });
 
   return {
-    jobsRoot,
     jobPaths,
     writeRecord,
     readRecord,
@@ -186,5 +185,3 @@ export function makeBackgroundJobStore(input: {
     readLogTail,
   };
 }
-
-export type BackgroundJobStore = ReturnType<typeof makeBackgroundJobStore>;

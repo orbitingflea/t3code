@@ -158,11 +158,7 @@ function collectNearestSurvivingAncestors(
   startDeletedId: TreeNodeId,
   deletedSet: ReadonlySet<TreeNodeId>,
   parentsById: ReadonlyMap<TreeNodeId, ReadonlyArray<TreeNodeId>>,
-  memo: Map<TreeNodeId, ReadonlyArray<TreeNodeId>>,
 ): ReadonlyArray<TreeNodeId> {
-  const cached = memo.get(startDeletedId);
-  if (cached !== undefined) return cached;
-
   const result: Array<TreeNodeId> = [];
   const seenResult = new Set<TreeNodeId>();
   const visitedDeleted = new Set<TreeNodeId>([startDeletedId]);
@@ -184,23 +180,12 @@ function collectNearestSurvivingAncestors(
     }
     if (visitedDeleted.has(current)) continue;
     visitedDeleted.add(current);
-    const cachedCurrent = memo.get(current);
-    if (cachedCurrent !== undefined) {
-      for (const ancestor of cachedCurrent) {
-        if (!seenResult.has(ancestor)) {
-          seenResult.add(ancestor);
-          result.push(ancestor);
-        }
-      }
-      continue;
-    }
     const nextParents = parentsById.get(current) ?? [];
     for (let index = nextParents.length - 1; index >= 0; index -= 1) {
       stack.push(nextParents[index]!);
     }
   }
 
-  memo.set(startDeletedId, result);
   return result;
 }
 
@@ -298,7 +283,6 @@ export function planTreeChatDeletion(input: {
     }
   }
 
-  const ancestorMemo = new Map<TreeNodeId, ReadonlyArray<TreeNodeId>>();
   const rewiredNodes: Array<RewiredTreeChatNode> = [];
 
   for (const node of sortedNodes) {
@@ -318,12 +302,7 @@ export function planTreeChatDeletion(input: {
       if (!deletedSet.has(parentId)) {
         appendParent(parentId);
       } else if (!input.cascade) {
-        const ancestors = collectNearestSurvivingAncestors(
-          parentId,
-          deletedSet,
-          parentsById,
-          ancestorMemo,
-        );
+        const ancestors = collectNearestSurvivingAncestors(parentId, deletedSet, parentsById);
         for (const ancestorId of ancestors) {
           appendParent(ancestorId);
         }

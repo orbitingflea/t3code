@@ -149,17 +149,12 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
   readonly config: ServerConfig.ServerConfig["Service"];
   readonly idleDays: number;
   readonly includePinned: boolean;
-  readonly dryRun: boolean;
   readonly json: boolean;
   readonly verifiedTargets?: VerifiedPruneTargets;
 }) {
-  if (!isServerOwnershipHeld(input.config.serverRuntimeStatePath)) {
-    return yield* new TopLevelThreadPruneLiveServerError({
-      reason: "live_server_required",
-      detail: `No live T3 Code server is running for ${input.config.serverRuntimeStatePath}. Start or restart the server, or omit --require-live-server for an offline prune.`,
-    });
-  }
-  const state = yield* readLiveServerRuntimeState(input.config.serverRuntimeStatePath);
+  const state = isServerOwnershipHeld(input.config.serverRuntimeStatePath)
+    ? yield* readLiveServerRuntimeState(input.config.serverRuntimeStatePath)
+    : Option.none();
   if (Option.isNone(state)) {
     return yield* new TopLevelThreadPruneLiveServerError({
       reason: "live_server_required",
@@ -191,7 +186,7 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
         HttpClientRequest.bodyJsonUnsafe({
           idleDays: input.idleDays,
           includePinned: input.includePinned,
-          dryRun: input.dryRun,
+          dryRun: false,
           ...(input.verifiedTargets === undefined
             ? {}
             : { verifiedTargets: verifiedPruneTargetsToRecord(input.verifiedTargets) }),
@@ -358,7 +353,6 @@ export const runPruneThreads = Effect.fn("runPruneThreads")(function* (options: 
       config: options.config,
       idleDays: options.idleDays,
       includePinned: options.includePinned,
-      dryRun: false,
       json: options.json,
       ...verifiedOption,
     });
