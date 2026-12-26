@@ -116,16 +116,7 @@ describe("androidAppUpdate", () => {
 
   it("parses native bridge payloads safely", () => {
     expect(
-      parseAndroidNativeUpdateInfo(
-        JSON.stringify({
-          packageName: TEST_PACKAGE,
-          versionName: "0.1.16",
-          versionCode: 10,
-          repository: "acme/t3code",
-          canRequestPackageInstalls: true,
-          isSelfInstaller: false,
-        }),
-      ),
+      parseAndroidNativeUpdateInfo(JSON.stringify(baseInfo({ isSelfInstaller: false }))),
     ).toMatchObject({ packageName: TEST_PACKAGE, versionCode: 10 });
     expect(parseAndroidNativeDownloadResult('{"ok":true,"cachedPath":"/cache/u.apk"}')).toEqual({
       ok: true,
@@ -138,24 +129,16 @@ describe("androidAppUpdate", () => {
   });
 
   it("opens unknown-sources settings and auto-resumes install on foreground return", async () => {
-    let info: AndroidNativeUpdateInfo = {
-      packageName: TEST_PACKAGE,
-      versionName: "0.1.16",
-      versionCode: 10,
-      repository: "acme/t3code",
-      canRequestPackageInstalls: false,
-      isSelfInstaller: false,
-    };
+    let info = baseInfo({ canRequestPackageInstalls: false, isSelfInstaller: false });
     let settingsOpened = 0;
     const installCalls: Array<boolean> = [];
 
-    const controller = createAndroidSelfUpdateController({
+    const controller = makeController({
       getUpdateInfo: () => info,
       openUnknownAppSourcesSettings: () => {
         settingsOpened += 1;
         return true;
       },
-      fetchFn: makeManifestFetch(async () => makeManifest(12)),
       downloadApk: async (_opts, onProgress) => {
         onProgress(0.5);
         return { ok: true, cachedPath: "/cache/update-12.apk" };
@@ -183,23 +166,13 @@ describe("androidAppUpdate", () => {
     expect(controller.getState().phase).toBe("pending-user-action");
   });
 
-  it("prefetches and installs silently on background when app is installer of record", async () => {
-    const installCalls: Array<{ readonly allowUserPrompt: boolean }> = [];
-    const controller = createAndroidSelfUpdateController({
-      getUpdateInfo: () => ({
-        packageName: TEST_PACKAGE,
-        versionName: "0.1.16",
-        versionCode: 10,
-        repository: "acme/t3code",
-        canRequestPackageInstalls: true,
-        isSelfInstaller: true,
-      }),
-      openUnknownAppSourcesSettings: () => true,
-      fetchFn: makeManifestFetch(async () => makeManifest(12)),
-      downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
-      installApk: async ({ allowUserPrompt }) => {
-        installCalls.push({ allowUserPrompt });
-        return { status: "success" };
+  it("uses a successful silent install for a manual request made while it is running", async () => {
+    const silent = Promise.withResolvers<{ status: "success" }>();
+    const installCalls: Array<boolean> = [];
+    const controller = makeController({
+      installApk: ({ allowUserPrompt }) => {
+        installCalls.push(allowUserPrompt);
+        return silent.promise;
       },
     });
 
@@ -208,36 +181,26 @@ describe("androidAppUpdate", () => {
     expect(checked.cachedPath).toBe("/cache/update-12.apk");
 
     controller.handleAppStateChange("background");
-    await Promise.resolve();
-    await Promise.resolve();
+    controller.handleAppStateChange("active");
+    const manual = controller.installUpdate();
+    silent.resolve({ status: "success" });
 
-    expect(installCalls).toEqual([{ allowUserPrompt: false }]);
-    expect(controller.getState().phase).toBe("installed");
+    expect((await manual).phase).toBe("installed");
+    expect(installCalls).toEqual([false]);
   });
 
   it("chains manual install behind an in-flight background prefetch and clears stale cache on install error", async () => {
-    let finishPrefetch!: (result: { readonly ok: true; readonly cachedPath: string }) => void;
+    const prefetch = Promise.withResolvers<AndroidNativeDownloadResult>();
     const prefetchStarted = Promise.withResolvers<void>();
     let downloads = 0;
     let installs = 0;
-    const controller = createAndroidSelfUpdateController({
-      getUpdateInfo: () => ({
-        packageName: TEST_PACKAGE,
-        versionName: "0.1.16",
-        versionCode: 10,
-        repository: "acme/t3code",
-        canRequestPackageInstalls: true,
-        isSelfInstaller: false,
-      }),
-      openUnknownAppSourcesSettings: () => true,
-      fetchFn: makeManifestFetch(async () => makeManifest(12)),
+    const controller = makeController({
+      getUpdateInfo: () => baseInfo({ isSelfInstaller: false }),
       downloadApk: () => {
         downloads += 1;
         if (downloads === 1) {
           prefetchStarted.resolve();
-          return new Promise((resolve) => {
-            finishPrefetch = resolve;
-          });
+          return prefetch.promise;
         }
         return Promise.resolve({ ok: true, cachedPath: "/cache/update-12-fresh.apk" });
       },
@@ -254,7 +217,7 @@ describe("androidAppUpdate", () => {
     expect(controller.getState().phase).toBe("available");
 
     const firstInstall = controller.installUpdate();
-    finishPrefetch({ ok: true, cachedPath: "/cache/update-12.apk" });
+    prefetch.resolve({ ok: true, cachedPath: "/cache/update-12.apk" });
     await bgCheck;
     const failed = await firstInstall;
     expect(failed.phase).toBe("error");
