@@ -5,12 +5,15 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { liveVoiceSession, type WebLiveVoiceSession } from "./liveVoiceSession";
 import { createBlocks, createLiveVoiceTarget, type LiveVoiceTargetInput } from "./liveVoiceTarget";
 
 interface ShownComposer {
   readonly key: string;
   readonly follow: () => boolean | void;
+  readonly isActive?: () => boolean;
+  readonly ownerWindow?: Window;
   order?: number;
 }
 
@@ -18,15 +21,25 @@ interface ShownComposer {
 const shownComposers: ShownComposer[] = [];
 const shownListeners = new Set<() => void>();
 let nextComposerOrder = 0;
-let pendingFollow = false;
+let pendingFollowAll = false;
+const pendingFollowWindows = new Set<Window>();
 
-function scheduleFollow(): void {
-  if (pendingFollow) return;
-  pendingFollow = true;
+function scheduleFollow(ownerWindow?: Window): void {
+  const alreadyScheduled = pendingFollowAll || pendingFollowWindows.size > 0;
+  if (ownerWindow === undefined) pendingFollowAll = true;
+  else pendingFollowWindows.add(ownerWindow);
+  if (alreadyScheduled) return;
   queueMicrotask(() => {
-    pendingFollow = false;
+    const followAll = pendingFollowAll;
+    const windows = new Set(pendingFollowWindows);
+    pendingFollowAll = false;
+    pendingFollowWindows.clear();
+    if (!followAll && shownComposers.some((composer) => composer.isActive?.())) return;
     for (let index = shownComposers.length - 1; index >= 0; index -= 1) {
-      if (shownComposers[index]?.follow()) return;
+      const composer = shownComposers[index];
+      if (!composer) continue;
+      if (!followAll && !windows.has(composer.ownerWindow ?? window)) continue;
+      if (composer.follow()) return;
     }
   });
 }
@@ -82,6 +95,7 @@ export function useLiveVoiceFollow(input: {
   readonly shown: boolean;
   readonly controller?: WebLiveVoiceSession;
 }): () => void {
+  const ownerWindow = useOwnerWindow();
   const { available, shown } = input;
   const controller = input.controller ?? liveVoiceSession;
   const { environmentId, threadId } = input.target;
@@ -89,8 +103,11 @@ export function useLiveVoiceFollow(input: {
   const key = shown ? threadKey : null;
   const composerRef = useRef<ShownComposer | null>(null);
 
+  const isActive = useStableCallback(() =>
+    isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId),
+  );
   const follow = useStableCallback(() => {
-    if (isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId)) return true;
+    if (isActive()) return true;
     const target = available ? createLiveVoiceTarget(input.target) : null;
     if (target === null) return false;
     void controller.retarget(target);
@@ -100,15 +117,17 @@ export function useLiveVoiceFollow(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the page-wide microphone session while it is on screen
   useLayoutEffect(() => {
     if (key === null) return;
-    if (composerRef.current?.key !== key) {
-      composerRef.current = { key, follow };
+    if (composerRef.current?.key !== key || composerRef.current.ownerWindow !== ownerWindow) {
+      composerRef.current = { key, ownerWindow, follow, isActive };
     }
     const hide = showLiveVoiceComposer(composerRef.current);
     return () => {
       hide();
-      scheduleFollow();
+      if (isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId)) {
+        scheduleFollow(ownerWindow);
+      }
     };
-  }, [follow, key]);
+  }, [controller, environmentId, follow, isActive, key, ownerWindow, threadId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the microphone session when this composer becomes current or able to take it
   useLayoutEffect(() => {
