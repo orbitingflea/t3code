@@ -1,0 +1,73 @@
+-- What a screen's lists are, apart from any step.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub data Item : Type 0 where
+  -- Something that the agent wrote.
+  out : ℕ → Item
+  -- The message with this ticket.
+  message : ℕ → Item
+
+-- `n` messages, from ticket `a` on.
+abbrev pub messages : ℕ → ℕ → List Item
+messages _ zero = []
+messages a (suc n) = message a ∷ messages (suc a) n
+
+abbrev pub is_read : ℕ → Item → Bool
+is_read _ (out _) = true
+is_read read (message t) = ltb t read
+
+abbrev pub keep : (Item → Bool) → List Item → List Item
+keep _ [] = []
+keep p (x ∷ rest) = cond (p x) (x ∷ keep p rest) (keep p rest)
+
+abbrev pub not : Bool → Bool
+not b = cond b false true
+
+-- What stands on the screen in its place, and what waits below it.
+abbrev pub placed : ℕ → List Item → List Item
+placed read = keep (is_read read)
+
+abbrev pub waiting : ℕ → List Item → List Item
+waiting read = keep (λ x. not (is_read read x))
+
+pub keep-append : (p : Item → Bool) (a b : List Item) → keep p (a ++ b) ≡ keep p a ++ keep p b
+keep-append p [] b = refl
+keep-append p (x ∷ a) b = grind (keep-append p a b)
+
+pub messages-split : (a m n : ℕ) → messages a (m + n) ≡ messages a m ++ messages (a + m) n
+messages-split a zero n =
+  let from : a ≡ a + 0 = omega in
+  let count : 0 + n ≡ n = omega in
+  ap (messages a) count ∙ ap (λ a. messages a n) from
+messages-split a (suc m) n =
+  let from : suc a + m ≡ a + suc m = omega in
+  let count : suc m + n ≡ suc (m + n) = omega in
+  ap (messages a) count
+    ∙ ap (λ rest. message a ∷ rest) (messages-split (suc a) m n ∙ ap (λ b. messages (suc a) m ++ messages b n) from)
+
+pub all-placed : (read a n : ℕ) → a + n ≤ read → placed read (messages a n) ≡ messages a n
+all-placed read a zero _ = refl
+all-placed read a (suc n) small = grind (all-placed read (suc a) n (omega small))
+
+pub none-placed : (read a n : ℕ) → read ≤ a → placed read (messages a n) ≡ []
+none-placed read a zero _ = refl
+none-placed read a (suc n) big = grind (none-placed read (suc a) n (omega big))
+
+pub all-waiting : (read a n : ℕ) → read ≤ a → waiting read (messages a n) ≡ messages a n
+all-waiting read a zero _ = refl
+all-waiting read a (suc n) big = grind (all-waiting read (suc a) n (omega big))
+
+pub none-waiting : (read a n : ℕ) → a + n ≤ read → waiting read (messages a n) ≡ []
+none-waiting read a zero _ = refl
+none-waiting read a (suc n) small = grind (none-waiting read (suc a) n (omega small))
+
+pub one-more : (a b : ℕ) → a ≤ b → messages a (b - a) ++ [ message b ] ≡ messages a (b + 1 - a)
+one-more a b small =
+  let last : a + (b - a) ≡ b = omega in
+  let count : (b - a) + suc zero ≡ b + 1 - a = omega in
+  ap (λ from. messages a (b - a) ++ [ message from ]) (sym last)
+    ∙ sym (messages-split a (b - a) (suc zero))
+    ∙ ap (messages a) count

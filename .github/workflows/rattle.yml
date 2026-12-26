@@ -1,34 +1,48 @@
-name: Message line
+name: Rattle
 
 on:
   pull_request:
     paths:
-      - .github/workflows/message-line.yml
+      - .github/workflows/rattle.yml
+      - scripts/rattle/**
       - packages/message-line/**
+      - packages/transcript-order/**
   push:
     branches:
       - main
     paths:
-      - .github/workflows/message-line.yml
+      - .github/workflows/rattle.yml
+      - scripts/rattle/**
       - packages/message-line/**
+      - packages/transcript-order/**
 
 permissions:
   contents: read
 
 concurrency:
-  group: message-line-${{ github.event.pull_request.number || github.sha }}
+  group: rattle-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   prove:
-    name: Prove and compile
+    name: Prove and compile ${{ matrix.package }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: message-line
+            module: lineWasm
+          - package: transcript-order
+            module: transcriptWasm
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          sparse-checkout: packages/message-line
+          sparse-checkout: |
+            packages/${{ matrix.package }}
+            scripts/rattle
 
       - name: Setup Node
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
@@ -38,12 +52,12 @@ jobs:
           run-install: false
 
       - name: Check the proofs
-        run: packages/message-line/scripts/prove.sh
+        run: scripts/rattle/prove.sh packages/${{ matrix.package }}
 
       - name: Check that the committed module comes from the source
         run: |
-          packages/message-line/scripts/build.sh
-          git diff --exit-code --text -- packages/message-line/src/lineWasm.generated.ts
+          packages/${{ matrix.package }}/scripts/build.sh
+          git diff --exit-code --text -- packages/${{ matrix.package }}/src/${{ matrix.module }}.generated.ts
 
   run:
     name: Run on ${{ matrix.os }}
@@ -70,7 +84,7 @@ jobs:
           run-install: false
 
       - name: Install
-        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line...
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line... --filter=@t3tools/transcript-order...
 
       - name: Test
-        run: vp run --filter "@t3tools/message-line" test
+        run: vp run --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" test

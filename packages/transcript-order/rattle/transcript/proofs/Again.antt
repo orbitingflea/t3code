@@ -1,0 +1,32 @@
+-- A message that counts as read, but did not reach the agent, is sent again. It counts as a new
+-- message that stands last. Until it moves it still stands at its old place, so it must move when it
+-- is read, and also when nobody can tell when it is read.
+from Rattle.transcript.crate.proofs.Screens use Report, Screen, after, begins, calls, ends, run, says, writes
+from Rattle.transcript.specs use moves, overtaken, resent
+from Rattle.transcript.types use Turn
+from RattleGenerated.Prelude use List, [], ltb, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+record Marked (n : ℕ) (t : Turn) : Type 0 where
+  pub known : n < t.sent
+  pub under : n < t.buried
+  pub over : n < t.moved
+
+stays-marked : (n : ℕ) (s : Screen) → Marked n s.turn → (report : Report) → Marked n (after s report).turn
+stays-marked n s m says = record { known = omega m.known; under = m.under; over = m.over }
+stays-marked n s m (calls _) = record { known = m.known; under = m.known; over = m.over }
+stays-marked n s m begins = record { known = m.known; under = m.under; over = m.over }
+stays-marked n s m (writes i) = record { known = m.known; under = m.known; over = grind (m.known, m.over) }
+stays-marked n s m ends = record { known = m.known; under = m.known; over = grind (m.known, m.over) }
+
+many-marked : (n : ℕ) (s : Screen) → Marked n s.turn → (reports : List Report) → Marked n (run s reports).turn
+many-marked n s m [] = m
+many-marked n s m (report ∷ reports) = many-marked n (after s report) (stays-marked n s m report) reports
+
+-- 11. Whatever happens after a message was sent again, it moves when it is read or settled.
+pub moves-when-read : (s : Screen) (reports : List Report)
+    → let last = run (record s { turn = resent s.turn }) reports in
+      last.turn.read ≤ s.turn.sent → (moves last.turn ≡ true) × (overtaken last.turn ≡ true)
+moves-when-read s reports unread =
+  let m = many-marked s.turn.sent (record s { turn = resent s.turn })
+    (record { known = omega; under = omega; over = omega }) reports in
+  (grind (m.under, unread), grind (m.over, unread))

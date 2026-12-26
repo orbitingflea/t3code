@@ -1,0 +1,210 @@
+-- What happens to unread messages when a prompt ends, or when they are taken back. Nobody can tell
+-- when the agent reads them, so they stay where they came. If an earlier message has moved below
+-- them, they move last too, so that all messages keep the order in which they were sent.
+from Prim.Native.Nat use suc, zero
+from Rattle.transcript.crate.proofs.Facts use
+    Item, keep, keep-append, message, messages, messages-split, not, out, placed, waiting
+from Rattle.transcript.crate.proofs.Late use outs-stay
+from Rattle.transcript.crate.proofs.Screens use
+    Report, Screen, Sound, after, all-there, among, begins, calls, ends, reading, says, sinks, sunk, waiting-half, writes
+from Rattle.transcript.crate.proofs.Story use
+    due-known, due-sent, is-message, is-out, no-outs, only-messages, opening, opening-sound, order-stays, outs, outs-placed,
+    stays-sound
+from Rattle.transcript.specs use busy, due, moved, overtaken, settled
+from Rattle.transcript.types use Between, Step, Tools, Turn
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.List use append-nil
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+abbrev pub settle : Screen → Bool → Screen
+settle s over = record {
+  turn = settled s.turn over;
+  log = cond (overtaken s.turn) (sunk s.turn.read s.turn.sent s.log) s.log;
+}
+
+-- Unless a message has moved below an unread one, the log itself has all messages in send order.
+pub record Ordered (s : Screen) : Type 0 where
+  pub above : keep is-message (placed s.turn.read s.log) ≡ messages 0 s.turn.read
+  pub tidy : s.turn.moved ≤ s.turn.read → keep is-message s.log ≡ messages 0 s.turn.sent
+
+joined : (a c : ℕ) (log : List Item) → a ≤ c → keep is-message (placed a log) ≡ messages 0 a
+    → keep is-message (placed a log ++ messages a (c - a)) ≡ messages 0 c
+joined a c log small above =
+  let from : 0 + a ≡ a = omega in
+  let count : a + (c - a) ≡ c = omega in
+  keep-append is-message (placed a log) (messages a (c - a))
+    ∙ ap (λ l. l ++ keep is-message (messages a (c - a))) above
+    ∙ ap (λ l. messages 0 a ++ l) (only-messages a (c - a) ∙ ap (λ from. messages from (c - a)) (sym from))
+    ∙ sym (messages-split 0 a (c - a))
+    ∙ ap (messages 0) count
+
+nothing : (a : ℕ) → messages a (a - a) ≡ []
+nothing a =
+  let none : a - a ≡ 0 = omega in
+  ap (messages a) none
+
+-- When all unread messages go last, nothing waits, and all messages stand in send order.
+all-sunk : (a c : ℕ) (log : List Item) → a ≤ c → waiting a log ≡ messages a (c - a)
+    → keep is-message (placed a log) ≡ messages 0 a → keep is-message (sunk a c log) ≡ messages 0 c
+all-sunk a c log small waits above =
+  let sinking = sinks a c c log small omega waits in
+  ap (keep is-message) (all-there c (sunk a c log) (sinking.1 ∙ nothing c) ∙ sinking.0) ∙ joined a c log small above
+
+none-sunk : (a : ℕ) (log : List Item) → keep (λ x. not (among a a x)) log ≡ log
+none-sunk a [] = refl
+none-sunk a (out i ∷ log) = ap (λ l. out i ∷ l) (none-sunk a log)
+none-sunk a (message t ∷ log) = grind (none-sunk a log)
+
+read-tidy : (a b c buried moved : ℕ) (log : List Item) → a ≤ b → b ≤ c
+    → waiting a log ≡ messages a (c - a)
+    → (buried ≤ a → log ≡ placed a log ++ messages a (c - a))
+    → keep is-message (placed a log) ≡ messages 0 a
+    → (moved ≤ a → keep is-message log ≡ messages 0 c)
+    → cond (ltb a buried && ltb a b) c moved ≤ b
+    → keep is-message (cond (ltb a buried) (sunk a b log) log) ≡ messages 0 c
+read-tidy a b c buried moved log low high waits free above tidy still =
+  let cases : (buried ≤ a) ⊎ (a < buried) = omega in
+  elim cases [
+    inl shallow ↦
+      let is : ltb a buried ≡ false = grind in
+      ap (λ way. keep is-message (cond way (sunk a b log) log)) is
+        ∙ ap (keep is-message) (free shallow)
+        ∙ joined a c log omega above
+  | inr deep ↦
+      let is : ltb a buried ≡ true = grind in
+      let reads-some : (b ≤ a) ⊎ (a < b) = omega in
+      ap (λ way. keep is-message (cond way (sunk a b log) log)) is
+        ∙ elim reads-some [
+            inl none ↦
+              let same : b ≡ a = omega in
+              let there : ltb a b ≡ false = grind in
+              let before : moved ≤ a = grind in
+              ap (λ b. keep is-message (sunk a b log)) same
+                ∙ ap (λ l. keep is-message (keep (λ x. not (among a a x)) log ++ l)) (nothing a)
+                ∙ ap (keep is-message) (append-nil _ ∙ none-sunk a log)
+                ∙ tidy before
+          | inr some ↦
+              let there : ltb a b ≡ true = grind in
+              let all : b ≡ c = grind in
+              ap (λ b. keep is-message (sunk a b log)) all ∙ all-sunk a c log omega waits above
+          ]
+  ]
+
+pub stays-ordered : (s : Screen) → Sound s → Ordered s → (report : Report) → Ordered (after s report)
+stays-ordered s sound o report = record { above = order-stays s sound o.above report; tidy = by_report report }
+  where
+    silent : (log : List Item) (i : ℕ) → keep is-message (log ++ [ out i ]) ≡ keep is-message log
+    silent log i = keep-append is-message log [ out i ] ∙ append-nil _
+    one-later : (n : ℕ) → messages 0 n ++ [ message n ] ≡ messages 0 (n + 1)
+    one-later n =
+      let from : 0 + n ≡ n = omega in
+      let count : n + suc zero ≡ n + 1 = omega in
+      ap (λ from. messages 0 n ++ [ message from ]) (sym from)
+        ∙ sym (messages-split 0 n (suc zero)) ∙ ap (messages 0) count
+    by_reading : moved s.turn ≤ due s.turn
+        → keep is-message (cond (ltb s.turn.read s.turn.buried) (sunk s.turn.read (due s.turn) s.log) s.log) ≡ messages 0 s.turn.sent
+    by_reading = read-tidy s.turn.read (due s.turn) s.turn.sent s.turn.buried s.turn.moved s.log
+      (due-known sound) (due-sent sound) sound.waits sound.free o.above o.tidy
+    by_report : (report : Report) → (after s report).turn.moved ≤ (after s report).turn.read
+        → keep is-message (after s report).log ≡ messages 0 (after s report).turn.sent
+    by_report says still =
+      keep-append is-message s.log [ message s.turn.sent ]
+        ∙ ap (λ l. l ++ [ message s.turn.sent ]) (o.tidy still) ∙ one-later s.turn.sent
+    by_report (calls i) still = silent s.log i ∙ o.tidy still
+    by_report begins still = o.tidy still
+    by_report (writes i) still = silent (reading s.turn (after s (writes i)).turn s.log) i ∙ by_reading still
+    by_report ends still = by_reading still
+
+pub opening-ordered : (running : Bool) (before : List ℕ) → Ordered (opening running before)
+opening-ordered running before = record {
+  above = ap (keep is-message) (outs-placed 0 before) ∙ no-messages before;
+  tidy = λ _. no-messages before;
+}
+  where
+    no-messages : (before : List ℕ) → keep is-message (outs before) ≡ []
+    no-messages [] = refl
+    no-messages (_ ∷ rest) = no-messages rest
+
+-- 8. Settling keeps all messages in the order in which they were sent.
+pub settles-in-order : (s : Screen) (over : Bool) → Sound s → Ordered s
+    → keep is-message (settle s over).log ≡ messages 0 s.turn.sent
+settles-in-order s over sound o =
+  let cases : (s.turn.moved ≤ s.turn.read) ⊎ (s.turn.read < s.turn.moved) = omega in
+  let small : s.turn.read ≤ s.turn.sent = omega (sound.known, sound.sent) in
+  elim cases [
+    inl still ↦
+      let is : overtaken s.turn ≡ false = grind in
+      ap (λ way. keep is-message (cond way (sunk s.turn.read s.turn.sent s.log) s.log)) is ∙ o.tidy still
+  | inr past ↦
+      let is : overtaken s.turn ≡ true = grind in
+      ap (λ way. keep is-message (cond way (sunk s.turn.read s.turn.sent s.log) s.log)) is
+        ∙ all-sunk s.turn.read s.turn.sent s.log small sound.waits o.above
+  ]
+
+-- It also keeps all that was written, in order.
+pub settling-keeps-writing : (s : Screen) (over : Bool) → keep is-out (settle s over).log ≡ keep is-out s.log
+settling-keeps-writing s over = by_way (overtaken s.turn)
+  where
+    a : ℕ
+    a = s.turn.read
+    b : ℕ
+    b = s.turn.sent
+    by_way : (way : Bool) → keep is-out (cond way (sunk a b s.log) s.log) ≡ keep is-out s.log
+    by_way true =
+      keep-append is-out (keep (λ x. not (among a b x)) s.log) (messages a (b - a))
+        ∙ ap (λ l. keep is-out (keep (λ x. not (among a b x)) s.log) ++ l) (no-outs a (b - a))
+        ∙ append-nil _ ∙ outs-stay a b s.log
+    by_way false = refl
+
+waiting-twice : (a b : ℕ) (log : List Item) → a ≤ b → waiting b (waiting a log) ≡ waiting b log
+waiting-twice a b [] _ = refl
+waiting-twice a b (out i ∷ log) small = waiting-twice a b log small
+waiting-twice a b (message t ∷ log) small = grind (waiting-twice a b log small)
+
+-- 9. The next prompt goes on from a screen for which all the rules hold again, and no message of the
+-- last one waits any more.
+pub settle-sound : (s : Screen) (over : Bool) → Sound s → Sound (settle s over)
+settle-sound s over sound = record {
+  known = omega;
+  sent = omega;
+  under = sound.under;
+  waits = none-waits;
+  free = λ _.
+    all-there b (settle s over).log (none-waits ∙ nothing b)
+      ∙ sym (append-nil _) ∙ ap (λ l. placed b (settle s over).log ++ l) (sym (nothing b));
+}
+  where
+    a : ℕ
+    a = s.turn.read
+    b : ℕ
+    b = s.turn.sent
+    small : a ≤ b
+    small = omega (sound.known, sound.sent)
+    by_way : (way : Bool) → waiting b (cond way (sunk a b s.log) s.log) ≡ messages b (b - b)
+    by_way true = (sinks a b b s.log small omega sound.waits).1
+    by_way false =
+      sym (waiting-twice a b s.log small) ∙ ap (waiting b) sound.waits
+        ∙ waiting-half a b b small omega
+    none-waits : waiting b (settle s over).log ≡ messages b (b - b)
+    none-waits = by_way (overtaken s.turn)
+
+pub settle-ordered : (s : Screen) (over : Bool) → Sound s → Ordered s → Ordered (settle s over)
+settle-ordered s over sound o = record {
+  above = ap (keep is-message) (sym (all-there s.turn.sent (settle s over).log none)) ∙ settles-in-order s over sound o;
+  tidy = λ _. settles-in-order s over sound o;
+}
+  where
+    none : waiting s.turn.sent (settle s over).log ≡ []
+    none = (settle-sound s over sound).waits ∙ nothing s.turn.sent
+
+-- 10. A message sent after the end of a prompt starts the next one, so it does not wait. After
+-- messages were taken back, only a step that runs makes the next one wait.
+pub next-is-free : (s : Screen) → busy (settle s true).turn ≡ false
+next-is-free s = grind
+
+pub step-is-busy : (s : Screen) → busy (settle s false).turn ≡ elim s.turn.phase [ Between ↦ false | Tools ↦ false | Step ↦ true ]
+step-is-busy s = by_phase s.turn
+  where
+    by_phase : (t : Turn) → busy (settled t false) ≡ elim t.phase [ Between ↦ false | Tools ↦ false | Step ↦ true ]
+    by_phase t = grind

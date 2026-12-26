@@ -542,6 +542,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly beforeSteerDispatch?: Effect.Effect<void>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -571,12 +572,17 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
       ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
       : {}),
     runtime: {
+      manualDispatch: options.beforeSteerDispatch !== undefined,
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
         const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
           ctrl.emitSessionUpdate(
             normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
           );
         prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
+        if (options.beforeSteerDispatch !== undefined && promptOptions?.dispatched !== undefined) {
+          if (prompts.length > 1) yield* options.beforeSteerDispatch;
+          yield* Deferred.succeed(promptOptions.dispatched, undefined);
+        }
         if (prompts.length > 1) {
           yield* Deferred.succeed(steered, undefined);
           if (options.onFollowUpPrompt) {
@@ -2824,6 +2830,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                   yield* Deferred.await(releaseSecondSteer);
                   yield* send(u.msg("Handled second steer."));
                   yield* send(AGY_USAGE);
+                  if (answered === "during the later steer") yield* send(u.msg("Next step."));
                   if (answered.startsWith("after"))
                     yield* Deferred.succeed(answerFirstSteer, undefined);
                   return { stopReason: "end_turn" as const };
@@ -2865,6 +2872,24 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             steerEvents(agy.harness.events()).findLast(([id]) => id === steerId)?.[1];
           assert.equal(lastStatus(firstSteerId), "pending");
           assert.equal(lastStatus(secondSteerId), "completed");
+          if (!answered.startsWith("after")) {
+            // The second steer waits one step only if the first one was still there when it came.
+            const reader = answered === "before the later steer" ? "Handled" : "Next step.";
+            const events = agy.harness.events();
+            const read = events.findIndex(
+              (e) =>
+                e.type === "steer.updated" &&
+                e.messageId === secondSteerId &&
+                e.status === "completed",
+            );
+            const reply = events.findIndex(
+              (e) =>
+                e.type === "turn_item.updated" &&
+                e.turnItem.type === "assistant_message" &&
+                e.turnItem.text.startsWith(reader),
+            );
+            assert.isBelow(read, reply);
+          }
         }).pipe(Effect.provide(layerSession)),
     );
 
@@ -2953,6 +2978,125 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             [steerId, "completed", false],
           ],
         );
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("puts steers sent between a step's tool calls above the reply that read them", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const firstId = MessageId.make("message-antigravity-before-tool-calls");
+        const secondId = MessageId.make("message-antigravity-between-tool-calls");
+        const thirdId = MessageId.make("message-antigravity-after-tool-calls");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        const itemSeen = (id: string) =>
+          agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.nativeItemRef?.nativeId?.includes(id) === true,
+          );
+        yield* agy.send(u.thought("Thinking."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "reasoning",
+        );
+        yield* turn.steer("Before the calls", { messageId: firstId });
+        yield* agy.send(u.tc("call_a", "run a", "execute", "in_progress", { CommandLine: "a" }));
+        yield* itemSeen("call_a");
+        yield* turn.steer("Between the calls", { messageId: secondId });
+        yield* agy.send(u.tc("call_b", "run b", "execute", "in_progress", { CommandLine: "b" }));
+        yield* agy.send(u.tcu("call_a", "completed"));
+        yield* agy.send(u.tcu("call_b", "completed"));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId?.includes("call_b") === true &&
+            e.turnItem.status === "completed",
+        );
+        yield* turn.steer("After the calls", { messageId: thirdId });
+        yield* agy.send(u.msg("Answering both."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        assert.deepEqual(steerEvents(agy.harness.events()).slice(-2), [
+          [firstId, "completed", true],
+          [secondId, "completed", true],
+        ]);
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
+        // It was never read, and must not end up above the two that moved.
+        assert.deepEqual(steerEvents(agy.harness.events()).at(-1), [thirdId, "completed", true]);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect.each([
+      ["goes out", false],
+      ["is refused, and goes out again,", true],
+    ] as const)("moves a steer that %s after the step that should have read it", ([, refused]) =>
+      Effect.gen(function* () {
+        const queued = yield* Deferred.make<void>();
+        const goesOut = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            agentVersion: "1.5.11",
+            holdsFirstPrompt: true,
+            initialToolCalls: [],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            beforeSteerDispatch: Deferred.succeed(queued, undefined).pipe(
+              Effect.andThen(refused ? Effect.void : Deferred.await(goesOut)),
+            ),
+            onFollowUpPrompt: ({ attempt }) =>
+              refused && attempt === 1
+                ? Deferred.await(goesOut).pipe(
+                    Effect.andThen(
+                      acpRequestError({ code: -32000, message: "Agent is already processing" }),
+                    ),
+                  )
+                : Effect.undefined,
+          },
+        );
+        const steerId = MessageId.make("message-antigravity-late-dispatch");
+        const step = Effect.fnUntraced(function* (call: string, text: string) {
+          yield* agy.send(u.tcu(call, "completed"));
+          yield* agy.send(u.msg(text));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message" && e.turnItem.text.endsWith(text),
+          );
+        });
+        const starts = (call: string) =>
+          agy.send(u.tc(call, call, "execute", "in_progress", { CommandLine: call }));
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* starts("call_a");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId?.includes("call_a") === true,
+        );
+        const steer = yield* turn
+          .steer("Also run the tests", { messageId: steerId })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* refused ? Fiber.join(steer) : Deferred.await(queued);
+        yield* step("call_a", "Without it.");
+        const before = refused
+          ? [[steerId, "pending", false] as const, [steerId, "completed", false] as const]
+          : [];
+        assert.deepEqual(steerEvents(agy.harness.events()), before);
+
+        yield* Deferred.succeed(goesOut, undefined);
+        yield* Fiber.join(steer);
+        if (refused) yield* TestClock.adjust("5 seconds");
+        yield* agy.send(AGY_USAGE);
+        yield* starts("call_b");
+        yield* step("call_b", "With it.");
+        assert.deepEqual(steerEvents(agy.harness.events()), [
+          ...before,
+          [steerId, "pending", false],
+          [steerId, "completed", true],
+        ]);
         yield* agy.releaseSteer;
         yield* turn.awaitTerminal();
       }).pipe(Effect.provide(layerSession)),

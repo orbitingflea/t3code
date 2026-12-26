@@ -1,0 +1,97 @@
+-- Where a message stands if nobody can tell when the agent read it. It then stays where it came,
+-- below everything that was on the screen and above everything that was written later. Both sides
+-- keep their order: the person had seen what is above, and the agent may have read it before it
+-- wrote what is below.
+from Prim.Native.Nat use suc, zero
+from Rattle.transcript.crate.proofs.Facts use Item, keep, keep-append, message, messages, not, out
+from Rattle.transcript.crate.proofs.Screens use
+    Report, Screen, Sound, after, among, begins, calls, ends, reading, run, says, sunk, writes, written
+from Rattle.transcript.crate.proofs.Story use all-written, is-out, no-outs, read-stays, stays-sound, written-outs
+from Rattle.transcript.specs use moves
+from Rattle.transcript.types use Turn
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub record Stands (x : Item) (log over under : List Item) : Type 0 where
+  pub front : List Item
+  pub back : List Item
+  pub is : log ≡ front ++ [ x ] ++ back
+  pub above : keep is-out front ≡ over
+  pub below : keep is-out back ≡ under
+
+pub outs-stay : (a b : ℕ) (log : List Item) → keep is-out (keep (λ x. not (among a b x)) log) ≡ keep is-out log
+outs-stay a b [] = refl
+outs-stay a b (out i ∷ log) = ap (λ l. out i ∷ l) (outs-stay a b log)
+outs-stay a b (message t ∷ log) = by_way (outs-stay a b log) (among a b (message t))
+  where
+    by_way : keep is-out (keep (λ x. not (among a b x)) log) ≡ keep is-out log → (way : Bool) → keep is-out (cond (not way) (message t ∷ keep (λ x. not (among a b x)) log) (keep (λ x. not (among a b x)) log)) ≡ keep is-out log
+    by_way rest true = rest
+    by_way rest false = rest
+
+append-stands : {x : Item} {log above below : List Item} → Stands x log above below → (new : List Item)
+    → Stands x (log ++ new) above (below ++ keep is-out new)
+append-stands {x} {log} st new = record {
+  front = st.front;
+  back = st.back ++ new;
+  is = ap (λ l. l ++ new) st.is ∙ append_assoc (st.front ++ [ x ]) st.back new;
+  above = st.above;
+  below = keep-append is-out st.back new ∙ ap (λ l. l ++ keep is-out new) st.below;
+}
+
+sink-stands : {t : ℕ} {log above below : List Item} → Stands (message t) log above below → (a b : ℕ) → b ≤ t
+    → Stands (message t) (sunk a b log) above below
+sink-stands {t} {log} st a b unread =
+  let rest : Item → Bool = λ x. not (among a b x) in
+  let stays : keep rest [ message t ] ≡ [ message t ] = grind in
+  record {
+    front = keep rest st.front;
+    back = keep rest st.back ++ messages a (b - a);
+    is =
+      ap (λ l. keep rest l ++ messages a (b - a)) st.is
+        ∙ ap (λ l. l ++ messages a (b - a)) (keep-append rest (st.front ++ [ message t ]) st.back)
+        ∙ ap (λ l. l ++ keep rest st.back ++ messages a (b - a)) (keep-append rest st.front [ message t ] ∙ ap (λ l. keep rest st.front ++ l) stays)
+        ∙ append_assoc (keep rest st.front ++ [ message t ]) (keep rest st.back) (messages a (b - a));
+    above = outs-stay a b st.front ∙ st.above;
+    below =
+      keep-append is-out (keep rest st.back) (messages a (b - a))
+        ∙ ap (λ l. keep is-out (keep rest st.back) ++ l) (no-outs a (b - a))
+        ∙ append-nil _ ∙ outs-stay a b st.back ∙ st.below;
+  }
+
+read-stands : {t : ℕ} {log above below : List Item} → Stands (message t) log above below → (u v : Turn) → v.read ≤ t
+    → Stands (message t) (reading u v log) above below
+read-stands {t} {log} {above} {below} st u v unread = by_way (moves u)
+  where
+    by_way : (way : Bool) → Stands (message t) (cond way (sunk u.read v.read log) log) above below
+    by_way true = sink-stands st u.read v.read unread
+    by_way false = st
+
+more-below : {x : Item} {log above below next : List Item} → below ≡ next → Stands x log above below → Stands x log above next
+more-below same st = record { front = st.front; back = st.back; is = st.is; above = st.above; below = st.below ∙ same }
+
+one-report : {t : ℕ} {above below : List Item} (s : Screen) (report : Report) → Stands (message t) s.log above below
+    → (after s report).turn.read ≤ t → Stands (message t) (after s report).log above (below ++ written report)
+one-report s says st _ = append-stands st [ message s.turn.sent ]
+one-report s (calls i) st _ = append-stands st [ out i ]
+one-report s begins st _ = more-below (sym (append-nil _)) st
+one-report s (writes i) st unread = append-stands (read-stands st s.turn (after s (writes i)).turn unread) [ out i ]
+one-report s ends st unread = more-below (sym (append-nil _)) (read-stands st s.turn (after s ends).turn unread)
+
+many-reports : {t : ℕ} {above below : List Item} (s : Screen) → Sound s → (reports : List Report)
+    → Stands (message t) s.log above below → (run s reports).turn.read ≤ t
+    → Stands (message t) (run s reports).log above (below ++ all-written reports)
+many-reports s sound [] st _ = more-below (sym (append-nil _)) st
+many-reports {t} {above} {below} s sound (report ∷ reports) st unread =
+  let next = stays-sound s sound report in
+  let so-far : (after s report).turn.read ≤ t = omega (read-stays (after s report) next reports, unread) in
+  more-below (append_assoc below (written report) (all-written reports))
+    (many-reports (after s report) next reports (one-report s report st so-far) unread)
+
+-- 6. An unread message stands below just what was written before it was sent.
+pub stays-where-it-came : (s : Screen) → Sound s → (reports : List Report)
+    → (run (after s says) reports).turn.read ≤ s.turn.sent
+    → Stands (message s.turn.sent) (run (after s says) reports).log (keep is-out s.log) (all-written reports)
+stays-where-it-came s sound reports unread =
+  many-reports (after s says) (stays-sound s sound says) reports
+    (record { front = s.log; back = []; is = sym (append-nil _); above = refl; below = refl }) unread

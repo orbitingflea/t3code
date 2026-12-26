@@ -5,6 +5,7 @@ import type {
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { createTranscriptOrder } from "@t3tools/transcript-order";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -1532,55 +1533,44 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
 }
 
 /**
- * Antigravity ends each model step with `usage_update`, followed by any `tool_call`s that step
- * emitted. Steers queued while a model step is generating or in prefill wait for its
- * `usage_update`; steers queued while tools execute or the agent is idle join the next model step.
+ * Tells the proven order in `@t3tools/transcript-order` what each update says about the model's
+ * steps. Antigravity ends each step with `usage_update`, followed by any `tool_call`s that step
+ * emitted, and does not report the start of a step.
  */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
-  let phase: "idle" | "generating" | "tools" = "idle";
+  const order = createTranscriptOrder();
   const activeTools = new Set<string>();
   let answeringSteer = false;
   let replyEndsInText = false;
   let answeredSteer = false;
   let awaitingOwnToolCall = false;
+  // A call that is already done when it is reported after the prompt says nothing about a next step.
+  const beganTool = (doneAfterPrompt: boolean) => {
+    if (!doneAfterPrompt) order.called();
+    answeredSteer = false;
+    replyEndsInText = false;
+    awaitingOwnToolCall = false;
+  };
   return {
-    onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
-      if (phase === "idle" && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
-        answeringSteer = true;
-        phase = "generating";
-        return "finalize_prior_reply";
-      }
-      if (phase === "tools") {
-        answeringSteer = true;
-        return "none";
-      }
-      if (phase === "generating" || hasPendingSteers || !previousPromptSettled) {
-        return "defer";
-      }
+    order,
+    onSteerQueued: ({ previousPromptSettled, hasAssistantReply }) => {
+      order.start(!previousPromptSettled);
+      const replied = order.phase() === "between" && (hasAssistantReply || answeredSteer);
+      if (order.sent()) return "defer";
       answeringSteer = true;
-      phase = "generating";
-      return "none";
+      return replied ? "finalize_prior_reply" : "none";
     },
-    onSessionUpdate: ({
-      notification,
-      ingestsOutput,
-      hasReadySteers,
-      hasDeferredSteers,
-      isKnownToolCall,
-      promptSettled,
-    }) => {
+    onSessionUpdate: ({ notification, ingestsOutput, isKnownToolCall, promptSettled }) => {
       const update = notification.update;
       if (update.sessionUpdate === "usage_update") {
-        phase = "idle";
         activeTools.clear();
         const answered = replyEndsInText;
         replyEndsInText = false;
         const previousReplyComplete = awaitingOwnToolCall && !answered;
         awaitingOwnToolCall = answered;
-        if (hasReadySteers || hasDeferredSteers) {
-          if (hasReadySteers) answeringSteer = true;
-          return "step_completed";
-        }
+        const steered = order.unread();
+        if (order.ended()) answeringSteer = true;
+        if (steered) return "step_completed";
         if (previousReplyComplete) return "finalize_substantive_reply";
         if (!answeringSteer || !answered) return "none";
         answeringSteer = false;
@@ -1595,47 +1585,29 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         update.sessionUpdate === "plan_update" ||
         update.sessionUpdate === "plan_removed"
       ) {
-        if (ingestsOutput) {
-          answeredSteer = false;
-          replyEndsInText = false;
-          awaitingOwnToolCall = false;
-          if (phase !== "tools" && activeTools.size === 0 && !promptSettled) {
-            phase = "generating";
-          }
-        }
+        if (!ingestsOutput) return "none";
+        const phase = order.phase();
+        // A plan is a tool call that is done at once.
+        beganTool(promptSettled);
+        if (phase !== "tools" && !promptSettled) order.began();
         return "none";
       }
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+        const isNew = !isKnownToolCall && ingestsOutput;
         const finished = update.status === "completed" || update.status === "failed";
+        if (isNew) beganTool(finished && promptSettled);
         if (finished) {
           const removed = activeTools.delete(update.toolCallId);
-          if (!isKnownToolCall && ingestsOutput) {
-            answeredSteer = false;
-            replyEndsInText = false;
-            awaitingOwnToolCall = false;
-          }
-          if (
-            (removed || (!isKnownToolCall && ingestsOutput)) &&
-            activeTools.size === 0 &&
-            !promptSettled
-          ) {
-            phase = "generating";
-          }
-          return "none";
+          if ((removed || isNew) && activeTools.size === 0 && !promptSettled) order.began();
+        } else if (isNew) {
+          activeTools.add(update.toolCallId);
         }
-        if (isKnownToolCall || !ingestsOutput) return "none";
-        activeTools.add(update.toolCallId);
-        phase = "tools";
-        answeredSteer = false;
-        replyEndsInText = false;
-        awaitingOwnToolCall = false;
         return "none";
       }
       if (!ingestsOutput) {
         return "none";
       }
       activeTools.clear();
-      phase = "generating";
       answeredSteer = false;
       if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
       const previousReplyComplete =
@@ -1643,30 +1615,28 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         (update.sessionUpdate === "agent_message_chunk" ||
           update.sessionUpdate === "agent_thought_chunk");
       awaitingOwnToolCall = false;
-      if (!hasReadySteers) {
-        return previousReplyComplete ? "finalize_substantive_reply" : "none";
+      if (order.wrote()) {
+        answeringSteer = true;
+        return "release_ready";
       }
-      answeringSteer = true;
-      return "release_ready";
+      return previousReplyComplete ? "finalize_substantive_reply" : "none";
     },
     onPermissionRequest: ({ request, isKnownToolCall }) => {
       if (
         antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
       ) {
-        return "none";
+        return;
       }
       activeTools.add(request.toolCall.toolCallId);
-      phase = "tools";
-      if (isKnownToolCall) return "none";
+      order.called();
+      if (isKnownToolCall) return;
       answeredSteer = false;
       awaitingOwnToolCall = false;
-      return "none";
     },
     onUserInputRequest: () => {
-      phase = "tools";
+      order.called();
       answeredSteer = false;
       awaitingOwnToolCall = false;
-      return "none";
     },
     onReplyResumed: (answeredRequest) => {
       if (
@@ -1678,7 +1648,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       ) {
         return;
       }
-      phase = activeTools.size > 0 ? "tools" : "generating";
+      if (activeTools.size === 0) order.began();
       answeredSteer = false;
     },
   };

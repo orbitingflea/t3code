@@ -1208,21 +1208,17 @@ describe("Antigravity forwarded child tool updates", () => {
     expect(plans(childSteps)).toEqual(childSteps);
 
     const boundary = createAntigravityPromptSteerBoundary();
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId: root,
-          toolCall: { toolCallId: `${child}:perm_1`, title: "Run cmd", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasReadySteers: true,
-        isKnownToolCall: false,
-      }),
-    ).toBe("none");
+    boundary.onPermissionRequest?.({
+      request: {
+        sessionId: root,
+        toolCall: { toolCallId: `${child}:perm_1`, title: "Run cmd", kind: "execute" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+      isKnownToolCall: false,
+    });
     expect(
       boundary.onSteerQueued({
         previousPromptSettled: true,
-        hasPendingSteers: false,
         hasAssistantReply: true,
       }),
     ).toBe("finalize_prior_reply");
@@ -1235,8 +1231,6 @@ describe("Antigravity forwarded child tool updates", () => {
       boundary.onSessionUpdate({
         notification: { sessionId, update },
         ingestsOutput: true,
-        hasReadySteers: false,
-        hasDeferredSteers: false,
         isKnownToolCall,
         promptSettled: false,
       });
@@ -1269,14 +1263,12 @@ describe("Antigravity forwarded child tool updates", () => {
     };
     boundary.onPermissionRequest?.({
       request: permRequest,
-      hasReadySteers: false,
       isKnownToolCall: true,
     });
     boundary.onReplyResumed?.(permRequest);
     expect(
       boundary.onSteerQueued({
         previousPromptSettled: false,
-        hasPendingSteers: false,
         hasAssistantReply: false,
       }),
     ).toBe("none");
@@ -1291,24 +1283,19 @@ describe("Antigravity forwarded child tool updates", () => {
           },
         },
         ingestsOutput: true,
-        hasReadySteers: true,
-        hasDeferredSteers: false,
         isKnownToolCall: false,
         promptSettled: false,
       }),
     ).toBe("none");
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId,
-          toolCall: { toolCallId: "call_sibling_perm", title: "Run 2", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasReadySteers: true,
-        isKnownToolCall: false,
-      }),
-    ).toBe("none");
-    expect(boundary.onUserInputRequest?.({ hasReadySteers: true })).toBe("none");
+    boundary.onPermissionRequest?.({
+      request: {
+        sessionId,
+        toolCall: { toolCallId: "call_sibling_perm", title: "Run 2", kind: "execute" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+      isKnownToolCall: false,
+    });
+    boundary.onUserInputRequest?.();
 
     send(
       {
@@ -1328,7 +1315,6 @@ describe("Antigravity forwarded child tool updates", () => {
     expect(
       boundary.onSteerQueued({
         previousPromptSettled: false,
-        hasPendingSteers: false,
         hasAssistantReply: false,
       }),
     ).toBe("defer");
@@ -1340,8 +1326,6 @@ describe("Antigravity forwarded child tool updates", () => {
           update: { sessionUpdate: "usage_update", used: 300, size: 1000 },
         },
         ingestsOutput: false,
-        hasReadySteers: true,
-        hasDeferredSteers: false,
         isKnownToolCall: false,
         promptSettled: false,
       }),
@@ -1359,8 +1343,6 @@ describe("Antigravity forwarded child tool updates", () => {
           },
         },
         ingestsOutput: true,
-        hasReadySteers: true,
-        hasDeferredSteers: false,
         isKnownToolCall: false,
         promptSettled: false,
       }),
@@ -1368,20 +1350,57 @@ describe("Antigravity forwarded child tool updates", () => {
     expect(
       boundary.onSteerQueued({
         previousPromptSettled: false,
-        hasPendingSteers: false,
         hasAssistantReply: false,
       }),
     ).toBe("defer");
-    expect(
-      boundary.onPermissionRequest?.({
-        request: {
-          sessionId,
-          toolCall: { toolCallId: "call_after_plan", title: "Run 3", kind: "execute" },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        },
-        hasReadySteers: true,
+    boundary.onUserInputRequest?.();
+    boundary.onReplyResumed?.();
+    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
+      "defer",
+    );
+    boundary.onPermissionRequest?.({
+      request: {
+        sessionId,
+        toolCall: { toolCallId: "call_after_plan", title: "Run 3", kind: "execute" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+      isKnownToolCall: false,
+    });
+    const plan: EffectAcpSchema.SessionNotification["update"] = {
+      sessionUpdate: "plan",
+      entries: [{ content: "Next tool", priority: "medium", status: "in_progress" }],
+    };
+    send(plan);
+    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
+      "none",
+    );
+    send(
+      { sessionUpdate: "tool_call_update", toolCallId: "call_after_plan", status: "completed" },
+      true,
+    );
+    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
+      "defer",
+    );
+    // The same step may still call update_steps, so the next step has read the steer.
+    send(plan);
+    send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Read it." } });
+    expect(boundary.order.unread()).toBe(false);
+
+    // After the prompt, only a call that still runs tells what the agent does.
+    send({ sessionUpdate: "usage_update", used: 500, size: 1000 });
+    const call = { sessionUpdate: "tool_call", toolCallId: "call_late", title: "Run 4" } as const;
+    for (const [update, phase] of [
+      [plan, "between"],
+      [{ ...call, status: "completed" }, "between"],
+      [{ ...call, status: "in_progress" }, "tools"],
+    ] as const) {
+      boundary.onSessionUpdate({
+        notification: { sessionId, update },
+        ingestsOutput: true,
         isKnownToolCall: false,
-      }),
-    ).toBe("none");
+        promptSettled: true,
+      });
+      expect(boundary.order.phase()).toBe(phase);
+    }
   });
 });
