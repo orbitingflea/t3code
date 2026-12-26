@@ -227,8 +227,6 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
   const bootFyiForwardCommand = yield* FyiForwardCommand;
   const isEnabled = options?.isEnabled ?? isTreeChatPanelEnvEnabled;
 
-  yield* TreeChatStore.ensureTreeChatSchema(sql);
-
   const threadLocks = yield* KeyedLock.make<ThreadId>();
   const events = yield* PubSub.sliding<TreeChatStreamEvent>(128);
   const viewportByThreadId = new Map<ThreadId, TreeChatViewportState>();

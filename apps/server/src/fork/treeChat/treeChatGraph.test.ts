@@ -17,6 +17,7 @@ function node(
   parents: ReadonlyArray<string> = [],
   editedFromId: string | null = null,
   consolidatedById: string | null = null,
+  consolidatedFromIds?: ReadonlyArray<string>,
 ): TreeChatGraphNode {
   return {
     id: id(nodeId),
@@ -24,6 +25,9 @@ function node(
     parents: parents.map(id),
     editedFromId: editedFromId === null ? null : id(editedFromId),
     consolidatedById: consolidatedById === null ? null : id(consolidatedById),
+    ...(consolidatedFromIds === undefined
+      ? {}
+      : { consolidatedFromIds: consolidatedFromIds.map(id) }),
   };
 }
 
@@ -295,6 +299,64 @@ describe("planTreeChatDeletion", () => {
       value: {
         deletedIds: [id("left"), id("leftLeaf"), id("cons"), id("exclusiveAfterHidden")],
         rewiredNodes: [{ id: id("sharedMerge"), parents: [id("right")], editedFromId: null }],
+      },
+    });
+  });
+
+  it("restores summary roots on non-cascade delete and avoids parent cycles", () => {
+    const base = [
+      node("root", 1),
+      node("a", 2, ["root"], null, "s"),
+      node("b", 3, ["a"], null, "s"),
+      node("s", 4, ["root"], null, null, ["a", "b"]),
+      node("follow", 5, ["s"]),
+    ];
+    expect(
+      planTreeChatDeletion({ threadId, targetIds: [id("s")], cascade: false, nodes: base }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s")],
+        rewiredNodes: [{ id: id("follow"), parents: [id("a")], editedFromId: null }],
+      },
+    });
+
+    const cycle = [base[0]!, node("a", 2, ["follow"], null, "s"), base[2]!, base[3]!, base[4]!];
+    expect(
+      planTreeChatDeletion({ threadId, targetIds: [id("s")], cascade: false, nodes: cycle }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s")],
+        rewiredNodes: [{ id: id("follow"), parents: [id("root")], editedFromId: null }],
+      },
+    });
+
+    const mutual = [
+      node("r1", 1),
+      node("r2", 2),
+      node("a1", 3, ["f2"], null, "s1"),
+      node("a2", 4, ["f1"], null, "s2"),
+      node("s1", 5, ["r1"], null, null, ["a1"]),
+      node("s2", 6, ["r2"], null, null, ["a2"]),
+      node("f1", 7, ["s1"]),
+      node("f2", 8, ["s2"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s1"), id("s2")],
+        cascade: false,
+        nodes: mutual,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s1"), id("s2")],
+        rewiredNodes: [
+          { id: id("f1"), parents: [id("a1")], editedFromId: null },
+          { id: id("f2"), parents: [id("r2")], editedFromId: null },
+        ],
       },
     });
   });
