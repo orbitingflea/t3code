@@ -130,6 +130,7 @@ export function openNewChatOnProject(
     readonly prompt?: string;
   },
 ): void {
+  if (!navigation.isFocused()) return;
   const applyPrompt = () => {
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -188,6 +189,7 @@ export async function openExistingProject(
         { reportFailure: false },
       )
     )._tag === "Success";
+  if (!navigation.isFocused()) return true;
   alert(
     m(msg("Project already exists")),
     unarchived
