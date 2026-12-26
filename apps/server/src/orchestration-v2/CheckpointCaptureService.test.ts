@@ -666,7 +666,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         }>
       >;
       readonly capture: (ordinal: number) => Effect.Effect<void>;
-      readonly seedRun: (ordinal: number) => Effect.Effect<void>;
+      readonly seedRun: (ordinal: number, status?: "waiting" | "completed") => Effect.Effect<void>;
       readonly captureBaseline: (ordinal: number) => Effect.Effect<void>;
       readonly rootScope: ReturnType<typeof makeCheckpointScope>;
       readonly setBeforeCommitLock: (effect: Effect.Effect<void>) => Effect.Effect<void>;
@@ -820,7 +820,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number) => {
+        const seedRun = (ordinal: number, status: "waiting" | "completed" = "waiting") => {
           const runId = RunId.make(`run:${name}:${ordinal}`);
           const nodeId = NodeId.make(`node:${name}:${ordinal}`);
           return Effect.forEach(
@@ -834,7 +834,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   modelSelection,
                   providerThreadId: repositoryProviderThreadId,
                   rootNodeId: nodeId,
-                  status: "waiting",
+                  status,
+                  ...(status === "completed" ? { completedAt: now } : {}),
                 }),
                 now,
               ),
@@ -847,7 +848,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   repositoryRootScopeId,
                   repositoryProviderThreadId,
                   now,
-                  { status: "waiting" },
+                  { status },
                 ),
                 now,
               ),
@@ -903,7 +904,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           write,
           turn,
           capture: captureRun,
-          seedRun: (ordinal) => seedRun(ordinal).pipe(Effect.orDie),
+          seedRun: (ordinal, status) => seedRun(ordinal, status).pipe(Effect.orDie),
           captureBaseline,
           rootScope,
           setBeforeCommitLock: (effect) => Ref.set(beforeCommitLock, effect),
@@ -1226,7 +1227,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           // Run 2 captures both repositories, while a concurrent rollback marks Run 2 rolled_back
           // before capture acquires the thread lock to commit.
           const run2Id = RunId.make("run:capture-rolled-back-race:2");
-          yield* thread.seedRun(2);
+          yield* thread.seedRun(2, "completed");
           yield* thread.captureBaseline(1);
           yield* Effect.all([
             thread.write(`${root}/README.md`, "# two\n"),
