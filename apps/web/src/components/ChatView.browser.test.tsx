@@ -86,6 +86,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
+import { anytaskBoardAtom } from "~/fork/taskboard/anytaskState";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "~/lib/selectionActions";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, fakeTimers, stubGlobal } from "../../test/render";
@@ -1887,6 +1888,8 @@ it("suppresses Taskboard Cite while answering a pending question in literal mode
     }),
   );
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  // Earlier tests in this file may leave a pending getBoard query on ENVIRONMENT_ID.
+  appAtomRegistry.refresh(anytaskBoardAtom(ENVIRONMENT_ID));
   act(() => useRightPanelStore.getState().open(threadRef, "taskboard"));
 
   await expect.element(page.getByText("Edit the commit message")).toBeVisible();
@@ -1914,8 +1917,8 @@ it("suppresses Taskboard Cite while answering a pending question in literal mode
       status: "resolved" as const,
       resolvedAt: at,
       answers: { "commit-message": "Final commit message" },
-    } as never,
-  } as never);
+    },
+  });
   await expect.element(page.getByText("Edit the commit message")).not.toBeInTheDocument();
 
   await userEvent.tripleClick(taskText);
