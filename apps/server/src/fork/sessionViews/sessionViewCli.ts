@@ -61,6 +61,9 @@ export function threadShowForkFlagError(flags: {
       return "--limit requires --after-position.";
     }
   }
+  if (flags.all && Option.isSome(flags.afterPosition)) {
+    return "--all cannot be combined with --after-position.";
+  }
   return null;
 }
 

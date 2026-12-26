@@ -27,12 +27,12 @@ const ROOT_CONVERSATION_FOOTER = "[End of root human conversation]";
 function extractEmbeddedRootContextBlock(text: string): string | null {
   const start = text.indexOf(ROOT_CONVERSATION_HEADER_PREFIX);
   if (start < 0) return null;
-  const end = text.indexOf(ROOT_CONVERSATION_FOOTER, start);
-  if (end < 0) return null;
+  const end = text.lastIndexOf(ROOT_CONVERSATION_FOOTER);
+  if (end < start) return null;
   return text.slice(start, end + ROOT_CONVERSATION_FOOTER.length).trim();
 }
 
-export interface RootConversationEntry {
+interface RootConversationEntry {
   readonly role: "user" | "assistant";
   readonly text: string;
 }
@@ -57,7 +57,7 @@ export const readConversationItems = Effect.fn("SessionViews.readConversationIte
     });
     for (const row of page.items) items.push(row.item);
     const lastPosition = page.items.at(-1)?.position;
-    if (!page.hasMore || lastPosition === undefined) break;
+    if (!page.hasMore || lastPosition === undefined || lastPosition <= afterPosition) break;
     afterPosition = lastPosition;
   }
   return items;
@@ -115,9 +115,10 @@ export function formatRootConversationBlock(
   }
 
   const first = entries[0]!;
+  const firstTagOverhead = `<${first.role}>\n\n</${first.role}>`.length;
   if (entries.length === 1) {
-    const tagOverhead = `<${first.role}>\n\n</${first.role}>`.length;
-    const clipped = clipTextHeadTail(first.text, Math.max(0, bodyBudget - tagOverhead));
+    if (bodyBudget < firstTagOverhead) return null;
+    const clipped = clipTextHeadTail(first.text, bodyBudget - firstTagOverhead);
     return `${header}\n\n${renderEntry({ role: first.role, text: clipped })}\n\n${ROOT_CONVERSATION_FOOTER}`;
   }
 
@@ -146,23 +147,27 @@ export function formatRootConversationBlock(
   }
 
   const last = entries.at(-1)!;
+  const lastTagOverhead = `<${last.role}>\n\n</${last.role}>`.length;
   const omittedCount = Math.max(0, entries.length - 2);
   const middle = omittedCount > 0 ? omittedLine(omittedCount) : null;
   const separatorOverhead = middle === null ? 2 : middle.length + 4;
-  const perEntryBudget = Math.floor(Math.max(0, bodyBudget - separatorOverhead) / 2);
+  const textBudget = bodyBudget - separatorOverhead - firstTagOverhead - lastTagOverhead;
+  if (textBudget < 0) {
+    const fallbackEntry = entries.find((entry) => entry.role === "user")!;
+    const fallbackTagOverhead = `<${fallbackEntry.role}>\n\n</${fallbackEntry.role}>`.length;
+    if (bodyBudget < fallbackTagOverhead) return null;
+    const clipped = clipTextHeadTail(fallbackEntry.text, bodyBudget - fallbackTagOverhead);
+    return `${header}\n\n${renderEntry({ role: fallbackEntry.role, text: clipped })}\n\n${ROOT_CONVERSATION_FOOTER}`;
+  }
+  const firstTextBudget = Math.ceil(textBudget / 2);
+  const lastTextBudget = Math.floor(textBudget / 2);
   const clippedFirst = renderEntry({
     role: first.role,
-    text: clipTextHeadTail(
-      first.text,
-      Math.max(0, perEntryBudget - `<${first.role}>\n\n</${first.role}>`.length),
-    ),
+    text: clipTextHeadTail(first.text, firstTextBudget),
   });
   const clippedLast = renderEntry({
     role: last.role,
-    text: clipTextHeadTail(
-      last.text,
-      Math.max(0, perEntryBudget - `<${last.role}>\n\n</${last.role}>`.length),
-    ),
+    text: clipTextHeadTail(last.text, lastTextBudget),
   });
   const body =
     middle === null
@@ -175,6 +180,7 @@ const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(
   projectionStore: RootContextProjectionReader,
   startThread: OrchestrationV2AppThread,
 ) {
+  const visited = new Set<ThreadId>([startThread.id]);
   let current = startThread;
   for (let hop = 0; hop < MAX_ANCESTOR_HOPS; hop += 1) {
     if (
@@ -184,6 +190,8 @@ const resolveRootHumanThread = Effect.fn("SessionViews.resolveRootHumanThread")(
       return current.deletedAt === null ? current : null;
     }
     const parentId = current.lineage.parentThreadId;
+    if (visited.has(parentId)) return null;
+    visited.add(parentId);
     const parent = yield* projectionStore.getThreadRecords(parentId, []).pipe(
       Effect.map((records) => records.thread),
       Effect.orElseSucceed(() => null),
@@ -216,9 +224,10 @@ export const buildDelegatedRootContextBlock = Effect.fn(
       if (item.type !== "user_message") continue;
       const embedded = extractEmbeddedRootContextBlock(item.text);
       if (embedded !== null) {
-        return embedded.length <= maxChars
-          ? embedded
-          : `${embedded.slice(0, Math.max(0, maxChars - ROOT_CONVERSATION_FOOTER.length - 16)).trimEnd()}\n… [truncated]\n\n${ROOT_CONVERSATION_FOOTER}`;
+        if (embedded.length <= maxChars) return embedded;
+        const truncatedSuffix = `\n… [truncated]\n\n${ROOT_CONVERSATION_FOOTER}`;
+        if (maxChars < truncatedSuffix.length) return null;
+        return `${embedded.slice(0, maxChars - truncatedSuffix.length).trimEnd()}${truncatedSuffix}`;
       }
     }
   }

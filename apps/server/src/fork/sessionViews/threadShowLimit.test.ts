@@ -361,6 +361,10 @@ it("validates --limit and --run-id flag combinations cleanly", () => {
     check({ itemId: "item-1", runId: "run-1" }),
     "--item-id cannot be combined with --all, --after-position, or --run-id.",
   );
+  assert.strictEqual(
+    check({ all: true, afterPosition: Option.some(0) }),
+    "--all cannot be combined with --after-position.",
+  );
   assert.isNull(check({ afterPosition: Option.some(-1), limit: Option.some(50), runId: "run-1" }));
 });
 
@@ -381,6 +385,7 @@ it.effect(
         limit: 1,
       });
       assert.strictEqual(stalledOut.items[0]?.text, "part-1\n... [truncated]");
+      assert.strictEqual(stalledOut.truncated, true);
 
       const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
       const newerRun = RunId.make("run:show-limit-newer");
@@ -440,6 +445,21 @@ it.effect(
       });
       assert.isNull(hugeOut.error);
       assert.isAtMost(scanPages, 5);
+
+      let fwdPages = 0;
+      const fwdOut = yield* readSessionView(
+        (input) =>
+          input.view !== "activity"
+            ? readPage(failedThread, [])
+            : ((fwdPages += 1),
+              readPage(failedThread, [{ ...baseItem, position: (input.afterPosition ?? -1) + 1 }], {
+                hasMore: true,
+                earlierPosition: null,
+              })),
+        { threadId, view: "messages", messagesLimit: 0 },
+      );
+      assert.isNull(fwdOut.error);
+      assert.isAtMost(fwdPages, 5);
     }),
 );
 
@@ -626,8 +646,53 @@ it.effect(
         { threadId, view: "activity", messagesLimit: 10, maxResponseBytes: oneMiB },
       );
       assert.isNotNull(largeInlineError.error);
+      assert.strictEqual(largeInlineError.truncated, true);
       assert.isAtMost(Buffer.byteLength(largeInlineError.error ?? "", "utf8"), 20_000);
       assert.isAtMost(Buffer.byteLength(JSON.stringify(largeInlineError), "utf8"), oneMiB);
+
+      const bigErr = "e".repeat(100_000);
+      const failedOne = threadDetail(1, { status: "failed", latestRunId: runId });
+      const errItem = {
+        ...baseItem,
+        itemId: TurnItemId.make("e-big"),
+        type: "error",
+        status: "failed" as const,
+        text: bigErr,
+      };
+      const unbounded = yield* readSessionView(() => readPage(failedOne, [errItem]), {
+        threadId,
+        view: "activity",
+      });
+      assert.strictEqual(unbounded.error, bigErr);
+      assert.strictEqual(unbounded.truncated, false);
+      const msgErr = yield* readSessionView(
+        (i) => readPage(failedOne, i.view === "activity" ? [errItem] : []),
+        { threadId, view: "messages" },
+      );
+      assert.strictEqual(msgErr.truncated, true);
+      assert.isAtMost(Buffer.byteLength(msgErr.error ?? "", "utf8"), 20_000);
+
+      let itemIdCalls = 0;
+      const dynItem = makeSessionViewTimelineItem({
+        position: 0,
+        itemId: "dyn-b",
+        type: "dynamic_tool",
+        toolName: "custom_tool",
+        args: { bounded: "kept" },
+        text: JSON.stringify({
+          toolName: "custom_tool",
+          input: { huge: "x".repeat(50_000) },
+          output: { ok: true },
+        }),
+      });
+      const single = yield* readSessionView(
+        () => ((itemIdCalls += 1), readPage(failedOne, [dynItem])),
+        { threadId, view: "activity", itemId: dynItem.itemId },
+      );
+      assert.strictEqual(itemIdCalls, 1);
+      assert.isNull(single.error);
+      assert.deepStrictEqual(single.items[0]?.args, { bounded: "kept" });
+      assert.strictEqual(single.items[0]?.output, '{"ok":true}');
     }),
 );
 

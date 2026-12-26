@@ -233,6 +233,12 @@ it.layer(harnessLayer)("session view HTTP route", (it) => {
       const notFound = yield* getView(`threadId=${threadId}`, readerAuth);
       assert.strictEqual(notFound.status, 404);
       assert.strictEqual(notFound.headers["cache-control"], "no-store");
+
+      readThreadImpl = () =>
+        Effect.fail(new OrchestratorMcpFailure({ code: "run_not_found", message: "missing run" }));
+      const runNotFound = yield* getView(`threadId=${threadId}&runId=run-missing`, readerAuth);
+      assert.strictEqual(runNotFound.status, 404);
+      assert.strictEqual(runNotFound.headers["cache-control"], "no-store");
     }),
   );
 

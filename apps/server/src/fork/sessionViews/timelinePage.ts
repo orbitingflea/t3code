@@ -1,5 +1,4 @@
 import {
-  idleCompactionOf,
   isDelegatedAppThread,
   OrchestrationV2AppThreadJson,
   type OrchestrationV2ConversationMessage,
@@ -9,13 +8,7 @@ import {
   OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts/orchestrationV2";
 import { isDelegatedTaskMessageId } from "@t3tools/contracts/fork/sessionViews";
-import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
-import {
-  type MessageId,
-  type RunId,
-  type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+import { type RunId, type ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -27,16 +20,15 @@ import type {
   ProjectionTimelinePageOptions,
 } from "../../orchestration-v2/ProjectionStore.ts";
 import { DEFERRED_WORK_ITEM_TYPES } from "../../orchestration-v2/threadHistoryPaging.ts";
-import { isHiddenInternalUserRecord } from "./internalUserRecord.ts";
+import { classifyTurnItemKind } from "./itemProjection.ts";
 
-export interface SessionTimelineIndexRow {
+interface SessionTimelineIndexRow {
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly item: {
     readonly type: OrchestrationV2TurnItem["type"];
     readonly runId?: RunId | null | undefined;
-    readonly messageId?: MessageId | undefined;
   };
   readonly synthetic?: OrchestrationV2TurnItem | undefined;
 }
@@ -52,12 +44,9 @@ const decodeConversationMessage = Schema.decodeUnknownEffect(
 );
 const decodeThreadMeta = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    OrchestrationV2AppThreadJson.mapFields(({ id, tags, lineage, delegatedFrom, deletedAt }) => ({
-      id,
-      tags,
+    OrchestrationV2AppThreadJson.mapFields(({ lineage, delegatedFrom }) => ({
       lineage,
       delegatedFrom,
-      deletedAt,
     })),
   ),
 );
@@ -95,29 +84,6 @@ interface SubagentOpenerContext {
   readonly initialOpenerItemId: TurnItemId | null;
 }
 
-function isNonOpenerHiddenUser(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
-  message: OrchestrationV2ConversationMessage | null,
-): boolean {
-  if (isSilentTriggerMessageId(item.messageId)) return true;
-  if (item.idleCompaction != null) return true;
-  if (
-    idleCompactionOf({
-      id: item.messageId,
-      role: "user",
-      text: item.text,
-      attachments: item.attachments,
-      createdBy: item.createdBy,
-      creationSource: item.creationSource,
-    }) !== undefined
-  ) {
-    return true;
-  }
-  if (message?.delegatedCompletion != null || message?.notification != null) return true;
-  if (item.createdBy === "system") return true;
-  return false;
-}
-
 function isClassicVisibleMessageItem(
   row: SessionTimelineIndexRow,
   item: OrchestrationV2TurnItem,
@@ -126,66 +92,80 @@ function isClassicVisibleMessageItem(
 ): boolean {
   if (item.type === "assistant_message" || item.type === "proposed_plan") return true;
   if (item.type !== "user_message") return false;
-  const hidden = isHiddenInternalUserRecord({
-    id: item.messageId,
-    text: item.text,
-    attachments: item.attachments,
-    createdBy: item.createdBy,
-    creationSource: item.creationSource,
-    idleCompaction: item.idleCompaction,
-    senderThreadId: item.senderThreadId,
-    scheduledTaskId: item.scheduledTaskId,
-    delegatedCompletion: message?.delegatedCompletion,
-    notification: message?.notification,
-  });
-  if (!hidden) return true;
+  const kind = classifyTurnItemKind(item, message ?? undefined);
+  if (kind === "user") return true;
   if (!subagent.isSubagent || row.sourceThreadId !== subagent.threadId) return false;
-  if (isNonOpenerHiddenUser(item, message)) return false;
+  if (kind !== "agent_message") return false;
   if (isDelegatedTaskMessageId(item.messageId)) return true;
-  if (
+  return (
     subagent.initialOpenerItemId !== null &&
     item.id === subagent.initialOpenerItemId &&
     (subagent.parentThreadId === null ||
       item.senderThreadId === undefined ||
       item.senderThreadId === subagent.parentThreadId)
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 const findSubagentInitialOpenerItemId = Effect.fn("SessionViews.findSubagentInitialOpenerItemId")(
-  function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
-    const rows = yield* sql<{
+  function* (
+    sql: SqlClient.SqlClient,
+    threadId: ThreadId,
+    hiddenIds?: ReadonlyArray<string>,
+    visibleItemIds?: ReadonlySet<string>,
+  ) {
+    const hiddenFilter =
+      hiddenIds !== undefined && hiddenIds.length > 0
+        ? sql`AND item.turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`
+        : sql``;
+    type OpenerRow = {
+      readonly ordinal: number;
       readonly turn_item_id: string;
       readonly item_payload_json: string;
       readonly message_payload_json: string | null;
-    }>`
-      SELECT
-        item.turn_item_id,
-        item.payload_json AS item_payload_json,
-        msg.payload_json AS message_payload_json
-      FROM orchestration_v2_projection_turn_items AS item
-      LEFT JOIN orchestration_v2_projection_messages AS msg
-        ON msg.thread_id = item.thread_id
-        AND msg.message_id = json_extract(item.payload_json, '$.messageId')
-      WHERE item.thread_id = ${threadId}
-        AND item.type = 'user_message'
-      ORDER BY item.ordinal ASC, item.turn_item_id ASC
-      LIMIT 16
-    `;
-    for (const row of rows) {
-      const item = yield* decodeTurnItem(row.item_payload_json);
-      if (item.type !== "user_message") continue;
-      const message =
-        row.message_payload_json === null
-          ? null
-          : yield* decodeConversationMessage(row.message_payload_json);
-      if (!isNonOpenerHiddenUser(item, message)) {
-        return TurnItemId.make(row.turn_item_id);
+    };
+    let cursor: TimelineKey | undefined = undefined;
+    let batchSize = 16;
+    while (true) {
+      const cursorSql =
+        cursor === undefined
+          ? sql``
+          : sql`AND (item.ordinal, item.turn_item_id) > (${cursor.ordinal}, ${cursor.turn_item_id})`;
+      const rows: ReadonlyArray<OpenerRow> = yield* sql<OpenerRow>`
+        SELECT
+          item.ordinal,
+          item.turn_item_id,
+          item.payload_json AS item_payload_json,
+          msg.payload_json AS message_payload_json
+        FROM orchestration_v2_projection_turn_items AS item
+        LEFT JOIN orchestration_v2_projection_messages AS msg
+          ON msg.thread_id = item.thread_id
+          AND msg.message_id = json_extract(item.payload_json, '$.messageId')
+        WHERE item.thread_id = ${threadId}
+          AND item.type = 'user_message'
+          ${hiddenFilter}
+          ${cursorSql}
+        ORDER BY item.ordinal ASC, item.turn_item_id ASC
+        LIMIT ${batchSize}
+      `;
+      if (rows.length === 0) return null;
+      for (const row of rows) {
+        if (visibleItemIds !== undefined && !visibleItemIds.has(row.turn_item_id)) continue;
+        const item = yield* decodeTurnItem(row.item_payload_json);
+        if (item.type !== "user_message") continue;
+        const message =
+          row.message_payload_json === null
+            ? null
+            : yield* decodeConversationMessage(row.message_payload_json);
+        const kind = classifyTurnItemKind(item, message ?? undefined);
+        if (kind === "user" || kind === "agent_message") {
+          return TurnItemId.make(row.turn_item_id);
+        }
       }
+      if (rows.length < batchSize) return null;
+      const last = rows.at(-1)!;
+      cursor = { ordinal: last.ordinal, turn_item_id: last.turn_item_id };
+      batchSize = Math.min(batchSize * 2, BATCH_MAX_SIZE);
     }
-    return null;
   },
 );
 
@@ -399,14 +379,15 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
     subagent: SubagentOpenerContext,
     hiddenIds: ReadonlyArray<string>,
   ): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
+    const hiddenIdsJson = hiddenIds.length === 0 ? null : encodeIdList(hiddenIds);
     const visiblePlain =
-      hiddenIds.length === 0
+      hiddenIdsJson === null
         ? sql``
-        : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+        : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${hiddenIdsJson}))`;
     const visibleItem =
-      hiddenIds.length === 0
+      hiddenIdsJson === null
         ? sql``
-        : sql`AND item.turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(hiddenIds)}))`;
+        : sql`AND item.turn_item_id NOT IN (SELECT value FROM json_each(${hiddenIdsJson}))`;
     const runFilterPlain = options.runId === undefined ? sql`` : sql`AND run_id = ${options.runId}`;
     const runFilterItem =
       options.runId === undefined ? sql`` : sql`AND item.run_id = ${options.runId}`;
@@ -629,21 +610,31 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   const after = options.afterPosition ?? -1;
   const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
   const limit = Math.max(0, options.limit);
-  const { afterPosition = -1, beforePosition } = options;
   const canUseLocalTimeline =
     Number.isSafeInteger(options.limit) &&
     options.limit >= 0 &&
-    Number.isSafeInteger(afterPosition) &&
-    afterPosition >= -1 &&
-    (beforePosition === undefined ||
+    Number.isSafeInteger(after) &&
+    after >= -1 &&
+    (options.beforePosition === undefined ||
       (options.limit > 0 &&
-        beforePosition > afterPosition &&
-        (beforePosition === Number.POSITIVE_INFINITY || Number.isSafeInteger(beforePosition))));
+        options.beforePosition > after &&
+        (options.beforePosition === Number.POSITIVE_INFINITY ||
+          Number.isSafeInteger(options.beforePosition))));
   const localTimeline = openLocal !== undefined && canUseLocalTimeline ? yield* openLocal() : null;
 
   const isSubagent = isDelegatedAppThread(thread);
+  const allVisibleRows = localTimeline === null ? yield* readVisible() : null;
+  const hiddenIds = localTimeline?.hidden.map((row) => row.turn_item_id);
+  const visibleItemIds =
+    allVisibleRows === null
+      ? undefined
+      : new Set(
+          allVisibleRows
+            .filter((row) => row.sourceThreadId === threadId && row.item.type === "user_message")
+            .map((row) => row.sourceItemId),
+        );
   const initialOpenerItemId = isSubagent
-    ? yield* findSubagentInitialOpenerItemId(sql, threadId)
+    ? yield* findSubagentInitialOpenerItemId(sql, threadId, hiddenIds, visibleItemIds)
     : null;
   const subagent: SubagentOpenerContext = {
     threadId,
@@ -651,21 +642,13 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
     parentThreadId: thread.lineage.parentThreadId,
     initialOpenerItemId,
   };
-  if (localTimeline !== null) {
-    return yield* readLocalClassicMessagesPage(
-      sql,
-      threadId,
-      options,
-      subagent,
-      localTimeline.hidden.map((row) => row.turn_item_id),
-    );
+  if (hiddenIds !== undefined) {
+    return yield* readLocalClassicMessagesPage(sql, threadId, options, subagent, hiddenIds);
   }
-
-  const allVisibleRows = yield* readVisible();
   const visibleRows =
     options.runId === undefined
-      ? allVisibleRows
-      : allVisibleRows.filter((row) => row.item.runId === options.runId);
+      ? allVisibleRows!
+      : allVisibleRows!.filter((row) => row.item.runId === options.runId);
   const { earlier, inRange, afterBefore } = partitionCandidates(visibleRows, after, before, (row) =>
     CLASSIC_MESSAGE_TYPES.has(row.item.type),
   );

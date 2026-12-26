@@ -9,10 +9,12 @@ import type { SessionViewItemKind, SessionViewMode } from "@t3tools/contracts/fo
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { unwrapProxyToolCall } from "./itemProjection.ts";
+import { asRecord, classifyTurnItemKind, unwrapProxyToolCall } from "./itemProjection.ts";
 
 const READ_PAGE_LIMIT = 100;
 const READ_ITEM_MAX_CHARS = 20_000;
+const MAX_ITEM_TEXT_CHUNKS = 512;
+const MAX_READ_PAGES = 500;
 const MAX_ERROR_SCAN_PAGES = 5;
 const ERROR_BUDGET_RESERVE_BYTES = READ_ITEM_MAX_CHARS + 2_048;
 const TRUNCATED_SUFFIX = "\n... [truncated]";
@@ -123,12 +125,6 @@ function fitTextToByteBudget<T extends { readonly bytes: number }>(
   return best;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 function normalizeArgsValue(value: unknown): Record<string, unknown> | string | null {
   if (value === undefined || value === null) return null;
   if (typeof value === "string") return value;
@@ -141,39 +137,6 @@ function stringifyOutput(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value === "string") return value;
   return JSON.stringify(value) ?? null;
-}
-
-function fallbackKind(item: OrchestratorMcpThreadTimelineItem): SessionViewItemKind {
-  switch (item.type) {
-    case "user_message":
-      if (item.createdBy === "system") return "notice";
-      if (item.senderThreadId !== undefined || item.createdBy === "agent") return "agent_message";
-      return "user";
-    case "assistant_message":
-    case "proposed_plan":
-      return "assistant";
-    case "reasoning":
-      return "thinking";
-    case "command_execution":
-    case "file_change":
-    case "dynamic_tool":
-    case "file_search":
-    case "web_search":
-    case "subagent":
-      return "tool_call";
-    case "notification":
-    case "error":
-    case "system_notice":
-    case "approval_request":
-    case "user_input_request":
-    case "secret_request":
-    case "link_request":
-    case "handoff_request":
-    case "feedback_request":
-      return "notice";
-    default:
-      return "control";
-  }
 }
 
 function parseTraceDynamicToolArgs(text: string): Record<string, unknown> | string | null {
@@ -230,7 +193,7 @@ function normalizeTimelineItem(
     readonly hasOutput: boolean;
   },
 ): SessionViewNormalizedItem {
-  const kind = item.kind ?? fallbackKind(item);
+  const kind = item.kind ?? classifyTurnItemKind(item);
   let toolName = item.toolName ?? null;
   let proxyName = item.proxyName ?? null;
   let args = item.args === undefined ? null : normalizeArgsValue(item.args);
@@ -241,12 +204,18 @@ function normalizeTimelineItem(
       try {
         const parsed = asRecord(JSON.parse(fullText));
         if (parsed !== undefined) {
-          const rawName = typeof parsed.toolName === "string" ? parsed.toolName : toolName;
-          const unwrapped = unwrapProxyToolCall(rawName, parsed.input);
-          toolName = unwrapped.toolName;
-          proxyName = unwrapped.proxyName;
-          args = normalizeArgsValue(unwrapped.args);
-          output = stringifyOutput(parsed.output);
+          if (args === null || toolName === null) {
+            const rawName = typeof parsed.toolName === "string" ? parsed.toolName : toolName;
+            const unwrapped = unwrapProxyToolCall(rawName, parsed.input);
+            toolName ??= unwrapped.toolName;
+            proxyName ??= unwrapped.proxyName;
+            if (args === null) {
+              args = normalizeArgsValue(unwrapped.args);
+            }
+          }
+          if (output === null) {
+            output = stringifyOutput(parsed.output);
+          }
         }
       } catch {}
     } else if (args === null) {
@@ -302,7 +271,7 @@ function normalizeTimelineItem(
     runId: item.runId,
     kind,
     text: fullText,
-    ts: item.updatedAt ?? null,
+    ts: item.updatedAt,
     toolName,
     proxyName,
     args,
@@ -326,21 +295,28 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
   let text = item.text ?? "";
   let commandInputLen = item.commandInput?.length;
   let hasCommandOutput = item.commandOutput !== undefined;
+  const makeResult = (value: string, exceededMaxBytes: boolean, truncated: boolean) => ({
+    text: value,
+    exceededMaxBytes,
+    truncated,
+    commandInputLen,
+    hasCommandOutput,
+  });
   if (maxBytes !== undefined) {
     const bounded = boundTextBytes(text, maxBytes);
-    if (bounded.cut) {
-      return { text: bounded.text, exceededMaxBytes: true, commandInputLen, hasCommandOutput };
-    }
+    if (bounded.cut) return makeResult(bounded.text, true, true);
   }
+  const finishTruncated = (raw: string) => {
+    const withMarker = `${raw}${TRUNCATED_SUFFIX}`;
+    if (maxBytes === undefined) return makeResult(withMarker, false, true);
+    const bounded = boundTextBytes(withMarker, maxBytes);
+    return makeResult(bounded.text, bounded.cut, true);
+  };
   let nextTextOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
-  while (nextTextOffset !== null) {
+  for (let chunks = 0; nextTextOffset !== null; chunks += 1) {
+    if (chunks >= MAX_ITEM_TEXT_CHUNKS) return finishTruncated(text);
     if (maxBytes !== undefined && Buffer.byteLength(text, "utf8") >= maxBytes) {
-      return {
-        text: boundTextBytes(`${text}${TRUNCATED_SUFFIX}`, maxBytes).text,
-        exceededMaxBytes: true,
-        commandInputLen,
-        hasCommandOutput,
-      };
+      return makeResult(boundTextBytes(`${text}${TRUNCATED_SUFFIX}`, maxBytes).text, true, true);
     }
     const page = yield* readThread({
       ...(environmentId === undefined ? {} : { environmentId }),
@@ -355,44 +331,31 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
     if (chunk === undefined) break;
     const next = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
     if (chunk.textTruncated && (next === null || next <= nextTextOffset)) {
-      const withMarker = `${text}${TRUNCATED_SUFFIX}`;
-      if (maxBytes === undefined) {
-        return { text: withMarker, exceededMaxBytes: false, commandInputLen, hasCommandOutput };
-      }
-      const bounded = boundTextBytes(withMarker, maxBytes);
-      return {
-        text: bounded.text,
-        exceededMaxBytes: bounded.cut,
-        commandInputLen,
-        hasCommandOutput,
-      };
+      return finishTruncated(text);
     }
     if (commandInputLen !== undefined && chunk.commandInput !== undefined) {
       commandInputLen += chunk.commandInput.length;
     }
-    if (chunk.commandOutput !== undefined) {
-      hasCommandOutput = true;
-    }
+    if (chunk.commandOutput !== undefined) hasCommandOutput = true;
     const combined = text + (chunk.text ?? "");
     if (maxBytes !== undefined) {
       const bounded = boundTextBytes(combined, maxBytes);
-      if (bounded.cut) {
-        return { text: bounded.text, exceededMaxBytes: true, commandInputLen, hasCommandOutput };
-      }
+      if (bounded.cut) return makeResult(bounded.text, true, true);
     }
     text = combined;
     nextTextOffset = next;
   }
-  return { text, exceededMaxBytes: false, commandInputLen, hasCommandOutput };
+  return makeResult(text, false, false);
 });
 
 const paginateForward = Effect.fn("sessionViews.paginateForward")(function* <E>(
   readPage: (afterPosition: number) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
   startAfterPosition: number,
   onPage: (page: OrchestratorMcpThreadReadResult, hasMore: boolean) => boolean,
+  maxPages = MAX_READ_PAGES,
 ) {
   let afterPosition = startAfterPosition;
-  while (true) {
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     const page = yield* readPage(afterPosition);
     const nextPosition = page.nextPosition;
     const hasMore = page.hasMore && nextPosition !== null && nextPosition > afterPosition;
@@ -407,9 +370,10 @@ const paginateBackward = Effect.fn("sessionViews.paginateBackward")(function* <E
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, E>,
   startBeforePosition: number | undefined,
   onPage: (page: OrchestratorMcpThreadReadResult) => boolean,
+  maxPages = MAX_READ_PAGES,
 ) {
   let beforePosition = startBeforePosition;
-  while (true) {
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     const page = yield* readPage(beforePosition);
     if (!onPage(page)) return;
     const earlier = page.earlierPosition ?? null;
@@ -451,13 +415,18 @@ const readForwardViewItems = Effect.fn("sessionViews.readForwardViewItems")(func
       }),
     startAfterPosition,
     (page, pageHasMore) => {
-      thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
+      thread = page.thread;
       items.push(...page.items);
       hasMore = pageHasMore;
       return limit === undefined || items.length < limit;
     },
   );
-  return { thread: thread!, items, hasMore };
+  const sliced = limit !== undefined && items.length > limit;
+  return {
+    thread: thread!,
+    items: sliced ? items.slice(0, limit) : items,
+    hasMore: hasMore || sliced,
+  };
 });
 
 const readSingleViewItem = Effect.fn("sessionViews.readSingleViewItem")(function* <E>(
@@ -517,7 +486,7 @@ const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(functi
       }),
     undefined,
     (page) => {
-      thread = thread === undefined ? page.thread : Object.assign({}, thread, page.thread);
+      thread = page.thread;
       collected = page.items.concat(collected);
       return collected.length < count;
     },
@@ -529,7 +498,7 @@ const readLatestViewItems = Effect.fn("sessionViews.readLatestViewItems")(functi
   };
 });
 
-export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(function* <E>(
+const readLatestRunErrorResult = Effect.fn("sessionViews.readLatestRunErrorResult")(function* <E>(
   readThread: SessionViewThreadReader<E>,
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
   environmentId?: EnvironmentId,
@@ -565,9 +534,11 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
       (afterPosition) => readActivityPage({ afterPosition }),
       firstPage.nextPosition,
       (page) => {
+        pagesRead += 1;
         match = findError(page) ?? match;
-        return true;
+        return pagesRead < MAX_ERROR_SCAN_PAGES;
       },
+      MAX_ERROR_SCAN_PAGES - 1,
     );
   } else if (match === undefined && firstEarlier !== null && firstPage.items.length > 0) {
     yield* paginateBackward(
@@ -578,19 +549,29 @@ export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(f
         match = findError(page);
         return match === undefined && pagesRead < MAX_ERROR_SCAN_PAGES;
       },
+      MAX_ERROR_SCAN_PAGES - 1,
     );
   }
 
-  return match === undefined
-    ? null
-    : (yield* readFullItemText(
-        readThread,
-        thread.threadId,
-        "activity",
-        match,
-        environmentId,
-        READ_ITEM_MAX_CHARS,
-      )).text;
+  if (match === undefined) return null;
+  const fetched = yield* readFullItemText(
+    readThread,
+    thread.threadId,
+    "activity",
+    match,
+    environmentId,
+    READ_ITEM_MAX_CHARS,
+  );
+  return { text: fetched.text, truncated: fetched.truncated };
+});
+
+export const readLatestRunError = Effect.fn("sessionViews.readLatestRunError")(function* <E>(
+  readThread: SessionViewThreadReader<E>,
+  thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
+  environmentId?: EnvironmentId,
+) {
+  const result = yield* readLatestRunErrorResult(readThread, thread, environmentId);
+  return result === null ? null : result.text;
 });
 
 export const readSessionView = Effect.fn("sessionViews.readSessionView")(function* <E>(
@@ -643,6 +624,7 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
           "utf8",
         );
   const mayReturnError =
+    request.itemId === undefined &&
     thread.status === "failed" &&
     thread.latestRunId !== null &&
     (request.runId === undefined || request.runId === thread.latestRunId) &&
@@ -706,8 +688,11 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       inputLen: fetched.commandInputLen,
       hasOutput: fetched.hasCommandOutput,
     };
-    const buildEntries = (text: string) => {
-      const normalized = normalizeTimelineItem(rawItem, text, view, commandSplit);
+    const buildEntries = (text: string, stripMetadata = false) => {
+      const normalizedBase = normalizeTimelineItem(rawItem, text, view, commandSplit);
+      const normalized = stripMetadata
+        ? { ...normalizedBase, output: null, args: null }
+        : normalizedBase;
       const messageEntry = isConversationMessage
         ? {
             role:
@@ -737,15 +722,17 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       break;
     }
     let built = buildEntries(fetched.text);
-    let itemCut = fetched.exceededMaxBytes;
-    if (
-      itemBudgetBytes !== undefined &&
-      items.length === 0 &&
-      built.bytes > itemBudgetBytes &&
-      fetched.text.length > 0
-    ) {
-      itemCut = true;
-      built = fitTextToByteBudget(fetched.text, itemBudgetBytes, buildEntries);
+    let itemBudgetCut = fetched.exceededMaxBytes;
+    if (itemBudgetBytes !== undefined && items.length === 0 && built.bytes > itemBudgetBytes) {
+      itemBudgetCut = true;
+      const fit = (stripMetadata: boolean) =>
+        fetched.text.length > 0
+          ? fitTextToByteBudget(fetched.text, itemBudgetBytes, (candidate) =>
+              buildEntries(candidate, stripMetadata),
+            )
+          : buildEntries("", stripMetadata);
+      built = fit(false);
+      if (built.bytes > itemBudgetBytes) built = fit(true);
     }
     if (
       itemBudgetBytes !== undefined &&
@@ -756,10 +743,8 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       truncated = true;
       break;
     }
-    if (itemCut) {
-      truncated = true;
-      firstItemTruncated = true;
-    }
+    if (fetched.truncated || itemBudgetCut) truncated = true;
+    if (itemBudgetCut) firstItemTruncated = true;
     usedBytes += built.bytes;
     items.push(built.normalized);
     if (built.messageEntry !== undefined) {
@@ -788,16 +773,22 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
   const inlineError =
     rawInlineError === undefined
       ? undefined
-      : boundTextBytes(rawInlineError, READ_ITEM_MAX_CHARS).text;
+      : maxResponseBytes === undefined
+        ? { text: rawInlineError, cut: false }
+        : boundTextBytes(rawInlineError, READ_ITEM_MAX_CHARS);
 
-  let error =
-    hasMore || (request.runId !== undefined && request.runId !== thread.latestRunId)
+  const errorResult =
+    request.itemId !== undefined ||
+    hasMore ||
+    (request.runId !== undefined && request.runId !== thread.latestRunId)
       ? null
       : inlineError !== undefined
-        ? inlineError
-        : yield* readLatestRunError(readThread, thread, environmentId).pipe(
+        ? { text: inlineError.text, truncated: inlineError.cut }
+        : yield* readLatestRunErrorResult(readThread, thread, environmentId).pipe(
             Effect.orElseSucceed(() => null),
           );
+  let error = errorResult?.text ?? null;
+  if (errorResult?.truncated) truncated = true;
 
   if (error !== null && maxResponseBytes !== undefined) {
     // Replacing `null` (4 bytes) with a JSON string adds `jsonBytes - 4` bytes.

@@ -107,6 +107,7 @@ const parseSessionViewQuery = Effect.fnUntraced(function* (params: URLSearchPara
 
 const FAILURE_STATUS: Partial<Record<OrchestratorMcpFailure["code"], number>> = {
   thread_not_found: 404,
+  run_not_found: 404,
   invalid_request: 400,
   capability_denied: 403,
 };

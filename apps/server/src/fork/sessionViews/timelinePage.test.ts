@@ -2,11 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { DELEGATED_TASK_MESSAGE_ID_PREFIX } from "@t3tools/contracts/fork/sessionViews";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
   PlanId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -51,6 +53,12 @@ const applyMessagePair = (
     readonly createdBy?: OrchestrationV2ConversationMessage["createdBy"];
     readonly creationSource?: OrchestrationV2ConversationMessage["creationSource"];
     readonly senderThreadId?: ThreadId;
+    readonly linkedSender?: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+    };
+    readonly scheduledTaskId?: ScheduledTaskId;
     readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly occurredAt?: DateTime.Utc;
@@ -97,6 +105,10 @@ const applyMessagePair = (
           createdBy,
           creationSource,
           ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+          ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
+          ...(input.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: input.scheduledTaskId }),
           ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
         };
   return Effect.gen(function* () {
@@ -220,6 +232,21 @@ it.effect(
       yield* applyMessagePair(store, {
         threadId: classicId,
         runId: run1,
+        ordinal: 65,
+        itemId: "item:linked-1",
+        messageId: MessageId.make("msg:linked-1"),
+        role: "user",
+        text: "Linked peer message.",
+        linkedSender: {
+          environmentId: EnvironmentId.make("env:peer-1"),
+          threadId: ThreadId.make("thread:peer-1"),
+          title: "Peer thread",
+        },
+      });
+
+      yield* applyMessagePair(store, {
+        threadId: classicId,
+        runId: run1,
         ordinal: 70,
         itemId: "item:asst-1",
         messageId: MessageId.make("msg:asst-1"),
@@ -231,12 +258,12 @@ it.effect(
         view: "messages",
         limit: 50,
       });
-      assert.strictEqual(messagesPage.totalItems, 7);
+      assert.strictEqual(messagesPage.totalItems, 8);
       assert.deepStrictEqual(
         messagesPage.items.map((row) => [row.sourceItemId, row.position]),
         [
           [TurnItemId.make("item:human-1"), 0],
-          [TurnItemId.make("item:asst-1"), 6],
+          [TurnItemId.make("item:asst-1"), 7],
         ],
       );
 
@@ -244,7 +271,7 @@ it.effect(
         view: "trace",
         limit: 50,
       });
-      assert.strictEqual(tracePage.totalItems, 7);
+      assert.strictEqual(tracePage.totalItems, 8);
       assert.deepStrictEqual(
         tracePage.items.map((row) => row.sourceItemId),
         [
@@ -253,6 +280,7 @@ it.effect(
           TurnItemId.make("item:silent-1"),
           TurnItemId.make("item:compact-1"),
           TurnItemId.make("item:completion-1"),
+          TurnItemId.make("item:linked-1"),
           TurnItemId.make("item:asst-1"),
         ],
       );
@@ -268,6 +296,19 @@ it.effect(
           relationshipToParent: "subagent",
           rootThreadId: classicId,
         }),
+      });
+
+      yield* applyMessagePair(store, {
+        threadId: subagentId,
+        runId: subRun1,
+        ordinal: 5,
+        itemId: "item:sub-scheduled",
+        messageId: MessageId.make("msg:sub-scheduled"),
+        role: "user",
+        text: "Scheduled cron trigger.",
+        createdBy: "agent",
+        creationSource: "server",
+        scheduledTaskId: ScheduledTaskId.make("task:sub-1"),
       });
 
       yield* applyMessagePair(store, {

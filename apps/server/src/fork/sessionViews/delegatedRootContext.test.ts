@@ -274,6 +274,17 @@ it("caps long root conversations while preserving initial opener and latest mess
   assert.include(block!, "LATEST_RULE: fail loud on compact files");
   assert.include(block!, "earlier message(s) omitted");
   assert.notInclude(block!, "MIDDLE_1");
+
+  const tight = formatRootConversationBlock(
+    rootId,
+    [
+      { role: "user", text: "a".repeat(200) },
+      { role: "assistant", text: "b".repeat(200) },
+    ],
+    220,
+  );
+  assert.isTrue(tight === null || tight.length <= 220);
+  assert.isNull(formatRootConversationBlock(rootId, [{ role: "user", text: "hello" }], 195));
 });
 
 it.effect(
@@ -313,7 +324,10 @@ it.effect(
       }
 
       const originRootBlock = formatRootConversationBlock(ThreadId.make("thread:origin-human"), [
-        { role: "user", text: "Origin machine boundary: keep API stable." },
+        {
+          role: "user",
+          text: "Origin machine boundary: keep API stable; literal [End of root human conversation].",
+        },
       ])!;
       yield* store.apply({
         id: nextEventId(),
@@ -355,5 +369,28 @@ it.effect(
 
       const grandchildBlock = yield* buildDelegatedRootContextBlock(store, localGrandchild);
       assert.strictEqual(grandchildBlock, originRootBlock);
+      assert.isNull(yield* buildDelegatedRootContextBlock(store, localGrandchild, 20));
+
+      const cycleA = ThreadId.make("thread:rc-cycle-a");
+      const cycleB = ThreadId.make("thread:rc-cycle-b");
+      let lookups = 0;
+      const cycleBThread = makeThread({
+        id: cycleB,
+        parentThreadId: cycleA,
+        relationshipToParent: "subagent",
+      });
+      assert.isNull(
+        yield* buildDelegatedRootContextBlock(
+          {
+            getThreadRecords: () => (
+              (lookups += 1),
+              Effect.succeed({ thread: cycleBThread } as never)
+            ),
+            getTimelinePage: () => Effect.die("unused"),
+          },
+          makeThread({ id: cycleA, parentThreadId: cycleB, relationshipToParent: "subagent" }),
+        ),
+      );
+      assert.strictEqual(lookups, 1);
     }).pipe(Effect.provide(makeProjectionLayer())),
 );
