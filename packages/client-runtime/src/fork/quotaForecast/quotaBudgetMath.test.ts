@@ -173,7 +173,9 @@ describe("buildBudgetForecastSeries", () => {
     expect(result.totalRemaining).toBe(80);
     expect(result.nextRefill?.amount).toBe(80);
     expect(result.burnRatePerDay).toBe(0);
-    expect(result.series.nowMs).toBe(checkedMs);
+    expect(result.series.nowMs).toBe(staleNowMs);
+    expect(result.series.historyPoints.at(-1)?.tsMs).toBe(checkedMs);
+    expect(result.series.forecastPoints[0]?.tsMs).toBe(checkedMs);
     const resetEvents = result.series.forecastPoints.at(-1)?.resetEvents ?? [];
     expect(resetEvents).toHaveLength(1);
     expect(resetEvents[0]?.accountId).toBe("acct-1");
@@ -224,7 +226,8 @@ describe("buildBudgetForecastSeries", () => {
     // A cached snapshot keeps its refill, as its chart does, after the refill time passes.
     const cached = buildBudgetForecastSeries(budget, refillMs + DAY_MS);
     expect(cached.nextRefill).toEqual(result.nextRefill);
-    expect(cached.series.nowMs).toBe(nowMs);
+    expect(cached.series.forecastPoints[0]?.tsMs).toBe(nowMs);
+    expect(cached.series.nowMs).toBe(refillMs + DAY_MS);
 
     const noRefills = buildBudgetForecastSeries({ ...budget, refills: [] }, nowMs);
     expect(noRefills.nextRefill).toBeNull();
