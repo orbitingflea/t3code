@@ -1,17 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- The probe compares nanosecond mtimes, which need bigint lstat.
-import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
-
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
@@ -22,15 +14,9 @@ import {
   makeWorktreeCheckoutCache,
   type PreparedCheckout,
 } from "../../vcs/worktreeCheckoutCache.ts";
-import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import { makeCheckoutCacheLedger, type RecordedFolder } from "./checkoutCacheLedger.ts";
-import {
-  CHECKOUT_CACHE_FOLDER,
-  homeCheckoutCacheDir,
-  homeKey,
-  inRootCacheDir,
-  ownerOfCacheFolder,
-} from "./checkoutCacheSites.ts";
+import { makeCheckoutCacheProbe, type Observed } from "./checkoutCacheProbe.ts";
+import { homeCheckoutCacheDir, homeKey } from "./checkoutCacheSites.ts";
 import type { CheckoutCacheRetention } from "./fastCheckoutSetting.ts";
 import {
   makeWorktreeDeduper,
@@ -48,15 +34,6 @@ interface Site {
   readonly lease: CheckoutCacheLease;
 }
 
-/** What a location looked like, so a `select` can tell when it, a drive or a link in it changed. */
-interface Observed {
-  readonly setting: string;
-  readonly root: string;
-  readonly usable: ReadonlyArray<{ readonly kind: "home" | "inRoot"; readonly folder: string }>;
-  readonly refused: ReadonlyArray<{ readonly folder: string; readonly reason: string }>;
-  readonly fingerprint: string;
-}
-
 type State =
   | { readonly _tag: "Off" }
   // Linux `git-worktree-add` is on PATH, so the built-in checkout cache stays retired.
@@ -72,12 +49,6 @@ type State =
   | { readonly _tag: "OnRoot"; readonly site: Site; readonly observed: Observed }
   | { readonly _tag: "AnyLocation"; readonly site: Site };
 
-type ProbeResult =
-  | { readonly _tag: "Clones" }
-  // The cloner ran and refused, as `cp --reflink=always` does on a drive that cannot share blocks.
-  | { readonly _tag: "Refused"; readonly cause: unknown }
-  | { readonly _tag: "Failed"; readonly cause: unknown };
-
 const kept = (state: State): ReadonlySet<string> =>
   state._tag === "Pending"
     ? state.keep
@@ -85,9 +56,12 @@ const kept = (state: State): ReadonlySet<string> =>
       ? new Set(state.observed.usable.map(({ folder }) => folder))
       : new Set(state._tag === "Off" || state._tag === "External" ? [] : [state.site.folder]);
 
-const PROBE_BYTES = 64 * 1024;
-// Upstream's age for discarding an unused repository's cached checkouts.
-const UNUSED_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
+const settingToRetire = (state: State): string | undefined =>
+  state._tag === "Pending"
+    ? (state.setting ?? "")
+    : state._tag === "Unusable" || state._tag === "OnRoot"
+      ? state.observed.setting
+      : undefined;
 
 /**
  * Keeps at most one checkout cache in use: on Linux the first cache folder on the worktree
@@ -118,7 +92,6 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
-  const home = yield* HostProcess.HomeDirectory;
   const scope = yield* Effect.scope;
   const deduperCommand = yield* WorktreeDeduperCommand;
   // Also carries the cloner and host references `makeWorktreeCheckoutCache` reads.
@@ -126,100 +99,18 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig | Scope.Scope
   >();
   const homeFolder = Effect.provide(homeCheckoutCacheDir, context);
-  const realOr = (target: string) =>
-    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
-  const stateDir = yield* realOr(config.stateDir);
+  const stateDir = yield* fileSystem
+    .realPath(config.stateDir)
+    .pipe(Effect.orElseSucceed(() => config.stateDir));
   const key = homeKey(stateDir);
   const ledger = yield* makeCheckoutCacheLedger({ stateDir, key });
+  const siteProbe = yield* makeCheckoutCacheProbe({ mode, key, clone, homeFolder });
   // Until the first `apply`, the first `select` probes the location it is asked for.
   const state = yield* Ref.make<State>({ _tag: "Pending", setting: undefined, keep: new Set() });
   const lock = yield* Semaphore.make(1);
   // Made only under `lock`: one upstream instance per folder, so its clears and builds share one
   // semaphore and generation and a late clear cannot delete a later build.
   const sites = new Map<RecordedFolder, Site>();
-
-  const rootOf = (setting: string) => {
-    const location = resolveWorktreesDirectory(setting, config.worktreesDir, path, home);
-    return location === null ? Effect.succeed(null) : realOr(location);
-  };
-  const list = (folder: string) =>
-    fileSystem.readDirectory(folder).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  const isLink = (target: string) =>
-    Effect.map(Effect.option(fileSystem.readLink(target)), Option.isSome);
-  const isLinkFree = (folder: string) =>
-    fileSystem.realPath(folder).pipe(
-      Effect.map((real) => real === folder),
-      Effect.orElseSucceed(() => false),
-    );
-
-  /** Why the folder `names` lead to from `anchor` cannot hold a cache; never follows a link. */
-  const refusal = Effect.fn("WorktreeCheckoutSites.refusal")(function* (
-    anchor: string,
-    names: ReadonlyArray<string>,
-    device: bigint | undefined,
-  ) {
-    const anchorInfo = yield* Effect.option(fileSystem.stat(anchor));
-    if (Option.isNone(anchorInfo)) return "unreadable";
-    if (device !== undefined && anchorInfo.value.dev !== device) return "other-drive";
-    let target = anchor;
-    for (const name of names) {
-      target = path.join(target, name);
-      if (yield* isLink(target)) return "link";
-      const info = yield* Effect.result(fileSystem.stat(target));
-      if (Result.isFailure(info)) {
-        return info.failure.reason._tag === "NotFound" ? undefined : "unreadable";
-      }
-      if (info.success.type !== "Directory") return "not-a-folder";
-      if (device !== undefined && info.success.dev !== device) return "other-drive";
-    }
-    return undefined;
-  });
-
-  /** Reads only: the location's real path and drive, and a verdict per cache folder. */
-  const observe = Effect.fn("WorktreeCheckoutSites.observe")(function* (
-    setting: string,
-  ): Effect.fn.Return<Observed | undefined> {
-    const homeCacheDir = yield* homeFolder;
-    // macOS keeps upstream's one cache for every location, refused only as a link or a file.
-    const root = mode === "anyLocation" ? path.dirname(homeCacheDir) : yield* rootOf(setting);
-    if (root === null) return undefined;
-    const device =
-      mode === "anyLocation"
-        ? undefined
-        : Option.getOrUndefined(
-            Option.map(yield* Effect.option(fileSystem.stat(root)), (info) => info.dev),
-          );
-    const reserved = path.join(root, CHECKOUT_CACHE_FOLDER);
-    // Every probe clones into the location's reserved folder, so it gates the home cache too.
-    const gate =
-      mode === "anyLocation" ? undefined : yield* refusal(root, [CHECKOUT_CACHE_FOLDER], device);
-    const candidates: Array<Observed["usable"][number]> = [];
-    if (
-      gate === undefined &&
-      (mode === "anyLocation" || root === (yield* realOr(config.worktreesDir)))
-    ) {
-      candidates.push({ kind: "home", folder: homeCacheDir });
-    }
-    if (gate === undefined && mode === "probed") {
-      candidates.push({ kind: "inRoot", folder: inRootCacheDir(root, key, path) });
-    }
-    const usable: Array<Observed["usable"][number]> = [];
-    const refused = gate === undefined ? [] : [{ folder: reserved, reason: gate }];
-    for (const candidate of candidates) {
-      const anchor = candidate.kind === "home" ? path.dirname(homeCacheDir) : root;
-      const names = path.relative(anchor, candidate.folder).split(path.sep);
-      const reason = yield* refusal(anchor, names, device);
-      if (reason === undefined) usable.push(candidate);
-      else refused.push({ folder: candidate.folder, reason });
-    }
-    const fingerprint = [
-      root,
-      device,
-      ...usable.map(({ folder }) => folder),
-      ...refused.map(({ folder, reason }) => `${folder} ${reason}`),
-    ].join("\0");
-    return { setting, root, usable, refused, fingerprint };
-  });
 
   const siteFor = Effect.fn("WorktreeCheckoutSites.siteFor")(function* (folder: RecordedFolder) {
     const known = sites.get(folder);
@@ -279,121 +170,6 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     }
   }, Effect.uninterruptible);
 
-  // Only names this home's probes and upstream's trash make; anything else may be a user's folder.
-  const leftoversOf = Effect.fn("WorktreeCheckoutSites.leftoversOf")(function* (folder: string) {
-    const parent = path.dirname(folder);
-    if (!(yield* isLinkFree(parent))) return [];
-    const name = path.basename(folder);
-    return (yield* list(parent))
-      .filter(
-        (entry) => entry.startsWith(`${name}.trash-`) || entry.startsWith(`${name}.probe-${key}-`),
-      )
-      .map((entry) => path.join(parent, entry));
-  });
-
-  // Another T3 home may be gone for good (moved, deleted), and only its own runs ever clear its cache.
-  const ageOutOtherHomes = Effect.fn("WorktreeCheckoutSites.ageOutOtherHomes")(function* (
-    root: string,
-  ) {
-    const reserved = path.join(root, CHECKOUT_CACHE_FOLDER);
-    if (!(yield* isLinkFree(reserved))) return;
-    const now = yield* Clock.currentTimeMillis;
-    for (const name of yield* list(reserved)) {
-      const owner = ownerOfCacheFolder(name);
-      const folder = path.join(reserved, name);
-      if (owner === undefined || owner === key || (yield* isLink(folder))) continue;
-      const buckets = (yield* list(folder)).map((bucket) => path.join(folder, bucket));
-      const unused = yield* Effect.forEach([folder, ...buckets], (target) =>
-        fileSystem.stat(target).pipe(
-          Effect.map(({ mtime }) =>
-            Option.exists(mtime, (at) => now - at.getTime() > UNUSED_CACHE_MS),
-          ),
-          Effect.orElseSucceed(() => false),
-        ),
-      );
-      if (!unused.every(Boolean)) continue;
-      // Renamed first like upstream's discard, so a home still using it never reads a half-deleted entry.
-      const trashed = name === owner ? `${folder}.trash-${NodeCrypto.randomUUID()}` : folder;
-      if (
-        trashed !== folder &&
-        Exit.isFailure(yield* Effect.exit(fileSystem.rename(folder, trashed)))
-      ) {
-        continue;
-      }
-      yield* fileSystem.remove(trashed, { recursive: true }).pipe(Effect.ignore);
-    }
-  });
-
-  // Clones a small tree with the same cloner `create` uses, from the cache folder's drive to the
-  // location's, and checks what the cache's index restat needs: type, mode, size and mtime.
-  const probe = Effect.fn("WorktreeCheckoutSites.probe")(function* (
-    folder: RecordedFolder,
-    root: string,
-  ) {
-    const id = NodeCrypto.randomUUID();
-    // Keyed, so another state dir sharing the T3 home cache folder never sweeps a probe in progress.
-    const source = `${folder}.probe-${key}-${id}`;
-    const target = path.join(root, CHECKOUT_CACHE_FOLDER, `${key}.probe-${key}-${id}-clone`);
-    const entries = ["", "tool", "folder", path.join("folder", "data"), "link"];
-    const failed = (cause: unknown): ProbeResult => ({ _tag: "Failed", cause });
-    const writeTree = Effect.tryPromise({
-      try: async () => {
-        await NodeFSP.mkdir(path.join(source, "folder"), { recursive: true });
-        await NodeFSP.mkdir(path.dirname(target), { recursive: true });
-        const bytes = () => NodeCrypto.randomBytes(PROBE_BYTES);
-        await NodeFSP.writeFile(path.join(source, "tool"), bytes(), { mode: 0o755 });
-        await NodeFSP.writeFile(path.join(source, "folder", "data"), bytes());
-        await NodeFSP.symlink(path.join("folder", "data"), path.join(source, "link"));
-      },
-      catch: failed,
-    });
-    const sameStats = Effect.tryPromise({
-      try: async () => {
-        for (const entry of entries) {
-          const [original, cloned] = await Promise.all([
-            NodeFSP.lstat(path.join(source, entry), { bigint: true }),
-            NodeFSP.lstat(path.join(target, entry), { bigint: true }),
-          ]);
-          if (
-            original.mode !== cloned.mode ||
-            original.mtimeNs !== cloned.mtimeNs ||
-            (!original.isDirectory() && original.size !== cloned.size)
-          ) {
-            return `the clone's ${entry || "top folder"} differs in mode, size or mtime`;
-          }
-        }
-        return undefined;
-      },
-      catch: failed,
-    });
-    const attempt = Effect.gen(function* () {
-      // An interrupted promise keeps writing, so only the clone, a child process, stops early.
-      yield* Effect.uninterruptible(writeTree);
-      yield* clone(source, target).pipe(
-        // The cloner never ran, such as `cp` failing to start.
-        Effect.mapError((error): ProbeResult =>
-          PlatformError.isPlatformError(error.cause)
-            ? failed(error)
-            : { _tag: "Refused", cause: error },
-        ),
-      );
-      const differs = yield* sameStats;
-      return differs === undefined ? { _tag: "Clones" as const } : failed(differs);
-    });
-    const cleanup = Effect.forEach(
-      [source, target],
-      (top) =>
-        Effect.promise(() =>
-          NodeFSP.rm(top, { recursive: true, force: true }).catch(() => undefined),
-        ),
-      { concurrency: "unbounded" },
-    );
-    return yield* attempt.pipe(
-      Effect.catch((result) => Effect.succeed(result)),
-      Effect.ensuring(cleanup),
-    );
-  });
-
   const externalDeduperAvailable =
     mode === "probed" && deduperCommand !== null
       ? resolveExternalWorktreeDeduper(deduperCommand).pipe(
@@ -410,21 +186,11 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     if (external ?? (yield* externalDeduperAvailable)) {
       return { _tag: "External", setting };
     }
-    const location = resolveWorktreesDirectory(setting, config.worktreesDir, path, home);
-    // The probe creates the location anyway; resolving it after keeps its real path stable.
-    if (mode === "probed" && location !== null) {
-      yield* fileSystem
-        .makeDirectory(location, { recursive: true })
-        .pipe(Effect.ignore, Effect.uninterruptible);
-    }
-    const observed = yield* observe(setting);
+    const observed = yield* siteProbe.observe(setting, { ensureLocation: true });
     if (observed === undefined) return { _tag: "Off" };
     const { root, usable } = observed;
     for (const refused of observed.refused) {
-      yield* Effect.logInfo("Not using this checkout cache folder", {
-        ...refused,
-        root,
-      });
+      yield* Effect.logInfo("Not using this checkout cache folder", { ...refused, root });
     }
     if (mode === "anyLocation") {
       const folder = usable[0] && (yield* ledger.record({ home: usable[0].folder }));
@@ -437,7 +203,7 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
       const folder =
         candidate.kind === "inRoot" ? inRoot : yield* ledger.record({ home: candidate.folder });
       if (folder === undefined) break;
-      const result = yield* probe(folder, root);
+      const result = yield* siteProbe.probe(folder, root);
       if (result._tag === "Clones") {
         winner = folder;
         break;
@@ -448,10 +214,6 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
         { folder, root, cause: result.cause },
       );
     }
-    // Removes the reserved folder only while it is empty; a cache inside it is recreated on demand.
-    yield* Effect.promise(() =>
-      NodeFSP.rmdir(path.join(root, CHECKOUT_CACHE_FOLDER)).catch(() => undefined),
-    );
     return winner === undefined
       ? { _tag: "Unusable", observed }
       : { _tag: "OnRoot", site: yield* siteFor(winner), observed };
@@ -466,11 +228,12 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     if (current._tag === "Pending") return { setting: current.setting ?? requested };
     const external = yield* externalDeduperAvailable;
     if (external) {
-      if (current._tag === "External") return undefined;
-      return { setting: current.observed.setting, external };
+      return current._tag === "External"
+        ? undefined
+        : { setting: current.observed.setting, external };
     }
     if (current._tag === "External") return { setting: current.setting, external };
-    const now = yield* observe(current.observed.setting);
+    const now = yield* siteProbe.observe(current.observed.setting);
     return now?.fingerprint === current.observed.fingerprint
       ? undefined
       : { setting: current.observed.setting, external };
@@ -489,11 +252,20 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
     (effect) => lock.withPermits(1)(effect),
   );
 
+  const currentState = Effect.fn("WorktreeCheckoutSites.currentState")(function* (
+    requested: string,
+  ) {
+    const current = yield* Ref.get(state);
+    return (yield* staleSetting(current, requested)) === undefined
+      ? current
+      : yield* settle(requested);
+  });
+
   const apply = Effect.fn("WorktreeCheckoutSites.apply")(
     function* (retention: CheckoutCacheRetention) {
       const external = retention.enabled && (yield* externalDeduperAvailable);
       const observed =
-        retention.enabled && !external ? yield* observe(retention.current) : undefined;
+        retention.enabled && !external ? yield* siteProbe.observe(retention.current) : undefined;
       const next: State = external
         ? { _tag: "External", setting: retention.current }
         : observed === undefined
@@ -509,7 +281,7 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
       if (mode === "anyLocation") return yield* transition(next);
       const { folders, roots } = yield* ledger.entries(homeCacheDir);
       // Listed before any probe starts, so the removal below never takes a later probe's folders.
-      const leftovers = (yield* Effect.forEach(folders, leftoversOf)).flat();
+      const leftovers = (yield* Effect.forEach(folders, siteProbe.leftoversOf)).flat();
       yield* transition(next);
       // Deleting a whole cache takes seconds, and the next `select` must not wait on it.
       const reserved = new Set(observed === undefined ? roots : [...roots, observed.root]);
@@ -518,7 +290,7 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
         (leftover) => fileSystem.remove(leftover, { recursive: true }).pipe(Effect.ignore),
         { discard: true },
       ).pipe(
-        Effect.andThen(Effect.forEach(reserved, ageOutOtherHomes, { discard: true })),
+        Effect.andThen(Effect.forEach(reserved, siteProbe.ageOutOtherHomes, { discard: true })),
         Effect.forkIn(scope),
       );
     },
@@ -529,43 +301,29 @@ export const makeWorktreeCheckoutSites = Effect.fn("WorktreeCheckoutSites.make")
   const select = Effect.fn("WorktreeCheckoutSites.select")(function* (
     worktreesDirectorySetting: string,
   ) {
-    let current = yield* Ref.get(state);
-    if ((yield* staleSetting(current, worktreesDirectorySetting)) !== undefined) {
-      current = yield* settle(worktreesDirectorySetting);
-    }
+    const current = yield* currentState(worktreesDirectorySetting);
     if (current._tag === "AnyLocation") return current.site.lease;
     if (current._tag !== "OnRoot") return undefined;
-    const root = yield* rootOf(worktreesDirectorySetting);
-    return root === current.observed.root ? current.site.lease : undefined;
+    return (yield* siteProbe.rootOf(worktreesDirectorySetting)) === current.observed.root
+      ? current.site.lease
+      : undefined;
   });
 
   const prepare: CheckoutCache["prepare"] = Effect.fn("WorktreeCheckoutSites.prepare")(
     function* (cwd, refName) {
-      let current = yield* Ref.get(state);
-      if ((yield* staleSetting(current, "")) !== undefined) {
-        current = yield* settle("");
-      }
-      if (current._tag === "AnyLocation" || current._tag === "OnRoot") {
-        return yield* current.site.cache.prepare(cwd, refName);
-      }
-      return Effect.succeed(null);
+      const current = yield* currentState("");
+      return current._tag === "AnyLocation" || current._tag === "OnRoot"
+        ? yield* current.site.cache.prepare(cwd, refName)
+        : Effect.succeed(null);
     },
   );
 
   const retireIfExternal = Effect.fn("WorktreeCheckoutSites.retireIfExternal")(function* () {
-    const current = yield* Ref.get(state);
-    if (current._tag === "Off" || current._tag === "External" || current._tag === "AnyLocation") {
-      return;
-    }
+    if (settingToRetire(yield* Ref.get(state)) === undefined) return;
     yield* lock.withPermits(1)(
       Effect.gen(function* () {
-        const latest = yield* Ref.get(state);
-        if (latest._tag === "Off" || latest._tag === "External" || latest._tag === "AnyLocation") {
-          return;
-        }
-        const setting =
-          latest._tag === "Pending" ? (latest.setting ?? "") : latest.observed.setting;
-        yield* transition({ _tag: "External", setting });
+        const setting = settingToRetire(yield* Ref.get(state));
+        if (setting !== undefined) yield* transition({ _tag: "External", setting });
       }),
     );
   });
