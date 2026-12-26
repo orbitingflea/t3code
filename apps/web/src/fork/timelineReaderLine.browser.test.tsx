@@ -569,6 +569,33 @@ describe("timeline reader line", () => {
     expect(readTimelinePosition(thread)?.atEnd).toBe(false);
   });
 
+  it("keeps the line in place when the chat narrows after continuous wheel scrolling", async () => {
+    await using screen = await renderTimeline(WIDE, (listRef) => (
+      <MessagesTimeline {...props(listRef)} timelineEntries={rows} />
+    ));
+    const scroller = screen.scroller();
+    await scrollRowTo(screen, "m5", 40);
+    const start = scroller.scrollTop;
+    const view = scroller.getBoundingClientRect();
+    const lane = scroller.querySelector("[data-timeline-root]")!.getBoundingClientRect();
+    const frame = window.frameElement?.getBoundingClientRect();
+    await cdp().send("Input.synthesizeScrollGesture", {
+      x: lane.left + 40 + (frame?.left ?? 0),
+      y: view.top + 200 + (frame?.top ?? 0),
+      xDistance: 0,
+      yDistance: -1200,
+      speed: 4500,
+      gestureSourceType: "mouse",
+      preventFling: false,
+    });
+    expect(scroller.scrollTop).toBeGreaterThan(start + 800);
+    await settle(() => `${scroller.scrollTop}|${scroller.scrollHeight}`);
+    await nextRenderingUpdate();
+    await expectLineHeld(screen, () => {
+      screen.container.style.width = NARROW;
+    });
+  });
+
   it("stays at the end when the chat narrows while following", async () => {
     await using screen = await renderTimeline(WIDE, (listRef) => (
       <MessagesTimeline {...props(listRef)} timelineEntries={rows} liveFollowEnabled />
