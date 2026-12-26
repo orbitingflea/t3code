@@ -8,7 +8,25 @@ import type * as Undici from "undici";
 
 // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
 const requireUndici = NodeModule.createRequire(import.meta.url);
-export const loadUndici = () => requireUndici("undici") as typeof Undici;
+const GLOBAL_DISPATCHER_V1 = Symbol.for("undici.globalDispatcher.1");
+const GLOBAL_DISPATCHER_V2 = Symbol.for("undici.globalDispatcher.2");
+
+function hasLegacyEnvProxy(): boolean {
+  const globals = globalThis as Record<symbol, { constructor?: { name?: string } } | undefined>;
+  return (
+    globals[GLOBAL_DISPATCHER_V2] === undefined &&
+    globals[GLOBAL_DISPATCHER_V1]?.constructor?.name === "EnvHttpProxyAgent"
+  );
+}
+
+export const loadUndici = (): typeof Undici => {
+  // Node 22/24 bundle undici 6/7 (globalDispatcher.1 only). Loading npm undici 8 writes a direct
+  // Agent to both symbols, dropping --use-env-proxy / NODE_USE_ENV_PROXY.
+  const restoreEnvProxy = hasLegacyEnvProxy();
+  const undici = requireUndici("undici") as typeof Undici;
+  if (restoreEnvProxy) undici.setGlobalDispatcher(makeHttp1Dispatcher(undici, {}, {}));
+  return undici;
+};
 
 /** Node 26 bundles h2-capable undici 8; Node 22/24 and Electron stay on HTTP/1.1 with 6/7. */
 export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) =>
@@ -48,6 +66,7 @@ export function installHttp1FetchDispatcher(): void {
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
 export function keepOutboundFetchOnHttp1(): void {
   if (builtinFetchUsesHttp2(process.versions.undici)) installHttp1FetchDispatcher();
+  else if (hasLegacyEnvProxy()) loadUndici();
 }
 
 // @types/node does not declare setTypeOfService yet.
