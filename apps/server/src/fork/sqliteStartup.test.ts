@@ -674,6 +674,10 @@ describe("fork/sqliteStartup", () => {
         SET search_text = NULL, cjk_bigrams = NULL
         WHERE message_id = ${messageId}
       `;
+      yield* sql`
+        INSERT INTO effect_sql_migrations (migration_id, name)
+        SELECT MAX(migration_id) + 1, 'RefreshMessageSearchText' FROM effect_sql_migrations
+      `;
       const wipedBootstrapHits = yield* sql`
         SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH ${bootstrapMatch}
       `;
@@ -684,7 +688,6 @@ describe("fork/sqliteStartup", () => {
       });
       assert.isFalse(wipedBootstrapSearch.matches.some((match) => match.threadId === threadId));
 
-      yield* sql`DELETE FROM fork_migrations WHERE name = 'voice_message_search_text_v1'`;
       yield* runForkSqliteStartup();
 
       const restoredFtsSearch = yield* threadSearch.search({
