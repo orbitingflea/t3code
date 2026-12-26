@@ -1,5 +1,8 @@
 import { escapeLinkLabelBrackets } from "@t3tools/shared/markdownMath";
-import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
+import {
+  mayShareUnfinishedHtmlTag,
+  needsOwnAutolinkParse,
+} from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,
@@ -8,6 +11,7 @@ import {
   markdownForNativeRendering,
   markdownHasHtml,
   markdownWithFileEmbeds,
+  markdownWithHtml,
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
   markdownWithTextDirection,
@@ -74,20 +78,54 @@ function byChecks(prepare: (documentChecks: FileLinkChecks) => NativeMarkdown) {
     (prepared[checksKey(documentChecks)] ??= prepare(documentChecks));
 }
 
+const TABLE_CELL_BREAK = "&#10;";
+const BR_TAG = /<\/?br(?:[\s/](?:[^>"']|"[^"]*"|'[^']*')*)?>/iy;
+const HTTP_SCHEME = /https?:\/\//i;
+
+function onlyTableCellBreakRewrites(source: string, html: string): boolean {
+  if (html === source) return false;
+  let sourceIndex = 0;
+  let htmlIndex = 0;
+  while (sourceIndex < source.length && htmlIndex < html.length) {
+    if (source.charCodeAt(sourceIndex) === html.charCodeAt(htmlIndex)) {
+      sourceIndex += 1;
+      htmlIndex += 1;
+      continue;
+    }
+    if (!html.startsWith(TABLE_CELL_BREAK, htmlIndex)) return false;
+    BR_TAG.lastIndex = sourceIndex;
+    if (BR_TAG.exec(source) === null) return false;
+    sourceIndex = BR_TAG.lastIndex;
+    htmlIndex += TABLE_CELL_BREAK.length;
+  }
+  return sourceIndex === source.length && htmlIndex === html.length;
+}
+
+function foldableBlockHtml(source: string): string | null {
+  if (!markdownHasHtml(source)) return source;
+  const html = markdownWithHtml(source);
+  return onlyTableCellBreakRewrites(source, html) && !markdownHasHtml(html) ? html : null;
+}
+
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
   if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
   const checksOf = (source: string) => fileLinkChecks(markdownForNativeParsing(source), fileLink);
   const fold = createMarkdownBlockFold(
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
+    // Table-cell `<br>` tags rewrite strictly to `&#10;`, so they stay inside their block.
     (source) => {
-      if (markdownHasHtml(source)) return null;
-      const checks = checksOf(source);
+      const html = foldableBlockHtml(source);
+      if (html === null) return null;
+      const checks = checksOf(html);
       const prepared = byChecks((documentChecks) =>
-        wholeNativeMarkdown(source, options, documentChecks),
+        wholeNativeMarkdown(html, options, documentChecks),
       );
       return {
-        source,
+        html,
+        hasTableBreak: html !== source,
+        scriptPunctuation: needsOwnAutolinkParse(html),
+        hasHttpUrl: HTTP_SCHEME.test(html),
         checks,
         // The document's checks only matter to a block where they find what its own did not.
         prepared: (document: FileLinkChecks) =>
@@ -100,12 +138,16 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     (blocks) => {
       // A block that ends inside an HTML tag, which a later block's URL may be an attribute of.
       let opensTag = false;
-      for (const { source } of blocks) {
-        if (opensTag && mayShareUnfinishedHtmlTag.later(source)) return null;
-        opensTag ||= mayShareUnfinishedHtmlTag.earlier(source);
+      for (const { html } of blocks) {
+        if (opensTag && mayShareUnfinishedHtmlTag.later(html)) return null;
+        opensTag ||= mayShareUnfinishedHtmlTag.earlier(html);
       }
       return {
+        empty: blocks.length === 0,
         opensTag,
+        hasTableBreak: blocks.some((block) => block.hasTableBreak),
+        scriptPunctuation: blocks.some((block) => block.scriptPunctuation),
+        hasHttpUrl: blocks.some((block) => block.hasHttpUrl),
         checks: {
           inlineCode: blocks.some((block) => block.checks.inlineCode),
           prose: blocks.some((block) => block.checks.prose),
@@ -118,23 +160,34 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   );
   return (markdown: string): NativeMarkdown => {
     const blocks = fold(markdown);
+    if (blocks === null || blocks.finished.empty) {
+      return wholeNativeMarkdown(markdown, options);
+    }
+    const tailHtml = foldableBlockHtml(blocks.tail);
     if (
-      blocks === null ||
-      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail)) ||
-      markdownHasHtml(blocks.tail)
+      tailHtml === null ||
+      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(tailHtml))
     ) {
       return wholeNativeMarkdown(markdown, options);
     }
-    const { finished, tail } = blocks;
+    const { finished } = blocks;
+    // Script punctuation triggers a whole-document autolink pass before file-link checks.
+    if (
+      (finished.hasTableBreak || tailHtml !== blocks.tail) &&
+      (finished.scriptPunctuation || needsOwnAutolinkParse(tailHtml)) &&
+      (finished.hasHttpUrl || HTTP_SCHEME.test(tailHtml))
+    ) {
+      return wholeNativeMarkdown(markdown, options);
+    }
     const found = finished.checks.inlineCode && finished.checks.prose;
-    const tailChecks = found ? finished.checks : checksOf(tail);
+    const tailChecks = found ? finished.checks : checksOf(tailHtml);
     const documentChecks = {
       inlineCode: finished.checks.inlineCode || tailChecks.inlineCode,
       prose: finished.checks.prose || tailChecks.prose,
     };
     return joined([
       finished.prepared(documentChecks),
-      wholeNativeMarkdown(tail, options, documentChecks),
+      wholeNativeMarkdown(tailHtml, options, documentChecks),
     ]);
   };
 }
