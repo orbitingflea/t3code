@@ -623,6 +623,36 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
     }),
   );
 
+  it.effect.each([
+    { order: "pdf-before-image", pdfFirst: true },
+    { order: "image-before-pdf", pdfFirst: false },
+  ] as const)(
+    "sends both a large PDF link and an in-limit image without counting the PDF against totalBytes ($order)",
+    ({ pdfFirst }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAttachmentFixture();
+        const pdfSize = 45 * 1024 * 1024;
+        const imageSize = 8 * 1024 * 1024;
+        const largePdf = { ...pdfAttachment, sizeBytes: pdfSize };
+        const largeImage = { ...imageAttachment, sizeBytes: imageSize };
+        const pdfUpload = yield* fixture.write(largePdf, "");
+        yield* fixture.fs.truncate(pdfUpload.filePath, pdfSize);
+        const imageUpload = yield* fixture.write(largeImage, "");
+        yield* fixture.fs.truncate(imageUpload.filePath, imageSize);
+
+        const prompt = yield* buildAntigravityPrompt({
+          input: "Compare these.",
+          attachments: pdfFirst ? [largePdf, largeImage] : [largeImage, largePdf],
+          resolveAttachmentPath: fixture.resolve,
+          promptCapabilities: { image: true, audio: true, embeddedContext: true },
+        });
+
+        expect(prompt.map((block) => block.type)).toEqual(
+          pdfFirst ? ["text", "resource_link", "image"] : ["text", "image", "resource_link"],
+        );
+      }),
+  );
+
   it.effect("reports a missing upload instead of sending only the remaining text", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
