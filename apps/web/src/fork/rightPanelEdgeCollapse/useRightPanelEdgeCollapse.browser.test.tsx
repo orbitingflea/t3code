@@ -20,6 +20,7 @@ const ROW_WIDTH = 1200;
 
 interface HarnessProps {
   readonly storageKey?: string;
+  readonly rowWidth?: number;
   /** Whether the callbacks close or maximize the panel, as ChatView's do. */
   readonly applies?: boolean;
   readonly onClosePanel: () => void;
@@ -60,7 +61,10 @@ function Harness(props: HarnessProps) {
       <button type="button" onClick={() => setOpen(false)}>
         Close
       </button>
-      <div ref={setRow} style={{ display: "flex", width: ROW_WIDTH, height: 300 }}>
+      <div
+        ref={setRow}
+        style={{ display: "flex", width: props.rowWidth ?? ROW_WIDTH, height: 300 }}
+      >
         {/* As ChatView's chat column does, give the whole row to a maximized panel. */}
         <div style={maximized ? { flex: "none", width: 0 } : { flex: "1 1 0", minWidth: 0 }} />
         <PreviewPanelShell mode="inline" open={open} maximized={maximized} inlineSize={inlineSize}>
@@ -360,6 +364,25 @@ describe("useRightPanelEdgeCollapse", () => {
     expect(host.getBoundingClientRect().width).toBe(0);
 
     await act(() => pointer(handle, "pointerup", rightEdge - 50));
+    expect(callbacks.onClosePanel).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(KEY)).toBe(String(START_WIDTH));
+  });
+
+  it("closes against the live right edge when the window narrows mid-drag without blurring", async () => {
+    using _storage = seedWidths();
+    const { screen, host, handle, drag, callbacks, rerender } = await setup();
+    await using _screen = screen;
+    using _timers = fakeTimers();
+
+    await drag.start();
+    const narrowedWidth = ROW_WIDTH - 250;
+    await rerender({ rowWidth: narrowedWidth });
+    const liveRight = host.parentElement!.getBoundingClientRect().right;
+    pointer(handle, "pointermove", liveRight - 50);
+    await nextFrame();
+    expect(host.style.width).toBe("0px");
+
+    await act(() => pointer(handle, "pointerup", liveRight - 50));
     expect(callbacks.onClosePanel).toHaveBeenCalledOnce();
     expect(localStorage.getItem(KEY)).toBe(String(START_WIDTH));
   });

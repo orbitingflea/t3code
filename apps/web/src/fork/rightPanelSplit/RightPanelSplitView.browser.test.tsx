@@ -2,6 +2,7 @@ import "~/index.css";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -18,6 +19,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { render } from "../../../test/render";
+import { useRightPanelEdgeCollapse } from "../rightPanelEdgeCollapse/useRightPanelEdgeCollapse";
 import { openedSync } from "./linkSources";
 import { type OpenedSurface, startPanelLinkDrag } from "./panelLinkDrag";
 import { RightPanelSplitView } from "./RightPanelSplitView";
@@ -117,84 +119,108 @@ function StubSurface(props: {
 /** ChatView's wiring of the split view to the store, with stub surfaces. */
 function Panel(props: {
   width: number;
+  maxWidth?: number;
+  edgeCollapse?: boolean;
   mode?: "inline" | "sheet";
   onRender: (id: string) => void;
   onMention?: (text: string) => void;
 }) {
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  const [maximized, setMaximized] = useState(false);
   const state = useRightPanelStore((store) => selectThreadRightPanelState(store.byThreadKey, ref));
   const store = () => useRightPanelStore.getState();
   const close = (strip: readonly RightPanelSurface[]) => {
     for (const surface of strip) store().closeSurface(ref, surface.id);
   };
   const noop = () => {};
+  const baseInlineSize = {
+    width: props.width,
+    handlers: NO_HANDLERS,
+    setWidth: noop,
+    minWidth: 360,
+    maxWidth: props.maxWidth ?? props.width,
+    observeRow: () => noop,
+  };
+  const collapsed = useRightPanelEdgeCollapse({
+    inlineSize: baseInlineSize,
+    container: row,
+    widthStorageKey: scopedThreadKey(ref),
+    enabled: Boolean(props.edgeCollapse) && (props.mode ?? "inline") === "inline" && !maximized,
+    onClosePanel: noop,
+    onMaximizePanel: () => setMaximized(true),
+  });
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end", width: 1200, height: 480 }}>
-      <RightPanelSplitView
-        mode={props.mode ?? "inline"}
-        open
-        maximized={false}
-        inlineSize={{
-          width: props.width,
-          handlers: NO_HANDLERS,
-          setWidth: noop,
-          minWidth: 360,
-          maxWidth: props.width,
-          observeRow: () => noop,
-        }}
-        keybindings={[]}
-        getShortcutContext={() => ({
-          terminalFocus: false,
-          terminalOpen: false,
-          previewFocus: false,
-          previewOpen: false,
-          isWeb: true,
-          isDesktop: false,
-        })}
-        surfaces={state.surfaces}
-        environmentId={environmentId}
-        activeSurfaceId={state.activeSurfaceId}
-        pendingSurfaceIds={new Set()}
-        previewSessions={{}}
-        desktopByTabId={{}}
-        terminalLabelsById={new Map()}
-        onActivate={(surface) => store().activateSurface(ref, surface.id)}
-        onCloseSurface={(surface) => store().closeSurface(ref, surface.id)}
-        onCloseOtherSurfaces={(surface, strip) =>
-          close(strip.filter((entry) => entry.id !== surface.id))
-        }
-        onCloseSurfacesToRight={(surface, strip) =>
-          close(strip.slice(strip.findIndex((entry) => entry.id === surface.id) + 1))
-        }
-        onCloseAllSurfaces={close}
-        onCloseSelectedSurfaces={close}
-        onMoveSurfaces={(surfaceIds, targetId) => store().moveSurfaces(ref, surfaceIds, targetId)}
-        onCopyFilePath={noop}
-        onAddBrowser={noop}
-        onAddBrowserInProfile={noop}
-        onAddTerminal={noop}
-        onAddDiff={noop}
-        onAddFiles={noop}
-        onAddPullRequest={noop}
-        onAddPullRequests={noop}
-        onAddDevice={noop}
-        browserAvailable={false}
-        terminalAvailable={false}
-        diffAvailable={false}
-        filesAvailable={false}
-        pullRequestAvailable={false}
-        pullRequestsAvailable={false}
-        deviceAvailable={false}
-        threadRef={ref}
-        split={state.split}
-        renderSurface={(surface) => (
-          <StubSurface
-            surface={surface}
-            onRender={props.onRender}
-            onMention={props.onMention ?? noop}
-          />
-        )}
-      />
-    </div>
+    <>
+      {props.edgeCollapse ? (
+        <button type="button" onClick={() => setMaximized(false)}>
+          Restore
+        </button>
+      ) : null}
+      <div
+        ref={setRow}
+        data-testid="panel-row"
+        style={{ display: "flex", justifyContent: "flex-end", width: 1200, height: 480 }}
+      >
+        <RightPanelSplitView
+          mode={props.mode ?? "inline"}
+          open
+          maximized={maximized}
+          inlineSize={props.edgeCollapse ? collapsed.inlineSize : baseInlineSize}
+          keybindings={[]}
+          getShortcutContext={() => ({
+            terminalFocus: false,
+            terminalOpen: false,
+            previewFocus: false,
+            previewOpen: false,
+            isWeb: true,
+            isDesktop: false,
+          })}
+          surfaces={state.surfaces}
+          environmentId={environmentId}
+          activeSurfaceId={state.activeSurfaceId}
+          pendingSurfaceIds={new Set()}
+          previewSessions={{}}
+          desktopByTabId={{}}
+          terminalLabelsById={new Map()}
+          onActivate={(surface) => store().activateSurface(ref, surface.id)}
+          onCloseSurface={(surface) => store().closeSurface(ref, surface.id)}
+          onCloseOtherSurfaces={(surface, strip) =>
+            close(strip.filter((entry) => entry.id !== surface.id))
+          }
+          onCloseSurfacesToRight={(surface, strip) =>
+            close(strip.slice(strip.findIndex((entry) => entry.id === surface.id) + 1))
+          }
+          onCloseAllSurfaces={close}
+          onCloseSelectedSurfaces={close}
+          onMoveSurfaces={(surfaceIds, targetId) => store().moveSurfaces(ref, surfaceIds, targetId)}
+          onCopyFilePath={noop}
+          onAddBrowser={noop}
+          onAddBrowserInProfile={noop}
+          onAddTerminal={noop}
+          onAddDiff={noop}
+          onAddFiles={noop}
+          onAddPullRequest={noop}
+          onAddPullRequests={noop}
+          onAddDevice={noop}
+          browserAvailable={false}
+          terminalAvailable={false}
+          diffAvailable={false}
+          filesAvailable={false}
+          pullRequestAvailable={false}
+          pullRequestsAvailable={false}
+          deviceAvailable={false}
+          threadRef={ref}
+          split={state.split}
+          renderSurface={(surface) => (
+            <StubSurface
+              surface={surface}
+              onRender={props.onRender}
+              onMention={props.onMention ?? noop}
+            />
+          )}
+        />
+      </div>
+    </>
   );
 }
 
@@ -755,5 +781,56 @@ describe("RightPanelSplitView", () => {
       ).toBe(true);
       expect(thread().activeSurfaceId).toBe("diff");
     }
+  });
+
+  it("reveals a remembered split during maximize drag preview when the resting width is too narrow", async () => {
+    await page.viewport(1280, 800);
+    setup({
+      isOpen: true,
+      activeSurfaceId: "file:a.ts",
+      surfaces: [file("a.ts"), file("b.ts")],
+      split: { rightIds: ["file:b.ts"], otherShownId: "file:b.ts", ratio: 0.5 },
+    });
+    await using screen = await render(
+      <Panel width={400} maxWidth={840} edgeCollapse onRender={() => {}} />,
+    );
+
+    expect(screen.container.querySelector('[data-right-panel-pane="left"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-right-panel-pane="right"]')).toBeNull();
+
+    const handle = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
+    vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+    const startX = handle.getBoundingClientRect().left;
+    const rowLeft = screen.container
+      .querySelector('[data-testid="panel-row"]')!
+      .getBoundingClientRect().left;
+    pointer(handle, "pointerdown", { x: startX, y: 100 });
+    pointer(handle, "pointermove", { x: rowLeft + 40, y: 100 });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-right-panel-pane="right"]')).not.toBeNull();
+    });
+
+    pointer(handle, "pointermove", { x: rowLeft + 300, y: 100 });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-right-panel-pane="right"]')).toBeNull();
+    });
+
+    pointer(handle, "pointermove", { x: rowLeft + 40, y: 100 });
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-right-panel-pane="right"]')).not.toBeNull();
+    });
+    pointer(handle, "pointerup", { x: rowLeft + 40, y: 100 });
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector<HTMLElement>("[data-preview-panel-maximized]")?.dataset
+          .previewPanelMaximized,
+      ).toBe("true");
+      expect(screen.container.querySelector('[data-right-panel-pane="right"]')).not.toBeNull();
+    });
+
+    (screen.getByRole("button", { name: "Restore" }).element() as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector('[data-right-panel-pane="right"]')).toBeNull();
+    });
   });
 });
