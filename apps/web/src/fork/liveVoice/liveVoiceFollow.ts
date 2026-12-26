@@ -89,10 +89,9 @@ export function useLiveVoiceFollow(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the microphone session when this composer becomes current or able to take it
   useLayoutEffect(() => {
     if (available && key !== null && shownComposers.at(-1)?.key === key) follow();
-    if (!threadKey || !input.target.createBlockReason) return;
-    const entry = { key: threadKey };
-    createBlocks.add(entry);
-    return () => void createBlocks.delete(entry);
+    if (!threadKey) return;
+    if (input.target.createBlockReason) createBlocks.add(threadKey);
+    else if (available) createBlocks.delete(threadKey);
   }, [available, follow, input.target.createBlockReason, key, threadKey]);
 
   return useStableCallback(() => {

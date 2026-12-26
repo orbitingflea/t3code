@@ -351,8 +351,9 @@ describe("Live voice UI", () => {
   it("blocks active-call voice dispatch when an empty server thread selects a new worktree (#1368)", async () => {
     const h = createControllerHarness();
     const environmentId = EnvironmentId.make("env-ui-worktree-block");
-    const threadId = ThreadId.make("thread-ui-worktree-block");
-    const targetInput = (createBlockReason: string | null) => ({
+    const threadA = ThreadId.make("thread-ui-worktree-a");
+    const threadB = ThreadId.make("thread-ui-worktree-b");
+    const targetInput = (threadId: ThreadId, createBlockReason: string | null) => ({
       environmentId,
       threadId,
       ownerKey: `${environmentId}:${threadId}`,
@@ -371,10 +372,15 @@ describe("Live voice UI", () => {
       },
       openDraftRoute: () => {},
     });
-    function Pane(props: { readonly createBlockReason: string | null; readonly shown?: boolean }) {
+    function Pane(props: {
+      readonly threadId?: ThreadId;
+      readonly createBlockReason: string | null;
+      readonly available?: boolean;
+      readonly shown?: boolean;
+    }) {
       useLiveVoiceFollow({
-        target: targetInput(props.createBlockReason),
-        available: props.createBlockReason === null,
+        target: targetInput(props.threadId ?? threadA, props.createBlockReason),
+        available: props.available ?? props.createBlockReason === null,
         shown: props.shown ?? true,
         controller: h.controller,
       });
@@ -382,7 +388,7 @@ describe("Live voice UI", () => {
     }
 
     await using screen = await render(<Pane createBlockReason={null} />);
-    const target = createLiveVoiceTarget(targetInput(null))!;
+    const target = createLiveVoiceTarget(targetInput(threadA, null))!;
     await h.controller.start(target, { mode: "spoken" });
     expect(target.readSendOptions()).not.toBeNull();
 
@@ -390,16 +396,16 @@ describe("Live voice UI", () => {
     await screen.rerender(<Pane createBlockReason={blockReason} />);
     expect(target.readSendOptions()).toBeNull();
 
-    // Hidden mounted thread keeps its pending worktree block until cleared or unmounted.
-    await screen.rerender(<Pane createBlockReason={blockReason} shown={false} />);
+    // Preparing the worktree clears createBlockReason while keeping available false; stay blocked.
+    await screen.rerender(<Pane createBlockReason={null} available={false} />);
     expect(target.readSendOptions()).toBeNull();
 
-    await screen.rerender(<Pane createBlockReason={null} />);
-    expect(target.readSendOptions()).not.toBeNull();
-
-    await screen.rerender(<Pane createBlockReason={blockReason} />);
+    // Switching the unkeyed ChatView to another server thread must not drop A's pending block.
+    await screen.rerender(<Pane threadId={threadB} createBlockReason={null} available={true} />);
     expect(target.readSendOptions()).toBeNull();
-    await screen.rerender(null);
+
+    // Returning to A in Local mode clears the block.
+    await screen.rerender(<Pane threadId={threadA} createBlockReason={null} available={true} />);
     expect(target.readSendOptions()).not.toBeNull();
     await h.controller.hangUp();
   });

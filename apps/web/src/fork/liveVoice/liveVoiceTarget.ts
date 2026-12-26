@@ -43,7 +43,7 @@ export interface LiveVoiceTargetInput {
   readonly openServerThread?: (params: ReturnType<typeof buildThreadRouteParams>) => void;
 }
 
-export const createBlocks = new Set<{ readonly key: string }>();
+export const createBlocks = new Set<string>();
 
 /** What live voice needs to send to and reopen a composer's thread, also once it is off screen. */
 export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTarget | null {
@@ -61,8 +61,6 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
   const readSendOptions = (): LiveVoiceSendOptions | null => {
     const store = useComposerDraftStore.getState();
     const threadRef = scopeThreadRef(environmentId, threadId);
-    if (input.createBlockReason) return null;
-    for (const entry of createBlocks) if (entry.key === scopedThreadKey(threadRef)) return null;
     const details = appAtomRegistry.get(
       environmentThreadDetails.stateAtom({ environmentId, threadId }),
     );
@@ -106,6 +104,9 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
       threadHasStarted(threadShell) ||
       (serverProjection !== undefined &&
         (serverProjection.turnItems.length > 0 || projectionRuntime !== null));
+    if (!threadStarted && worktreePath === null && createBlocks.has(scopedThreadKey(threadRef))) {
+      return null;
+    }
     const sendConfig = resolveForkComposerSendConfig({
       environmentId,
       projectId: activeProjectId,
