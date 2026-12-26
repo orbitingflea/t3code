@@ -83,10 +83,12 @@ export function ReadAloudSection() {
 
   const [sheet, setSheet] = useState<"source" | "model" | "voice" | "speed" | null>(null);
   const switchAbort = useRef<AbortController | null>(null);
+  const installSourceVersion = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The preview belongs to this screen, so leaving it stops the sample.
   useEffect(
     () => () => {
       switchAbort.current?.abort();
+      installSourceVersion.current++;
       if (readAloudController.getSnapshot().id === "preview") readAloudController.stop();
     },
     [],
@@ -120,7 +122,6 @@ export function ReadAloudSection() {
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const keyRequestVersion = useRef(0);
-  const installSourceVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
@@ -303,11 +304,10 @@ export function ReadAloudSection() {
     setSheet(null);
     switchAbort.current?.abort();
     switchAbort.current = null;
+    installSourceVersion.current++;
+    setSetupTarget(null);
     setError("");
-    if (settings.provider === provider && settings.environmentId === environmentId) {
-      setSetupTarget(null);
-      return;
-    }
+    if (settings.provider === provider && settings.environmentId === environmentId) return;
     const abort = new AbortController();
     switchAbort.current = abort;
     const targetPrepared = Option.getOrNull(
@@ -336,11 +336,10 @@ export function ReadAloudSection() {
         installSourceVersion.current++;
         setKey("");
         setSetupTarget({ provider, environmentId });
-      } else setSetupTarget(null);
+      }
       setError(readiness.message);
       return;
     }
-    setSetupTarget(null);
     if (provider === "local") {
       change({ provider: "local", environmentId, model: readiness.model, voice: "" });
       return;
@@ -657,6 +656,7 @@ export function ReadAloudSection() {
                       onPress={() => {
                         switchAbort.current?.abort();
                         switchAbort.current = null;
+                        installSourceVersion.current++;
                         setSetupTarget(null);
                         setError("");
                         change({ provider, model: "", voice: "", environmentId: null });

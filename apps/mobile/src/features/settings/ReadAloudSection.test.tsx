@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   settings: null as ReadAloudSettings | null,
   failures: 0,
   pendingKey: null as Promise<void> | null,
+  pendingDownload: null as Promise<void> | null,
   catalogError: "",
   catalogOverride: null as Partial<SpeechSynthesisCatalog> | null,
   keys: { openai: false, xai: true, elevenlabs: true } as CloudSpeechKeys,
@@ -152,6 +153,7 @@ vi.mock("../voice-input/voiceDestination", () => ({
       };
     if (operation === "keys") return mocks.keys;
     if (operation.startsWith("download:")) {
+      if (mocks.pendingDownload) await mocks.pendingDownload;
       const id = operation.slice(9);
       const model = {
         id,
@@ -320,6 +322,19 @@ it("gates cloud providers on connection and credentials, and local on installed 
   await pick("Voice host");
   expect(mocks.settings?.provider).toBe("off");
   expect(alertText()).toContain("Download a local speech model");
+  const pendingDl = Promise.withResolvers<void>();
+  mocks.pendingDownload = pendingDl.promise;
+  await click(screen.host, "Download kokoro");
+  await pick("Off");
+  await act(async () => {
+    pendingDl.resolve();
+    await pendingDl.promise;
+  });
+  expect(mocks.settings?.provider).toBe("off");
+
+  mocks.pendingDownload = null;
+  mocks.catalogOverride = { defaultModel: "kokoro", models: [model("kokoro", "downloadable")] };
+  await pick("Voice host");
   await click(screen.host, "Download kokoro");
   expect(mocks.settings).toMatchObject({ provider: "local", model: "kokoro" });
 
