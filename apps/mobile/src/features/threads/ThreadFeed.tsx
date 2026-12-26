@@ -400,7 +400,10 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
-import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
+import {
+  voiceMessageCopyText,
+  voiceMessageDisplayText,
+} from "@t3tools/client-runtime/fork/chat-voice-transcription";
 import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { ChatVoiceMessageBody } from "../../fork/voiceTranscription/ChatVoiceMessageBody";
@@ -3238,7 +3241,13 @@ function renderFeedEntry(
                     message.context && presentation.attribution !== "guest"
                       ? () =>
                           writeComposerContextClipboard(
-                            voiceTranscripts ? renderedText : message.text,
+                            voiceMessageCopyText({
+                              text: presentation.text,
+                              context: message.context,
+                              attachments:
+                                attachments.length > 0 ? attachments : pendingAttachments,
+                              voiceTranscripts,
+                            }),
                             {
                               version: 1,
                               source: { environmentId: props.environmentId, messageId: message.id },
