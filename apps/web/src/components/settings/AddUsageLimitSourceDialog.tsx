@@ -1,5 +1,6 @@
 import { secretForUrl } from "@t3tools/client-runtime/secret-request";
 import {
+  QUOTA_POOL_COPY,
   type UsageSourceKind,
   usageSourceId,
   usageSourceKeyNote,
@@ -75,6 +76,7 @@ export function UsageLimitSourceDialog({
   const [saving, setSaving] = useState(false);
 
   const http = kind === "http";
+  const pool = kind === "pool";
   const url = urlDraft.trim();
   // The live entry: another client can change or remove it while this is open.
   const current =
@@ -87,7 +89,7 @@ export function UsageLimitSourceDialog({
   );
   const duplicate = usageSourceWithUrl(sources, { kind, url }, saved?.id);
   const urlProblem =
-    usageSourceUrlProblem(url, m) ?? (duplicate ? usageSourceUrlTaken(duplicate, m) : null);
+    usageSourceUrlProblem(url, m, kind) ?? (duplicate ? usageSourceUrlTaken(duplicate, m) : null);
   const keyProblem = !keyValid
     ? gt`Enter a valid secret reference.`
     : usageSourceKeyProblem(kind, key, m);
@@ -117,7 +119,11 @@ export function UsageLimitSourceDialog({
     });
   };
 
-  const keyLabel = http ? gt`Bearer token (optional)` : gt`Management key`;
+  const keyLabel = http
+    ? gt`Bearer token (optional)`
+    : pool
+      ? QUOTA_POOL_COPY.keyLabel
+      : gt`Management key`;
   return (
     <Dialog
       open
@@ -132,7 +138,9 @@ export function UsageLimitSourceDialog({
               ? gt`Edit ${{ name: usageSourceName(saved.source) }}`
               : http
                 ? gt`Add an HTTP quota source`
-                : gt`Add a CLIProxyAPI hub`}
+                : pool
+                  ? QUOTA_POOL_COPY.addTitle
+                  : gt`Add a CLIProxyAPI hub`}
           </DialogTitle>
           <DialogDescription>
             {http ? (
@@ -140,6 +148,8 @@ export function UsageLimitSourceDialog({
                 Shows the limits an endpoint reports. <Var>{environmentLabel}</Var> reads it and
                 stores the token.
               </T>
+            ) : pool ? (
+              QUOTA_POOL_COPY.description(environmentLabel)
             ) : (
               <T>
                 Shows the limits of every Codex, Claude, and Grok account the hub pools.{" "}
@@ -161,7 +171,7 @@ export function UsageLimitSourceDialog({
             <fieldset disabled={saving} className="contents">
               <div className="grid gap-1.5">
                 <Label htmlFor="usage-source-url">
-                  {http ? <T>Endpoint URL</T> : <T>Hub URL</T>}
+                  {http ? <T>Endpoint URL</T> : pool ? QUOTA_POOL_COPY.urlLabel : <T>Hub URL</T>}
                 </Label>
                 <Input
                   id="usage-source-url"
@@ -170,7 +180,11 @@ export function UsageLimitSourceDialog({
                   autoComplete="off"
                   spellCheck={false}
                   placeholder={
-                    http ? "https://example.com/quota.json" : "https://hub.example.ts.net:8318"
+                    http
+                      ? "https://example.com/quota.json"
+                      : pool
+                        ? "http://127.0.0.1:8731"
+                        : "https://hub.example.ts.net:8318"
                   }
                   value={urlDraft}
                   aria-invalid={attempted && urlProblem !== null}
@@ -206,7 +220,7 @@ export function UsageLimitSourceDialog({
                 <Input
                   id="usage-source-label"
                   placeholder={
-                    usageSourceUrlProblem(url) === null
+                    usageSourceUrlProblem(url, m, kind) === null
                       ? usageSourceName({ url })
                       : gt`If empty, uses the host name`
                   }

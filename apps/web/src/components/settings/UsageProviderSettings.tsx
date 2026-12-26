@@ -1,4 +1,5 @@
 import {
+  QUOTA_POOL_COPY,
   type UsageSourceKind,
   usageSourceKindLabel,
   usageSourceName,
@@ -15,10 +16,6 @@ import { useServerConfigs } from "../../state/entities";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { UsageLimitSourceDialog, type UsageSourceTarget } from "./AddUsageLimitSourceDialog";
-import {
-  QuotaPoolSettingsAction,
-  quotaPoolKindLabel,
-} from "../../fork/quotaPool/QuotaPoolSettingsAction";
 import {
   RemoveSettingsItemDialog,
   SettingsItemRow,
@@ -58,6 +55,7 @@ export function UsageProviderSettings({
   } | null>(null);
   const kinds: ReadonlyArray<{ readonly kind: UsageSourceKind; readonly description: string }> = [
     { kind: "cliproxy", description: gt`Limits of every account a hub pools` },
+    { kind: "pool", description: QUOTA_POOL_COPY.menuDescription },
     { kind: "http", description: gt`Limits your own endpoint reports as JSON` },
   ];
 
@@ -68,33 +66,26 @@ export function UsageProviderSettings({
         description={gt`Other places to read subscription limits from. They show in Usage → Limits.`}
         headerAction={
           !readOnly ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Menu>
-                <MenuTrigger render={<Button size="xs" variant="outline" />}>
-                  <PlusIcon className="size-3" aria-hidden />
-                  <T>Add source</T>
-                </MenuTrigger>
-                <MenuPopup align="end">
-                  {kinds.map(({ kind, description }) => {
-                    const Icon = KIND_ICONS[kind];
-                    return (
-                      <MenuItem key={kind} onClick={() => setEditing({ kind, saved: null })}>
-                        <Icon aria-hidden />
-                        <span className="grid py-0.5">
-                          <span>{usageSourceKindLabel(kind, m)}</span>
-                          <span className="text-xs text-muted-foreground">{description}</span>
-                        </span>
-                      </MenuItem>
-                    );
-                  })}
-                </MenuPopup>
-              </Menu>
-              <QuotaPoolSettingsAction
-                environmentId={environmentId}
-                environmentLabel={environmentLabel}
-                sources={sources}
-              />
-            </div>
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="outline" />}>
+                <PlusIcon className="size-3" aria-hidden />
+                <T>Add source</T>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {kinds.map(({ kind, description }) => {
+                  const Icon = KIND_ICONS[kind];
+                  return (
+                    <MenuItem key={kind} onClick={() => setEditing({ kind, saved: null })}>
+                      <Icon aria-hidden />
+                      <span className="grid py-0.5">
+                        <span>{usageSourceKindLabel(kind, m)}</span>
+                        <span className="text-xs text-muted-foreground">{description}</span>
+                      </span>
+                    </MenuItem>
+                  );
+                })}
+              </MenuPopup>
+            </Menu>
           ) : null
         }
       >
@@ -105,7 +96,6 @@ export function UsageProviderSettings({
           const id = UsageLimitSourceId.make(key);
           const name = usageSourceName(source);
           const Icon = KIND_ICONS[source.kind];
-          const kindLabel = quotaPoolKindLabel(source.kind) ?? usageSourceKindLabel(source.kind, m);
           return (
             <SettingsItemRow
               key={id}
@@ -115,7 +105,7 @@ export function UsageProviderSettings({
               name={name}
               detail={
                 <>
-                  {kindLabel} · <bdi dir="ltr">{source.url}</bdi>
+                  {usageSourceKindLabel(source.kind, m)} · <bdi dir="ltr">{source.url}</bdi>
                 </>
               }
               problem={

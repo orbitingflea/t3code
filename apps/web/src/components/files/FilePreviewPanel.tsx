@@ -125,7 +125,7 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { restoreCodeScroll, trackCodeScroll } from "~/fork/previewPositionStorage";
+import { restoreCodeScroll, saveCodeScroll, trackCodeScroll } from "~/fork/previewPositionStorage";
 import { markdownPieces } from "./markdownPieces";
 import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
@@ -821,6 +821,7 @@ function useFileLineReveal(
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
       }
+      saveCodeScroll(positionKey, state, revealLine, revealRequestId);
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;

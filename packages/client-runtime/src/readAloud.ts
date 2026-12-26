@@ -111,7 +111,7 @@ export function createSystemSpeech(input: {
   readonly speakPiece: (
     text: string,
     events: {
-      readonly onWord: (charIndex: number) => void;
+      readonly onWord: (charIndex: number, charLength?: number) => void;
       readonly onDone: () => void;
       readonly onError: (error: Error) => void;
     },
@@ -121,6 +121,7 @@ export function createSystemSpeech(input: {
   const finished = Promise.withResolvers<void>();
   const listeners = new Set<(word: SpokenWord | null) => void>();
   let offset = 0;
+  let spokenLength = 0;
   let generation = 0;
   return {
     /** Speaks from the current position to the end. */
@@ -134,10 +135,11 @@ export function createSystemSpeech(input: {
         const start = queuedTo;
         queuedTo = end;
         input.speakPiece(text.slice(start, end), {
-          onWord: (charIndex) => {
+          onWord: (charIndex, charLength = 0) => {
             if (current !== generation) return;
             wordReportingVoices.add(voice);
             offset = start + charIndex;
+            spokenLength = Math.max(spokenLength, offset + (charLength || 0));
             const word = spokenWordAt(text, offset);
             for (const listener of listeners) listener(word);
             if (queuedTo < text.length) queue(text.length);
@@ -145,6 +147,7 @@ export function createSystemSpeech(input: {
           onDone: () => {
             if (current !== generation) return;
             offset = end;
+            spokenLength = Math.max(spokenLength, end);
             if (end === text.length) finished.resolve();
             else if (queuedTo === end) for (const next of ends.slice(1)) queue(next);
           },
@@ -163,6 +166,7 @@ export function createSystemSpeech(input: {
     fail: (error: Error) => finished.reject(error),
     finished: finished.promise,
     position: () => spokenWordAt(text, offset).start,
+    spokenLength: () => spokenLength,
     words: (listener: (word: SpokenWord | null) => void) => {
       listeners.add(listener);
       return () => {

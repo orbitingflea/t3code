@@ -143,6 +143,7 @@ import {
 import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
+  ServerThreadRecords,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
@@ -770,15 +771,9 @@ function delegatedTaskRun(
 
 function delegatedTaskWork(
   child: Pick<
-    OrchestrationV2ThreadProjection,
-    "runs" | "messages" | "contextTransfers" | "subagents" | "providerThreads"
-  > & {
-    readonly backgroundJobs: ReadonlyArray<
-      NonNullable<
-        OrchestrationV2ThreadProjection["providerThreads"][number]["pendingBackgroundTasks"]
-      >[number]
-    >;
-  },
+    ServerThreadRecords,
+    "runs" | "messages" | "contextTransfers" | "subagents" | "providerThreads" | "backgroundJobs"
+  >,
   task: OrchestrationV2Subagent,
 ) {
   const childRun = delegatedTaskRun(child, task);

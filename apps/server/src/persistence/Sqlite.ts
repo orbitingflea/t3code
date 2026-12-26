@@ -82,6 +82,7 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
   yield* runMigrations();
+  yield* runForkSqliteStartup();
 }, Effect.scoped);
 
 /**

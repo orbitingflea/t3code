@@ -37,7 +37,8 @@ function systemPlayback(
         onError(new Error("The system voice could not read this response."));
       // Some voices, such as Chrome's network voices, send no boundaries; those read unhighlighted.
       utterance.onboundary = (event) => {
-        if (event.name === "word") onWord(event.charIndex);
+        if (event.name !== "word") return;
+        onWord(event.charIndex, event.charLength);
       };
       utterances.push(utterance);
       speechSynthesis.speak(utterance);
@@ -63,7 +64,7 @@ function systemPlayback(
     words: speech.words,
     // Boundaries give a place in the text, not a time, so both values count characters.
     getProgress: () => ({
-      playedSeconds: speech.position(),
+      playedSeconds: speech.spokenLength(),
       totalSeconds: text.replace(/[^\p{L}\p{N}]+$/u, "").length,
     }),
   };

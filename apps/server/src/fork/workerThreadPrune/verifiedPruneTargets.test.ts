@@ -349,18 +349,20 @@ describe("verifiedPruneTargets", () => {
         yield* sql`ANALYZE`;
         const queryPlan = yield* sql<{ readonly detail: string }>`
           EXPLAIN QUERY PLAN
-          SELECT COALESCE(MAX(sequence), 0) AS max_sequence
+          SELECT sequence
           FROM orchestration_events
           WHERE aggregate_kind = 'thread'
             AND stream_id = ${"t-seq"}
+          ORDER BY stream_version DESC
+          LIMIT 1
         `;
         assert.isTrue(
           queryPlan.some(
             (row) =>
               row.detail.includes("SEARCH") &&
-              row.detail.includes("idx_orch_events_stream_sequence"),
+              row.detail.includes("COVERING INDEX idx_orch_events_stream_version"),
           ),
-          `Expected SEARCH via idx_orch_events_stream_sequence, got: ${JSON.stringify(queryPlan)}`,
+          `Expected covering SEARCH via idx_orch_events_stream_version, got: ${JSON.stringify(queryPlan)}`,
         );
       }).pipe(Effect.provide(makeMemoryLayer())),
   );

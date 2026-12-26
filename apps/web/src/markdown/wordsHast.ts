@@ -2076,9 +2076,12 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
     breaks: false,
     escapeHtml: false,
     insights: false,
+    boardLinks: true,
     extensions: {},
   };
-  const source = markdownHtml(markdown, wordsOptions(options));
+  const renderOptions = wordsOptions(options);
+  const text = forkSource(markdown, renderOptions.math === true ? markdownMathRanges : null);
+  const source = markdownHtml(text, renderOptions);
   const renders = new Map<
     ((markdown: string) => string) | undefined,
     { readonly html: string; readonly blocks: readonly HtmlBlock[] }
@@ -2107,7 +2110,7 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
       isWhole ? source : { ...source, render: (respell) => part(first, last, respell) },
       (html) => html,
     );
-  const nextWalk = walks(markdown, options, source.options);
+  const nextWalk = walks(text, options, source.options);
   let searchTexts: ReadonlyMap<string, string> | undefined;
   const contentOf = (first: number, last: number, mathSearch: boolean) => {
     const walk = nextWalk();
@@ -2132,7 +2135,7 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
     if (!isReserved) {
       isReserved = true;
       // Words' own footnote ids get two prefixes, so no heading's id meets one.
-      if (HAS_ID.test(markdown)) {
+      if (HAS_ID.test(text)) {
         const { blocks } = render();
         for (let index = 0; index < blocks.length; index++) {
           if (HAS_ID.test(part(index, index + 1))) {
@@ -2154,9 +2157,10 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
   };
 
   return {
-    blocks: isWhole ? [{ start: 0, end: markdown.length, size: markdown.length }] : render().blocks,
+    blocks: isWhole ? [{ start: 0, end: text.length, size: text.length }] : render().blocks,
     hast: (first, last, mathSearch = false) => {
       const hast = contentOf(first, last, mathSearch);
+      forkHast(hast, markdown, text, options);
       if (isWhole) addHeadingIds(hast);
       else {
         readIdsUpTo(first);

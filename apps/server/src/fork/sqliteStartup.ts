@@ -348,6 +348,38 @@ const ensureRuntimeScanPartialIndexes = Effect.fn(
   }
 });
 
+const RETIRED_FORK_MIGRATIONS: ReadonlyArray<readonly [id: number, name: string]> = [
+  [183, "WorkflowWaitIndexes"],
+  [184, "RuntimeScanPartialIndexes"],
+];
+
+/**
+ * Strips retired fork-only migration rows whose IDs upstream later claimed, so checkMigrationHistory
+ * lets upstream 183+ run and runForkSqliteStartup re-ensures those indexes idempotently.
+ */
+export function reconciledForkMigrationHistory<
+  Row extends { readonly id: number; readonly name: string },
+>(recorded: ReadonlyArray<Row>): ReadonlyArray<Row> {
+  const isRetired = (row: Row) =>
+    RETIRED_FORK_MIGRATIONS.some(([id, name]) => row.id === id && row.name === name);
+  return recorded.some(isRetired) ? recorded.filter((row) => !isRetired(row)) : recorded;
+}
+
+export const reconcileRetiredForkMigrations = Effect.fn(
+  "ForkSqliteStartup.reconcileRetiredForkMigrations",
+)(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+  `;
+  if (tables.length === 0) return;
+  yield* sql`
+    DELETE FROM effect_sql_migrations
+    WHERE (migration_id = 183 AND name = 'WorkflowWaitIndexes')
+       OR (migration_id = 184 AND name = 'RuntimeScanPartialIndexes')
+  `;
+});
+
 export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;

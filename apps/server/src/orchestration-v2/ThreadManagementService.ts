@@ -721,18 +721,6 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (ACTIVE_RUN_STATUSES as ReadonlyArray<OrchestrationV2Run["status"]>).includes(run.status);
 }
 
-function isTerminalRunStatus(
-  status: OrchestrationV2Run["status"],
-): status is "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back" {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted" ||
-    status === "rolled_back"
-  );
-}
-
 function latestRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | undefined {
@@ -1481,7 +1469,7 @@ const make = Effect.gen(function* () {
         followed.add(next.id);
         latest = next;
       }
-      const terminal = isTerminalRunStatus(latest.status);
+      const terminal = isOrchestrationV2TerminalRunStatus(latest.status);
       const pending =
         terminal && follows(latest) && (yield* orchestrator.restartContinuationPending(latest));
       const run =
@@ -2111,7 +2099,8 @@ const make = Effect.gen(function* () {
           OrchestratorDispatchError: Effect.fnUntraced(function* (error) {
             const { runs } = yield* getProjectThreadRecords(input, ["runs"], { runIds: [run.id] });
             const current = runs.find((candidate) => candidate.id === run.id);
-            if (current === undefined || !isTerminalRunStatus(current.status)) return yield* error;
+            if (current === undefined || !isOrchestrationV2TerminalRunStatus(current.status))
+              return yield* error;
             return {
               type: "already_terminal",
               run: { ...current, status: current.status },
@@ -2136,7 +2125,7 @@ const make = Effect.gen(function* () {
         runIds: [explicitRun.id],
       });
       const current = runs[0];
-      if (current !== undefined && isTerminalRunStatus(current.status)) {
+      if (current !== undefined && isOrchestrationV2TerminalRunStatus(current.status)) {
         return { type: "already_terminal", run: { ...current, status: current.status } } as const;
       }
       return yield* new ThreadManagementThreadNotInterruptibleError({

@@ -18,6 +18,7 @@ import {
   sortMatrixRows,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
+import { QUOTA_POOL_COPY } from "./fork/quotaPoolCopy.ts";
 import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
   isBlankSecretDraft,
@@ -34,8 +35,14 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 type UsageSources = ServerSettings["usageLimitSources"];
 export type UsageSourceKind = UsageLimitSourceConfig["kind"];
 
+export { QUOTA_POOL_COPY };
+
 export const usageSourceKindLabel = (kind: UsageSourceKind, resolve: M = mSource): string =>
-  kind === "http" ? resolve(msg("HTTP quota source")) : resolve(msg("CLIProxyAPI hub"));
+  kind === "http"
+    ? resolve(msg("HTTP quota source"))
+    : kind === "pool"
+      ? QUOTA_POOL_COPY.kindLabel
+      : resolve(msg("CLIProxyAPI hub"));
 
 /** The name given to a source, or the host it is read from. */
 export const usageSourceName = ({
@@ -68,15 +75,25 @@ export function usageSourceId(
 }
 
 /** Why a source can't be saved with this address, or null when it can. */
-export function usageSourceUrlProblem(url: string, resolve: M = mSource): string | null {
+export function usageSourceUrlProblem(
+  url: string,
+  resolve: M = mSource,
+  kind?: UsageSourceKind,
+): string | null {
   if (url === "") return resolve(msg("Enter the address."));
   const endpoint = parseUrl(url);
-  return endpoint !== null &&
-    /^https?:$/.test(endpoint.protocol) &&
-    !endpoint.username &&
-    !endpoint.password
-    ? null
-    : resolve(msg("Enter an http:// or https:// URL without a user name or password."));
+  if (
+    endpoint === null ||
+    !/^https?:$/.test(endpoint.protocol) ||
+    endpoint.username ||
+    endpoint.password
+  ) {
+    return resolve(msg("Enter an http:// or https:// URL without a user name or password."));
+  }
+  if (kind === "pool" && (endpoint.search || endpoint.hash)) {
+    return QUOTA_POOL_COPY.urlQueryProblem;
+  }
+  return null;
 }
 
 /** The other source an environment reads from this address, which can't be saved twice. */
@@ -109,8 +126,9 @@ export function usageSourceKeyProblem(
     );
   }
   if (kind === "http" || key.value !== "") return null;
-  return key.leftBehind
-    ? usageSourceKeyNote(kind, resolve)
+  if (key.leftBehind) return usageSourceKeyNote(kind, resolve);
+  return kind === "pool"
+    ? QUOTA_POOL_COPY.keyRequiredProblem
     : resolve(msg("Enter the management key."));
 }
 
@@ -335,7 +353,8 @@ export function usageSourceView(
       ) ?? [],
   )[0];
   const urlProblem =
-    usageSourceUrlProblem(url, resolve) ?? (taken && usageSourceUrlTaken(taken, resolve));
+    usageSourceUrlProblem(url, resolve, form.kind) ??
+    (taken && usageSourceUrlTaken(taken, resolve));
   if (urlProblem !== undefined) problems.set("url", urlProblem);
   const keys = (saved.length === 0 ? [null] : saved).map((held) =>
     secretForUrlOrSaved(
