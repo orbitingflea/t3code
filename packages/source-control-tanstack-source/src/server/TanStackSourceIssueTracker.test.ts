@@ -203,9 +203,9 @@ describe("TanStackSourceIssueTracker", () => {
           new TanStackSourceApi.TanStackSourceApiError({
             host: input.host,
             operation: input.operation,
-            status: 422,
-            reason: "failed",
-            detail: "Unknown label.",
+            status: 401,
+            reason: "unauthenticated",
+            detail: "Token lacks label scope.",
           }),
         );
       };
@@ -230,7 +230,7 @@ describe("TanStackSourceIssueTracker", () => {
       assert.include(error.detail, "#42");
       assert.include(error.detail, "https://source.tanstack.com/@TanStack/ai/issues/42");
       assert.include(error.detail, "setting labels failed");
-      assert.include(error.detail, "Unknown label.");
+      assert.include(error.detail, "Token lacks label scope.");
     }),
   );
 });

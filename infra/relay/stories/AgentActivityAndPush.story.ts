@@ -233,7 +233,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ),
         ),
 
-        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 1m expiry.
+        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 10m expiry.
         Story.expect("claim lease blocks while active", ({ ctx }) =>
           Effect.gen(function* () {
             const claimInput = {
@@ -259,8 +259,8 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             expect(second).toBe("in_flight");
           }),
         ),
-        Story.advance("1 minute"),
-        Story.expect("expired claim lease is reclaimed within the retry window", ({ ctx }) =>
+        Story.advance("11 minutes"),
+        Story.expect("expired claim lease is reclaimed", ({ ctx }) =>
           ctx
             .run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>

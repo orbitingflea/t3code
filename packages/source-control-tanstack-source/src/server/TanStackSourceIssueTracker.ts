@@ -354,7 +354,11 @@ export const make = Effect.gen(function* () {
               new IssueTrackerError({
                 tracker: error.tracker,
                 operation: error.operation,
-                reason: error.reason,
+                // Keep IssueService on IssueOperationError so the created issue detail is preserved.
+                reason:
+                  error.reason === "unauthenticated" || error.reason === "missing-tool"
+                    ? "failed"
+                    : error.reason,
                 detail: `Issue #${key} (${url}) was created, but setting ${field} failed: ${error.detail}`,
                 ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
                 ...(error.cause === undefined ? {} : { cause: error.cause }),
