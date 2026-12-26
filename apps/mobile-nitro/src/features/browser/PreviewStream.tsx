@@ -27,7 +27,7 @@ import {
   previewStreamMessage,
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
-import { previewPromptText } from "./previewPromptText.ts";
+import { previewPromptText, samePreviewDialog } from "./previewPromptText.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
 // preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
@@ -333,7 +333,7 @@ function PreviewStreamDocumentView(
 
   useEffect(() => {
     const dialog = control?.controller === "you" && !compact ? control.dialog : null;
-    if (dialog === shownDialog.current) return;
+    if (samePreviewDialog(shownDialog.current, dialog)) return;
     shownDialog.current = dialog;
     if (dialog === null) return;
     void answerDialog(dialog);

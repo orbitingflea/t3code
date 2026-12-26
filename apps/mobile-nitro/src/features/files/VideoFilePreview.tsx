@@ -311,6 +311,7 @@ export function VideoPreviewScreen() {
 
 interface VideoFilePreviewProps {
   readonly url: string | null;
+  readonly unavailable?: boolean;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
@@ -352,12 +353,18 @@ function VideoFile(
       <View
         layout={
           props.inline
-            ? { height: 210, alignItems: "center", justifyContent: "center" }
-            : { flex: 1, alignItems: "center", justifyContent: "center" }
+            ? { height: 210, alignItems: "center", justifyContent: "center", padding: 12 }
+            : { flex: 1, alignItems: "center", justifyContent: "center", padding: 12 }
         }
         style={{ background: theme.subtle, cornerRadius: props.inline ? radius : 0 }}
       >
-        <ActivityIndicator />
+        {props.unavailable ? (
+          <Text fontSize={12} color={theme.muted} textAlign="center" numberOfLines={0}>
+            {m(msg("Video unavailable"))}
+          </Text>
+        ) : (
+          <ActivityIndicator />
+        )}
       </View>
     );
   }

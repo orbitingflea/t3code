@@ -25,11 +25,14 @@ import {
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -180,8 +183,30 @@ function ZipArchiveSession(props: {
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedEntry, setSelectedEntry] = useState<ZipEntry | null>(null);
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const entryOpen = selectedEntry !== null;
   const controllerRef = useRef<AbortController | null>(null);
   const handleLoad = useEffectEvent(props.onLoad);
+
+  useLayoutEffect(() => {
+    if (!entryOpen) return;
+    const closeEntry = () => setSelectedEntry(null);
+    const removeListener = navigation.addListener("beforeRemove", (event) => {
+      const { type } = event.data.action;
+      if (type !== "POP" && type !== "GO_BACK") return;
+      event.preventDefault();
+      closeEntry();
+    });
+    if (Platform.OS === "android") {
+      navigation.setOptions({ onAndroidBackPress: closeEntry });
+    }
+    return () => {
+      removeListener();
+      if (Platform.OS === "android") {
+        navigation.setOptions({ onAndroidBackPress: undefined });
+      }
+    };
+  }, [entryOpen, navigation]);
 
   useEffect(() => {
     const url = props.url;

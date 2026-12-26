@@ -13,7 +13,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useAssetUrlState, useShownAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -157,11 +157,15 @@ function AttachmentVideo(props: {
   readonly width: number;
   readonly lone: boolean;
 }) {
-  const state = useAssetUrlState(props.environmentId, attachmentResource(props.attachment));
+  const { state, refused } = useShownAssetUrl(
+    props.environmentId,
+    attachmentResource(props.attachment),
+  );
   return (
     <View layout={{ width: props.width }}>
       <VideoFilePreview
         url={state._tag === "Success" ? state.url : null}
+        unavailable={refused}
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
         cornerRadius={MEDIA_RADIUS}
