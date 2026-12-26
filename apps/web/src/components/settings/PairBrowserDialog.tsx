@@ -83,6 +83,21 @@ export function groupBrowsers(
   sources: ReadonlyArray<BrowserImportSource>,
   environments: ReadonlyArray<BrowserEnvironmentHosts>,
 ): ReadonlyArray<BrowserEntry> {
+  const uniqueIdByLegacy = new Map<string, string | null>();
+  for (const { hosts } of environments) {
+    for (const host of hosts) {
+      if (host.browserId === undefined) continue;
+      const legacy = legacyHostIdentity(host);
+      const prev = uniqueIdByLegacy.get(legacy);
+      uniqueIdByLegacy.set(
+        legacy,
+        prev === undefined || prev === host.browserId ? host.browserId : null,
+      );
+    }
+  }
+  const hostGroupId = (host: ExternalBrowserHostSummary) =>
+    host.browserId ?? uniqueIdByLegacy.get(legacyHostIdentity(host)) ?? legacyHostIdentity(host);
+
   const claimed = new Set<string>();
   const claim = (environmentId: EnvironmentId, host: ExternalBrowserHostSummary) =>
     claimed.add(`${environmentId}\n${host.clientId}`);
@@ -105,22 +120,18 @@ export function groupBrowsers(
 
   const installed = sources.map((source): BrowserEntry => {
     const localConnections = localBySource.get(source.id) ?? [];
-    const browserIds = new Set(
-      localConnections.flatMap(({ host }) =>
-        host.browserId === undefined ? [] : [host.browserId],
-      ),
-    );
-    const legacyIdentities = new Set(localConnections.map(({ host }) => legacyHostIdentity(host)));
+    const groupIds = new Set(localConnections.map(({ host }) => hostGroupId(host)));
 
     const remoteConnections = environments.flatMap(({ environmentId, local, hosts }) =>
       local
         ? []
         : hosts
-            .filter((host) => {
-              if (isClaimed(environmentId, host)) return false;
-              if (host.browserId !== undefined) return browserIds.has(host.browserId);
-              return !host.loopbackShared && legacyIdentities.has(legacyHostIdentity(host));
-            })
+            .filter(
+              (host) =>
+                !isClaimed(environmentId, host) &&
+                (host.browserId !== undefined || !host.loopbackShared) &&
+                groupIds.has(hostGroupId(host)),
+            )
             .map((host) => {
               claim(environmentId, host);
               return { environmentId, host };
@@ -135,35 +146,18 @@ export function groupBrowsers(
     };
   });
 
-  const uniqueIdByLegacy = new Map<string, string | null>();
-  for (const { hosts } of environments) {
-    for (const host of hosts) {
-      if (host.browserId === undefined) continue;
-      const legacy = legacyHostIdentity(host);
-      const prev = uniqueIdByLegacy.get(legacy);
-      uniqueIdByLegacy.set(
-        legacy,
-        prev === undefined || prev === host.browserId ? host.browserId : null,
-      );
-    }
-  }
-
   const others = new Map<string, BrowserEntry>();
   for (const { environmentId, hosts } of environments) {
     for (const host of hosts) {
       if (isClaimed(environmentId, host)) continue;
-      const legacy = legacyHostIdentity(host);
-      const groupId = host.browserId ?? uniqueIdByLegacy.get(legacy) ?? legacy;
+      const groupId = hostGroupId(host);
       const entry = others.get(groupId);
-      const connections = [...(entry?.connections ?? []), { environmentId, host }];
-      const sameLegacy = connections.every((c) => legacyHostIdentity(c.host) === legacy);
-      const key = `host:${sameLegacy && uniqueIdByLegacy.get(legacy) !== null ? legacy : groupId}`;
       others.set(groupId, {
-        key,
+        key: `host:${groupId}`,
         name: host.browserName,
         detail: host.label === host.browserName ? host.os : host.label,
         source: null,
-        connections,
+        connections: [...(entry?.connections ?? []), { environmentId, host }],
       });
     }
   }
