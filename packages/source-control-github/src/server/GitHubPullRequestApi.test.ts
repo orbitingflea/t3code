@@ -1106,6 +1106,94 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "does not pin an app credential during revalidated REST reads and forwards non-app origin",
+    () =>
+      Effect.gen(function* () {
+        const listing = encodeJson([
+          {
+            number: 4,
+            url: "https://api.github.com/repos/acme/private/stacks/4",
+            base: { ref: "main" },
+            pull_requests: [
+              { number: 9, head: { ref: "feat/nine" }, state: "open", merged_at: null },
+            ],
+          },
+        ]);
+        const pinnedSeen: Array<unknown> = [];
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        mockedCredential.mockReturnValueOnce(
+          Effect.succeed({
+            token: Redacted.make("app-token"),
+            fingerprint: "github.com:app",
+            source: "app",
+          }),
+        );
+        mockedExecute.mockImplementationOnce(() =>
+          Effect.gen(function* () {
+            pinnedSeen.push(yield* GitHubRequestPolicy.PinnedGitHubCredential);
+            return {
+              ...output(listing, false, false, { etag: 'W/"from-personal"' }),
+              credentialSource: "gh",
+            };
+          }),
+        );
+        const fromFallback = yield* cli.getPullRequestStack({
+          cwd: "/w",
+          repository: "acme/private",
+          host: "github.com",
+          number: 9,
+        });
+        expect(fromFallback?.number).toBe(4);
+        expect(pinnedSeen[0]).toBeNull();
+
+        // A fallback response must not be cached under the app credential's fingerprint.
+        mockedCredential.mockReturnValueOnce(
+          Effect.succeed({
+            token: Redacted.make("app-token"),
+            fingerprint: "github.com:app",
+            source: "app",
+          }),
+        );
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(listing)));
+        yield* cli.getPullRequestStack({
+          cwd: "/w",
+          repository: "acme/private",
+          host: "github.com",
+          number: 9,
+        });
+        expect(callAt(1)).not.toHaveProperty("ifNoneMatch");
+
+        // Non-app credentials keep pinning and carry their source and account.
+        mockedCredential.mockReturnValueOnce(
+          Effect.succeed({
+            token: Redacted.make("gh-token"),
+            fingerprint: "github.com:gh",
+            source: "gh",
+            account: "alice",
+          }),
+        );
+        mockedExecute.mockImplementationOnce(() =>
+          Effect.gen(function* () {
+            pinnedSeen.push(yield* GitHubRequestPolicy.PinnedGitHubCredential);
+            return output(listing);
+          }),
+        );
+        yield* cli.getPullRequestStack({
+          cwd: "/w",
+          repository: "acme/private",
+          host: "github.com",
+          number: 9,
+        });
+        expect(pinnedSeen[1]).toMatchObject({
+          host: "github.com",
+          credentialFingerprint: "github.com:gh",
+          source: "gh",
+          account: "alice",
+        });
+      }),
+  );
+
   it.effect("keeps a searched-for qualifier inside the phrase", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
@@ -1690,6 +1778,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(runs.map((run) => run.id)).toEqual([10]);
         expect(variablesOf("PullRequestHeads")).toHaveLength(1);
       }).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "workflow-approval")),
+  );
+
+  it.effect(
+    "preserves rate-limit errors from the workflow runs read instead of wrapping them",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiRateLimitError({
+              host: workflowApprovalInput.host,
+              operation: "listWorkflowRunsRequiringApproval",
+            }),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+        const error = yield* Effect.flip(
+          cli.listWorkflowRunsRequiringApproval(workflowApprovalInput),
+        );
+        expect(error._tag).toBe("GitHubApiRateLimitError");
+      }),
   );
 
   it.effect("refuses a stale workflow approval after the head changes", () =>

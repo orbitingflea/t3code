@@ -215,6 +215,16 @@ export const TotalMemoryBytes = Context.Reference<() => number>(
   },
 );
 
+// Coarse boot time: a lock from an earlier boot is dead even when its PID is live again.
+export const BootEpochSeconds = Context.Reference<() => number>(
+  "@t3tools/shared/HostProcess/BootEpochSeconds",
+  {
+    defaultValue: () => () =>
+      // oxlint-disable-next-line effecttsgo/global-date -- Subtracting OS uptime requires wall time, not a test clock.
+      Math.round(Date.now() / 1_000 - NodeOS.uptime()),
+  },
+);
+
 export const UserId = Context.Reference<number | undefined>("@t3tools/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });

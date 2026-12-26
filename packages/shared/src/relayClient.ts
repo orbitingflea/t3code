@@ -142,6 +142,7 @@ const CLOUDFLARED_RELEASE_ASSETS: Readonly<
 
 const INSTALL_LOCK_RETRY_COUNT = 100;
 const INSTALL_LOCK_RETRY_DELAY = "100 millis";
+const INSTALL_LOCK_BOOT_TOLERANCE_SECONDS = 60;
 // Legacy locks have no owner; allow both ten-minute download stages and the install tail.
 const INSTALL_LOCK_LEGACY_STALE_MS = 30 * 60 * 1_000;
 const VERSION_PROBE_TIMEOUT = "10 seconds";
@@ -235,11 +236,21 @@ function isLockContention(error: PlatformError.PlatformError): boolean {
   );
 }
 
-function parseLockOwnerPid(owner: string): number | null {
+function parseLockOwner(owner: string): {
+  readonly pid: number;
+  readonly bootEpochSeconds: number | null;
+} | null {
   const separator = owner.indexOf("-");
   if (separator <= 0) return null;
-  const pid = Number(owner.slice(0, separator));
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  const prefix = owner.slice(0, separator);
+  const dot = prefix.indexOf(".");
+  const pidText = dot === -1 ? prefix : prefix.slice(0, dot);
+  const pid = Number(pidText);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  if (dot === -1) return { pid, bootEpochSeconds: null };
+  const bootEpochSeconds = Number(prefix.slice(dot + 1));
+  if (!Number.isSafeInteger(bootEpochSeconds)) return null;
+  return { pid, bootEpochSeconds };
 }
 
 function processIsAlive(pid: number): boolean {
@@ -560,7 +571,8 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   const acquireInstallLock = Effect.fn("cloudflared.acquireInstallLock")(function* (
     lockPath: string,
   ) {
-    const owner = `${process.pid}-${yield* random.uuidV4()}`;
+    const bootEpochSeconds = yield* HostProcess.BootEpochSeconds;
+    const owner = `${process.pid}.${bootEpochSeconds()}-${yield* random.uuidV4()}`;
     const candidate = yield* Effect.acquireRelease(
       fileSystem.makeTempDirectory({ directory: path.dirname(lockPath), prefix: ".lock-" }),
       (directory) =>
@@ -584,10 +596,15 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         const owners = yield* fileSystem
           .readDirectory(lockPath)
           .pipe(Effect.orElseSucceed(() => []));
+        const currentBoot = bootEpochSeconds();
         let recovered = owners.length === 0;
         for (const entry of owners) {
-          const pid = parseLockOwnerPid(entry);
-          if (pid !== null && !processIsAlive(pid)) {
+          const parsed = parseLockOwner(entry);
+          const fromEarlierBoot =
+            parsed !== null &&
+            parsed.bootEpochSeconds !== null &&
+            Math.abs(parsed.bootEpochSeconds - currentBoot) > INSTALL_LOCK_BOOT_TOLERANCE_SECONDS;
+          if (parsed !== null && (fromEarlierBoot || !processIsAlive(parsed.pid))) {
             yield* releaseOwnedLock(lockPath, entry);
             recovered = true;
           }

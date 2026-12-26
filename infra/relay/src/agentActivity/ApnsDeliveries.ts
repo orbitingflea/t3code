@@ -659,7 +659,6 @@ const make = Effect.gen(function* () {
       "relay.delivery.kind": input.kind,
       ...(input.sourceJobId ? { "relay.delivery.job_id": input.sourceJobId } : {}),
     });
-    let deliveryTarget = input.target;
     const now = yield* DateTime.now;
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
@@ -673,34 +672,14 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claim = yield* attempts.claimSourceJob({
-      userId: input.target.user_id,
-      environmentId: null,
-      threadId: null,
-      deviceId: input.target.device_id,
-      kind: input.kind,
-      sourceJobId: input.sourceJobId,
-      token: input.token,
-    });
-    if (claim === "completed") {
-      return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
-    if (claim === "in_flight") {
-      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
-    }
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
       kind: input.kind,
       token: input.token,
     });
     if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
-    deliveryTarget = currentTarget;
     if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
@@ -742,10 +721,6 @@ const make = Effect.gen(function* () {
         aggregate,
       }))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
@@ -756,11 +731,23 @@ const make = Effect.gen(function* () {
       parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs end job skipped.",
-      });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    // Claim after read-only checks so transient DB read failures do not leave an uncompleted lease.
+    const claim = yield* attempts.claimSourceJob({
+      userId: input.target.user_id,
+      environmentId: null,
+      threadId: null,
+      deviceId: input.target.device_id,
+      kind: input.kind,
+      sourceJobId: input.sourceJobId,
+      token: input.token,
+    });
+    if (claim === "completed") {
+      return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    if (claim === "in_flight") {
+      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
     const { epochSeconds, iso, request } = makeLiveActivityDeliveryRequest(
       apns,
@@ -769,7 +756,7 @@ const make = Effect.gen(function* () {
     );
     const result = yield* apns
       .sendLiveActivityRequest({
-        credentials: credentialsForTarget(config.apns, deliveryTarget),
+        credentials: credentialsForTarget(config.apns, currentTarget),
         request,
         issuedAtUnixSeconds: epochSeconds,
       })
@@ -828,7 +815,6 @@ const make = Effect.gen(function* () {
       "relay.delivery.kind": "push_notification",
       ...(input.sourceJobId ? { "relay.delivery.job_id": input.sourceJobId } : {}),
     });
-    let deliveryTarget = input.target;
     const now = yield* DateTime.now;
     const epochSeconds = Math.floor(now.epochMilliseconds / 1_000);
     const notification = sanitizeApnsNotificationPayload(input.notification);
@@ -849,6 +835,43 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
+    const currentTarget = yield* currentSignedJobTarget({
+      target: input.target,
+      kind: "push_notification",
+      token: input.token,
+    });
+    if (!currentTarget) {
+      return staleJobResult({
+        deviceId: input.target.device_id,
+        kind: "push_notification",
+      });
+    }
+    if (
+      !(yield* notificationStateIsCurrent({
+        userId: input.target.user_id,
+        notification,
+      }))
+    ) {
+      return staleJobResult({
+        deviceId: input.target.device_id,
+        kind: "push_notification",
+      });
+    }
+    const preferences = parsePreferences(currentTarget.preferences_json);
+    const alertAllowed =
+      notification.phase !== undefined && notification.updatedAt !== undefined
+        ? shouldAlertForActivity({
+            ...notification,
+            phase: notification.phase,
+            updatedAt: notification.updatedAt,
+            preferences,
+            nowMs: now.epochMilliseconds,
+          })
+        : preferences?.notificationsEnabled === true;
+    if (!alertAllowed) {
+      return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
+    }
+    // Claim after read-only checks so transient DB read failures do not leave an uncompleted lease.
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: notification.environmentId,
@@ -867,58 +890,9 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
-    const currentTarget = yield* currentSignedJobTarget({
-      target: input.target,
-      kind: "push_notification",
-      token: input.token,
-    });
-    if (!currentTarget) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale APNs delivery job skipped.",
-      });
-      return staleJobResult({
-        deviceId: input.target.device_id,
-        kind: "push_notification",
-      });
-    }
-    if (
-      !(yield* notificationStateIsCurrent({
-        userId: input.target.user_id,
-        notification,
-      }))
-    ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({
-        deviceId: input.target.device_id,
-        kind: "push_notification",
-      });
-    }
-    deliveryTarget = currentTarget;
-    const preferences = parsePreferences(currentTarget.preferences_json);
-    const alertAllowed =
-      notification.phase !== undefined && notification.updatedAt !== undefined
-        ? shouldAlertForActivity({
-            ...notification,
-            phase: notification.phase,
-            updatedAt: notification.updatedAt,
-            preferences,
-            nowMs: now.epochMilliseconds,
-          })
-        : preferences?.notificationsEnabled === true;
-    if (!alertAllowed) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Notification is disabled or no longer fresh.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
-    }
     const result = yield* apns
       .sendPushNotificationRequest({
-        credentials: credentialsForTarget(config.apns, deliveryTarget),
+        credentials: credentialsForTarget(config.apns, currentTarget),
         request,
         issuedAtUnixSeconds: epochSeconds,
       })

@@ -27,6 +27,7 @@ export interface GitHubRestResponse {
   readonly truncated: boolean;
   /** Invalid UTF-8 indicates a binary raw file. */
   readonly invalidUtf8: boolean;
+  readonly credentialSource?: GitHubCredentials.GitHubCredentialSource;
 }
 
 export interface GitHubRestInput {
@@ -147,7 +148,7 @@ export const make = Effect.gen(function* () {
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },
-      (headers) =>
+      (headers, held) =>
         Effect.gen(function* () {
           const client = input.discardSuccessBody ? scopedClient : httpClient;
           const response: HttpClientResponse.HttpClientResponse = yield* client
@@ -170,12 +171,13 @@ export const make = Effect.gen(function* () {
                     () => Effect.succeed(emptyBody),
                   ),
                 );
-          const answer = {
+          const answer: GitHubRestResponse = {
             status,
             headers: responseHeaders,
             body: collected.text,
             truncated: collected.truncated,
             invalidUtf8: collected.invalidUtf8,
+            ...(held.source === undefined ? {} : { credentialSource: held.source }),
           };
           return classify({ answer, acceptNotModified: input.acceptNotModified });
         }).pipe(

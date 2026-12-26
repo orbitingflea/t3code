@@ -190,4 +190,47 @@ describe("TanStackSourceIssueTracker", () => {
       );
     });
   });
+
+  it.effect("names the created issue when a follow-up labels or assignees write fails", () =>
+    Effect.gen(function* () {
+      const request = (
+        input: TanStackSourceApi.TanStackSourceApiRequest,
+      ): Effect.Effect<string, TanStackSourceApi.TanStackSourceApiError> => {
+        if (input.method === "POST" && input.path === "/repos/TanStack/ai/issues") {
+          return Effect.succeed(JSON.stringify({ number: 42 }));
+        }
+        return Effect.fail(
+          new TanStackSourceApi.TanStackSourceApiError({
+            host: input.host,
+            operation: input.operation,
+            status: 422,
+            reason: "failed",
+            detail: "Unknown label.",
+          }),
+        );
+      };
+      const api = TanStackSourceApi.TanStackSourceApi.of({
+        request,
+        response: (input) =>
+          request(input).pipe(Effect.map((text) => ({ status: 200, headers: {}, text }))),
+      });
+      const issues = yield* TanStackSourceIssueTracker.make.pipe(
+        Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
+      );
+      const error = yield* Effect.flip(
+        issues.create!({
+          ...target,
+          title: "Broken link",
+          body: "Details",
+          labels: ["missing"],
+          assignees: [],
+        }),
+      );
+      assert.strictEqual(error.reason, "failed");
+      assert.include(error.detail, "#42");
+      assert.include(error.detail, "https://source.tanstack.com/@TanStack/ai/issues/42");
+      assert.include(error.detail, "setting labels failed");
+      assert.include(error.detail, "Unknown label.");
+    }),
+  );
 });
