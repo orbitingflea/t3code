@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeAcpGracefulShutdownController } from "./acpGracefulShutdown.ts";
 
@@ -38,6 +39,7 @@ const makeShutdown = (
       child: {
         exitCode: overrides?.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
       },
+      useWallClock: false,
     });
     if (!("gracefulShutdown" in result)) {
       throw new Error("Expected gracefulShutdown to be present");
@@ -162,7 +164,9 @@ describe("makeAcpGracefulShutdownController", () => {
           stoppingRef,
           exitCode: Effect.never,
         });
-        yield* timeoutShutdown;
+        const fiber = yield* Effect.forkChild(timeoutShutdown);
+        yield* TestClock.adjust("50 millis");
+        yield* Fiber.join(fiber);
         expect(yield* Ref.get(stoppingRef)).toBe(true);
       }),
   );
