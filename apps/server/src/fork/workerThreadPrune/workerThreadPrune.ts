@@ -219,11 +219,7 @@ const checkBaseWorkerEligibility = Effect.fnUntraced(function* (
       AND type = 'merge_back'
     LIMIT 1
   `;
-  if (pendingMergeBack.length > 0) {
-    return { idle: true, eligible: false };
-  }
-
-  return { idle: true, eligible: true };
+  return { idle: true, eligible: pendingMergeBack.length === 0 };
 });
 
 /**
@@ -427,7 +423,7 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
 
 export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
   plan: WorkerThreadPrunePlan,
-  beforeEachTransaction: Effect.Effect<void, WorkerThreadPruneOwnershipError, R>,
+  beforeEachTransaction: Effect.Effect<void, WorkerThreadPruneOwnershipError, R> = Effect.void,
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* ensureSealedWorkerThreadsSchema(sql);
@@ -500,12 +496,4 @@ export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
   } satisfies WorkerThreadPruneResult;
 });
 
-/**
- * Deletes and permanently seals each planned worker's transcript in its own BEGIN IMMEDIATE
- * transaction after re-verifying all single-thread indexed eligibility checks.
- */
-export const pruneWorkerThreads = Effect.fn("WorkerThreadPrune.prune")(function* (
-  plan: WorkerThreadPrunePlan,
-) {
-  return yield* prunePlannedThreads(plan, Effect.void);
-});
+export { prunePlannedThreads as pruneWorkerThreads };
