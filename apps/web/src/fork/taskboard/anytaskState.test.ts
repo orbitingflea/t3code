@@ -143,7 +143,6 @@ import {
   ANYTASK_ROLLUP_ONLY_INPUT,
   ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS as UNAVAILABLE_POLL_INTERVAL_MS,
   createAnytaskBoardAtoms,
-  EMPTY_ANYTASK_INPUT,
 } from "@t3tools/client-runtime/fork/anytask-thread-status";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -267,8 +266,10 @@ describe("anytaskState helpers", () => {
     expect(computeRowEndIndex(widths, 10, 100, 5)).toBe(5);
     // A pill wider than the container still takes a row of its own.
     expect(computeRowEndIndex([30, 140, 30], 10, 100, 1)).toBe(1);
-    // Tiny float drift stays on the row, while a wider overshoot wraps cleanly.
-    expect(computeRowEndIndex([45, 45.04], 10, 100, 0)).toBe(1);
+    // Tiny float drift stays on the row, while a >=1/64 px overshoot wraps cleanly.
+    expect(computeRowEndIndex([45, 45.001], 10, 100, 0)).toBe(1);
+    expect(computeRowEndIndex([45, 45.016], 10, 100, 0)).toBe(0);
+    expect(computeRowEndIndex([45, 45.04], 10, 100, 0)).toBe(0);
     expect(computeRowEndIndex([45, 45.3], 10, 100, 0)).toBe(0);
   });
 
@@ -280,9 +281,7 @@ describe("anytaskState helpers", () => {
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
     try {
-      const unmountBoard = registry.mount(
-        anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT }),
-      );
+      const unmountBoard = registry.mount(anytaskBoardAtom(testEnvId));
 
       await vi.advanceTimersByTimeAsync(BOARD_POLL_INTERVAL_MS * 2 + 2_000);
       expect(runtimeMock.getBoardCalls).toBe(1);
@@ -333,9 +332,7 @@ describe("anytaskState helpers", () => {
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
     try {
-      const unmountBoard = registry.mount(
-        anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT }),
-      );
+      const unmountBoard = registry.mount(anytaskBoardAtom(testEnvId));
       await vi.advanceTimersByTimeAsync(50);
       expect(runtimeMock.getBoardCalls).toBe(1);
 
@@ -365,9 +362,7 @@ describe("anytaskState helpers", () => {
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
     try {
-      const unmountBoard = registry.mount(
-        anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT }),
-      );
+      const unmountBoard = registry.mount(anytaskBoardAtom(testEnvId));
       await vi.advanceTimersByTimeAsync(50);
 
       const unmountDetail = registry.mount(
@@ -426,7 +421,7 @@ describe("anytaskState helpers", () => {
     runtimeMock.readTaskGate = null;
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
-    const boardAtom = anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT });
+    const boardAtom = anytaskBoardAtom(testEnvId);
     const detailAtom = anytaskTaskDetailAtom({
       environmentId: testEnvId,
       input: { id: "t-1" },
@@ -524,7 +519,7 @@ describe("anytaskState helpers", () => {
     runtimeMock.readTaskGate = null;
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
-    const boardAtom = anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT });
+    const boardAtom = anytaskBoardAtom(testEnvId);
     const firstDetailAtom = anytaskTaskDetailAtom({
       environmentId: testEnvId,
       input: { id: "t-1" },
@@ -689,7 +684,7 @@ describe("anytaskState helpers", () => {
     };
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
-    const boardAtom = anytaskBoardAtom({ environmentId: testEnvId, input: EMPTY_ANYTASK_INPUT });
+    const boardAtom = anytaskBoardAtom(testEnvId);
     const rollupAtom = anytaskThreadRollupAtom(testEnvId);
     try {
       const unmountBoard = registry.mount(boardAtom);
@@ -786,10 +781,7 @@ describe("anytaskState helpers", () => {
       });
     vi.useFakeTimers();
     const registry = AtomRegistry.make();
-    const boardAtom = mobileBoardAtom({
-      environmentId: testEnvId,
-      input: ANYTASK_ROLLUP_ONLY_INPUT,
-    });
+    const boardAtom = mobileBoardAtom(testEnvId);
     const rollupAtom = mobileRollupAtom(testEnvId);
     try {
       const unmount = registry.mount(boardAtom);

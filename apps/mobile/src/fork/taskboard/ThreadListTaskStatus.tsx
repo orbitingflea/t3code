@@ -30,11 +30,7 @@ const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPolle
   readonly environmentId: EnvironmentId;
 }) {
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  useAtomMount(
-    canReadFilesystem
-      ? anytaskBoardAtom({ environmentId, input: ANYTASK_ROLLUP_ONLY_INPUT })
-      : IDLE_ANYTASK_POLL_MOUNT_ATOM,
-  );
+  useAtomMount(canReadFilesystem ? anytaskBoardAtom(environmentId) : IDLE_ANYTASK_POLL_MOUNT_ATOM);
   return null;
 });
 

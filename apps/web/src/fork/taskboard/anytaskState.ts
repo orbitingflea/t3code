@@ -1,7 +1,4 @@
-import {
-  createAnytaskBoardAtoms,
-  EMPTY_ANYTASK_INPUT,
-} from "@t3tools/client-runtime/fork/anytask-thread-status";
+import { createAnytaskBoardAtoms } from "@t3tools/client-runtime/fork/anytask-thread-status";
 import { request } from "@t3tools/client-runtime/rpc";
 import { createEnvironmentQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -125,7 +122,7 @@ const taskDetailFamily = Atom.family((key: string) => {
   return Atom.transform(
     base,
     (get) => {
-      const result = get(anytaskBoardAtom({ environmentId, input: EMPTY_ANYTASK_INPUT }));
+      const result = get(anytaskBoardAtom(environmentId));
       const snapshot = AsyncResult.getOrElse(result, () => null);
       const task = snapshot?.tasks.find((item) => item.id === id && item.createdAt === createdAt);
       if (task !== undefined) {
@@ -228,7 +225,7 @@ export function computeRowEndIndex(
   selectedIndex: number,
 ): number {
   // Absorbs float sum drift without packing a pill the browser wraps onto the next row.
-  const tolerance = 0.05;
+  const tolerance = 0.005;
   let rowStart = 0;
   let lineWidth = 0;
   for (let index = 0; index < widths.length; index += 1) {
