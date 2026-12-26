@@ -702,21 +702,21 @@ describe("LiveVoiceSessionController", () => {
       h.emitSpeech(8, 0.05);
       h.emitSpeech(12, 0.9);
       expect(h.controller.cancelUtteranceToDraft()).toBe(true);
-      expect(h.drafted).toHaveLength(1);
+      expect(h.drafted).toHaveLength(2);
+      expect(h.drafted[0]!.wav.byteLength).toBeGreaterThan(h.drafted[1]!.wav.byteLength);
 
       h.emitSpeech(30, 0.9);
       expect(h.controller.cancelUtteranceToDraft()).toBe(true);
-      expect(h.drafted).toHaveLength(2);
-      expect(h.drafted[0]!.wav.byteLength).toBeLessThan(h.drafted[1]!.wav.byteLength);
+      expect(h.drafted).toHaveLength(3);
+      expect(h.drafted[1]!.wav.byteLength).toBeLessThan(h.drafted[2]!.wav.byteLength);
 
       pendingDispatches.shift()?.();
       await vi.waitFor(() => {
         for (const settle of pendingDispatches.splice(0)) settle();
         expect(h.controller.getSnapshot().pendingSends).toBe(0);
-        expect(h.drafted).toHaveLength(3);
       });
       expect(dispatched).toHaveLength(1);
-      expect(h.drafted[2]!.wav.byteLength).toBeGreaterThan(h.drafted[1]!.wav.byteLength);
+      expect(h.drafted).toHaveLength(3);
 
       h.emitSpeech(380, 0.9);
       h.emitSpeech(8, 0.05);
@@ -728,15 +728,15 @@ describe("LiveVoiceSessionController", () => {
       h.emitSpeech(8, 0.05);
       h.emitSpeech(12, 0.9);
       expect(h.controller.cancelUtteranceToDraft()).toBe(true);
-      expect(h.drafted).toHaveLength(4);
+      expect(h.drafted).toHaveLength(5);
+      expect(h.drafted[3]!.wav.byteLength).toBeGreaterThan(h.drafted[4]!.wav.byteLength);
       pendingDispatches.shift()?.();
       await vi.waitFor(() => {
         for (const settle of pendingDispatches.splice(0)) settle();
         expect(h.controller.getSnapshot().pendingSends).toBe(0);
-        expect(h.drafted).toHaveLength(5);
       });
       expect(dispatched).toHaveLength(2);
-      expect(h.drafted[4]!.wav.byteLength).toBeGreaterThan(h.drafted[3]!.wav.byteLength);
+      expect(h.drafted).toHaveLength(5);
     } finally {
       for (const settle of pendingDispatches.splice(0)) settle();
       await h.controller.hangUp();
