@@ -484,9 +484,9 @@ try {
         req.end();
       });
     const { WebSocket } = await import("ws");
-    const tryWs = (headers) =>
+    const tryWs = (headers, path = "/connect") =>
       new Promise((resolve, reject) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/connect`, { headers });
+        const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
         ws.once("open", () => {
           ws.close();
           resolve();
@@ -564,6 +564,14 @@ try {
     await NodeAssert.rejects(
       tryWs({ host: `evil.example:${port}`, origin: `http://evil.example:${port}` }),
       "disallowed Host WS /connect is rejected",
+    );
+    await NodeAssert.rejects(
+      tryWs({ origin: "https://evil.example" }, "//"),
+      "cross-origin malformed WS URL is rejected without crashing",
+    );
+    await NodeAssert.rejects(
+      tryWs({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }, "//"),
+      "allowed-origin malformed WS URL is rejected without crashing",
     );
     await tryWs({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` });
     await tryWs({ host: "box.ts.net", origin: "https://box.ts.net" });
