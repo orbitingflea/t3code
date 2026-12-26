@@ -30,7 +30,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -39,6 +38,11 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeTurnInput as makeBaseTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
+import { makeStubAcpSessionRuntime } from "./testkit.ts";
+import {
+  antigravityAwaitedToolOutlivesPrompt,
+  antigravityToolDaemonOutlivesPrompt,
+} from "./toolClassification.ts";
 
 type ForegroundIdleFlavor = NonNullable<AcpAdapterFlavor["foregroundIdleEarlyRelease"]>;
 type AcpForegroundIdleDiskProbeResult = Effect.Success<
@@ -168,94 +172,62 @@ function makeHarness(options?: {
   const makeRuntime = (): AcpSessionRuntime.AcpSessionRuntime["Service"] => {
     runtimeSpawnCount += 1;
     const currentSid = runtimeSpawnCount === 1 ? sessionId : `${sessionId}-r${runtimeSpawnCount}`;
-    return {
-      handleRequestPermission: (handler) =>
-        Effect.sync(() => {
-          permissionHandler = handler;
+    return makeStubAcpSessionRuntime({
+      initializeResult,
+      configOptions,
+      startResult: makeStart(currentSid),
+      overrides: {
+        handleRequestPermission: (handler) =>
+          Effect.sync(() => {
+            permissionHandler = handler;
+          }),
+        handleSessionUpdate: (handler) =>
+          Effect.sync(() => {
+            updateHandler = handler;
+          }),
+        loadSession: (sid) => Effect.succeed(makeStart(sid)),
+        resumeSession: (sid) =>
+          Effect.gen(function* () {
+            resumeSessionCount += 1;
+            if (options?.onResumeSession !== undefined) yield* options.onResumeSession(sid);
+            return makeStart(sid);
+          }),
+        forkSession: () => Effect.succeed(makeStart(`${currentSid}-fork`)),
+        closeSession: () =>
+          Effect.sync(() => {
+            closeSessionCount += 1;
+            return {};
+          }),
+        prompt: (payload, promptOptions) =>
+          Effect.gen(function* () {
+            const response = yield* Deferred.make<
+              EffectAcpSchema.PromptResponse,
+              EffectAcpErrors.AcpError
+            >();
+            const handle: PromptHandle = { payload, response, released: promptOptions?.released };
+            const idx = prompts.length;
+            prompts.push(handle);
+            const waiter = promptWaiters[idx];
+            if (waiter !== undefined) {
+              yield* Deferred.succeed(waiter, handle).pipe(Effect.ignore);
+            }
+            if (promptOptions?.dispatched !== undefined) {
+              yield* Deferred.succeed(promptOptions.dispatched, undefined);
+            }
+            return yield* Deferred.await(response);
+          }),
+        cancel: Effect.gen(function* () {
+          cancelCount += 1;
+          if (options?.onCancel !== undefined) yield* options.onCancel();
         }),
-      handleElicitation: () => Effect.void,
-      handleMcpConnect: () => Effect.void,
-      handleMcpMessage: () => Effect.void,
-      handleMcpDisconnect: () => Effect.void,
-      handleMcpNotification: () => Effect.void,
-      handleReadTextFile: () => Effect.void,
-      handleWriteTextFile: () => Effect.void,
-      handleCreateTerminal: () => Effect.void,
-      handleTerminalOutput: () => Effect.void,
-      handleTerminalWaitForExit: () => Effect.void,
-      handleTerminalKill: () => Effect.void,
-      handleTerminalRelease: () => Effect.void,
-      handleSessionUpdate: (handler) =>
-        Effect.sync(() => {
-          updateHandler = handler;
-        }),
-      handleElicitationComplete: () => Effect.void,
-      handleUnknownExtRequest: () => Effect.void,
-      handleUnknownExtNotification: () => Effect.void,
-      handleExtRequest: () => Effect.void,
-      handleExtNotification: () => Effect.void,
-      initialize: () => Effect.succeed(initializeResult),
-      newSession: () => Effect.succeed(makeStart(currentSid)),
-      start: () => Effect.succeed(makeStart(currentSid)),
-      getEvents: () => Stream.empty,
-      drainEvents: Effect.void,
-      getModeState: Effect.undefined,
-      getConfigOptions: Effect.succeed(configOptions),
-      configOptionChanges: Stream.empty,
-      loadSession: (sid) => Effect.succeed(makeStart(sid)),
-      resumeSession: (sid) =>
-        Effect.gen(function* () {
-          resumeSessionCount += 1;
-          if (options?.onResumeSession !== undefined) yield* options.onResumeSession(sid);
-          return makeStart(sid);
-        }),
-      forkSession: () => Effect.succeed(makeStart(`${currentSid}-fork`)),
-      listSessions: () => Effect.succeed({ sessions: [] }),
-      closeSession: () =>
-        Effect.sync(() => {
-          closeSessionCount += 1;
-          return {};
-        }),
-      deleteSession: () => Effect.succeed({}),
-      listProviders: Effect.succeed({ providers: [] }),
-      setProvider: () => Effect.succeed({}),
-      disableProvider: () => Effect.succeed({}),
-      logout: Effect.succeed({}),
-      prompt: (payload, promptOptions) =>
-        Effect.gen(function* () {
-          const response = yield* Deferred.make<
-            EffectAcpSchema.PromptResponse,
-            EffectAcpErrors.AcpError
-          >();
-          const handle: PromptHandle = { payload, response, released: promptOptions?.released };
-          const idx = prompts.length;
-          prompts.push(handle);
-          const waiter = promptWaiters[idx];
-          if (waiter !== undefined) {
-            yield* Deferred.succeed(waiter, handle).pipe(Effect.ignore);
+        containAfterClose: Effect.gen(function* () {
+          containCount += 1;
+          if (options?.containAfterClose !== undefined) {
+            yield* options.containAfterClose();
           }
-          if (promptOptions?.dispatched !== undefined) {
-            yield* Deferred.succeed(promptOptions.dispatched, undefined);
-          }
-          return yield* Deferred.await(response);
         }),
-      cancel: Effect.gen(function* () {
-        cancelCount += 1;
-        if (options?.onCancel !== undefined) yield* options.onCancel();
-      }),
-      containAfterClose: Effect.gen(function* () {
-        containCount += 1;
-        if (options?.containAfterClose !== undefined) {
-          yield* options.containAfterClose();
-        }
-      }),
-      setMode: () => Effect.succeed({}),
-      setSessionModel: () => Effect.succeed({}),
-      setConfigOption: () => Effect.succeed({ configOptions }),
-      setModel: () => Effect.void,
-      request: () => Effect.succeed({}),
-      notify: () => Effect.void,
-    };
+      },
+    });
   };
 
   const flavor: AcpAdapterFlavor = {
@@ -276,21 +248,8 @@ function makeHarness(options?: {
     preserveRuntimeOnSettledInterrupt: true,
     promptInactivityTimeout: "15 minutes",
     steersWithPrompt: () => true,
-    toolOutlivesPrompt: (tool: AcpToolCallState) => {
-      const input = tool.data.rawInput;
-      const isDaemon = Predicate.isObject(input) && input.IsDaemon === true;
-      if (tool.title === "Run run_workflow") return true;
-      if (tool.title === "Run schedule") return !isDaemon;
-      return tool.kind === "execute" && !isDaemon;
-    },
-    toolDaemonOutlivesPrompt: (tool: AcpToolCallState) => {
-      const input = tool.data.rawInput;
-      return (
-        Predicate.isObject(input) &&
-        input.IsDaemon === true &&
-        (tool.kind === "execute" || tool.title === "Run schedule")
-      );
-    },
+    toolOutlivesPrompt: antigravityAwaitedToolOutlivesPrompt,
+    toolDaemonOutlivesPrompt: antigravityToolDaemonOutlivesPrompt,
     extractSubagentUpdate: (tool: AcpToolCallState) => {
       if (tool.title !== "Run invoke_subagent") return undefined;
       return {
@@ -368,7 +327,48 @@ function makeHarness(options?: {
           availableCommands: [{ name: "compact", description: "Compact" }],
         });
       }
-      return { session, thread, eventQueue };
+      const releaseEarly = (
+        ordinal: number,
+        promptText: string,
+        tool: {
+          readonly toolCallId: string;
+          readonly kind: EffectAcpSchema.ToolKind;
+          readonly title: string;
+          readonly rawInput?: Record<string, unknown>;
+        },
+        replyText: string,
+        opts?: {
+          readonly awaitPromptIndex?: number;
+          readonly extraUpdates?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+        },
+      ) =>
+        Effect.gen(function* () {
+          yield* session.startTurn(makeTurnInput(thread, ordinal, promptText));
+          const prompt =
+            opts?.awaitPromptIndex === undefined
+              ? undefined
+              : yield* awaitPrompt(opts.awaitPromptIndex);
+          yield* emitUpdate({
+            sessionUpdate: "tool_call",
+            toolCallId: tool.toolCallId,
+            kind: tool.kind,
+            title: tool.title,
+            status: "in_progress",
+            rawInput: tool.rawInput ?? {},
+          });
+          for (const update of opts?.extraUpdates ?? []) {
+            yield* emitUpdate(update);
+          }
+          yield* emitUpdate({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: replyText },
+          });
+          const termFiber = yield* Effect.forkChild(takeTerminal(eventQueue));
+          yield* TestClock.adjust("300 millis");
+          assert.strictEqual((yield* Fiber.join(termFiber)).status, "completed");
+          return prompt;
+        });
+      return { session, thread, eventQueue, releaseEarly };
     });
 
   const awaitPrompt = (index: number) =>
@@ -458,7 +458,7 @@ function makeHarness(options?: {
   };
 }
 
-describe("ACP foreground-idle early release (PR 2)", () => {
+describe("ACP foreground-idle early release", () => {
   it.effect(
     "releases P1 early on identical-token chunk (replyOpen=true), pins idle/ensureThread, runs P2 via Fence, and supports text-only P2 re-release",
     () =>
@@ -554,7 +554,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         // Late P1 end_turn settlement MUST be a no-op (superseded!)
         yield* Deferred.succeed(h.prompts[0]!.response, { stopReason: "end_turn" });
 
-        // Text-only P2 emits closing text while cmd-bg still runs -> ALSO early-releases (F03)!
+        // Text-only P2 emits closing text while cmd-bg still runs -> ALSO early-releases.
         yield* h.emitUpdate({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Answered while bg still runs." },
@@ -608,27 +608,17 @@ describe("ACP foreground-idle early release (PR 2)", () => {
               threadDisposition: "broken",
             }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, releaseEarly } = yield* h.open();
 
         // P1 early-releases
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "start"));
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "wf-1",
-          kind: "other",
-          title: "Run run_workflow",
-          status: "in_progress",
-          rawInput: {},
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Workflow running." },
-        });
-        const term1Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(term1Fiber)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "start",
+          { toolCallId: "wf-1", kind: "other", title: "Run run_workflow" },
+          "Workflow running.",
+        );
 
-        // P2 fails onTurnRuntimeReady BEFORE Fence -> Open MUST stay intact (F01)!
+        // P2 fails onTurnRuntimeReady BEFORE Fence -> Open MUST stay intact.
         refuseReady = true;
         const p2Exit = yield* Effect.exit(session.startTurn(h.makeTurnInput(thread, 2, "p2")));
         assert.isTrue(Exit.isFailure(p2Exit));
@@ -664,7 +654,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         const { session: s2, eventQueue: q2 } = yield* h2.open();
         const persistedThread = persistedEvent!.providerThread;
 
-        // resumeThread MUST NOT call activateSession / resumeSession (S2)!
+        // resumeThread MUST NOT call activateSession / resumeSession.
         const resumed = yield* s2.resumeThread({ providerThread: persistedThread });
         assert.strictEqual(resumed.status, "idle");
         assert.strictEqual(h2.getCounts().resumeSessionCount, 0);
@@ -685,27 +675,16 @@ describe("ACP foreground-idle early release (PR 2)", () => {
     () =>
       Effect.gen(function* () {
         const h = makeHarness();
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, releaseEarly } = yield* h.open();
 
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "spawn child"));
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "sub-1",
-          kind: "other",
-          title: "Run invoke_subagent",
-          status: "in_progress",
-          rawInput: {},
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Subagent started." },
-        });
+        yield* releaseEarly(
+          1,
+          "spawn child",
+          { toolCallId: "sub-1", kind: "other", title: "Run invoke_subagent" },
+          "Subagent started.",
+        );
 
-        const term1Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(term1Fiber)).status, "completed");
-
-        // Subagent must NOT have been idled on foreground-idle release (F02)!
+        // Subagent must NOT have been idled on foreground-idle release.
         const subUpdatesAfterRelease = h.eventsLog.filter(
           (e): e is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
             e.type === "subagent.updated",
@@ -748,25 +727,15 @@ describe("ACP foreground-idle early release (PR 2)", () => {
                 : Effect.void;
             }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // P1 early-releases
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "start"));
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-1",
-          kind: "execute",
-          title: "Run cmd",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Waiting." },
-        });
-        const term1Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(term1Fiber)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "start",
+          { toolCallId: "cmd-1", kind: "execute", title: "Run cmd", rawInput: { IsDaemon: false } },
+          "Waiting.",
+        );
 
         // Wake arrives -> R_wake attaches to Open(slot)
         yield* h.emitUpdate({
@@ -779,7 +748,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         const rwakeTurn = yield* h.takeTurnStarted(eventQueue, 2);
         assert.isDefined(rwakeTurn);
 
-        // Soft interrupt on R_wake+Open MUST NOT call runtime.cancel and MUST preserve Open (F15)!
+        // Soft interrupt on R_wake+Open MUST NOT call runtime.cancel and MUST preserve Open.
         const softTermFiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
         yield* session.interruptTurn({
           providerThread: thread,
@@ -794,7 +763,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         yield* session.startTurn(h.makeTurnInput(thread, 3, "continue", { continuation: true }));
         const rwake3 = yield* h.takeTurnStarted(eventQueue, 3);
 
-        // First Hard Stop fails containment -> MUST NOT finalize R_wake (S5 / F25) and MUST skip session/cancel!
+        // First Hard Stop fails containment -> MUST NOT finalize R_wake and MUST skip session/cancel.
         const stop1Exit = yield* Effect.exit(
           session.interruptTurn({
             providerThread: thread,
@@ -811,7 +780,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           ),
         );
 
-        // Second Hard Stop retries containment -> succeeds, finalizes R_wake "interrupted", retires Idle (F12)!
+        // Second Hard Stop retries containment -> succeeds, finalizes R_wake "interrupted", retires Idle.
         const stop2TermFiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
         yield* session.interruptTurn({
           providerThread: thread,
@@ -845,25 +814,15 @@ describe("ACP foreground-idle early release (PR 2)", () => {
               return { status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: 0, stepCount: 6 };
             }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, releaseEarly } = yield* h.open();
 
         // P1 early-releases, then cmd-1 finishes so Watchdog is unpaused
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "start"));
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-1",
-          kind: "execute",
-          title: "Run cmd",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Waiting." },
-        });
-        const term1Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(term1Fiber)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "start",
+          { toolCallId: "cmd-1", kind: "execute", title: "Run cmd", rawInput: { IsDaemon: false } },
+          "Waiting.",
+        );
 
         yield* h.emitUpdate({
           sessionUpdate: "tool_call_update",
@@ -884,7 +843,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         yield* Deferred.succeed(readGate, undefined);
         yield* Fiber.join(advanceFiber);
 
-        // Watchdog re-verified under CB -> aborted expiry and stayed alive (F23)!
+        // Watchdog re-verified under CB -> aborted expiry and stayed alive.
         assert.strictEqual(h.getCounts().containCount, 0);
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
@@ -893,7 +852,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         assert.strictEqual(h.getCounts().containCount, 1);
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
 
-        // Next turn restarts runtime because clean Watchdog retirement set requireRuntimeRestart (F22)!
+        // Next turn restarts runtime because clean Watchdog retirement set requireRuntimeRestart.
         const spawnsBefore = h.getCounts().runtimeSpawnCount;
         yield* session.startTurn(h.makeTurnInput(thread, 2, "after clean watchdog"));
         assert.strictEqual(h.getCounts().runtimeSpawnCount, spawnsBefore + 1);
@@ -905,24 +864,14 @@ describe("ACP foreground-idle early release (PR 2)", () => {
     () =>
       Effect.gen(function* () {
         const h = makeHarness();
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "start"));
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-1",
-          kind: "execute",
-          title: "Run cmd",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Waiting." },
-        });
-        const term1Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(term1Fiber)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "start",
+          { toolCallId: "cmd-1", kind: "execute", title: "Run cmd", rawInput: { IsDaemon: false } },
+          "Waiting.",
+        );
 
         // Identical-token wake chunk arrives (no usage_update), then 5ms later P1 settles Open -> Idle!
         yield* h.emitUpdate({
@@ -939,7 +888,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         // Buffered wake still pins hasPendingBackgroundWork until R_wake drains it.
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
-        // R_wake attaches on Idle -> drains chunk, clears replyOpen, completes in 3s (not 2m, F17)!
+        // R_wake attaches on Idle -> drains chunk, clears replyOpen, completes in 3s (not 2m).
         const rwakeTermFiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
         yield* session.startTurn(h.makeTurnInput(thread, 2, "continue", { continuation: true }));
         yield* TestClock.adjust("3 seconds");
@@ -957,25 +906,15 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         const h = makeHarness({
           readB1Outcome: () => Effect.succeed(b1Result),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // P1 releases -> P2 supersedes -> B1 terminal 17 fails P2 on settlement
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "p1"));
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-1",
-          kind: "execute",
-          title: "Run cmd",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "p1 waiting" },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "p1",
+          { toolCallId: "cmd-1", kind: "execute", title: "Run cmd", rawInput: { IsDaemon: false } },
+          "p1 waiting",
+        );
 
         yield* session.startTurn(h.makeTurnInput(thread, 2, "p2"));
         const p2Prompt = yield* h.awaitPrompt(1);
@@ -990,23 +929,18 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // Re-open slot and test rollbackThread clears Open & contains runtime
         b1Result = { kind: "clean" };
-        yield* session.startTurn(h.makeTurnInput(thread, 3, "p3"));
-        yield* h.awaitPrompt(2);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-3",
-          kind: "execute",
-          title: "Run cmd 3",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "p3 waiting" },
-        });
-        const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
+        yield* releaseEarly(
+          3,
+          "p3",
+          {
+            toolCallId: "cmd-3",
+            kind: "execute",
+            title: "Run cmd 3",
+            rawInput: { IsDaemon: false },
+          },
+          "p3 waiting",
+          { awaitPromptIndex: 2 },
+        );
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
         const containBefore = h.getCounts().containCount;
@@ -1026,7 +960,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
   );
 
   it.effect(
-    "R_wake re-releases on K > slot.idleIdx, wire cancelled terminalizes open items (F16), and steerTurn supersedes Open",
+    "R_wake re-releases on K > slot.idleIdx, wire cancelled terminalizes open items, and steerTurn supersedes Open",
     () =>
       Effect.gen(function* () {
         let probeIdx = 3;
@@ -1040,26 +974,16 @@ describe("ACP foreground-idle early release (PR 2)", () => {
               return { kind: "ready" as const, idleIdx: probeIdx };
             }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // P1 early-releases with cmd-1 running (idleIdx = 3)
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "p1"));
-        yield* h.awaitPrompt(0);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-1",
-          kind: "execute",
-          title: "Run cmd",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "waiting" },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "p1",
+          { toolCallId: "cmd-1", kind: "execute", title: "Run cmd", rawInput: { IsDaemon: false } },
+          "waiting",
+          { awaitPromptIndex: 0 },
+        );
 
         // R_wake 1 attaches to Open(slot) and re-releases on idleIdx = 7 > 3!
         yield* h.emitUpdate({
@@ -1072,7 +996,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         assert.strictEqual((yield* Fiber.join(rwake1TermFiber)).status, "completed");
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
-        // R_wake 2 attaches with open foreground tool + subagent, then P1 wire settles "cancelled" (F16)!
+        // R_wake 2 attaches with open foreground tool + subagent, then P1 wire settles "cancelled".
         yield* h.emitUpdate({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "second wake" },
@@ -1114,23 +1038,18 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // Now verify steerTurn on R_wake + Open supersedes slot and dispatches prompt via Fence!
         probeIdx = 9;
-        yield* session.startTurn(h.makeTurnInput(thread, 4, "p4"));
-        const p4Prompt = yield* h.awaitPrompt(1);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-4",
-          kind: "execute",
-          title: "Run cmd 4",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "p4 waiting" },
-        });
-        const t4 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t4)).status, "completed");
+        const p4Prompt = (yield* releaseEarly(
+          4,
+          "p4",
+          {
+            toolCallId: "cmd-4",
+            kind: "execute",
+            title: "Run cmd 4",
+            rawInput: { IsDaemon: false },
+          },
+          "p4 waiting",
+          { awaitPromptIndex: 1 },
+        ))!;
 
         yield* h.emitUpdate({
           sessionUpdate: "agent_message_chunk",
@@ -1213,27 +1132,17 @@ describe("ACP foreground-idle early release (PR 2)", () => {
       Effect.gen(function* () {
         const h = makeHarness();
         const sessionScope = yield* Scope.make();
-        const { session, thread, eventQueue } = yield* h
+        const { session, releaseEarly } = yield* h
           .open()
           .pipe(Effect.provideService(Scope.Scope, sessionScope));
 
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "p1"));
-        yield* h.awaitPrompt(0);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-1",
-          kind: "execute",
-          title: "Run cmd",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "waiting" },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        yield* releaseEarly(
+          1,
+          "p1",
+          { toolCallId: "cmd-1", kind: "execute", title: "Run cmd", rawInput: { IsDaemon: false } },
+          "waiting",
+          { awaitPromptIndex: 0 },
+        );
         assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
         yield* Scope.close(sessionScope, Exit.void);
@@ -1256,26 +1165,21 @@ describe("ACP foreground-idle early release (PR 2)", () => {
               return { kind: "ready" as const, idleIdx: probeIdx };
             }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // 1) Awaited Run schedule: P1 early-releases, then /compact runs and early-releases on usage_update.
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "start schedule"));
-        const p1Prompt = yield* h.awaitPrompt(0);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "sched-1",
-          kind: "other",
-          title: "Run schedule",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Timer set." },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        const p1Prompt = (yield* releaseEarly(
+          1,
+          "start schedule",
+          {
+            toolCallId: "sched-1",
+            kind: "other",
+            title: "Run schedule",
+            rawInput: { IsDaemon: false },
+          },
+          "Timer set.",
+          { awaitPromptIndex: 0 },
+        ))!;
 
         probeIdx = 5;
         yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
@@ -1325,23 +1229,13 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // 2) Native carryover subagent: P3 early-releases, then /compact early-releases while subagent still runs.
         probeIdx = 9;
-        yield* session.startTurn(h.makeTurnInput(thread, 4, "start subagent"));
-        const p3Prompt = yield* h.awaitPrompt(2);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "sub-1",
-          kind: "other",
-          title: "Run invoke_subagent",
-          status: "in_progress",
-          rawInput: {},
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Subagent launched." },
-        });
-        const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
+        const p3Prompt = (yield* releaseEarly(
+          4,
+          "start subagent",
+          { toolCallId: "sub-1", kind: "other", title: "Run invoke_subagent" },
+          "Subagent launched.",
+          { awaitPromptIndex: 2 },
+        ))!;
 
         probeIdx = 11;
         yield* session.startTurn(h.makeTurnInput(thread, 5, "/compact"));
@@ -1379,26 +1273,21 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           supportsCompaction: true,
           probeDiskSandwich: () => Effect.succeed(probeResult),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // P1 starts an awaited Run schedule and early-releases into detachedUnawaitedTools.
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "wait 25m"));
-        const p1Prompt = yield* h.awaitPrompt(0);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "sched-hold-1",
-          kind: "other",
-          title: "Run schedule",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Waiting on timer." },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        const p1Prompt = (yield* releaseEarly(
+          1,
+          "wait 25m",
+          {
+            toolCallId: "sched-hold-1",
+            kind: "other",
+            title: "Run schedule",
+            rawInput: { IsDaemon: false },
+          },
+          "Waiting on timer.",
+          { awaitPromptIndex: 0 },
+        ))!;
 
         // Disk probe now declines (stale summary -> lagging), then plain follow-up P2 arrives with no tools of its own.
         probeResult = { kind: "lagging" };
@@ -1432,23 +1321,18 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // Also verify /compact after 5 structural probe errors (e.g., >256 inbox files) stays paused while schedule runs.
         probeResult = { kind: "ready", idleIdx: 9 };
-        yield* session.startTurn(h.makeTurnInput(thread, 3, "wait again"));
-        const p3Prompt = yield* h.awaitPrompt(2);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "sched-hold-2",
-          kind: "other",
-          title: "Run schedule",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Waiting again." },
-        });
-        const t3 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t3)).status, "completed");
+        const p3Prompt = (yield* releaseEarly(
+          3,
+          "wait again",
+          {
+            toolCallId: "sched-hold-2",
+            kind: "other",
+            title: "Run schedule",
+            rawInput: { IsDaemon: false },
+          },
+          "Waiting again.",
+          { awaitPromptIndex: 2 },
+        ))!;
 
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 4, "/compact"));
@@ -1485,25 +1369,20 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           supportsCompaction: true,
           probeDiskSandwich: () => Effect.succeed({ kind: "ready" as const, idleIdx: probeIdx }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "run background job"));
-        const p1Prompt = yield* h.awaitPrompt(0);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-silent-1",
-          kind: "execute",
-          title: "Run sleep",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Started background command." },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        const p1Prompt = (yield* releaseEarly(
+          1,
+          "run background job",
+          {
+            toolCallId: "cmd-silent-1",
+            kind: "execute",
+            title: "Run sleep",
+            rawInput: { IsDaemon: false },
+          },
+          "Started background command.",
+          { awaitPromptIndex: 0 },
+        ))!;
 
         // Send /compact while cmd-silent-1 is running and emit zero wire updates during compaction.
         probeIdx = 5;
@@ -1577,26 +1456,21 @@ describe("ACP foreground-idle early release (PR 2)", () => {
               return { kind: "clean" as const };
             }),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // 1) Detached run_command finishes while /compact is open and disk probing errors (e.g. >256 inbox files).
-        yield* session.startTurn(h.makeTurnInput(thread, 1, "run build"));
-        const p1Prompt = yield* h.awaitPrompt(0);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-mid-1",
-          kind: "execute",
-          title: "Run build",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Build running." },
-        });
-        const t1 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t1)).status, "completed");
+        const p1Prompt = (yield* releaseEarly(
+          1,
+          "run build",
+          {
+            toolCallId: "cmd-mid-1",
+            kind: "execute",
+            title: "Run build",
+            rawInput: { IsDaemon: false },
+          },
+          "Build running.",
+          { awaitPromptIndex: 0 },
+        ))!;
 
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 2, "/compact"));
@@ -1687,23 +1561,13 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         // 2) Carryover subagent wake starting directly with thought + in-progress tool_call (no root tool_call_update).
         probeResult = { kind: "ready", idleIdx: 9 };
         checkpointResult = { kind: "ready", checkpointIdx: 11 };
-        yield* session.startTurn(h.makeTurnInput(thread, 4, "launch subagent"));
-        const p4Prompt = yield* h.awaitPrompt(2);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "sub-wake-1",
-          kind: "other",
-          title: "Run invoke_subagent",
-          status: "in_progress",
-          rawInput: {},
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Subagent running." },
-        });
-        const t4 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t4)).status, "completed");
+        const p4Prompt = (yield* releaseEarly(
+          4,
+          "launch subagent",
+          { toolCallId: "sub-wake-1", kind: "other", title: "Run invoke_subagent" },
+          "Subagent running.",
+          { awaitPromptIndex: 2 },
+        ))!;
 
         probeResult = { kind: "lagging" };
         yield* session.startTurn(h.makeTurnInput(thread, 5, "/compact"));
@@ -1752,23 +1616,18 @@ describe("ACP foreground-idle early release (PR 2)", () => {
         // 3) Wake starting directly with a permission request while /compact is open.
         probeResult = { kind: "ready", idleIdx: 15 };
         checkpointResult = { kind: "ready", checkpointIdx: 17 };
-        yield* session.startTurn(h.makeTurnInput(thread, 7, "start another job"));
-        const p7Prompt = yield* h.awaitPrompt(4);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-perm-1",
-          kind: "execute",
-          title: "Run long job",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Job started." },
-        });
-        const t7 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t7)).status, "completed");
+        const p7Prompt = (yield* releaseEarly(
+          7,
+          "start another job",
+          {
+            toolCallId: "cmd-perm-1",
+            kind: "execute",
+            title: "Run long job",
+            rawInput: { IsDaemon: false },
+          },
+          "Job started.",
+          { awaitPromptIndex: 4 },
+        ))!;
 
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 8, "/compact"));
@@ -1868,7 +1727,7 @@ describe("ACP foreground-idle early release (PR 2)", () => {
           supportsCompaction: true,
           probeDiskSandwich: () => Effect.succeed(probeResult),
         });
-        const { session, thread, eventQueue } = yield* h.open();
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
 
         // 1) Standalone /compact (no background wait): stays open until wire settles even if updates arrive.
         yield* session.startTurn(h.makeTurnInput(thread, 1, "/compact"));
@@ -1886,31 +1745,30 @@ describe("ACP foreground-idle early release (PR 2)", () => {
 
         // 2) Inherited-hold /compact ignores non-terminal detached progress and daemon completions,
         //    and keeps replies on the turn after a user steer.
-        yield* session.startTurn(h.makeTurnInput(thread, 2, "start awaited and daemon"));
-        const p2Prompt = yield* h.awaitPrompt(1);
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-awaited-1",
-          kind: "execute",
-          title: "Run job",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-daemon-1",
-          kind: "execute",
-          title: "Run dev server",
-          status: "in_progress",
-          rawInput: { IsDaemon: true },
-        });
-        yield* h.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Started both." },
-        });
-        const t2 = yield* Effect.forkChild(h.takeTerminal(eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(t2)).status, "completed");
+        const p2Prompt = (yield* releaseEarly(
+          2,
+          "start awaited and daemon",
+          {
+            toolCallId: "cmd-awaited-1",
+            kind: "execute",
+            title: "Run job",
+            rawInput: { IsDaemon: false },
+          },
+          "Started both.",
+          {
+            awaitPromptIndex: 1,
+            extraUpdates: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "cmd-daemon-1",
+                kind: "execute",
+                title: "Run dev server",
+                status: "in_progress",
+                rawInput: { IsDaemon: true },
+              },
+            ],
+          },
+        ))!;
 
         probeResult = { kind: "error" };
         yield* session.startTurn(h.makeTurnInput(thread, 3, "/compact"));
@@ -1981,25 +1839,18 @@ describe("ACP foreground-idle early release (PR 2)", () => {
             }),
         });
         const missingOpened = yield* hMissing.open();
-        yield* missingOpened.session.startTurn(
-          hMissing.makeTurnInput(missingOpened.thread, 1, "start job"),
-        );
-        const pm1 = yield* hMissing.awaitPrompt(0);
-        yield* hMissing.emitUpdate({
-          sessionUpdate: "tool_call",
-          toolCallId: "cmd-missing-cp",
-          kind: "execute",
-          title: "Run job",
-          status: "in_progress",
-          rawInput: { IsDaemon: false },
-        });
-        yield* hMissing.emitUpdate({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Started." },
-        });
-        const tm1 = yield* Effect.forkChild(hMissing.takeTerminal(missingOpened.eventQueue));
-        yield* TestClock.adjust("300 millis");
-        assert.strictEqual((yield* Fiber.join(tm1)).status, "completed");
+        const pm1 = (yield* missingOpened.releaseEarly(
+          1,
+          "start job",
+          {
+            toolCallId: "cmd-missing-cp",
+            kind: "execute",
+            title: "Run job",
+            rawInput: { IsDaemon: false },
+          },
+          "Started.",
+          { awaitPromptIndex: 0 },
+        ))!;
 
         probeResult = { kind: "error" };
         yield* missingOpened.session.startTurn(

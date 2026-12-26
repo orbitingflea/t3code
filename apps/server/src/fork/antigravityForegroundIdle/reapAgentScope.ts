@@ -14,8 +14,6 @@ export interface ReapAgentScopeDeps {
   readonly readScope: (unit: string) => Effect.Effect<ReapScopeState | undefined>;
   readonly writeCgroupKill: (controlGroup: string) => Effect.Effect<boolean>;
   readonly sendSigkill: (unit: string) => Effect.Effect<boolean>;
-  readonly pollIntervalMs?: number | undefined;
-  readonly defaultTimeoutMs?: number | undefined;
 }
 
 const DEFAULT_REAP_TIMEOUT_MS = 5_000;
@@ -51,8 +49,7 @@ export const reapAgentScope = Effect.fn("ForkAntigravityForegroundIdle.reapAgent
     yield* deps.sendSigkill(unit);
   }
 
-  const budgetMs = Math.max(0, timeoutMs ?? deps.defaultTimeoutMs ?? DEFAULT_REAP_TIMEOUT_MS);
-  const pollMs = Math.max(1, deps.pollIntervalMs ?? DEFAULT_REAP_POLL_INTERVAL_MS);
+  const budgetMs = Math.max(0, timeoutMs ?? DEFAULT_REAP_TIMEOUT_MS);
   const deadline = (yield* Clock.currentTimeMillis) + budgetMs;
 
   while (true) {
@@ -62,6 +59,6 @@ export const reapAgentScope = Effect.fn("ForkAntigravityForegroundIdle.reapAgent
     }
     const now = yield* Clock.currentTimeMillis;
     if (now >= deadline) return { reaped: false, hadLiveProcesses };
-    yield* Effect.sleep(Duration.millis(Math.min(pollMs, deadline - now)));
+    yield* Effect.sleep(Duration.millis(Math.min(DEFAULT_REAP_POLL_INTERVAL_MS, deadline - now)));
   }
 });

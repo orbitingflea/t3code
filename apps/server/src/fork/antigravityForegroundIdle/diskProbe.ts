@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
+import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -63,38 +63,17 @@ const decodeTranscriptTailLine = Schema.decodeUnknownOption(
 
 export type AntigravityInboxCheckResult = "none" | "unread" | "unknown";
 
-export interface AntigravityConversationSummary {
-  readonly status: string;
-  readonly notFullyIdle: number;
-  readonly stepCount: number;
-}
-
-export type AntigravityReleasedOutcome =
-  | { readonly kind: "clean" }
-  | {
-      readonly kind: "failed";
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-    };
-
-export type AntigravityDiskSandwichResult =
-  | { readonly kind: "ready"; readonly idleIdx: number }
-  | {
-      readonly kind: "b1_failed";
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-    }
-  | { readonly kind: "lagging" }
-  | { readonly kind: "error" };
-
-export type AntigravityCompactionCheckpointResult =
-  | { readonly kind: "ready"; readonly checkpointIdx: number }
-  | {
-      readonly kind: "b1_failed";
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-    }
-  | { readonly kind: "missing" };
+type ForegroundIdleFlavor = NonNullable<AcpAdapterFlavor["foregroundIdleEarlyRelease"]>;
+type AntigravityConversationSummary = NonNullable<
+  Effect.Success<ReturnType<ForegroundIdleFlavor["readConversationSummary"]>>
+>;
+type AntigravityReleasedOutcome = Effect.Success<ReturnType<ForegroundIdleFlavor["readOutcome"]>>;
+type AntigravityDiskSandwichResult = Effect.Success<
+  ReturnType<ForegroundIdleFlavor["probeDiskSandwich"]>
+>;
+type AntigravityCompactionCheckpointResult = Effect.Success<
+  ReturnType<ForegroundIdleFlavor["readCompactionCheckpoint"]>
+>;
 
 export interface AntigravityDiskSandwichInput {
   readonly state: AntigravityStateLocation;
@@ -137,28 +116,18 @@ function withReadOnlySqlite<A>(
     db = new NodeSqlite.DatabaseSync(file, { readOnly: true });
     db.exec("PRAGMA busy_timeout = 100");
     db.exec("BEGIN");
-    let inTx = true;
-    try {
-      const value = read(db);
-      const afterStat = NodeFS.lstatSync(file);
-      if (
-        afterStat.isSymbolicLink() ||
-        !afterStat.isFile() ||
-        afterStat.dev !== expectedInfo.dev ||
-        afterStat.ino !== expectedInfo.ino
-      ) {
-        return { ok: false };
-      }
-      db.exec("COMMIT");
-      inTx = false;
-      return { ok: true, value };
-    } finally {
-      if (inTx) {
-        try {
-          db.exec("ROLLBACK");
-        } catch {}
-      }
+    const value = read(db);
+    const afterStat = NodeFS.lstatSync(file);
+    if (
+      afterStat.isSymbolicLink() ||
+      !afterStat.isFile() ||
+      afterStat.dev !== expectedInfo.dev ||
+      afterStat.ino !== expectedInfo.ino
+    ) {
+      return { ok: false };
     }
+    db.exec("COMMIT");
+    return { ok: true, value };
   } catch {
     return { ok: false };
   } finally {
@@ -178,13 +147,6 @@ function readSummarySync(
   | { readonly ok: true; readonly summary: AntigravityConversationSummary | null }
   | { readonly ok: false } {
   const result = withReadOnlySqlite(file, info, (db) => {
-    const hasTable =
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversation_summaries'",
-        )
-        .get() !== undefined;
-    if (!hasTable) return undefined;
     const row = db
       .prepare(
         "SELECT status, not_fully_idle, step_count FROM conversation_summaries WHERE conversation_id = ?",
@@ -333,24 +295,15 @@ function queryB1FailureInTx(
   db: NodeSqlite.DatabaseSync,
   preSupersededIdx: number,
   now: DateTime.Utc,
-):
-  | {
-      readonly failure: OrchestrationV2ProviderFailure;
-      readonly threadDisposition: "reusable" | "broken";
-    }
-  | undefined {
+) {
   const firstUi = db
     .prepare("SELECT MIN(idx) AS idx FROM steps WHERE idx > ? AND step_type = ?")
     .get(preSupersededIdx, USER_INPUT_STEP_TYPE) as { readonly idx?: unknown } | undefined;
   if (typeof firstUi?.idx !== "number") return undefined;
   const firstUserInputIdx = firstUi.idx;
-  const hasStatus =
-    db.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
-    undefined;
   const row = db
     .prepare(
-      `SELECT step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
-         substr(step_payload, 1, ?) AS payload
+      `SELECT step_type AS type, status, substr(step_payload, 1, ?) AS payload
        FROM steps WHERE idx > ? AND idx < ? ORDER BY idx DESC LIMIT 1`,
     )
     .get(MAX_ERROR_PAYLOAD_BYTES, preSupersededIdx, firstUserInputIdx) as
@@ -367,6 +320,17 @@ function queryB1FailureInTx(
     failure: classified.failure,
     threadDisposition: classified.threadDisposition,
   };
+}
+
+function boundedDiskRead<A>(read: () => Promise<A>, fallback: () => A): Effect.Effect<A> {
+  return Effect.tryPromise({
+    try: read,
+    catch: () => undefined,
+  }).pipe(
+    Effect.timeoutOption(DISK_READ_TIMEOUT),
+    Effect.orElseSucceed(() => Option.none<A>()),
+    Effect.map((result) => Option.getOrElse(result, fallback)),
+  );
 }
 
 async function resolveSessionStepsDb(state: AntigravityStateLocation, sessionId: string) {
@@ -390,8 +354,8 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
 )(function* (input: AntigravityDiskSandwichInput): Effect.fn.Return<AntigravityDiskSandwichResult> {
   if (!NATIVE_SESSION_ID.test(input.sessionId)) return { kind: "error" };
   const now = yield* DateTime.now;
-  const probed = yield* Effect.tryPromise({
-    try: async (): Promise<AntigravityDiskSandwichResult> => {
+  return yield* boundedDiskRead(
+    async (): Promise<AntigravityDiskSandwichResult> => {
       // Step A: conversation_summaries.db
       const summaryFile = await resolveConversationSummariesPath(input.state);
       if (summaryFile === undefined) return { kind: "error" };
@@ -441,11 +405,6 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
         dbFile.path,
         dbFile.info,
         (db): AntigravityDiskSandwichResult => {
-          const hasSteps =
-            db
-              .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-              .get() !== undefined;
-          if (!hasSteps) return { kind: "error" };
           const maxRow = db.prepare("SELECT MAX(idx) AS maxIdx FROM steps").get() as
             | { readonly maxIdx?: unknown }
             | undefined;
@@ -505,12 +464,8 @@ export const probeAntigravityForegroundIdleDisk = Effect.fn(
       );
       return dbRes.ok ? dbRes.value : { kind: "error" };
     },
-    catch: () => ({ kind: "error" as const }),
-  }).pipe(
-    Effect.timeoutOption(DISK_READ_TIMEOUT),
-    Effect.orElseSucceed(() => Option.none<AntigravityDiskSandwichResult>()),
+    (): AntigravityDiskSandwichResult => ({ kind: "error" }),
   );
-  return Option.getOrElse(probed, (): AntigravityDiskSandwichResult => ({ kind: "error" }));
 });
 
 /** Counts existing `USER_INPUT` (`step_type = 14`) rows in `<sid>.db` before `runtime.prompt`. */
@@ -521,8 +476,8 @@ export const countAntigravityUserInputs = Effect.fn(
   sessionId: string,
 ): Effect.fn.Return<number | undefined> {
   if (!NATIVE_SESSION_ID.test(sessionId)) return undefined;
-  const result = yield* Effect.tryPromise({
-    try: async (): Promise<number | undefined> => {
+  return yield* boundedDiskRead(
+    async (): Promise<number | undefined> => {
       const conversationsRoot = await antigravityStateContainer(state, "conversations");
       if (conversationsRoot === undefined) return undefined;
       const dbSegment = [`${sessionId}.db`];
@@ -547,12 +502,8 @@ export const countAntigravityUserInputs = Effect.fn(
       });
       return res.ok ? res.value : undefined;
     },
-    catch: () => undefined,
-  }).pipe(
-    Effect.timeoutOption(DISK_READ_TIMEOUT),
-    Effect.orElseSucceed(() => Option.none<number | undefined>()),
+    () => undefined,
   );
-  return Option.isSome(result) ? result.value : undefined;
 });
 
 /** Reads `<sid>.db` for the DONE CHECKPOINT ending the current `/compact` turn (plus B1 check). */
@@ -566,19 +517,14 @@ export const readAntigravityCompactionCheckpoint = Effect.fn(
 }): Effect.fn.Return<AntigravityCompactionCheckpointResult> {
   if (!NATIVE_SESSION_ID.test(input.sessionId)) return { kind: "missing" };
   const now = yield* DateTime.now;
-  const result = yield* Effect.tryPromise({
-    try: async (): Promise<AntigravityCompactionCheckpointResult> => {
+  return yield* boundedDiskRead(
+    async (): Promise<AntigravityCompactionCheckpointResult> => {
       const dbFile = await resolveSessionStepsDb(input.state, input.sessionId);
       if (dbFile === undefined) return { kind: "missing" };
       const res = withReadOnlySqlite(
         dbFile.path,
         dbFile.info,
         (db): AntigravityCompactionCheckpointResult => {
-          const hasSteps =
-            db
-              .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-              .get() !== undefined;
-          if (!hasSteps) return { kind: "missing" };
           const uiRow = db
             .prepare(
               "SELECT COUNT(*) AS uiCount, MAX(idx) AS lastUiIdx FROM steps WHERE step_type = ?",
@@ -608,14 +554,8 @@ export const readAntigravityCompactionCheckpoint = Effect.fn(
       );
       return res.ok ? res.value : { kind: "missing" };
     },
-    catch: () => ({ kind: "missing" as const }),
-  }).pipe(
-    Effect.timeoutOption(DISK_READ_TIMEOUT),
-    Effect.orElseSucceed(() => Option.none<AntigravityCompactionCheckpointResult>()),
+    (): AntigravityCompactionCheckpointResult => ({ kind: "missing" }),
   );
-  return Option.getOrElse(result, (): AntigravityCompactionCheckpointResult => ({
-    kind: "missing",
-  }));
 });
 
 /** Reads `conversation_summaries.db` row for Watchdog clean-retirement check (<= 1 s). */
@@ -626,19 +566,15 @@ export const readAntigravityConversationSummary = Effect.fn(
   sessionId: string,
 ): Effect.fn.Return<AntigravityConversationSummary | undefined> {
   if (!NATIVE_SESSION_ID.test(sessionId)) return undefined;
-  const result = yield* Effect.tryPromise({
-    try: async (): Promise<AntigravityConversationSummary | undefined> => {
+  return yield* boundedDiskRead(
+    async (): Promise<AntigravityConversationSummary | undefined> => {
       const summaryFile = await resolveConversationSummariesPath(state);
       if (summaryFile === undefined) return undefined;
       const summaryRes = readSummarySync(summaryFile.path, summaryFile.info, sessionId);
       return summaryRes.ok && summaryRes.summary !== null ? summaryRes.summary : undefined;
     },
-    catch: () => undefined,
-  }).pipe(
-    Effect.timeoutOption(DISK_READ_TIMEOUT),
-    Effect.orElseSucceed(() => Option.none<AntigravityConversationSummary | undefined>()),
+    () => undefined,
   );
-  return Option.isSome(result) ? result.value : undefined;
 });
 
 /**
@@ -661,56 +597,34 @@ export const readAntigravityReleasedOutcome = Effect.fn(
       : { kind: "failed", failure: typed.failure, threadDisposition: typed.threadDisposition };
   };
   if (!NATIVE_SESSION_ID.test(input.sessionId)) return fallback();
-  const result = yield* Effect.tryPromise({
-    try: async (): Promise<AntigravityReleasedOutcome> => {
-      const conversationsRoot = await antigravityStateContainer(input.state, "conversations");
-      if (conversationsRoot === undefined) return fallback();
-      const dbFile = await antigravityManagedPath(
-        conversationsRoot,
-        [`${input.sessionId}.db`],
-        "file",
-      );
-      if (dbFile === undefined) return fallback();
-      const res = withReadOnlySqlite(dbFile.path, dbFile.info, (db) => {
-        const hasSteps =
-          db
-            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-            .get() !== undefined;
-        if (!hasSteps) return undefined;
-        const hasStatus =
-          db.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
-          undefined;
-        const row = db
-          .prepare(
-            `SELECT step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
-               substr(step_payload, 1, ?) AS payload
+  return yield* boundedDiskRead(async (): Promise<AntigravityReleasedOutcome> => {
+    const dbFile = await resolveSessionStepsDb(input.state, input.sessionId);
+    if (dbFile === undefined) return fallback();
+    const res = withReadOnlySqlite(dbFile.path, dbFile.info, (db) => {
+      const row = db
+        .prepare(
+          `SELECT step_type AS type, status, substr(step_payload, 1, ?) AS payload
              FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
-          )
-          .get(MAX_ERROR_PAYLOAD_BYTES, input.idleIdx) as
-          | { readonly type?: unknown; readonly status?: unknown; readonly payload?: unknown }
-          | undefined;
-        const reachedModel =
-          db
-            .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-            .get(input.idleIdx, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
-        return toLastStep(row, reachedModel);
-      });
-      const step = res.ok ? res.value : undefined;
-      const classified = classifyAntigravityTurnFailure(input.stopReason, step, now);
-      return classified === undefined
-        ? { kind: "clean" }
-        : {
-            kind: "failed",
-            failure: classified.failure,
-            threadDisposition: classified.threadDisposition,
-          };
-    },
-    catch: () => fallback(),
-  }).pipe(
-    Effect.timeoutOption(DISK_READ_TIMEOUT),
-    Effect.orElseSucceed(() => Option.none<AntigravityReleasedOutcome>()),
-  );
-  return Option.getOrElse(result, fallback);
+        )
+        .get(MAX_ERROR_PAYLOAD_BYTES, input.idleIdx) as
+        | { readonly type?: unknown; readonly status?: unknown; readonly payload?: unknown }
+        | undefined;
+      const reachedModel =
+        db
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+          .get(input.idleIdx, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+      return toLastStep(row, reachedModel);
+    });
+    const step = res.ok ? res.value : undefined;
+    const classified = classifyAntigravityTurnFailure(input.stopReason, step, now);
+    return classified === undefined
+      ? { kind: "clean" }
+      : {
+          kind: "failed",
+          failure: classified.failure,
+          threadDisposition: classified.threadDisposition,
+        };
+  }, fallback);
 });
 
 /**
@@ -725,24 +639,13 @@ export const readAntigravityB1Outcome = Effect.fn("ForkAntigravityForegroundIdle
   }): Effect.fn.Return<AntigravityReleasedOutcome> {
     if (!NATIVE_SESSION_ID.test(input.sessionId)) return { kind: "clean" };
     const now = yield* DateTime.now;
-    const result = yield* Effect.tryPromise({
-      try: async (): Promise<AntigravityReleasedOutcome> => {
-        const conversationsRoot = await antigravityStateContainer(input.state, "conversations");
-        if (conversationsRoot === undefined) return { kind: "clean" };
-        const dbFile = await antigravityManagedPath(
-          conversationsRoot,
-          [`${input.sessionId}.db`],
-          "file",
-        );
+    return yield* boundedDiskRead(
+      async (): Promise<AntigravityReleasedOutcome> => {
+        const dbFile = await resolveSessionStepsDb(input.state, input.sessionId);
         if (dbFile === undefined) return { kind: "clean" };
-        const res = withReadOnlySqlite(dbFile.path, dbFile.info, (db) => {
-          const hasSteps =
-            db
-              .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
-              .get() !== undefined;
-          if (!hasSteps) return undefined;
-          return queryB1FailureInTx(db, input.preSupersededIdx, now);
-        });
+        const res = withReadOnlySqlite(dbFile.path, dbFile.info, (db) =>
+          queryB1FailureInTx(db, input.preSupersededIdx, now),
+        );
         if (!res.ok || res.value === undefined) return { kind: "clean" };
         return {
           kind: "failed",
@@ -750,11 +653,7 @@ export const readAntigravityB1Outcome = Effect.fn("ForkAntigravityForegroundIdle
           threadDisposition: res.value.threadDisposition,
         };
       },
-      catch: () => ({ kind: "clean" as const }),
-    }).pipe(
-      Effect.timeoutOption(DISK_READ_TIMEOUT),
-      Effect.orElseSucceed(() => Option.none<AntigravityReleasedOutcome>()),
+      (): AntigravityReleasedOutcome => ({ kind: "clean" }),
     );
-    return Option.getOrElse(result, (): AntigravityReleasedOutcome => ({ kind: "clean" }));
   },
 );

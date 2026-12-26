@@ -1,14 +1,11 @@
-// oxlint-disable effecttsgo/node-builtin-import -- tests create temporary SQLite and filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- tests create temporary filesystem fixtures.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqlite from "node:sqlite";
 
 import { assert, describe, it } from "@effect/vitest";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as Effect from "effect/Effect";
 
-import type { AntigravityStateLocation } from "../antigravityCliRuntime/antigravityStateContainer.ts";
 import {
   checkAntigravityInboxFailClosed,
   countAntigravityUserInputs,
@@ -18,111 +15,14 @@ import {
   readAntigravityConversationSummary,
   readAntigravityReleasedOutcome,
 } from "./diskProbe.ts";
+import { makeAntigravityDiskFixture } from "./testkit.ts";
 import {
   antigravityAwaitedToolOutlivesPrompt,
   antigravityToolDaemonOutlivesPrompt,
 } from "./toolClassification.ts";
 
-interface StepRow {
-  readonly idx: number;
-  readonly stepType: number;
-  readonly status: number;
-  readonly payload?: string | Uint8Array | null;
-}
-
-function makeFixture(appFolder: "antigravity-acp" | "antigravity-cli" = "antigravity-acp") {
-  const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "agy-fg-")));
-  const base = NodePath.join(root, appFolder);
-  const conversationsDir = NodePath.join(base, "conversations");
-  const brainDir = NodePath.join(base, "brain");
-  NodeFS.mkdirSync(conversationsDir, { recursive: true });
-  NodeFS.mkdirSync(brainDir, { recursive: true });
-  const state: AntigravityStateLocation = { root, appFolder };
-
-  const writeSummary = (
-    sessionId: string,
-    row: { readonly status: string; readonly notFullyIdle: number; readonly stepCount: number },
-  ) => {
-    const dbPath = NodePath.join(base, "conversation_summaries.db");
-    const db = new NodeSqlite.DatabaseSync(dbPath);
-    try {
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS conversation_summaries (
-          conversation_id TEXT PRIMARY KEY,
-          status TEXT NOT NULL DEFAULT "",
-          not_fully_idle NUMERIC NOT NULL DEFAULT 0,
-          step_count INTEGER NOT NULL DEFAULT 0
-        );
-      `);
-      db.prepare(
-        `INSERT OR REPLACE INTO conversation_summaries (conversation_id, status, not_fully_idle, step_count)
-         VALUES (?, ?, ?, ?)`,
-      ).run(sessionId, row.status, row.notFullyIdle, row.stepCount);
-    } finally {
-      db.close();
-    }
-  };
-
-  const writeSteps = (sessionId: string, rows: ReadonlyArray<StepRow>) => {
-    const dbPath = NodePath.join(conversationsDir, `${sessionId}.db`);
-    const db = new NodeSqlite.DatabaseSync(dbPath);
-    try {
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS steps (
-          idx INTEGER PRIMARY KEY,
-          step_type INTEGER NOT NULL,
-          status INTEGER,
-          step_payload BLOB
-        );
-        DELETE FROM steps;
-      `);
-      const insert = db.prepare(
-        "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
-      );
-      for (const row of rows) {
-        const bytes =
-          row.payload === undefined || row.payload === null
-            ? null
-            : typeof row.payload === "string"
-              ? Buffer.from(row.payload, "utf8")
-              : row.payload;
-        insert.run(row.idx, row.stepType, row.status, bytes);
-      }
-    } finally {
-      db.close();
-    }
-  };
-
-  const writeTranscript = (sessionId: string, lines: ReadonlyArray<unknown>) => {
-    const logsDir = NodePath.join(brainDir, sessionId, ".system_generated", "logs");
-    NodeFS.mkdirSync(logsDir, { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(logsDir, "transcript.jsonl"),
-      `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
-      "utf8",
-    );
-  };
-
-  const messagesDir = (sessionId: string) =>
-    NodePath.join(brainDir, sessionId, ".system_generated", "messages");
-
-  const cleanup = () => {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  };
-
-  return {
-    root,
-    base,
-    brainDir,
-    conversationsDir,
-    state,
-    writeSummary,
-    writeSteps,
-    writeTranscript,
-    messagesDir,
-    cleanup,
-  };
-}
+const makeFixture = (appFolder: "antigravity-acp" | "antigravity-cli" = "antigravity-acp") =>
+  makeAntigravityDiskFixture({ appFolder });
 
 describe("antigravity tool classification", () => {
   it("splits awaited tools, daemons, run_workflow, and foreground tools", () => {
@@ -279,7 +179,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
             { kind: "lagging" },
           );
 
-          // Sol #2 non-atomic wake: inbox already consumed, summary lags at (IDLE, 4),
+          // Non-atomic wake: inbox already consumed, summary lags at (IDLE, 4),
           // transcript still at 3, but <sid>.db already appended SYSTEM_MESSAGE at idx=4!
           fx.writeSummary(sid, {
             status: "CASCADE_RUN_STATUS_IDLE",
