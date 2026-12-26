@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 import {
   findLaunchHookNoAvailableAccountError,
   launchHookNoAvailableAccountFailure,
+  LaunchHookCommandError,
   mapDriverToLaunchHookProvider,
   type LaunchHookError,
   type LaunchHookPreparedSession,
@@ -590,7 +591,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         return false;
       }
       const runtime = currentRuntime();
-      if (runtime === null || !matchesLease(pendingRestart, currentPrepared())) {
+      if (
+        runtime?.isRolloverSafe === undefined ||
+        !matchesLease(pendingRestart, currentPrepared())
+      ) {
         return false;
       }
       if (
@@ -614,7 +618,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         );
         if (hasBg) return false;
       }
-      return yield* runtime.isRolloverSafe!.pipe(Effect.catchCause(() => Effect.succeed(false)));
+      return yield* runtime.isRolloverSafe.pipe(Effect.catchCause(() => Effect.succeed(false)));
     });
 
     const wakeSafepointWatcher = (turn: ActiveProxyTurn) => {
@@ -637,14 +641,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       });
 
     const ensureSafepointWatcher = Effect.fnUntraced(function* (turn: ActiveProxyTurn) {
+      const wakeup = turn.safepointWakeup ?? (yield* Queue.unbounded<void>());
       if (!canRolloverTurn(turn)) {
         return;
       }
-      if (turn.safepointWatcherFiber !== undefined) {
+      if (turn.safepointWakeup !== undefined) {
         wakeSafepointWatcher(turn);
         return;
       }
-      const wakeup = yield* Queue.unbounded<void>();
       turn.safepointWakeup = wakeup;
       let deadlineWaitStartMs: number | undefined = undefined;
       const loop = Effect.gen(function* () {
@@ -1672,19 +1676,22 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       );
     });
 
-    let initial = yield* openGeneration({
+    const initialInput = {
       resumeNativeThreadId: options.initialNativeThreadId,
       resumeItemIdentityVersion: undefined,
-    });
-    if (initial.consumeBufferedDeadline() !== undefined) {
-      // Initial lease expired while opening; replace it before any turn (including /compact) starts.
-      generation += 1;
+    };
+    let initial = yield* openGeneration(initialInput);
+    for (let retries = 0; initial.consumeBufferedDeadline() !== undefined; retries++) {
       options.launchHook.noteReleaseReason(options.providerSessionId, "credentials_changed");
       yield* closeScope(initial.innerScope, "credentials_changed");
-      initial = yield* openGeneration({
-        resumeNativeThreadId: options.initialNativeThreadId,
-        resumeItemIdentityVersion: undefined,
-      });
+      if (retries >= MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN) {
+        return yield* new LaunchHookCommandError({
+          subcommand: "prepare",
+          exitCode: 0,
+          detail: "Every launch hook lease expired while opening the session.",
+        });
+      }
+      initial = yield* openGeneration(initialInput);
     }
     yield* installGeneration(initial);
 
@@ -1949,14 +1956,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         currentRuntime()?.getModelContextWindow?.(selection, cwd),
       canReuseContextUsage: (previous, next) =>
         currentRuntime()?.canReuseContextUsage?.(previous, next) ?? false,
-      nativeTurnKept: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) =>
-            runtime.nativeTurnKept === undefined
-              ? Effect.succeed(true)
-              : runtime.nativeTurnKept(input),
-          ),
-        ),
+      nativeTurnKept: forwardOptionalThreadMethod(
+        (runtime) => runtime.nativeTurnKept,
+        () => Effect.succeed(true),
+      ),
       normalizeThreadLoadModelSelection: (selection) =>
         currentRuntime()?.normalizeThreadLoadModelSelection?.(selection) ?? selection,
       ensureThread: (input) =>
@@ -1967,14 +1970,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         observeThread(
           requireRuntime().pipe(Effect.flatMap((runtime) => runtime.resumeThread(input))),
         ),
-      injectHistory: (input) =>
-        requireRuntime().pipe(
-          Effect.flatMap((runtime) =>
-            runtime.injectHistory === undefined
-              ? Effect.succeed(false)
-              : runtime.injectHistory(input),
-          ),
-        ),
+      injectHistory: forwardOptionalThreadMethod(
+        (runtime) => runtime.injectHistory,
+        () => Effect.succeed(false),
+      ),
       startTurn: (input) =>
         requireRuntime().pipe(
           Effect.flatMap((runtime) => {
@@ -2070,7 +2069,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
           providerThread:
             isTarget && latestProviderThread !== undefined
               ? latestProviderThread
-              : input.providerThread,
+              : resolveProviderThread(input.providerThread),
           providerTurnId:
             isTarget && turn.currentInnerProviderTurnId !== undefined
               ? turn.currentInnerProviderTurnId

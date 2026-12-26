@@ -50,7 +50,7 @@ const DEFAULT_MAX_BACKOFF_MS = 10_000;
 const HEALTHY_UPTIME_RESET_MS = 5_000;
 const DEADLINE_INTERRUPT_TIMEOUT_MS = 5_000;
 
-export interface WatchTrackLease {
+interface WatchTrackLease {
   readonly leaseId: string;
   readonly leaseEpoch: number;
   readonly provider: LaunchHookProvider;
@@ -81,7 +81,7 @@ const WatchEventEnvelopeSchema = Schema.fromJsonString(
 );
 const decodeWatchEnvelope = Schema.decodeUnknownOption(WatchEventEnvelopeSchema);
 
-export type LaunchHookWatchEvent =
+type LaunchHookWatchEvent =
   | LaunchHookRestartRequiredEvent
   | { readonly event: "credential_update" };
 
@@ -156,7 +156,7 @@ function decodeWatchEvent(line: string): LaunchHookWatchEvent | undefined {
   };
 }
 
-export interface LaunchHookWatchClient {
+interface LaunchHookWatchClient {
   readonly track: (lease: WatchTrackLease) => Effect.Effect<void>;
   readonly untrack: (leaseId: string, leaseEpoch: number) => Effect.Effect<void>;
   readonly report: (
@@ -167,7 +167,7 @@ export interface LaunchHookWatchClient {
   readonly shutdown: Effect.Effect<void>;
 }
 
-export interface MakeLaunchHookWatchOptions {
+interface MakeLaunchHookWatchOptions {
   readonly hookCommand: LaunchHookCommandSpec;
   readonly env: NodeJS.ProcessEnv;
   readonly scope: Scope.Scope;
@@ -518,7 +518,7 @@ const NOOP_COORDINATOR: LaunchHookCoordinator = {
   shutdown: Effect.void,
 };
 
-export interface MakeLaunchHookCoordinatorOptions {
+interface MakeLaunchHookCoordinatorOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly stateDir: string | undefined;
   readonly layerScope: Scope.Scope;
@@ -572,6 +572,16 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     yield* scheduleSessionRecordPrune(options.stateDir);
   }
 
+  const setReleaseReason = (lease: ActiveSessionLease, reason: string) => {
+    if (reason === "credentials_changed") {
+      if (lease.releaseReason === "quota_exhausted" || lease.releaseReason === "auth_failed")
+        return;
+      lease.releaseReason = lease.lastReport?.error_kind ?? reason;
+    } else {
+      lease.releaseReason = reason;
+    }
+  };
+
   const triggerRelease = (
     lease: ActiveSessionLease,
     detail: string,
@@ -586,7 +596,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     ) {
       return Effect.void;
     }
-    lease.releaseReason = "credentials_changed";
+    setReleaseReason(lease, "credentials_changed");
     return options
       .releaseSessionForCredentialsChanged({
         providerSessionId: lease.providerSessionId,
@@ -1071,16 +1081,8 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
     }),
 
     noteReleaseReason: (providerSessionId, reason) => {
-      const active = activeBySessionId.get(String(providerSessionId));
-      if (active !== undefined) {
-        if (
-          reason === "credentials_changed" &&
-          (active.releaseReason === "quota_exhausted" || active.releaseReason === "auth_failed")
-        ) {
-          return;
-        }
-        active.releaseReason = reason;
-      }
+      const lease = activeBySessionId.get(String(providerSessionId));
+      if (lease !== undefined) setReleaseReason(lease, reason);
     },
 
     reportFailure: Effect.fnUntraced(function* (providerSessionId, failure) {
@@ -1102,30 +1104,11 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
         if (!needsRelease) return;
         const busy = yield* options.isSessionBusy(providerSessionId);
         if (busy) return;
-        active.releaseReason =
-          pending !== undefined
-            ? "credentials_changed"
-            : (reportErrorKind ?? "credentials_changed");
         const detail =
           pending !== undefined
             ? `Launch hook requested restart before reuse (${pending.reason}).`
             : `Launch hook lease reported ${reportErrorKind} before reuse.`;
-        yield* options
-          .releaseSessionForCredentialsChanged({
-            providerSessionId,
-            detail,
-            onlyIfIdle: true,
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("launch-hook.reuse-release-failed", {
-                providerSessionId,
-                leaseId: active.prepared.leaseId,
-                leaseEpoch: active.prepared.leaseEpoch,
-                cause,
-              }),
-            ),
-          );
+        yield* triggerRelease(active, detail, true);
       },
     ),
 
@@ -1142,6 +1125,7 @@ export const makeLaunchHookCoordinator = Effect.fn("launchHook.makeCoordinator")
       }
 
       if (event.type === "provider_turn.updated") {
+        if (event.providerTurn.runAttemptId === null) return;
         if (event.providerTurn.status === "running") {
           active.activeTurn = {
             providerThreadId: event.providerTurn.providerThreadId,

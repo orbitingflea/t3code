@@ -61,20 +61,20 @@ const DEFAULT_RETRY_AFTER_SECONDS = 30;
 const MIN_RETRY_DELAY_MS = 1_000;
 const MAX_RETRY_DELAY_MS = 300_000;
 
-export const LaunchHookProvider = Schema.Literals(["claude", "codex", "agy"]);
+const LaunchHookProvider = Schema.Literals(["claude", "codex", "agy"]);
 export type LaunchHookProvider = typeof LaunchHookProvider.Type;
 
-export const LaunchHookLane = Schema.Literals(["long", "short", "call"]);
+const LaunchHookLane = Schema.Literals(["long", "short", "call"]);
 export type LaunchHookLane = typeof LaunchHookLane.Type;
 
-export const LaunchHookMount = Schema.Struct({
+const LaunchHookMount = Schema.Struct({
   src: Schema.NonEmptyString,
   dst: Schema.NonEmptyString,
   rw: Schema.Boolean,
 });
-export type LaunchHookMount = typeof LaunchHookMount.Type;
+type LaunchHookMount = typeof LaunchHookMount.Type;
 
-export interface LaunchHookPrepareInput {
+interface LaunchHookPrepareInput {
   readonly v: 1;
   readonly session_id: string;
   readonly provider: LaunchHookProvider;
@@ -83,7 +83,6 @@ export interface LaunchHookPrepareInput {
   readonly cwd: string;
   readonly mode: "host";
   readonly ephemeral: boolean;
-  readonly command_kind?: "acp" | undefined;
   readonly resume_id?: string | undefined;
   readonly fork_source_dir?: string | undefined;
 }
@@ -97,7 +96,6 @@ const LaunchHookPrepareOutputSchema = Schema.Struct({
   env: Schema.Record(Schema.String, Schema.String),
   extra_args: Schema.Array(Schema.String),
 });
-export type LaunchHookPrepareOutput = typeof LaunchHookPrepareOutputSchema.Type;
 const decodePrepareOutput = Schema.decodeUnknownEffect(
   Schema.fromJsonString(LaunchHookPrepareOutputSchema),
 );
@@ -116,7 +114,7 @@ export interface LaunchHookReportPayload {
   readonly error_kind?: string | undefined;
 }
 
-export interface LaunchHookReleaseInput {
+interface LaunchHookReleaseInput {
   readonly v: 1;
   readonly lease_id: string;
   readonly lease_epoch: number;
@@ -468,7 +466,7 @@ export function mapDriverToLaunchHookProvider(
   }
 }
 
-export interface LaunchHookProcessResult {
+interface LaunchHookProcessResult {
   readonly code: number | null;
   readonly stdout: string;
   readonly stderr: string;
@@ -560,20 +558,17 @@ export const runLaunchHookPrepare = Effect.fn("launchHook.prepare")(function* (i
   readonly payload: LaunchHookPrepareInput;
   readonly env: NodeJS.ProcessEnv;
   readonly runner?: LaunchHookSubprocessRunner | undefined;
-  readonly timeoutMs?: number | undefined;
 }): Effect.fn.Return<LaunchHookPreparedSession, LaunchHookError> {
   const [command, ...prefixArgs] = input.hookCommand;
   const run = input.runner ?? defaultLaunchHookSubprocessRunner;
-  const payload: LaunchHookPrepareInput =
-    input.payload.provider === "agy" && input.payload.command_kind === undefined
-      ? { ...input.payload, command_kind: "acp" }
-      : input.payload;
+  const payload =
+    input.payload.provider === "agy" ? { ...input.payload, command_kind: "acp" } : input.payload;
   const result = yield* run({
     command,
     args: [...prefixArgs, "prepare"],
     stdin: `${encodeJsonString(payload)}\n`,
     env: input.env,
-    timeoutMs: input.timeoutMs ?? DEFAULT_PREPARE_TIMEOUT_MS,
+    timeoutMs: DEFAULT_PREPARE_TIMEOUT_MS,
   });
   if (result.code !== 0) {
     const retryAfterSeconds = parseNoAvailableAccountStderr(result.stderr);
@@ -618,7 +613,6 @@ export const runLaunchHookRelease = Effect.fn("launchHook.release")(function* (i
   readonly payload: LaunchHookReleaseInput;
   readonly env: NodeJS.ProcessEnv;
   readonly runner?: LaunchHookSubprocessRunner | undefined;
-  readonly timeoutMs?: number | undefined;
 }): Effect.fn.Return<void, LaunchHookCommandError> {
   const [command, ...prefixArgs] = input.hookCommand;
   const run = input.runner ?? defaultLaunchHookSubprocessRunner;
@@ -627,7 +621,7 @@ export const runLaunchHookRelease = Effect.fn("launchHook.release")(function* (i
     args: [...prefixArgs, "release"],
     stdin: `${encodeJsonString(input.payload)}\n`,
     env: input.env,
-    timeoutMs: input.timeoutMs ?? DEFAULT_RELEASE_TIMEOUT_MS,
+    timeoutMs: DEFAULT_RELEASE_TIMEOUT_MS,
   });
   if (result.code !== 0) {
     return yield* new LaunchHookCommandError({

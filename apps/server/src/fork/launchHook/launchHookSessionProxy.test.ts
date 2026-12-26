@@ -1225,6 +1225,35 @@ describe("LaunchHookSessionProxy", () => {
           );
           assert.strictEqual(capFactory.handles.length, MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN + 1);
           assert.strictEqual(capEvents.filter((e) => e.type === "turn.terminal").length, 1);
+
+          const expired = makeFakeCoordinatorRig();
+          const openError = yield* Effect.flip(
+            openSessionWithLaunchHookRollover({
+              launchHook: expired.coordinator,
+              sessionScope,
+              providerSessionId,
+              threadId,
+              driver,
+              modelSelection: { instanceId, model: "test-model" },
+              cwd: "/tmp/workspace",
+              openInnerSession: (args) =>
+                factory.openInnerSession(args).pipe(
+                  Effect.tap(() => {
+                    const lease = args.launchHookSession;
+                    assert.isDefined(lease);
+                    return expired.emitRestartDeadline({
+                      event: "restart_required",
+                      leaseId: lease.leaseId,
+                      leaseEpoch: lease.leaseEpoch,
+                      reason: "open_deadline",
+                      deadlineAtMs: 0,
+                    });
+                  }),
+                ),
+            }),
+          );
+          assert.strictEqual(openError._tag, "LaunchHookCommandError");
+          assert.strictEqual(expired.releases.length, MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN + 1);
         }),
       ),
   );
