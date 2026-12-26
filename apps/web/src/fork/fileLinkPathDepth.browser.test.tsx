@@ -19,8 +19,7 @@ import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard"
 import { FileLinkPathLabel } from "./FileLinkPathPrefix";
 
 const SERVER_HOME_ENVIRONMENT = vi.hoisted(() => "server-home");
-const WINDOWS_C_ENVIRONMENT = vi.hoisted(() => "windows-c");
-const WINDOWS_D_ENVIRONMENT = vi.hoisted(() => "windows-d");
+const WINDOWS_ENVIRONMENT = vi.hoisted(() => "windows-d");
 
 // Environments report home folders and OS/cwd combinations that a thread's cwd alone does not reveal.
 vi.mock(import("../state/server"), async (original) => {
@@ -36,16 +35,7 @@ vi.mock(import("../state/server"), async (original) => {
       }),
     ],
     [
-      WINDOWS_C_ENVIRONMENT,
-      Atom.make({
-        availableEditors: [] as readonly EditorId[],
-        cwd: "C:\\Users\\alice\\project",
-        environment: { platform: { os: "windows" }, capabilities: {} },
-        homeDirectory: "C:/Users/alice",
-      }),
-    ],
-    [
-      WINDOWS_D_ENVIRONMENT,
+      WINDOWS_ENVIRONMENT,
       Atom.make({
         availableEditors: [] as readonly EditorId[],
         cwd: "D:\\work",
@@ -162,33 +152,23 @@ it("draws ~/ at the home folder the thread's server reports", async () => {
   ]);
 });
 
-it("resolves drive-relative slash paths against a Windows server's home drive", async () => {
+it("does not assume homeDirectory's drive for root-relative paths on Windows servers", async () => {
   using _settings = withDefaultSettings();
-  const text = "See [notes.md](/Users/alice/notes.md) and [bash.md](/c/Users/alice/bash.md).";
+  const text =
+    "See [notes.md](/Users/alice/notes.md), [a.md](/work/a.md) and [bash.md](/c/Users/alice/bash.md).";
   await using screen = await render(
-    <>
-      <ChatMarkdown
-        cwd="C:/Users/alice/project"
-        threadRef={{
-          environmentId: EnvironmentId.make(WINDOWS_C_ENVIRONMENT),
-          threadId: ThreadId.make("thread-c"),
-        }}
-        text={text}
-      />
-      <ChatMarkdown
-        cwd="D:/work"
-        threadRef={{
-          environmentId: EnvironmentId.make(WINDOWS_D_ENVIRONMENT),
-          threadId: ThreadId.make("thread-d"),
-        }}
-        text={text}
-      />
-    </>,
+    <ChatMarkdown
+      cwd="D:/work"
+      threadRef={{
+        environmentId: EnvironmentId.make(WINDOWS_ENVIRONMENT),
+        threadId: ThreadId.make("thread-d"),
+      }}
+      text={text}
+    />,
   );
   expect(chipPrefixes(screen.container)).toEqual([
-    ["~/", "~/notes.md"],
-    ["~/", "~/bash.md"],
-    ["~/", "~/notes.md"],
+    ["alice/", "alice/notes.md"],
+    ["/work/", "/work/a.md"],
     ["~/", "~/bash.md"],
   ]);
 });
