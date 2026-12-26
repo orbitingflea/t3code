@@ -186,6 +186,7 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
   const codes: unknown[] = [];
   let startCount = 0;
   let codeAttempt = 0;
+  const finalExchange = Promise.withResolvers<Response>();
   using _tab = vi
     .spyOn(window, "open")
     .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
@@ -214,7 +215,8 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
             { status: 422 },
           );
         }
-        return new Response(null, { status: 204 });
+        if (codeAttempt === 3) return finalExchange.promise;
+        return Response.json({ _tag: "OpenRouterSignInError", reason: "expired" }, { status: 422 });
       });
     },
     async (screen) => {
@@ -233,7 +235,17 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       const codeInput = dialog.getByLabelText("Code from OpenRouter");
       await expect.element(codeInput).toHaveValue("");
       await codeInput.fill("test-code");
-      await dialog.getByRole("button", { name: "Finish" }).click();
+      const finishButton = dialog.getByRole("button", { name: "Finish" });
+      await finishButton.click();
+      await vi.waitFor(() => expect(codes).toHaveLength(3));
+      await expect.element(finishButton).toBeDisabled();
+      await expect.element(codeInput).toBeDisabled();
+      codeInput
+        .element()
+        .closest("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      expect(codes).toHaveLength(3);
+      finalExchange.resolve(new Response(null, { status: 204 }));
       await expect.element(dialog).not.toBeInTheDocument();
       expect(codes).toEqual([
         { state: "test-state-1", code: "bad-code" },
