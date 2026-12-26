@@ -41,6 +41,7 @@ import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -3902,6 +3903,155 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           (i) => i.type === "assistant_message" && i.text === "The screenshot is at shots/home.png",
         );
         assert.equal(answer?.type === "assistant_message" ? answer.phase : null, "final_answer");
+      }),
+  );
+
+  it.effect(
+    "recovers nested Code Mode voice_speak results with cutoff progress and deduplicates returned payloads",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const firstInput = { text: "Checking the logs now.", afterMessageId: "msg-1" };
+        const firstSpoken = {
+          status: "completed" as const,
+          text: firstInput.text,
+          heardCount: 1,
+          totalSentences: 1,
+          cutoffCharIndex: firstInput.text.length,
+        };
+        const secondInput = {
+          text: "First sentence. Second sentence.",
+          afterMessageId: "msg-1",
+        };
+        const secondSpoken = {
+          status: "interrupted" as const,
+          text: secondInput.text,
+          heardCount: 1,
+          totalSentences: 2,
+          cutoffCharIndex: "First sentence.".length,
+          interruptReason: "barge_in" as const,
+        };
+        const blockedInput = { text: "Stale message.", afterMessageId: "msg-0" };
+        const returnedInput = { text: "Done checking.", afterMessageId: "msg-2" };
+        const returnedSpoken = {
+          status: "completed" as const,
+          text: returnedInput.text,
+          heardCount: 1,
+          totalSentences: 1,
+          cutoffCharIndex: returnedInput.text.length,
+        };
+        const midNote = "Summary note";
+        yield* mcp.recordToolResult(threadId, "voice_speak", firstInput, {
+          spokenMessage: firstSpoken,
+        });
+        yield* mcp.recordToolResult(threadId, "voice_speak", secondInput, {
+          spokenMessage: secondSpoken,
+        });
+        yield* mcp.recordToolResult(threadId, "voice_speak", blockedInput, { isError: true });
+        yield* mcp.recordToolResult(
+          threadId,
+          "send_to_user",
+          { message: midNote },
+          { sentMessage: midNote },
+        );
+        yield* mcp.recordToolResult(threadId, "voice_speak", returnedInput, {
+          spokenMessage: returnedSpoken,
+        });
+        const tc = (tool: string, input: Record<string, unknown>) => ({
+          tool,
+          status: "completed",
+          input,
+        });
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-execute-speak-unreturned",
+            "execute",
+            { code: "<script>" },
+            [{ type: "text", text: "done" }],
+            {
+              toolCalls: [
+                tc(`${server}.voice_speak`, firstInput),
+                tc(`${server}.voice_speak`, blockedInput),
+                tc("t3-code-thread_other.voice_speak", secondInput),
+                tc(`${server}.voice_speak`, secondInput),
+              ],
+              truncated: false,
+            },
+            true,
+          ),
+          ...toolOk(
+            "call-execute-speak-returned",
+            "execute",
+            { code: "<script>" },
+            [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  content: [
+                    {
+                      type: "text",
+                      text: JSON.stringify({ spokenMessage: returnedSpoken, note: "keep" }),
+                    },
+                  ],
+                  structuredContent: { spokenMessage: returnedSpoken },
+                }),
+              },
+              { type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" },
+            ],
+            {
+              toolCalls: [
+                tc(`${server}.send_to_user`, { message: midNote }),
+                tc(`${server}.voice_speak`, returnedInput),
+              ],
+              truncated: false,
+            },
+            true,
+          ),
+          execOk(),
+        ]);
+        yield* thread.turn("hi");
+        const dyn = harness
+          .eventsOf("turn_item.updated")
+          .map((e) => e.turnItem)
+          .filter((i) => i.type === "dynamic_tool");
+        assert.deepEqual(
+          dyn.flatMap((i) => {
+            const spoken = spokenMessageFromToolItem(i);
+            return spoken ? [spoken] : [];
+          }),
+          [firstSpoken, secondSpoken, returnedSpoken],
+        );
+        assert.deepEqual(
+          dyn.flatMap((i) => {
+            const sent = sentMessageFromToolItem(i);
+            return sent ? [sent] : [];
+          }),
+          [midNote],
+        );
+        const recoveredOrder = dyn
+          .filter((i) => i.status === "completed")
+          .flatMap((i) => {
+            const sent = sentMessageFromToolItem(i);
+            if (sent !== undefined) return [`sent:${sent}`];
+            const spoken = spokenMessageFromToolItem(i);
+            if (spoken !== undefined) return [`spoken:${spoken.text}`];
+            return [];
+          });
+        assert.deepEqual(recoveredOrder, [
+          `spoken:${firstSpoken.text}`,
+          `spoken:${secondSpoken.text}`,
+          `sent:${midNote}`,
+          `spoken:${returnedSpoken.text}`,
+        ]);
+        const execReturned = dyn.findLast((i) => i.toolName === "execute");
+        assert.deepEqual(toolOutputImages(execReturned?.output), [
+          { mimeType: "image/png", data: "iVBORw0KGgo=" },
+        ]);
+        assert.include(JSON.stringify(execReturned?.output), "keep");
       }),
   );
 
