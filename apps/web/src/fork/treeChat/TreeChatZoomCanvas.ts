@@ -220,17 +220,16 @@ export function drawTreeChatZoomCanvas(input: {
   const isNodeDimmed = (nodeId: TreeNodeId): boolean =>
     hideResolved && !pinnedUnreadIds.has(nodeId) && getTreeChatNodeDoneState(doneById, nodeId).done;
 
-  // Draw edges in exact world coordinates so multi-parent DAG routes match the SVG stage.
   ctx.save();
   ctx.translate(camera.x, camera.y);
   ctx.scale(z, z);
   ctx.strokeStyle = palette.edge;
   ctx.lineWidth = Math.max(1, Math.min(1.6, z * 1.45)) / Math.max(0.001, z);
   for (const edge of layout.edges) {
-    const sMinX = camera.x + edge.minX * z;
-    const sMaxX = camera.x + edge.maxX * z;
-    const sMinY = camera.y + edge.minY * z;
-    const sMaxY = camera.y + edge.maxY * z;
+    const sMinX = camera.x + Math.min(edge.x1, edge.x2) * z;
+    const sMaxX = camera.x + Math.max(edge.x1, edge.x2) * z;
+    const sMinY = camera.y + Math.min(edge.y1, edge.y2) * z;
+    const sMaxY = camera.y + Math.max(edge.y1, edge.y2) * z;
     if (sMaxX < -40 || sMinX > width + 40 || sMaxY < -40 || sMinY > height + 40) {
       continue;
     }
