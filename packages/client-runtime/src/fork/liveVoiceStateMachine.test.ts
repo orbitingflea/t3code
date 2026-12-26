@@ -134,7 +134,8 @@ describe("LiveVoiceStateMachine", () => {
 
     // Mute sends >= 500 ms buffered speech and ignores subsequent frames until unmuted.
     pushMany(fsm, 20, 0.9, 0.4);
-    const muteActions = fsm.setMuted(true);
+    fsm.beginMute();
+    const muteActions = fsm.finishMute();
     expect(muteActions).toHaveLength(1);
     expect(muteActions[0]!.type).toBe("send");
     if (muteActions[0]!.type === "send") {
@@ -144,7 +145,7 @@ describe("LiveVoiceStateMachine", () => {
     expect(pushMany(fsm, 30, 0.95, 0.9)).toEqual([]);
 
     // Unmute, speak, then Esc -> draft.
-    expect(fsm.setMuted(false)).toEqual([]);
+    fsm.unmute();
     pushMany(fsm, 20, 0.9, 0.3);
     const draftActions = fsm.cancelToDraft();
     expect(draftActions).toHaveLength(1);
@@ -194,7 +195,7 @@ describe("LiveVoiceStateMachine", () => {
 
     expect(pushMany(fsm, 375, 0.9, 0.31)).toEqual([]);
     expect(pushMany(fsm, 8, 0.05, 0.02)).toEqual([]);
-    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+    expect(fsm.getSnapshot().activeUtteranceId).toBeNull();
 
     const firstEarly = pushMany(fsm, 1, 0.9, 0.62);
     expect(firstEarly).toHaveLength(1);
@@ -207,7 +208,7 @@ describe("LiveVoiceStateMachine", () => {
       expect(firstEarly[0]!.pcm?.[0]).toBeCloseTo(0.31, 5);
     }
     expect(fsm.getSnapshot().phase).toBe("speaking");
-    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(true);
+    expect(fsm.getSnapshot().activeUtteranceId).toBe("sess-1");
 
     expect(pushMany(fsm, 300, 0.9, 0.62)).toEqual([]);
     expect(pushMany(fsm, 8, 0.05, 0.03)).toEqual([]);
@@ -249,7 +250,7 @@ describe("LiveVoiceStateMachine", () => {
       expect(finalActions[0]!.durationMs).toBe(0);
     }
     expect(fsm.getSnapshot().phase).toBe("listening");
-    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+    expect(fsm.getSnapshot().activeUtteranceId).toBeNull();
 
     expect(pushMany(fsm, 375, 0.9, 0.21)).toEqual([]);
     expect(pushMany(fsm, 8, 0.05, 0.04)).toEqual([]);
@@ -306,7 +307,8 @@ describe("LiveVoiceStateMachine", () => {
     const earlyOnResume = pushMany(fsm, 1, 0.9, 0.7);
     expect(earlyOnResume).toHaveLength(1);
     expect(fsm.resolvePauseCheck(checkId, { kind: "result", complete: true })).toEqual([]);
-    const muteFinal = fsm.setMuted(true);
+    fsm.beginMute();
+    const muteFinal = fsm.finishMute();
     expect(muteFinal).toHaveLength(1);
     if (muteFinal[0]!.type === "send") {
       expect(muteFinal[0]!.reason).toBe("mute");
@@ -315,7 +317,7 @@ describe("LiveVoiceStateMachine", () => {
       expect(muteFinal[0]!.pcm).toBeNull();
     }
 
-    expect(fsm.setMuted(false)).toEqual([]);
+    fsm.unmute();
     expect(pushMany(fsm, 380, 0.9, 0.2)).toEqual([]);
     expect(pushMany(fsm, 8, 0.05, 0.01)).toEqual([]);
     const earlyBeforeEsc = pushMany(fsm, 1, 0.9, 0.9);
@@ -328,7 +330,7 @@ describe("LiveVoiceStateMachine", () => {
     expect(drafted).toHaveLength(1);
     expect(drafted[0]!.type).toBe("draft");
     expect(fsm.getSnapshot().phase).toBe("listening");
-    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+    expect(fsm.getSnapshot().activeUtteranceId).toBeNull();
 
     expect(pushMany(fsm, 380, 0.9, 0.25)).toEqual([]);
     expect(pushMany(fsm, 8, 0.05, 0.01)).toEqual([]);
@@ -355,7 +357,7 @@ describe("LiveVoiceStateMachine", () => {
     expect(fsm.isPendingMute()).toBe(true);
     expect(fsm.getSnapshot()).toMatchObject({ muted: true, phase: "speaking" });
 
-    expect(fsm.setMuted(false)).toEqual([]);
+    fsm.unmute();
     expect(fsm.isPendingMute()).toBe(true);
     expect(fsm.getSnapshot()).toMatchObject({ muted: false, phase: "speaking" });
 
@@ -371,7 +373,7 @@ describe("LiveVoiceStateMachine", () => {
 
     expect(pushMany(fsm, 20, 0.9, 0.3)).toEqual([]);
     fsm.beginMute();
-    expect(fsm.setMuted(false)).toEqual([]);
+    fsm.unmute();
     fsm.beginMute();
     expect(fsm.getSnapshot().muted).toBe(true);
 
@@ -421,6 +423,6 @@ describe("LiveVoiceStateMachine", () => {
       chunkRole: "final",
       utteranceId: "sess-1",
     });
-    expect(fsm.getSnapshot().hasDispatchedEarlyChunk).toBe(false);
+    expect(fsm.getSnapshot().activeUtteranceId).toBeNull();
   });
 });

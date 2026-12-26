@@ -17,8 +17,6 @@ export type SpokenCallPlaybackStatus = "idle" | "synthesizing" | "speaking";
 export interface SpokenCallPlaybackSnapshot {
   readonly status: SpokenCallPlaybackStatus;
   readonly usesSystemVoice: boolean;
-  readonly queuedCount: number;
-  readonly error: string | null;
 }
 
 export interface SpokenCallPlaybackReport {
@@ -56,7 +54,6 @@ interface QueuedChunk {
 interface PrefetchedPlayback {
   readonly chunkId: number;
   readonly settingsKey: string;
-  readonly usesSystemVoice: boolean;
   readonly abort: AbortController;
   readonly promise: Promise<SpokenCallSpeechPlayback>;
 }
@@ -72,8 +69,6 @@ interface ActiveUtterance {
 const IDLE_PLAYBACK_SNAPSHOT: SpokenCallPlaybackSnapshot = {
   status: "idle",
   usesSystemVoice: false,
-  queuedCount: 0,
-  error: null,
 };
 
 function settingsCacheKey(settings: SpokenCallSpeechSettings): string {
@@ -278,7 +273,6 @@ export class SpokenCallPlaybackController {
     this.prefetched = {
       chunkId: next.id,
       settingsKey: settingsCacheKey(settings),
-      usesSystemVoice: false,
       abort,
       promise,
     };
@@ -295,13 +289,11 @@ export class SpokenCallPlaybackController {
         this.activeChunk = current;
         const settings = this.deps.getSettings();
         const currentKey = settingsCacheKey(settings);
-        let usesSystemVoice = settings.provider === "system";
+        const usesSystemVoice = settings.provider === "system";
 
         this.publish({
           status: "synthesizing",
           usesSystemVoice,
-          queuedCount: this.queue.length,
-          error: null,
         });
 
         let playback: SpokenCallSpeechPlayback;
@@ -313,7 +305,6 @@ export class SpokenCallPlaybackController {
           ) {
             const prefetched = this.prefetched;
             this.prefetched = null;
-            usesSystemVoice = prefetched.usesSystemVoice;
             this.activeAbort = prefetched.abort;
             playback = await prefetched.promise;
           } else {
@@ -332,12 +323,7 @@ export class SpokenCallPlaybackController {
           this.activeAbort = null;
           this.queue.length = 0;
           this.discardPrefetch();
-          this.publish({
-            status: "idle",
-            usesSystemVoice: false,
-            queuedCount: 0,
-            error: message,
-          });
+          this.publish(IDLE_PLAYBACK_SNAPSHOT);
           this.deps.onError?.(message);
           break;
         }
@@ -359,8 +345,6 @@ export class SpokenCallPlaybackController {
           this.publish({
             status: playing ? "speaking" : "synthesizing",
             usesSystemVoice,
-            queuedCount: this.queue.length,
-            error: null,
           });
         });
 
@@ -375,8 +359,6 @@ export class SpokenCallPlaybackController {
             this.publish({
               status: "speaking",
               usesSystemVoice,
-              queuedCount: this.queue.length,
-              error: null,
             });
           }
           if (this.disposed || runEpoch !== this.epoch) return;
@@ -397,12 +379,7 @@ export class SpokenCallPlaybackController {
           this.queue.length = 0;
           this.discardPrefetch();
           this.deps.onError?.(message);
-          this.publish({
-            status: "idle",
-            usesSystemVoice: false,
-            queuedCount: 0,
-            error: message,
-          });
+          this.publish(IDLE_PLAYBACK_SNAPSHOT);
           break;
         } finally {
           playStarted = false;
@@ -431,12 +408,7 @@ export class SpokenCallPlaybackController {
         }
       }
       if (!this.disposed && runEpoch === this.epoch && this.queue.length === 0) {
-        this.publish({
-          status: "idle",
-          usesSystemVoice: false,
-          queuedCount: 0,
-          error: this.snapshot.error,
-        });
+        this.publish(IDLE_PLAYBACK_SNAPSHOT);
       }
     }
   }
@@ -444,9 +416,7 @@ export class SpokenCallPlaybackController {
   private publish(next: SpokenCallPlaybackSnapshot): void {
     if (
       this.snapshot.status === next.status &&
-      this.snapshot.usesSystemVoice === next.usesSystemVoice &&
-      this.snapshot.queuedCount === next.queuedCount &&
-      this.snapshot.error === next.error
+      this.snapshot.usesSystemVoice === next.usesSystemVoice
     ) {
       return;
     }

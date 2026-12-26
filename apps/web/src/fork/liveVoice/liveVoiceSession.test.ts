@@ -580,8 +580,6 @@ describe("LiveVoiceSessionController", () => {
         | ((snapshot: {
             readonly status: "idle" | "synthesizing" | "speaking";
             readonly usesSystemVoice: boolean;
-            readonly queuedCount: number;
-            readonly error: string | null;
           }) => void)
         | null;
     } = { playbackState: null };
@@ -590,7 +588,6 @@ describe("LiveVoiceSessionController", () => {
     const pendingFlushes: Array<() => void> = [];
 
     const h = createHarness({
-      micGateTailMs: 0,
       connectSpokenCall: () => ({
         setUserSpeaking: () => {},
         reportPlayback: () => {},
@@ -647,18 +644,17 @@ describe("LiveVoiceSessionController", () => {
       callbacks.playbackState?.({
         status: "speaking",
         usesSystemVoice: true,
-        queuedCount: 0,
-        error: null,
       });
       h.controller.toggleMute();
       h.controller.toggleMute();
       const resetsBeforeGateRelease = vadResets;
+      vi.useFakeTimers();
       callbacks.playbackState?.({
         status: "idle",
         usesSystemVoice: false,
-        queuedCount: 0,
-        error: null,
       });
+      vi.advanceTimersByTime(150);
+      vi.useRealTimers();
       expect(h.captureStarts()).toBe(2);
       expect(vadResets).toBe(resetsBeforeGateRelease);
       h.controller.toggleMute();
@@ -669,6 +665,7 @@ describe("LiveVoiceSessionController", () => {
       expect(h.controller.getSnapshot().phase).toBe("muted");
       expect(h.captureStarts()).toBe(2);
     } finally {
+      vi.useRealTimers();
       autoResolveFlush = true;
       for (const settle of pendingFlushes.splice(0)) settle();
       await h.controller.hangUp();
@@ -1082,8 +1079,6 @@ describe("LiveVoiceSessionController", () => {
         | ((snapshot: {
             readonly status: "idle" | "synthesizing" | "speaking";
             readonly usesSystemVoice: boolean;
-            readonly queuedCount: number;
-            readonly error: string | null;
           }) => void)
         | null;
       onPlay:
@@ -1150,7 +1145,6 @@ describe("LiveVoiceSessionController", () => {
           dispose: () => {},
         };
       },
-      micGateTailMs: 0,
     });
 
     const target = makeTarget("thread-spoken");
@@ -1174,8 +1168,6 @@ describe("LiveVoiceSessionController", () => {
     callbacks.playbackState?.({
       status: "speaking",
       usesSystemVoice: false,
-      queuedCount: 0,
-      error: null,
     });
     expect(h.controller.getSnapshot().assistantPlayback).toBe("speaking");
 
@@ -1212,8 +1204,6 @@ describe("LiveVoiceSessionController", () => {
     callbacks.playbackState?.({
       status: "speaking",
       usesSystemVoice: false,
-      queuedCount: 0,
-      error: null,
     });
     h.emitSpeech(10, 0.9);
     expect(interrupts).toBe(2);
@@ -1226,8 +1216,6 @@ describe("LiveVoiceSessionController", () => {
     callbacks.playbackState?.({
       status: "speaking",
       usesSystemVoice: true,
-      queuedCount: 0,
-      error: null,
     });
     expect(h.controller.stopAssistantPlayback()).toBe(true);
     expect(h.controller.getSnapshot().phase).toBe("listening");
@@ -1240,8 +1228,6 @@ describe("LiveVoiceSessionController", () => {
     callbacks.playbackState?.({
       status: "synthesizing",
       usesSystemVoice: false,
-      queuedCount: 0,
-      error: null,
     });
     expect(h.capturePauses()).toBe(pausesBefore);
 
@@ -1249,8 +1235,6 @@ describe("LiveVoiceSessionController", () => {
     callbacks.playbackState?.({
       status: "speaking",
       usesSystemVoice: false,
-      queuedCount: 0,
-      error: null,
     });
     expect(h.capturePauses()).toBe(pausesBefore);
 
@@ -1258,9 +1242,16 @@ describe("LiveVoiceSessionController", () => {
     h.controller.notifySpeechSettingsChanged();
     expect(h.capturePauses()).toBe(pausesBefore + 1);
 
-    pauseMicWhileSpeaking = false;
-    h.controller.notifySpeechSettingsChanged();
-    expect(h.captureStarts()).toBe(startsBefore + 1);
+    vi.useFakeTimers();
+    try {
+      pauseMicWhileSpeaking = false;
+      h.controller.notifySpeechSettingsChanged();
+      expect(h.captureStarts()).toBe(startsBefore);
+      vi.advanceTimersByTime(150);
+      expect(h.captureStarts()).toBe(startsBefore + 1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     await h.controller.hangUp();
     expect(h.controller.getSnapshot().phase).toBe("idle");

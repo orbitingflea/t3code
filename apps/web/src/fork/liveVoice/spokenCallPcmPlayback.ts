@@ -145,13 +145,8 @@ function createStreamingPcmPlayback(input: {
       setPlaying(activeSources.size > 0 && context.state === "running");
   };
 
-  const setContextListener = (listen: boolean) => {
-    const fn = listen ? context.addEventListener : context.removeEventListener;
-    if (typeof fn === "function") fn.call(context, "statechange", syncPcmPlaying);
-  };
-
   const cleanupPlayback = () => {
-    setContextListener(false);
+    context.removeEventListener("statechange", syncPcmPlaying);
     pendingContinuation?.abort(false);
   };
 
@@ -251,7 +246,7 @@ function createStreamingPcmPlayback(input: {
       if (pendingContinuation !== pending) return;
       clearTimeout(timer);
       pendingContinuation = null;
-      setContextListener(false);
+      context.removeEventListener("statechange", syncPcmPlaying);
       continuation = { audio, from };
       setPlaying(audioPlaying);
       audio.finished.then(resolveFinished, rejectFinished);
@@ -337,7 +332,7 @@ function createStreamingPcmPlayback(input: {
         await Promise.race([resuming, finished.promise]);
       }
       if (stopped || settled) return;
-      setContextListener(true);
+      context.addEventListener("statechange", syncPcmPlaying);
       started = true;
       flushScheduled();
       maybeFinish();
