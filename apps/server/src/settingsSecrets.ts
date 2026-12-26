@@ -299,7 +299,7 @@ const destination = (url: unknown, normalize?: (value: string) => string | null)
   if (url === undefined || url === null) return "";
   if (typeof url !== "string") return url;
   const trimmed = url.trim();
-  if (normalize) return normalize(url) ?? trimmed;
+  if (normalize) return normalize(trimmed) ?? trimmed;
   if (!URL.canParse(trimmed)) return trimmed;
   const parsed = new URL(trimmed);
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");

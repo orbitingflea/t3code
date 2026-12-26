@@ -1388,7 +1388,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "bitbucket-data-center": { serverUrl: "bitbucket.test/bb", accessToken: "saved-fixture" },
         },
       });
-      for (const serverUrl of ["bitbucket.test/bb/", saved.bitbucketUrl]) {
+      for (const serverUrl of [
+        "bitbucket.test/bb/",
+        saved.bitbucketUrl,
+        `${saved.bitbucketUrl}\u00a0`,
+      ]) {
         const equivalent = yield* service.updateSettings({
           sourceControlHosts: { "bitbucket-data-center": { serverUrl } },
         });
