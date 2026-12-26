@@ -2327,6 +2327,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("notification"),
       ...OrchestrationV2Notification.fields,
       detailTruncated: Schema.optional(Schema.Boolean),
+      steerDropped: Schema.optional(Schema.Literal(true)),
     }),
     Schema.Struct({
       ...base,
@@ -2347,6 +2348,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       attachments: Schema.Array(ChatAttachment),
       voiceTranscripts: OrchestrationV2ConversationMessage.fields.voiceTranscripts,
       modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
+      steerDropped: Schema.optional(Schema.Literal(true)),
     }),
     Schema.Struct({
       ...base,

@@ -913,24 +913,28 @@ export const layer: Layer.Layer<
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
-                (item.status !== "pending" && item.status !== "completed") ||
-                // One the provider dropped unread stays pending so it is requeued.
-                (input.event.status === "cancelled" && isUnreadSteer(item))
+                (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
               }
+              const droppedUnread = input.event.status === "cancelled" && isUnreadSteer(item);
+              if (droppedUnread ? item.steerDropped === true : item.status === input.event.status) {
+                return [];
+              }
               const occurredAt = yield* DateTime.now;
+              const { steerDropped: _, ...baseItem } = item;
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-                  payload: {
-                    ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
-                    updatedAt: occurredAt,
-                  },
+                  payload: droppedUnread
+                    ? { ...baseItem, steerDropped: true as const, updatedAt: occurredAt }
+                    : {
+                        ...baseItem,
+                        status: input.event.status,
+                        completedAt: input.event.status === "pending" ? null : occurredAt,
+                        updatedAt: occurredAt,
+                      },
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,
