@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { connectionStatusText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import type { WorkspaceEnvironment } from "@t3tools/client-runtime/state/workspace";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -21,7 +23,7 @@ import { useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -58,6 +60,21 @@ const NOTHING: Record<WorkflowListTab, string> = {
 };
 
 const TAB_ORDER: ReadonlyArray<WorkflowListTab> = ["needs-you", "running", "all"];
+
+function approvalNotice(environment: WorkspaceEnvironment, resolve: MessageResolver): string {
+  return connectionStatusText(
+    {
+      phase: "reconnecting",
+      error: environment.connectionError,
+      ...(environment.i18nConnectionError === undefined
+        ? {}
+        : { i18nError: environment.i18nConnectionError }),
+      traceId: environment.connectionErrorTraceId,
+      awaitingApproval: true,
+    },
+    resolve,
+  );
+}
 
 const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
   snapshots.map((snapshot) => ({
@@ -321,8 +338,23 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
+  const awaitingApproval = sections.flatMap(({ environment }) => {
+    if (environment.awaitingApproval !== true) return [];
+    const notice = approvalNotice(environment, m);
+    return [
+      {
+        environmentId: environment.environmentId,
+        text: environments.length > 1 ? `${environment.environmentLabel}: ${notice}` : notice,
+      },
+    ];
+  });
   const settled = sections.every(({ environment, snapshot, error }) => {
-    if (snapshot !== null || error !== null || leftOut.has(environment.environmentId)) {
+    if (
+      snapshot !== null ||
+      error !== null ||
+      environment.awaitingApproval === true ||
+      leftOut.has(environment.environmentId)
+    ) {
       return true;
     }
     return (
@@ -353,23 +385,45 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
     void savePreferences({ workflowQuestionKind: next });
   };
 
+  const noRunsMessage = (
+    <ListMessage
+      icon="point.3.connected.trianglepath.dotted"
+      title={m(msg("No workflow runs yet"))}
+      detail={m(
+        msg(
+          "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
+        ),
+      )}
+    />
+  );
+  const showStandaloneEmpty =
+    withRuns.length === 0 &&
+    settled &&
+    !hasError &&
+    (!hasSnapshot || awaitingApproval.length === 0);
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
-      {withRuns.length === 0 && settled && !hasError ? (
-        <ListMessage
-          icon="point.3.connected.trianglepath.dotted"
-          title={hasSnapshot ? m(msg("No workflow runs yet")) : m(msg("No environment connected"))}
-          detail={
-            hasSnapshot
-              ? m(
-                  msg(
-                    "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
-                  ),
-                )
-              : m(msg("Connect an environment to see its workflow runs."))
-          }
-        />
+      {showStandaloneEmpty ? (
+        hasSnapshot ? (
+          noRunsMessage
+        ) : awaitingApproval.length > 0 ? (
+          <ListMessage
+            icon="point.3.connected.trianglepath.dotted"
+            title={connectionStatusTitle(
+              { phase: "reconnecting", error: null, traceId: null, awaitingApproval: true },
+              m,
+            )}
+            detail={awaitingApproval.map((entry) => entry.text).join("\n")}
+          />
+        ) : (
+          <ListMessage
+            icon="point.3.connected.trianglepath.dotted"
+            title={m(msg("No environment connected"))}
+            detail={m(msg("Connect an environment to see its workflow runs."))}
+          />
+        )
       ) : (
         <ScrollPage paddingBottom={listBottomPadding}>
           {sections.flatMap(({ environment, snapshot, error }) =>
@@ -387,6 +441,17 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
                 ]
               : [],
           )}
+          {awaitingApproval.map(({ environmentId, text }) => (
+            <Text
+              key={`approval:${environmentId}`}
+              fontSize={13}
+              color={theme.warningForeground}
+              numberOfLines={0}
+              layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 6 }}
+            >
+              {text}
+            </Text>
+          ))}
           {withRuns.length > 0 ? (
             <>
               <View
@@ -445,6 +510,8 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
                 />
               ))}
             </>
+          ) : settled && !hasError && hasSnapshot ? (
+            noRunsMessage
           ) : null}
         </ScrollPage>
       )}
