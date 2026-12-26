@@ -25,7 +25,10 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
-import { definition as bitbucketDataCenterDefinition } from "@t3tools/source-control-bitbucket-data-center/shared/definition";
+import {
+  definition as bitbucketDataCenterDefinition,
+  normalizeBaseUrl as bitbucketBaseUrl,
+} from "@t3tools/source-control-bitbucket-data-center/shared/definition";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -292,10 +295,11 @@ export function withoutRemovedSecretProviderReferences(
 }
 
 /** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
-const destination = (url: unknown) => {
+const destination = (url: unknown, normalize?: (value: string) => string | null) => {
   if (url === undefined || url === null) return "";
   if (typeof url !== "string") return url;
   const trimmed = url.trim();
+  if (normalize) return normalize(url) ?? trimmed;
   if (!URL.canParse(trimmed)) return trimmed;
   const parsed = new URL(trimmed);
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
@@ -306,11 +310,6 @@ const destination = (url: unknown) => {
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
 ]);
-
-/** Per source-control host kind, the settings field holding a secret and the one naming where it is sent. */
-const sourceControlHostSecretDestinations = new Map<string, readonly [secret: string, url: string]>(
-  [[bitbucketDataCenterDefinition.kind, ["accessToken", "serverUrl"]]],
-);
 
 /**
  * `next` with a kept secret cleared when the address it is sent to changed: a saved secret goes
@@ -331,14 +330,18 @@ export function withoutRedirectedSecrets(
     previous: object | null | undefined,
     secret: string,
     url: string,
-    options?: { readonly allowInitialUrl?: boolean },
+    options?: {
+      readonly allowInitialUrl?: boolean;
+      readonly normalize?: (value: string) => string | null;
+    },
   ): T => {
     if (previous === null || previous === undefined) return entry;
     const fields = entry as Readonly<Record<string, unknown>>;
     const saved = previous as Readonly<Record<string, unknown>>;
-    const previousDestination = destination(saved[url]);
+    const previousDestination = destination(saved[url], options?.normalize);
     if (options?.allowInitialUrl && previousDestination === "") return entry;
-    return previousDestination !== destination(fields[url]) && kept(fields[secret], saved[secret])
+    return previousDestination !== destination(fields[url], options?.normalize) &&
+      kept(fields[secret], saved[secret])
       ? { ...entry, [secret]: "" }
       : entry;
   };
@@ -361,17 +364,15 @@ export function withoutRedirectedSecrets(
       }),
     ) as ServerSettings["providerInstances"],
     sourceControlHosts: Object.fromEntries(
-      Object.entries(next.sourceControlHosts).map(([kind, fields]) => {
-        const destinationFields = sourceControlHostSecretDestinations.get(kind);
-        return [
-          kind,
-          destinationFields !== undefined
-            ? rebound(fields, current.sourceControlHosts[kind], ...destinationFields, {
-                allowInitialUrl: true,
-              })
-            : fields,
-        ];
-      }),
+      Object.entries(next.sourceControlHosts).map(([kind, fields]) => [
+        kind,
+        kind === bitbucketDataCenterDefinition.kind
+          ? rebound(fields, current.sourceControlHosts[kind], "accessToken", "serverUrl", {
+              allowInitialUrl: true,
+              normalize: bitbucketBaseUrl,
+            })
+          : fields,
+      ]),
     ) as ServerSettings["sourceControlHosts"],
     usageLimitSources: Object.fromEntries(
       Object.entries(next.usageLimitSources).map(([id, source]) => [
