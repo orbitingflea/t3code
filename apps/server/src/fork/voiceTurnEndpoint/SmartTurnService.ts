@@ -14,7 +14,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as SpeechModelStore from "../../speech/SpeechModelStore.ts";
-import { loadSmartTurnRuntime } from "./smartTurnRuntime.ts";
+import { loadSmartTurnRuntime, type SmartTurnRuntime } from "./smartTurnRuntime.ts";
 import { computeWhisperLogMelFeatures } from "./whisperLogMel.ts";
 
 export const SMART_TURN_V3_MODEL: SpeechModelStore.ModelFile = {
@@ -79,7 +79,6 @@ export class SmartTurnService extends Context.Service<
 interface SmartTurnServiceOptions {
   readonly model?: SpeechModelStore.ModelFile;
   readonly vadModel?: SpeechModelStore.ModelFile;
-  readonly baseUrl?: string;
   readonly downloadTimeout?: Duration.Input;
 }
 
@@ -92,7 +91,6 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
   const store = yield* SpeechModelStore.SpeechModelStore;
   const fs = yield* FileSystem.FileSystem;
   const scope = yield* Effect.scope;
-  const baseUrl = options.baseUrl ?? import.meta.url;
   const downloadTimeout = options.downloadTimeout ?? DOWNLOAD_TIMEOUT;
   const predicting = yield* Semaphore.make(1);
 
@@ -108,10 +106,15 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
       Effect.mapError((cause) => new SmartTurnModelDownloadError({ model, cause })),
     );
 
-  const loadRuntime = Effect.gen(function* () {
+  interface RuntimeEntry {
+    readonly runtime: SmartTurnRuntime;
+    readonly reload: Effect.Effect<RuntimeEntry, SmartTurnError>;
+  }
+
+  const loadRuntime: Effect.Effect<RuntimeEntry, SmartTurnError> = Effect.gen(function* () {
     const modelPath = yield* download("smart-turn-v3", options.model ?? SMART_TURN_V3_MODEL);
     const runtime = yield* Effect.tryPromise({
-      try: (signal) => loadSmartTurnRuntime(modelPath, baseUrl, signal),
+      try: (signal) => loadSmartTurnRuntime(modelPath, import.meta.url, signal),
       catch: loadError,
     }).pipe(
       Effect.timeoutOrElse({
@@ -123,7 +126,12 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
       scope,
       Effect.promise(() => runtime.dispose().catch(() => undefined)),
     );
-    return runtime;
+    const reload = yield* Effect.cached(
+      Cache.invalidateWhen(runtimes, "shared", (entry) => entry.runtime === runtime).pipe(
+        Effect.andThen(Cache.get(runtimes, "shared")),
+      ),
+    );
+    return { runtime, reload };
   });
 
   // Concurrent callers share one attempt, so an outage fails them together instead of one by one.
@@ -131,20 +139,18 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
-  const runningRuntime = Cache.get(runtimes, "shared").pipe(
-    Effect.filterOrElse(
-      (runtime) => runtime.isRunning(),
-      (stopped) =>
-        Cache.invalidateWhen(runtimes, "shared", (cached) => cached === stopped).pipe(
-          Effect.andThen(Cache.get(runtimes, "shared")),
-        ),
-    ),
-  );
+  const ensureRunning = Effect.fn("SmartTurnService.ensureRunning")(function* (
+    entry: RuntimeEntry,
+  ) {
+    let current = entry;
+    while (!current.runtime.isRunning()) current = yield* current.reload;
+    return current;
+  });
+  const runningRuntime = Cache.get(runtimes, "shared").pipe(Effect.flatMap(ensureRunning));
 
-  // Nothing is kept after an attempt; the store verifies the file again for the next caller.
-  const vadDownloads = yield* Cache.makeWith(
-    (_key: "shared") => download("silero-vad", options.vadModel ?? SILERO_VAD_ONNX_MODEL),
-    { capacity: 1, timeToLive: () => Duration.zero },
+  const vadDownload = yield* Effect.cachedWithTTL(
+    download("silero-vad", options.vadModel ?? SILERO_VAD_ONNX_MODEL),
+    Duration.zero,
   );
 
   const prepare: SmartTurnService["Service"]["prepare"] = runningRuntime.pipe(
@@ -159,10 +165,9 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
       try: (signal) => computeWhisperLogMelFeatures(audio, signal),
       catch: inferError,
     });
-    // Waiting callers share one load here. The turn looks again, as the one before may have stopped it.
-    yield* runningRuntime;
-    const [elapsed, probability] = yield* runningRuntime.pipe(
-      Effect.flatMap((runtime) =>
+    const entry = yield* runningRuntime;
+    const [elapsed, probability] = yield* ensureRunning(entry).pipe(
+      Effect.flatMap(({ runtime }) =>
         Effect.tryPromise({ try: () => runtime.predict(features), catch: inferError }).pipe(
           Effect.timeoutOrElse({
             duration: INFERENCE_TIMEOUT,
@@ -186,10 +191,7 @@ const makeWithOptions = Effect.fn("SmartTurnService.make")(function* (
     };
   });
 
-  const readVadModel: SmartTurnService["Service"]["readVadModel"] = Cache.get(
-    vadDownloads,
-    "shared",
-  ).pipe(
+  const readVadModel: SmartTurnService["Service"]["readVadModel"] = vadDownload.pipe(
     Effect.flatMap((path) =>
       fs
         .readFile(path)
