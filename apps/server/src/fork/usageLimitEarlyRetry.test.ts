@@ -33,6 +33,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { makeRun } from "../../testkit/PersistenceFixtures.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -640,6 +641,236 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
           yield* orchestrator.dispatch(nextResume);
           const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
           postResetRun = runs.at(-1)!;
+        }
+      }),
+  );
+
+  it.effect(
+    "preserves per-thread auto-resume after upgrading with a pre-reset limit-resume backoff",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const start = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(start, { minutes: 60 }));
+
+        const seedUpgradeThread = (
+          suffix: string,
+          savedRecovery: "armed-resume" | "armed-parent" | "disarmed-resume",
+        ) =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`recovery:upgrade-backoff:${suffix}`);
+            const projectId = ProjectId.make(`recovery:project:upgrade-backoff:${suffix}`);
+            yield* seedProject({
+              projectId,
+              title: "Recovery project",
+              workspaceRoot: process.cwd(),
+              defaultModelSelection: modelSelection,
+              createdAt: DateTime.formatIso(start),
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`recovery:create:upgrade-backoff:${suffix}`),
+              threadId,
+              projectId,
+              title: "Upgraded limited thread",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const r0 = RunId.make(`run:upgrade-backoff:${suffix}:0`);
+            const r1 = RunId.make(`run:upgrade-backoff:${suffix}:1`);
+            const r2 = RunId.make(`run:upgrade-backoff:${suffix}:2`);
+            const r1At = DateTime.add(start, { minutes: 2 });
+            const r1Backoff = DateTime.formatIso(DateTime.add(r1At, { minutes: 2 }));
+            const r2At = DateTime.add(start, { minutes: 4 });
+            const r2Backoff = DateTime.formatIso(DateTime.add(r2At, { minutes: 5 }));
+            const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+            const makeFailedRun = (
+              id: RunId,
+              ordinal: number,
+              userMessageId: MessageId,
+              at: DateTime.Utc,
+              continuationOf?: RunId,
+            ) =>
+              makeRun(threadId, id, at, {
+                ordinal,
+                userMessageId,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                status: "failed",
+                startedAt: at,
+                completedAt: at,
+                ...(continuationOf === undefined
+                  ? {}
+                  : { usageLimitContinuationOfRunId: continuationOf }),
+              });
+            const makeErrorItem = (
+              runId: RunId,
+              ordinal: number,
+              at: DateTime.Utc,
+              itemResetAt: string | null,
+            ) => ({
+              id: TurnItemId.make(`error:upgrade-backoff:${suffix}:${ordinal}`),
+              type: "error" as const,
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "failed" as const,
+              title: "Usage limit reached",
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              failure: {
+                class: "usage_limit" as const,
+                message: "Plan limit reached.",
+                code: "usageLimitExceeded",
+                retryable: null,
+                resetAt: itemResetAt,
+              },
+            });
+            const limitRecovery =
+              savedRecovery === "armed-parent"
+                ? { runId: r1, resetAt: r1Backoff, autoResume: true, snooze: false }
+                : {
+                    runId: r2,
+                    resetAt: r2Backoff,
+                    autoResume: savedRecovery === "armed-resume",
+                    snooze: false,
+                  };
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:r0`),
+                  type: "run.created",
+                  threadId,
+                  runId: r0,
+                  occurredAt: start,
+                  payload: makeFailedRun(
+                    r0,
+                    1,
+                    MessageId.make(`user:upgrade-backoff:${suffix}`),
+                    start,
+                  ),
+                },
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:e0`),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: r0,
+                  occurredAt: start,
+                  payload: makeErrorItem(r0, 1, start, resetAt),
+                },
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:r1`),
+                  type: "run.created",
+                  threadId,
+                  runId: r1,
+                  occurredAt: r1At,
+                  payload: makeFailedRun(
+                    r1,
+                    2,
+                    MessageId.make(`limit-retry:0:${threadId}:${r0}`),
+                    r1At,
+                    r0,
+                  ),
+                },
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:e1`),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: r1,
+                  occurredAt: r1At,
+                  payload: makeErrorItem(r1, 2, r1At, null),
+                },
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:r2`),
+                  type: "run.created",
+                  threadId,
+                  runId: r2,
+                  occurredAt: r2At,
+                  payload: makeFailedRun(
+                    r2,
+                    3,
+                    MessageId.make(`limit-resume:${threadId}:${r1}`),
+                    r2At,
+                    r1,
+                  ),
+                },
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:e2`),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: r2,
+                  occurredAt: r2At,
+                  payload: makeErrorItem(r2, 3, r2At, null),
+                },
+                {
+                  id: EventId.make(`upgrade-backoff:${suffix}:meta`),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  occurredAt: r2At,
+                  payload: { ...thread, limitRecovery, updatedAt: r2At },
+                },
+              ],
+            });
+            return { threadId, r2 };
+          });
+
+        const armed = yield* seedUpgradeThread("armed", "armed-resume");
+        const unarmed = yield* seedUpgradeThread("unarmed", "armed-parent");
+        const disarmed = yield* seedUpgradeThread("disarmed", "disarmed-resume");
+
+        // Advance to +5m: still before the +9m old backoff and well before the +60m reset.
+        yield* TestClock.adjust("5 minutes");
+
+        const sweepFor = (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const currentNow = yield* DateTime.now;
+            const candidates = yield* projections.getLimitRecoveryCandidates({
+              now: currentNow,
+              autoResume: false,
+              snooze: false,
+              includePendingResumes: true,
+            });
+            const candidate = candidates.find((row) => row.id === threadId);
+            return candidate === undefined
+              ? null
+              : earlyLimitRecoveryCommand(candidate, false, DateTime.toEpochMillis(currentNow));
+          });
+
+        assert.isNull(yield* sweepFor(disarmed.threadId));
+
+        for (const entry of [armed, unarmed]) {
+          const rearm = yield* sweepFor(entry.threadId);
+          assert(rearm?.type === "thread.metadata.update" && rearm.limitRecovery != null);
+          assert.equal(rearm.limitRecovery.runId, entry.r2);
+          assert.equal(rearm.limitRecovery.resetAt, resetAt);
+          assert.isTrue(rearm.limitRecovery.autoResume);
+          yield* orchestrator.autoArmLimitRecovery({
+            commandId: rearm.commandId,
+            threadId: entry.threadId,
+            limitRecovery: rearm.limitRecovery,
+          });
+        }
+
+        // After re-arming with the inherited +60m reset, normal early retry resumes at +6m (+2m after r2).
+        yield* TestClock.adjust("1 minute");
+        for (const entry of [armed, unarmed]) {
+          const retry = yield* sweepFor(entry.threadId);
+          assert(retry?.type === "message.dispatch");
+          assert.isTrue(retry.messageId.startsWith("limit-retry:0:"));
+          yield* orchestrator.dispatch(retry);
         }
       }),
   );

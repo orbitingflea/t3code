@@ -284,6 +284,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly latestRunMessageId?: MessageId;
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
+  /** Set when `usageLimitResetAt` is a post-reset refusal backoff rather than a future reset. */
+  readonly refusedContinuationBackoff?: boolean;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -7906,6 +7908,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (summary.lastErrorClass !== "usage_limit") continue;
           let usageLimitResetAt = summary.usageLimitResetAt;
           let refusedSource: string | null = null;
+          let refusedBackoff = false;
           if (
             !options.activeLimitsOnly &&
             row.has_own_later_reset === 0 &&
@@ -7923,27 +7926,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const armedForRun =
               recovery?.runId === row.run_id && recovery.resetAt === resolved.resetAt;
             if (!armedForRun) {
-              const carriesEarlyRetry =
-                recovery?.autoResume === true && row.user_message_id.startsWith("limit-retry:");
-              const carriesRefusedContinuation =
-                resolved.refusedContinuation &&
+              const carriesPerThreadResume =
                 recovery?.autoResume === true &&
-                recovery.runId === row.continuation_of_run_id;
+                (recovery.runId === row.run_id ||
+                  recovery.runId === row.continuation_of_run_id ||
+                  row.user_message_id.startsWith("limit-retry:"));
               const canSnooze =
                 options.snooze &&
                 !resolved.refusedContinuation &&
                 Date.parse(resolved.resetAt) > nowMs;
-              if (
-                !options.autoResume &&
-                !canSnooze &&
-                !carriesEarlyRetry &&
-                !carriesRefusedContinuation
-              ) {
+              if (!options.autoResume && !canSnooze && !carriesPerThreadResume) {
                 continue;
               }
             }
             usageLimitResetAt = resolved.resetAt;
-            refusedSource = resolved.refusedContinuation ? row.continuation_of_run_id : null;
+            refusedSource = row.continuation_of_run_id;
+            refusedBackoff = resolved.refusedContinuation;
           }
           candidates.push({
             id: thread.id,
@@ -7954,6 +7952,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ...(refusedSource === null
               ? {}
               : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
+            ...(refusedBackoff ? { refusedContinuationBackoff: true as const } : {}),
             latestRunId: RunId.make(row.run_id),
             latestRunMessageId: MessageId.make(row.user_message_id),
             ...(row.completed_at === null

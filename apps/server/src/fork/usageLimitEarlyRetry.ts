@@ -37,7 +37,7 @@ export function nextThreadRetry(thread: LimitedThread) {
   }
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   const base =
-    thread.refusedContinuationOfRunId !== undefined
+    thread.refusedContinuationBackoff === true
       ? { atMs: resetMs, kind: "limit-resume" }
       : nextRetry(
           thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
@@ -68,11 +68,12 @@ export function earlyLimitRecoveryCommand(
   const armed =
     recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt;
   if (!armed) {
-    // An early retry that hits the limit again keeps the thread's auto-resume choice.
+    // Keep a thread's auto-resume across early retries and when a resolved reset changes.
     const resume =
       autoResume ||
       (recovery?.autoResume === true &&
-        thread.latestRunMessageId?.startsWith("limit-retry:") === true);
+        (recovery.runId === thread.latestRunId ||
+          thread.latestRunMessageId?.startsWith("limit-retry:") === true));
     return limitRecoveryCommand(thread, resume, nowMs, snooze);
   }
   const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
