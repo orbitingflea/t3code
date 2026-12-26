@@ -245,6 +245,8 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
                 threadRef={threadRef}
                 isStreaming={false}
                 headingLevelOffset={3}
+                // Fork: agent text, so a plan's "1~2" keeps its tilde.
+                assistantReply
               />
             </AssistantCitationSource>
           ) : (

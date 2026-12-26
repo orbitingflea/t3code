@@ -2681,10 +2681,10 @@ export default function ChatView(props: ChatViewProps) {
       focusedOnBlur = doc.activeElement;
     };
     const onWindowFocus = () => {
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
       // Wait an extra frame after window focus so the composer treats focus as an expansion request.
-      frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
+        frame = view.requestAnimationFrame(() => {
           frame = null;
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           // Tab in from the browser toolbar focuses a new control; switching windows back
@@ -2705,7 +2705,7 @@ export default function ChatView(props: ChatViewProps) {
     return () => {
       view.removeEventListener("blur", onWindowBlur);
       view.removeEventListener("focus", onWindowFocus);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
     };
   }, [
     activeThread?.id,
@@ -4475,7 +4475,7 @@ export default function ChatView(props: ChatViewProps) {
               {...workspaceAreaProps(
                 "composer",
                 2,
-                showProviderSubagentBar ? "Subagent" : undefined,
+                showProviderSubagentBar ? gt`Subagent` : undefined,
               )}
               ref={(overlay: HTMLDivElement | null) => {
                 setComposerOverlayElement(overlay);

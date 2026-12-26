@@ -4405,16 +4405,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   };
   // A key added while another save runs is saved right after it instead of being left pending.
-  const queuedSave = useRef<{ readonly insertAt?: Parameters<typeof saveKeys>[1] } | null>(null);
-  const secureKeys = function secure(
-    pending: typeof keys = keys,
-    insertAt?: Parameters<typeof saveKeys>[1],
-  ) {
+  const queuedSave = useRef<{
+    readonly draftKey: string;
+    readonly insertAt?: Parameters<typeof saveKeys>[1];
+  } | null>(null);
+  const runSaveKeys = (
+    pending: typeof keys,
+    insertAt: Parameters<typeof saveKeys>[1] | undefined,
+    onDone: () => void,
+  ) => {
     if (!canStorePastedSecrets || duplicateNames) return;
-    if (savingRef.current) {
-      queuedSave.current = insertAt === undefined ? {} : { insertAt };
-      return;
-    }
     savingRef.current = true;
     setSavingKeys(true);
     const draftKey = attachmentTargetKey;
@@ -4423,10 +4423,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingDraftWork.end(draftKey);
       savingRef.current = false;
       setSavingKeys(false);
+      onDone();
+    });
+  };
+  const runSaveKeysStable = useStableCallback(runSaveKeys);
+  const secureKeys = (pending: typeof keys = keys, insertAt?: Parameters<typeof saveKeys>[1]) => {
+    if (!canStorePastedSecrets || duplicateNames) return;
+    if (savingRef.current) {
+      queuedSave.current =
+        insertAt === undefined
+          ? { draftKey: attachmentTargetKey }
+          : { draftKey: attachmentTargetKey, insertAt };
+      return;
+    }
+    const flushQueued = function flush() {
       const queued = queuedSave.current;
       queuedSave.current = null;
-      if (queued !== null) secure(getPendingKeys(draftKey), queued.insertAt);
-    });
+      if (
+        queued !== null &&
+        composerMountedRef.current &&
+        queued.draftKey === attachmentTargetKeyRef.current
+      ) {
+        const nextPending = getPendingKeys(queued.draftKey);
+        if (nextPending.length > 0) runSaveKeysStable(nextPending, queued.insertAt, flush);
+      }
+    };
+    runSaveKeys(pending, insertAt, flushQueued);
   };
   const secureKeysStable = useStableCallback(secureKeys);
   const openAddSecret = useStableCallback(() =>
