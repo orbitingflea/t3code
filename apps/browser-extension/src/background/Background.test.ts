@@ -1079,8 +1079,8 @@ it.effect(
             expiresAtMs: 9_999_999_999_999,
             enabled: true,
             revoked: false,
-            localNetwork: true,
-            allowedOrigins: [],
+            localNetwork: false,
+            allowedOrigins: ["https://allowed.example"],
           },
         ],
         dismissedOrigins: ["https://dismissed.example"],
@@ -1182,9 +1182,29 @@ it.effect(
             const workerState = yield* WorkerState.WorkerState;
             yield* workerState.update((current) => ({
               ...current,
+              environments: [
+                {
+                  environmentId: EnvironmentId.make("env-work"),
+                  label: "Work",
+                  httpBaseUrl: SERVER,
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  accessToken: "token-2",
+                  expiresAtMs: 9_999_999_999_999,
+                  enabled: true,
+                  revoked: false,
+                  localNetwork: true,
+                  allowedOrigins: ["https://new.example"],
+                },
+              ],
               dismissedOrigins: ["https://later.example"],
             }));
             assert.strictEqual(yield* Queue.take(laterRecovery.written), "state");
+            const inMemory = yield* workerState.get;
+            assert.strictEqual(inMemory.environments[0]?.localNetwork, false);
+            assert.deepStrictEqual(inMemory.environments[0]?.allowedOrigins, [
+              "https://allowed.example",
+              "https://new.example",
+            ]);
           }),
           WorkerState.layer.pipe(
             Layer.provide(
@@ -1198,13 +1218,19 @@ it.effect(
         ),
       );
       const merged = JSON.parse(laterRecovery.data.get("state") ?? "{}") as {
-        readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+        readonly environments: ReadonlyArray<WorkerState.PairedEnvironment>;
         readonly dismissedOrigins: ReadonlyArray<string>;
       };
       assert.deepStrictEqual(
         merged.environments.map((env) => env.environmentId),
         ["env-work"],
       );
+      assert.strictEqual(merged.environments[0]?.accessToken, "token-2");
+      assert.strictEqual(merged.environments[0]?.localNetwork, false);
+      assert.deepStrictEqual(merged.environments[0]?.allowedOrigins, [
+        "https://allowed.example",
+        "https://new.example",
+      ]);
       assert.deepStrictEqual(merged.dismissedOrigins, [
         "https://dismissed.example",
         "https://later.example",

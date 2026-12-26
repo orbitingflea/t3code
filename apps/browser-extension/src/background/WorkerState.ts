@@ -316,10 +316,26 @@ export const layer = Layer.effect(
             if (Option.isSome(probe.stored)) {
               const existing = probe.stored.value;
               const merged = yield* SubscriptionRef.modify(ref, (current) => {
+                const existingById = new Map(
+                  existing.environments.map((env) => [env.environmentId, env]),
+                );
                 const currentIds = new Set(current.environments.map((env) => env.environmentId));
                 const mergedEnvironments = [
                   ...existing.environments.filter((env) => !currentIds.has(env.environmentId)),
-                  ...current.environments,
+                  ...current.environments.map((env) => {
+                    const stored = existingById.get(env.environmentId);
+                    if (stored === undefined) return env;
+                    if (new URL(stored.httpBaseUrl).origin !== new URL(env.httpBaseUrl).origin) {
+                      return stored;
+                    }
+                    return {
+                      ...env,
+                      localNetwork: stored.localNetwork,
+                      allowedOrigins: [
+                        ...new Set([...stored.allowedOrigins, ...env.allowedOrigins]),
+                      ],
+                    };
+                  }),
                 ];
                 const mergedDismissed = [
                   ...new Set([...(existing.dismissedOrigins ?? []), ...current.dismissedOrigins]),
