@@ -426,6 +426,12 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
           targetThreadIds: groupIds,
           allowedOnSealed: true,
           onlyIf: Effect.gen(function* () {
+            const existingReceipt = yield* sql`
+              SELECT 1 FROM orchestration_command_receipts
+              WHERE command_id = ${commandId}
+              LIMIT 1
+            `;
+            if (existingReceipt.length > 0) return false;
             const ok = yield* canPruneTopLevelThreadInTransaction(
               sql,
               threadId,
@@ -541,8 +547,34 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
       }
     }
 
+    const runForkSources = new Map(
+      (yield* sql<{ readonly thread_id: string; readonly source_id: string }>`
+        WITH RECURSIVE walk(thread_id, source_id) AS (
+          SELECT thread_id, json_extract(payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id IN ${sql.in(deletedGroupIds)}
+            AND json_valid(payload_json)
+            AND json_extract(payload_json, '$.forkedFrom.type') = 'run'
+            AND json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
+          UNION
+          SELECT t.thread_id, json_extract(t.payload_json, '$.forkedFrom.threadId')
+          FROM walk
+          JOIN orchestration_v2_projection_threads AS t ON t.thread_id = walk.source_id
+          WHERE json_valid(t.payload_json)
+            AND json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+            AND json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
+        )
+        SELECT thread_id, source_id FROM walk
+      `.pipe(NodeSqliteClient.readOnly)).map((row) => [row.thread_id, row.source_id] as const),
+    );
+    const purged = new Set<string>();
     for (const id of deletedGroupIds) {
+      if (purged.has(id)) continue;
       yield* projectionMaintenance.purgeDeletedThread(id);
+      for (let cur: string | undefined = id; cur !== undefined && !purged.has(cur);) {
+        purged.add(cur);
+        cur = runForkSources.get(cur);
+      }
     }
   }
 

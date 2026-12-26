@@ -949,6 +949,30 @@ describe("topLevelThreadPrune", () => {
         assert.isNull(legacy?.deleted_at);
 
         yield* sql`DROP TRIGGER fail_prune_commit`;
+
+        const dupCommandId = `fork:prune-top-level:${DateTime.toEpochMillis(plan.now)}:0:t-atomic`;
+        yield* sql`
+          INSERT INTO orchestration_command_receipts (
+            command_id, aggregate_kind, aggregate_id, command_type,
+            accepted_at, result_sequence, status, error
+          ) VALUES (
+            ${dupCommandId}, 'thread', 't-atomic', 'thread.delete',
+            ${OLD}, 0, 'rejected', 'pre-existing receipt'
+          )
+        `;
+        const dupResult = yield* runOfflineExecution(plan);
+        assert.equal(dupResult.prunedThreadCount, 0);
+        assert.equal(dupResult.skippedThreadCount, 1);
+        const bindingsAfterDup = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_provider_session_bindings
+          WHERE thread_id = 't-atomic'
+        `;
+        assert.equal(bindingsAfterDup.length, 1);
+        const [legacyAfterDup] = yield* sql<{ readonly deleted_at: string | null }>`
+          SELECT deleted_at FROM projection_threads WHERE thread_id = 't-atomic'
+        `;
+        assert.isNull(legacyAfterDup?.deleted_at);
+
         yield* sql`CREATE TABLE pad (data BLOB)`;
         yield* sql`INSERT INTO pad VALUES (zeroblob(64 * 1024))`;
         yield* sql`DROP TABLE pad`;
@@ -957,6 +981,83 @@ describe("topLevelThreadPrune", () => {
         });
         assert.equal(expired.reclaimedPages, 0);
         assert.isFalse(expired.checkpointed);
+      }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "calls purgeDeletedThread once for a deleted run-fork chain instead of quadratically per ancestor",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* seedThreads([
+          ["t-chain-0", { lastActivity: OLD }],
+          [
+            "t-chain-1",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-chain-0", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-chain-0"),
+                runId: RunId.make("run:t-chain-0"),
+              },
+            },
+          ],
+          [
+            "t-chain-2",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-chain-1", "fork", { root: "t-chain-0" }),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-chain-1"),
+                runId: RunId.make("run:t-chain-1"),
+              },
+            },
+          ],
+          [
+            "t-chain-3",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-chain-2", "fork", { root: "t-chain-0" }),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-chain-2"),
+                runId: RunId.make("run:t-chain-2"),
+              },
+            },
+          ],
+        ]);
+
+        const plan = yield* planTopLevelThreadPrune();
+        assert.deepEqual([...plan.threadIds], ["t-chain-3", "t-chain-2", "t-chain-1", "t-chain-0"]);
+
+        const sql = yield* SqlClient.SqlClient;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const purgeCalls: Array<ThreadId> = [];
+        const result = yield* executeTopLevelThreadPrune(plan, {
+          sql,
+          eventSink,
+          projectionStore,
+          projectionMaintenance: {
+            ...projectionMaintenance,
+            purgeDeletedThread: (id) => {
+              purgeCalls.push(id);
+              return projectionMaintenance.purgeDeletedThread(id);
+            },
+          },
+          idAllocator,
+          mode: "offline",
+        });
+
+        assert.equal(result.prunedThreadCount, 4);
+        assert.deepEqual(purgeCalls, [ThreadId.make("t-chain-3")]);
+        for (const id of ["t-chain-0", "t-chain-1", "t-chain-2", "t-chain-3"]) {
+          assert.equal(yield* countContentRows(id), 0);
+        }
       }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
