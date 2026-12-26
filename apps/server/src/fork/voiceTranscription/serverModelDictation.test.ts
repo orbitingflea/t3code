@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
-import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, PlanId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceMessageTranscriptApplyOutcome } from "@t3tools/contracts/fork/voiceTranscription";
 import { type TreeChatNode, TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import type {
@@ -41,6 +41,13 @@ const assistantItem = (id: string, text: string) =>
     messageId: MessageId.make(id),
     text,
     streaming: false,
+  }) as unknown as OrchestrationV2TurnItem;
+const proposedPlanItem = (id: string, markdown: string, streaming = false) =>
+  ({
+    type: "proposed_plan",
+    planId: PlanId.make(id),
+    markdown,
+    streaming,
   }) as unknown as OrchestrationV2TurnItem;
 
 function makeProjections(
@@ -91,6 +98,8 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       userItem("msg-1", "Inspect VoiceSettingsPanel."),
       assistantItem(cited, "VoiceSettingsPanel binds chooseAudioDestination."),
       userItem("msg-3", "Later unrelated turn."),
+      proposedPlanItem("plan-1", "Completed plan for VoiceSettingsPanel.", false),
+      proposedPlanItem("plan-2", "Partial streaming plan markdown.", true),
     ]);
     const run = (payload: Uint8Array) =>
       transcribeServerModelDictation({
@@ -138,6 +147,8 @@ it.effect("transcribes standalone, chat, citation, tree-chat, and m4a dictation"
       "cleaned Helium transcript",
     );
     assert.isTrue(calls[1]?.prompt.includes("Later unrelated turn."));
+    assert.isTrue(calls[1]?.prompt.includes("Completed plan for VoiceSettingsPanel."));
+    assert.isFalse(calls[1]?.prompt.includes("Partial streaming plan markdown."));
     assert.isTrue(calls[1]?.prompt.includes("Helium (aliases: heelium)"));
     assert.isTrue(calls[1]?.prompt.includes('preserve the correction cue "sorry"'));
     assert.isTrue(calls[1]?.prompt.includes("Expected spoken language hint: zh"));
