@@ -279,9 +279,15 @@ describe("builtin proxy routes", () => {
       const preflight = {
         origin: "https://remote.example",
         "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization",
       };
       for (const path of [`/port/${upstream.port}/submit`, "/VSCode/submit"]) {
-        const denied = yield* request(path, { method: "OPTIONS", headers: preflight });
+        const handshake = yield* request(path, { method: "OPTIONS", headers: preflight });
+        expect(handshake.status).toBe(204);
+        expect(handshake.headers.get("access-control-allow-origin")).toBe("*");
+        expect(handshake.headers.get("access-control-allow-headers")).toContain("authorization");
+
+        const denied = yield* request(path, { method: "OPTIONS" });
         expect(denied.status).toBe(401);
         const forwarded = yield* request(path, {
           method: "OPTIONS",

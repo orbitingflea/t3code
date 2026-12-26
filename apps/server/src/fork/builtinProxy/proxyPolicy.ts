@@ -75,13 +75,6 @@ export function parseBlockedPorts(raw: string | undefined): ReadonlySet<number> 
   return blocked;
 }
 
-export function isBuiltinProxyPath(path: string): boolean {
-  const normalized = path.toLowerCase();
-  return [PORT_PROXY_PREFIX, WEB_VSCODE_PREFIX].some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-  );
-}
-
 export function parsePortProxyRequest(rawUrl: string): PortProxyRoute {
   const { rawPath, rawSearch } = splitRawUrl(rawUrl);
   const prefixWithSlash = `${PORT_PROXY_PREFIX}/`;
@@ -205,6 +198,21 @@ function hasMountPrefix(pathname: string, mountPrefix: string): boolean {
   const lowerMount = mountPrefix.toLowerCase();
   const lowerPath = pathname.toLowerCase();
   return lowerPath === lowerMount || lowerPath.startsWith(`${lowerMount}/`);
+}
+
+export function shouldProxyOptions(
+  path: string,
+  headers: Readonly<Record<string, string | undefined>>,
+): boolean {
+  const browserPreflight =
+    headers.origin !== undefined &&
+    headers["access-control-request-method"] !== undefined &&
+    headers.authorization === undefined &&
+    headers.cookie === undefined;
+  return (
+    !browserPreflight &&
+    (hasMountPrefix(path, PORT_PROXY_PREFIX) || hasMountPrefix(path, WEB_VSCODE_PREFIX))
+  );
 }
 
 export function rewriteRedirectLocation(
