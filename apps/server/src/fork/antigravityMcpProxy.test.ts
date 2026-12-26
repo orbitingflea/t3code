@@ -19,6 +19,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
+import { bashMcpListedEpoch } from "./backgroundJobs/BashAccess.ts";
 import { BackgroundJobService } from "./backgroundJobs/BackgroundJobService.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -142,6 +143,7 @@ it.effect(
           linkedEnvironments: false,
         };
 
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const serverLayer = McpHttpServer.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -174,10 +176,7 @@ it.effect(
               }),
               Layer.mock(IssueService)({}),
               Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
-              Layer.mock(McpProviderSessions.McpProviderSessions)({
-                toolResultEpoch: () => Effect.succeed(1),
-                recordToolResult: () => Effect.void,
-              }),
+              Layer.succeed(McpProviderSessions.McpProviderSessions, mcpSessions),
               Layer.mock(McpSignIn.McpSignIn)({}),
               Layer.mock(McpSessionRegistry.McpSessionRegistry)({
                 resolve: (token) => Effect.succeed(token === "proxyToken" ? scope : undefined),
@@ -269,6 +268,7 @@ it.effect(
           "mcp-protocol-version": "2025-06-18",
         };
 
+        const beforeList = bashMcpListedEpoch(mcpSessions, "session-proxy");
         const listed = yield* httpClient.post("/mcp", {
           headers: sessionHeaders,
           body: HttpBody.text(
@@ -276,6 +276,7 @@ it.effect(
             "application/json",
           ),
         });
+        expect(bashMcpListedEpoch(mcpSessions, "session-proxy")).toBeGreaterThan(beforeList);
         const tools = (yield* decodeToolsList(yield* listed.json)).result.tools;
         expect(tools.map((tool) => tool.name).sort()).toEqual([
           "delegate_task",
@@ -347,5 +348,5 @@ it.effect(
         expect(callBody.error).toBeUndefined();
         expect(callBody.result?.isError).not.toBe(true);
       }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, McpProviderSessions.layer))),
 );

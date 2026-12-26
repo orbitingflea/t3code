@@ -526,6 +526,7 @@ export interface AcpAdapterFlavor {
   readonly onTurnRuntimeReady?: (input: {
     readonly sessionId: string;
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
+    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
   }) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -12707,10 +12708,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* validateModelSelection(turnInput.modelSelection);
             const readySessionId = (yield* Ref.get(activeSessionId)) ?? requestedSessionId;
             yield* (
-              flavor.onTurnRuntimeReady?.({ sessionId: readySessionId, runtime }) ?? Effect.void
+              flavor.onTurnRuntimeReady?.({
+                sessionId: readySessionId,
+                runtime,
+                runtimePolicy: turnInput.runtimePolicy,
+              }) ?? Effect.void
             ).pipe(
               refuseTurnStartAfter(
                 foregroundIdleController?.abandonRefusedTurnStart(readySessionId) ?? Effect.void,
+                requireRuntimeRestart,
               ),
             );
             promptDelivery.seedFromThread(requestedSessionId, turnInput.providerThread);

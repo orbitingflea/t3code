@@ -3,6 +3,7 @@ import {
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import type { ProviderAdapterRuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -99,3 +100,35 @@ export const unifiedBashOnly = (): boolean => {
 
 export const legacyBackgroundStartOnly = () =>
   McpInvocationContext.hiddenFromOutsideClients() && !unifiedBashOnly();
+
+const MAX_TRACKED_MCP_SESSIONS = 256;
+
+interface BashMcpListedTracker {
+  seq: number;
+  readonly epochs: Map<string, number>;
+}
+
+const bashMcpListedTrackers = new WeakMap<McpProviderSessions["Service"], BashMcpListedTracker>();
+
+export const recordBashMcpListed = (
+  sessions: McpProviderSessions["Service"],
+  providerSessionId: string,
+): void => {
+  let tracker = bashMcpListedTrackers.get(sessions);
+  if (tracker === undefined) {
+    tracker = { seq: 0, epochs: new Map() };
+    bashMcpListedTrackers.set(sessions, tracker);
+  }
+  tracker.seq += 1;
+  tracker.epochs.delete(providerSessionId);
+  tracker.epochs.set(providerSessionId, tracker.seq);
+  for (const oldest of tracker.epochs.keys()) {
+    if (tracker.epochs.size <= MAX_TRACKED_MCP_SESSIONS) break;
+    tracker.epochs.delete(oldest);
+  }
+};
+
+export const bashMcpListedEpoch = (
+  sessions: McpProviderSessions["Service"],
+  providerSessionId: string,
+): number => bashMcpListedTrackers.get(sessions)?.epochs.get(providerSessionId) ?? 0;
