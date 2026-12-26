@@ -23,7 +23,7 @@ export const loadUndici = (): typeof Undici => {
   const undici = requireUndici("undici") as typeof Undici;
   if (legacy !== undefined) {
     if (legacy.constructor?.name === "EnvHttpProxyAgent") {
-      undici.setGlobalDispatcher(makeHttp1Dispatcher(undici, {}, {}));
+      undici.setGlobalDispatcher(makeOutboundDispatcher(undici, {}, {}));
     }
     (globalThis as Record<symbol, unknown>)[GLOBAL_DISPATCHER_V1] = legacy;
   }
@@ -34,35 +34,44 @@ export const loadUndici = (): typeof Undici => {
 export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) =>
   Number.parseInt(bundledUndiciVersion ?? "", 10) >= 8;
 
-/**
- * A dispatcher on HTTP/1.1 that uses the proxy settings of --use-env-proxy / NODE_USE_ENV_PROXY
- * when fetch does. `connect` reaches only connections made from here, never a proxy's side.
- */
-export function makeHttp1Dispatcher(
+// Node 22.16-22.18 and 23 lack setDefaultCACertificates, so each dispatcher needs the OS roots.
+let fallbackTls: Pick<NodeTls.ConnectionOptions, "ca"> = {};
+
+/** Use fetch's proxy and certificate settings. Only direct connections use a custom lookup. */
+export function makeOutboundDispatcher(
   undici: typeof Undici,
-  options: Pick<Undici.EnvHttpProxyAgent.Options, "connect" | "proxyTls" | "requestTls"> = {},
+  {
+    lookup,
+    ...options
+  }: {
+    lookup?: NodeNet.LookupFunction;
+    allowH2?: boolean;
+    keepAliveTimeout?: number;
+  } = {},
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
     .name === "EnvHttpProxyAgent"
     ? {}
     : undefined,
 ): Undici.Dispatcher {
+  const agent = { allowH2: false, ...options, connect: { ...fallbackTls, lookup } };
   return proxy === undefined
-    ? new undici.Agent({ ...options, allowH2: false })
+    ? new undici.Agent(agent)
     : new undici.EnvHttpProxyAgent({
+        proxyTls: fallbackTls,
+        requestTls: fallbackTls,
         ...proxy,
-        ...options,
-        allowH2: false,
+        ...agent,
         // ProxyAgent's connector forces h2 and ignores allowH2; replace it for HTTPS proxies.
         clientFactory: (origin) =>
-          new undici.Pool(origin, { allowH2: false, connect: options.proxyTls ?? {} }),
+          new undici.Pool(origin, { allowH2: false, connect: proxy.proxyTls ?? fallbackTls }),
       });
 }
 
 /** Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY. */
 export function installHttp1FetchDispatcher(): void {
   const undici = loadUndici();
-  undici.setGlobalDispatcher(makeHttp1Dispatcher(undici));
+  undici.setGlobalDispatcher(makeOutboundDispatcher(undici));
 }
 
 /** Avoids uncaught idle-timeout errors on h2 streams (https://github.com/nodejs/undici/issues/5936). */
@@ -122,11 +131,8 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
     tls.setDefaultCACertificates(ca);
     return;
   }
-  // Node 22.16-22.18 and 23 need fetch to carry the CAs on direct, proxy and tunneled connections.
-  const undici = loadUndici();
-  undici.setGlobalDispatcher(
-    makeHttp1Dispatcher(undici, { connect: { ca }, proxyTls: { ca }, requestTls: { ca } }),
-  );
+  fallbackTls = { ca };
+  installHttp1FetchDispatcher();
 }
 
 /**
