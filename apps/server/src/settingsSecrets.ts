@@ -293,8 +293,11 @@ export function withoutRemovedSecretProviderReferences(
 
 /** A URL in the form two spellings of one address share: `URL` normalization, no trailing slash on the path. */
 const destination = (url: unknown) => {
-  if (typeof url !== "string" || !URL.canParse(url)) return url;
-  const parsed = new URL(url);
+  if (url === undefined || url === null) return "";
+  if (typeof url !== "string") return url;
+  const trimmed = url.trim();
+  if (!URL.canParse(trimmed)) return trimmed;
+  const parsed = new URL(trimmed);
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
   return parsed.href;
 };
@@ -328,14 +331,14 @@ export function withoutRedirectedSecrets(
     previous: object | null | undefined,
     secret: string,
     url: string,
+    options?: { readonly allowInitialUrl?: boolean },
   ): T => {
     if (previous === null || previous === undefined) return entry;
     const fields = entry as Readonly<Record<string, unknown>>;
     const saved = previous as Readonly<Record<string, unknown>>;
-    const previousUrl = saved[url];
-    if (typeof previousUrl !== "string" || previousUrl.trim() === "") return entry;
-    return destination(previousUrl) !== destination(fields[url]) &&
-      kept(fields[secret], saved[secret])
+    const previousDestination = destination(saved[url]);
+    if (options?.allowInitialUrl && previousDestination === "") return entry;
+    return previousDestination !== destination(fields[url]) && kept(fields[secret], saved[secret])
       ? { ...entry, [secret]: "" }
       : entry;
   };
@@ -363,7 +366,9 @@ export function withoutRedirectedSecrets(
         return [
           kind,
           destinationFields !== undefined
-            ? rebound(fields, current.sourceControlHosts[kind], ...destinationFields)
+            ? rebound(fields, current.sourceControlHosts[kind], ...destinationFields, {
+                allowInitialUrl: true,
+              })
             : fields,
         ];
       }),
