@@ -2,7 +2,6 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { create } from "zustand";
 
-import type { DraftId } from "../../composerDraftStore";
 import type { TreeCardComposerMode } from "./TreeChatCard";
 
 export type TreeChatSubmissionTarget =
@@ -12,7 +11,7 @@ export type TreeChatSubmissionTarget =
 export interface TreeChatCapturedSubmission {
   readonly draft: string;
   readonly quote: string | null;
-  readonly draftOrigin: { readonly draftId: DraftId; readonly projectId: ProjectId } | null;
+  readonly projectId: ProjectId | null;
   readonly clientRequestId: string;
 }
 
