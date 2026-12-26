@@ -10,6 +10,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { allocateCommandId, dispatch, type ThreadCommandInput } from "../operations/commands.ts";
+import type { PendingThreadTriage } from "../platform/threadTriageOutboxStore.ts";
 import type { ThreadShellUpdate } from "../state/threadCommandQueue.ts";
 
 interface SetThreadTagInput extends ThreadCommandInput {
@@ -50,20 +51,25 @@ export const showHidden: ThreadShellUpdate = (thread) =>
         snoozedUntil: null,
       };
 
-export function hideMatchesSeen(stored: string, live: string): boolean {
-  try {
-    const a = JSON.parse(stored) as unknown[];
-    const b = JSON.parse(live) as unknown[];
-    if (!Array.isArray(a) || a[9] !== b[9]) return false;
-    if (a.length > 10 && JSON.stringify(a[10]) !== JSON.stringify(b[10])) return false;
-    const moved = [0, 1, 2, 3].some((i) => a[i] !== b[i]);
-    if ((a[7] !== b[7] || a[8] !== b[8]) && (!moved || a[7] == null || b[7] != null)) return false;
-    if (a[4] === b[4] && a[5] === b[5] && a[6] === b[6]) return true;
-    return moved && ((b[4] === null && b[5] === null) || (b[4] === "settled" && a[6] === b[6]));
-  } catch {
-    return false;
-  }
-}
+/** Hide holds through new activity, so a queued Hide is judged without what activity changes. */
+export const judgedThread = (
+  action: PendingThreadTriage["action"],
+  thread: OrchestrationV2ThreadShell,
+): OrchestrationV2ThreadShell =>
+  action.type === "hide"
+    ? {
+        ...thread,
+        latestRunId: null,
+        status: "idle",
+        itemCount: 0,
+        pendingRuntimeRequest: null,
+        settledOverride: null,
+        settledAt: null,
+        unsettledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+      }
+    : thread;
 
 export const showUnhidden: ThreadShellUpdate = (thread, now) => ({
   ...thread,
