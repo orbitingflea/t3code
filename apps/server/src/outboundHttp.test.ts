@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Undici from "undici";
 import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/test";
 
+import { makeGrpcDispatcher } from "./fork/speechSynthesis/googleChirpGrpc.ts";
 import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
@@ -196,6 +197,13 @@ describe("trustSystemCertificates", () => {
       const version = yield* versionViaBuiltinFetch();
       expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
       if (fallback) expect(version).toBe("1.1");
+
+      const dispatcher = makeGrpcDispatcher();
+      yield* Effect.addFinalizer(() => Effect.promise(() => dispatcher.destroy()));
+      const grpcVersion = yield* Effect.promise(async () =>
+        (await Undici.request(origin, { dispatcher })).body.text(),
+      );
+      expect(grpcVersion).toBe("2.0");
     }).pipe(Effect.scoped),
   );
 });
