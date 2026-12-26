@@ -215,6 +215,17 @@ try {
     checked++;
   }
 
+  // Legacy ?room= edits return HTTP 400 instead of writing to the shared board.
+  {
+    const edit = await fetch(`http://127.0.0.1:${port}/api/board/edit?room=other`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ puts: [], deletes: [] }),
+    });
+    NodeAssert.equal(edit.status, 400, "POST /api/board/edit?room=... returns 400");
+    checked++;
+  }
+
   // A board that already holds a shape whose parent is gone still reads.
   {
     ok(
