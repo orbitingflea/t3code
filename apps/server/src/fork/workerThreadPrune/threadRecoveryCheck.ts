@@ -13,6 +13,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { MAX_OVERDUE_ARM_MS } from "../../orchestration-v2/usageLimitRecovery.ts";
+
 const decodeRun = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestrationV2RunJson));
 const decodeErrorItem = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2TurnItemJson),
@@ -201,17 +203,16 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
   const readLimit = (runId?: string) => sql<{
     readonly run_json: string;
     readonly item_json: string;
-    readonly later_reset: number;
-    readonly opted_out: number;
+    readonly reset_at: string | null;
+    readonly scheduled_reset_at: string | null;
+    readonly active: number | null;
   }>`
-    SELECT r.payload_json AS run_json, item.payload_json AS item_json, ${laterReset} AS later_reset,
-      (json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-        AND (NOT ${laterReset} OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt'))
-        AND json_extract(t.payload_json, '$.limitRecovery.autoResume') IS 0
-        AND (
-          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(now)})
-        )) AS opted_out
+    SELECT r.payload_json AS run_json, item.payload_json AS item_json,
+      CASE WHEN ${laterReset} THEN json_extract(item.payload_json, '$.failure.resetAt') END AS reset_at,
+      CASE WHEN json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+        THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END AS scheduled_reset_at,
+      (json_extract(t.payload_json, '$.limitRecovery.autoResume') IS 1
+        OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) > julianday(${DateTime.formatIso(now)})) AS active
     FROM orchestration_v2_projection_threads AS t
     JOIN orchestration_v2_projection_runs AS r ON r.run_id = ${runId ?? latestRun}
       AND r.thread_id = t.thread_id AND r.status = 'failed'
@@ -230,28 +231,33 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
       AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
       AND (${laterReset} OR json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL)
   `;
-  let [limit] = yield* readLimit();
-  if (limit === undefined || limit.opted_out === 1) return false;
-  if (limit.later_reset === 1) return true;
-
-  const runs: Array<OrchestrationV2RunJson> = [];
-  const items: Array<OrchestrationV2TurnItemJson> = [];
-  while (limit !== undefined) {
-    const run = decodeRun(limit.run_json);
-    const item = decodeErrorItem(limit.item_json);
-    if (Option.isNone(run) || Option.isNone(item)) return true;
-    runs.push(run.value);
-    items.push(item.value);
-    const chain = usageLimitContinuationChain(runs[0]!, runs);
-    const source = run.value.usageLimitContinuationOfRunId;
-    if (
-      limit.later_reset === 1 ||
-      chain.at(-1) !== run.value ||
-      source === undefined ||
-      runs.some((entry) => entry.id === source)
-    )
-      break;
-    [limit] = yield* readLimit(source);
+  const [latest] = yield* readLimit();
+  if (latest === undefined) return false;
+  let resetAt = latest.reset_at;
+  if (resetAt === null) {
+    let limit: typeof latest | undefined = latest;
+    const runs: Array<OrchestrationV2RunJson> = [];
+    const items: Array<OrchestrationV2TurnItemJson> = [];
+    while (limit !== undefined) {
+      const run = decodeRun(limit.run_json);
+      const item = decodeErrorItem(limit.item_json);
+      if (Option.isNone(run) || Option.isNone(item)) return true;
+      runs.push(run.value);
+      items.push(item.value);
+      const chain = usageLimitContinuationChain(runs[0]!, runs);
+      const source = run.value.usageLimitContinuationOfRunId;
+      if (
+        limit.reset_at !== null ||
+        chain.at(-1) !== run.value ||
+        source === undefined ||
+        runs.some((entry) => entry.id === source)
+      )
+        break;
+      [limit] = yield* readLimit(source);
+    }
+    resetAt = usageLimitRecoveryResetAt(runs[0]!, runs, items);
   }
-  return usageLimitRecoveryResetAt(runs[0]!, runs, items) !== null;
+  if (resetAt === null) return false;
+  if (latest.scheduled_reset_at === resetAt) return latest.active === 1;
+  return DateTime.toEpochMillis(now) - Date.parse(resetAt) <= MAX_OVERDUE_ARM_MS;
 });

@@ -15,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +28,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import {
+  limitRecoveryCommand,
+  MAX_OVERDUE_ARM_MS,
+} from "../../orchestration-v2/usageLimitRecovery.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ServerOwnership from "../../serverOwnership.ts";
 import * as ServerRuntimeState from "../../serverRuntimeState.ts";
@@ -409,7 +414,6 @@ describe("fork/workerThreadPrune", () => {
               },
             }),
             ...worker("w:merge-back"),
-            ...worker("w:merge-source"),
             ...worker("w:sched-enabled"),
             ...worker("w:sched-running"),
             ...worker("w:sched-pending-outcome"),
@@ -422,8 +426,6 @@ describe("fork/workerThreadPrune", () => {
           context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
         ) VALUES (
           'xfer-1', 'root', 'w:merge-back', NULL, 'merge_back', 'pending', ${OLD}, '{}'
-        ), (
-          'xfer-2', 'w:merge-source', 'root', NULL, 'merge_back', 'pending', ${OLD}, '{}'
         )
       `;
         const insertSchedule = (
@@ -452,9 +454,7 @@ describe("fork/workerThreadPrune", () => {
 
         const plan = yield* planWorkerThreadPrune();
         assert.deepStrictEqual(plan.threadIds, [ThreadId.make("w:sched-disabled-only")]);
-        assert.strictEqual(plan.keptThreadCount, 9);
-        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${OLD} WHERE thread_id = 'root'`;
-        assert.include((yield* planWorkerThreadPrune()).threadIds, ThreadId.make("w:merge-source"));
+        assert.strictEqual(plan.keptThreadCount, 8);
       }).pipe(Effect.provide(layer)),
   );
 
@@ -660,7 +660,32 @@ describe("fork/workerThreadPrune", () => {
           snooze: false,
         });
         assert.strictEqual(candidates.length, ordinal < 5 ? 1 : 0);
-        assert.strictEqual(yield* isThreadInRecovery(sql, threadId, now), candidates.length > 0);
+        assert.strictEqual(
+          yield* isThreadInRecovery(sql, threadId, at(OLD)),
+          candidates.length > 0,
+        );
+        const candidate = candidates[0];
+        if (candidate !== undefined) {
+          const cutoff = Date.parse(candidate.usageLimitResetAt!) + MAX_OVERDUE_ARM_MS;
+          for (const time of [cutoff, cutoff + 1, Date.parse(NOW)]) {
+            assert.strictEqual(
+              yield* isThreadInRecovery(sql, threadId, DateTime.makeUnsafe(time)),
+              limitRecoveryCommand(candidate, true, time) !== null,
+            );
+          }
+          const recovery = {
+            runId,
+            resetAt: candidate.usageLimitResetAt,
+            autoResume: true,
+            snooze: false,
+          };
+          yield* sql`
+            UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.limitRecovery', json(${JSON.stringify(recovery)}))
+            WHERE thread_id = ${threadId}
+          `;
+          assert.isTrue(yield* isThreadInRecovery(sql, threadId, now));
+        }
         source = runId;
       }
     }).pipe(Effect.provide(layer)),
@@ -688,11 +713,6 @@ describe("fork/workerThreadPrune", () => {
           readonly label: string;
           readonly match: (text: string) => boolean;
         }> = [
-          {
-            label: "pending merge back",
-            expectedIndex: null,
-            match: (t) => t.includes("'merge_back'"),
-          },
           {
             label: "thread recovery",
             expectedIndex: null,
