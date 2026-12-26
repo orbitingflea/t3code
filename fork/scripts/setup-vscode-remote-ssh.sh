@@ -435,7 +435,11 @@ if [ -f "$ssh_config" ]; then
       next
     }
     !skipping {
-      if (place_before_host && !emitted && /^[[:space:]]*([Hh][Oo][Ss][Tt]|[Mm][Aa][Tt][Cc][Hh])([[:space:]]+|=)/) {
+      if (/^# >>> t3code-remote-ssh .* >>>$/) {
+        in_other_managed = 1
+      } else if (/^# <<< t3code-remote-ssh .* <<<$/) {
+        in_other_managed = 0
+      } else if (place_before_host && !emitted && !in_other_managed && /^[[:space:]]*([Hh][Oo][Ss][Tt]|[Mm][Aa][Tt][Cc][Hh])([[:space:]]+|=)/) {
         emit_block()
         print ""
         emitted = 1
