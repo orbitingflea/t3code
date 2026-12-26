@@ -25,9 +25,9 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
@@ -274,7 +274,10 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const listBottomPadding = useListBottomPadding(28);
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
-  const environments = useAtomValue(forgeEnvironmentsAtom);
+  const environments = useAtomValue(workspaceConnections.environmentsAtom).filter(
+    (environment) => environment.isEnabled,
+  );
+  const leftOut = useAtomValue(workspaceConnections.leftOutEnvironmentIdsAtom);
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(
@@ -318,11 +321,17 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const withRuns = sections.flatMap(({ environment, snapshot }) =>
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
-  const settled = sections.every(
-    ({ environment, snapshot, error }) =>
-      (!environment.connected && !environment.connecting) || snapshot !== null || error !== null,
-  );
-  const hasConnected = environments.some((environment) => environment.connected);
+  const settled = sections.every(({ environment, snapshot, error }) => {
+    if (snapshot !== null || error !== null || leftOut.has(environment.environmentId)) {
+      return true;
+    }
+    return (
+      environment.connectionState !== "connected" &&
+      environment.connectionState !== "connecting" &&
+      environment.connectionState !== "reconnecting"
+    );
+  });
+  const hasSnapshot = sections.some(({ snapshot }) => snapshot !== null);
   const hasError = sections.some(({ snapshot, error }) => snapshot === null && error !== null);
   const opening =
     TAB_ORDER.find((candidate) =>
@@ -350,9 +359,9 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
       {withRuns.length === 0 && settled && !hasError ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"
-          title={hasConnected ? m(msg("No workflow runs yet")) : m(msg("No environment connected"))}
+          title={hasSnapshot ? m(msg("No workflow runs yet")) : m(msg("No environment connected"))}
           detail={
-            hasConnected
+            hasSnapshot
               ? m(
                   msg(
                     "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
@@ -373,7 +382,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
                     numberOfLines={0}
                     layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 6 }}
                   >
-                    {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                    {environments.length > 1 ? `${environment.environmentLabel}: ${error}` : error}
                   </Text>,
                 ]
               : [],
@@ -429,7 +438,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
                 <EnvironmentRuns
                   key={environment.environmentId}
                   environmentId={environment.environmentId}
-                  label={environments.length > 1 ? environment.label : null}
+                  label={environments.length > 1 ? environment.environmentLabel : null}
                   snapshot={snapshot}
                   tab={shown}
                   kind={kind}
