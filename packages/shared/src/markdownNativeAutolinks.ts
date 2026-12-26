@@ -153,15 +153,16 @@ function settledEnd(tree: Root, source: string): number {
     const node = tree.children[index]!;
     const end = node.position?.end.offset;
     if (node.type !== "paragraph" && node.type !== "heading") continue;
-    if (end === undefined || !source.startsWith("\n\n", end)) continue;
-    return source.lastIndexOf("<", end) > source.lastIndexOf(">", end) ? 0 : end + 2;
+    if (end === undefined) continue;
+    const blankLine = source[end] === "\r" ? "\r\n\r\n" : "\n\n";
+    if (!source.startsWith(blankLine, end)) continue;
+    return source.lastIndexOf("<", end) > source.lastIndexOf(">", end) ? 0 : end + blankLine.length;
   }
   return 0;
 }
 
-// Definitions (`]:`) link text on either side of them; CR, a BOM and script punctuation change
-// where blocks, offsets and URLs end. Such replies are rewritten whole.
-const UNSETTLED = /\]:|[\r\uFEFF]/;
+// Definitions can link earlier text, a lone CR may become CRLF, and a BOM can shift offsets.
+const UNSETTLED = /\]:|\r(?!\n)|\uFEFF/;
 // Replies streaming side by side, and the messages prewarmed between their deltas, each keep one.
 const MAX_SETTLED_DOCUMENTS = 8;
 
@@ -180,8 +181,7 @@ export function createNativeAutolinker(): (markdown: string) => string {
   const documents: Settled[] = [];
   return (markdown) => {
     if (!HTTP_SCHEME.test(markdown)) return markdown;
-    if (UNSETTLED.test(markdown) || needsOwnAutolinkParse(markdown))
-      return wholeNativeAutolinks(markdown);
+    if (UNSETTLED.test(markdown)) return wholeNativeAutolinks(markdown);
     let index = -1;
     documents.forEach((document, at) => {
       const longer = document.source.length > (documents[index]?.source.length ?? -1);
