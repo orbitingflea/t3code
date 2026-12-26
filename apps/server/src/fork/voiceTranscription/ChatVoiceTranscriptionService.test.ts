@@ -995,59 +995,6 @@ it.effect("stops waiting for a steered recording when its turn ends", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("times out waiting for an orphaned pending voice transcript", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-wait-timeout-" });
-    const threadId = ThreadId.make("thread-voice-wait-timeout");
-    const messageId = MessageId.make("msg-voice-wait-timeout");
-    const att = makeVoiceAttachment("thread-voice-wait-timeout-att");
-    const layer = makeBaseLayer("voice-wait-timeout", baseDir);
-
-    yield* Effect.gen(function* () {
-      yield* seedProjectAndThread(ProjectId.make("project-voice-wait-timeout"), threadId, baseDir);
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("cmd:voice-wait-timeout"),
-        threadId,
-        messageId,
-        text: "",
-        attachments: [att],
-        dispatchMode: { type: "start_immediately" },
-        modelSelection,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
-      const message = messages.find((candidate) => candidate.id === messageId)!;
-
-      const waiting = yield* Deferred.make<void>();
-      const delivery = yield* prepareVoiceMessageForDelivery({
-        threadId,
-        message,
-        modelSelections: [modelSelection],
-        providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
-        eventSink,
-        projectionStore: projections,
-        isActive: Deferred.succeed(waiting, undefined).pipe(Effect.as(true)),
-      }).pipe(Effect.forkChild);
-
-      yield* Deferred.await(waiting);
-      yield* TestClock.adjust("14 minutes");
-      assert.isUndefined(delivery.pollUnsafe());
-
-      yield* TestClock.adjust("1 minute");
-      assert.deepStrictEqual(yield* Fiber.join(delivery), {
-        _tag: "failed",
-        error: "Voice transcription timed out.",
-      });
-    }).pipe(Effect.provide(layer));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 const failVoiceRun = (threadId: ThreadId, run: OrchestrationV2Run, idPrefix: string) =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -1810,10 +1757,9 @@ const emitRunningAndTerminalTurn = (
     yield* Queue.offer(events, terminalEvent);
   });
 
-function makeEndToEndVoiceLayer(input: {
+function makeEndToEndVoiceBaseLayer(input: {
   readonly name: string;
   readonly baseDir: string;
-  readonly transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>;
   readonly audioTurns: Queue.Queue<ProviderAdapter.ProviderAdapterTurnInput>;
   readonly nonAudioTurns: Queue.Queue<ProviderAdapter.ProviderAdapterTurnInput>;
   readonly onAudioStartTurn: (
@@ -1924,8 +1870,16 @@ function makeEndToEndVoiceLayer(input: {
     ThreadForkService.layer,
     harnessLayer,
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDatabase)));
+  return TreeChatService.layer.pipe(Layer.provideMerge(layerCore));
+}
+
+function makeEndToEndVoiceLayer(
+  input: Parameters<typeof makeEndToEndVoiceBaseLayer>[0] & {
+    readonly transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>;
+  },
+) {
   return ChatVoiceTranscriptionService.layer.pipe(
-    Layer.provideMerge(TreeChatService.layer.pipe(Layer.provideMerge(layerCore))),
+    Layer.provideMerge(makeEndToEndVoiceBaseLayer(input)),
     Layer.provide(voiceProvidersLayer([{ transcribeVoice: input.transcribeVoice }])),
   );
 }
@@ -2440,5 +2394,163 @@ it.effect(
         assert.include(delivered.message.text, "Check the retry handoff path");
         assert.deepStrictEqual(delivered.message.attachments, []);
       }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "marks orphaned pending transcripts failed on one 15-minute timeout so retry and resume recover",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-timeout-recover-" });
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const baseLayer = makeEndToEndVoiceBaseLayer({
+        name: "voice-timeout-recover",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        onAudioStartTurn: () => Effect.void,
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      });
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        const seedAndTimeOut = Effect.fn("voiceTimeoutTest.seedAndTimeOut")(function* (
+          suffix: string,
+        ) {
+          const projectId = ProjectId.make(`project-voice-timeout-${suffix}`);
+          const threadId = ThreadId.make(`thread-voice-timeout-${suffix}`);
+          const messageId = MessageId.make(`msg-voice-timeout-${suffix}`);
+          const clip = makeVoiceAttachment(`clip-voice-timeout-${suffix}`, "Voice.wav");
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+          yield* writeVoiceAttachmentFile(clip);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`cmd:timeout:${suffix}`),
+            threadId,
+            messageId,
+            text: `[Voice](t3-context://v1/file/file_${suffix})`,
+            attachments: [clip],
+            context: makeVoiceContext([{ contextId: `file_${suffix}`, attachment: clip }]),
+            dispatchMode: { type: "start_immediately" },
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+          const run = runs[0]!;
+          const drainFiber = yield* worker.drain().pipe(Effect.forkChild);
+          yield* Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, {
+            discard: true,
+          });
+          yield* TestClock.adjust("14 minutes");
+          assert.isUndefined(drainFiber.pollUnsafe());
+          yield* TestClock.adjust("1 minute");
+          yield* Fiber.join(drainFiber);
+          const failedRun = yield* waitForRunStatus(
+            threadId,
+            run.id,
+            (candidate) => candidate.status === "failed",
+          );
+          assert.strictEqual(failedRun.status, "failed");
+          const records = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
+          const msg = records.messages.find((candidate) => candidate.id === messageId)!;
+          assert.strictEqual(msg.voiceTranscripts?.[clip.id]?.status, "failed");
+          assert.strictEqual(
+            msg.voiceTranscripts?.[clip.id]?.error,
+            "Voice transcription timed out.",
+          );
+          const item = records.turnItems.find(
+            (candidate) => candidate.type === "user_message" && candidate.messageId === messageId,
+          );
+          assert.strictEqual(
+            item?.type === "user_message" ? item.voiceTranscripts?.[clip.id]?.status : undefined,
+            "failed",
+          );
+          return { threadId, messageId, clip, failedRun };
+        });
+
+        const resumeCase = yield* seedAndTimeOut("resume");
+        const retryCase = yield* seedAndTimeOut("retry");
+
+        yield* Effect.gen(function* () {
+          const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:timeout-resume-continue"),
+            threadId: resumeCase.threadId,
+            messageId: MessageId.make("msg-voice-timeout-resume-continue"),
+            text: "",
+            attachments: [],
+            manualContinuationOfRunId: resumeCase.failedRun.id,
+            dispatchMode: { type: "start_immediately" },
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* waitForVoiceMessage(
+            resumeCase.threadId,
+            resumeCase.messageId,
+            (msg) => msg.voiceTranscripts?.[resumeCase.clip.id]?.status === "completed",
+          );
+          const { runs: resumeRuns } = yield* projections.getThreadRecords(resumeCase.threadId, [
+            "runs",
+          ]);
+          const resumedRun = resumeRuns.find((run) => run.ordinal === 2)!;
+          yield* worker.drain();
+          yield* waitForRunStatus(
+            resumeCase.threadId,
+            resumedRun.id,
+            (run) => run.status === "completed",
+          );
+          const resumedTurn = yield* Queue.take(nonAudioTurns);
+          assert.include(resumedTurn.message.text, "Recovered after timeout");
+
+          const autoResumeWaiter = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (
+                event,
+              ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "run.created" }> =>
+                event.type === "run.created" &&
+                event.threadId === retryCase.threadId &&
+                event.payload.manualContinuationOfRunId === retryCase.failedRun.id,
+            ),
+            Stream.map((event) => event.payload),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          const retryResult = yield* chatVoice.retryMessage({
+            threadId: retryCase.threadId,
+            messageId: retryCase.messageId,
+          });
+          assert.isTrue(retryResult.retried);
+          const autoResumedRun = Option.getOrThrow(yield* Fiber.join(autoResumeWaiter));
+          yield* worker.drain();
+          yield* waitForRunStatus(
+            retryCase.threadId,
+            autoResumedRun.id,
+            (run) => run.status === "completed",
+          );
+          const retriedTurn = yield* Queue.take(nonAudioTurns);
+          assert.include(retriedTurn.message.text, "Recovered after timeout");
+        }).pipe(
+          Effect.provide(
+            ChatVoiceTranscriptionService.layer.pipe(
+              Layer.provide(
+                voiceProvidersLayer([
+                  { transcribeVoice: () => Effect.succeed("Recovered after timeout") },
+                ]),
+              ),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(baseLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
