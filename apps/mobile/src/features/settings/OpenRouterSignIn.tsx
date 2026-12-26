@@ -97,7 +97,13 @@ export function OpenRouterSignIn({
     if (waitingFor === null) return;
     // Asks about this sign-in, not whether a key exists, so replacing a saved key works too.
     const subscription = AppState.addEventListener("change", (appState) => {
-      if (active.current !== null || appState !== "active") return;
+      if (
+        appState !== "active" ||
+        active.current?.kind === "starting" ||
+        active.current?.kind === "finishing"
+      )
+        return;
+      active.current?.controller.abort();
       const current: ActiveRequest = { kind: "waiting", controller: new AbortController() };
       active.current = current;
       void runSpeech(
