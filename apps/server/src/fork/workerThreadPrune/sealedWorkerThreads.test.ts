@@ -48,7 +48,7 @@ import {
   OrchestratorWorkerHistoryPrunedError,
   PrunedWorkerHistoryError,
 } from "./sealedWorkerThreads.ts";
-import { planWorkerThreadPrune, pruneWorkerThreads } from "./workerThreadPrune.ts";
+import { planWorkerThreadPrune, prunePlannedThreads } from "./workerThreadPrune.ts";
 
 const NOW = "2026-11-06T12:00:00.000Z";
 const OLD = "2026-10-20T12:00:00.000Z";
@@ -214,7 +214,7 @@ function seedAndSealWorker(workerIdStr: string) {
     });
     const plan = yield* planWorkerThreadPrune();
     assert.deepStrictEqual(plan.threadIds, [workerId]);
-    const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
+    const result = yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
     assert.strictEqual(result.prunedThreadCount, 1);
     const record = yield* getPrunedWorkerRecord(sql, workerId);
     assert.isNotNull(record);

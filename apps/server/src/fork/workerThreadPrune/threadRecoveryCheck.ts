@@ -1,10 +1,24 @@
-import { ORCHESTRATION_V2_TERMINAL_RUN_STATUSES } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_TERMINAL_RUN_STATUSES,
+  OrchestrationV2RunJson,
+  OrchestrationV2TurnItemJson,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  usageLimitContinuationChain,
+  usageLimitRecoveryResetAt,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+const decodeRun = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestrationV2RunJson));
+const decodeErrorItem = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2TurnItemJson),
+);
+
 export const PROJECTION_RECOVERY_PREDICATES = {
-  activeRunStatuses: ["preparing", "starting", "running", "waiting"] as const,
   terminalRunStatuses: ORCHESTRATION_V2_TERMINAL_RUN_STATUSES,
   unreadSteerRunStatuses: ["completed", "interrupted", "failed", "cancelled"] as const,
   unreadSteerInputIntents: ["steer", "promoted_queued_to_steer"] as const,
@@ -40,54 +54,31 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
       SELECT 1 FROM orchestration_v2_effect_outbox
       WHERE thread_id = ${threadId}
         AND status IN ('pending', 'running')
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_runtime_requests
       WHERE thread_id = ${threadId}
         AND status = 'pending'
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_turn_items AS item
       JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
       WHERE item.thread_id = ${threadId}
-        AND item.type = 'user_message'
+        AND item.type IN ('user_message', 'notification')
         AND item.status = 'pending'
         AND run.status IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.unreadSteerRunStatuses)}
         AND CASE WHEN json_valid(item.payload_json)
-          THEN json_extract(item.payload_json, '$.inputIntent') IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.unreadSteerInputIntents)}
+          THEN (item.type = 'user_message' AND json_extract(item.payload_json, '$.inputIntent') IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.unreadSteerInputIntents)})
+            OR (item.type = 'notification' AND (
+              json_extract(item.payload_json, '$.source.kind') IN ('command', 'background_command')
+              OR (json_extract(item.payload_json, '$.source.kind') = 'system'
+                AND json_extract(item.payload_json, '$.source.launchedThreadId') IS NOT NULL)
+            ))
           ELSE 0 END
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_turn_items
       WHERE thread_id = ${threadId}
         AND type IN ('handoff_request', 'link_request', 'feedback_request', 'secret_request')
         AND status = 'waiting'
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_turn_items AS item
       WHERE item.thread_id = ${threadId}
         AND item.type IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.activeBackgroundTurnItemTypes)}
@@ -96,36 +87,15 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
           SELECT 1 FROM orchestration_v2_projection_runs AS run
           WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
         )
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId}
         AND status NOT IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.terminalRunStatuses)}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId}
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.delegatedCompletionDeliverySql)}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_threads AS child
       WHERE child.thread_id = ${threadId}
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.subagentResultChildSql("child"))}
@@ -151,14 +121,7 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
               AND type = 'subagent_result'
           )
         ))
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_subagents
       WHERE child_thread_id = ${threadId}
         AND origin = 'app_owned'
@@ -166,76 +129,34 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
           status IN ('idle', 'pending', 'running', 'waiting')
           OR (json_valid(payload_json) AND json_extract(payload_json, '$.result') IS NULL)
         )
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_subagents
       WHERE thread_id = ${threadId}
         AND (
           (origin = 'provider_native' AND status IN ('pending', 'running', 'waiting'))
           OR (origin = 'app_owned' AND status IN ('idle', 'pending', 'running', 'waiting'))
         )
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_nodes
       WHERE thread_id = ${threadId}
         AND status IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.liveNodeStatuses)}
         AND run_id IS NULL
         AND kind = 'root_turn'
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_subagents
       WHERE thread_id = ${threadId}
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.openRemoteDelegationSql)}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_provider_threads
       WHERE thread_id = ${threadId}
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.pendingProviderThreadSql())}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_nodes AS nodes
       JOIN orchestration_v2_projection_provider_threads AS pt
         ON pt.owner_node_id = nodes.node_id
       WHERE nodes.thread_id = ${threadId}
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.pendingProviderThreadSql("pt"))}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_subagents AS subagents
       JOIN orchestration_v2_projection_provider_threads AS pt
         ON pt.provider_thread_id = subagents.provider_thread_id
@@ -243,27 +164,13 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
         AND subagents.origin = 'provider_native'
         AND subagents.provider_thread_id IS NOT NULL
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.pendingProviderThreadSql("pt"))}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS bindings
       JOIN orchestration_v2_projection_provider_sessions AS sessions
         ON sessions.provider_session_id = bindings.provider_session_id
       WHERE bindings.thread_id = ${threadId}
         AND ${sql.literal(PROJECTION_RECOVERY_PREDICATES.nonTerminalSessionOrExtensionSql("sessions"))}
-      LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
-
-  if (
-    (yield* sql`
+      UNION ALL
       SELECT 1 FROM orchestration_v2_projection_provider_sessions AS sessions
       WHERE sessions.thread_id = ${threadId}
         AND sessions.status NOT IN ('stopped', 'error')
@@ -277,53 +184,74 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
     return true;
   }
 
-  const nowIso = DateTime.formatIso(now);
-  if (
-    (yield* sql`
-      SELECT 1
-      FROM orchestration_v2_projection_threads AS t
-      INNER JOIN orchestration_v2_projection_runs AS r ON r.run_id = (
-        SELECT latest.run_id FROM orchestration_v2_projection_runs AS latest
-        WHERE latest.thread_id = t.thread_id
-          AND NOT (
-            latest.status IN ('queued', 'preparing', 'cancelled')
-            AND json_extract(latest.payload_json, '$.startedAt') IS NULL
-          )
-        ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
-          latest.ordinal DESC, latest.run_id DESC
-        LIMIT 1
-      ) AND r.status = 'failed'
-      INNER JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = (
-        SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items AS error
-        WHERE error.thread_id = t.thread_id
-          AND error.run_id = r.run_id
-          AND error.type = 'error'
-          AND error.status = 'failed'
-          AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
-        ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
-        LIMIT 1
+  const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt'))
+    > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
+  const latestRun = sql`(
+    SELECT latest.run_id FROM orchestration_v2_projection_runs AS latest
+    WHERE latest.thread_id = t.thread_id
+      AND latest.status <> 'queued'
+      AND NOT (
+        latest.status = 'cancelled'
+        AND json_extract(latest.payload_json, '$.startedAt') IS NULL
       )
-      WHERE t.thread_id = ${threadId}
-        AND json_valid(item.payload_json)
-        AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-        AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-        AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) >
-            julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
-        AND NOT (
-          json_valid(t.payload_json)
-          AND json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-          AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-          AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 0
-          AND (
-            json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-            OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${nowIso})
-          )
-        )
+    ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+      latest.ordinal DESC, latest.run_id DESC
+    LIMIT 1
+  )`;
+  const readLimit = (runId?: string) => sql<{
+    readonly run_json: string;
+    readonly item_json: string;
+    readonly later_reset: number;
+    readonly opted_out: number;
+  }>`
+    SELECT r.payload_json AS run_json, item.payload_json AS item_json, ${laterReset} AS later_reset,
+      (json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+        AND (NOT ${laterReset} OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt'))
+        AND json_extract(t.payload_json, '$.limitRecovery.autoResume') IS 0
+        AND (
+          json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+          OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(now)})
+        )) AS opted_out
+    FROM orchestration_v2_projection_threads AS t
+    JOIN orchestration_v2_projection_runs AS r ON r.run_id = ${runId ?? latestRun}
+      AND r.thread_id = t.thread_id AND r.status = 'failed'
+    INNER JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = (
+      SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items AS error
+      WHERE error.thread_id = t.thread_id
+        AND error.run_id = r.run_id
+        AND error.type = 'error'
+        AND error.status = 'failed'
+        AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+      ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
       LIMIT 1
-    `).length > 0
-  ) {
-    return true;
-  }
+    )
+    WHERE t.thread_id = ${threadId}
+      AND json_valid(item.payload_json)
+      AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+      AND (${laterReset} OR json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL)
+  `;
+  let [limit] = yield* readLimit();
+  if (limit === undefined || limit.opted_out === 1) return false;
+  if (limit.later_reset === 1) return true;
 
-  return false;
+  const runs: Array<OrchestrationV2RunJson> = [];
+  const items: Array<OrchestrationV2TurnItemJson> = [];
+  while (limit !== undefined) {
+    const run = decodeRun(limit.run_json);
+    const item = decodeErrorItem(limit.item_json);
+    if (Option.isNone(run) || Option.isNone(item)) return true;
+    runs.push(run.value);
+    items.push(item.value);
+    const chain = usageLimitContinuationChain(runs[0]!, runs);
+    const source = run.value.usageLimitContinuationOfRunId;
+    if (
+      limit.later_reset === 1 ||
+      chain.at(-1) !== run.value ||
+      source === undefined ||
+      runs.some((entry) => entry.id === source)
+    )
+      break;
+    [limit] = yield* readLimit(source);
+  }
+  return usageLimitRecoveryResetAt(runs[0]!, runs, items) !== null;
 });
