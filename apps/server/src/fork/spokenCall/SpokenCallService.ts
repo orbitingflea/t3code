@@ -145,7 +145,10 @@ const resolveLatestHumanUserMessageIdFromSql = Effect.fn(
     AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
     AND NOT EXISTS (
       SELECT 1 FROM orchestration_v2_projection_runs AS run
-      WHERE run.run_id = m.run_id AND run.status = 'cancelled'
+      WHERE run.run_id = m.run_id
+        AND run.status = 'cancelled'
+        AND json_extract(run.payload_json, '$.startedAt') IS NULL
+        AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
     )
   `;
 

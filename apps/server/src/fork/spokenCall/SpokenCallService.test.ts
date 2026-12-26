@@ -334,13 +334,14 @@ const insertRun = (
   runId: string,
   ordinal: number,
   status: string,
+  startedAt: string | null = null,
 ) =>
   sql`INSERT INTO orchestration_v2_projection_runs (
     run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id,
     status, requested_at, completed_at, payload_json
   ) VALUES (
     ${runId}, ${threadId}, ${ordinal}, 'codex', 'codex', ${null},
-    ${status}, '2026-12-25T00:00:00.000Z', ${null}, ${JSON.stringify({ id: runId })}
+    ${status}, '2026-12-25T00:00:00.000Z', ${null}, ${JSON.stringify({ id: runId, startedAt })}
   )`;
 
 const insertUserItem = (
@@ -383,9 +384,12 @@ const assertAccepted = (threadId: ThreadId, afterMessageId: MessageId) =>
       const speakFiber = yield* service
         .speak({ threadId, text: "Hello.", afterMessageId })
         .pipe(Effect.forkChild);
-      const play = yield* Queue.take(events);
-      expect(play.type).toBe("play");
-      if (play.type !== "play") throw new Error("Expected play event");
+      const play = yield* Effect.raceFirst(
+        Queue.take(events),
+        Fiber.join(speakFiber).pipe(Effect.asVoid),
+      );
+      expect(play?.type).toBe("play");
+      if (play?.type !== "play") throw new Error("Expected play event");
       yield* service.reportPlayback({
         threadId,
         clientId: CLIENT_ID,
@@ -442,6 +446,30 @@ describe("SpokenCallService SQLite lookup", () => {
 
         yield* assertAccepted(threadId, MessageId.make("msg-steered"));
       }).pipe(Effect.provide(layerSqlBackedService)),
+  );
+
+  it.effect("keeps the latest voice message when recovery cancels a started run", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread-sql-recovery");
+      yield* insertThread(sql, threadId);
+      yield* insertMsg(sql, threadId, "msg-older", "2026-12-25T00:00:01.000Z");
+      yield* insertRun(sql, threadId, "run-1", 1, "cancelled", "2026-12-25T00:00:02.000Z");
+      yield* insertMsg(sql, threadId, "msg-steered", "2026-12-25T00:00:03.000Z", {
+        runId: "run-1",
+      });
+      yield* insertMsg(sql, threadId, "msg-resume", "2026-12-25T00:00:04.000Z", {
+        createdBy: "agent",
+      });
+
+      yield* assertAccepted(threadId, MessageId.make("msg-steered"));
+      const error = yield* withSubscribedCall(threadId, (service) =>
+        Effect.flip(
+          service.speak({ threadId, text: "Stale.", afterMessageId: MessageId.make("msg-older") }),
+        ),
+      );
+      expect(error.code).toBe("unread_user_message");
+    }).pipe(Effect.provide(layerSqlBackedService)),
   );
 
   it.effect("breaks same-millisecond ties by turn-item ordinal, then message id", () =>
