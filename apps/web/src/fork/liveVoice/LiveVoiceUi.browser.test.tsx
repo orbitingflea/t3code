@@ -374,11 +374,17 @@ describe("Live voice UI", () => {
     await screen.rerender([<Pane key="main" id="b" />]);
     expect(liveThread()).toBe("b");
 
+    await screen.rerender([
+      <Pane key="main" id="d" />,
+      <Pane key="side" id="side-unavail" available={false} />,
+    ]);
+    expect(liveThread()).toBe("d");
+
     // Pages without a composer, and threads that cannot take speech, leave it where it was.
     await screen.rerender(<Pane id="c" available={false} />);
-    expect(liveThread()).toBe("b");
+    expect(liveThread()).toBe("d");
     await screen.rerender(null);
-    expect(liveThread()).toBe("b");
+    expect(liveThread()).toBe("d");
     expect(h.controller.getSnapshot().phase).toBe("listening");
     await h.controller.hangUp();
   });

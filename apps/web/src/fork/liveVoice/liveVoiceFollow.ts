@@ -10,7 +10,7 @@ import { createBlocks, createLiveVoiceTarget, type LiveVoiceTargetInput } from "
 
 interface ShownComposer {
   readonly key: string;
-  readonly follow: () => void;
+  readonly follow: () => boolean | void;
   order?: number;
 }
 
@@ -25,7 +25,9 @@ function scheduleFollow(): void {
   pendingFollow = true;
   queueMicrotask(() => {
     pendingFollow = false;
-    shownComposers.at(-1)?.follow();
+    for (let index = shownComposers.length - 1; index >= 0; index -= 1) {
+      if (shownComposers[index]?.follow()) return;
+    }
   });
 }
 
@@ -89,7 +91,9 @@ export function useLiveVoiceFollow(input: {
 
   const follow = useStableCallback(() => {
     const target = available ? createLiveVoiceTarget(input.target) : null;
-    if (target !== null) void controller.retarget(target);
+    if (target === null) return false;
+    void controller.retarget(target);
+    return true;
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this composer with the page-wide microphone session while it is on screen
