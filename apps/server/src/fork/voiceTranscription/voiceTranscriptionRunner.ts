@@ -11,6 +11,7 @@ import {
   NO_VOICE_TRANSCRIPTION_PROVIDER,
   resolveVoiceTranscriptionTarget,
 } from "@t3tools/shared/fork/voiceTranscription";
+import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,7 @@ import { findLaunchHookNoAvailableAccountError } from "../launchHook/launchHook.
 import { readPcm16Wav } from "../pcm16Wav.ts";
 
 const MAX_ERROR_MESSAGE_CHARS = 300;
+const MAX_SILENCE_CHECK_PCM_BYTES = 64 * 1024 * 1024;
 export const VOICE_TRANSCRIPTION_MAX_RETRIES = 2;
 export const VOICE_TRANSCRIPTION_RETRY_DELAY = Duration.seconds(5);
 
@@ -127,6 +129,7 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
+  const decodeVoice = yield* makeVoiceDecoder;
 
   const failed = (logContext: Readonly<Record<string, unknown>>, detail: string, cause?: unknown) =>
     Effect.logWarning("Voice transcription failed", {
@@ -172,7 +175,10 @@ export const makeVoiceTranscriber = Effect.gen(function* () {
     "voiceTranscription.transcribeAudio",
   )(function* ({ audioBytes, mimeType, prompt, projectId, logContext, isWanted }) {
     const wav = readPcm16Wav(audioBytes);
-    if (wav.ok && isSilentVoiceSamples(wav)) {
+    const s16le = wav.ok
+      ? Option.some(wav.s16le)
+      : yield* decodeVoice(audioBytes, MAX_SILENCE_CHECK_PCM_BYTES);
+    if (Option.isSome(s16le) && isSilentVoiceSamples({ s16le: s16le.value })) {
       return { status: "completed" as const, transcript: NO_VOICE_DETECTED_TRANSCRIPT };
     }
     const transcribe = resolveTranscriber(projectId).pipe(
