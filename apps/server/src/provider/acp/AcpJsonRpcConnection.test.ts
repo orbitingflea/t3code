@@ -790,6 +790,46 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
+  it.effect("retains sanitized stderr when ACP exits during session/load", () =>
+    Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        resumeSessionId: "stale-session-id",
+        spawn: {
+          command: process.execPath,
+          args: [
+            "-e",
+            `
+              const rl = require("node:readline").createInterface({ input: process.stdin });
+              rl.on("line", (line) => {
+                if (!line.trim()) return;
+                const msg = JSON.parse(line);
+                if (msg.method === "initialize") {
+                  process.stdout.write(JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: msg.id,
+                    result: { protocolVersion: 1, agentCapabilities: { loadSession: true } },
+                  }) + "\\n");
+                } else if (msg.method === "session/load") {
+                  process.stderr.write("Session store corrupted\\nAuthorization: Bearer secret-token-value\\n", () => {
+                    process.exit(1);
+                  });
+                }
+              });
+            `,
+          ],
+        },
+      });
+      const error = yield* runtime.start().pipe(Effect.flip);
+      assert.instanceOf(error, EffectAcpErrors.AcpProcessExitedError);
+      expect(error.code).toBe(1);
+      expect(error.stderr).toBe("Session store corrupted\nAuthorization: Bearer [redacted]");
+      expect(error.message).toBe(
+        "ACP process exited with code 1\nSession store corrupted\nAuthorization: Bearer [redacted]",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   // regression: #37106 prompt sent before session/load replied
   it.live("does not prompt before session/load replies after replay goes idle", () =>
     Effect.gen(function* () {
