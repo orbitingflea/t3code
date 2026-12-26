@@ -251,6 +251,7 @@ function SheetSplitNavigator({
       navigation.dispatch({ ...action, target: state.key });
       const routes = navigation.getState().routes;
       const kept = popped.some((route) => routes.some((other) => other.key === route.key));
+      setPopTargetKey(null);
       if (kept) {
         split.restoreScreens();
       }

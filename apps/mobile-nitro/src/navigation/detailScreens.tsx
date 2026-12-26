@@ -11,6 +11,7 @@ import { ImagePreviewScreen } from "../features/files/FilePreviews.tsx";
 import { ThreadFileScreen } from "../features/files/FileScreen.tsx";
 import { ThreadFilesScreen } from "../features/files/FilesScreen.tsx";
 import { VideoPreviewScreen } from "../features/files/VideoFilePreview.tsx";
+import { ZipEntryScreen } from "../features/files/ZipEntryScreen.tsx";
 import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
@@ -241,6 +242,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadAttachment"
         component={ThreadAttachmentScreen}
         options={({ route }) => ({ title: route.params.attachment.name })}
+      />
+      <DetailStack.Screen
+        name="ZipEntry"
+        component={ZipEntryScreen}
+        options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="VideoPreview"
