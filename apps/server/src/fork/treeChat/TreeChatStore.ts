@@ -402,19 +402,16 @@ export const getTreeChatLatestSeq = Effect.fn("TreeChatStore.getLatestSeq")(func
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
 ) {
-  const rows = yield* sql<{ readonly latest_seq: number }>`
-    SELECT MAX(val) AS latest_seq
-    FROM (
-      SELECT COALESCE(MAX(CASE WHEN updated_seq > seq THEN updated_seq ELSE seq END), 0) AS val
-      FROM fork_tree_chat_nodes
-      WHERE thread_id = ${threadId}
-      UNION ALL
-      SELECT latest_seq AS val
-      FROM fork_tree_chat_sequences
-      WHERE thread_id = ${threadId}
-    )
+  const seqRows = yield* sql<{ readonly latest_seq: number }>`
+    SELECT latest_seq FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}
   `;
-  return rows[0]?.latest_seq ?? 0;
+  if (seqRows[0] !== undefined) return seqRows[0].latest_seq;
+  const nodeRows = yield* sql<{ readonly latest_seq: number }>`
+    SELECT COALESCE(MAX(CASE WHEN updated_seq > seq THEN updated_seq ELSE seq END), 0) AS latest_seq
+    FROM fork_tree_chat_nodes
+    WHERE thread_id = ${threadId}
+  `;
+  return nodeRows[0]?.latest_seq ?? 0;
 }, mapStoreError("load Tree Chat sequence"));
 
 const advanceTreeChatLatestSeq = Effect.fn("TreeChatStore.advanceLatestSeq")(function* (
