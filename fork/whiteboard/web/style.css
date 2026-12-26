@@ -23,19 +23,11 @@ main {
 .divider {
   position: relative;
   width: 1px;
-  background: #343a40;
+  background: light-dark(#343a40, #e5e7eb);
   cursor: col-resize;
 }
 .divider[data-separator="active"] {
-  background: #111827;
-}
-@media (prefers-color-scheme: dark) {
-  .divider {
-    background: #e5e7eb;
-  }
-  .divider[data-separator="active"] {
-    background: #f9fafb;
-  }
+  background: light-dark(#111827, #f9fafb);
 }
 /* Invisible grab strip over both neighbours, as wide as the panel library's resize band, so a press there never reaches the board canvas. */
 .divider::before {

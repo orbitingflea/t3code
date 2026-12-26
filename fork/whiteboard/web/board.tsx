@@ -165,6 +165,20 @@ function CameraMemory() {
   return null;
 }
 
+function ColorSchemeSync() {
+  const editor = useEditor();
+  useEffect(
+    () =>
+      react("color scheme", () => {
+        const scheme = editor.user.getUserPreferences().colorScheme;
+        document.documentElement.style.colorScheme =
+          scheme === "light" || scheme === "dark" ? scheme : "";
+      }),
+    [editor],
+  );
+  return null;
+}
+
 // ?view=fit or ?view=x,y,w,h frames the camera once on mount for direct board views.
 function InitialView() {
   const editor = useEditor();
@@ -291,6 +305,7 @@ function SharedBoard({
             ) : (
               <>
                 <CameraMemory />
+                <ColorSchemeSync />
                 <InitialView />
               </>
             )}
