@@ -395,6 +395,7 @@ export function spokenMessageFromToolItem(item: {
     return undefined;
   }
   if (item.status === "running") {
+    if (resolveT3McpToolId(item.toolName) !== VOICE_SPEAK_TOOL_NAME) return undefined;
     const rawText = Predicate.isObject(item.input) ? item.input.text : undefined;
     if (
       typeof rawText !== "string" ||

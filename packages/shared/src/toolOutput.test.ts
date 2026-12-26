@@ -97,6 +97,20 @@ describe("compactDynamicToolOutput", () => {
         output: { isError: true, spokenMessage },
       }),
     ).toBeUndefined();
+    expect(
+      spokenMessageFromToolItem({
+        toolName: "execute",
+        status: "running",
+        input: { code: "await voice_speak()", text },
+      }),
+    ).toBeUndefined();
+    expect(
+      spokenMessageFromToolItem({
+        toolName: "execute",
+        status: "completed",
+        output: JSON.stringify({ spokenMessage, message: "Interrupted." }),
+      }),
+    ).toEqual(spokenMessage);
   });
 
   it("keeps a saved widget's id through the server's compaction and the client's", () => {

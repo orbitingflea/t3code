@@ -1,7 +1,10 @@
+import {
+  VOICE_SPEAK_TOOL_NAME,
+  type SpokenCallMessageResult,
+} from "@t3tools/contracts/fork/spokenCall";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandDescription,
@@ -11,8 +14,8 @@ import {
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
-  SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
+  spokenMessageFromToolItem,
   type ToolOutputImage,
 } from "@t3tools/shared/toolOutput";
 
@@ -202,7 +205,8 @@ export function openCodeCommandFailed(toolName: string, completedMetadata: unkno
   );
 }
 
-function openCodeCodeModeToolCalls(
+/** Code Mode reports nested calls with their input but no result, so outputs are recovered by input. */
+export function openCodeCodeModeToolCalls(
   completedMetadata: unknown,
   mcpServerName: string,
   toolName: string,
@@ -222,27 +226,27 @@ function openCodeCodeModeToolCalls(
   });
 }
 
-/** Code Mode reports nested calls with their input but no result, so pages are found by input. */
-export function openCodeCodeModeHtmlRenders(
-  completedMetadata: unknown,
-  mcpServerName: string,
-): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
-  return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, HTML_RENDER_TOOL_NAME);
+export function openCodeSpokenMessageKey(spoken: SpokenCallMessageResult): string {
+  return JSON.stringify([
+    spoken.status,
+    spoken.text,
+    spoken.heardCount,
+    spoken.totalSentences,
+    spoken.cutoffCharIndex,
+    spoken.interruptReason ?? null,
+  ]);
 }
 
-/** Code Mode reports nested calls with their input but no result, so sent messages are found by input. */
-export function openCodeCodeModeSentMessages(
-  completedMetadata: unknown,
-  mcpServerName: string,
-): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
-  return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, SEND_TO_USER_TOOL_NAME);
+interface SeenOpenCodeToolMessages {
+  readonly sentMessages: ReadonlySet<string>;
+  readonly spokenMessages: ReadonlySet<string>;
 }
 
 const MAX_JSON_STRING_UNWRAP_DEPTH = 4;
 
-function stripSentMessageFromJsonText(
+function stripToolMessagesFromJsonText(
   text: string,
-  seen: ReadonlySet<string>,
+  seen: SeenOpenCodeToolMessages,
   depth = 0,
 ): { readonly changed: false } | { readonly changed: true; readonly text: string | undefined } {
   if (depth >= MAX_JSON_STRING_UNWRAP_DEPTH) return { changed: false };
@@ -253,14 +257,14 @@ function stripSentMessageFromJsonText(
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (typeof parsed === "string") {
-      const inner = stripSentMessageFromJsonText(parsed, seen, depth + 1);
+      const inner = stripToolMessagesFromJsonText(parsed, seen, depth + 1);
       if (!inner.changed) return { changed: false };
       return {
         changed: true,
         text: inner.text === undefined ? undefined : JSON.stringify(inner.text),
       };
     }
-    const stripped = stripSentMessageFromValue(parsed, seen, depth + 1);
+    const stripped = stripToolMessagesFromValue(parsed, seen, depth + 1);
     if (stripped === parsed) return { changed: false };
     return {
       changed: true,
@@ -271,11 +275,15 @@ function stripSentMessageFromJsonText(
   }
 }
 
-function stripSentMessageFromValue(value: unknown, seen: ReadonlySet<string>, depth = 0): unknown {
+function stripToolMessagesFromValue(
+  value: unknown,
+  seen: SeenOpenCodeToolMessages,
+  depth = 0,
+): unknown {
   if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) {
     const next = value
-      .map((entry) => stripSentMessageFromValue(entry, seen, depth))
+      .map((entry) => stripToolMessagesFromValue(entry, seen, depth))
       .filter((entry) => entry !== undefined);
     if (next.length === value.length && next.every((entry, index) => entry === value[index])) {
       return value;
@@ -284,7 +292,7 @@ function stripSentMessageFromValue(value: unknown, seen: ReadonlySet<string>, de
   }
   const record = value as Record<string, unknown>;
   if (record.type === "text" && typeof record.text === "string") {
-    const strippedText = stripSentMessageFromJsonText(record.text, seen, depth);
+    const strippedText = stripToolMessagesFromJsonText(record.text, seen, depth);
     if (strippedText.changed) {
       if (strippedText.text !== undefined) {
         return Object.fromEntries(
@@ -305,20 +313,30 @@ function stripSentMessageFromValue(value: unknown, seen: ReadonlySet<string>, de
   let changed = false;
   const entries: Array<readonly [string, unknown]> = [];
   for (const [key, entry] of Object.entries(record)) {
-    if (key === "sentMessage" && typeof entry === "string" && seen.has(entry)) {
+    if (key === "sentMessage" && typeof entry === "string" && seen.sentMessages.has(entry)) {
       changed = true;
       continue;
+    }
+    if (key === "spokenMessage" && seen.spokenMessages.size > 0) {
+      const spoken = spokenMessageFromToolItem({
+        toolName: VOICE_SPEAK_TOOL_NAME,
+        output: { spokenMessage: entry },
+      });
+      if (spoken !== undefined && seen.spokenMessages.has(openCodeSpokenMessageKey(spoken))) {
+        changed = true;
+        continue;
+      }
     }
     const isEnvelopeKey = key === "structuredContent" || key === "result" || key === "content";
     // compactDynamicToolOutput decodes JSON strings under these keys, so suppression must too.
     const strippedText =
       isEnvelopeKey && typeof entry === "string"
-        ? stripSentMessageFromJsonText(entry, seen, depth + 1)
+        ? stripToolMessagesFromJsonText(entry, seen, depth + 1)
         : undefined;
     const stripped = strippedText?.changed
       ? strippedText.text
       : isEnvelopeKey
-        ? stripSentMessageFromValue(entry, seen, depth)
+        ? stripToolMessagesFromValue(entry, seen, depth)
         : entry;
     if (stripped !== entry) changed = true;
     if (stripped !== undefined) {
@@ -329,16 +347,25 @@ function stripSentMessageFromValue(value: unknown, seen: ReadonlySet<string>, de
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
-/** Remove a duplicate returned sentMessage from Code Mode text output while preserving other fields/images. */
-export function stripOpenCodeReturnedSentMessage(
+/** Remove duplicate returned sent/spoken messages from Code Mode text output while preserving other fields/images. */
+export function stripOpenCodeReturnedToolMessages(
   toolName: string,
   output: string | undefined,
-  seenSentMessages: ReadonlySet<string>,
+  seen: SeenOpenCodeToolMessages,
 ): string | undefined {
-  if (output === undefined || seenSentMessages.size === 0) return output;
-  const returned = sentMessageFromToolItem({ toolName, output });
-  if (returned === undefined || !seenSentMessages.has(returned)) return output;
-  const stripped = stripSentMessageFromJsonText(output, seenSentMessages);
+  if (output === undefined || (seen.sentMessages.size === 0 && seen.spokenMessages.size === 0)) {
+    return output;
+  }
+  const returnedSent =
+    seen.sentMessages.size > 0 ? sentMessageFromToolItem({ toolName, output }) : undefined;
+  const returnedSpoken =
+    seen.spokenMessages.size > 0 ? spokenMessageFromToolItem({ toolName, output }) : undefined;
+  const matchesSent = returnedSent !== undefined && seen.sentMessages.has(returnedSent);
+  const matchesSpoken =
+    returnedSpoken !== undefined &&
+    seen.spokenMessages.has(openCodeSpokenMessageKey(returnedSpoken));
+  if (!matchesSent && !matchesSpoken) return output;
+  const stripped = stripToolMessagesFromJsonText(output, seen);
   return stripped.changed ? stripped.text : output;
 }
 
