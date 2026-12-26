@@ -676,6 +676,58 @@ it.effect(
           baseInput(draftAcceptedCmd, draftPartialId, true),
         );
         expect(replayedDraft.resumed).toBe(true);
+
+        const freshTargetId = ThreadId.make("thread-launch-fresh-target");
+        const crossThreadError = yield* ThreadMessageIntake.launchThread(
+          baseInput(draftAcceptedCmd, freshTargetId),
+        ).pipe(Effect.flip);
+        expect(crossThreadError._tag).toBe("AttachmentClaimError");
+
+        const wrongTypeCmd = CommandId.make("launch-wrong-msg-type");
+        yield* sink.commitCommand({
+          commandId: ThreadLaunch.initialMessageCommandId(wrongTypeCmd),
+          commandType: "thread.metadata.update",
+          threadId: draftPartialId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            {
+              id: EventId.make("intake:wrong-msg-type:update"),
+              type: "thread.metadata-updated",
+              threadId: draftPartialId,
+              occurredAt: now,
+              payload: draftPartial,
+            },
+          ],
+        });
+        const wrongTypeError = yield* ThreadMessageIntake.launchThread(
+          baseInput(wrongTypeCmd, draftPartialId, true),
+        ).pipe(Effect.flip);
+        expect(wrongTypeError._tag).toBe("AttachmentClaimError");
+
+        const nonCreateRunCmd = CommandId.make("launch-non-create-run");
+        yield* sink.commitCommand({
+          commandId: nonCreateRunCmd,
+          commandType: "message.dispatch",
+          threadId: draftPartialId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            runEvent(
+              "intake:non-create-run:run",
+              "run.created",
+              makeRun(draftPartialId, RunId.make("run-non-create"), now, {
+                userMessageId: MessageId.make("msg-non-create"),
+              }),
+              now,
+            ),
+          ],
+        });
+        const nonCreateRunError = yield* ThreadMessageIntake.launchThread(
+          baseInput(nonCreateRunCmd, draftPartialId),
+        ).pipe(Effect.flip);
+        expect(nonCreateRunError._tag).toBe("AttachmentClaimError");
+
         expect(launchCalls).toEqual([newCommandId, draftAcceptedCmd]);
       }).pipe(Effect.provide(Layer.merge(baseRuntime, launchLayer)));
     }).pipe(Effect.provide(layerIntakeTest)),
