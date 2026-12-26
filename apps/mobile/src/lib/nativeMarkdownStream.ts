@@ -9,10 +9,9 @@ import {
   fileLinkChecks,
   markdownForNativeParsing,
   markdownForNativeRendering,
-  markdownHasHtml,
   markdownWithFileEmbeds,
-  markdownWithHtml,
   markdownWithInlineFileLinks,
+  markdownWithTableBreakHtml,
   markdownWithTableBreaks,
   markdownWithTextDirection,
 } from "./markdownDocument";
@@ -78,34 +77,7 @@ function byChecks(prepare: (documentChecks: FileLinkChecks) => NativeMarkdown) {
     (prepared[checksKey(documentChecks)] ??= prepare(documentChecks));
 }
 
-const TABLE_CELL_BREAK = "&#10;";
-const BR_TAG = /<\/?br(?:[\s/](?:[^>"']|"[^"]*"|'[^']*')*)?>/iy;
 const HTTP_SCHEME = /https?:\/\//i;
-
-function onlyTableCellBreakRewrites(source: string, html: string): boolean {
-  if (html === source) return false;
-  let sourceIndex = 0;
-  let htmlIndex = 0;
-  while (sourceIndex < source.length && htmlIndex < html.length) {
-    if (source.charCodeAt(sourceIndex) === html.charCodeAt(htmlIndex)) {
-      sourceIndex += 1;
-      htmlIndex += 1;
-      continue;
-    }
-    if (!html.startsWith(TABLE_CELL_BREAK, htmlIndex)) return false;
-    BR_TAG.lastIndex = sourceIndex;
-    if (BR_TAG.exec(source) === null) return false;
-    sourceIndex = BR_TAG.lastIndex;
-    htmlIndex += TABLE_CELL_BREAK.length;
-  }
-  return sourceIndex === source.length && htmlIndex === html.length;
-}
-
-function foldableBlockHtml(source: string): string | null {
-  if (!markdownHasHtml(source)) return source;
-  const html = markdownWithHtml(source);
-  return onlyTableCellBreakRewrites(source, html) && !markdownHasHtml(html) ? html : null;
-}
 
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
@@ -115,7 +87,7 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
     // Table-cell `<br>` tags rewrite strictly to `&#10;`, so they stay inside their block.
     (source) => {
-      const html = foldableBlockHtml(source);
+      const html = markdownWithTableBreakHtml(source);
       if (html === null) return null;
       const checks = checksOf(html);
       const prepared = byChecks((documentChecks) =>
@@ -163,7 +135,7 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     if (blocks === null || blocks.finished.empty) {
       return wholeNativeMarkdown(markdown, options);
     }
-    const tailHtml = foldableBlockHtml(blocks.tail);
+    const tailHtml = markdownWithTableBreakHtml(blocks.tail);
     if (
       tailHtml === null ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(tailHtml))

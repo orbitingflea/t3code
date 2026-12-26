@@ -390,19 +390,24 @@ function htmlTagMarkdown(
     const alt = (attribute(tag, "alt") ?? "").replace(/[\\[\]&]/g, "\\$&");
     return `![${alt}](${markdownDestination(src)})`;
   }
-  // A raw newline would end the table row; both parsers decode this reference to one inside the cell.
-  const cellBreak = "&#10;";
   // A blank line inside an open link label would end the paragraph before its "]".
-  const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? cellBreak : "\n\n";
+  const blockBreak = anchors.open > 0 ? " " : options.inTableCell ? TABLE_CELL_BREAK : "\n\n";
   if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
   if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
   // An HTML parser reads `</br>` as `<br>`.
   if (/^<\/?br[\s/>]/i.test(tag))
-    return options.inTableCell ? cellBreak : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
+    return options.inTableCell
+      ? TABLE_CELL_BREAK
+      : anchors.open > 0 && anchors.lineEnd
+        ? "\\\n"
+        : "  \n";
   if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
   return "";
 }
 
+// A raw newline would end the table row; both parsers decode this reference to one inside the cell.
+const TABLE_CELL_BREAK = "&#10;";
+const TABLE_BR_TAG = /^<\/?br(?:[\s/](?:[^>"']|"[^"]*"|'[^']*')*)?>$/i;
 const MAY_HOLD_HTML = /<(?:!--|\/?[a-z])/i;
 
 /** Whether `markdownWithHtml` has raw HTML to rewrite: a tag or comment outside code. */
@@ -411,6 +416,41 @@ export function markdownHasHtml(markdown: string): boolean {
   const holdsHtml = (node: MarkdownNode): boolean =>
     node.type === "html" || ("children" in node && node.children.some(holdsHtml));
   return holdsHtml(parse(markdown));
+}
+
+/**
+ * Returns `markdown` unchanged when it has no raw HTML, rewrites only table-cell `<br>` tags
+ * when no other HTML is present and no residual HTML remains, or returns `null` otherwise.
+ */
+export function markdownWithTableBreakHtml(markdown: string): string | null {
+  if (!MAY_HOLD_HTML.test(markdown)) return markdown;
+  const edits: MarkdownEdit[] = [];
+  const visit = (node: MarkdownNode, inTableCell: boolean): boolean => {
+    if (node.type === "html") {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (
+        !inTableCell ||
+        start === undefined ||
+        end === undefined ||
+        !TABLE_BR_TAG.test(node.value)
+      ) {
+        return false;
+      }
+      edits.push({ start, end, content: TABLE_CELL_BREAK });
+      return true;
+    }
+    if (!("children" in node)) return true;
+    const cell = inTableCell || node.type === "tableCell";
+    for (const child of node.children) {
+      if (!visit(child, cell)) return false;
+    }
+    return true;
+  };
+  if (!visit(parse(markdown), false)) return null;
+  if (edits.length === 0) return markdown;
+  const html = applyMarkdownEdits(markdown, edits);
+  return markdownHasHtml(html) ? null : html;
 }
 
 export function markdownWithHtml(markdown: string): string {

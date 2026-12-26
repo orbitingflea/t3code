@@ -38,6 +38,8 @@ const replies = {
     "| Col |\n| --- |\n| <img alt=x <br> |",
     'src="https://example.com/b.png"> and https://example.com/c.',
     "See /tmp/a.ts[docs](https://x.dev/a).",
+    "| Col |\n| --- |\n| <a title=x<br>> |",
+    "Line one<br>Line two",
     "| Col |\n| --- |\n| 好。<br> /tmp/b.ts(https://example.com |",
   ].join("\n\n"),
   "right-to-left text and script punctuation": [
