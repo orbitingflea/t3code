@@ -48,17 +48,23 @@ export function installPermissionUpdateNotice(): () => void {
   let showing = false;
   let disposed = false;
 
-  const presentNext = async () => {
-    if (disposed || dismissed === null || showing) return;
-    const m = await getMessages();
-    if (disposed || showing) return;
+  const nextEnvironment = () => {
+    if (disposed || dismissed === null || showing || Dialog.isPresented()) return null;
     const known = dismissed;
     const environment = appAtomRegistry
       .get(legacyPermissionEnvironmentsAtom)
       .find(
         ({ environmentId }) => !known.has(environmentId) && !shownThisLaunch.has(environmentId),
       );
-    if (!environment) return;
+    return environment ? { known, environment } : null;
+  };
+
+  const presentNext = async () => {
+    if (!nextEnvironment()) return;
+    const m = await getMessages();
+    const next = nextEnvironment();
+    if (!next) return;
+    const { known, environment } = next;
     showing = true;
     shownThisLaunch.add(environment.environmentId);
     const dismiss = () => {
@@ -87,6 +93,7 @@ export function installPermissionUpdateNotice(): () => void {
   const unsubscribe = appAtomRegistry.subscribe(legacyPermissionEnvironmentsAtom, presentNext, {
     immediate: true,
   });
+  const unsubscribeDialog = Dialog.onIdle(presentNext);
   void loadDismissedEnvironmentIds().then((ids) => {
     dismissed = ids;
     void presentNext();
@@ -94,5 +101,6 @@ export function installPermissionUpdateNotice(): () => void {
   return () => {
     disposed = true;
     unsubscribe();
+    unsubscribeDialog();
   };
 }

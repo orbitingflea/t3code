@@ -40,6 +40,14 @@ export async function prompt(request: TextInputDialogRequest): Promise<void> {
   );
 }
 
+export function isPresented(): boolean {
+  return false;
+}
+
+export function onIdle(_listener: () => void): () => void {
+  return () => {};
+}
+
 export function Host() {
   return null;
 }
