@@ -2,6 +2,100 @@ internal import AVFoundation
 internal import Foundation
 internal import NitroModules
 
+internal final class CallPlaybackNodes: @unchecked Sendable {
+  static let format = AVAudioFormat(
+    commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+
+  let engine: AVAudioEngine
+  let playerNode = AVAudioPlayerNode()
+  let timePitch = AVAudioUnitTimePitch()
+  private let lock = NSLock()
+  private var activeOwnerId: ObjectIdentifier?
+  private var onStopOwner: (() -> Void)?
+  private var onRestartOwner: (() -> Void)?
+
+  init(engine: AVAudioEngine) {
+    self.engine = engine
+    engine.attach(playerNode)
+    engine.attach(timePitch)
+  }
+
+  func connect() {
+    engine.connect(playerNode, to: timePitch, format: Self.format)
+    engine.connect(timePitch, to: engine.mainMixerNode, format: Self.format)
+  }
+
+  func claim(
+    ownerId: ObjectIdentifier,
+    onStop: @escaping () -> Void,
+    onRestart: @escaping () -> Void
+  ) {
+    let previous = lock.withLock { () -> (() -> Void)? in
+      let old = activeOwnerId != ownerId ? onStopOwner : nil
+      activeOwnerId = ownerId
+      onStopOwner = onStop
+      onRestartOwner = onRestart
+      return old
+    }
+    previous?()
+  }
+
+  func release(ownerId: ObjectIdentifier) {
+    let shouldStop = lock.withLock { () -> Bool in
+      guard activeOwnerId == ownerId else { return false }
+      activeOwnerId = nil
+      onStopOwner = nil
+      onRestartOwner = nil
+      return true
+    }
+    if shouldStop { playerNode.stop() }
+  }
+
+  func notifyEngineRestarted() {
+    let handler = lock.withLock { onRestartOwner }
+    handler?()
+  }
+
+  func close() {
+    let previous = lock.withLock { () -> (() -> Void)? in
+      let old = onStopOwner
+      activeOwnerId = nil
+      onStopOwner = nil
+      onRestartOwner = nil
+      return old
+    }
+    playerNode.stop()
+    previous?()
+  }
+}
+
+internal enum CallPlaybackHost {
+  private static let lock = NSLock()
+  private static var active: CallPlaybackNodes?
+
+  static var current: CallPlaybackNodes? {
+    lock.withLock { active }
+  }
+
+  static func setActive(_ nodes: CallPlaybackNodes) {
+    let previous = lock.withLock { () -> CallPlaybackNodes? in
+      let old = active
+      active = nodes
+      return old
+    }
+    if previous !== nodes { previous?.close() }
+  }
+
+  static func clear(_ nodes: CallPlaybackNodes) {
+    let cleared = lock.withLock { () -> Bool in
+      guard active === nodes else { return false }
+      active = nil
+      return true
+    }
+    if cleared { nodes.close() }
+  }
+}
+
 final class HybridT3LiveAudio: HybridT3LiveAudioSpec {
   private let lock = NSLock()
   // Guarded by `lock`.
@@ -70,6 +164,7 @@ private final class LiveCapture: @unchecked Sendable {
   private let onInterrupted: (Bool) -> Void
   private let onEnded: () -> Void
   private var observers: [NSObjectProtocol] = []
+  private var playbackNodes: CallPlaybackNodes?
   private var call = false
   private var closed = false
   private var paused = false
@@ -97,8 +192,14 @@ private final class LiveCapture: @unchecked Sendable {
     if let input = session.availableInputs?.first(where: { $0.uid == options.inputUid }) {
       try session.setPreferredInput(input)
     }
-    if options.call { try engine.inputNode.setVoiceProcessingEnabled(true) }
+    if options.call {
+      try engine.inputNode.setVoiceProcessingEnabled(true)
+      playbackNodes = CallPlaybackNodes(engine: engine)
+    }
     try listen()
+    if let playbackNodes {
+      CallPlaybackHost.setActive(playbackNodes)
+    }
 
     let center = NotificationCenter.default
     observers = [
@@ -121,6 +222,10 @@ private final class LiveCapture: @unchecked Sendable {
     closed = true
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
+    if let playbackNodes {
+      CallPlaybackHost.clear(playbackNodes)
+      self.playbackNodes = nil
+    }
     engine.inputNode.removeTap(onBus: 0)
     engine.stop()
     let session = AVAudioSession.sharedInstance()
@@ -146,12 +251,14 @@ private final class LiveCapture: @unchecked Sendable {
     do {
       try AVAudioSession.sharedInstance().setActive(true)
       try listen()
+      playbackNodes?.notifyEngineRestarted()
     } catch {
       onEnded()
     }
   }
 
   private func listen() throws {
+    playbackNodes?.connect()
     let input = engine.inputNode
     input.removeTap(onBus: 0)
     let format = input.outputFormat(forBus: 0)

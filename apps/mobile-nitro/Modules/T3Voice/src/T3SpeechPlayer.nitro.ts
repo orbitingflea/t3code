@@ -21,7 +21,6 @@ export declare class T3SpeechPlayer extends HybridObject {
   /** Settles when the speech ends or stops. */
   play(): Promise<void>;
   pause(): void;
-  /** iOS may finish the piece at its old rate: it can only change a downloaded reply. */
   setRate(rate: number): void;
   progress(): SpeechProgress;
   stop(): void;

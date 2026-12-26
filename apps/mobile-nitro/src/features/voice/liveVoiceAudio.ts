@@ -3,14 +3,12 @@ import type {
   LiveVoiceSessionDeps,
 } from "@t3tools/client-runtime/fork/live-voice-session";
 import {
-  appleSystemSpeechRate,
   createEnvironmentReadAloud,
   type SpeechPlayback,
 } from "@t3tools/client-runtime/read-aloud";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { T3LiveAudio, T3SpeechDetector, T3SpeechPlayer } from "app-t3voice";
 import { msg } from "gt-i18n";
-import { Platform } from "nitro-ui-core";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import { readLiveVoiceConnection, runSpeech } from "../../state/voice.ts";
@@ -151,7 +149,7 @@ export async function prepareReplyPlayback(
   signal.addEventListener("abort", () => player.stop());
   let rate: (speed: number) => number;
   if (settings.provider === "system") {
-    rate = Platform.OS === "ios" ? appleSystemSpeechRate : (speed) => speed;
+    rate = (speed) => speed;
     await player.loadText(
       text,
       settings.language === "auto" ? "" : settings.language,

@@ -27,6 +27,10 @@ import kotlin.concurrent.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal object ActiveCallAudio {
+  @Volatile var sessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
+}
+
 class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   private val context: Context get() = AndroidHost.context.applicationContext
   private val manager: AudioManager
@@ -94,10 +98,11 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   ) {
     @Volatile private var running = true
     private val recorder = openRecorder(options)
+    private val sessionId = recorder.audioSessionId
     private val effects = if (options.call) {
       listOfNotNull(
-        if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId) else null,
-        if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId) else null,
+        if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sessionId) else null,
+        if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId) else null,
       ).onEach { runCatching { it.enabled = true } }
     } else {
       emptyList()
@@ -109,6 +114,7 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
         close()
         throw IllegalStateException("Could not start the microphone")
       }
+      if (options.call) ActiveCallAudio.sessionId = sessionId
       thread.start()
     }
 
@@ -130,7 +136,8 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     }
 
     private fun read() {
-      val samples = FloatArray(FRAME_SAMPLES)
+      val pcm16 = ShortArray(FRAME_SAMPLES)
+      val floats = FloatArray(FRAME_SAMPLES)
       try {
         while (running) {
           if (paused && !options.call) {
@@ -139,11 +146,14 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
             if (running && !record()) return fail()
             continue
           }
-          val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
+          val count = recorder.read(pcm16, 0, pcm16.size, AudioRecord.READ_BLOCKING)
           if (count < 0) return fail()
           if (count == 0 || paused) continue
+          for (index in 0 until count) {
+            floats[index] = pcm16[index] / 32_768f
+          }
           val bytes = ByteBuffer.allocateDirect(count * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
-          bytes.asFloatBuffer().put(samples, 0, count)
+          bytes.asFloatBuffer().put(floats, 0, count)
           onPcm.callAndForget(ArrayBuffer.copy(bytes))
         }
       } finally {
@@ -156,6 +166,9 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     }
 
     private fun close() {
+      if (options.call && ActiveCallAudio.sessionId == sessionId) {
+        ActiveCallAudio.sessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
+      }
       effects.forEach { runCatching { it.release() } }
       runCatching { recorder.stop() }
       recorder.release()
@@ -167,23 +180,31 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     val minimum = AudioRecord.getMinBufferSize(
       SAMPLE_RATE,
       AudioFormat.CHANNEL_IN_MONO,
-      AudioFormat.ENCODING_PCM_FLOAT,
+      AudioFormat.ENCODING_PCM_16BIT,
     )
-    val recorder = AudioRecord(
-      if (options.call) MediaRecorder.AudioSource.VOICE_COMMUNICATION
-      else MediaRecorder.AudioSource.VOICE_RECOGNITION,
-      SAMPLE_RATE,
-      AudioFormat.CHANNEL_IN_MONO,
-      AudioFormat.ENCODING_PCM_FLOAT,
-      maxOf(minimum, SAMPLE_RATE / 4 * Float.SIZE_BYTES),
-    )
+    val recorder = AudioRecord.Builder()
+      .setAudioSource(
+        if (options.call) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        else MediaRecorder.AudioSource.VOICE_RECOGNITION,
+      )
+      .setAudioFormat(
+        AudioFormat.Builder()
+          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+          .setSampleRate(SAMPLE_RATE)
+          .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+          .build(),
+      )
+      .setBufferSizeInBytes(maxOf(minimum, SAMPLE_RATE / 4 * Short.SIZE_BYTES))
+      .build()
     if (recorder.state != AudioRecord.STATE_INITIALIZED) {
       recorder.release()
       throw IllegalStateException("Could not initialize the microphone")
     }
-    options.inputUid.toIntOrNull()?.let { uid ->
-      manager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.id == uid }?.let {
-        recorder.preferredDevice = it
+    if (!options.call) {
+      options.inputUid.toIntOrNull()?.let { uid ->
+        manager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.id == uid }?.let {
+          recorder.preferredDevice = it
+        }
       }
     }
     return recorder
