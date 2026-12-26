@@ -83,6 +83,8 @@ export function OpenRouterSignIn({
       await runSpeech(finishOpenRouterSignIn(prepared, state, code.trim()));
       onSignedIn();
     } catch (cause) {
+      setCode("");
+      setPhase({ kind: "idle" });
       setError(
         cause instanceof Error && cause.message
           ? cause.message
