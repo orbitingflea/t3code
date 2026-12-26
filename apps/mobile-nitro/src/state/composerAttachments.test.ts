@@ -532,8 +532,11 @@ it("drops silent M4A recordings and keeps audible or undecodable ones", async ()
   expect(importAttachmentFiles).not.toHaveBeenCalled();
 });
 
+const cancelVoice = vi.fn();
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: cancelVoice },
+}));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
@@ -592,7 +595,9 @@ it("saves without the queued file after deleting its last inline chip", async ()
   setComposerDraftText(key, "Summarize ");
   const text = readComposerDraft(key).text.trim();
   expect(text).toBe("Summarize");
+  cancelVoice.mockClear();
   expect(await saveQueuedRunEdit(ref, text, [], composerDraftContext(key, text))).toBeNull();
+  expect(cancelVoice).toHaveBeenCalledWith(key);
   expect(saved?.edit?.attachments).toEqual([]);
   expect(saved?.edit?.context?.records).toEqual([]);
 });

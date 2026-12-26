@@ -354,6 +354,7 @@ export function readQueuedEditAttachmentCount(ref: ThreadRef, draftKey: string):
 
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
   const editKey = queuedEditDraftKey(threadKey(ref), runId);
+  globalVoiceSession.cancel(editKey);
   clearComposerDraft(editKey);
   clearDraftAttachments(editKey, ref.environmentId);
 }
@@ -364,9 +365,8 @@ function discardEditDraft(ref: ThreadRef, runId: RunId) {
  */
 function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
-  // Dictation begun in the edit would otherwise land in the thread's draft, and send it if queued.
-  globalVoiceSession.cancel(key);
   const editKey = queuedEditDraftKey(key, edit.runId);
+  globalVoiceSession.cancel(editKey);
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
   const threadDraft = readComposerDraft(key);

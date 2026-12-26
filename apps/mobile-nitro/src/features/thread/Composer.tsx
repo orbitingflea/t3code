@@ -597,7 +597,9 @@ function hasQueuedDictationSend(key: string) {
 }
 
 export function useComposerQuoteLocked(ref: ScopedThreadRef) {
-  const key = draftKeyOf(ref);
+  const queuedEdit = useQueuedRunEdit(ref);
+  const key =
+    queuedEdit === null ? draftKeyOf(ref) : queuedEditDraftKey(draftKeyOf(ref), queuedEdit.runId);
   return useSyncExternalStore(globalVoiceSession.subscribe, () => hasQueuedDictationSend(key));
 }
 
@@ -620,7 +622,7 @@ export function queueComposerDraft(
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
   const key = draftKeyOf(ref);
-  if (hasQueuedDictationSend(key)) return false;
+  if (hasQueuedDictationSend(composerDraftKey(ref))) return false;
   const inserter = citationInserters.get(key);
   if (inserter) return inserter(citation);
   const current = readComposerDraft(key).text;
@@ -1063,7 +1065,7 @@ export const Composer = memo(function Composer(props: {
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
-    ownerKey: composerKey,
+    ownerKey: draftKey,
     dictationContext: {
       environmentId,
       context: {
@@ -1075,7 +1077,7 @@ export const Composer = memo(function Composer(props: {
       dictationEnabled && acceptsAudio && rawAudioEnabled
         ? (path, { signal, durationMillis }) =>
             addVoiceRecording({
-              key: composerDraftKey(props.threadRef),
+              key: draftKey,
               environmentId,
               path,
               driver: audioDriver,
@@ -1090,26 +1092,29 @@ export const Composer = memo(function Composer(props: {
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     readDraft: () => {
+      if (composerDraftKey(props.threadRef) !== draftKey) return null;
       const loader = draftLoaders.get(composerKey);
-      const live = loader?.editor.current?.readDocument();
-      const text = live?.text ?? readComposerDraft(composerDraftKey(props.threadRef)).text;
+      const live =
+        loader?.draftKey === draftKey ? loader.editor.current?.readDocument() : undefined;
+      const text = live?.text ?? readComposerDraft(draftKey).text;
       return {
-        ownerKey: composerKey,
+        ownerKey: draftKey,
         text,
         selection: live
           ? { start: live.selectionStart, end: live.selectionEnd }
-          : (loader?.selection.current ?? {
+          : ((loader?.draftKey === draftKey ? loader.selection.current : null) ?? {
               start: text.length,
               end: text.length,
             }),
       };
     },
     commitDraft: (text, nextSelection) => {
+      if (composerDraftKey(props.threadRef) !== draftKey) return;
       const loader = draftLoaders.get(composerKey);
-      if (loader) {
+      if (loader?.draftKey === draftKey) {
         loader.replace(text, nextSelection.start, nextSelection.end);
       } else {
-        setComposerDraftText(composerDraftKey(props.threadRef), text);
+        setComposerDraftText(draftKey, text);
       }
     },
   });
@@ -1611,9 +1616,9 @@ export const Composer = memo(function Composer(props: {
   useEffect(() => {
     if (dictation.sendQueued && sendBlocked) {
       queuedFollowUp.current = null;
-      globalVoiceSession.cancelPendingSend(composerKey);
+      globalVoiceSession.cancelPendingSend(draftKey);
     }
-  }, [dictation.sendQueued, sendBlocked, composerKey]);
+  }, [dictation.sendQueued, sendBlocked, draftKey]);
   const sendAfterDictation = useEffectEvent(() => {
     if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
     const queued = queuedFollowUp.current;
@@ -1783,7 +1788,7 @@ export const Composer = memo(function Composer(props: {
       const liveRange = () => {
         if (
           !editable ||
-          hasQueuedDictationSend(composerKey) ||
+          hasQueuedDictationSend(draftKey) ||
           draftLoaders.get(composerKey)?.selection !== selection
         )
           return null;
@@ -2054,7 +2059,6 @@ export const Composer = memo(function Composer(props: {
           <Pressable
             onPress={() => {
               if (savingEdit) return;
-              dictation.cancel();
               endQueuedRunEdit(props.threadRef);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
@@ -2239,7 +2243,7 @@ export const Composer = memo(function Composer(props: {
                       existingCount: keptAttachments.length,
                       fileURLs,
                       providerFailed,
-                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                      onFailure: () => globalVoiceSession.cancelPendingSend(draftKey),
                     });
                   }
                   loadingPasteRef.current = loading;
