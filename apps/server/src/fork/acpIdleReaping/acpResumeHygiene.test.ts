@@ -13,11 +13,7 @@ import {
 import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import {
-  AcpProviderCapabilities,
-  makeAcpAdapter,
-  type AcpAdapterFlavor,
-} from "@t3tools/provider-acp/server/adapter";
+import { AcpProviderCapabilities, makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -58,18 +54,6 @@ const RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   interactionMode: "default",
   cwd: process.cwd(),
 });
-
-const withoutProfileHooks = ({
-  onTurnRuntimeReady: _onTurnRuntimeReady,
-  watchPromptOutcome: _watchPromptOutcome,
-  readPromptHistoryEpoch: _readPromptHistoryEpoch,
-  subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
-  toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
-  readSubagentTranscript: _readSubagentTranscript,
-  hasPendingReply: _hasPendingReply,
-  executedModel: _executedModel,
-  ...profileless
-}: AcpAdapterFlavor): AcpAdapterFlavor => profileless;
 
 function makeInit(options: {
   readonly name?: string;
@@ -437,33 +421,29 @@ describe("AcpAdapter dynamic canResumeAfterRestart & capability hygiene", () => 
         const path = yield* Path.Path;
         const host = yield* ProviderHost.ProviderHost;
         const random = yield* SecureRandom.SecureRandom;
-        const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-resume-mode-" });
 
-        const baseFlavor = withoutProfileHooks(
-          makeAntigravityAcpAdapterFlavor({
-            instanceId: INSTANCE_ID,
-            profileDirectory: tmp,
-            selfInvocation: yield* resolveSelfInvocation(),
-            makeRuntime: () =>
-              Effect.sync(() => {
-                return makeFakeAcpRuntime({
-                  sessionId: "ag-load-only-1",
-                  initializeResult: makeInit({
-                    name: "agy",
-                    version: "1.5.0",
-                    loadSession: true,
-                    resume: false,
-                  }),
-                });
-              }),
-            withProcess: (_stop, task) => task,
-            defaultModel: Effect.undefined,
-            random,
-            fileSystem: fs,
-            path,
-            host,
-          }),
-        );
+        const baseFlavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: INSTANCE_ID,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: () =>
+            Effect.sync(() => {
+              return makeFakeAcpRuntime({
+                sessionId: "ag-load-only-1",
+                initializeResult: makeInit({
+                  name: "agy",
+                  version: "1.5.0",
+                  loadSession: true,
+                  resume: false,
+                }),
+              });
+            }),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          random,
+          fileSystem: fs,
+          path,
+          host,
+        });
         assert.equal(baseFlavor.resumeMethod, "resume");
 
         const adapter = yield* makeAcpAdapter({
