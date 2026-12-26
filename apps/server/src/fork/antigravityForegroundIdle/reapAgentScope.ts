@@ -10,7 +10,7 @@ export interface ReapScopeState {
   readonly controlGroup?: string | undefined;
 }
 
-export interface ReapAgentScopeDeps {
+interface ReapAgentScopeDeps {
   readonly readScope: (unit: string) => Effect.Effect<ReapScopeState | undefined>;
   readonly writeCgroupKill: (controlGroup: string) => Effect.Effect<boolean>;
   readonly sendSigkill: (unit: string) => Effect.Effect<boolean>;

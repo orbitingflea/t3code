@@ -24,64 +24,27 @@ export function makeAntigravityForegroundIdleEarlyRelease(input: {
       input
         .resolveLiveState(runtime)
         .pipe(Effect.flatMap((state) => countAntigravityUserInputs(state, sessionId))),
-    probeDiskSandwich: ({
-      sessionId,
-      turnKind,
-      compaction,
-      expectedUserInputs,
-      slotIdleIdx,
-      preSupersededIdx,
-      runtime,
-    }) =>
-      input.resolveLiveState(runtime).pipe(
-        Effect.flatMap((state) =>
-          probeAntigravityForegroundIdleDisk({
-            state,
-            sessionId,
-            turnKind,
-            compaction,
-            expectedUserInputs,
-            slotIdleIdx,
-            preSupersededIdx,
-          }),
-        ),
-      ),
-    readOutcome: ({ sessionId, idleIdx, stopReason, retired, runtime }) =>
-      input.resolveLiveState(runtime).pipe(
-        Effect.flatMap((state) =>
-          readAntigravityReleasedOutcome({
-            state,
-            sessionId,
-            idleIdx,
-            stopReason,
-            retired,
-          }),
-        ),
-      ),
-    readB1Outcome: ({ sessionId, preSupersededIdx, runtime }) =>
-      input.resolveLiveState(runtime).pipe(
-        Effect.flatMap((state) =>
-          readAntigravityB1Outcome({
-            state,
-            sessionId,
-            preSupersededIdx,
-          }),
-        ),
-      ),
+    probeDiskSandwich: ({ runtime, ...request }) =>
+      input
+        .resolveLiveState(runtime)
+        .pipe(Effect.flatMap((state) => probeAntigravityForegroundIdleDisk({ ...request, state }))),
+    readOutcome: ({ runtime, ...request }) =>
+      input
+        .resolveLiveState(runtime)
+        .pipe(Effect.flatMap((state) => readAntigravityReleasedOutcome({ ...request, state }))),
+    readB1Outcome: ({ runtime, ...request }) =>
+      input
+        .resolveLiveState(runtime)
+        .pipe(Effect.flatMap((state) => readAntigravityB1Outcome({ ...request, state }))),
     readConversationSummary: (sessionId, runtime) =>
       input
         .resolveLiveState(runtime)
         .pipe(Effect.flatMap((state) => readAntigravityConversationSummary(state, sessionId))),
-    readCompactionCheckpoint: ({ sessionId, expectedUserInputs, preSupersededIdx, runtime }) =>
-      input.resolveLiveState(runtime).pipe(
-        Effect.flatMap((state) =>
-          readAntigravityCompactionCheckpoint({
-            state,
-            sessionId,
-            expectedUserInputs,
-            preSupersededIdx,
-          }),
+    readCompactionCheckpoint: ({ runtime, ...request }) =>
+      input
+        .resolveLiveState(runtime)
+        .pipe(
+          Effect.flatMap((state) => readAntigravityCompactionCheckpoint({ ...request, state })),
         ),
-      ),
   };
 }

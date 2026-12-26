@@ -21,9 +21,6 @@ import {
   antigravityToolDaemonOutlivesPrompt,
 } from "./toolClassification.ts";
 
-const makeFixture = (appFolder: "antigravity-acp" | "antigravity-cli" = "antigravity-acp") =>
-  makeAntigravityDiskFixture({ appFolder });
-
 describe("antigravity tool classification", () => {
   it("splits awaited tools, daemons, run_workflow, and foreground tools", () => {
     const tool = (overrides: Partial<AcpToolCallState>): AcpToolCallState => ({
@@ -87,7 +84,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
   it.effect("accepts clean simultaneous idle-wait (A->B->C->D) on both acp and cli layouts", () =>
     Effect.gen(function* () {
       for (const appFolder of ["antigravity-acp", "antigravity-cli"] as const) {
-        const fx = makeFixture(appFolder);
+        const fx = makeAntigravityDiskFixture({ appFolder });
         try {
           const sid = "sess-clean-1";
           fx.writeSummary(sid, {
@@ -133,7 +130,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
     "blocks on Stop hook RUNNING summary, stale step_count, pre-D wake, and P2/steer USER_INPUT lag",
     () =>
       Effect.gen(function* () {
-        const fx = makeFixture();
+        const fx = makeAntigravityDiskFixture();
         try {
           const sid = "sess-races";
           fx.writeTranscript(sid, [
@@ -248,7 +245,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
     "fails closed on >256 inbox files, torn read.json, symlinks, and unread HIGH messages",
     () =>
       Effect.gen(function* () {
-        const fx = makeFixture();
+        const fx = makeAntigravityDiskFixture();
         try {
           const sid = "sess-inbox";
           // ENOENT -> "none"
@@ -325,7 +322,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
     "checks B1 latest row only (ignores recovered 17->15, catches terminal 17) and classifies silent 429/400",
     () =>
       Effect.gen(function* () {
-        const fx = makeFixture();
+        const fx = makeAntigravityDiskFixture();
         try {
           const sid = "sess-b1";
           // Recovered 17 -> 15 in (3, 6) must NOT fail P2!
@@ -409,7 +406,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
     "accepts DONE CHECKPOINT only for compaction turns, handles wake-during-compaction, and rejects RUNNING summary or missing CHECKPOINT",
     () =>
       Effect.gen(function* () {
-        const fx = makeFixture();
+        const fx = makeAntigravityDiskFixture();
         try {
           const sid = "sess-compact";
 
@@ -547,7 +544,7 @@ describe("antigravity foreground-idle disk sandwich & outcome readers", () => {
     "readAntigravityCompactionCheckpoint returns DONE CHECKPOINT idx, rejects missing/failed/pending checkpoints, and catches B1 failures",
     () =>
       Effect.gen(function* () {
-        const fx = makeFixture();
+        const fx = makeAntigravityDiskFixture();
         try {
           const sid = "sess-compact-cp";
 

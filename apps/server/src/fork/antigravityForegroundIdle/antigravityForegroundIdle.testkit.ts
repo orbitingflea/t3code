@@ -38,9 +38,8 @@ export function makeAntigravityDiskFixture(options?: {
     row: { readonly status: string; readonly notFullyIdle: number; readonly stepCount: number },
   ) => {
     const dbPath = NodePath.join(base, "conversation_summaries.db");
-    const db = new NodeSqlite.DatabaseSync(dbPath);
-    try {
-      db.exec(`
+    using db = new NodeSqlite.DatabaseSync(dbPath);
+    db.exec(`
         CREATE TABLE IF NOT EXISTS conversation_summaries (
           conversation_id TEXT PRIMARY KEY,
           status TEXT NOT NULL DEFAULT "",
@@ -48,20 +47,16 @@ export function makeAntigravityDiskFixture(options?: {
           step_count INTEGER NOT NULL DEFAULT 0
         );
       `);
-      db.prepare(
-        `INSERT OR REPLACE INTO conversation_summaries (conversation_id, status, not_fully_idle, step_count)
+    db.prepare(
+      `INSERT OR REPLACE INTO conversation_summaries (conversation_id, status, not_fully_idle, step_count)
          VALUES (?, ?, ?, ?)`,
-      ).run(sessionId, row.status, row.notFullyIdle, row.stepCount);
-    } finally {
-      db.close();
-    }
+    ).run(sessionId, row.status, row.notFullyIdle, row.stepCount);
   };
 
   const writeSteps = (sessionId: string, rows: ReadonlyArray<AntigravityDiskStepRow>) => {
     const dbPath = NodePath.join(conversationsDir, `${sessionId}.db`);
-    const db = new NodeSqlite.DatabaseSync(dbPath);
-    try {
-      db.exec(`
+    using db = new NodeSqlite.DatabaseSync(dbPath);
+    db.exec(`
         CREATE TABLE IF NOT EXISTS steps (
           idx INTEGER PRIMARY KEY,
           step_type INTEGER NOT NULL,
@@ -70,20 +65,17 @@ export function makeAntigravityDiskFixture(options?: {
         );
         DELETE FROM steps;
       `);
-      const insert = db.prepare(
-        "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
-      );
-      for (const row of rows) {
-        const bytes =
-          row.payload === undefined || row.payload === null
-            ? null
-            : typeof row.payload === "string"
-              ? Buffer.from(row.payload, "utf8")
-              : row.payload;
-        insert.run(row.idx, row.stepType, row.status, bytes);
-      }
-    } finally {
-      db.close();
+    const insert = db.prepare(
+      "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+    );
+    for (const row of rows) {
+      const bytes =
+        row.payload === undefined || row.payload === null
+          ? null
+          : typeof row.payload === "string"
+            ? Buffer.from(row.payload, "utf8")
+            : row.payload;
+      insert.run(row.idx, row.stepType, row.status, bytes);
     }
   };
 
@@ -106,9 +98,7 @@ export function makeAntigravityDiskFixture(options?: {
 
   return {
     root,
-    base,
     brainDir,
-    conversationsDir,
     state,
     writeSummary,
     writeSteps,
