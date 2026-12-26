@@ -213,9 +213,9 @@ if (sub === "prepare") {
     lease_id: leaseId,
     lease_epoch: epoch,
     host_config_dir: hostConfigDir,
-    mounts: state.mode?.omitMounts ? [] : [{ src: hostConfigDir, dst: path.join(containersDir, "mount-" + safeId), rw: true }],
+    mounts: [{ src: hostConfigDir, dst: path.join(containersDir, "mount-" + safeId), rw: true }],
     env: { HOOK_TEST_LEASE: leaseId, HOOK_TEST_EPOCH: String(epoch) },
-    extra_args: state.mode?.extraArgs ?? [],
+    extra_args: [],
   };
   process.stdout.write(JSON.stringify(out) + "\\n");
   process.exit(0);
@@ -252,13 +252,6 @@ if (sub === "watch") {
         try {
           const msg = JSON.parse(line);
           appendLog({ op: "watch_in", msg });
-          const state = readState();
-          if (msg.cmd === "track" && state.mode?.crashOnce && !state.crashedOnce) {
-            state.crashedOnce = true;
-            writeState(state);
-            appendLog({ op: "watch_crash" });
-            process.exit(2);
-          }
         } catch {}
       }
       idx = buf.indexOf("\\n");
@@ -329,12 +322,6 @@ function makeSessionManagerTestLayer(options: {
     readonly providerThreadId: ProviderThreadId;
     readonly providerTurnId: ProviderTurnId;
   }) => Effect.Effect<void>;
-  readonly onEnsureThread?: (
-    input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
-  ) => Effect.Effect<OrchestrationV2ProviderThread>;
-  readonly onForkThread?: (
-    input: ProviderAdapter.ProviderAdapterForkThreadInput,
-  ) => Effect.Effect<OrchestrationV2ProviderThread>;
   readonly onEventWritten?: (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
   ) => Effect.Effect<void>;
@@ -448,10 +435,7 @@ function makeSessionManagerTestLayer(options: {
             ...(options.hasPendingBackgroundWork === undefined
               ? {}
               : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
-            ensureThread: (ensureInput) =>
-              options.onEnsureThread !== undefined
-                ? options.onEnsureThread(ensureInput)
-                : Effect.die("unused"),
+            ensureThread: () => Effect.die("unused"),
             resumeThread: () => Effect.die("unused"),
             startTurn: (turnInput) =>
               Effect.succeed({
@@ -478,10 +462,7 @@ function makeSessionManagerTestLayer(options: {
             respondToRuntimeRequest: () => Effect.void,
             readThreadSnapshot: () => Effect.die("unused"),
             rollbackThread: () => Effect.die("unused"),
-            forkThread: (forkInput) =>
-              options.onForkThread !== undefined
-                ? options.onForkThread(forkInput)
-                : Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
           };
           return runtime;
         }),
@@ -1767,7 +1748,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
               runtimePolicy: RUNTIME_POLICY,
             });
             const qDeadline = queuesBySession.get(String(sDeadline))!;
-            yield* Queue.offer(qDeadline, {
+            const running = {
               type: "provider_turn.updated",
               driver: CODEX_DRIVER,
               providerTurn: {
@@ -1780,6 +1761,16 @@ describe("launchHook mock-hook lifecycle integration", () => {
                 status: "running",
                 startedAt: now,
                 completedAt: null,
+              },
+            } as const;
+            yield* Queue.offer(qDeadline, running);
+            yield* Queue.offer(qDeadline, {
+              ...running,
+              providerTurn: {
+                ...running.providerTurn,
+                id: ProviderTurnId.make("pturn:child"),
+                providerThreadId: ProviderThreadId.make("pthread:child"),
+                runAttemptId: null,
               },
             });
             yield* waitForCondition(() =>
@@ -1853,6 +1844,10 @@ describe("launchHook mock-hook lifecycle integration", () => {
               (e.input as Record<string, unknown>).lease_id === "lease:psess_boundary",
           );
           assert.isDefined(boundaryRelease);
+          assert.strictEqual(
+            (boundaryRelease!.input as Record<string, unknown>).reason,
+            "quota_exhausted",
+          );
           assert.deepStrictEqual((boundaryRelease!.input as Record<string, unknown>).report, {
             error_kind: "quota_exhausted",
             rate_limit: { reset_at: Date.parse("2026-12-06T04:00:00.000Z") / 1_000 },
