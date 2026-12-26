@@ -1015,6 +1015,79 @@ it.effect("a T3 Code page keeps an unused pairing link, but replaces one that fa
   }),
 );
 
+it.effect("a T3 Code page offers to pair again after its session is revoked in the same run", () =>
+  Effect.gen(function* () {
+    const loadAndCheckOffer = Effect.fnUntraced(function* (
+      worker: Worker,
+      origin: string,
+      later: string,
+    ) {
+      const { api, offering } = worker.browser;
+      yield* Effect.promise(() => api.tabs.create({ url: `${origin}/` }));
+      offering.set(later, `${later}/pair#token=pair-secret`);
+      yield* Effect.promise(() => api.tabs.create({ url: `${later}/` }));
+      const { pairingOffers } = yield* snapshotWhere(worker, (snapshot) =>
+        snapshot.pairingOffers.some((offer) => offer.origin === later),
+      );
+      return pairingOffers.some((offer) => offer.origin === origin);
+    });
+
+    const revoke = Effect.fnUntraced(function* (worker: Worker) {
+      const socket = yield* Queue.take(worker.sockets);
+      yield* nextMessage(socket, "hello");
+      socket.serverSend({
+        type: "welcome",
+        protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+        environmentId: "env-work",
+        sessionId: "session-1",
+      });
+      yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+      socket.serverClose(4401, "session revoked");
+      yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "revoked");
+    });
+
+    const environmentId = EnvironmentId.make("env-work");
+    const remoteOrigin = "https://t3.example";
+
+    const linkPaired = yield* startWorker;
+    linkPaired.browser.offering.set(remoteOrigin, `${remoteOrigin}/pair#token=re-pair-link`);
+    yield* Effect.promise(() =>
+      linkPaired.browser.api.tabs.create({ url: `${remoteOrigin}/pair-browser#token=pair-secret` }),
+    );
+    yield* snapshotWhere(linkPaired, (snapshot) =>
+      snapshot.pairingOffers.some((offer) => offer.origin === remoteOrigin),
+    );
+    yield* linkPaired.popup.AcceptPairingOffer({ origin: remoteOrigin });
+    yield* linkPaired.popup.SetLocalNetwork({ environmentId, allowed: true });
+    yield* revoke(linkPaired);
+
+    assert.isTrue(yield* loadAndCheckOffer(linkPaired, remoteOrigin, "https://one.example"));
+    yield* linkPaired.popup.AcceptPairingOffer({ origin: remoteOrigin });
+    const reconnected = yield* Queue.take(linkPaired.sockets);
+    assert.strictEqual(reconnected.url.origin, "wss://t3.example");
+
+    const pagePaired = yield* startWorker;
+    pagePaired.browser.offering.set(remoteOrigin, `${remoteOrigin}/pair#token=page-secret`);
+    yield* Effect.promise(() => pagePaired.browser.api.tabs.create({ url: `${remoteOrigin}/` }));
+    yield* snapshotWhere(pagePaired, (snapshot) =>
+      snapshot.pairingOffers.some((offer) => offer.origin === remoteOrigin),
+    );
+    yield* pagePaired.popup.AcceptPairingOffer({ origin: remoteOrigin });
+    yield* pagePaired.popup.SetLocalNetwork({ environmentId, allowed: true });
+    yield* revoke(pagePaired);
+
+    assert.isTrue(yield* loadAndCheckOffer(pagePaired, remoteOrigin, "https://two.example"));
+
+    const localPaired = yield* startWorker;
+    localPaired.browser.offering.set(SERVER, `${SERVER}/pair#token=local-secret`);
+    yield* Effect.promise(() => localPaired.browser.api.tabs.create({ url: `${SERVER}/` }));
+    yield* revoke(localPaired);
+
+    assert.isTrue(yield* loadAndCheckOffer(localPaired, SERVER, "https://three.example"));
+    assert.strictEqual(localPaired.dials.length, 1);
+  }),
+);
+
 it("blocks an agent tab's own navigation to the local network, not only what its page loads", () => {
   // A rule that names no resource types leaves out `main_frame`. The browser's own list is
   // what the worker passes, and a browser that gives none falls back to the kinds all know.
