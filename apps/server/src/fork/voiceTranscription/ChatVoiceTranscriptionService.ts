@@ -43,8 +43,7 @@ import * as TreeChatService from "../treeChat/TreeChatService.ts";
 import { readChatVoiceContext, readTreeVoiceContext } from "./voiceContext.ts";
 import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
-import { unansweredEarlierRunIds } from "./voiceHandoffHistory.ts";
-import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
+import { precedingVoiceMessageIds, recentUnansweredRuns } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
   transcribeServerModelDictation,
@@ -262,15 +261,12 @@ const make = Effect.gen(function* () {
           precedingVoiceMessageIds(message).includes(messageId),
         );
       if (!waitedForMessage) {
-        const earlierRunIds = unansweredEarlierRunIds(latestRun, { runs: latest.value.runs });
-        if (earlierRunIds.includes(messageRunId)) {
-          const runsById = new Map(latest.value.runs.map((run) => [run.id, run]));
-          const earlierMessageIds = earlierRunIds.flatMap((id) => {
-            const run = runsById.get(id);
-            return run === undefined ? [] : [run.userMessageId];
-          });
+        const earlierRuns = recentUnansweredRuns(latestRun.ordinal, latest.value.runs);
+        if (earlierRuns.some((run) => run.id === messageRunId)) {
           const earlierMessages = yield* projections
-            .getThreadRecords(threadId, ["messages"], { messageIds: earlierMessageIds })
+            .getThreadRecords(threadId, ["messages"], {
+              messageIds: earlierRuns.map((run) => run.userMessageId),
+            })
             .pipe(Effect.option);
           waitedForMessage =
             Option.isSome(earlierMessages) &&
