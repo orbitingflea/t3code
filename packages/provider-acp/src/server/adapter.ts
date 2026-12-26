@@ -2169,7 +2169,8 @@ interface ActiveAcpTurn {
   /** Tools the agent failed after Stop; later updates keep them interrupted. */
   readonly stoppedToolCallIds: Set<string>;
   readonly persistedCommandExecutionToolIds: Set<string>;
-  readonly liveCommandOutputToolIds: Set<string>;
+  /** Maps a live-streamed tool call ID to its active terminal key (or `""` after non-terminal/clear overwrite). */
+  readonly liveCommandOutputSourceByToolId: Map<string, string>;
   readonly agentTerminalOutputToolIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
@@ -6426,9 +6427,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const appendToolOutputText = (
           toolCall: AcpToolCallState,
           appendOutput: string,
+          maxPreviousChars?: number,
         ): AcpToolCallState => {
           if (appendOutput.length === 0) return toolCall;
-          return setToolOutputText(toolCall, `${toolOutputText(toolCall)}${appendOutput}`);
+          const previousText = toolOutputText(toolCall);
+          const boundedPrevious =
+            maxPreviousChars !== undefined && previousText.length > maxPreviousChars
+              ? previousText.slice(-maxPreviousChars)
+              : previousText;
+          return setToolOutputText(toolCall, `${boundedPrevious}${appendOutput}`);
         };
 
         const hasDeferredBackgroundWork = (
@@ -6862,8 +6869,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           projectedStatus?: ProjectedToolStatus,
           rawPayload?: unknown,
           agentTerminalUpdate?: {
+            readonly terminalKey: string;
             readonly delta?: AcpAgentTerminalOutputDelta;
             readonly allowLiveDelta: boolean;
+            readonly clearedOutput: boolean;
           },
         ) {
           const previous = context.tools.get(incoming.toolCallId);
@@ -6960,15 +6969,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             const delta = agentTerminalUpdate.delta;
             if (delta !== undefined && delta.chunk.length > 0) {
-              const seeded = context.liveCommandOutputToolIds.has(toolCall.toolCallId);
-              const currentOutput = seeded ? "" : toolOutputText(toolCall);
+              const previousSource = context.liveCommandOutputSourceByToolId.get(
+                toolCall.toolCallId,
+              );
+              const sameTerminal = previousSource === agentTerminalUpdate.terminalKey;
+              const currentOutput = sameTerminal ? "" : toolOutputText(toolCall);
               const replace =
-                delta.replace === true || (!seeded && currentOutput.length > delta.chunk.length);
+                delta.replace === true ||
+                (previousSource !== undefined && !sameTerminal) ||
+                (!sameTerminal && currentOutput.length > delta.chunk.length);
               const chunk =
                 replace && !delta.replace
                   ? currentOutput.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS)
                   : delta.chunk;
-              context.liveCommandOutputToolIds.add(toolCall.toolCallId);
+              context.liveCommandOutputSourceByToolId.set(
+                toolCall.toolCallId,
+                agentTerminalUpdate.terminalKey,
+              );
               yield* emitProviderEvent({
                 type: "command_output.delta",
                 driver,
@@ -7248,7 +7265,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             };
             yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
             context.persistedCommandExecutionToolIds.delete(toolCall.toolCallId);
-            context.liveCommandOutputToolIds.delete(toolCall.toolCallId);
+            context.liveCommandOutputSourceByToolId.delete(toolCall.toolCallId);
             yield* rearmDeferredFinalize(context);
             return;
           } else {
@@ -7265,24 +7282,55 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (turnItem.type === "command_execution") {
             context.persistedCommandExecutionToolIds.add(toolCall.toolCallId);
             if (!isOrchestrationV2WorkActive(status)) {
-              context.liveCommandOutputToolIds.delete(toolCall.toolCallId);
-            } else if (
-              context.liveCommandOutputToolIds.has(toolCall.toolCallId) &&
-              agentTerminalUpdate?.delta !== undefined &&
-              agentTerminalUpdate.delta.chunk.length > 0
-            ) {
-              yield* emitProviderEvent({
-                type: "command_output.delta",
-                driver,
-                threadId: context.input.threadId,
-                itemId: turnItemId,
-                chunk: agentTerminalUpdate.delta.chunk,
-                ...(agentTerminalUpdate.delta.replace === true ? { replace: true } : {}),
-              });
+              context.liveCommandOutputSourceByToolId.delete(toolCall.toolCallId);
+            } else if (context.liveCommandOutputSourceByToolId.has(toolCall.toolCallId)) {
+              if (agentTerminalUpdate?.clearedOutput === true) {
+                context.liveCommandOutputSourceByToolId.set(toolCall.toolCallId, "");
+              } else if (
+                agentTerminalUpdate?.delta !== undefined &&
+                agentTerminalUpdate.delta.chunk.length > 0
+              ) {
+                const previousSource = context.liveCommandOutputSourceByToolId.get(
+                  toolCall.toolCallId,
+                );
+                const sameTerminal = previousSource === agentTerminalUpdate.terminalKey;
+                const replace = agentTerminalUpdate.delta.replace === true || !sameTerminal;
+                const chunk =
+                  replace && !agentTerminalUpdate.delta.replace
+                    ? toolOutputText(persistedToolCall)
+                    : agentTerminalUpdate.delta.chunk;
+                context.liveCommandOutputSourceByToolId.set(
+                  toolCall.toolCallId,
+                  agentTerminalUpdate.terminalKey,
+                );
+                yield* emitProviderEvent({
+                  type: "command_output.delta",
+                  driver,
+                  threadId: context.input.threadId,
+                  itemId: turnItemId,
+                  chunk,
+                  ...(replace ? { replace: true } : {}),
+                });
+              } else if (
+                agentTerminalUpdate === undefined &&
+                incoming !== previous &&
+                turnItem.output !== undefined &&
+                turnItem.output.length > 0
+              ) {
+                context.liveCommandOutputSourceByToolId.set(toolCall.toolCallId, "");
+                yield* emitProviderEvent({
+                  type: "command_output.delta",
+                  driver,
+                  threadId: context.input.threadId,
+                  itemId: turnItemId,
+                  chunk: turnItem.output,
+                  replace: true,
+                });
+              }
             }
           } else {
             context.persistedCommandExecutionToolIds.delete(toolCall.toolCallId);
-            context.liveCommandOutputToolIds.delete(toolCall.toolCallId);
+            context.liveCommandOutputSourceByToolId.delete(toolCall.toolCallId);
           }
           if (
             projectedStatus === undefined &&
@@ -7919,9 +7967,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
           const agentTerminalUpdate = {
+            terminalKey,
             ...(outputDelta === undefined ? {} : { delta: outputDelta }),
             allowLiveDelta:
               update.sessionUpdate === "terminal_output_chunk" || outputDelta !== undefined,
+            clearedOutput:
+              update.sessionUpdate === "terminal_update" &&
+              update.output !== undefined &&
+              next.output.length === 0,
           };
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
@@ -8556,7 +8609,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             previous,
                             `${textFromUnknown(previous.data.content) ?? ""}${text}`,
                           )
-                        : appendToolOutputText(previous, text),
+                        : appendToolOutputText(
+                            previous,
+                            text,
+                            context.agentTerminalOutputToolIds.has(previous.toolCallId)
+                              ? MAX_AGENT_TERMINAL_OUTPUT_CHARS
+                              : undefined,
+                          ),
                 );
               }
               break;
@@ -11119,6 +11178,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(interruptedToolCallIds, { sessionId: context.nativeThreadId, ids });
             }
           }
+          // Flush streamed command output for any tool left running (e.g. AcpRequestError or unawaited command).
+          for (const toolCallId of context.liveCommandOutputSourceByToolId.keys()) {
+            const tool = context.tools.get(toolCallId);
+            if (tool === undefined) continue;
+            yield* emitTool(context, tool, toolStatus(tool.status));
+          }
           if (directStopQuarantine) {
             yield* Effect.forEach(context.subagents.values(), stopSubagentTranscriptFollower, {
               discard: true,
@@ -12959,7 +13024,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               closedInputRecoveryKeys: new Set(),
               stoppedToolCallIds: new Set(),
               persistedCommandExecutionToolIds: new Set(),
-              liveCommandOutputToolIds: new Set(),
+              liveCommandOutputSourceByToolId: new Map(),
               agentTerminalOutputToolIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),

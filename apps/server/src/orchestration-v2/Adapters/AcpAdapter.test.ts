@@ -3344,6 +3344,76 @@ describe("AcpAdapter", () => {
           stopItems[1]?.type === "command_execution" ? stopItems[1].output : undefined,
           "before-stop-1\nbefore-stop-2\n",
         );
+
+        // AcpRequestError while a command is still running must flush streamed output into persisted history.
+        const acpFail = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("errTerm.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.term("t-err", { command: "failing-step" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-err", "before-error-1\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-err", "before-error-2\n"));
+              return yield* acpRequestError({ code: -32603, message: "agent error" });
+            }),
+          },
+        });
+        const failedTurn = yield* acpFail.thread.startTurn("run");
+        assert.equal((yield* failedTurn.awaitTerminal()).status, "failed");
+        const errItems = acpFail
+          .items()
+          .filter((i) => i.nativeItemRef?.nativeId === "acp-agent-terminal:t-err");
+        assert.deepEqual(
+          errItems.map((i) => i.status),
+          ["running", "running"],
+        );
+        assert.equal(
+          errItems[1]?.type === "command_execution" ? errItems[1].output : undefined,
+          "before-error-1\nbefore-error-2\n",
+        );
+
+        // Output clear, terminal switch on one call, and tool_call_update rawOutput resync live hub with replace:true.
+        const acpSync = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("syncTerm.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-multi", {
+                  title: "Multi",
+                  kind: "execute",
+                  status: "in_progress",
+                  rawInput: { command: "multi" },
+                  content: [
+                    { type: "terminal", terminalId: "t-a" },
+                    { type: "terminal", terminalId: "t-b" },
+                  ],
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-a", "from-a\n"));
+              yield* ctrl.emitSessionUpdate(u.term("t-a", { output: null }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-a", "after-clear\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-b", "from-b\n"));
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-multi", {
+                  kind: "execute",
+                  status: "in_progress",
+                  rawOutput: { type: "Text", text: "override-from-update\n" },
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(u.done("call-multi", { kind: "execute" }));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acpSync.thread.turn("run");
+        const syncItems = acpSync.items().filter((i) => i.nativeItemRef?.nativeId === "call-multi");
+        const syncDeltas = acpSync
+          .eventsOf("command_output.delta")
+          .filter((e) => e.itemId === syncItems[0]!.id)
+          .map((e) => ({ chunk: e.chunk, ...(e.replace ? { replace: true } : {}) }));
+        assert.deepEqual(syncDeltas, [
+          { chunk: "from-a\n" },
+          { chunk: "after-clear\n", replace: true },
+          { chunk: "from-b\n", replace: true },
+          { chunk: "override-from-update\n", replace: true },
+        ]);
       }).pipe(Effect.provide(layerTest)),
   );
 
