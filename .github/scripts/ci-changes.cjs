@@ -95,203 +95,14 @@ const VITE_CONFIG_FILES = [
   "vite.config.mjs",
   "vite.config.cjs",
 ];
-const REGEX_PREFIX_KEYWORDS = new Set([
-  "await",
-  "case",
-  "delete",
-  "do",
-  "else",
-  "in",
-  "instanceof",
-  "new",
-  "of",
-  "return",
-  "throw",
-  "typeof",
-  "void",
-  "yield",
-]);
 
-function canPrecedingTokenStartDivision(prev) {
-  if (!prev) return false;
-  if (
-    prev.type === "number" ||
-    prev.type === "string" ||
-    prev.type === "template" ||
-    prev.type === "regex"
-  ) {
-    return true;
-  }
-  if (prev.type === "ident") return !REGEX_PREFIX_KEYWORDS.has(prev.value);
-  return prev.value === ")" || prev.value === "]" || prev.value === "++" || prev.value === "--";
-}
-
-function tokenizeConfig(source) {
-  const tokens = [];
-  const templateBraceDepths = [];
-  let i = 0;
-
-  const scanTemplateText = () => {
-    while (i < source.length) {
-      const ch = source[i];
-      if (ch === "\\") {
-        i += 2;
-      } else if (ch === "`") {
-        i++;
-        tokens.push({ type: "template", value: "" });
-        return;
-      } else if (ch === "$" && source[i + 1] === "{") {
-        i += 2;
-        templateBraceDepths.push(0);
-        tokens.push({ type: "punct", value: "${" });
-        return;
-      } else {
-        i++;
-      }
-    }
-  };
-
-  while (i < source.length) {
-    const ch = source[i];
-    if (/\s/.test(ch)) {
-      i++;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/") {
-      i += 2;
-      while (i < source.length && source[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "*") {
-      i += 2;
-      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
-      i += 2;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      i++;
-      let value = "";
-      while (i < source.length && source[i] !== quote) {
-        if (source[i] === "\\" && i + 1 < source.length) {
-          value += source[i + 1];
-          i += 2;
-        } else {
-          value += source[i];
-          i++;
-        }
-      }
-      i++;
-      tokens.push({ type: "string", value });
-      continue;
-    }
-    if (ch === "`") {
-      i++;
-      scanTemplateText();
-      continue;
-    }
-    if (ch === "/" && !canPrecedingTokenStartDivision(tokens[tokens.length - 1])) {
-      i++;
-      let inClass = false;
-      while (i < source.length && source[i] !== "\n" && source[i] !== "\r") {
-        if (source[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (source[i] === "[") inClass = true;
-        else if (source[i] === "]") inClass = false;
-        else if (source[i] === "/" && !inClass) {
-          i++;
-          while (i < source.length && /[A-Za-z]/.test(source[i])) i++;
-          break;
-        }
-        i++;
-      }
-      tokens.push({ type: "regex", value: "" });
-      continue;
-    }
-    if (/[A-Za-z_$]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < source.length && /[A-Za-z0-9_$]/.test(source[i])) i++;
-      tokens.push({ type: "ident", value: source.slice(start, i) });
-      continue;
-    }
-    if (/[0-9]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < source.length && /[A-Za-z0-9._]/.test(source[i])) i++;
-      tokens.push({ type: "number", value: source.slice(start, i) });
-      continue;
-    }
-    if (ch === "{") {
-      if (templateBraceDepths.length > 0) {
-        templateBraceDepths[templateBraceDepths.length - 1]++;
-      }
-      tokens.push({ type: "punct", value: ch });
-      i++;
-      continue;
-    }
-    if (ch === "}") {
-      if (templateBraceDepths.length > 0) {
-        const top = templateBraceDepths[templateBraceDepths.length - 1];
-        if (top === 0) {
-          templateBraceDepths.pop();
-          i++;
-          scanTemplateText();
-          continue;
-        }
-        templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
-      }
-      tokens.push({ type: "punct", value: ch });
-      i++;
-      continue;
-    }
-    if ((ch === "+" && source[i + 1] === "+") || (ch === "-" && source[i + 1] === "-")) {
-      tokens.push({ type: "punct", value: ch + ch });
-      i += 2;
-      continue;
-    }
-    tokens.push({ type: "punct", value: ch });
-    i++;
-  }
-  return tokens;
-}
-
-function findObjectProperty(tokens, openBraceIndex, propName) {
-  let depth = 0;
-  let atMemberStart = true;
-  for (let i = openBraceIndex + 1; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token.type === "punct") {
-      if (token.value === "{" || token.value === "(" || token.value === "[") {
-        depth++;
-        atMemberStart = false;
-        continue;
-      }
-      if (token.value === "}" || token.value === ")" || token.value === "]") {
-        if (depth === 0) return -1;
-        depth--;
-        continue;
-      }
-      if (depth === 0 && token.value === ",") {
-        atMemberStart = true;
-        continue;
-      }
-    }
-    if (depth === 0 && atMemberStart) {
-      atMemberStart = false;
-      if (
-        (token.type === "ident" || token.type === "string") &&
-        token.value === propName &&
-        tokens[i + 1]?.type === "punct" &&
-        tokens[i + 1].value === ":"
-      ) {
-        return i + 2;
-      }
-    }
-  }
-  return -1;
+function blockOf(source, key) {
+  const match = new RegExp(`^([ \\t]*)(?:["']${key}["']|${key})\\s*:\\s*\\{`, "m").exec(source);
+  if (!match) return null;
+  const start = match.index + match[0].length;
+  const end = source.indexOf(`\n${match[1]}}`, start);
+  const stop = end === -1 ? source.indexOf("\n", start) : end;
+  return stop === -1 ? source.slice(start) : source.slice(start, stop);
 }
 
 // Vite+ lets packages define cached `test` tasks in vite.config.* instead of package.json scripts.
@@ -299,32 +110,11 @@ function hasViteTestTask(dir) {
   for (const configFile of VITE_CONFIG_FILES) {
     const configPath = path.join(root, dir, configFile);
     if (!fs.existsSync(configPath)) continue;
-    const tokens = tokenizeConfig(fs.readFileSync(configPath, "utf8"));
-    for (let i = 0; i < tokens.length - 2; i++) {
-      const token = tokens[i];
-      const prev = tokens[i - 1];
-      if (
-        prev?.type === "punct" &&
-        (prev.value === "{" || prev.value === ",") &&
-        (token.type === "ident" || token.type === "string") &&
-        token.value === "run" &&
-        tokens[i + 1].type === "punct" &&
-        tokens[i + 1].value === ":" &&
-        tokens[i + 2].type === "punct" &&
-        tokens[i + 2].value === "{"
-      ) {
-        const tasksValue = findObjectProperty(tokens, i + 2, "tasks");
-        if (
-          tasksValue !== -1 &&
-          tokens[tasksValue]?.type === "punct" &&
-          tokens[tasksValue].value === "{" &&
-          findObjectProperty(tokens, tasksValue, "test") !== -1
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
+    const source = fs.readFileSync(configPath, "utf8");
+    const run = blockOf(source, "run");
+    const tasks = run === null ? null : blockOf(run, "tasks");
+    if (tasks !== null) return /^[ \t]*(?:["']test["']|test)\s*:/m.test(tasks);
+    return /\brun\s*:\s*\{\s*tasks\s*:\s*\{\s*(?:["']test["']|test)\s*:/.test(source);
   }
   return false;
 }
