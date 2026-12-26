@@ -65,7 +65,7 @@ const NON_BLOCKING_TURN_ITEM_TYPES = new Set<string>([
   "provider_retry",
 ]);
 
-export interface StoppedLaunchHookSubagent {
+interface StoppedLaunchHookSubagent {
   readonly nativeTaskId: string;
   readonly title: string | null;
 }
@@ -74,7 +74,7 @@ interface BuildLaunchHookRolloverPromptOptions {
   readonly ignoreTurnAbortedNotice?: boolean;
 }
 
-export function buildLaunchHookRolloverPrompt(
+function buildLaunchHookRolloverPrompt(
   stopped: ReadonlyArray<StoppedLaunchHookSubagent>,
   options?: BuildLaunchHookRolloverPromptOptions,
 ): string {
@@ -184,7 +184,6 @@ type RolloverPhase =
 const IDLE_ROLLOVER: RolloverPhase = { _tag: "idle" };
 
 interface InnerGeneration {
-  readonly gen: number;
   readonly innerScope: Scope.Closeable;
   readonly prepared: LaunchHookPreparedSession | undefined;
   readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
@@ -293,6 +292,7 @@ function matchesLease(
 type UnforwardedMember =
   | "subscribeEvents"
   | "isUsageLoginCurrent"
+  | "isRolloverSafe"
   | "prepareCompaction"
   | "applyPreparedCompaction"
   | "discardPreparedCompaction"
@@ -311,8 +311,8 @@ const supportedMembers = (
 ): ProviderAdapter.ProviderAdapterSessionRuntime => {
   const members: Partial<ForwardedRuntime> = forwarded;
   for (const key of Object.keys(forwarded) as Array<keyof ForwardedRuntime>) {
-    // The proxy answers these two from its own rollover state.
-    if (key === "hasPendingBackgroundWork" || key === "isRolloverSafe") continue;
+    // The proxy answers this from its own rollover state.
+    if (key === "hasPendingBackgroundWork") continue;
     if (provider[key] === undefined) delete members[key];
   }
   return forwarded;
@@ -409,7 +409,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
     const retireActiveForwardedRootProviderTurn = Effect.fnUntraced(function* (
       turn: ActiveProxyTurn,
       excludeProviderTurnId: ProviderTurnId | undefined,
-      status: "interrupted" | "failed",
     ) {
       const prev = turn.activeForwardedRootProviderTurn;
       if (prev === undefined || prev.id === excludeProviderTurnId) return;
@@ -421,7 +420,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         threadId: turn.turnInput.threadId,
         providerTurn: {
           ...prev,
-          status,
+          status: "interrupted",
           completedAt: prev.completedAt ?? now,
         },
       });
@@ -431,7 +430,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       const held = turn.heldTerminalProviderTurnEvent;
       turn.heldTerminalProviderTurnEvent = undefined;
       if (held === undefined) return;
-      yield* retireActiveForwardedRootProviderTurn(turn, held.providerTurn.id, "interrupted");
+      yield* retireActiveForwardedRootProviderTurn(turn, held.providerTurn.id);
       if (turn.activeForwardedRootProviderTurn?.id === held.providerTurn.id) {
         turn.activeForwardedRootProviderTurn = undefined;
       }
@@ -468,7 +467,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       const providerThreadId = (latestProviderThread ?? turn.turnInput.providerThread).id;
       const runOrdinal = PositiveInt.make(Math.max(1, turn.turnInput.runOrdinal));
       if (providerTurnId !== undefined) {
-        yield* retireActiveForwardedRootProviderTurn(turn, providerTurnId, "interrupted");
+        yield* retireActiveForwardedRootProviderTurn(turn, providerTurnId);
         if (
           turn.activeForwardedRootProviderTurn !== undefined ||
           turn.lastForwardedRootProviderTurnId !== providerTurnId
@@ -804,11 +803,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               turn.lastObservedRootProviderTurnId = event.providerTurn.id;
               turn.knownProviderTurnIds.add(event.providerTurn.id);
               if (event.providerTurn.status === "running") {
-                yield* retireActiveForwardedRootProviderTurn(
-                  turn,
-                  event.providerTurn.id,
-                  "interrupted",
-                );
+                yield* retireActiveForwardedRootProviderTurn(turn, event.providerTurn.id);
                 turn.currentInnerProviderTurnId = event.providerTurn.id;
                 turn.lastForwardedRootProviderTurnId = event.providerTurn.id;
                 turn.activeForwardedRootProviderTurn = event.providerTurn;
@@ -827,11 +822,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 turn.heldTerminalProviderTurnEvent = event;
                 return;
               }
-              yield* retireActiveForwardedRootProviderTurn(
-                turn,
-                event.providerTurn.id,
-                "interrupted",
-              );
+              yield* retireActiveForwardedRootProviderTurn(turn, event.providerTurn.id);
               if (turn.activeForwardedRootProviderTurn?.id === event.providerTurn.id) {
                 turn.activeForwardedRootProviderTurn = undefined;
               }
@@ -923,11 +914,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             const emitRootTerminal = Effect.gen(function* () {
               turn.terminalEmitted = true;
               yield* flushHeldTerminalProviderTurn(turn);
-              yield* retireActiveForwardedRootProviderTurn(
-                turn,
-                event.providerTurnId,
-                "interrupted",
-              );
+              yield* retireActiveForwardedRootProviderTurn(turn, event.providerTurnId);
               yield* emitEvent(event);
               yield* clearActiveTurn(turn);
             });
@@ -1114,7 +1101,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       pendingDeadline = opened.consumeBufferedDeadline();
       const forwarder = yield* startForwarder(opened.gen, opened.runtime);
       current = {
-        gen: opened.gen,
         innerScope: opened.innerScope,
         prepared: opened.prepared,
         runtime: opened.runtime,
@@ -1165,16 +1151,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 done,
               };
         turn.rollover = phase;
-        let succeeded = false;
         return stopSafepointWatcher(turn).pipe(
           Effect.andThen(
             Effect.forkIn(
               executeRotation(turn, expectedGeneration, trigger, phase).pipe(
-                Effect.tap((ok) =>
-                  Effect.sync(() => {
-                    succeeded = ok;
-                  }),
-                ),
                 Effect.ensuring(
                   Effect.sync(() => {
                     if (turn.rollover._tag !== "idle" && turn.rollover.done === done) {
@@ -1183,10 +1163,8 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                     Deferred.doneUnsafe(done, Exit.void);
                   }),
                 ),
-                Effect.andThen(
-                  Effect.suspend(() =>
-                    succeeded ? schedulePendingRollover(turn).pipe(Effect.asVoid) : Effect.void,
-                  ),
+                Effect.flatMap((ok) =>
+                  ok ? schedulePendingRollover(turn).pipe(Effect.asVoid) : Effect.void,
                 ),
               ),
               options.sessionScope,
@@ -1312,9 +1290,7 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 interruptOutcome.value !== "timeout"
                   ? interruptOutcome.value
                   : Option.isSome(polled)
-                    ? yield* Effect.exit(polled.value).pipe(
-                        Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : undefined)),
-                      )
+                    ? yield* polled.value
                     : undefined;
               if (
                 settledNow !== undefined &&
@@ -1566,7 +1542,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       );
     });
 
-    // Open initial generation before returning the proxy runtime.
     let initial = yield* openGeneration({
       resumeNativeThreadId: options.initialNativeThreadId,
       resumeItemIdentityVersion: undefined,
@@ -1820,12 +1795,6 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               providerThread: resolveProviderThread(input.providerThread),
             }) ?? Effect.void,
         ),
-      isRolloverSafe: Effect.suspend(() => {
-        if (activeTurn === null || activeTurn.rollover._tag !== "idle") {
-          return Effect.succeed(false);
-        }
-        return currentRuntime()?.isRolloverSafe ?? Effect.succeed(false);
-      }),
       hasPendingBackgroundWorkForThread: (providerThread, opts) =>
         Effect.suspend(() => {
           const resolved = resolveProviderThread(providerThread);
