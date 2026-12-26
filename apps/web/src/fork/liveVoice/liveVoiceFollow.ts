@@ -110,6 +110,7 @@ export function useLiveVoiceFollow(input: {
     if (isActive()) return true;
     const target = available ? createLiveVoiceTarget(input.target) : null;
     if (target === null) return false;
+    if (key !== null) raise(key);
     void controller.retarget(target);
     return true;
   });

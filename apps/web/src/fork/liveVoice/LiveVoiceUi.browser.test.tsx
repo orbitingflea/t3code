@@ -462,6 +462,40 @@ describe("Live voice UI", () => {
     ]);
     expect(liveThread()).toBe("popout");
 
+    await screen.rerender([
+      <Pane key="main" id="d" shown={true} />,
+      <Pane key="side" id="side" />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("side");
+    await screen.rerender([
+      <Pane key="main" id="d" shown={true} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+    const sentBeforeReturn = h.sent.length;
+    h.emitSpeech(20);
+    await screen.rerender([
+      <Pane key="main" id="d" shown={false} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+    expect(h.sent).toHaveLength(sentBeforeReturn);
+    await screen.rerender([
+      <Pane key="main" id="d" shown={true} />,
+      <OwnerWindowContext key="popout" value={popoutWindow}>
+        <Pane id="popout" />
+      </OwnerWindowContext>,
+    ]);
+    expect(liveThread()).toBe("d");
+    expect(h.sent).toHaveLength(sentBeforeReturn);
+
     await screen.getByRole("textbox", { name: "d" }).click();
     expect(liveThread()).toBe("d");
     await screen.rerender([
