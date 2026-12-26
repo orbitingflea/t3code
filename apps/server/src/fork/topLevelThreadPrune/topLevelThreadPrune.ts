@@ -265,8 +265,6 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
   function* (
     sql: SqlClient.SqlClient,
     options?: {
-      readonly batchPages?: number;
-      readonly maxPages?: number;
       readonly deadlineNanos?: bigint | undefined;
       readonly pauseBetweenBatches?: Duration.Duration;
       readonly checkpoint?: boolean;
@@ -289,15 +287,13 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
       } satisfies DatabaseReclaimResult;
     }
 
-    const batchPages = Math.max(1, options?.batchPages ?? RECLAIM_BATCH_PAGES);
-    const maxPages = options?.maxPages ?? Number.MAX_SAFE_INTEGER;
     const deadlineNanos = options?.deadlineNanos;
     const pause = options?.pauseBetweenBatches ?? Duration.zero;
     let reclaimedPages = 0;
 
-    while (remaining > 0 && reclaimedPages < maxPages) {
+    while (remaining > 0) {
       if (deadlineNanos !== undefined && (yield* Clock.monotonicTimeNanos) >= deadlineNanos) break;
-      const stepCount = Math.min(remaining, batchPages, maxPages - reclaimedPages);
+      const stepCount = Math.min(remaining, RECLAIM_BATCH_PAGES);
       const before = remaining;
       yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -467,8 +463,6 @@ type ExecuteTopLevelThreadPruneDeps = {
   readonly threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"];
   readonly dbPath?: string;
   readonly attachmentsDir?: string;
-  readonly pauseBetweenThreads?: Duration.Duration;
-  readonly pauseBetweenReclaimBatches?: Duration.Duration;
   readonly waitForCleanupEffects?: boolean;
 } & (
   | { readonly mode: "online"; readonly reclaimDeadlineNanos: bigint }
@@ -502,8 +496,7 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
     readonly attachmentIds: ReadonlyArray<string>;
   }> = [];
 
-  const threadPause =
-    deps.pauseBetweenThreads ?? (deps.mode === "online" ? LOCK_HANDOFF_PAUSE : Duration.zero);
+  const threadPause = deps.mode === "online" ? LOCK_HANDOFF_PAUSE : Duration.zero;
 
   for (let index = 0; index < orderedIds.length; index += 1) {
     const threadId = orderedIds[index]!;
@@ -685,9 +678,7 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
     prunedThreadCount > 0
       ? yield* reclaimFreelistPages(sql, {
           deadlineNanos: deps.mode === "online" ? deps.reclaimDeadlineNanos : undefined,
-          pauseBetweenBatches:
-            deps.pauseBetweenReclaimBatches ??
-            (deps.mode === "online" ? ONLINE_RECLAIM_PAUSE : Duration.zero),
+          pauseBetweenBatches: deps.mode === "online" ? ONLINE_RECLAIM_PAUSE : Duration.zero,
         })
       : {
           incrementalVacuum:

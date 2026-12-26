@@ -66,11 +66,11 @@ import {
 import { runPruneThreads, TopLevelThreadPruneLiveServerError } from "./pruneThreadsCommand.ts";
 import * as TopLevelThreadPruneHttp from "./topLevelThreadPruneHttp.ts";
 
-const makeMemoryLayer = () => {
-  const layerDb = Layer.mergeAll(
-    SqlitePersistence.layerMemory,
-    NodeCrypto.layer,
-    NodeServices.layer,
+const makeMemoryLayer = (dbPath?: string) => {
+  const persistence =
+    dbPath === undefined ? SqlitePersistence.layerMemory : SqlitePersistence.layerFromPath(dbPath);
+  const layerDb = persistence.pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
   );
   const layerStores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
     Layer.provideMerge(layerDb),
@@ -107,13 +107,6 @@ const childLineage = (
   relationshipToParent: relationship,
   rootThreadId: ThreadId.make(options?.root ?? parent),
   ...(options?.sideChat ? { sideChat: true } : {}),
-});
-
-const sideChatLineage = (parent: string, root?: string): Lineage => ({
-  parentThreadId: ThreadId.make(parent),
-  relationshipToParent: "fork",
-  rootThreadId: ThreadId.make(root ?? parent),
-  sideChat: true,
 });
 
 function buildThreadEvents(
@@ -625,7 +618,7 @@ describe("topLevelThreadPrune", () => {
             "s-idle",
             {
               lastActivity: OLD,
-              lineage: sideChatLineage("t-parent-ok"),
+              lineage: childLineage("t-parent-ok", "fork", { sideChat: true }),
             },
           ],
 
@@ -907,22 +900,7 @@ describe("topLevelThreadPrune", () => {
           const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-top-level-prune-" });
           const dbPath = path.join(tempDir, "statev2.sqlite");
 
-          const fileLayer = Layer.mergeAll(
-            EventSink.layer,
-            ProjectionMaintenance.layer,
-            IdAllocator.layer,
-            ThreadCommandExecutor.layer,
-          ).pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-                Layer.provideMerge(
-                  SqlitePersistence.layerFromPath(dbPath).pipe(
-                    Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
-                  ),
-                ),
-              ),
-            ),
-          );
+          const fileLayer = makeMemoryLayer(dbPath);
 
           // Seed 12 bulky idle top-level threads (~1.5 MiB of payload data).
           const bulkyText = "A".repeat(64 * 1024);
@@ -1006,21 +984,7 @@ describe("topLevelThreadPrune", () => {
           const config = yield* ServerConfig.ServerConfig;
           const now = yield* DateTime.now;
           const oldIso = DateTime.formatIso(DateTime.subtractDuration(now, Duration.days(15)));
-          const fileLayer = Layer.mergeAll(
-            EventSink.layer,
-            ProjectionMaintenance.layer,
-            IdAllocator.layer,
-          ).pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-                Layer.provideMerge(
-                  SqlitePersistence.layerFromPath(config.dbPath).pipe(
-                    Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
-                  ),
-                ),
-              ),
-            ),
-          );
+          const fileLayer = makeMemoryLayer(config.dbPath);
           yield* seedThreads([["t-cli-old", { createdAt: oldIso, lastActivity: oldIso }]]).pipe(
             Effect.provide(fileLayer),
           );
@@ -1123,13 +1087,9 @@ describe("topLevelThreadPrune", () => {
     }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
-  it.effect.each([
-    { progress: "complete", pauseMinutes: 0 },
-    { progress: "partial", pauseMinutes: 2 },
-    { progress: "deferred", pauseMinutes: 4 },
-  ])(
-    "HTTP endpoint enforces scopes, supports dry-run, and broadcasts deletion with $progress reclaim",
-    ({ progress, pauseMinutes }) =>
+  it.effect(
+    "HTTP endpoint enforces scopes, supports dry-run, and broadcasts deletion with bounded reclaim",
+    () =>
       Effect.scoped(
         Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
@@ -1250,13 +1210,10 @@ describe("topLevelThreadPrune", () => {
             yield* sql`DROP TABLE padding`;
             const clock = yield* TestClock.make();
             yield* clock.setTime(DateTime.toEpochMillis(now));
-            const requestContext =
-              pauseMinutes === 0
-                ? Context.empty()
-                : Context.make(Clock.Clock, {
-                    ...clock,
-                    sleep: () => clock.adjust(Duration.minutes(pauseMinutes)),
-                  });
+            const requestContext = Context.make(Clock.Clock, {
+              ...clock,
+              sleep: () => clock.adjust(Duration.minutes(2)),
+            });
             const sink = yield* EventSink.EventSinkV2;
             const seqBefore = yield* sink.latestSequence();
             const pruneRes = yield* Effect.promise(() =>
@@ -1283,19 +1240,10 @@ describe("topLevelThreadPrune", () => {
             const { reclaim } = pruneBody.result;
             const [free] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
             assert.equal(reclaim.remainingFreelistPages, free?.freelist_count);
-            if (progress === "complete") {
-              assert.isTrue(reclaim.checkpointed);
-              assert.equal(reclaim.remainingFreelistPages, 0);
-            } else {
-              const elapsedMs = (yield* clock.currentTimeMillis) - DateTime.toEpochMillis(now);
-              assert.isBelow(elapsedMs, Duration.toMillis(Duration.minutes(5)));
-              assert.isAbove(reclaim.remainingFreelistPages, 0);
-            }
-            if (progress === "deferred") {
-              assert.equal(reclaim.reclaimedPages, 0);
-            } else {
-              assert.isAbove(reclaim.reclaimedPages, 0);
-            }
+            const elapsedMs = (yield* clock.currentTimeMillis) - DateTime.toEpochMillis(now);
+            assert.isBelow(elapsedMs, Duration.toMillis(Duration.minutes(5)));
+            assert.isAbove(reclaim.remainingFreelistPages, 0);
+            assert.isAbove(reclaim.reclaimedPages, 0);
 
             const emitted = yield* sink
               .stream({

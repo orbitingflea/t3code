@@ -34,7 +34,6 @@ import {
   executeTopLevelThreadPrune,
   planTopLevelThreadPrune,
   serializeTopLevelPrunePlan,
-  type TopLevelThreadPruneResult,
 } from "./topLevelThreadPrune.ts";
 
 export const PRUNE_THREADS_HTTP_PATH = "/api/fork/prune-threads" as const;
@@ -52,9 +51,7 @@ const PruneTopLevelThreadsHttpRequest = Schema.Struct({
 type PruneTopLevelThreadsHttpRequest = typeof PruneTopLevelThreadsHttpRequest.Type;
 
 const PruneTopLevelThreadsVerifiedHttpRequest = Schema.Struct({
-  idleDays: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-  includePinned: Schema.optional(Schema.Boolean),
-  dryRun: Schema.optional(Schema.Boolean),
+  ...PruneTopLevelThreadsHttpRequest.fields,
   verifiedTargets: VerifiedPruneTargetsRecordSchema,
 });
 
@@ -124,21 +121,6 @@ const decodeVerifiedRequestBody = Schema.decodeUnknownEffect(
   PruneTopLevelThreadsVerifiedHttpRequest,
 );
 
-const serializeResult = (
-  result: TopLevelThreadPruneResult,
-): typeof PruneTopLevelThreadsResultSummary.Type => ({
-  prunedThreadCount: result.prunedThreadCount,
-  cascadedChildCount: result.cascadedChildCount,
-  skippedThreadCount: result.skippedThreadCount,
-  purgedRowCount: result.purgedRowCount,
-  rows: { ...result.rows },
-  usedBytesBefore: result.usedBytesBefore,
-  usedBytesAfter: result.usedBytesAfter,
-  fileBytesBefore: result.fileBytesBefore,
-  fileBytesAfter: result.fileBytesAfter,
-  reclaim: { ...result.reclaim },
-});
-
 const authenticateRequest = Effect.fnUntraced(function* (
   serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
 ) {
@@ -174,14 +156,6 @@ const authenticateRequest = Effect.fnUntraced(function* (
 
 const readJsonBody = Effect.fn("TopLevelThreadPruneHttp.readJsonBody")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const contentLength = request.headers["content-length"];
-  if (contentLength !== undefined && Number(contentLength) > API_MAX_BODY_BYTES) {
-    return yield* httpError(
-      400,
-      "invalid_request",
-      "Request body exceeds the maximum allowed size.",
-    );
-  }
   return yield* request.json.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(API_MAX_BODY_BYTES)),
     Effect.tapError((cause) =>
@@ -192,7 +166,7 @@ const readJsonBody = Effect.fn("TopLevelThreadPruneHttp.readJsonBody")(function*
         new PruneThreadsHttpError({
           status: 400,
           code: "invalid_request",
-          message: "Request body must be valid JSON.",
+          message: "Request body must be valid JSON within the maximum allowed size.",
         }),
     ),
   );
@@ -284,7 +258,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
           const payload: PruneTopLevelThreadsHttpResponse = {
             mode: "pruned",
             plan: serializeTopLevelPrunePlan(plan),
-            result: serializeResult(result),
+            result,
           };
           return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: NO_STORE });
         },
