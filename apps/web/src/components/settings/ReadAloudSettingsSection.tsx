@@ -656,12 +656,12 @@ export function ReadAloudSettingsSection() {
       },
       () => {
         if (!abort.signal.aborted)
-          setCatalogState({
+          setCatalogState((prev) => ({
             key: catalogKey,
             version: catalogVersion,
-            catalog: EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            catalog: prev.key === catalogKey ? prev.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG,
             failed: true,
-          });
+          }));
       },
     );
     return () => abort.abort();

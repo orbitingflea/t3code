@@ -6,7 +6,7 @@ import {
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ensureLocalApi } from "../../localApi";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { OpenRouterIcon } from "../Icons";
@@ -38,6 +38,9 @@ export function OpenRouterSignIn({
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+  const abort = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort in-flight sign-in requests on unmount.
+  useEffect(() => () => abort.current?.abort(), []);
 
   const start = async () => {
     setError("");
@@ -61,7 +64,8 @@ export function OpenRouterSignIn({
     const check = () => {
       if (checking || document.visibilityState !== "visible") return;
       checking = true;
-      void runEnvironmentSpeech(getOpenRouterSignInStatus(prepared, waitingFor)).then(
+      const signal = (abort.current ?? (abort.current = new AbortController())).signal;
+      void runEnvironmentSpeech(getOpenRouterSignInStatus(prepared, waitingFor), { signal }).then(
         ({ status }) => {
           checking = false;
           if (status === "signed-in") return onSignedIn();
@@ -91,8 +95,9 @@ export function OpenRouterSignIn({
 
   const finish = async (state: string) => {
     setError("");
+    const signal = (abort.current ?? (abort.current = new AbortController())).signal;
     try {
-      await runEnvironmentSpeech(finishOpenRouterSignIn(prepared, state, code.trim()));
+      await runEnvironmentSpeech(finishOpenRouterSignIn(prepared, state, code.trim()), { signal });
       onSignedIn();
     } catch (cause) {
       if (isOpenRouterSignInError(cause)) {

@@ -4,7 +4,11 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { getCloudSpeechKeys, setCloudSpeechKey } from "@t3tools/client-runtime/voice-input";
-import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
 import {
   cloudSpeechSynthesisCompanyName,
   cloudSpeechSynthesisRemoveKeyHostAuthDescription,
@@ -78,6 +82,7 @@ export function ReadAloudKeyDialog({
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[apiKeyProvider] : undefined;
   const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[apiKeyProvider];
   const sources =
+    useEnvironmentScope(id, AuthProvidersManageScope) &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
     environment.serverConfig?.secretReferences
       ? configuredSecretSources(environment.serverConfig.settings?.secretProviders ?? {}, messages)
