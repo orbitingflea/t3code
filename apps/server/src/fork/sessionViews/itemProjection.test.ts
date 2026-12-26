@@ -382,4 +382,29 @@ it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits co
       .task,
     "... [truncated]",
   );
+
+  let deep: Record<string, unknown> = {
+    url: secretUrl,
+    schedule: { signature: { secret: "deep-secret" } },
+  };
+  for (let i = 0; i < 12; i += 1) deep = { nested: deep };
+  deep.self = deep;
+  let cursor = unwrapProxyToolCall("custom_tool", deep).args as Record<string, unknown>;
+  assert.strictEqual(cursor.self, cursor);
+  for (let i = 0; i < 12; i += 1) cursor = cursor.nested as Record<string, unknown>;
+  assert.strictEqual(cursor.url, redactedUrl);
+  assert.deepStrictEqual(cursor.schedule, { signature: { secret: "[withheld]" } });
+
+  const blankErr: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 6, "item:dyn-blank-err"),
+    type: "dynamic_tool",
+    status: "failed",
+    toolName: "custom_tool",
+    input: {},
+    output: { error: { message: "   " }, content: [{ text: "Fallback failure detail" }] },
+  };
+  assert.strictEqual(
+    sessionViewItemMetadata(blankErr, undefined, "trace").output,
+    "Fallback failure detail",
+  );
 });

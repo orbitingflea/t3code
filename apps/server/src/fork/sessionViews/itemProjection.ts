@@ -3,6 +3,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadTimelineItem } from "@t3tools/contracts/orchestratorMcp";
 import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import type { SessionViewItemKind, SessionViewMode } from "@t3tools/contracts/fork/sessionViews";
 
@@ -25,7 +26,7 @@ const UNCLIPPED_ARG_KEYS = new Set([
   "continuationprompt",
 ]);
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
@@ -49,13 +50,21 @@ function bareToolName(name: string): string {
   return sepIndex >= 0 ? name.slice(sepIndex + 1) : name;
 }
 
-function redactSecrets(value: unknown, depth = 0): unknown {
-  if (depth > 8) return value;
+function redactSecrets(value: unknown, clones = new WeakMap<object, unknown>()): unknown {
   if (typeof value === "string") return withoutWebhookUrlToken(value);
-  if (Array.isArray(value)) return value.map((entry) => redactSecrets(entry, depth + 1));
+  if (typeof value !== "object" || value === null) return value;
+  const existing = clones.get(value);
+  if (existing !== undefined) return existing;
+  if (Array.isArray(value)) {
+    const out: Array<unknown> = [];
+    clones.set(value, out);
+    for (const entry of value) out.push(redactSecrets(entry, clones));
+    return out;
+  }
   const record = asRecord(value);
   if (record === undefined) return value;
   const out: Record<string, unknown> = {};
+  clones.set(record, out);
   for (const [rawKey, entry] of Object.entries(record)) {
     const key = withoutWebhookUrlToken(rawKey);
     if (key === "schedule") {
@@ -68,17 +77,17 @@ function redactSecrets(value: unknown, depth = 0): unknown {
       ) {
         out[key] = redactSecrets(
           { ...schedule, signature: { ...signature, secret: WITHHELD } },
-          depth + 1,
+          clones,
         );
         continue;
       }
     }
-    out[key] = redactSecrets(entry, depth + 1);
+    out[key] = redactSecrets(entry, clones);
   }
   return out;
 }
 
-export interface UnwrappedToolCall {
+interface UnwrappedToolCall {
   readonly toolName: string | null;
   readonly proxyName: string | null;
   readonly args: unknown;
@@ -204,7 +213,11 @@ function extractStructuredErrorText(output: unknown): string | null {
     return compactExcerpt(record.error);
   }
   const nestedError = asRecord(record.error);
-  if (nestedError !== undefined && typeof nestedError.message === "string") {
+  if (
+    nestedError !== undefined &&
+    typeof nestedError.message === "string" &&
+    nestedError.message.trim().length > 0
+  ) {
     return compactExcerpt(nestedError.message);
   }
   if (Array.isArray(record.content)) {
@@ -272,31 +285,37 @@ function toolErrorInfo(item: OrchestrationV2TurnItem): {
 }
 
 export function classifyTurnItemKind(
-  item: OrchestrationV2TurnItem,
+  item: OrchestrationV2TurnItem | OrchestratorMcpThreadTimelineItem,
   message?: OrchestrationV2ConversationMessage,
 ): SessionViewItemKind {
   switch (item.type) {
     case "user_message": {
-      if (isSilentTriggerMessageId(item.messageId)) return "control";
+      const messageId = item.messageId;
+      if (messageId != null && isSilentTriggerMessageId(messageId)) return "control";
       if (
-        item.idleCompaction != null ||
-        idleCompactionOf({
-          id: item.messageId,
-          role: "user",
-          text: item.text,
-          attachments: item.attachments,
-          createdBy: item.createdBy,
-          creationSource: item.creationSource,
-        }) !== undefined
+        ("idleCompaction" in item && item.idleCompaction != null) ||
+        (messageId != null &&
+          idleCompactionOf({
+            id: messageId,
+            role: "user",
+            text: item.text ?? "",
+            attachments: "attachments" in item ? item.attachments : [],
+            createdBy: item.createdBy ?? "user",
+            creationSource: item.creationSource ?? "web",
+          }) !== undefined)
       ) {
         return "control";
       }
       if (message?.delegatedCompletion != null || message?.notification != null) {
         return "notice";
       }
-      if (item.scheduledTaskId != null) return "control";
+      if ("scheduledTaskId" in item && item.scheduledTaskId != null) return "control";
       if (item.createdBy === "system") return "notice";
-      if (item.senderThreadId != null || item.linkedSender != null || item.createdBy === "agent") {
+      if (
+        item.senderThreadId != null ||
+        ("linkedSender" in item && item.linkedSender != null) ||
+        item.createdBy === "agent"
+      ) {
         return "agent_message";
       }
       return "user";
@@ -331,6 +350,7 @@ export function classifyTurnItemKind(
     case "run_interrupt_result":
     case "checkpoint":
     case "todo_list":
+    default:
       return "control";
   }
 }
@@ -377,7 +397,7 @@ export function formatTraceTurnItemText(
   return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
 }
 
-export interface SessionViewItemMetadata {
+interface SessionViewItemMetadata {
   readonly kind: SessionViewItemKind;
   readonly toolName?: string | null;
   readonly proxyName?: string | null;
