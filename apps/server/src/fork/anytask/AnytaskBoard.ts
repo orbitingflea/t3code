@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous opaque digest for thread rollup versioning.
+import * as NodeCrypto from "node:crypto";
+
 import {
   type AnytaskSnapshot,
   AnytaskState,
@@ -243,9 +246,8 @@ export const makeCliRunner = Effect.fn("AnytaskBoard.makeCliRunner")(function* (
   return { run } satisfies AnytaskCliRunner;
 });
 
-function taskIdNumber(id: string): number {
-  const match = /^t-([1-9][0-9]*)$/.exec(id);
-  return match ? Number.parseInt(match[1]!, 10) : Number.MAX_SAFE_INTEGER;
+function taskIdNumber(id: AnytaskTaskId): number {
+  return Number.parseInt(id.slice(2), 10);
 }
 
 function fractionalSecondDigits(isoTimestamp: string): string {
@@ -373,16 +375,6 @@ function buildReadySnapshot(
   };
 }
 
-function hashThreadRollup(rollup: Readonly<Record<string, AnytaskState>>): string {
-  const serialized = JSON.stringify(rollup);
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < serialized.length; index += 1) {
-    hash ^= BigInt(serialized.charCodeAt(index));
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return `${serialized.length.toString(36)}-${hash.toString(16).padStart(16, "0")}`;
-}
-
 function buildRollupSnapshot(
   rawTasks: ReadonlyArray<RawAnytaskTask>,
   knownRollupVersion?: string,
@@ -390,7 +382,7 @@ function buildRollupSnapshot(
   const threadRollup = rollupAnytaskThreadStatuses(
     rawTasks.map((raw) => ({ state: raw.state, threadKey: raw.thread_key })),
   );
-  const rollupVersion = hashThreadRollup(threadRollup);
+  const rollupVersion = NodeCrypto.hash("sha256", JSON.stringify(threadRollup), "hex");
   if (knownRollupVersion !== undefined && knownRollupVersion === rollupVersion) {
     return {
       status: "ready",

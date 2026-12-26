@@ -16,7 +16,6 @@ import * as Stream from "effect/Stream";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
-import { antigravitySessionMeta } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
   ANTIGRAVITY_CLI_TOKEN_FILE,
   antigravityRuntimeState,
@@ -135,10 +134,19 @@ const USER_SESSION = "9b2e4c51-7a0d-4f3e-8c66-2d1f5a7e9b30";
 const cliHelperTurn = Effect.fn("cliHelperTurn")(function* (
   userHome: string,
   reportedSession: string,
+  overrides?: {
+    readonly runtimeState?: AntigravityTextGenerationOptions["runtimeState"];
+    readonly boundState?: Parameters<typeof bindAntigravityRuntimeState>[1];
+    readonly title?: string;
+  },
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const appDirectory = path.join(userHome, ".gemini", "antigravity-cli");
+  const appDirectory =
+    overrides?.boundState !== undefined
+      ? path.join(overrides.boundState.root, overrides.boundState.appFolder)
+      : path.join(userHome, ".gemini", "antigravity-cli");
+  const title = overrides?.title ?? "Repair login";
   let sessionUpdate: Parameters<TextRuntime["handleSessionUpdate"]>[0] = () => Effect.void;
   let helperFiles: ReadonlyArray<string> = [];
   let userFiles: ReadonlyArray<string> = [];
@@ -146,22 +154,24 @@ const cliHelperTurn = Effect.fn("cliHelperTurn")(function* (
   const services = { fileSystem, path };
   const options = {
     profileDirectory: path.join(userHome, "profile-unused"),
-    runtimeState: cliRuntimeState(path, userHome),
+    runtimeState: overrides?.runtimeState ?? cliRuntimeState(path, userHome),
     withProcess: ((_stop, task) => task) as AntigravityTextGenerationOptions["withProcess"],
-    makeRuntime: (cwd: string) =>
-      Effect.succeed({
+    makeRuntime: (cwd: string) => {
+      const runtime = {
         start: () =>
           Effect.gen(function* () {
             helperFiles = yield* writeCliSession(services, appDirectory, HELPER_SESSION, cwd);
-            // Another session of the user's: its folder's name starts with the helper's, and
-            // an unrelated field of its log names the helper's folder.
-            userFiles = yield* writeCliSession(
-              services,
-              appDirectory,
-              USER_SESSION,
-              `${cwd}-mine`,
-              cwd,
-            );
+            if (overrides?.boundState === undefined) {
+              // Another session of the user's: its folder's name starts with the helper's, and
+              // an unrelated field of its log names the helper's folder.
+              userFiles = yield* writeCliSession(
+                services,
+                appDirectory,
+                USER_SESSION,
+                `${cwd}-mine`,
+                cwd,
+              );
+            }
             return {
               sessionId: reportedSession,
               initializeResult: { protocolVersion: 1 },
@@ -178,7 +188,7 @@ const cliHelperTurn = Effect.fn("cliHelperTurn")(function* (
             sessionId: reportedSession,
             update: {
               sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: '{"title":"Repair login"}' },
+              content: { type: "text", text: JSON.stringify({ title }) },
             },
           }).pipe(Effect.as({ stopReason: "end_turn" as const })),
         cancel: Effect.void,
@@ -196,7 +206,13 @@ const cliHelperTurn = Effect.fn("cliHelperTurn")(function* (
         handleTerminalKill: handled,
         handleTerminalRelease: handled,
         handleUnknownExtRequest: handled,
-      } satisfies TextRuntime),
+      } satisfies TextRuntime;
+      return Effect.succeed(
+        overrides?.boundState === undefined
+          ? runtime
+          : bindAntigravityRuntimeState(runtime, overrides.boundState),
+      );
+    },
   };
   const textGeneration = yield* makeAntigravityTextGeneration(options);
   const result = yield* textGeneration
@@ -213,6 +229,7 @@ const cliHelperTurn = Effect.fn("cliHelperTurn")(function* (
     Effect.filter(files, (file) => fileSystem.exists(file));
   return {
     result: result._tag,
+    title: result._tag === "Success" ? result.success.title : undefined,
     helperFiles,
     helperLeft: yield* left(helperFiles),
     userFiles,
@@ -445,7 +462,7 @@ describe("Antigravity CLI runtime", () => {
     );
   });
 
-  it("sends session instructions as a system prompt append when the agent advertises it", () => {
+  it("carries pull-request linking only when the agent advertises system prompt append", () => {
     const initialize = (append: boolean): EffectAcpSchema.InitializeResponse => ({
       protocolVersion: 1,
       agentInfo: { name: "Antigravity ACP Server", version: "1.5.5" },
@@ -453,11 +470,7 @@ describe("Antigravity CLI runtime", () => {
     });
     const { sessionCarriesPullRequestLinking } = makeAntigravityAcpAdapterFlavor(baseOptions);
 
-    assert.deepEqual(antigravitySessionMeta(initialize(true), "<instructions/>"), {
-      antigravity: { systemPrompt: { append: "<instructions/>" } },
-    });
     assert.isTrue(sessionCarriesPullRequestLinking?.(initialize(true)));
-    assert.isUndefined(antigravitySessionMeta(initialize(false), "<instructions/>"));
     assert.isFalse(sessionCarriesPullRequestLinking?.(initialize(false)));
   });
 
@@ -559,86 +572,23 @@ describe("Antigravity CLI runtime", () => {
         const path = yield* Path.Path;
         const userHome = yield* fileSystem.makeTempDirectoryScoped();
         const customHome = yield* fileSystem.makeTempDirectoryScoped();
-        const customAppDirectory = path.join(customHome, ".gemini", "antigravity-cli");
-        let sessionUpdate: Parameters<TextRuntime["handleSessionUpdate"]>[0] = () => Effect.void;
-        let helperFiles: ReadonlyArray<string> = [];
-        const handled = () => Effect.void;
         const boundState = {
           runtime: "cli" as const,
           root: path.join(customHome, ".gemini"),
           appFolder: "antigravity-cli" as const,
         };
-        const textGeneration = yield* makeAntigravityTextGeneration({
-          profileDirectory: path.join(userHome, "profile-unused"),
+        const turn = yield* cliHelperTurn(userHome, HELPER_SESSION, {
           // Points at managed profile while the spawned runtime is bound to customHome CLI.
           runtimeState: Effect.succeed(
             profileAntigravityRuntimeState(path.join(userHome, "profile-unused")),
           ),
-          withProcess: ((_stop, task) => task) as AntigravityTextGenerationOptions["withProcess"],
-          makeRuntime: (cwd) =>
-            Effect.succeed(
-              bindAntigravityRuntimeState(
-                {
-                  start: () =>
-                    Effect.gen(function* () {
-                      helperFiles = yield* writeCliSession(
-                        { fileSystem, path },
-                        customAppDirectory,
-                        HELPER_SESSION,
-                        cwd,
-                      );
-                      return {
-                        sessionId: HELPER_SESSION,
-                        initializeResult: { protocolVersion: 1 },
-                        sessionSetupResult: { sessionId: HELPER_SESSION },
-                        modelConfigId: "model",
-                      };
-                    }).pipe(Effect.orDie),
-                  setMode: () => Effect.succeed({}),
-                  getConfigOptions: Effect.succeed([]),
-                  getEvents: () => Stream.empty,
-                  setConfigOption: () => Effect.succeed({ configOptions: [] }),
-                  prompt: () =>
-                    sessionUpdate({
-                      sessionId: HELPER_SESSION,
-                      update: {
-                        sessionUpdate: "agent_message_chunk",
-                        content: { type: "text", text: '{"title":"Bound cleanup"}' },
-                      },
-                    }).pipe(Effect.as({ stopReason: "end_turn" as const })),
-                  cancel: Effect.void,
-                  handleSessionUpdate: (handler) =>
-                    Effect.sync(() => {
-                      sessionUpdate = handler;
-                    }),
-                  handleRequestPermission: handled,
-                  handleElicitation: handled,
-                  handleReadTextFile: handled,
-                  handleWriteTextFile: handled,
-                  handleCreateTerminal: handled,
-                  handleTerminalOutput: handled,
-                  handleTerminalWaitForExit: handled,
-                  handleTerminalKill: handled,
-                  handleTerminalRelease: handled,
-                  handleUnknownExtRequest: handled,
-                } satisfies TextRuntime,
-                boundState,
-              ),
-            ),
+          boundState,
+          title: "Bound cleanup",
         });
-
-        const result = yield* textGeneration.generateThreadTitle({
-          cwd: userHome,
-          message: "Bound cleanup test",
-          modelSelection: {
-            instanceId: baseOptions.instanceId,
-            model: ANTIGRAVITY_DEFAULT_MODEL,
-          },
-        });
-        assert.equal(result.title, "Bound cleanup");
-        assert.isAbove(helperFiles.length, 0);
-        const remaining = yield* Effect.filter(helperFiles, (file) => fileSystem.exists(file));
-        assert.deepEqual(remaining, []);
+        assert.equal(turn.result, "Success");
+        assert.equal(turn.title, "Bound cleanup");
+        assert.isAbove(turn.helperFiles.length, 0);
+        assert.deepEqual(turn.helperLeft, []);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

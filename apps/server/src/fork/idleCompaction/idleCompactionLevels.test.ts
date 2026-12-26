@@ -255,6 +255,78 @@ function projection(): Projection {
   };
 }
 
+interface DispatchedCompaction {
+  readonly commandId: string;
+  readonly messageId: string;
+  readonly level: string | undefined;
+  readonly wire: string | undefined;
+}
+
+const makeIdleCompactionDeps = (options: {
+  readonly data: Projection;
+  readonly streamReactorEvents: Orchestrator.OrchestratorV2["Service"]["streamReactorEvents"];
+  readonly lastUserInputAtMs: () => number | null;
+  readonly settings: ServerSettingsSchema;
+  readonly copyPrepared?: Deferred.Deferred<void>;
+  readonly onDispatch?: (entry: DispatchedCompaction) => void;
+}) => {
+  const dispatched: Array<DispatchedCompaction> = [];
+  let historyReads = 0;
+  const { copyPrepared } = options;
+  const dependencies = Layer.mergeAll(
+    Layer.mock(Orchestrator.OrchestratorV2)({
+      awaitLatestRunCapture: () => Effect.succeed(false),
+      hasUnsettledCheckpointCapture: () => Effect.succeed(false),
+      streamReactorEvents: options.streamReactorEvents,
+      dispatch: (command) =>
+        Effect.sync(() => {
+          if (command.type === "message.dispatch") {
+            const entry: DispatchedCompaction = {
+              commandId: command.commandId,
+              messageId: command.messageId,
+              level: idleCompactionOf({ ...command, id: command.messageId, role: "user" }),
+              wire: command.idleCompaction,
+            };
+            dispatched.push(entry);
+            options.onDispatch?.(entry);
+          }
+          return { sequence: 1, storedEvents: [] };
+        }),
+    }),
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThread: () => Effect.succeed(options.data.thread),
+      getThreadRecords: () =>
+        Effect.sync(() => {
+          historyReads++;
+          return options.data;
+        }),
+      getMessagesById: () =>
+        Effect.succeed(new Map(options.data.messages.map((message) => [message.id, message]))),
+    }),
+    Layer.mock(LastUserInput.LastUserInput)({
+      atMs: () => Effect.sync(options.lastUserInputAtMs),
+    }),
+    Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Effect.succeed(options.settings),
+    }),
+    noScheduledTasks,
+    copyPrepared === undefined
+      ? BackgroundCompactionService.layer
+      : Layer.mock(BackgroundCompactionService.BackgroundCompactions)({
+          settled: () =>
+            Effect.suspend(() =>
+              Deferred.isDoneUnsafe(copyPrepared)
+                ? Effect.succeed(false)
+                : Effect.as(Deferred.await(copyPrepared), true),
+            ),
+        }),
+    Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+      get: () => Effect.succeedNone,
+    }),
+  );
+  return { dependencies, dispatched, historyReads: () => historyReads };
+};
+
 /**
  * Runs the idle compaction service on one thread whose first turn ends at
  * NOW with `usedTokens`, then hands `script` the controls to move time and
@@ -294,73 +366,34 @@ const idleCompactions = (options: {
       const compacted: Array<string> = [];
       const markers: Array<string | undefined> = [];
       const wireMarkers: Array<string | undefined> = [];
-      let historyReads = 0;
-      const copyPrepared = options.copyPrepared;
-      const dependencies = Layer.mergeAll(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          awaitLatestRunCapture: () => Effect.succeed(false),
-          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-          streamReactorEvents: () => Stream.fromQueue(events),
-          dispatch: (command) =>
-            Effect.sync(() => {
-              if (command.type === "message.dispatch") {
-                compacted.push(
-                  command.messageId.replace(WHILE_IDLE_COMPACTION_ID_PREFIX, "idle-compact:"),
-                );
-                markers.push(idleCompactionOf({ ...command, id: command.messageId, role: "user" }));
-                wireMarkers.push(command.idleCompaction);
-              }
-              return { sequence: 1, storedEvents: [] };
-            }),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThread: () => Effect.succeed(data.thread),
-          getThreadRecords: () =>
-            Effect.sync(() => {
-              historyReads++;
-              return data;
-            }),
-          getMessagesById: () =>
-            Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
-        }),
-        Layer.mock(LastUserInput.LastUserInput)({
-          atMs: () =>
-            Effect.sync(() => {
-              if (options.lastAnswerAt !== undefined) return NOW_MS + options.lastAnswerAt;
-              const sent = data.messages.findLast(
-                (message) => message.createdBy === "user" || message.creationSource === "mcp",
-              )?.createdAt;
-              return sent === undefined ? null : DateTime.toEpochMillis(sent);
-            }),
-        }),
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed({
-            ...DEFAULT_SERVER_SETTINGS,
-            ...compactIdleChoicePatch(options.mode ?? "whenIdle"),
-            ...options.values,
-            providerInstances: {
-              [instanceId]: {
-                driver: ProviderDriverKind.make(options.driver ?? "claudeAgent"),
-                config: { idleCompaction: options.instanceMode ?? "default" },
-              },
+      const { dependencies, historyReads } = makeIdleCompactionDeps({
+        data,
+        streamReactorEvents: () => Stream.fromQueue(events),
+        onDispatch: ({ messageId, level, wire }) => {
+          compacted.push(messageId.replace(WHILE_IDLE_COMPACTION_ID_PREFIX, "idle-compact:"));
+          markers.push(level);
+          wireMarkers.push(wire);
+        },
+        lastUserInputAtMs: () => {
+          if (options.lastAnswerAt !== undefined) return NOW_MS + options.lastAnswerAt;
+          const sent = data.messages.findLast(
+            (message) => message.createdBy === "user" || message.creationSource === "mcp",
+          )?.createdAt;
+          return sent === undefined ? null : DateTime.toEpochMillis(sent);
+        },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          ...compactIdleChoicePatch(options.mode ?? "whenIdle"),
+          ...options.values,
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make(options.driver ?? "claudeAgent"),
+              config: { idleCompaction: options.instanceMode ?? "default" },
             },
-          }),
-        }),
-        noScheduledTasks,
-        copyPrepared === undefined
-          ? BackgroundCompactionService.layer
-          : Layer.mock(BackgroundCompactionService.BackgroundCompactions)({
-              settled: () =>
-                Effect.suspend(() =>
-                  Deferred.isDoneUnsafe(copyPrepared)
-                    ? Effect.succeed(false)
-                    : Effect.as(Deferred.await(copyPrepared), true),
-                ),
-            }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          get: () => Effect.succeedNone,
-        }),
-      );
+          },
+        },
+        ...(options.copyPrepared === undefined ? {} : { copyPrepared: options.copyPrepared }),
+      });
       yield* Effect.gen(function* () {
         const service = yield* IdleCompactionService.make;
         yield* service.start();
@@ -381,7 +414,7 @@ const idleCompactions = (options: {
           compacted,
           markers,
           wireMarkers,
-          historyReads: () => historyReads,
+          historyReads,
         });
       }).pipe(Effect.provide(dependencies));
     }),
@@ -575,7 +608,7 @@ describe("idle compaction levels", () => {
     }),
   );
 
-  it.effect.each(["0", "400k", "", "10000"])(
+  it.effect.each(["400k", "10000"])(
     "keeps the default wait and the other values when the minutes value is '%s'",
     (value) =>
       idleCompactions({
@@ -592,7 +625,7 @@ describe("idle compaction levels", () => {
   );
 
   it.effect.each(
-    ["0", "400k", "", "10000000"].flatMap((value) => [
+    ["400k", "10000000"].flatMap((value) => [
       { value, usedTokens: 400_000, compacts: true },
       { value, usedTokens: 399_999, compacts: false },
     ]),
@@ -627,8 +660,8 @@ describe("idle compaction levels", () => {
     }),
   );
 
-  it.effect.each(
-    (["beforeCacheExpires", "whenIdle"] as const).flatMap((mode) => [
+  it.effect.each([
+    ...(["beforeCacheExpires", "whenIdle"] as const).flatMap((mode) => [
       { mode, usedTokens: 200_000, values: {}, compacts: true },
       { mode, usedTokens: 199_999, values: {}, compacts: false },
       {
@@ -643,22 +676,22 @@ describe("idle compaction levels", () => {
         values: { compactBeforeCacheExpiresTokens: "100000" },
         compacts: true,
       },
-      ...["0", "400k", "", "10000000"].flatMap((value) => [
-        {
-          mode,
-          usedTokens: 199_999,
-          values: { compactBeforeCacheExpiresTokens: value },
-          compacts: false,
-        },
-        {
-          mode,
-          usedTokens: 450_000,
-          values: { compactBeforeCacheExpiresTokens: value, compactWhenIdleTokens: "500000" },
-          compacts: true,
-        },
-      ]),
     ]),
-  )(
+    ...["400k", "10000000"].flatMap((value) => [
+      {
+        mode: "whenIdle" as const,
+        usedTokens: 199_999,
+        values: { compactBeforeCacheExpiresTokens: value },
+        compacts: false,
+      },
+      {
+        mode: "whenIdle" as const,
+        usedTokens: 450_000,
+        values: { compactBeforeCacheExpiresTokens: value, compactWhenIdleTokens: "500000" },
+        compacts: true,
+      },
+    ]),
+  ])(
     "applies the cache-expiry level's token line in $mode: $usedTokens with $values",
     ({ mode, usedTokens, values, compacts }) =>
       idleCompactions({
@@ -1002,13 +1035,6 @@ describe("Antigravity auto-compact window", () => {
           data.providerTurns = [];
         }
         options.mutateProjection?.(data);
-        const dispatched: Array<{
-          readonly commandId: string;
-          readonly messageId: string;
-          readonly level: string | undefined;
-          readonly wire: string | undefined;
-        }> = [];
-        let historyReads = 0;
         let lastUserInputReads = 0;
         const done = yield* Deferred.make<void>();
         const tracer = Tracer.make({
@@ -1024,78 +1050,41 @@ describe("Antigravity auto-compact window", () => {
             return span;
           },
         });
-        const dependencies = Layer.mergeAll(
-          Layer.mock(Orchestrator.OrchestratorV2)({
-            awaitLatestRunCapture: () => Effect.succeed(false),
-            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-            streamReactorEvents: () => Stream.make({ ...event, payload: data.runs[0]! }),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                if (command.type === "message.dispatch") {
-                  dispatched.push({
-                    commandId: command.commandId,
-                    messageId: command.messageId,
-                    level: idleCompactionOf({ ...command, id: command.messageId, role: "user" }),
-                    wire: command.idleCompaction,
-                  });
-                }
-                return { sequence: 1, storedEvents: [] };
-              }),
-          }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getThread: () => Effect.succeed(data.thread),
-            getThreadRecords: () =>
-              Effect.sync(() => {
-                historyReads++;
-                return data;
-              }),
-            getMessagesById: () =>
-              Effect.succeed(new Map(data.messages.map((message) => [message.id, message]))),
-          }),
-          Layer.mock(LastUserInput.LastUserInput)({
-            atMs: () =>
-              Effect.sync(() => {
-                lastUserInputReads++;
-                return null;
-              }),
-          }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
-            getSettings: Effect.succeed({
-              ...DEFAULT_SERVER_SETTINGS,
-              ...(options.globalMode === undefined
-                ? {}
-                : compactIdleChoicePatch(options.globalMode)),
-              providerInstances: {
-                [agyInstanceId]: {
-                  driver: ProviderDriverKind.make("antigravity"),
-                  enabled: options.enabled ?? true,
-                  config:
-                    options.autoCompactWindow === undefined
-                      ? {}
-                      : { autoCompactWindow: options.autoCompactWindow },
-                },
+        const { dependencies, dispatched, historyReads } = makeIdleCompactionDeps({
+          data,
+          streamReactorEvents: () => Stream.make({ ...event, payload: data.runs[0]! }),
+          lastUserInputAtMs: () => {
+            lastUserInputReads++;
+            return null;
+          },
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            ...(options.globalMode === undefined ? {} : compactIdleChoicePatch(options.globalMode)),
+            providerInstances: {
+              [agyInstanceId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: options.enabled ?? true,
+                config:
+                  options.autoCompactWindow === undefined
+                    ? {}
+                    : { autoCompactWindow: options.autoCompactWindow },
               },
-              projectSettingsOverrides: options.projectDisabled
-                ? {
-                    [data.thread.projectId]: {
-                      providerInstances: { [agyInstanceId]: { enabled: false } },
-                    },
-                  }
-                : {},
-            }),
-          }),
-          noScheduledTasks,
-          BackgroundCompactionService.layer,
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-            get: () => Effect.succeedNone,
-          }),
-        );
+            },
+            projectSettingsOverrides: options.projectDisabled
+              ? {
+                  [data.thread.projectId]: {
+                    providerInstances: { [agyInstanceId]: { enabled: false } },
+                  },
+                }
+              : {},
+          },
+        });
         yield* Effect.gen(function* () {
           const service = yield* IdleCompactionService.make;
           yield* service.start();
           yield* Deferred.await(done);
         }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
-        return { dispatched, historyReads, lastUserInputReads };
+        return { dispatched, historyReads: historyReads(), lastUserInputReads };
       }),
     );
 

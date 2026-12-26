@@ -61,6 +61,11 @@ const captureFirstHelper = Effect.gen(function* () {
     }),
     () =>
       Effect.sync(() => {
+        if (helper !== undefined && helper.exitCode === null && helper.signalCode === null) {
+          try {
+            helper.kill("SIGKILL");
+          } catch {}
+        }
         childProcess.spawn = originalSpawn;
         NodeModule.syncBuiltinESMExports();
       }),
@@ -120,6 +125,34 @@ const assertProcessAliveWithoutSigkill = (pid: number) =>
     expect(pending.map((mask) => mask & 0x100n)).toEqual([0n, 0n]);
   });
 
+const detachedSleepCommand = () =>
+  ChildProcess.make("sleep", ["600"], {
+    detached: true,
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+
+const spawnUnreferencedSleep = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) =>
+  Effect.gen(function* () {
+    const pid = yield* spawner.spawn(detachedSleepCommand()).pipe(
+      Effect.tap((handle) => handle.unref),
+      Effect.map((handle) => Number(handle.pid)),
+      Effect.scoped,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => killProcessGroupQuietly(pid)));
+    return pid;
+  });
+
+const expectHelperExitedCleanly = (helper: HelperProcess, message: string) =>
+  Effect.gen(function* () {
+    const exit = yield* awaitHelperExit(helper).pipe(Effect.timeoutOption("2 seconds"));
+    expect(Option.isSome(exit), message).toBe(true);
+    if (Option.isSome(exit)) {
+      expect(exit.value).toEqual({ code: 0, signal: null });
+    }
+  });
+
 const makeBinLauncherProxyLayer = () =>
   layerProxyProcess({
     executable: process.execPath,
@@ -140,40 +173,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           const helper = captured.get();
           if (helper === undefined) return expect.fail("the proxy worker was not started");
 
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              if (helper.exitCode === null && helper.signalCode === null) {
-                try {
-                  helper.kill("SIGKILL");
-                } catch {}
-              }
-            }),
-          );
-
-          const pid = yield* spawner
-            .spawn(
-              ChildProcess.make("sleep", ["600"], {
-                detached: true,
-                stdin: "ignore",
-                stdout: "ignore",
-                stderr: "ignore",
-              }),
-            )
-            .pipe(
-              Effect.tap((handle) => handle.unref),
-              Effect.map((handle) => Number(handle.pid)),
-              Effect.scoped,
-            );
-          yield* Effect.addFinalizer(() => Effect.sync(() => killProcessGroupQuietly(pid)));
+          const pid = yield* spawnUnreferencedSleep(spawner);
 
           yield* Scope.close(layerScope, Exit.void);
 
-          const exit = yield* awaitHelperExit(helper).pipe(Effect.timeoutOption("2 seconds"));
-          expect(Option.isSome(exit), "proxy worker stayed alive after disconnect").toBe(true);
-          if (Option.isSome(exit)) {
-            expect(exit.value).toEqual({ code: 0, signal: null });
-          }
-
+          yield* expectHelperExitedCleanly(helper, "proxy worker stayed alive after disconnect");
           yield* assertProcessAliveWithoutSigkill(pid);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
@@ -188,16 +192,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           const spawner = Context.get(context, ChildProcessSpawner.ChildProcessSpawner);
           const helper = captured.get();
           if (helper === undefined) return expect.fail("the proxy worker was not started");
-
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              if (helper.exitCode === null && helper.signalCode === null) {
-                try {
-                  helper.kill("SIGKILL");
-                } catch {}
-              }
-            }),
-          );
 
           const pid = yield* spawner
             .spawn(
@@ -220,12 +214,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
 
           yield* Scope.close(layerScope, Exit.void);
 
-          const exit = yield* awaitHelperExit(helper).pipe(Effect.timeoutOption("2 seconds"));
-          expect(Option.isSome(exit), "proxy worker stayed alive after disconnect").toBe(true);
-          if (Option.isSome(exit)) {
-            expect(exit.value).toEqual({ code: 0, signal: null });
-          }
-
+          yield* expectHelperExitedCleanly(helper, "proxy worker stayed alive after disconnect");
           yield* assertProcessAliveWithoutSigkill(pid);
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
     );
@@ -249,42 +238,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           const helper = captured.get();
           if (helper === undefined) return expect.fail("the proxy worker was not started");
 
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              if (helper.exitCode === null && helper.signalCode === null) {
-                try {
-                  helper.kill("SIGKILL");
-                } catch {}
-              }
-            }),
-          );
+          const unreferencedPid = yield* spawnUnreferencedSleep(spawner);
 
-          const unreferencedPid = yield* spawner
-            .spawn(
-              ChildProcess.make("sleep", ["600"], {
-                detached: true,
-                stdin: "ignore",
-                stdout: "ignore",
-                stderr: "ignore",
-              }),
-            )
-            .pipe(
-              Effect.tap((handle) => handle.unref),
-              Effect.map((handle) => Number(handle.pid)),
-              Effect.scoped,
-            );
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => killProcessGroupQuietly(unreferencedPid)),
-          );
-
-          const referencedHandle = yield* spawner.spawn(
-            ChildProcess.make("sleep", ["600"], {
-              detached: true,
-              stdin: "ignore",
-              stdout: "ignore",
-              stderr: "ignore",
-            }),
-          );
+          const referencedHandle = yield* spawner.spawn(detachedSleepCommand());
           const referencedPid = Number(referencedHandle.pid);
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => killProcessGroupQuietly(referencedPid)),
@@ -293,14 +249,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           // Disconnect without sending Close to simulate unexpected parent death.
           helper.disconnect();
 
-          const exit = yield* awaitHelperExit(helper).pipe(Effect.timeoutOption("2 seconds"));
-          expect(Option.isSome(exit), "proxy worker did not exit after unexpected disconnect").toBe(
-            true,
+          yield* expectHelperExitedCleanly(
+            helper,
+            "proxy worker did not exit after unexpected disconnect",
           );
-          if (Option.isSome(exit)) {
-            expect(exit.value).toEqual({ code: 0, signal: null });
-          }
-
           yield* assertProcessAliveWithoutSigkill(unreferencedPid);
           expect(["gone", "Z", "X"]).toContain(yield* readProcState(referencedPid));
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

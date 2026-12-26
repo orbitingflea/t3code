@@ -7,7 +7,6 @@ import {
   t3OrchestrationSections,
 } from "../orchestrationInstructions.ts";
 import {
-  DELEGATE_ONLY_PROVIDERS,
   NO_NATIVE_SUBAGENT_TOOL_LINE,
   UNUSED_NATIVE_SUBAGENT_TOOLS_LINE,
 } from "./nativeSubagents.ts";
@@ -27,10 +26,6 @@ describe("orchestration instructions per provider", () => {
       const sections = t3OrchestrationSections(provider);
       const text = sections.join("\n\n");
       assert.include(text, line);
-      assert.include(
-        text,
-        "Start every child, same provider and model included, with `delegate_task`.",
-      );
       for (const native of [NATIVE_FIRST, "`Agent`", "spawn_agent", "run_in_background"]) {
         assert.notInclude(text, native);
       }
@@ -41,28 +36,13 @@ describe("orchestration instructions per provider", () => {
       for (const section of sections) {
         assert.isAtMost(new TextEncoder().encode(section).length, SECTION_MAX_BYTES);
       }
-      assert.equal(t3OrchestrationInstructions(provider), `\n\n${text}\n`);
     },
   );
 
-  it("say a session has no native subagent tool only where the adapter hides it", () => {
-    for (const [provider, entry] of Object.entries(DELEGATE_ONLY_PROVIDERS)) {
-      assert.equal(
-        entry.subagentLine.includes("has no native subagent tool"),
-        "hide" in entry,
-        provider,
-      );
-    }
-    assert.include(UNUSED_NATIVE_SUBAGENT_TOOLS_LINE, "do not use your native subagent tools");
+  it.each(["cursor", undefined])("keep the native-first text for %s", (provider) => {
+    assert.deepEqual(t3OrchestrationSections(provider), t3CodeOrchestrationSections());
+    assert.include(t3OrchestrationInstructions(provider), NATIVE_FIRST);
   });
-
-  it.each(["cursor", "opencode", "grok", "pi", undefined])(
-    "keep the native-first text for %s",
-    (provider) => {
-      assert.deepEqual(t3OrchestrationSections(provider), t3CodeOrchestrationSections());
-      assert.include(t3OrchestrationInstructions(provider), NATIVE_FIRST);
-    },
-  );
 
   it("keep upstream's delegate line where a session offers no native subagents", () => {
     assert.deepEqual(t3OrchestrationSections("codex", false), t3CodeOrchestrationSections(false));

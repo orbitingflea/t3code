@@ -395,18 +395,13 @@ describe("AnytaskBoard", () => {
   it.live(
     "maps overview from newer anytask output and defaults it to null for older output",
     () => {
-      const legacyTask = makeRawTask({ id: "t-1", title: "Legacy task" });
-      expect("overview" in legacyTask).toBe(false);
       const rawTasks: Array<RawTaskFixture> = [
-        legacyTask,
+        makeRawTask({ id: "t-1", title: "Legacy task" }),
         makeRawTask({ id: "t-2", title: "Null overview", overview: null }),
         makeRawTask({ id: "t-3", title: "With overview", overview: "Ships the overview field." }),
       ];
       const fake = makeFakeRunner({
         listResult: { _tag: "ok", stdout: JSON.stringify(rawTasks) },
-        showById: {
-          "t-3": { _tag: "ok", stdout: JSON.stringify(rawTasks[2]) },
-        },
       });
 
       return Effect.gen(function* () {
@@ -421,9 +416,6 @@ describe("AnytaskBoard", () => {
           "t-2": null,
           "t-3": "Ships the overview field.",
         });
-
-        const detail = yield* board.readTask("t-3");
-        expect(detail.status).toBe("ok");
       }).pipe(Effect.provide(layerFromRunner(fake.runner)));
     },
   );

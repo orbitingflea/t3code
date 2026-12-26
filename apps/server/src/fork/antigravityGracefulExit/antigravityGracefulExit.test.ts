@@ -325,40 +325,73 @@ const seedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
   return threadId;
 });
 
+interface MockAcpAdapterOptions {
+  readonly mode: "clean-eof" | "hang-on-eof";
+  readonly gracefulStdinEofExitTimeout: NonNullable<
+    Parameters<typeof makeAntigravityAcpRuntime>[0]["gracefulStdinEofExitTimeout"]
+  >;
+  readonly wrapRuntime?: (
+    runtime: Effect.Success<ReturnType<typeof makeAntigravityAcpRuntime>>,
+  ) => Effect.Success<ReturnType<typeof makeAntigravityAcpRuntime>>;
+}
+
+const withMockAcpFixture = <A, E, R>(
+  prefix: string,
+  body: (fixture: {
+    readonly tempDir: string;
+    readonly scriptPath: string;
+    readonly markerPath: string;
+    readonly makeAdapter: (
+      options: MockAcpAdapterOptions,
+    ) => ReturnType<typeof makeAntigravityAdapter>;
+  }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const tempDir = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix)));
+    const scriptPath = NodePath.join(tempDir, "mock-acp.cjs");
+    const markerPath = NodePath.join(tempDir, "marker.log");
+    NodeFS.writeFileSync(scriptPath, MOCK_ACP_SCRIPT, "utf8");
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const crypto = yield* SecureRandom.SecureRandom;
+    const selfInvocation = yield* resolveSelfInvocation();
+    const makeAdapter = (options: MockAcpAdapterOptions) =>
+      makeAntigravityAdapter({
+        instanceId: INSTANCE_ID,
+        profileDirectory: tempDir,
+        selfInvocation,
+        withProcess: (_close, effect) => effect,
+        defaultModel: Effect.succeed("gemini-2.5-pro"),
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner: spawner,
+            spawn: {
+              command: process.execPath,
+              args: [scriptPath],
+              env: {
+                ...process.env,
+                MOCK_ACP_MODE: options.mode,
+                MOCK_ACP_MARKER: markerPath,
+              },
+            },
+            gracefulStdinEofExitTimeout: options.gracefulStdinEofExitTimeout,
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime) => (options.wrapRuntime ? options.wrapRuntime(runtime) : runtime)),
+          ),
+      });
+    return yield* body({ tempDir, scriptPath, markerPath, makeAdapter }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  });
+
 describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
   it.live("flushes cleanly on stdin EOF even when stdout closes before process exit", () =>
-    Effect.gen(function* () {
-      const tempDir = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "agy-eof-clean-")),
-      );
-      const scriptPath = NodePath.join(tempDir, "mock-acp.cjs");
-      const markerPath = NodePath.join(tempDir, "marker.log");
-      NodeFS.writeFileSync(scriptPath, MOCK_ACP_SCRIPT, "utf8");
-      try {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const crypto = yield* SecureRandom.SecureRandom;
-        const selfInvocation = yield* resolveSelfInvocation();
-        const adapter = yield* makeAntigravityAdapter({
-          instanceId: INSTANCE_ID,
-          profileDirectory: tempDir,
-          selfInvocation,
-          withProcess: (_close, effect) => effect,
-          defaultModel: Effect.succeed("gemini-2.5-pro"),
-          makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
-              ...input,
-              childProcessSpawner: spawner,
-              spawn: {
-                command: process.execPath,
-                args: [scriptPath],
-                env: {
-                  ...process.env,
-                  MOCK_ACP_MODE: "clean-eof",
-                  MOCK_ACP_MARKER: markerPath,
-                },
-              },
-              gracefulStdinEofExitTimeout: "2 seconds",
-            }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+    withMockAcpFixture("agy-eof-clean-", ({ markerPath, makeAdapter }) =>
+      Effect.gen(function* () {
+        const adapter = yield* makeAdapter({
+          mode: "clean-eof",
+          gracefulStdinEofExitTimeout: "2 seconds",
         });
 
         const sessionScope = yield* Scope.make();
@@ -376,45 +409,16 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
 
         const lines = NodeFS.readFileSync(markerPath, "utf8").trim().split("\n");
         assert.deepEqual(lines, ["stdin-eof", "clean-flush-complete"]);
-      } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
-      }
-    }).pipe(Effect.provide(layerAdapterDeps)),
+      }),
+    ).pipe(Effect.provide(layerAdapterDeps)),
   );
 
   it.live("falls back to bounded SIGTERM when child hangs after stdin EOF", () =>
-    Effect.gen(function* () {
-      const tempDir = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "agy-eof-hang-")),
-      );
-      const scriptPath = NodePath.join(tempDir, "mock-acp.cjs");
-      const markerPath = NodePath.join(tempDir, "marker.log");
-      NodeFS.writeFileSync(scriptPath, MOCK_ACP_SCRIPT, "utf8");
-      try {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const crypto = yield* SecureRandom.SecureRandom;
-        const selfInvocation = yield* resolveSelfInvocation();
-        const adapter = yield* makeAntigravityAdapter({
-          instanceId: INSTANCE_ID,
-          profileDirectory: tempDir,
-          selfInvocation,
-          withProcess: (_close, effect) => effect,
-          defaultModel: Effect.succeed("gemini-2.5-pro"),
-          makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
-              ...input,
-              childProcessSpawner: spawner,
-              spawn: {
-                command: process.execPath,
-                args: [scriptPath],
-                env: {
-                  ...process.env,
-                  MOCK_ACP_MODE: "hang-on-eof",
-                  MOCK_ACP_MARKER: markerPath,
-                },
-              },
-              gracefulStdinEofExitTimeout: "150 millis",
-            }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto)),
+    withMockAcpFixture("agy-eof-hang-", ({ markerPath, makeAdapter }) =>
+      Effect.gen(function* () {
+        const adapter = yield* makeAdapter({
+          mode: "hang-on-eof",
+          gracefulStdinEofExitTimeout: "150 millis",
         });
 
         const sessionScope = yield* Scope.make();
@@ -432,26 +436,16 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
         const lines = NodeFS.readFileSync(markerPath, "utf8").trim().split("\n");
         assert.include(lines, "stdin-eof");
         assert.include(lines, "sigterm");
-      } finally {
-        NodeFS.rmSync(tempDir, { recursive: true, force: true });
-      }
-    }).pipe(Effect.provide(layerAdapterDeps)),
+      }),
+    ).pipe(Effect.provide(layerAdapterDeps)),
   );
 
   it.live(
     "skips gracefulShutdown when closing a session mid-turn and omits it when unconfigured",
     () =>
-      Effect.gen(function* () {
-        const tempDir = NodeFS.realpathSync(
-          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "agy-eof-midturn-")),
-        );
-        const scriptPath = NodePath.join(tempDir, "mock-acp.cjs");
-        const markerPath = NodePath.join(tempDir, "marker.log");
-        NodeFS.writeFileSync(scriptPath, MOCK_ACP_SCRIPT, "utf8");
-        try {
+      withMockAcpFixture("agy-eof-midturn-", ({ tempDir, scriptPath, markerPath, makeAdapter }) =>
+        Effect.gen(function* () {
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const crypto = yield* SecureRandom.SecureRandom;
-          const selfInvocation = yield* resolveSelfInvocation();
 
           // Unconfigured runtime omits gracefulShutdown.
           const plainScope = yield* Scope.make();
@@ -472,39 +466,19 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
 
           // Mid-turn Antigravity session skips gracefulShutdown (does not wait for graceful EOF).
           let gracefulShutdownCalls = 0;
-          const adapter = yield* makeAntigravityAdapter({
-            instanceId: INSTANCE_ID,
-            profileDirectory: tempDir,
-            selfInvocation,
-            withProcess: (_close, effect) => effect,
-            defaultModel: Effect.succeed("gemini-2.5-pro"),
-            makeRuntime: (input) =>
-              makeAntigravityAcpRuntime({
-                ...input,
-                childProcessSpawner: spawner,
-                spawn: {
-                  command: process.execPath,
-                  args: [scriptPath],
-                  env: {
-                    ...process.env,
-                    MOCK_ACP_MODE: "clean-eof",
-                    MOCK_ACP_MARKER: markerPath,
-                  },
-                },
-                gracefulStdinEofExitTimeout: "5 seconds",
-              }).pipe(
-                Effect.provideService(SecureRandom.SecureRandom, crypto),
-                Effect.map((runtime) => ({
-                  ...runtime,
-                  ...(runtime.gracefulShutdown === undefined
-                    ? {}
-                    : {
-                        gracefulShutdown: Effect.sync(() => {
-                          gracefulShutdownCalls += 1;
-                        }).pipe(Effect.andThen(runtime.gracefulShutdown)),
-                      }),
-                })),
-              ),
+          const adapter = yield* makeAdapter({
+            mode: "clean-eof",
+            gracefulStdinEofExitTimeout: "5 seconds",
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              ...(runtime.gracefulShutdown === undefined
+                ? {}
+                : {
+                    gracefulShutdown: Effect.sync(() => {
+                      gracefulShutdownCalls += 1;
+                    }).pipe(Effect.andThen(runtime.gracefulShutdown)),
+                  }),
+            }),
           });
 
           const sessionScope = yield* Scope.make();
@@ -544,10 +518,8 @@ describe("Antigravity graceful stdin-EOF exit & exit-confirmed reopen", () => {
             : "";
           assert.equal(gracefulShutdownCalls, 0);
           assert.notInclude(content, "clean-flush-complete");
-        } finally {
-          NodeFS.rmSync(tempDir, { recursive: true, force: true });
-        }
-      }).pipe(Effect.provide(layerAdapterDeps)),
+        }),
+      ).pipe(Effect.provide(layerAdapterDeps)),
   );
 
   it.effect(
