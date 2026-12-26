@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { AuthRelayConfigureScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   managedCapabilityDenial,
@@ -111,6 +111,33 @@ describe("CreatePairingLink", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+
+  it("resets the label and permissions when cancelled", async () => {
+    setup([]);
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <CreatePairingLink
+          environmentId={localId}
+          onPairingLinkCreated={() => {}}
+          delegatableScopes={[...AuthStandardClientScopes, AuthRelayConfigureScope]}
+        />
+      </RegistryContext.Provider>,
+    );
+    await screen.getByRole("button", { name: "Create link" }).click();
+    await screen.getByPlaceholder("e.g. Living room iPad").fill("Temp device");
+    const configureRelay = screen.getByRole("checkbox", { name: /Configure relay/ });
+    await expect.element(configureRelay).not.toBeChecked();
+    await configureRelay.click();
+    await expect.element(configureRelay).toBeChecked();
+
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Create link" }).click();
+    await expect.element(screen.getByPlaceholder("e.g. Living room iPad")).toHaveValue("");
+    await expect
+      .element(screen.getByRole("checkbox", { name: /Configure relay/ }))
+      .not.toBeChecked();
   });
 });
 

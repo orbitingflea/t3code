@@ -2,6 +2,7 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   finishOpenRouterSignIn,
   getOpenRouterSignInStatus,
+  isOpenRouterSignInError,
   startOpenRouterSignIn,
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react";
@@ -94,6 +95,10 @@ export function OpenRouterSignIn({
       await runEnvironmentSpeech(finishOpenRouterSignIn(prepared, state, code.trim()));
       onSignedIn();
     } catch (cause) {
+      if (isOpenRouterSignInError(cause)) {
+        setCode("");
+        setPhase({ kind: "idle" });
+      }
       setError(
         cause instanceof Error && cause.message
           ? cause.message

@@ -998,10 +998,17 @@ function DeviceIntegrationControls({
               disabled={!environmentId || pending !== null || busy}
               onClick={() => {
                 if (!environmentId) return;
+                setUpdateError(null);
                 setPending("check");
-                void list({ environmentId, input: { inspectOnly: true } }).finally(() =>
-                  setPending(null),
-                );
+                void list({ environmentId, input: { inspectOnly: true } })
+                  .then((result) => {
+                    if (result._tag === "Failure")
+                      setUpdateError({
+                        tool,
+                        message: formatEnvironmentQueryError(result.cause, messages),
+                      });
+                  })
+                  .finally(() => setPending(null));
               }}
             >
               {pending === "check" ? gt`Checking…` : gt`Check versions`}
