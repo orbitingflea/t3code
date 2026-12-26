@@ -310,28 +310,34 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
-  return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
-  );
+function clearModelReset(account: Account, key: string, now: number) {
+  account.modelResets.delete(key);
+  if (account.pending.size) limit(account, now);
 }
 
-function nextJob(account: Account, waiting: ReadonlySet<string>) {
+function modelBlocked({ modelResets }: Account, model: string | undefined, now: number) {
+  if (!model || !modelResets.size) return false;
+  const direct = modelResets.get(model);
+  if (direct && quotaDeadline(direct) > now) return true;
+  for (const hold of modelResets.values()) {
+    if (
+      quotaDeadline(hold) > now &&
+      typeof hold.model === "object" &&
+      (hold.model.modelIds?.includes(model) ?? windowLimitsModel(hold.model, model))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nextJob(account: Account, waiting: ReadonlySet<string>, now: number) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model)) continue;
+    if (modelBlocked(account, job.model, now)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -564,10 +570,7 @@ const make = Effect.gen(function* () {
       since = Math.min(since, hold.at);
       const next = reconcileQuota(hold, reports, now);
       if (next) modelResets.set(key, next);
-      else {
-        modelResets.delete(key);
-        if (account.pending.size) limit(account, now);
-      }
+      else clearModelReset(account, key, now);
     }
     // Startup has the failed instance and deadline but no reliable model.
     // Recover the actual scope from the current login's named allowances.
@@ -671,10 +674,7 @@ const make = Effect.gen(function* () {
       const { launches, pending } = account;
       for (const [model, { reset }] of account.modelResets) {
         if (reset > now) deadline = Math.min(deadline, reset);
-        else {
-          account.modelResets.delete(model);
-          limit(account, now);
-        }
+        else clearModelReset(account, model, now);
       }
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
@@ -713,7 +713,7 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const job = nextJob(account, waiting);
+      const job = nextJob(account, waiting, now);
       if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
@@ -760,7 +760,7 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
+            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model, now)))
               blocked.push([instanceId, model]);
           }
       }
@@ -826,15 +826,15 @@ const make = Effect.gen(function* () {
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
           const launch = account.launches.get(attemptId);
+          const now = yield* Clock.currentTimeMillis;
           if (
             !launch ||
             launch.phase === "stale" ||
-            account.quota?.reset ||
-            modelBlocked(account, model)
+            quotaDeadline(account.quota) > now ||
+            modelBlocked(account, model, now)
           )
             return false;
           if (launch.phase === "starting") return true;
-          const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
           if (
             pressure.phase !== "healthy" &&

@@ -826,11 +826,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     generationAtStart: number,
     checkoutWorkers: string,
   ) {
+    if (generation !== generationAtStart) return;
     if (!(yield* gitSupported)) return;
     const target = yield* describe(worktreePath, "HEAD");
-    if (target === null) return;
+    if (target === null || generation !== generationAtStart) return;
     const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir);
-    if (entryFingerprint === null) return;
+    if (entryFingerprint === null || generation !== generationAtStart) return;
     const entryName = `${target.tree}-${entryFingerprint}`;
     yield* fileSystem.makeDirectory(target.bucket, { recursive: true });
     const entries = yield* listEntries(target.bucket);
@@ -964,16 +965,17 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
 
   /** Deletes every cached checkout in the background; builds already running are dropped. */
   const clear = Effect.suspend(() => {
-    generation++;
-    return fileSystem.exists(cacheDir);
-  }).pipe(
-    Effect.flatMap((exists) =>
-      exists
-        ? discard(cacheDir).pipe(builds.withPermits(1), Effect.forkIn(scope), Effect.asVoid)
-        : Effect.void,
-    ),
-    Effect.ignore,
-  );
+    const clearedGeneration = ++generation;
+    return Effect.gen(function* () {
+      if (generation !== clearedGeneration) return;
+      if (yield* fileSystem.exists(cacheDir)) yield* discard(cacheDir);
+    }).pipe(
+      builds.withPermits(1),
+      Effect.ignore,
+      Effect.forkIn(scope, { startImmediately: true }),
+      Effect.asVoid,
+    );
+  });
 
   /** Pass to `schedule` from before a checkout starts. */
   const currentGeneration = Effect.sync(() => generation);

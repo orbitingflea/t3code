@@ -37,6 +37,8 @@ export class PendingSettleScripts extends Context.Service<
     ) => Effect.Effect<boolean, SqlError.SqlError>;
     /** Clears the queued script once it started or has nothing left to run. */
     readonly settle: (threadId: ThreadId, settledAt: DateTime.Utc) => Effect.Effect<void>;
+    /** Clears any queued script for a thread that is no longer settled. */
+    readonly clearUnsettled: (threadId: ThreadId) => Effect.Effect<void>;
     /** Whether the table still queues it: a workspace move deletes the row in its own write. */
     readonly isPersisted: (threadId: ThreadId) => Effect.Effect<boolean, SqlError.SqlError>;
   }
@@ -101,6 +103,38 @@ const make = Effect.gen(function* () {
         Effect.tap(() =>
           Effect.sync(() => {
             if (queued.get(threadId) === iso) queued.delete(threadId);
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
+    }),
+    clearUnsettled: Effect.fn("PendingSettleScripts.clearUnsettled")(function* (threadId) {
+      const before = queued.get(threadId);
+      yield* sql`
+        DELETE FROM pending_settle_scripts
+        WHERE thread_id = ${threadId}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId}
+              AND deleted_at IS NULL
+              AND json_extract(payload_json, '$.settledOverride') = 'settled'
+              AND json_extract(payload_json, '$.settledAt') = pending_settle_scripts.settled_at
+          )
+      `.pipe(
+        Effect.andThen(
+          sql<{ readonly settledAt: string }>`
+            SELECT settled_at AS "settledAt"
+            FROM pending_settle_scripts
+            WHERE thread_id = ${threadId}
+          `,
+        ),
+        Effect.retry({ times: 2 }),
+        Effect.tap((remaining) =>
+          Effect.sync(() => {
+            const current = remaining[0]?.settledAt;
+            if (before !== undefined && queued.get(threadId) === before && current !== before) {
+              queued.delete(threadId);
+            }
           }),
         ),
         Effect.ignore({ log: true }),

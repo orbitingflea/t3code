@@ -89,4 +89,52 @@ describe("PendingSettleScripts", () => {
       assert.isFalse(afterRestart.has(queued));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
+
+  it.effect("clearUnsettled removes unsettled rows while preserving a newer settlement", () =>
+    Effect.gen(function* () {
+      const unsettled = ThreadId.make("unsettled");
+      const resettled = ThreadId.make("resettled-active");
+      const older = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+      const newer = DateTime.makeUnsafe("2026-01-03T00:00:00.000Z");
+      const sql = yield* SqlClient.SqlClient;
+      const insertThread = (
+        threadId: ThreadId,
+        settledOverride: "settled" | "active",
+        settledAt: DateTime.Utc | null,
+      ) =>
+        sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, provider_instance_id,
+            runtime_mode, interaction_mode, active_provider_thread_id,
+            created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            ${threadId}, 'project:test', 'Test', 'codex', 'codex',
+            'full-access', 'default', NULL,
+            ${DateTime.formatIso(older)}, ${DateTime.formatIso(newer)}, NULL, NULL,
+            ${JSON.stringify({
+              settledOverride,
+              settledAt: settledAt === null ? null : DateTime.formatIso(settledAt),
+            })}
+          )
+        `;
+      yield* insertThread(unsettled, "active", null);
+      yield* insertThread(resettled, "settled", newer);
+      yield* sql`INSERT INTO pending_settle_scripts (thread_id, settled_at)
+        VALUES (${unsettled}, ${DateTime.formatIso(older)}),
+               (${resettled}, ${DateTime.formatIso(newer)})`;
+
+      const pending = yield* restart;
+      assert.isTrue(pending.has(unsettled));
+      assert.isTrue(pending.has(resettled));
+
+      yield* pending.clearUnsettled(unsettled);
+      assert.isFalse(pending.has(unsettled));
+      assert.isFalse(yield* pending.isPersisted(unsettled));
+
+      yield* pending.clearUnsettled(resettled);
+      assert.isTrue(pending.has(resettled));
+      assert.isTrue(pending.isQueued(resettled, newer));
+      assert.isTrue(yield* pending.isPersisted(resettled));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 });

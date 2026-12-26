@@ -197,6 +197,101 @@ it.effect(
     ),
 );
 
+it.effect("idle model-cooldown expiry leaves a healthy account unthrottled", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("claudeAgent");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { seconds: 10 }));
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("model-limit"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: "rate_limit",
+          message: "Opus limit reached",
+          retryable: true,
+          resetAt,
+        },
+      },
+      {
+        timedRetries: new Map(),
+        model: "claude-opus",
+        modelCooldown: { model: "claude-opus", resetAt },
+      },
+    );
+    // Let the model cooldown expire while no launches are queued.
+    yield* TestClock.adjust("11 seconds");
+    const slot = { capacity: 2, release: Effect.void };
+    const first = yield* launches.acquire(
+      instance,
+      threadId,
+      RunAttemptId.make("concurrent-1"),
+      slot,
+      "claude-sonnet",
+    );
+    const second = yield* launches.acquire(
+      instance,
+      ThreadId.make("other-parent-healthy"),
+      RunAttemptId.make("concurrent-2"),
+      slot,
+      "claude-sonnet",
+    );
+    assert.isTrue(yield* first.valid);
+    assert.isTrue(yield* second.valid);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+
+it.effect(
+  "valid checks quotaDeadline so an elapsed account reset does not force an extra retry",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instance = ProviderInstanceId.make("codex");
+      const slot = { capacity: 2, release: Effect.void };
+      const attempt = RunAttemptId.make("elapsed-quota");
+      const admission = yield* launches.acquire(instance, threadId, attempt, slot);
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { seconds: 10 }));
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("account-limit"),
+          providerThreadId,
+          startedAt: now,
+          status: "failed",
+          updatedAt: now,
+          failure: {
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "Plan limit reached",
+            retryable: true,
+            resetAt,
+          },
+        },
+        { timedRetries: new Map() },
+      );
+      // Active quota hold rejects valid().
+      assert.isFalse(yield* admission.valid);
+      // Once resetAt has elapsed (without waiting for dispatch to delete quota), valid() succeeds.
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(yield* admission.valid);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

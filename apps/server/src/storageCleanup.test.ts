@@ -550,6 +550,7 @@ const cleanupFixture = (
         unstarted: [],
         enqueue: () => Effect.succeed(false),
         settle: () => Effect.void,
+        clearUnsettled: () => Effect.void,
         isPersisted: () => Effect.succeed(false),
       }),
       Effect.provideService(ThreadCommandExecutor.ThreadCommandExecutor, threadCommands),

@@ -972,12 +972,16 @@ export const make = Effect.gen(function* () {
             ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
           }),
         );
-        if (parent?.worktreePath === worktreePath) return yield* dequeue;
+        if (parent !== null && parent.deletedAt === null && parent.worktreePath === worktreePath) {
+          return yield* dequeue;
+        }
       }
       const worktree = yield* projections.getShellSnapshot({ worktreePath });
       // Stays queued: the last thread to leave the worktree retries it.
       if (worktreeUsedByOtherThread(threadId, worktree)) {
-        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        if (pendingSettleScripts.isQueued(threadId, queuedAt)) {
+          heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        }
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
@@ -990,13 +994,47 @@ export const make = Effect.gen(function* () {
           worktreePath,
           trigger: "settle",
           observeCompletion: {},
-          // A newer settlement can already be queued while this shell still holds the slot.
-          canWriteCommand: Effect.sync(
-            () =>
+          // A reopen, move, or newer settlement can arrive while this shell still waits for a prompt.
+          canWriteCommand: Effect.gen(function* () {
+            const actionStillValid = () =>
               settleActions.get(threadId) === primary &&
               primary.pendingWrites > 0 &&
-              pendingSettleScripts.isQueued(threadId, settledAt),
-          ),
+              pendingSettleScripts.isQueued(threadId, settledAt);
+            if (!actionStillValid()) return false;
+            const current = yield* projections.getThread(threadId);
+            if (
+              current.deletedAt !== null ||
+              current.settledOverride !== "settled" ||
+              current.worktreePath !== worktreePath ||
+              current.settledAt === null ||
+              !DateTime.Equivalence(current.settledAt, settledAt)
+            ) {
+              return false;
+            }
+            if (!(yield* pendingSettleScripts.isPersisted(threadId))) return false;
+            if (current.lineage.parentThreadId !== null) {
+              const parent = yield* projections.getThread(current.lineage.parentThreadId).pipe(
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+                }),
+              );
+              if (
+                parent !== null &&
+                parent.deletedAt === null &&
+                parent.worktreePath === worktreePath
+              ) {
+                return false;
+              }
+            }
+            const currentWorktree = yield* projections.getShellSnapshot({ worktreePath });
+            if (worktreeUsedByOtherThread(threadId, currentWorktree)) {
+              if (actionStillValid()) {
+                heldSettleScripts.set(threadId, { worktreePath, settledAt });
+              }
+              return false;
+            }
+            return actionStillValid();
+          }).pipe(Effect.orElseSucceed(() => false)),
         })
         .pipe(
           Effect.onError(() =>
@@ -1123,6 +1161,49 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  const clearUnsettledSettleScript = Effect.fn(
+    "ThreadSettlementServiceV2.clearUnsettledSettleScript",
+  )(
+    function* (threadId: ThreadId) {
+      const current = yield* projections.getThread(threadId).pipe(
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+        }),
+      );
+      const currentSettledAt =
+        current !== null && current.deletedAt === null && current.settledOverride === "settled"
+          ? current.settledAt
+          : null;
+      const currentSettledAtMs = toMillis(currentSettledAt);
+      const held = heldSettleScripts.get(threadId);
+      if (
+        held !== undefined &&
+        (currentSettledAt === null || !DateTime.Equivalence(held.settledAt, currentSettledAt))
+      ) {
+        heldSettleScripts.delete(threadId);
+      }
+      const action = settleActions.get(threadId);
+      if (
+        action !== undefined &&
+        (currentSettledAtMs === null || action.at !== currentSettledAtMs)
+      ) {
+        settleActions.delete(threadId);
+      }
+      yield* pendingSettleScripts.clearUnsettled(threadId);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("clearing unsettled thread settle script failed", {
+              threadId,
+              cause: Cause.pretty(cause),
+            }),
+        ),
+      ),
+  );
+
   // A thread that settles, archives, is deleted or moves may be the last one a held script waited
   // for. The event names only that thread's new state, so every held script re-checks its own worktree.
   const retryHeldSettleScripts = Effect.suspend(() =>
@@ -1143,6 +1224,8 @@ export const make = Effect.gen(function* () {
           Effect.andThen(retryHeldSettleScripts),
           Effect.andThen(enqueueFullSweep()),
         );
+      case "thread.unsettled":
+        return clearUnsettledSettleScript(event.threadId);
       case "thread.archived":
       case "thread.deleted":
         return retryHeldSettleScripts.pipe(Effect.andThen(enqueueFullSweep()));

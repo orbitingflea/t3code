@@ -167,7 +167,10 @@ type PreparationInput = Pick<
   | "linkOrigin"
   | "projectCheckStartedAt"
 > & {
-  readonly reusedWorktree?: { readonly baseRef: string };
+  readonly reusedWorktree?: {
+    readonly baseRef: string;
+    readonly renameTemporaryBranch?: boolean;
+  };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
@@ -358,6 +361,9 @@ function failureDetail(error: unknown): string {
   return `Workspace preparation failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
+export const initialMessageCommandId = (commandId: CommandId) =>
+  CommandId.make(`${commandId}:initial-message`);
+
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -479,9 +485,6 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
-
-  const initialMessageCommandId = (commandId: CommandId) =>
-    CommandId.make(`${commandId}:initial-message`);
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,
@@ -824,13 +827,21 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
+      const canRenameReusedBranch =
+        reused !== undefined &&
+        reused.renameTemporaryBranch === true &&
+        worktreePath !== null &&
+        branch !== null &&
+        isTemporaryWorktreeBranch(branch) &&
+        (yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null))) === branch;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
-        reused === undefined &&
         initialMessage !== undefined &&
-        (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
         branch !== null &&
-        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+        (reused === undefined
+          ? (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
+            (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+          : canRenameReusedBranch)
           ? yield* generateBranchNameFor(
               worktreePath ?? project.workspaceRoot,
               initialMessage,
@@ -1114,11 +1125,12 @@ const make = Effect.gen(function* () {
       }
 
       if (
-        reused === undefined &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
-        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+        (reused === undefined
+          ? generatedTemporaryBranch || isTemporaryWorktreeBranch(branch)
+          : canRenameReusedBranch)
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
@@ -2042,7 +2054,13 @@ const make = Effect.gen(function* () {
               worktreePath: thread.worktreePath,
               branch: thread.branch,
             },
-            reusedWorktree: { baseRef: workspacePreparation.baseRef },
+            reusedWorktree: {
+              baseRef: workspacePreparation.baseRef,
+              ...(workspacePreparation.branch === undefined &&
+              isTemporaryWorktreeBranch(thread.branch)
+                ? { renameTemporaryBranch: true }
+                : {}),
+            },
           }
         : null;
     return yield* schedulePreparation(

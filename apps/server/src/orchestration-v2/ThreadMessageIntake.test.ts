@@ -35,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
@@ -488,4 +489,150 @@ it.effect("replays an accepted queued-run.edit receipt even after its pending up
     ]);
     expect(missing._tag).toBe("AttachmentClaimError");
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "launchThread replays accepted launches after pending upload expiry and rejects unaccepted reused drafts",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const pendingUpload = {
+        type: "image" as const,
+        id: ChatAttachmentId.make(createPendingAttachmentId()!),
+        name: "expired.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      const launchCalls: Array<CommandId> = [];
+      const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+        { name: "thread-message-intake-launch-replay" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      );
+      const launchLayer = Layer.succeed(
+        ThreadLaunch.ThreadLaunchService,
+        ThreadLaunch.ThreadLaunchService.of({
+          launch: (input) => {
+            launchCalls.push(input.commandId);
+            return Effect.succeed({
+              threadId: input.threadId!,
+              projection: {} as never,
+              resumed: true,
+            });
+          },
+          checkWorktreeBase: () => Effect.void,
+          isNonGitProject: () => Effect.succeed(false),
+          childWorktreeRepositories: () => Effect.undefined,
+          resolveClientWorkspaceStrategy: (input) =>
+            Effect.succeed(input.workspaceStrategy as never),
+          retryPreparation: () => Effect.die("unused"),
+          prepareRun: () => Effect.void,
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const newThreadId = ThreadId.make("thread-launch-new");
+        const newThread = makeThread(newThreadId, now);
+        const newCommandId = CommandId.make("launch-new-accepted");
+        const newRunId = RunId.make("run-launch-new");
+        const newMessageId = MessageId.make("msg-launch-new");
+        yield* sink.commitCommand({
+          commandId: newCommandId,
+          commandType: "thread.create",
+          threadId: newThreadId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            threadCreatedEvent("intake:launch-new:thread", newThread, now),
+            runEvent(
+              "intake:launch-new:run",
+              "run.created",
+              makeRun(newThreadId, newRunId, now, { userMessageId: newMessageId }),
+              now,
+            ),
+          ],
+        });
+
+        const baseInput = (
+          commandId: CommandId,
+          threadId: ThreadId,
+          reuseExistingThread?: boolean,
+        ): ThreadLaunch.ThreadLaunchInput => ({
+          commandId,
+          threadId,
+          ...(reuseExistingThread === undefined ? {} : { reuseExistingThread }),
+          projectId: newThread.projectId,
+          title: "Launch",
+          modelSelection: newThread.modelSelection,
+          runtimeMode: newThread.runtimeMode,
+          interactionMode: newThread.interactionMode,
+          workspaceStrategy: { type: "root" },
+          initialMessage: {
+            messageId: MessageId.make(`${commandId}:msg`),
+            text: "hi",
+            attachments: [pendingUpload],
+          },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const replayedNew = yield* ThreadMessageIntake.launchThread(
+          baseInput(newCommandId, newThreadId),
+        );
+        expect(replayedNew.resumed).toBe(true);
+
+        // Reused draft with only thread.metadata.update accepted (message NOT accepted) must fail.
+        const draftPartialId = ThreadId.make("thread-launch-draft-partial");
+        const draftPartial = makeThread(draftPartialId, now);
+        const draftPartialCmd = CommandId.make("launch-draft-partial");
+        yield* sink.write({
+          events: [threadCreatedEvent("intake:draft-partial:thread", draftPartial, now)],
+        });
+        yield* sink.commitCommand({
+          commandId: draftPartialCmd,
+          commandType: "thread.metadata.update",
+          threadId: draftPartialId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            {
+              id: EventId.make("intake:draft-partial:update"),
+              type: "thread.metadata-updated",
+              threadId: draftPartialId,
+              occurredAt: now,
+              payload: draftPartial,
+            },
+          ],
+        });
+        const partialError = yield* ThreadMessageIntake.launchThread(
+          baseInput(draftPartialCmd, draftPartialId, true),
+        ).pipe(Effect.flip);
+        expect(partialError._tag).toBe("AttachmentClaimError");
+
+        // Reused draft whose initial message receipt was accepted replays cleanly.
+        const draftAcceptedCmd = CommandId.make("launch-draft-accepted");
+        yield* sink.commitCommand({
+          commandId: ThreadLaunch.initialMessageCommandId(draftAcceptedCmd),
+          commandType: "message.dispatch",
+          threadId: draftPartialId,
+          acceptedAt: now,
+          effects: [],
+          events: [
+            {
+              id: EventId.make("intake:draft-accepted:msg"),
+              type: "thread.metadata-updated",
+              threadId: draftPartialId,
+              occurredAt: now,
+              payload: draftPartial,
+            },
+          ],
+        });
+        const replayedDraft = yield* ThreadMessageIntake.launchThread(
+          baseInput(draftAcceptedCmd, draftPartialId, true),
+        );
+        expect(replayedDraft.resumed).toBe(true);
+        expect(launchCalls).toEqual([newCommandId, draftAcceptedCmd]);
+      }).pipe(Effect.provide(Layer.merge(baseRuntime, launchLayer)));
+    }).pipe(Effect.provide(layerIntakeTest)),
 );

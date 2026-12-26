@@ -382,10 +382,25 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
       message: "Uploaded attachments need a thread id at launch.",
     });
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+  const claim = yield* AttachmentClaims.claimPendingAttachments({
     threadId: input.threadId,
     attachments: input.initialMessage.attachments,
-  });
+  }).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const messageCommandId = ThreadLaunch.initialMessageCommandId(input.commandId);
+    const hasMessageReceipt = yield* threads.hasAcceptedReceipt(messageCommandId);
+    const hasCombinedReceipt =
+      !hasMessageReceipt &&
+      input.reuseExistingThread !== true &&
+      (yield* threads.hasAcceptedReceipt(input.commandId)) &&
+      (yield* threads.getRunCount(input.threadId).pipe(Effect.orElseSucceed(() => 0))) > 0;
+    if (hasMessageReceipt || hasCombinedReceipt) {
+      return yield* launches.launch(input);
+    }
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
   return yield* launches
     .launch({
       ...input,
