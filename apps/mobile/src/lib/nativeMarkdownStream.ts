@@ -1,5 +1,9 @@
 import { escapeLinkLabelBrackets } from "@t3tools/shared/markdownMath";
-import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
+import {
+  markdownWithNativeAutolinks,
+  mayShareUnfinishedHtmlTag,
+  needsOwnAutolinkParse,
+} from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,
@@ -77,6 +81,7 @@ function byChecks(prepare: (documentChecks: FileLinkChecks) => NativeMarkdown) {
 
 const TABLE_CELL_BREAK = "&#10;";
 const BR_TAG = /<\/?br(?:[\s/](?:[^>"']|"[^"]*"|'[^']*')*)?>/iy;
+const HTTP_SCHEME = /https?:\/\//i;
 
 function onlyTableCellBreakRewrites(source: string, html: string): boolean {
   if (html === source) return false;
@@ -100,26 +105,35 @@ function onlyTableCellBreakRewrites(source: string, html: string): boolean {
 function foldableBlockHtml(source: string): string | null {
   if (!markdownHasHtml(source)) return source;
   const html = markdownWithHtml(source);
-  return !markdownHasHtml(html) && onlyTableCellBreakRewrites(source, html) ? html : null;
+  return onlyTableCellBreakRewrites(source, html) && !markdownHasHtml(html) ? html : null;
 }
 
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
   if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
-  const checksOf = (source: string) => fileLinkChecks(markdownForNativeParsing(source), fileLink);
+  const checksOf = (source: string) => {
+    const parsed = markdownForNativeParsing(source);
+    return fileLinkChecks(
+      needsOwnAutolinkParse(parsed) ? markdownWithNativeAutolinks(parsed) : parsed,
+      fileLink,
+    );
+  };
   const fold = createMarkdownBlockFold(
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
     // Table-cell `<br>` tags rewrite strictly to `&#10;`, so they stay inside their block.
     (source) => {
       const html = foldableBlockHtml(source);
       if (html === null) return null;
-      const checks = checksOf(source);
+      const checks = checksOf(html);
+      const scriptPunctuation = needsOwnAutolinkParse(html);
       const prepared = byChecks((documentChecks) =>
-        wholeNativeMarkdown(source, options, documentChecks),
+        wholeNativeMarkdown(html, options, documentChecks),
       );
       return {
         html,
         checks,
+        scriptPunctuation,
+        plainUrl: !scriptPunctuation && HTTP_SCHEME.test(html),
         // The document's checks only matter to a block where they find what its own did not.
         prepared: (document: FileLinkChecks) =>
           prepared({
@@ -136,7 +150,10 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
         opensTag ||= mayShareUnfinishedHtmlTag.earlier(html);
       }
       return {
+        empty: blocks.length === 0,
         opensTag,
+        scriptPunctuation: blocks.some((block) => block.scriptPunctuation),
+        plainUrl: blocks.some((block) => block.plainUrl),
         checks: {
           inlineCode: blocks.some((block) => block.checks.inlineCode),
           prose: blocks.some((block) => block.checks.prose),
@@ -149,7 +166,9 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   );
   return (markdown: string): NativeMarkdown => {
     const blocks = fold(markdown);
-    if (blocks === null) return wholeNativeMarkdown(markdown, options);
+    if (blocks === null || blocks.finished.empty) {
+      return wholeNativeMarkdown(markdown, options);
+    }
     const tailHtml = foldableBlockHtml(blocks.tail);
     if (
       tailHtml === null ||
@@ -157,16 +176,23 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     ) {
       return wholeNativeMarkdown(markdown, options);
     }
-    const { finished, tail } = blocks;
+    const { finished } = blocks;
+    const tailScript = needsOwnAutolinkParse(tailHtml);
+    if (
+      (finished.scriptPunctuation || tailScript) &&
+      (finished.plainUrl || (!tailScript && HTTP_SCHEME.test(tailHtml)))
+    ) {
+      return wholeNativeMarkdown(markdown, options);
+    }
     const found = finished.checks.inlineCode && finished.checks.prose;
-    const tailChecks = found ? finished.checks : checksOf(tail);
+    const tailChecks = found ? finished.checks : checksOf(tailHtml);
     const documentChecks = {
       inlineCode: finished.checks.inlineCode || tailChecks.inlineCode,
       prose: finished.checks.prose || tailChecks.prose,
     };
     return joined([
       finished.prepared(documentChecks),
-      wholeNativeMarkdown(tail, options, documentChecks),
+      wholeNativeMarkdown(tailHtml, options, documentChecks),
     ]);
   };
 }

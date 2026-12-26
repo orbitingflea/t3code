@@ -33,6 +33,8 @@ const replies = {
   ].join("\n\n"),
   "table <br> breaks and unfinished tag edges": [
     "| File | Notes |\n| --- | --- |\n| `src/a.ts` | A<br>B</BR >`<br>` ![doc](/tmp/a.txt) |",
+    "See /tmp/a.ts[docs](https://x.dev/a).",
+    "| Col |\n| --- |\n| 好。<br> /tmp/b.ts(https://example.com |",
     "Look at <img alt=x",
     '| Col |\n| --- |\n| <br> src="https://example.com/a.png"> |',
     "| Col |\n| --- |\n| <img alt=x <br> |",
