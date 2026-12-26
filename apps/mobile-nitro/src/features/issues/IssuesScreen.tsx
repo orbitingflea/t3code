@@ -273,7 +273,9 @@ function issueListModel(input: {
     emptyMessage,
     loadingFirst: list.awaitingFirstAnswer && list.answers.length === 0,
     moreFailure,
-    continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
+    continuable: [...held.values()].some(
+      (page) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+    ),
   };
 }
 

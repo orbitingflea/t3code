@@ -54,7 +54,12 @@ import {
   subscribeClipboardWriteStart,
 } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
+import {
+  refreshAssetUrl,
+  useAssetUrlState,
+  useImageAssetUrlState,
+  useShownAssetUrl,
+} from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -1359,13 +1364,13 @@ function EnvironmentVideoEmbed(props: {
   readonly alt: string;
   readonly width: number;
 }) {
-  const state = useAssetUrlState(props.environmentId, props.resource);
+  const { state, refused } = useShownAssetUrl(props.environmentId, props.resource);
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
     <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width: props.width }}>
       <VideoFilePreview
         url={url}
-        unavailable={state._tag === "Failure"}
+        unavailable={refused}
         inline
         media={{ name: props.name, mimeType: props.mimeType }}
       />
