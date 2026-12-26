@@ -509,7 +509,11 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       self.animator = nil
       self.apply()
       guard self.dismissed else { return }
-      self.gapClose = SwipeGapClose.start(after: self) { [weak self] in self?.close() }
+      self.gapClose = SwipeGapClose.start(after: self) { [weak self] gap in
+        guard let self, self.gapClose === gap else { return false }
+        self.close()
+        return true
+      }
       self.onAction?.callAndForget(action.id)
     }
     self.animator = animator
@@ -607,10 +611,13 @@ private final class SwipeGapClose: NSObject {
   private var link: CADisplayLink?
   /// The list's update moved the rows; rows it left where they were (a shelf pinned below) are its call.
   private var landed = false
-  private let giveUp: () -> Void
+  private let giveUp: (SwipeGapClose) -> Bool
   private var giveUpTimer: Timer?
 
-  static func start(after host: SwipeActionsHostView, giveUp: @escaping () -> Void) -> SwipeGapClose? {
+  static func start(
+    after host: SwipeActionsHostView,
+    giveUp: @escaping (SwipeGapClose) -> Bool
+  ) -> SwipeGapClose? {
     var cell: UIView? = host
     while let view = cell, !(view is UICollectionViewCell) { cell = view.superview }
     guard let cell = cell as? UICollectionViewCell else { return nil }
@@ -626,23 +633,37 @@ private final class SwipeGapClose: NSObject {
     return gap
   }
 
-  private init(list: UICollectionView, rows: [Row], height: CGFloat, giveUp: @escaping () -> Void) {
+  private init(
+    list: UICollectionView,
+    rows: [Row],
+    height: CGFloat,
+    giveUp: @escaping (SwipeGapClose) -> Bool
+  ) {
     self.list = list
     self.rows = rows
     self.height = height
     self.giveUp = giveUp
     super.init()
     // An action that never removes the row (the list kept it) shows it again.
-    giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { [weak self] _ in
-      guard let self else { return }
+    // The non-repeating timer holds self until it fires or is invalidated so the fallback still
+    // runs if tracked rows leave the list and stop the display link early.
+    giveUpTimer = Timer.scheduledTimer(withTimeInterval: Self.giveUpAfter, repeats: false) { _ in
+      self.giveUpTimer = nil
       // Only while the row still waits here; a cell the list reused has nothing to give back.
-      if self.landed { self.finish() } else { self.giveUp() }
+      if self.landed || !self.giveUp(self) {
+        self.finish()
+      }
     }
   }
 
   /// Back down to where the rows were, for a row that comes back.
   func reopen() {
     giveUpTimer?.invalidate()
+    giveUpTimer = nil
+    guard !rows.isEmpty else {
+      finish()
+      return
+    }
     animate(to: 0)
   }
 
@@ -660,13 +681,31 @@ private final class SwipeGapClose: NSObject {
   @objc private func step() {
     let t = min(1, (CACurrentMediaTime() - startedAt) / Self.duration)
     progress = from + (to - from) * Self.standard(CGFloat(t))
+    guard let list else {
+      finish()
+      return
+    }
     rows.removeAll { row in
-      guard let cell = row.cell, cell.superview === list else { return true }
+      guard let cell = row.cell, cell.superview === list else {
+        row.cell?.layer.sublayerTransform = CATransform3DIdentity
+        return true
+      }
       return false
+    }
+    if rows.isEmpty {
+      if to == 0 || landed {
+        finish()
+      } else {
+        // No rows left to move or observe; stop ticking and let giveUpTimer restore the host if needed.
+        link?.invalidate()
+        link = nil
+      }
+      return
     }
     if !landed, rows.contains(where: { ($0.cell?.frame.minY ?? $0.top) != $0.top }) {
       landed = true
       giveUpTimer?.invalidate()
+      giveUpTimer = nil
       rows.removeAll { row in
         guard let cell = row.cell, cell.frame.minY == row.top else { return false }
         cell.layer.sublayerTransform = CATransform3DIdentity
@@ -684,6 +723,7 @@ private final class SwipeGapClose: NSObject {
 
   private func finish() {
     giveUpTimer?.invalidate()
+    giveUpTimer = nil
     link?.invalidate()
     link = nil
     for row in rows { row.cell?.layer.sublayerTransform = CATransform3DIdentity }
