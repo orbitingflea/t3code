@@ -16,6 +16,7 @@ import {
   addPublicKeySshIdentity,
   deleteSshIdentity,
   openWebVscodeTab,
+  type SshIdentityEntry,
   type SshIdentityErrorCode,
 } from "./sshIdentityClient";
 import {
@@ -38,6 +39,13 @@ import {
   useRemoteSshCapabilities,
 } from "./useRemoteSshCapabilities";
 import { useTouchNarrowViewport } from "./useTouchNarrowViewport";
+
+function appendSshIdentityEntry(
+  prev: ReadonlyArray<SshIdentityEntry>,
+  entry: SshIdentityEntry,
+): ReadonlyArray<SshIdentityEntry> {
+  return prev.some((item) => item.id === entry.id) ? prev : [...prev, entry];
+}
 
 function mapGitHubErrorCode(
   code: SshIdentityErrorCode | "network_error",
@@ -117,8 +125,8 @@ async function submitSshIdentityForm(input: {
 
     dispatch({ type: "submit-start" });
     const result = await addGitHubSshIdentity(environmentId, parsed.username);
-    if (!isStillOpen()) return;
     if (!result.ok) {
+      if (!isStillOpen()) return;
       const mapped = mapGitHubErrorCode(result.code, parsed.username, copy);
       dispatch({
         type: "submit-error",
@@ -127,8 +135,9 @@ async function submitSshIdentityForm(input: {
       });
       return;
     }
-    applyRemoteSshEntries(environmentId, (prev) => [...prev, result.value]);
+    applyRemoteSshEntries(environmentId, (prev) => appendSshIdentityEntry(prev, result.value));
     setDeviceKeyConfirmedStorage(environmentId, true);
+    if (!isStillOpen()) return;
     if (mode === "add-key" && editorId !== null) {
       dispatch({ type: "close" });
       onAddKeySaved?.(editorId);
@@ -177,8 +186,8 @@ async function submitSshIdentityForm(input: {
     parsed.canonicalWithComment,
     parsed.comment,
   );
-  if (!isStillOpen()) return;
   if (!result.ok) {
+    if (!isStillOpen()) return;
     if (result.code === "private_key_rejected") {
       dispatch({ type: "submit-private-key" });
       return;
@@ -186,8 +195,9 @@ async function submitSshIdentityForm(input: {
     dispatch({ type: "submit-error", errorMsg: mapPublicKeyErrorCode(result.code, copy) });
     return;
   }
-  applyRemoteSshEntries(environmentId, (prev) => [...prev, result.value]);
+  applyRemoteSshEntries(environmentId, (prev) => appendSshIdentityEntry(prev, result.value));
   setDeviceKeyConfirmedStorage(environmentId, true);
+  if (!isStillOpen()) return;
   if (mode === "add-key" && editorId !== null) {
     dispatch({ type: "close" });
     onAddKeySaved?.(editorId);
@@ -206,8 +216,8 @@ async function removeSshIdentityEntry(input: {
   const { environmentId, copy, dispatch, id, isStillOpen } = input;
   dispatch({ type: "remove-start", id });
   const deleted = await deleteSshIdentity(environmentId, id);
-  if (!isStillOpen()) return;
   if (!deleted) {
+    if (!isStillOpen()) return;
     dispatch({ type: "remove-error", errorMsg: copy.errGenericRequest });
     return;
   }
@@ -217,6 +227,7 @@ async function removeSshIdentityEntry(input: {
   if (remaining.length === 0) {
     setDeviceKeyConfirmedStorage(environmentId, false);
   }
+  if (!isStillOpen()) return;
   dispatch({ type: "remove-done", remainingCount: remaining.length });
 }
 
@@ -321,7 +332,7 @@ export function useRemoteOpenSshFlow({
     dialogSessionRef.current = Symbol("closed");
     dispatch({ type: "close" });
     dismissLaunchHint();
-    return openWebVscodeTab(webVscodeUrl, openInCwd);
+    return openWebVscodeTab(webVscodeUrl, openInCwd, openInCwdIsFile);
   };
 
   const showLaunchHint = (editorId: EditorId) => {

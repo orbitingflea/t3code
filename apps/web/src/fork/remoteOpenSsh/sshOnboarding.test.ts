@@ -225,5 +225,31 @@ describe("sshOnboardingCopy and web URL resolution", () => {
     expect(buildWebVscodeFolderUrl("https://code.example.com/?tkn=1", "/work")).toBe(
       "https://code.example.com/?tkn=1&folder=%2Fwork",
     );
+    expect(
+      buildWebVscodeFolderUrl(
+        "https://host.example.com/vscode/",
+        "/home/dev/my project/src/main.ts",
+        true,
+      ),
+    ).toBe("https://host.example.com/vscode/?folder=%2Fhome%2Fdev%2Fmy%20project%2Fsrc");
+    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "/main.ts", true)).toBe(
+      "https://host.example.com/vscode/?folder=%2F",
+    );
+    expect(
+      buildWebVscodeFolderUrl(
+        "https://host.example.com/vscode/",
+        "C:\\work\\project\\main.ts",
+        true,
+      ),
+    ).toBe("https://host.example.com/vscode/?folder=C%3A%5Cwork%5Cproject");
+    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "C:\\main.ts", true)).toBe(
+      "https://host.example.com/vscode/?folder=C%3A%5C",
+    );
+    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "/C:/main.ts", true)).toBe(
+      "https://host.example.com/vscode/?folder=%2FC%3A%2F",
+    );
+    expect(buildWebVscodeFolderUrl("https://host.example.com/vscode/", "main.ts", true)).toBe(
+      "https://host.example.com/vscode/",
+    );
   });
 });
