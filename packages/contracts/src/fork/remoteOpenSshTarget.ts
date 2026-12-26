@@ -191,5 +191,5 @@ export function buildCustomPortRemoteOpenUrl(input: {
     new TextEncoder().encode(JSON.stringify({ hostName: input.host, user: input.username, port })),
     (byte) => byte.toString(16).padStart(2, "0"),
   ).join("");
-  return `${input.scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${input.isFile ? ":1:1" : "?windowId=_blank"}`;
+  return `${input.scheme}://vscode-remote/ssh-remote+${destination}${encodedPath}${input.isFile ? ":1:1" : "?windowId=_blank"}`;
 }

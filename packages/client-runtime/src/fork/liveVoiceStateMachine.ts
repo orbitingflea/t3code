@@ -158,7 +158,7 @@ function appendRollingFrame(
 }
 
 export class LiveVoiceStateMachine {
-  readonly config: LiveVoiceSegmenterConfig;
+  private readonly config: LiveVoiceSegmenterConfig;
   private readonly preRollMaxSamples: number;
   private readonly minSpeechSamples: number;
   private readonly earlyChunkTailMinSpeechSamples: number;

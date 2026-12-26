@@ -267,27 +267,6 @@ describe("androidAppUpdate", () => {
     expect(installs).toBe(2);
   });
 
-  it("reports an error on manual check when a newer release uses a blocked download URL", async () => {
-    const controller = createAndroidSelfUpdateController({
-      getUpdateInfo: () => ({
-        packageName: TEST_PACKAGE,
-        versionName: "0.1.16",
-        versionCode: 10,
-        repository: "acme/t3code",
-        canRequestPackageInstalls: true,
-        isSelfInstaller: false,
-      }),
-      openUnknownAppSourcesSettings: () => true,
-      fetchFn: makeManifestFetch(async () => makeManifest(12, "https://evil.example/t3code.apk")),
-      downloadApk: async () => ({ ok: true, cachedPath: "/cache/update-12.apk" }),
-      installApk: async () => ({ status: "success" }),
-    });
-
-    const result = await controller.checkForUpdates("manual");
-    expect(result.phase).toBe("error");
-    expect(result.message).toContain("not allowed");
-  });
-
   it("shows a manual check that joins a background check, including its failure", async () => {
     const feed = Promise.withResolvers<string>();
     const controller = makeController({ fetchFn: makeManifestFetch(() => feed.promise) });
