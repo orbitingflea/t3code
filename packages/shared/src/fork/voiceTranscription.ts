@@ -679,7 +679,7 @@ export function formatTreeChatNodeText(
   return `${typed}\n\n${voiceText}`;
 }
 
-const TREE_CHAT_VOICE_PLACEHOLDERS = [
+export const TREE_CHAT_VOICE_PLACEHOLDERS = [
   "[Voice recording attached, listen to the attached audio file.]",
   "[Voice message attached, listen to the attached audio file.]",
 ] as const;
