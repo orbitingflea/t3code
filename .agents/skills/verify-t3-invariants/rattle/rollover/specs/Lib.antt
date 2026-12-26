@@ -253,7 +253,7 @@ EffectOf s (UserInterrupt grace_expired) rep m =
             × (m.user_interrupt_requested ≡ true)
             × (s.phase ≡ Swapping → m.rollover_aborted ≡ true)
             × ((s.phase ≡ Interrupting) × (grace_expired ≡ true) → m.rollover_aborted ≡ true))
-EffectOf s (ExecStep1Resolve _) rep m =
+EffectOf s (ExecStep1Resolve timed_out) rep m =
   -- 0. Progress.
   (rep ≢ Ignored → rollover_rank m < rollover_rank s)
     -- 1. Clean inner terminal (`IntCompleted` / `IntUserInterrupted`) keeps the live session (lines 1357-1371).
@@ -284,6 +284,26 @@ EffectOf s (ExecStep1Resolve _) rep m =
         × (s.user_interrupt_requested ≡ true)
         → (rep ≡ RolloverAbortedInterrupted)
             × (m.phase ≡ Idle)
+            × (m.current_gen ≡ None)
+            × (m.terminal_emitted ≡ true)
+            × (m.proxy_stream_ended ≡ true))
+    -- 4. Step-1 interrupt timeout (when waiting on an inner turn ID and not aborted/user-stopped)
+    --    tears down the old generation, emits a failed terminal, ends the proxy stream, and resets to Idle (lines 1383-1394).
+    × ((s.exec_stage ≡ Step1Interrupt)
+        × (s.interrupt_settled ≡ IntPending)
+        × (s.has_inner_turn_id ≡ true)
+        × (s.closed ≡ false)
+        × (s.has_active_turn ≡ true)
+        × (s.terminal_emitted ≡ false)
+        × (s.exec_expected_gen ≡ s.generation)
+        × (s.rollover_count < 3)
+        × (s.current_gen ≢ None)
+        × (s.rollover_aborted ≡ false)
+        × (s.user_interrupt_requested ≡ false)
+        × (timed_out ≡ true)
+        → (rep ≡ RolloverFailed)
+            × (m.phase ≡ Idle)
+            × (m.exec_stage ≡ ExecIdle)
             × (m.current_gen ≡ None)
             × (m.terminal_emitted ≡ true)
             × (m.proxy_stream_ended ≡ true))

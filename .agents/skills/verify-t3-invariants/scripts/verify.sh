@@ -112,19 +112,28 @@ resolve_bazel() {
 }
 
 resolve_rattle_module_dir() {
+  local dir=""
   if [[ -n "${RATTLE_MODULE_DIR:-}" ]]; then
-    if [[ ! -f "$RATTLE_MODULE_DIR/MODULE.bazel" ]]; then
-      echo "error: RATTLE_MODULE_DIR does not contain MODULE.bazel: $RATTLE_MODULE_DIR" >&2
-      return 1
-    fi
-    echo "$RATTLE_MODULE_DIR"
-    return 0
+    dir="$RATTLE_MODULE_DIR"
+  elif [[ -f "$HOME/rattle-tc/tc/rattle/rattle/MODULE.bazel" ]]; then
+    dir="$HOME/rattle-tc/tc/rattle/rattle"
+  else
+    echo "error: RATTLE_MODULE_DIR is not set and default checkout (\$HOME/rattle-tc/tc/rattle/rattle) was not found." >&2
+    echo "Provide a Rattle module directory containing MODULE.bazel and the prebuilt compiler at build/rattle" >&2
+    echo "(via rattle-bazel-setup \"\$RATTLE_MODULE_DIR\", a prebuilt release binary, or ./bootstrap.sh)." >&2
+    return 1
   fi
-  if [[ -f "$HOME/rattle-tc/tc/rattle/rattle/MODULE.bazel" ]]; then
-    echo "$HOME/rattle-tc/tc/rattle/rattle"
-    return 0
+  if [[ ! -f "$dir/MODULE.bazel" ]]; then
+    echo "error: RATTLE_MODULE_DIR does not contain MODULE.bazel: $dir" >&2
+    return 1
   fi
-  echo ""
+  if [[ ! -x "$dir/build/rattle" ]]; then
+    echo "error: RATTLE_MODULE_DIR is missing the prebuilt compiler binary: $dir/build/rattle" >&2
+    echo "A source-only Rattle checkout fails with missing input '@@rattle+//:build/rattle'." >&2
+    echo "Populate build/rattle via 'rattle-bazel-setup \"$dir\"', a prebuilt release binary, or './bootstrap.sh'." >&2
+    return 1
+  fi
+  echo "$dir"
   return 0
 }
 

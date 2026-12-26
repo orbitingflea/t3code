@@ -7,11 +7,11 @@ from Rattle.rollover.types use
     AdvancedToStep2, ChainedRollover, ContinueOutcome, Event, ExecIdle, ExecStep1Resolve, ExecStep4Finish,
     ForwardSessionStopped, ForwardStreamClosed, ForwardTurnTerminal, ForwardedSessionStopped, Idle, Ignored,
     IntCompleted, IntPending, IntUserInterrupted, NoTrigger, ProxyState, ProxyStreamEnded, Reply,
-    RolloverAbortedInterrupted, RolloverKeptLiveSession, RolloverStoppedStreamClosed, RotationStarted,
+    RolloverAbortedInterrupted, RolloverFailed, RolloverKeptLiveSession, RolloverStoppedStreamClosed, RotationStarted,
     SigPending, SigStreamClosed, SigUsageLimit, StartRotation, Step1Interrupt, Step2Teardown, Step3Open,
     Step4Continue, Step4UsageLimitDeferred, Suppressed, Swapping, TermFailedUsageLimit, TerminalKind,
     TriggerKind, UsageLimit
-from std.Path use subst, sym, ◌∙◌
+from std.Path use refl, subst, sym, ◌∙◌
 
 abbrev pub init_state : Bool → Bool → ProxyState
 init_state is_compact started_via_resume =
@@ -255,6 +255,32 @@ pub step1_without_inner_turn_id_advances_to_step2 : {s m : ProxyState} {rep : Re
 step1_without_inner_turn_id_advances_to_step2 _ h st pend no_id not_cl act not_term eq_gen under_cap has_cur rules =
   let wf = history_well_formed h in
   (rules wf).2.2 (st, pend, no_id, not_cl, act, not_term, eq_gen, under_cap, has_cur)
+
+-- 10b. Step-1 interrupt timeout tears down the old generation, emits a failed terminal,
+--      ends the proxy stream, and returns rollover to Idle (no stuck interrupting state).
+pub step1_timeout_tears_down_and_fails : {s m : ProxyState} {rep : Reply}
+    → History s
+    → s.exec_stage ≡ Step1Interrupt
+    → s.interrupt_settled ≡ IntPending
+    → s.has_inner_turn_id ≡ true
+    → s.closed ≡ false
+    → s.has_active_turn ≡ true
+    → s.terminal_emitted ≡ false
+    → s.exec_expected_gen ≡ s.generation
+    → s.rollover_count < 3
+    → s.current_gen ≢ None
+    → s.rollover_aborted ≡ false
+    → s.user_interrupt_requested ≡ false
+    → Rules s (ExecStep1Resolve true) rep m
+    → (rep ≡ RolloverFailed)
+        × (m.phase ≡ Idle)
+        × (m.exec_stage ≡ ExecIdle)
+        × (m.current_gen ≡ None)
+        × (m.terminal_emitted ≡ true)
+        × (m.proxy_stream_ended ≡ true)
+step1_timeout_tears_down_and_fails h st pend has_id not_cl act not_term eq_gen under_cap has_cur not_ab not_ui rules =
+  let wf = history_well_formed h in
+  (rules wf).2.4 (st, pend, has_id, not_cl, act, not_term, eq_gen, under_cap, has_cur, not_ab, not_ui, refl)
 
 -- 11. Early usage_limit (before startTurn completes) can start rotation in Idle.
 pub early_usage_limit_starts_rotation : {s m : ProxyState} {rep : Reply} {g : ℕ} {broken has_native : Bool}
