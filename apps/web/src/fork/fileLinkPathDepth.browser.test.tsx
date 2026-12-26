@@ -162,7 +162,7 @@ it("draws ~/ at the home folder the thread's server reports", async () => {
   ]);
 });
 
-it("resolves drive-relative slash paths against a Windows server's current drive", async () => {
+it("resolves drive-relative slash paths against a Windows server's home drive", async () => {
   using _settings = withDefaultSettings();
   const text = "See [notes.md](/Users/alice/notes.md) and [bash.md](/c/Users/alice/bash.md).";
   await using screen = await render(
@@ -188,7 +188,7 @@ it("resolves drive-relative slash paths against a Windows server's current drive
   expect(chipPrefixes(screen.container)).toEqual([
     ["~/", "~/notes.md"],
     ["~/", "~/bash.md"],
-    ["alice/", "alice/notes.md"],
+    ["~/", "~/notes.md"],
     ["~/", "~/bash.md"],
   ]);
 });

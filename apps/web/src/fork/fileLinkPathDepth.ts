@@ -11,8 +11,8 @@ export type FileLinkPathMeta = Pick<
 export interface FileLinkPathView {
   readonly depth: FileLinkPathDepth;
   readonly home: string | null;
-  // Non-null on Windows (`"C:"`, or `""` if unknown); maps Git Bash `/c/x` and current-drive `/x`.
-  readonly windows: string | null;
+  // The server runs on Windows, where Git Bash writes `C:\x` as `/c/x`.
+  readonly windows: boolean;
   // File names that repeat in the message, from `repeatedFileNames`.
   readonly repeatedNames: ReadonlySet<string>;
 }
@@ -139,11 +139,14 @@ function hostPath(meta: FileLinkPathMeta, { home, windows }: FileLinkPathView): 
   // workspace at `/`, `/C:/a.md` names a POSIX folder `C:`.
   if (meta.workspaceRelativePath !== null) return meta.filePath;
   const path = stripSlashPrefixedWindowsDrive(meta.filePath);
-  // A Windows server reads Git Bash's `/c/x` as `C:/x` and `/x` on its current drive.
-  if (windows !== null && path === meta.filePath) {
+  // A Windows server reads Git Bash's `/c/x` as `C:/x`, and `/x` on its drive.
+  if (windows && path === meta.filePath) {
     const drive = /^\/([a-zA-Z])(?=\/|$)/.exec(meta.filePath);
     if (drive !== null) return `${drive[1]!.toUpperCase()}:${meta.filePath.slice(2) || "/"}`;
-    if (windows && /^[\\/](?![\\/])/.test(meta.filePath)) return `${windows}${meta.filePath}`;
+    const homeDrive = home ? /^([a-zA-Z]:)(?:[\\/]|$)/.exec(home)?.[1] : undefined;
+    if (homeDrive && /^[\\/](?![\\/])/.test(meta.filePath)) {
+      return `${homeDrive.toUpperCase()}${meta.filePath}`;
+    }
   }
   return path;
 }

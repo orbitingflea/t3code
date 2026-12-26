@@ -14,12 +14,10 @@ const serverHomeAtom = Atom.family((environmentId: EnvironmentId | null) =>
   ).pipe(Atom.withLabel(`file-link-server-home:${environmentId}`)),
 );
 const serverWindowsAtom = Atom.family((environmentId: EnvironmentId | null) =>
-  Atom.make((get) => {
-    const config = get(serverEnvironment.configValueAtom(environmentId));
-    if (config?.environment.platform.os !== "windows") return null;
-    const drive = /^([a-zA-Z]:)(?:[\\/]|$)/.exec(config.cwd ?? config.homeDirectory ?? "");
-    return drive ? drive[1]!.toUpperCase() : "";
-  }).pipe(Atom.withLabel(`file-link-server-windows:${environmentId}`)),
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os === "windows",
+  ).pipe(Atom.withLabel(`file-link-server-windows:${environmentId}`)),
 );
 
 export function useFileLinkPrefix(
