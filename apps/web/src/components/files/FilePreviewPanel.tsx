@@ -849,7 +849,6 @@ function useFileLineReveal(
               scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
             if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
               scrollContainer.scrollTop = savedScrollTop;
-              state.scrollTop = scrollContainer.scrollTop;
               return;
             }
             restoreScroll(attempt + 1);
@@ -858,7 +857,7 @@ function useFileLineReveal(
         restoreScroll(0);
       }
     }
-    trackCodeScroll(positionKey, state, revealLine, revealRequestId);
+    trackCodeScroll(positionKey, state, revealLine, revealRequestId, complete);
 
     if (revealLine === null) {
       fileContainer.style.minHeight = "";

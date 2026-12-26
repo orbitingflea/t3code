@@ -2,6 +2,7 @@ const STORAGE_KEY_PREFIX = "t3code:fork:preview-positions:v1:";
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_DEBOUNCE_MS = 300;
 const DEFAULT_LIMIT = 100;
+const RESTORE_MAX_ATTEMPTS = 30;
 
 interface PositionMemory<T> {
   readonly get: (key: string | null) => T | undefined;
@@ -35,7 +36,7 @@ interface StoredEntry {
 interface CodeScrollState {
   scrollTop: number;
   readonly scrollContainer: HTMLElement | null;
-  readonly restoreFrameId: number | null;
+  restoreFrameId: number | null;
   readonly handledRequestId: number | null;
   readonly revealedScrollTop: number | null;
 }
@@ -71,20 +72,37 @@ function getDefaultStorage(): Storage | null {
   }
 }
 
-function readStoredEntries(
-  storage: Storage,
-  key: string,
-  nowMs: number,
-  ttlMs: number,
-): StoredEntry[] {
-  let parsed: unknown;
+function parseJson(raw: string | null): unknown {
   try {
-    const raw = storage.getItem(key);
-    if (!raw) return [];
-    parsed = JSON.parse(raw);
+    return raw ? JSON.parse(raw) : undefined;
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+const dropItem = (storage: Storage, key: string) => {
+  try {
+    storage.removeItem(key);
+  } catch {}
+};
+
+function readItem(storage: Storage, key: string): string | null {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function parseEntry(raw: string | null, nowMs: number, ttlMs: number) {
+  const parsed = parseJson(raw);
+  return isRecord(parsed) && isFiniteNum(parsed.t) && nowMs - parsed.t <= ttlMs
+    ? { v: parsed.v, t: parsed.t }
+    : undefined;
+}
+
+function parseLegacyEntries(raw: string | null, nowMs: number, ttlMs: number): StoredEntry[] {
+  const parsed = parseJson(raw);
   if (!isRecord(parsed) || parsed.v !== 1 || !Array.isArray(parsed.entries)) return [];
   const deduped = new Map<string, StoredEntry>();
   for (const item of parsed.entries) {
@@ -94,6 +112,19 @@ function readStoredEntries(
     deduped.set(item.k, { k: item.k, v: item.v, t: item.t });
   }
   return [...deduped.values()];
+}
+
+function listEntryKeys(storage: Storage, prefix: string): string[] {
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+  } catch {
+    return [];
+  }
+  return keys;
 }
 
 function trimMap<K, V>(map: Map<K, V>, limit: number): void {
@@ -118,7 +149,8 @@ export function createPersistedPositionMemory<T>(
   options: PersistedPositionOptions<T>,
 ): PositionMemory<T> {
   const limit = Math.max(0, Math.floor(options.limit ?? DEFAULT_LIMIT));
-  const storageKey = `${STORAGE_KEY_PREFIX}${options.storageName}`;
+  const legacyKey = `${STORAGE_KEY_PREFIX}${options.storageName}`;
+  const entryPrefix = `${legacyKey}:`;
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const now = options.now ?? (() => Date.now());
@@ -146,13 +178,35 @@ export function createPersistedPositionMemory<T>(
     return options.isValid ? (options.isValid(raw) ? raw : undefined) : (raw as T);
   };
 
+  const readStored = (storage: Storage, nowMs: number, prune: boolean): StoredEntry[] => {
+    const entries: StoredEntry[] = [];
+    for (const storageKey of listEntryKeys(storage, entryPrefix)) {
+      const k = storageKey.slice(entryPrefix.length);
+      const entry = canPersist(k)
+        ? parseEntry(readItem(storage, storageKey), nowMs, ttlMs)
+        : undefined;
+      if (entry) entries.push({ k, v: entry.v, t: entry.t });
+      else if (prune) dropItem(storage, storageKey);
+    }
+    return entries;
+  };
+
   const ensureHydrated = () => {
     if (hydrated) return;
     hydrated = true;
     const storage = resolveStorage();
     if (!storage || limit === 0) return;
-    for (const entry of readStoredEntries(storage, storageKey, now(), ttlMs)) {
-      if (!canPersist(entry.k)) continue;
+    const nowMs = now();
+    const merged = new Map<string, StoredEntry>();
+    for (const entry of parseLegacyEntries(readItem(storage, legacyKey), nowMs, ttlMs)) {
+      if (canPersist(entry.k)) merged.set(entry.k, entry);
+    }
+    for (const entry of readStored(storage, nowMs, false)) {
+      if ((merged.get(entry.k)?.t ?? -Infinity) > entry.t) continue;
+      merged.delete(entry.k);
+      merged.set(entry.k, entry);
+    }
+    for (const entry of [...merged.values()].toSorted((a, b) => a.t - b.t)) {
       const value = decode(entry.v);
       if (value === undefined) continue;
       positions.delete(entry.k);
@@ -171,29 +225,46 @@ export function createPersistedPositionMemory<T>(
     dirty.clear();
     const storage = resolveStorage();
     if (!storage || limit === 0) return;
+    const nowMs = now();
 
-    const latest = readStoredEntries(storage, storageKey, now(), ttlMs).filter((entry) =>
-      canPersist(entry.k),
-    );
-    const merged = new Map<string, StoredEntry>(latest.map((entry) => [entry.k, entry]));
-    for (const [key, update] of pending) {
-      const existing = merged.get(key);
-      if (existing && existing.t > update.updatedAt) continue;
-      let serialized: unknown;
+    const writeEntry = (key: string, v: unknown, t: number, overwriteEqual: boolean): boolean => {
+      const storageKey = `${entryPrefix}${key}`;
+      const existing = parseEntry(readItem(storage, storageKey), nowMs, ttlMs);
+      if (existing && (overwriteEqual ? existing.t > t : existing.t >= t)) return true;
       try {
-        serialized = options.serialize ? options.serialize(update.value) : update.value;
+        storage.setItem(storageKey, JSON.stringify({ v, t }));
+        return true;
       } catch {
-        continue;
+        return false;
       }
-      merged.delete(key);
-      merged.set(key, { k: key, v: serialized, t: update.updatedAt });
+    };
+
+    for (const [key, update] of pending) {
+      try {
+        writeEntry(
+          key,
+          options.serialize ? options.serialize(update.value) : update.value,
+          update.updatedAt,
+          true,
+        );
+      } catch {}
     }
-    const ordered = [...merged.values()].toSorted((a, b) => a.t - b.t);
-    const kept = ordered.length > limit ? ordered.slice(ordered.length - limit) : ordered;
-    try {
-      storage.setItem(storageKey, JSON.stringify({ v: 1, entries: kept }));
-    } catch {
-      // Ignore quota or storage-disabled errors; in-memory positions stay intact.
+
+    const legacyRaw = readItem(storage, legacyKey);
+    if (legacyRaw !== null) {
+      const migrated = parseLegacyEntries(legacyRaw, nowMs, ttlMs)
+        .filter((e) => canPersist(e.k) && decode(e.v) !== undefined)
+        .every((e) => writeEntry(e.k, e.v, e.t, false));
+      if (migrated) dropItem(storage, legacyKey);
+    }
+
+    const stored = readStored(storage, nowMs, true);
+    if (stored.length > limit) {
+      const rank = new Map([...positions.keys()].map((key, index) => [key, index]));
+      stored.sort((a, b) => a.t - b.t || (rank.get(a.k) ?? -1) - (rank.get(b.k) ?? -1));
+      for (const item of stored.slice(0, stored.length - limit)) {
+        dropItem(storage, `${entryPrefix}${item.k}`);
+      }
     }
   };
 
@@ -221,7 +292,8 @@ export function createPersistedPositionMemory<T>(
 
       if (debounceMs <= 0) {
         flush();
-      } else if (timer === null) {
+      } else {
+        if (timer !== null) clearTimeout(timer);
         timer = setTimeout(() => {
           timer = null;
           flush();
@@ -333,18 +405,55 @@ export function restoreCodeScroll(
   };
 }
 
-/** Saves the mounted code view's offset when a scroll moves it, so an idle view never saves. */
+const pendingCodeRestores = new WeakMap<CodeScrollState, number>();
+
+/** Saves the mounted code view's offset on scroll and retries streamed restores until content fits. */
 export function trackCodeScroll(
   positionKey: string | null,
   state: CodeScrollState,
   revealLine: number | null,
   revealRequestId: number,
+  complete?: boolean,
 ): void {
   const container = state.scrollContainer;
   if (!container) return;
+
+  if (state.restoreFrameId !== null) {
+    cancelAnimationFrame(state.restoreFrameId);
+    state.restoreFrameId = null;
+    pendingCodeRestores.set(state, state.scrollTop);
+  }
+
+  const savedScrollTop = pendingCodeRestores.get(state);
+  if (savedScrollTop !== undefined) {
+    const revealPending = revealLine !== null && state.handledRequestId !== revealRequestId;
+    if (revealPending || container.scrollTop !== 0) {
+      pendingCodeRestores.delete(state);
+    } else {
+      state.scrollTop = savedScrollTop;
+      const restoreScroll = (attempt: number) => {
+        state.restoreFrameId = requestAnimationFrame(() => {
+          state.restoreFrameId = null;
+          if (!container.isConnected || state.scrollContainer !== container) return;
+          if (container.scrollTop !== 0) return void pendingCodeRestores.delete(state);
+          const fits = container.scrollHeight - container.clientHeight >= savedScrollTop;
+          if (fits || (complete !== false && attempt >= RESTORE_MAX_ATTEMPTS)) {
+            pendingCodeRestores.delete(state);
+            container.scrollTop = savedScrollTop;
+            state.scrollTop = container.scrollTop;
+          } else if (attempt < RESTORE_MAX_ATTEMPTS) {
+            restoreScroll(attempt + 1);
+          }
+        });
+      };
+      restoreScroll(0);
+    }
+  }
+
   container.onscroll = () => {
     const { scrollTop } = container;
     if (state.scrollContainer !== container || state.restoreFrameId !== null) return;
+    pendingCodeRestores.delete(state);
     if (scrollTop === state.scrollTop) return;
     state.scrollTop = scrollTop;
     codeScrollPositions.set(positionKey, {
