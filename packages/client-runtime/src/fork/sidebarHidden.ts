@@ -5,12 +5,28 @@ import {
   withoutHiddenThreadTag,
 } from "@t3tools/contracts/fork/sidebarHidden";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadTag } from "@t3tools/contracts/threadTags";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { setThreadTag, type ThreadCommandInput } from "../operations/commands.ts";
+import { allocateCommandId, dispatch, type ThreadCommandInput } from "../operations/commands.ts";
 import type { PendingThreadTriage } from "../platform/threadTriageOutboxStore.ts";
 import type { ThreadShellUpdate } from "../state/threadCommandQueue.ts";
+
+interface SetThreadTagInput extends ThreadCommandInput {
+  readonly tag: ThreadTag;
+  readonly tagged: boolean;
+}
+
+const setThreadTag = Effect.fn("SidebarHidden.setThreadTag")(function* (input: SetThreadTagInput) {
+  return yield* dispatch({
+    type: "thread.tag.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    tag: input.tag,
+    tagged: input.tagged,
+  });
+});
 
 export const hideThread = Effect.fn("SidebarHidden.hideThread")((input: ThreadCommandInput) =>
   setThreadTag({ ...input, tag: HIDDEN_THREAD_TAG, tagged: true }),
@@ -49,6 +65,9 @@ export const judgedThread = (
         pendingRuntimeRequest: null,
         settledOverride: null,
         settledAt: null,
+        unsettledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
       }
     : thread;
 
