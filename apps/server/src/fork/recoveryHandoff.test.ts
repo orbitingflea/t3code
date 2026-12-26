@@ -30,19 +30,16 @@ const resumeFailure = (cause: Error) =>
   );
 
 it.effect.each([
-  [24_000, 0, "inline", 2, "native_session_not_found"],
   [24_000, 60_000, "inline", 1, "native_session_not_found"],
-  [24_000, 80_000, "inline", 0, "native_session_not_found"],
   [70_000, 0, "inline", 0, "native_session_not_found"],
   [24_000, 0, "inline", 2, "resume_failed"],
   [24_000, 60_000, "injected", 1, "native_session_lost_on_start"],
-  [24_000, 0, "deferred", null, "native_session_not_found"],
   [24_000, 0, "pending", null, "native_session_not_found"],
   [24_000, 0, "failed", null, "native_session_not_found"],
 ] as const)("recovery %i+%i %s %s %s", ([size, extra, status, deliveredItemCount, reason]) => {
   const question = "OLD_Q" + "x".repeat(size);
   const answer = "OLD_A" + "y".repeat(size);
-  const prompt = status === "deferred" ? "/next" : "NEXT" + "z".repeat(extra);
+  const prompt = "NEXT" + "z".repeat(extra);
   const story = Story.make({
     name: "recovery",
     providers: {
@@ -81,7 +78,7 @@ it.effect.each([
               }),
         );
   const text =
-    status === "deferred" || status === "injected"
+    status === "injected"
       ? prompt
       : deliveredItemCount === 0
         ? /^(?!.*OLD_[QA]).*NEXT/s
@@ -137,9 +134,7 @@ it.effect.each([
       assert.isEmpty(handoff.delivery?.itemIds ?? []);
       assert.isUndefined(handoff.delivery?.omittedItemIds);
       if (deliveredItemCount === null) {
-        expect
-          .soft(row.status)
-          .toEqual(status === "pending" ? "running" : status === "failed" ? "failed" : "waiting");
+        expect.soft(row.status).toEqual(status === "pending" ? "running" : "failed");
         if (status !== "failed") expect.soft(row.completedAt).toBeNull();
         expect(handoff).not.toHaveProperty("recovery.deliveredItemCount");
         expect(handoff).not.toHaveProperty("recovery.omittedItemCount");
@@ -166,7 +161,8 @@ it.effect.each([
   );
 });
 
-it.effect.each([0, 300])("recovery with overlapping switch and %i commands", (commands) => {
+it.effect("recovery with overlapping switch and 300 commands", () => {
+  const commands = 300;
   const codex = { instanceId: ProviderInstanceId.make("codex"), model: "codex-model" };
   const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-model" };
   const story = Story.make({

@@ -1,27 +1,33 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderSessionId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
-import { makeAntigravityAdapter } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
+import { makeAntigravityAcpAdapterFlavor } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
 import {
   makeAntigravityDiskFixture,
   makeStubAcpSessionRuntime,
@@ -38,7 +44,7 @@ const layerSession = Layer.mergeAll(
   ),
 );
 
-describe("AntigravityAdapter foreground-idle early release integration", () => {
+it.layer(layerSession)("AntigravityAdapter foreground-idle early release integration", (it) => {
   const withEarlyReleaseFixture = <A, E, R>(
     name: string,
     body: (fx: {
@@ -48,6 +54,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
         Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
       >;
       readonly promptDispatchedQueue: Queue.Queue<number>;
+      readonly scheduledFinalizes: Queue.Queue<Duration.Input>;
       readonly getContinuationOffers: () => number;
       readonly startTurn: (
         ordinal: number,
@@ -58,7 +65,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
         >,
       ) => ReturnType<
         Effect.Success<
-          ReturnType<Effect.Success<ReturnType<typeof makeAntigravityAdapter>>["openSession"]>
+          ReturnType<Effect.Success<ReturnType<typeof makeAcpAdapter>>["openSession"]>
         >["startTurn"]
       >;
       readonly emitUpdate: (
@@ -98,6 +105,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
         > = [];
         const promptDispatchedQueue = yield* Queue.unbounded<number>();
+        const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
         let continuationOffers = 0;
         const initializeResult: EffectAcpSchema.InitializeResponse = {
           protocolVersion: 1,
@@ -151,18 +159,32 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
 
         const instanceId = ProviderInstanceId.make(`agy-int-${name}`);
         const selfInvocation = yield* resolveSelfInvocation();
-        const adapter = yield* makeAntigravityAdapter({
+        const continuationRequests = {
+          offer: () =>
+            Effect.sync(() => {
+              continuationOffers += 1;
+            }),
+        };
+        const flavor = makeAntigravityAcpAdapterFlavor({
           instanceId,
           selfInvocation,
           makeRuntime: () => Effect.succeed(runtime),
           withProcess: (_close, effect) => effect,
           defaultModel: Effect.succeed("gemini-test"),
           profileDirectory: disk.root,
-          continuationRequests: {
-            offer: () =>
-              Effect.sync(() => {
-                continuationOffers += 1;
-              }),
+          continuationRequests,
+          random: yield* SecureRandom.SecureRandom,
+          fileSystem: yield* FileSystem.FileSystem,
+          path: yield* Path.Path,
+          host: yield* ProviderHost.ProviderHost,
+        });
+        const adapter = yield* makeAcpAdapter({
+          instanceId,
+          flavor,
+          selfInvocation,
+          continuationRequests,
+          testHooks: {
+            onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
           },
         });
 
@@ -254,6 +276,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           eventsLog,
           promptResponses,
           promptDispatchedQueue,
+          scheduledFinalizes,
           getContinuationOffers: () => continuationOffers,
           startTurn,
           emitUpdate: (update) => updateHandler!({ sessionId: sid, update }),
@@ -266,7 +289,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
       }
     });
 
-  it.live(
+  it.effect(
     "early-releases P1 via real Antigravity disk sandwich (SQLite + transcript + inbox) so queued P2 runs while bg work is active",
     () =>
       withEarlyReleaseFixture("basic", (fx) =>
@@ -301,6 +324,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           });
 
           const term1Fiber = yield* Effect.forkChild(fx.takeTerminal);
+          yield* TestClock.adjust("300 millis");
           const term1 = yield* Fiber.join(term1Fiber);
           assert.strictEqual(term1.status, "completed");
 
@@ -333,10 +357,10 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           const term2 = yield* Fiber.join(term2Fiber);
           assert.strictEqual(term2.status, "completed");
         }),
-      ).pipe(Effect.provide(layerSession)),
+      ),
   );
 
-  it.live(
+  it.effect(
     "early-releases /compact via real Antigravity CHECKPOINT disk sandwich while Run schedule is active",
     () =>
       withEarlyReleaseFixture("compact", (fx) =>
@@ -368,6 +392,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             content: { type: "text", text: "Timer scheduled." },
           });
 
+          yield* TestClock.adjust("300 millis");
           const term1 = yield* fx.takeTerminal;
           assert.strictEqual(term1.status, "completed");
 
@@ -395,8 +420,9 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             size: 1_000_000,
           });
 
-          const term2 = yield* fx.takeTerminal.pipe(Effect.timeoutOption("2 seconds"));
-          assert.isTrue(Option.isSome(term2) && term2.value.status === "completed");
+          yield* TestClock.adjust("300 millis");
+          const term2 = yield* fx.takeTerminal;
+          assert.strictEqual(term2.status, "completed");
 
           // Settle the held /compact wire prompt cleanly after timer completes.
           yield* fx.emitUpdate({
@@ -406,10 +432,10 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           });
           yield* Deferred.succeed(fx.promptResponses[1]!, { stopReason: "end_turn" });
         }),
-      ).pipe(Effect.provide(layerSession)),
+      ),
   );
 
-  it.live(
+  it.effect(
     "hands off open /compact to a continuation run on the first wake frame after CHECKPOINT, not on tool_call_update alone",
     () =>
       withEarlyReleaseFixture("compact-wake", (fx) =>
@@ -441,6 +467,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             content: { type: "text", text: "Build started." },
           });
 
+          yield* TestClock.adjust("300 millis");
           const term1 = yield* fx.takeTerminal;
           assert.strictEqual(term1.status, "completed");
 
@@ -493,8 +520,8 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             content: { type: "text", text: "Build succeeded." },
           });
 
-          const term2 = yield* fx.takeTerminal.pipe(Effect.timeoutOption("2 seconds"));
-          assert.isTrue(Option.isSome(term2) && term2.value.status === "completed");
+          const term2 = yield* fx.takeTerminal;
+          assert.strictEqual(term2.status, "completed");
           assert.strictEqual(fx.getContinuationOffers(), 1);
           assert.isFalse(
             fx.eventsLog.some(
@@ -525,8 +552,10 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             ],
           );
           yield* Deferred.succeed(fx.promptResponses[1]!, { stopReason: "end_turn" });
-          const term3 = yield* fx.takeTerminal.pipe(Effect.timeoutOption("5 seconds"));
-          assert.isTrue(Option.isSome(term3) && term3.value.status === "completed");
+          const debounce = yield* Queue.take(fx.scheduledFinalizes);
+          yield* TestClock.adjust(debounce);
+          const term3 = yield* fx.takeTerminal;
+          assert.strictEqual(term3.status, "completed");
           assert.isTrue(
             fx.eventsLog.some(
               (e) =>
@@ -536,10 +565,10 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             ),
           );
         }),
-      ).pipe(Effect.provide(layerSession)),
+      ),
   );
 
-  it.live(
+  it.effect(
     "keeps /compact open on pre-CHECKPOINT tool_call_update so a compaction failure surfaces on /compact",
     () =>
       withEarlyReleaseFixture("compact-fail", (fx) =>
@@ -569,6 +598,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: "Job started." },
           });
+          yield* TestClock.adjust("300 millis");
           assert.strictEqual((yield* fx.takeTerminal).status, "completed");
 
           yield* fx.startTurn(2, "/compact");
@@ -617,11 +647,9 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           );
           yield* Deferred.succeed(fx.promptResponses[1]!, { stopReason: "end_turn" });
 
-          const term2 = yield* fx.takeTerminal.pipe(Effect.timeoutOption("2 seconds"));
-          assert.isTrue(Option.isSome(term2) && term2.value.status === "failed");
-          if (Option.isSome(term2)) {
-            assert.strictEqual(term2.value.failure?.class, "usage_limit");
-          }
+          const term2 = yield* fx.takeTerminal;
+          assert.strictEqual(term2.status, "failed");
+          assert.strictEqual(term2.failure?.class, "usage_limit");
           assert.isFalse(
             fx.eventsLog.some(
               (e) =>
@@ -633,10 +661,10 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
           );
           assert.strictEqual(fx.getContinuationOffers(), 0);
         }),
-      ).pipe(Effect.provide(layerSession)),
+      ),
   );
 
-  it.live(
+  it.effect(
     "surfaces a pre-compaction B1 error on /compact when a clean wake arrives after CHECKPOINT",
     () =>
       withEarlyReleaseFixture("compact-b1", (fx) =>
@@ -666,6 +694,7 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: "Job started." },
           });
+          yield* TestClock.adjust("300 millis");
           assert.strictEqual((yield* fx.takeTerminal).status, "completed");
 
           yield* fx.startTurn(2, "/compact");
@@ -704,12 +733,10 @@ describe("AntigravityAdapter foreground-idle early release integration", () => {
             content: { type: "text", text: "Later wake succeeded cleanly." },
           });
 
-          const term2 = yield* fx.takeTerminal.pipe(Effect.timeoutOption("2 seconds"));
-          assert.isTrue(Option.isSome(term2) && term2.value.status === "failed");
-          if (Option.isSome(term2)) {
-            assert.strictEqual(term2.value.failure?.class, "usage_limit");
-          }
+          const term2 = yield* fx.takeTerminal;
+          assert.strictEqual(term2.status, "failed");
+          assert.strictEqual(term2.failure?.class, "usage_limit");
         }),
-      ).pipe(Effect.provide(layerSession)),
+      ),
   );
 });
