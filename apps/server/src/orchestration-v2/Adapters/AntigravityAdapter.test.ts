@@ -2928,7 +2928,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect("moves a steer that goes out after the step that should have read it", () =>
+    it.effect.each([
+      ["goes out", false],
+      ["is refused, and goes out again,", true],
+    ] as const)("moves a steer that %s after the step that should have read it", ([, refused]) =>
       Effect.gen(function* () {
         const queued = yield* Deferred.make<void>();
         const goesOut = yield* Deferred.make<void>();
@@ -2941,8 +2944,16 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             skipInitialReply: true,
             skipInitialUsage: true,
             beforeSteerDispatch: Deferred.succeed(queued, undefined).pipe(
-              Effect.andThen(Deferred.await(goesOut)),
+              Effect.andThen(refused ? Effect.void : Deferred.await(goesOut)),
             ),
+            onFollowUpPrompt: ({ attempt }) =>
+              refused && attempt === 1
+                ? Deferred.await(goesOut).pipe(
+                    Effect.andThen(
+                      acpRequestError({ code: -32000, message: "Agent is already processing" }),
+                    ),
+                  )
+                : Effect.undefined,
           },
         );
         const steerId = MessageId.make("message-antigravity-late-dispatch");
@@ -2965,16 +2976,21 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const steer = yield* turn
           .steer("Also run the tests", { messageId: steerId })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(queued);
+        yield* refused ? Fiber.join(steer) : Deferred.await(queued);
         yield* step("call_a", "Without it.");
-        assert.deepEqual(steerEvents(agy.harness.events()), []);
+        const before = refused
+          ? [[steerId, "pending", false] as const, [steerId, "completed", false] as const]
+          : [];
+        assert.deepEqual(steerEvents(agy.harness.events()), before);
 
         yield* Deferred.succeed(goesOut, undefined);
         yield* Fiber.join(steer);
+        if (refused) yield* TestClock.adjust("5 seconds");
         yield* agy.send(AGY_USAGE);
         yield* starts("call_b");
         yield* step("call_b", "With it.");
         assert.deepEqual(steerEvents(agy.harness.events()), [
+          ...before,
           [steerId, "pending", false],
           [steerId, "completed", true],
         ]);

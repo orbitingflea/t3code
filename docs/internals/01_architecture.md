@@ -128,6 +128,10 @@ The proof assumes these facts from outside our code:
 - The reports say when a step ends and which tools it called. The next step begins when those tools
   are done, or at once if messages wait. A step that starts for another reason is not reported, so a
   message sent early in it can stand above that step's reply.
+- A message is sent at the moment when the adapter queues it. If it reaches the agent only after the
+  next step has begun, it can stand above a reply that was written without it. If its place was
+  stored earlier, for example while a voice transcript was made, an earlier message can move below
+  it in between.
 - The Rattle to WebAssembly translator and the JavaScript engine are right.
 
 These are our own duties, which the proof does not cover: `createAntigravityPromptSteerBoundary`

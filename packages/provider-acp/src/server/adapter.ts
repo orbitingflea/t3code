@@ -13439,6 +13439,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                         return;
                                       trackedSteer.released = false;
                                       trackedSteer.pendingEmitted = false;
+                                      if (context.steerBoundary !== undefined) {
+                                        trackedSteer.ticket = context.steerBoundary.order.resent();
+                                      }
                                       if (!context.pendingPromptSteers.includes(trackedSteer)) {
                                         context.pendingPromptSteers.push(trackedSteer);
                                       }
