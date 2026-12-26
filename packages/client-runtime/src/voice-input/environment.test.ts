@@ -122,6 +122,22 @@ describe("transcribeServerModelPcm", () => {
         expect(float32Requests).toHaveLength(2);
         expect(float32Requests[0]! + float32Requests[1]!).toBe(oversizedFloat32.byteLength);
         expect(float32Result).toEqual({ text: "Spoken first." });
+
+        const cjkReplies = ["今天天气很好。", "我们去散步"];
+        let cjkIndex = 0;
+        const cjkResult = yield* transcribeServerModelPcm(
+          makePrepared(true),
+          { s16le: oversizedPcm16 },
+          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          () => true,
+        ).pipe(
+          Effect.provide(
+            layerRemoteHttpClient(async () =>
+              Response.json({ text: cjkReplies[cjkIndex++] ?? "" }),
+            ),
+          ),
+        );
+        expect(cjkResult).toEqual({ text: "今天天气很好。我们去散步" });
       }),
   );
 
