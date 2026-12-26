@@ -94,6 +94,7 @@ const redeemClaudeReset = (claim: {
   revokeAccessBeforeRedeem?: boolean;
   refreshUsageBeforeRedeem?: boolean;
   unreadableLaterSource?: boolean;
+  settingsSources?: ReadonlyArray<{ readonly settings: Record<string, unknown> }>;
   source?: Partial<Pick<UsageLimitSourceConfig, "enabled" | "managementKey">>;
   hub?: {
     accounts: ReadonlyArray<{ email: string; organization_uuid?: string }>;
@@ -206,6 +207,15 @@ const redeemClaudeReset = (claim: {
         ...(claim.usageSourceOnly
           ? [{ name: "T3CODE_CLAUDE_USAGE_SOURCE_ONLY", value: "1", sensitive: false }]
           : []),
+        ...(claim.settingsSources
+          ? [
+              {
+                name: "T3_CLAUDE_SETTINGS_SOURCES",
+                value: JSON.stringify(claim.settingsSources),
+                sensitive: false,
+              },
+            ]
+          : []),
       ],
       config: {
         enabled: true,
@@ -311,11 +321,19 @@ describe("Claude logins held by a usage source", () => {
       for (const unreadableLaterSource of [false, true]) {
         const { before, outcome, after, direct, viaHub } = yield* redeemClaudeReset({
           unreadableLaterSource,
+          settingsSources: [{ settings: { maxEffortLevel: "medium" } }],
           hub: { accounts: [{ email: "TEST@example.com", organization_uuid: "fake-org" }] },
         });
         expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
         expect(before.usageLimits?.windows.map((window) => window.id)).toContain("monthly_spend");
         expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
+        const highEffortLabel = before.models
+          .flatMap((model) => model.capabilities?.optionDescriptors ?? [])
+          .flatMap((descriptor) =>
+            descriptor.id === "effort" && descriptor.type === "select" ? descriptor.options : [],
+          )
+          .find((option) => option.id === "high")?.label;
+        expect(highEffortLabel).toContain("(capped to Medium)");
         expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
         expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
         expect(direct).toEqual([]);

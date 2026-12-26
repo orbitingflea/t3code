@@ -118,7 +118,7 @@ export const makeClaudeLoginSource = Effect.fn("makeClaudeLoginSource")(function
       settings,
       environment,
       cwd,
-      direct && includeStatus,
+      direct ? includeStatus : includeStatus === true ? "settingsOnly" : false,
     );
     const credits = Result.isSuccess(viaSource)
       ? Option.map(viaSource.success, (usage) => usage.resetCredits)

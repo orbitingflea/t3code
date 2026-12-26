@@ -656,8 +656,11 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
   const changeAgent = (enabled: boolean) =>
     lock.withPermit(
       Effect.gen(function* () {
-        wantsAgent = enabled;
-        if (enabled && ready?.agentDevice) return { ...ready, agentDevice: ready.agentDevice };
+        if (enabled && ready?.agentDevice) {
+          wantsAgent = true;
+          return { ...ready, agentDevice: ready.agentDevice };
+        }
+        if (!enabled) wantsAgent = false;
         if (!enabled && !ready?.agentDevice) return null;
         ready = null;
         reconnectScope = null;
@@ -665,14 +668,17 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         connectionScope = null;
         if (previousScope) yield* Scope.close(previousScope, Exit.void);
         if (!enabled) yield* provide(bootstrap(config, owner, "stop-agent"));
+        wantsAgent = enabled;
         return yield* connect().pipe(
           Effect.onError(() =>
             Effect.gen(function* () {
               const failedScope = connectionScope;
               connectionScope = null;
               if (failedScope) yield* Scope.close(failedScope, Exit.void);
-              if (enabled)
+              if (enabled) {
+                wantsAgent = false;
                 yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);
+              }
             }),
           ),
         );

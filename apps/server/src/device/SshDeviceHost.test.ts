@@ -170,6 +170,10 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect(forwards).toBe(0);
     expect(modes.at(-1)).toBe("stop-agent");
     expect(yield* host.current).toBeNull();
+    // A failed agent start must not keep later plain ensureReady calls on agent-start.
+    yield* host.ensureReady(() => Effect.void);
+    expect(modes.at(-1)).toBe("start");
+    expect(forwards).toBe(1);
     rejectConfig = false;
     yield* host.ensureAgentReady(() => Effect.void);
     yield* host.platformAvailability("ios");
