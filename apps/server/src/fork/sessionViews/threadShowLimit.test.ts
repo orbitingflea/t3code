@@ -348,10 +348,19 @@ it("validates --limit and --run-id flag combinations cleanly", () => {
       runId: undefined,
       ...overrides,
     });
-  assert.isNotNull(check({ limit: Option.some(50) }));
-  assert.isNotNull(check({ all: true, afterPosition: Option.some(-1), limit: Option.some(50) }));
-  assert.isNotNull(check({ limit: Option.some(50), itemId: "item-1" }));
-  assert.isNotNull(check({ itemId: "item-1", runId: "run-1" }));
+  assert.strictEqual(check({ limit: Option.some(50) }), "--limit requires --after-position.");
+  assert.strictEqual(
+    check({ all: true, afterPosition: Option.some(-1), limit: Option.some(50) }),
+    "--limit cannot be combined with --all or --item-id.",
+  );
+  assert.strictEqual(
+    check({ limit: Option.some(50), itemId: "item-1" }),
+    "--limit cannot be combined with --all or --item-id.",
+  );
+  assert.strictEqual(
+    check({ itemId: "item-1", runId: "run-1" }),
+    "--item-id cannot be combined with --all, --after-position, or --run-id.",
+  );
   assert.isNull(check({ afterPosition: Option.some(-1), limit: Option.some(50), runId: "run-1" }));
 });
 

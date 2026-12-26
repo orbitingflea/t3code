@@ -202,10 +202,6 @@ const checkBaseWorkerEligibility = Effect.fnUntraced(function* (
   now: DateTime.Utc,
   idleDays: number,
 ) {
-  if ((yield* getPrunedWorkerRecord(sql, threadId)) !== null) {
-    return { idle: false, eligible: false };
-  }
-
   const idleState = yield* readThreadIdleState(sql, threadId, now, idleDays);
   if (!idleState.idle) {
     return { idle: false, eligible: false };
@@ -318,6 +314,7 @@ const canPruneWorkerInTransaction = Effect.fnUntraced(function* (
   verifiedTargets?: VerifiedPruneTargets,
 ) {
   if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) return false;
+  if ((yield* getPrunedWorkerRecord(sql, threadId)) !== null) return false;
   const base = yield* checkBaseWorkerEligibility(sql, threadId, now, idleDays);
   if (!base.eligible) return false;
   if (yield* hasLiveUnsealedDescendant(sql, threadId)) return false;

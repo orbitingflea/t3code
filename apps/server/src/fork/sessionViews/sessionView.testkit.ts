@@ -24,46 +24,41 @@ export const makeSessionViewAppThread = (input: {
   readonly rootThreadId?: ThreadId;
   readonly createdBy?: "user" | "agent";
   readonly delegatedFrom?: OrchestrationV2AppThread["delegatedFrom"];
-  readonly now?: DateTime.Utc;
-}): OrchestrationV2AppThread => {
-  const timestamp = input.now ?? SESSION_VIEW_TEST_NOW;
-  return {
-    createdBy: input.createdBy ?? "user",
-    creationSource: input.createdBy === "agent" ? "mcp" : "web",
-    id: input.id,
-    projectId: input.projectId ?? ProjectId.make("project:session-views"),
-    title: `Thread ${input.id}`,
-    providerInstanceId: SESSION_VIEW_TEST_INSTANCE_ID,
-    modelSelection: SESSION_VIEW_TEST_MODEL_SELECTION,
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    activeProviderThreadId: null,
-    lineage: {
-      parentThreadId: input.parentThreadId ?? null,
-      relationshipToParent: input.relationshipToParent ?? null,
-      rootThreadId: input.rootThreadId ?? input.id,
-    },
-    forkedFrom: null,
-    ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-    ...(input.tags === undefined ? {} : { tags: input.tags }),
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-    deletedAt: null,
-  };
-};
+}): OrchestrationV2AppThread => ({
+  createdBy: input.createdBy ?? "user",
+  creationSource: input.createdBy === "agent" ? "mcp" : "web",
+  id: input.id,
+  projectId: input.projectId ?? ProjectId.make("project:session-views"),
+  title: `Thread ${input.id}`,
+  providerInstanceId: SESSION_VIEW_TEST_INSTANCE_ID,
+  modelSelection: SESSION_VIEW_TEST_MODEL_SELECTION,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: {
+    parentThreadId: input.parentThreadId ?? null,
+    relationshipToParent: input.relationshipToParent ?? null,
+    rootThreadId: input.rootThreadId ?? input.id,
+  },
+  forkedFrom: null,
+  ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+  ...(input.tags === undefined ? {} : { tags: input.tags }),
+  createdAt: SESSION_VIEW_TEST_NOW,
+  updatedAt: SESSION_VIEW_TEST_NOW,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
+});
 
 export const makeSessionViewBaseTurnItem = (
   threadId: ThreadId,
   runId: RunId,
   ordinal: number,
   id: string,
-  now: DateTime.Utc = SESSION_VIEW_TEST_NOW,
 ) => ({
   id: TurnItemId.make(id),
   threadId,
@@ -76,9 +71,9 @@ export const makeSessionViewBaseTurnItem = (
   ordinal,
   status: "completed" as const,
   title: null,
-  startedAt: now,
-  completedAt: now,
-  updatedAt: now,
+  startedAt: SESSION_VIEW_TEST_NOW,
+  completedAt: SESSION_VIEW_TEST_NOW,
+  updatedAt: SESSION_VIEW_TEST_NOW,
 });
 
 export const makeSessionViewReadPage = (
