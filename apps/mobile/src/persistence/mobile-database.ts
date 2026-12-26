@@ -273,14 +273,16 @@ const makeLazy = Effect.gen(function* () {
                 await transaction.runAsync(
                   `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
                  AND cache_key IN (
+                   -- Rank metadata so the time index doesn't send SQLite back to large payload rows.
+                   WITH sizes AS MATERIALIZED (
+                     SELECT cache_key, updated_at, octet_length(payload) AS bytes
+                     FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
+                   )
                    SELECT cache_key FROM (
                      SELECT cache_key, updated_at,
                        ROW_NUMBER() OVER (ORDER BY updated_at DESC, cache_key) AS position,
-                       -- octet_length counts UTF-8 bytes without copying each diff like CAST(payload AS BLOB).
-                       SUM(octet_length(payload)) OVER (
-                         ORDER BY updated_at DESC, cache_key
-                       ) AS total_bytes
-                     FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
+                       SUM(bytes) OVER (ORDER BY updated_at DESC, cache_key) AS total_bytes
+                     FROM sizes
                    ) WHERE position > 256 OR total_bytes > 33554432 OR updated_at < ?
                  )`,
                   environmentId,
