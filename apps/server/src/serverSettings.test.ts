@@ -1306,6 +1306,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
       assert.equal(clearedUrl.sourceControlHosts["bitbucket-data-center"]?.accessToken, "");
 
+      const openCodePassword = (settings: ServerSettings) =>
+        (settings.providerInstances[openCode]?.config as { serverPassword?: unknown } | undefined)
+          ?.serverPassword;
+      yield* service.updateSettings({
+        providerInstances: {
+          [openCode]: {
+            driver: ProviderDriverKind.make("opencode"),
+            config: { serverUrl: "", serverPassword: "local-password" },
+          },
+        },
+      });
+      const stayedLocal = yield* service.updateSettings({
+        providerInstances: {
+          [openCode]: {
+            driver: ProviderDriverKind.make("opencode"),
+            config: { binaryPath: "/opt/opencode", serverPassword: SECRET_REDACTED },
+          },
+        },
+      });
+      assert.equal(openCodePassword(stayedLocal), "local-password");
+      for (const initialConfig of [
+        { serverUrl: "", serverPassword: "local-password" },
+        { serverPassword: "local-password" },
+      ]) {
+        yield* service.updateSettings({
+          providerInstances: {
+            [openCode]: { driver: ProviderDriverKind.make("opencode"), config: initialConfig },
+          },
+        });
+        const externalLiteral = yield* service.updateSettings({
+          providerInstances: {
+            [openCode]: {
+              driver: ProviderDriverKind.make("opencode"),
+              config: { serverUrl: elsewhere.serverUrl, serverPassword: SECRET_REDACTED },
+            },
+          },
+        });
+        assert.equal(openCodePassword(externalLiteral), "");
+      }
+      for (const initialConfig of [
+        { serverUrl: "", serverPassword: reference },
+        { serverPassword: reference },
+      ]) {
+        yield* service.updateSettings({
+          providerInstances: {
+            [openCode]: { driver: ProviderDriverKind.make("opencode"), config: initialConfig },
+          },
+        });
+        const externalReference = yield* service.updateSettings({
+          providerInstances: {
+            [openCode]: {
+              driver: ProviderDriverKind.make("opencode"),
+              config: { serverUrl: elsewhere.serverUrl, serverPassword: reference },
+            },
+          },
+        });
+        assert.equal(openCodePassword(externalReference), "");
+      }
+      yield* service.updateSettings({
+        providerInstances: {
+          [openCode]: {
+            driver: ProviderDriverKind.make("opencode"),
+            config: { serverUrl: saved.serverUrl, serverPassword: "external-password" },
+          },
+        },
+      });
+      const returnedToLocal = yield* service.updateSettings({
+        providerInstances: {
+          [openCode]: {
+            driver: ProviderDriverKind.make("opencode"),
+            config: { serverPassword: SECRET_REDACTED },
+          },
+        },
+      });
+      assert.equal(openCodePassword(returnedToLocal), "");
+
       // The settings form sends only changed fields, omitting accessToken when serverUrl changes.
       yield* service.updateSettings({
         sourceControlHosts: {
