@@ -738,9 +738,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   let requestedAgentScan = 1;
   let completedAgentScan = 0;
 
-  const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
-    pids: ReadonlyArray<number>,
-  ) {
+  // Routine polling helper; shares on-demand scan spans instead of tracing every poll tick.
+  const readAgentThreads = Effect.fnUntraced(function* (pids: ReadonlyArray<number>) {
     const cached = yield* Ref.get(agentThreadsRef);
     const unread = pids.filter((pid) => !cached.has(pid));
     const launcherPid = unread.length === 0 ? undefined : yield* processLauncher.currentPid;
@@ -976,7 +975,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return next;
   });
 
-  const withAgentOwners = Effect.fn("PortDiscovery.withAgentOwners")(function* (
+  // Routine polling helper; shares on-demand scan spans instead of tracing every poll tick.
+  const withAgentOwners = Effect.fnUntraced(function* (
     terminalOwners: ReadonlyMap<number, ServerOwner>,
     pids: ReadonlyArray<number>,
     request: number,
@@ -1087,7 +1087,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return budget <= 0 && owners.size < inodes.size && !lsofMissing ? null : owners;
   });
 
-  const scanProcListeners = Effect.fn("PortDiscovery.scanProcListeners")(function* (
+  // Routine polling helper; shares on-demand scan spans instead of tracing every poll tick.
+  const scanProcListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
   ) {
     if (hostPlatform !== "linux") return null;
@@ -1573,8 +1574,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       ),
   );
 
+  // Called per terminal on every subprocess poll tick; callers own any enclosing span.
   const registerTerminalProcesses: PortDiscovery["Service"]["registerTerminalProcesses"] =
-    Effect.fn("PortDiscovery.registerTerminalProcesses")(function* (input) {
+    Effect.fnUntraced(function* (input) {
       const owner = {
         threadId: ThreadId.make(input.threadId),
         terminalId: input.terminalId,
