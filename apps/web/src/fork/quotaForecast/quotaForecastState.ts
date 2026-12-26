@@ -21,8 +21,9 @@ export function useQuotaForecastHistory(
   environmentId: EnvironmentId | null,
   input: QuotaForecastHistoryQueryKey,
 ) {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   return useEnvironmentQuery(
-    environmentId === null ? null : quotaForecastHistoryAtom({ environmentId, input }),
+    environmentId === null ? null : quotaForecastHistoryAtom(presentations, environmentId, input),
   );
 }
 

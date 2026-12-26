@@ -1,0 +1,311 @@
+import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  QUOTA_FORECAST_WS_METHODS,
+  type GetQuotaForecastHistoryResult,
+} from "@t3tools/contracts/fork/quotaForecast";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../../connection/model.ts";
+import * as EnvironmentRegistry from "../../connection/registry.ts";
+import * as EnvironmentSupervisor from "../../connection/supervisor.ts";
+import type * as RpcSession from "../../rpc/session.ts";
+import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
+import { EnvironmentQueryStore } from "../../state/queryPersistence.ts";
+import { awaitAtomResult } from "../../state/runtime.ts";
+import { createQuotaForecastQueries } from "./quotaForecastQueries.ts";
+
+const ENV_ID = EnvironmentId.make("env-forecast");
+const QUERY_INPUT = { lookbackSeconds: 172_800, stepSeconds: 1_800 } as const;
+const NOW_MS = Date.parse("2030-06-15T12:00:00.000Z");
+const NOW_SECONDS = NOW_MS / 1000;
+
+function connectionState(phase: SupervisorConnectionState["phase"]): SupervisorConnectionState {
+  return {
+    ...AVAILABLE_CONNECTION_STATE,
+    desired: true,
+    network: phase === "offline" ? "offline" : "online",
+    phase,
+    attempt: 1,
+    generation: 1,
+  };
+}
+
+function makePresentations(
+  usageLimitSources: Readonly<
+    Record<string, { readonly kind: string; readonly url: string; readonly enabled: boolean }>
+  >,
+) {
+  const presentation = {
+    entry: { target: { _tag: "PrimaryConnectionTarget", label: "Forecast Env" } },
+    connection: { phase: "connected" },
+    serverConfig: {
+      providers: [],
+      settings: { usageLimitSources },
+    },
+    refusedRouteIds: [],
+  } as unknown as EnvironmentPresentationWithProviders;
+  return new Map<EnvironmentId, EnvironmentPresentationWithProviders>([[ENV_ID, presentation]]);
+}
+
+function makeHarness(
+  getHistory: () => Effect.Effect<GetQuotaForecastHistoryResult>,
+  records: Map<string, string>,
+  phase: SupervisorConnectionState["phase"] = "connected",
+) {
+  return Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const saved = yield* Queue.unbounded<string>();
+    const supervisorState = yield* SubscriptionRef.make(connectionState(phase));
+    const session = {
+      client: {
+        [QUOTA_FORECAST_WS_METHODS.getHistory]: () => getHistory(),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const supervisorSession = yield* SubscriptionRef.make(
+      phase === "connected" ? Option.some(session) : Option.none(),
+    );
+    const streamGeneration = yield* SubscriptionRef.make(0);
+    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+      target: new PrimaryConnectionTarget({
+        environmentId: ENV_ID,
+        label: "Forecast Env",
+        httpBaseUrl: "https://forecast.example.test",
+        wsBaseUrl: "wss://forecast.example.test",
+      }),
+      state: supervisorState,
+      session: supervisorSession,
+      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+      connect: Effect.void,
+      disconnect: Effect.void,
+      retryNow: Effect.void,
+    } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+      Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+      _id,
+      stream,
+    ) =>
+      SubscriptionRef.changes(streamGeneration).pipe(
+        Stream.switchMap(() =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        ),
+      );
+    const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+      run,
+      followStream,
+      stateChanges: () => SubscriptionRef.changes(supervisorState),
+    } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    const storeService = {
+      load: (environmentId: EnvironmentId, key: string) =>
+        Effect.sync(() => Option.fromUndefinedOr(records.get(`${environmentId}:${key}`))),
+      save: (environmentId: EnvironmentId, key: string, payload: string) =>
+        Effect.sync(() => {
+          records.set(`${environmentId}:${key}`, payload);
+        }).pipe(Effect.andThen(Queue.offer(saved, key))),
+    };
+    const runtime = Atom.runtime(
+      Layer.mergeAll(
+        Layer.succeed(Clock.Clock, clock),
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Layer.succeed(EnvironmentQueryStore, storeService),
+      ),
+    );
+    const presentationsAtom = Atom.make(
+      new Map<EnvironmentId, EnvironmentPresentationWithProviders>(),
+    );
+    const queries = createQuotaForecastQueries(runtime, presentationsAtom);
+    return { queries, saved };
+  });
+}
+
+describe("quotaForecastQueries", () => {
+  it.effect(
+    "overwrites persisted nonempty history on a successful empty response without clobbering on source errors",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const presentations = makePresentations({
+          "pool-1": { kind: "pool", url: "http://pool-1.test", enabled: true },
+        });
+        const nonempty: GetQuotaForecastHistoryResult = {
+          now: NOW_SECONDS,
+          sources: [
+            {
+              sourceId: UsageLimitSourceId.make("pool-1"),
+              label: "Pool 1",
+              truncated: false,
+              points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+            },
+          ],
+        };
+        const errored: GetQuotaForecastHistoryResult = {
+          now: NOW_SECONDS,
+          sources: [
+            {
+              sourceId: UsageLimitSourceId.make("pool-1"),
+              label: "Pool 1",
+              truncated: false,
+              points: [],
+              error: "Pool unreachable",
+            },
+          ],
+        };
+        const empty: GetQuotaForecastHistoryResult = {
+          now: NOW_SECONDS,
+          sources: [
+            {
+              sourceId: UsageLimitSourceId.make("pool-1"),
+              label: "Pool 1",
+              truncated: false,
+              points: [],
+            },
+          ],
+        };
+        const responses = [nonempty, errored, empty];
+        let calls = 0;
+        const records = new Map<string, string>();
+
+        const online = yield* makeHarness(
+          () => Effect.sync(() => responses[calls++]!),
+          records,
+          "connected",
+        );
+        const registry = AtomRegistry.make();
+        try {
+          const atom = online.queries.historyAtom(presentations, ENV_ID, QUERY_INPUT);
+          expect(yield* awaitAtomResult(registry, atom)).toEqual(nonempty);
+          yield* Queue.take(online.saved);
+
+          expect(yield* awaitAtomResult(registry, atom, { refresh: true })).toEqual(errored);
+          const offlineAfterError = yield* makeHarness(
+            () => Effect.die("unexpected RPC"),
+            records,
+            "offline",
+          );
+          const offlineErrorRegistry = AtomRegistry.make();
+          try {
+            const restored = yield* awaitAtomResult(
+              offlineErrorRegistry,
+              offlineAfterError.queries.historyAtom(presentations, ENV_ID, QUERY_INPUT),
+            );
+            expect(restored.sources[0]?.points).toHaveLength(1);
+          } finally {
+            offlineErrorRegistry.dispose();
+          }
+
+          expect(yield* awaitAtomResult(registry, atom, { refresh: true })).toEqual(empty);
+          yield* Queue.take(online.saved);
+        } finally {
+          registry.dispose();
+        }
+
+        const offline = yield* makeHarness(() => Effect.die("unexpected RPC"), records, "offline");
+        const offlineRegistry = AtomRegistry.make();
+        try {
+          const atom = offline.queries.historyAtom(presentations, ENV_ID, QUERY_INPUT);
+          const restored = yield* awaitAtomResult(offlineRegistry, atom);
+          expect(restored.sources[0]?.points).toEqual([]);
+        } finally {
+          offlineRegistry.dispose();
+        }
+      }),
+  );
+
+  it.effect(
+    "scopes the history cache to configured enabled pool sources and ignores non-pool edits or key order",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const twoPools = makePresentations({
+          "pool-a": { kind: "pool", url: "http://pool-a.test", enabled: true },
+          "pool-b": { kind: "pool", url: "http://pool-b.test", enabled: true },
+        });
+        const reorderedWithNonPool = makePresentations({
+          "pool-b": { kind: "pool", url: "http://pool-b.test", enabled: true },
+          "hub-1": { kind: "cliproxy", url: "http://hub.test", enabled: true },
+          "pool-a": { kind: "pool", url: "http://pool-a.test", enabled: true },
+        });
+        const replacedPool = makePresentations({
+          "pool-b": { kind: "pool", url: "http://pool-b.test", enabled: true },
+          "pool-c": { kind: "pool", url: "http://pool-c.test", enabled: true },
+        });
+        const urlChangedPool = makePresentations({
+          "pool-b": { kind: "pool", url: "http://pool-b.test", enabled: true },
+          "pool-c": { kind: "pool", url: "http://pool-c-v2.test", enabled: true },
+        });
+
+        let calls = 0;
+        const records = new Map<string, string>();
+        const online = yield* makeHarness(
+          () =>
+            Effect.sync((): GetQuotaForecastHistoryResult => {
+              calls += 1;
+              return {
+                now: NOW_SECONDS,
+                sources: [
+                  {
+                    sourceId: UsageLimitSourceId.make(`call-${calls}`),
+                    label: `Call ${calls}`,
+                    truncated: false,
+                    points: [],
+                  },
+                ],
+              };
+            }),
+          records,
+          "connected",
+        );
+
+        const registry = AtomRegistry.make();
+        try {
+          const first = yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(twoPools, ENV_ID, QUERY_INPUT),
+          );
+          yield* Queue.take(online.saved);
+          expect(first.sources[0]?.label).toBe("Call 1");
+
+          const same = yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(reorderedWithNonPool, ENV_ID, QUERY_INPUT),
+          );
+          expect(same.sources[0]?.label).toBe("Call 1");
+          expect(calls).toBe(1);
+
+          const afterReplace = yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(replacedPool, ENV_ID, QUERY_INPUT),
+          );
+          yield* Queue.take(online.saved);
+          expect(afterReplace.sources[0]?.label).toBe("Call 2");
+          expect(calls).toBe(2);
+
+          const afterUrlEdit = yield* awaitAtomResult(
+            registry,
+            online.queries.historyAtom(urlChangedPool, ENV_ID, QUERY_INPUT),
+          );
+          yield* Queue.take(online.saved);
+          expect(afterUrlEdit.sources[0]?.label).toBe("Call 3");
+          expect(calls).toBe(3);
+        } finally {
+          registry.dispose();
+        }
+      }),
+  );
+});
