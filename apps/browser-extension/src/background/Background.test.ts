@@ -229,7 +229,7 @@ const makeFakeBrowser = () => {
       sendCommand: notFaked("debugger.sendCommand"),
       onEvent: makeEvent<[unknown, string, unknown]>(),
       onDetach: makeEvent<[unknown, string]>(),
-    },
+    } as NonNullable<WebExtensionApi["debugger"]>,
     declarativeNetRequest: {
       updateSessionRules: (_options: object) => Promise.resolve(),
       getSessionRules: () => Promise.resolve([]),
@@ -393,7 +393,7 @@ const request = (
   socket: FakeWebSocket,
   fields: {
     readonly threadId: string;
-    readonly operation: "open" | "navigate" | "close" | "handoff";
+    readonly operation: "open" | "navigate" | "close" | "handoff" | "click" | "waitFor";
     readonly input: unknown;
     readonly tabId?: string;
     readonly autoAllowOrigins?: boolean;
@@ -1211,4 +1211,78 @@ it.effect(
       ]);
       assert.strictEqual(laterRecovery.data.get("client-id"), "ext-saved-id");
     }),
+);
+
+it.effect("surfaces element and waitFor timeout reasons before execute's outer timeout wins", () =>
+  Effect.gen(function* () {
+    const browser = makeFakeBrowser();
+    const probed = yield* Queue.unbounded<string>();
+    const debuggerApi: NonNullable<WebExtensionApi["debugger"]> = {
+      ...browser.api.debugger,
+      attach: () => Promise.resolve(),
+      detach: () => Promise.resolve(),
+      sendCommand: (_target, method, params) => {
+        if (method === "Runtime.evaluate") {
+          const expression = (params as { readonly expression?: string } | undefined)?.expression;
+          if (expression?.includes('"kind":"locate"')) {
+            Queue.offerUnsafe(probed, "locate");
+            return Promise.resolve({
+              result: {
+                value: {
+                  ok: false,
+                  failure: "not-found",
+                  message: "No element matched.",
+                },
+              },
+            });
+          }
+          if (expression?.includes('"kind":"waitFor"')) {
+            Queue.offerUnsafe(probed, "waitFor");
+            return Promise.resolve({ result: { value: { ok: true, matched: false } } });
+          }
+          return Promise.resolve({ result: { value: null } });
+        }
+        return Promise.resolve({});
+      },
+    };
+    const worker = yield* startWorkerIn(
+      { ...browser, api: { ...browser.api, debugger: debuggerApi } },
+      Storage.layerSessionMemory,
+    );
+    const { socket } = yield* pairAndConnect(worker);
+    const tabId = yield* openTab(socket, "thread-a", "https://example.com/");
+
+    const clickId = request(socket, {
+      threadId: "thread-a",
+      tabId,
+      operation: "click",
+      input: { selector: ".missing" },
+    });
+    assert.strictEqual(yield* Queue.take(probed), "locate");
+    yield* TestClock.adjust("15 seconds");
+    const clicked = yield* responseTo(socket, clickId);
+    assert.isFalse(clicked.ok);
+    assert.deepStrictEqual(clicked.error, {
+      _tag: "PreviewAutomationTimeoutError",
+      message: "No such element appeared in time.",
+      detail: { timeoutMs: 15_000, reason: "No such element appeared in time." },
+    });
+
+    yield* Queue.clear(probed);
+    const waitId = request(socket, {
+      threadId: "thread-a",
+      tabId,
+      operation: "waitFor",
+      input: { selector: ".missing" },
+    });
+    assert.strictEqual(yield* Queue.take(probed), "waitFor");
+    yield* TestClock.adjust("15 seconds");
+    const waited = yield* responseTo(socket, waitId);
+    assert.isFalse(waited.ok);
+    assert.deepStrictEqual(waited.error, {
+      _tag: "PreviewAutomationTimeoutError",
+      message: "The page did not reach that state in time.",
+      detail: { timeoutMs: 15_000, reason: "The page did not reach that state in time." },
+    });
+  }),
 );

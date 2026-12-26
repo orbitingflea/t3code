@@ -228,7 +228,7 @@ it.effect.each([
   {
     clientId: "ext-browser",
     external: true,
-    detail: { reason: "No such element appeared in time." },
+    detail: { timeoutMs: 15_000, reason: "No such element appeared in time." },
     message: "No such element appeared in time.",
     expectedReason: "No such element appeared in time.",
   },

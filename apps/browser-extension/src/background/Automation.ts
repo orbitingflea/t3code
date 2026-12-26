@@ -1043,22 +1043,52 @@ export const layer = Layer.effect(
       Effect.forkScoped,
     );
 
+    const actionTimeoutMs = (
+      requestedMs: number | undefined,
+      requestTimeoutMs: number,
+      deadlineMs: number,
+    ) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          const reportedMs = Math.min(requestedMs ?? DEFAULT_ACTION_TIMEOUT_MS, requestTimeoutMs);
+          // Leave headroom before execute's outer timeout so the inner reason wins.
+          const headroom = Math.min(100, Math.floor(requestTimeoutMs / 10));
+          const remaining = Math.max(1, deadlineMs - now - headroom);
+          return { waitMs: Math.min(reportedMs, remaining), reportedMs };
+        }),
+      );
+
+    const actionTimeoutFailure = (reason: string, timeoutMs: number) =>
+      new AutomationFailure({
+        tag: "PreviewAutomationTimeoutError",
+        message: reason,
+        detail: { timeoutMs, reason },
+      });
+
     /** An element's centre, waiting as a person would for a page that is still drawing it. */
-    const locate = (page: PageTarget, target: ElementTarget, timeoutMs: number | undefined) =>
-      engine.run(page, { kind: "locate", target }).pipe(
+    // Untraced: one step of a request that has its own span.
+    const locate = Effect.fnUntraced(function* (
+      page: PageTarget,
+      target: ElementTarget,
+      timeoutMs: number | undefined,
+      requestTimeoutMs: number,
+      deadlineMs: number,
+    ) {
+      const { waitMs, reportedMs } = yield* actionTimeoutMs(
+        timeoutMs,
+        requestTimeoutMs,
+        deadlineMs,
+      );
+      const found = yield* engine.run(page, { kind: "locate", target }).pipe(
         Effect.retry({ schedule: POLL, while: isNotFound }),
         Effect.timeoutOrElse({
-          duration: timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
+          duration: waitMs,
           orElse: () =>
-            Effect.fail(
-              new AutomationFailure({
-                tag: "PreviewAutomationTimeoutError",
-                message: "No such element appeared in time.",
-              }),
-            ),
+            Effect.fail(actionTimeoutFailure("No such element appeared in time.", reportedMs)),
         }),
-        Effect.map((found) => ({ x: found.x ?? 0, y: found.y ?? 0 })),
       );
+      return { x: found.x ?? 0, y: found.y ?? 0 };
+    });
 
     const point = (
       page: PageTarget,
@@ -1067,15 +1097,18 @@ export const layer = Layer.effect(
         readonly y?: number | undefined;
         readonly timeoutMs?: number | undefined;
       },
+      requestTimeoutMs: number,
+      deadlineMs: number,
     ) =>
       input.x !== undefined && input.y !== undefined
         ? Effect.succeed({ x: input.x, y: input.y })
-        : locate(page, input, input.timeoutMs);
+        : locate(page, input, input.timeoutMs, requestTimeoutMs, deadlineMs);
 
     const act = Effect.fnUntraced(function* (
       request: PreviewAutomationRequest,
       tab: AgentTab,
       page: PageTarget,
+      deadlineMs: number,
     ): Effect.fn.Return<{ readonly result: unknown; readonly url?: string }, AutomationFailure> {
       // Untraced: the last step of a request that has its own span.
       const acted = Effect.fnUntraced(function* (tab: AgentTab, result: object = {}) {
@@ -1112,7 +1145,7 @@ export const layer = Layer.effect(
         }
         case "click": {
           const input = yield* inputs.click(request.input);
-          const at = yield* point(page, input);
+          const at = yield* point(page, input, request.timeoutMs, deadlineMs);
           yield* unseen(
             browserTabId,
             engine.pointer(page, {
@@ -1126,7 +1159,7 @@ export const layer = Layer.effect(
         }
         case "hover": {
           const input = yield* inputs.hover(request.input);
-          const at = yield* point(page, input);
+          const at = yield* point(page, input, request.timeoutMs, deadlineMs);
           yield* unseen(
             browserTabId,
             engine.pointer(page, { action: "hover", ...at, button: "left", clickCount: 0 }),
@@ -1136,7 +1169,8 @@ export const layer = Layer.effect(
         case "type": {
           const input = yield* inputs.type(request.input);
           const { target } = elementTarget(input);
-          if (target !== undefined) yield* locate(page, target, input.timeoutMs);
+          if (target !== undefined)
+            yield* locate(page, target, input.timeoutMs, request.timeoutMs, deadlineMs);
           yield* engine
             .run(page, {
               kind: "focus",
@@ -1183,7 +1217,7 @@ export const layer = Layer.effect(
         case "select": {
           const input = yield* inputs.select(request.input);
           const target = { locator: input.locator, selector: input.selector };
-          yield* locate(page, target, input.timeoutMs);
+          yield* locate(page, target, input.timeoutMs, request.timeoutMs, deadlineMs);
           const chosen = yield* engine.run(page, {
             kind: "select",
             target,
@@ -1200,6 +1234,11 @@ export const layer = Layer.effect(
         }
         case "waitFor": {
           const input = yield* inputs.waitFor(request.input);
+          const { waitMs, reportedMs } = yield* actionTimeoutMs(
+            input.timeoutMs,
+            request.timeoutMs,
+            deadlineMs,
+          );
           yield* engine
             .run(page, {
               kind: "waitFor",
@@ -1216,13 +1255,10 @@ export const layer = Layer.effect(
               ),
               Effect.repeat({ schedule: POLL, until: (matched) => matched }),
               Effect.timeoutOrElse({
-                duration: input.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
+                duration: waitMs,
                 orElse: () =>
                   Effect.fail(
-                    new AutomationFailure({
-                      tag: "PreviewAutomationTimeoutError",
-                      message: "The page did not reach that state in time.",
-                    }),
+                    actionTimeoutFailure("The page did not reach that state in time.", reportedMs),
                   ),
               }),
             );
@@ -1246,6 +1282,7 @@ export const layer = Layer.effect(
     const run = Effect.fnUntraced(function* (
       environment: PairedEnvironment,
       request: PreviewAutomationRequest,
+      deadlineMs: number,
     ): Effect.fn.Return<{ readonly result: unknown; readonly url?: string }, AutomationFailure> {
       if (!engine.operations.includes(request.operation)) {
         return yield* executionFailure(`This browser cannot ${request.operation}.`);
@@ -1289,7 +1326,7 @@ export const layer = Layer.effect(
       }
 
       const { tab, page } = yield* useTab(environment, request);
-      const outcome = yield* working(tab, request, act(request, tab, page));
+      const outcome = yield* working(tab, request, act(request, tab, page, deadlineMs));
       // What was read may be of a page that stopped the tab while this ran.
       yield* unlessStopped(tab.tabId);
       return outcome;
@@ -1297,12 +1334,13 @@ export const layer = Layer.effect(
 
     const execute = Effect.fn("Automation.execute")(
       function* (environmentId: EnvironmentId, request: PreviewAutomationRequest) {
+        const deadlineMs = (yield* Clock.currentTimeMillis) + request.timeoutMs;
         const environment = (yield* state.get).environments.find(
           (paired) => paired.environmentId === environmentId,
         );
         if (environment === undefined) return yield* executionFailure("Not paired.");
         if (!canServe(environment, api)) return yield* executionFailure(CANNOT_SERVE);
-        return yield* run(environment, request);
+        return yield* run(environment, request, deadlineMs);
       },
       (ran, _environmentId, request) =>
         ran.pipe(

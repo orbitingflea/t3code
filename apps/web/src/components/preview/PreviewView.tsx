@@ -359,12 +359,16 @@ export function PreviewView({
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
     if (result._tag === "Success") {
       openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, result.value.tabId));
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
+    } else {
+      // `open` is serial with no AbortSignal, so an interrupt means the RPC session closed.
+      const description = isAtomCommandInterrupted(result)
+        ? gt`The environment is not connected.`
+        : (errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
+          gt`An error occurred.`);
       toastManager.add({
         type: "error",
         title: gt`Unable to open browser`,
-        description: errorDisplayMessage(error, messages) ?? gt`An error occurred.`,
+        description,
       });
     }
     return result._tag === "Success"
