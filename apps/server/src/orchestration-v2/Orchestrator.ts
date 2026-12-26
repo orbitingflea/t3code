@@ -4380,18 +4380,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return;
     }
-    // Until a person sends something, a turn is not offered a message it declined, and an agent's
-    // message does not reach a question the turn waits on.
+    if (
+      message.creationSource === "mcp" &&
+      liveQuestionRequestIds({
+        runtimeRequests: projection.runtimeRequests,
+        providerTurns: [turn],
+      }).length > 0
+    ) {
+      return;
+    }
     const lastSteer = (yield* effectOutbox.lastSteers(threadId, [message.id])).get(message.id);
     if (
       (options?.userStarted !== true || options.userQueued === true) &&
-      ((lastSteer?.request.type === "provider-turn.steer" &&
-        lastSteer.request.providerTurnId === turn.id) ||
-        (message.creationSource === "mcp" &&
-          liveQuestionRequestIds({
-            runtimeRequests: projection.runtimeRequests,
-            providerTurns: [turn],
-          }).length > 0))
+      lastSteer?.request.type === "provider-turn.steer" &&
+      lastSteer.request.providerTurnId === turn.id
     ) {
       return;
     }
