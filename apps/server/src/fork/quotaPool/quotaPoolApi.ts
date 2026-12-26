@@ -1,6 +1,8 @@
-import type {
-  GetQuotaForecastHistoryInput,
-  QuotaForecastHistorySource,
+import {
+  type GetQuotaForecastHistoryInput,
+  type QuotaForecastHistoryPoint,
+  type QuotaForecastHistorySource,
+  QuotaForecastProvider,
 } from "@t3tools/contracts/fork/quotaForecast";
 import {
   type ProviderConsumeResetCreditResult,
@@ -11,6 +13,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -24,6 +27,14 @@ import type { makeCliproxyApi } from "../../usage/cliproxyApi.ts";
 import { PoolHistory, PoolUsage, toHistoryPoints, toSourceAccounts } from "./quotaPoolPayload.ts";
 
 const MAX_RESPONSE_MIB = 4;
+const MAX_RESPONSE_BYTES = MAX_RESPONSE_MIB * 1024 * 1024;
+
+class QuotaPoolResponseLimitError extends Schema.TaggedError<QuotaPoolResponseLimitError>()(
+  "QuotaPoolResponseLimitError",
+  {},
+) {}
+
+type HistoryPayload = Omit<QuotaForecastHistorySource, "sourceId" | "label" | "error">;
 
 interface QuotaPoolSourceTarget {
   readonly url: string;
@@ -45,6 +56,45 @@ const decodeErrorCode = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
 );
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
+const isQuotaPoolResponseLimitError = Schema.is(QuotaPoolResponseLimitError);
+const responseLimitExceeded = () =>
+  new UsageLimitSourceError({
+    detail: `The quota pool response exceeds the ${MAX_RESPONSE_MIB} MiB limit.`,
+  });
+const mapResponseLimitError = <A, R>(
+  effect: Effect.Effect<A, UsageLimitSourceError | QuotaPoolResponseLimitError, R>,
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      QuotaPoolResponseLimitError: () => Effect.fail(responseLimitExceeded()),
+    }),
+  );
+
+function mergeHistoryPayloads(responses: ReadonlyArray<HistoryPayload>): HistoryPayload {
+  const byTs = new Map<number, Map<string, QuotaForecastHistoryPoint["accounts"][number]>>();
+  for (const response of responses) {
+    for (const point of response.points) {
+      let accounts = byTs.get(point.ts);
+      if (!accounts) {
+        accounts = new Map();
+        byTs.set(point.ts, accounts);
+      }
+      for (const account of point.accounts) {
+        accounts.set(`${account.provider}:${account.id}`, account);
+      }
+    }
+  }
+  const intervalSeconds = responses.find((r) => r.intervalSeconds !== undefined)?.intervalSeconds;
+  const retentionDays = responses.find((r) => r.retentionDays !== undefined)?.retentionDays;
+  return {
+    ...(intervalSeconds === undefined ? {} : { intervalSeconds }),
+    ...(retentionDays === undefined ? {} : { retentionDays }),
+    truncated: responses.some((r) => r.truncated),
+    points: [...byTs.entries()]
+      .toSorted((a, b) => a[0] - b[0])
+      .map(([ts, accounts]) => ({ ts, accounts: [...accounts.values()] })),
+  };
+}
 
 function describeFailure(error: unknown, timeout: string): string {
   if (Cause.isTimeoutError(error)) return `The quota pool did not answer within ${timeout}.`;
@@ -143,12 +193,8 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
           response.stream.pipe(
             Stream.mapEffect((chunk) => {
               bytes += chunk.byteLength;
-              return bytes > MAX_RESPONSE_MIB * 1024 * 1024
-                ? Effect.fail(
-                    new UsageLimitSourceError({
-                      detail: `The quota pool response exceeds the ${MAX_RESPONSE_MIB} MiB limit.`,
-                    }),
-                  )
+              return bytes > MAX_RESPONSE_BYTES
+                ? Effect.fail(new QuotaPoolResponseLimitError())
                 : Effect.succeed(chunk);
             }),
             Stream.decodeText(),
@@ -159,7 +205,7 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout(timeout),
         Effect.mapError((error) =>
-          isUsageLimitSourceError(error)
+          isUsageLimitSourceError(error) || isQuotaPoolResponseLimitError(error)
             ? error
             : new UsageLimitSourceError({ detail: describeFailure(error, timeout) }),
         ),
@@ -178,7 +224,7 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
   const readAccounts = Effect.fn("QuotaPoolApi.readAccounts")(function* (
     target: QuotaPoolSourceTarget,
   ) {
-    const { text } = yield* send(target, "v1/usage");
+    const { text } = yield* send(target, "v1/usage").pipe(mapResponseLimitError);
     const usage = yield* decodeUsage(text).pipe(Effect.catch(unexpected("usage")));
     return toSourceAccounts(usage, DateTime.formatIso(yield* DateTime.now));
   });
@@ -197,7 +243,7 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
       target,
       `v1/accounts/${encodeURIComponent(accountId)}/reset-credits/consume`,
       creditId ? { credit_id: creditId } : {},
-    );
+    ).pipe(mapResponseLimitError);
     if (status < 200 || status >= 300) {
       const code = Option.getOrUndefined(decodeErrorCode(text))?.error ?? "";
       return yield* new UsageLimitSourceError({
@@ -217,13 +263,10 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
       : { outcome };
   });
 
-  const readHistory = Effect.fn("QuotaPoolApi.readHistory")(function* (
+  const fetchHistory = Effect.fn("QuotaPoolApi.fetchHistory")(function* (
     target: QuotaPoolSourceTarget,
     query: GetQuotaForecastHistoryInput,
-  ): Effect.fn.Return<
-    Omit<QuotaForecastHistorySource, "sourceId" | "label" | "error">,
-    UsageLimitSourceError
-  > {
+  ): Effect.fn.Return<HistoryPayload, UsageLimitSourceError | QuotaPoolResponseLimitError> {
     const params = UrlParams.toString({
       since: query.since,
       until: query.until,
@@ -239,6 +282,68 @@ export const makeQuotaPoolApi = Effect.gen(function* () {
       truncated: history.truncated === true,
       points: toHistoryPoints(history),
     };
+  });
+
+  const readHistoryByProvider = Effect.fn("QuotaPoolApi.readHistoryByProvider")(function* (
+    target: QuotaPoolSourceTarget,
+    query: GetQuotaForecastHistoryInput,
+  ): Effect.fn.Return<
+    Omit<QuotaForecastHistorySource, "sourceId" | "label">,
+    UsageLimitSourceError
+  > {
+    const results = yield* Effect.forEach(
+      QuotaForecastProvider.literals,
+      (provider) =>
+        fetchHistory(target, { ...query, provider }).pipe(
+          mapResponseLimitError,
+          Effect.result,
+          Effect.map((result) => ({ provider, result })),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const successes: HistoryPayload[] = [];
+    const failures: Array<{ readonly provider: QuotaForecastProvider; readonly detail: string }> =
+      [];
+    for (const entry of results) {
+      if (Result.isSuccess(entry.result)) {
+        successes.push(entry.result.success);
+      } else {
+        failures.push({ provider: entry.provider, detail: entry.result.failure.detail });
+      }
+    }
+    if (successes.length === 0) {
+      const details = new Set(failures.map((failure) => failure.detail));
+      return yield* new UsageLimitSourceError({
+        detail:
+          details.size === 1
+            ? failures[0]!.detail
+            : failures.map((failure) => `${failure.provider}: ${failure.detail}`).join("; "),
+      });
+    }
+    const merged = mergeHistoryPayloads(successes);
+    return failures.length === 0
+      ? merged
+      : {
+          ...merged,
+          error: failures.map((failure) => `${failure.provider}: ${failure.detail}`).join("; "),
+        };
+  });
+
+  const readHistory = Effect.fn("QuotaPoolApi.readHistory")(function* (
+    target: QuotaPoolSourceTarget,
+    query: GetQuotaForecastHistoryInput,
+  ): Effect.fn.Return<
+    Omit<QuotaForecastHistorySource, "sourceId" | "label">,
+    UsageLimitSourceError
+  > {
+    if (query.provider !== undefined) {
+      return yield* fetchHistory(target, query).pipe(mapResponseLimitError);
+    }
+    return yield* fetchHistory(target, query).pipe(
+      Effect.catchTags({
+        QuotaPoolResponseLimitError: () => readHistoryByProvider(target, query),
+      }),
+    );
   });
 
   return { readAccounts, consumeResetCredit, readHistory };
