@@ -4,6 +4,7 @@ import {
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -30,6 +31,10 @@ import {
 import { readEnvironmentSettings } from "../hooks/useSettings";
 import { draftModelSelectionApplies } from "../lib/chatThreadActions";
 import { draftSendGroup } from "../lib/draftThreadGroup";
+import {
+  NO_PROVIDER_MODEL_SELECTION,
+  resolveProjectDefaultProviderModelSelection,
+} from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject } from "../state/entities";
 import { readEnvironmentProviders } from "../state/environments";
@@ -137,7 +142,7 @@ export function resolveForkProviderModelSelection(input: {
     | undefined;
   readonly threadModelSelection?: ModelSelection | null | undefined;
   readonly threadProviderInstanceId?: ProviderInstanceId | null | undefined;
-  readonly fallbackInstanceId?: ProviderInstanceId | null | undefined;
+  readonly fallbackModelSelection?: ModelSelection | null | undefined;
   readonly threadStarted: boolean;
   readonly lockedProvider?: ProviderDriverKind | null | undefined;
 }) {
@@ -146,22 +151,44 @@ export function resolveForkProviderModelSelection(input: {
     input.projectId,
     input.project,
   ).settings;
+  const fallbackModelSelection =
+    input.fallbackModelSelection &&
+    input.fallbackModelSelection.instanceId !== NO_PROVIDER_MODEL_SELECTION.instanceId
+      ? input.fallbackModelSelection
+      : null;
+  const threadModelSelection =
+    input.threadModelSelection && !input.threadStarted
+      ? resolveUnstartedThreadModelSelection(
+          {
+            modelSelection: input.threadModelSelection,
+            latestRun: null,
+            itemCount: 0,
+            runtime: null,
+          },
+          input.providers,
+          () =>
+            resolveProjectDefaultProviderModelSelection(
+              input.providers.filter((provider) => provider.installed),
+              input.settings,
+              input.projectId,
+            ),
+        )
+      : (input.threadModelSelection ?? fallbackModelSelection);
   const resolved = resolveComposerProviderModel({
     providerStatuses: input.providers,
     settings: input.settings,
     activeProjectId: input.projectId,
     draftModelState: input.draftModelState,
-    threadModelSelection: input.threadModelSelection ?? null,
+    threadModelSelection,
     projectModelSelection: projectSettings.defaultModelSelection,
     threadStarted: input.threadStarted,
     candidateInstanceIds: [
-      input.threadModelSelection?.instanceId,
+      threadModelSelection?.instanceId,
       input.threadProviderInstanceId,
       projectSettings.defaultModelSelection?.instanceId,
-      input.fallbackInstanceId,
     ],
     lockedProvider: input.lockedProvider ?? null,
-    lockedInstanceId: input.threadModelSelection?.instanceId ?? input.threadProviderInstanceId,
+    lockedInstanceId: threadModelSelection?.instanceId ?? input.threadProviderInstanceId,
   });
   return {
     resolved,
@@ -199,13 +226,14 @@ export function resolveForkComposerSendConfig(input: {
   const providers = resolveForkWorkspaceProviders({
     providers: rawProviders,
     workspaceRoot: project?.workspaceRoot,
-    worktreePath: input.worktreePath ?? input.draftSession?.worktreePath,
+    worktreePath:
+      input.worktreePath !== undefined ? input.worktreePath : input.draftSession?.worktreePath,
   });
   const settings = readEnvironmentSettings(input.environmentId);
 
   let modelSelection: ModelSelection;
   let supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
-  if (providers && providers.length > 0) {
+  if (providers !== undefined) {
     const { resolved, modelSelection: resolvedModel } = resolveForkProviderModelSelection({
       providers,
       settings,
@@ -214,7 +242,7 @@ export function resolveForkComposerSendConfig(input: {
       draftModelState: input.draft,
       threadModelSelection: input.threadModelSelection,
       threadProviderInstanceId: input.threadProviderInstanceId,
-      fallbackInstanceId: input.fallbackModelSelection?.instanceId,
+      fallbackModelSelection: input.fallbackModelSelection,
       threadStarted: input.threadStarted,
       lockedProvider: input.lockedProvider,
     });
@@ -230,7 +258,7 @@ export function resolveForkComposerSendConfig(input: {
         : null;
     const fallback =
       draftModelSelection ?? input.threadModelSelection ?? input.fallbackModelSelection;
-    if (!fallback) {
+    if (!fallback || fallback.instanceId === NO_PROVIDER_MODEL_SELECTION.instanceId) {
       return null;
     }
     modelSelection = fallback;
