@@ -21,7 +21,7 @@ export function QuotaForecastBudgetSkeleton() {
     <div
       role="status"
       aria-label="Loading monthly budget forecast"
-      className="flex min-w-0 flex-col gap-4"
+      className="@container flex min-w-0 flex-col gap-4"
     >
       <div className={STAT_GRID}>
         {Array.from({ length: 4 }, (_, index) => (
@@ -32,7 +32,7 @@ export function QuotaForecastBudgetSkeleton() {
           </div>
         ))}
       </div>
-      <Skeleton shape="card" className="h-56 w-full sm:h-[264px]" />
+      <Skeleton shape="card" className="h-56 w-full @[480px]:h-[264px]" />
     </div>
   );
 }
@@ -79,9 +79,9 @@ export function QuotaForecastView({
         <div
           role="status"
           aria-label={`Loading ${view.label} quota forecast`}
-          className="flex min-w-0 flex-col gap-2"
+          className="@container flex min-w-0 flex-col gap-2"
         >
-          <Skeleton shape="card" className="h-56 w-full sm:h-[264px]" />
+          <Skeleton shape="card" className="h-56 w-full @[480px]:h-[264px]" />
           <div className="flex items-center gap-4 ps-10">
             <Skeleton className="h-4 w-16" />
             <Skeleton className="h-4 w-16" />

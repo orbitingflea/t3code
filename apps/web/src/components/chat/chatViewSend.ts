@@ -25,6 +25,7 @@ import { newThreadId } from "~/lib/utils";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type ComposerThreadTarget,
   terminalContextDedupKey,
   useComposerDraftStore,
@@ -434,6 +435,7 @@ function withRestored<T>(
 export function restoreComposerDraft(
   draftTarget: ScopedThreadRef | DraftId,
   snapshot: ComposerSendSnapshot,
+  previous?: ComposerThreadDraftState | null,
 ): ComposerImageAttachment[] {
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
@@ -443,6 +445,15 @@ export function restoreComposerDraft(
     current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
+  const provider = current?.activeProvider ? null : previous?.activeProvider;
+  const model = provider ? previous?.modelSelectionByProvider[provider] : null;
+  if (model)
+    store.setModelSelection(draftTarget, model, {
+      explicit: Boolean(previous?.modelSelectionExplicit),
+      replaceOptions: true,
+    });
+  if (!current?.runtimeMode) store.setRuntimeMode(draftTarget, previous?.runtimeMode);
+  if (!current?.interactionMode) store.setInteractionMode(draftTarget, previous?.interactionMode);
   store.addImages(draftTarget, images);
   store.addFiles(draftTarget, snapshot.files);
   store.setTerminalContexts(

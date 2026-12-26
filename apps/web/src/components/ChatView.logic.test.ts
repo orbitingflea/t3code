@@ -1,7 +1,7 @@
 import { deriveRevertTurnCountByUserMessageId } from "../session-logic";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
-import { rewindToMessage } from "./chat/chatViewSend";
+import { restoreComposerDraft, rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
   attachmentContextRecord,
@@ -65,7 +65,14 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 
 import type { Thread } from "../types";
-import { useComposerDraftStore } from "../composerDraftStore";
+import {
+  DraftId,
+  finalizePromotedDraftThreadByRef,
+  markPromotedDraftThreadByRef,
+  restoreFailedDraftThread,
+  useComposerDraftStore,
+} from "../composerDraftStore";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
@@ -1288,5 +1295,109 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+  });
+});
+
+describe("restoreComposerDraft", () => {
+  afterEach(() => {
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  });
+
+  it("restores saved model and modes when promotion finalized the draft before send failed", () => {
+    const store = useComposerDraftStore.getState();
+    const draftId = DraftId.make("draft-failed-promoted");
+    const originalThreadId = ThreadId.make("thread-taken");
+    const retryThreadId = ThreadId.make("thread-retry");
+    const pickedModel = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-sonnet-4-5",
+      options: [{ id: "effort", value: "high" }],
+    };
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, {
+      threadId: originalThreadId,
+    });
+    store.setPrompt(draftId, "Check the logs");
+    store.setModelSelection(draftId, pickedModel, { explicit: true, replaceOptions: true });
+    store.setRuntimeMode(draftId, "approval-required");
+    store.setInteractionMode(draftId, "plan");
+
+    const draftBeforeSend = useComposerDraftStore.getState().getComposerDraft(draftId);
+    const sentDraft = useComposerDraftStore.getState().getDraftSession(draftId)!;
+    const snapshot = snapshotComposerSend({
+      prompt: "Check the logs",
+      images: [],
+      files: [],
+      terminalContexts: [],
+      sendableTerminalContexts: [],
+      previewAnnotations: [],
+      reviewComments: [],
+      threadContexts: [],
+      environmentContexts: [],
+      replyTo: null,
+    });
+
+    const promotedRef = scopeThreadRef(environmentId, originalThreadId);
+    markPromotedDraftThreadByRef(promotedRef);
+    store.clearComposerContent(draftId);
+    finalizePromotedDraftThreadByRef(promotedRef);
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)).toBeNull();
+
+    restoreFailedDraftThread(draftId, sentDraft, retryThreadId);
+    restoreComposerDraft(draftId, snapshot, draftBeforeSend);
+
+    const restored = useComposerDraftStore.getState().getComposerDraft(draftId);
+    expect(restored?.prompt).toBe("Check the logs");
+    expect(restored?.activeProvider).toBe(pickedModel.instanceId);
+    expect(restored?.modelSelectionByProvider[pickedModel.instanceId]).toEqual(pickedModel);
+    expect(restored?.modelSelectionExplicit).toBe(true);
+    expect(restored?.runtimeMode).toBe("approval-required");
+    expect(restored?.interactionMode).toBe("plan");
+  });
+
+  it("keeps newer model and modes already present on the draft", () => {
+    const store = useComposerDraftStore.getState();
+    const draftId = DraftId.make("draft-newer-model");
+    const oldModel = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-sonnet-4-5",
+    };
+    const newModel = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+    };
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, projectId), draftId, {
+      threadId: ThreadId.make("thread-keep"),
+    });
+    store.setModelSelection(draftId, oldModel, { explicit: true, replaceOptions: true });
+    store.setRuntimeMode(draftId, "approval-required");
+    store.setInteractionMode(draftId, "plan");
+    const draftBeforeSend = useComposerDraftStore.getState().getComposerDraft(draftId);
+
+    store.setModelSelection(draftId, newModel, { explicit: true, replaceOptions: true });
+    store.setRuntimeMode(draftId, "full-access");
+    store.setInteractionMode(draftId, "default");
+
+    restoreComposerDraft(
+      draftId,
+      snapshotComposerSend({
+        prompt: "Retry me",
+        images: [],
+        files: [],
+        terminalContexts: [],
+        sendableTerminalContexts: [],
+        previewAnnotations: [],
+        reviewComments: [],
+        threadContexts: [],
+        environmentContexts: [],
+        replyTo: null,
+      }),
+      draftBeforeSend,
+    );
+
+    const restored = useComposerDraftStore.getState().getComposerDraft(draftId);
+    expect(restored?.activeProvider).toBe(newModel.instanceId);
+    expect(restored?.modelSelectionByProvider[newModel.instanceId]).toEqual(newModel);
+    expect(restored?.runtimeMode).toBe("full-access");
+    expect(restored?.interactionMode).toBe("default");
   });
 });
