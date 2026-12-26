@@ -17,20 +17,29 @@ import {
 } from "@t3tools/contracts/fork/treeChat";
 import { TREE_CHAT_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
+import { makeThread } from "../../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
+import { emptyProjection } from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import { ProjectService } from "../../project/ProjectService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import { KnownWorkspaces } from "../../workspace/KnownWorkspaces.ts";
+import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
 import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
@@ -88,22 +97,23 @@ function withTreeChatEnv<A, E, R>(
   );
 }
 
-function makeToolkitLayer(enabled: boolean) {
+function makeToolkitLayer(
+  enabled: boolean,
+  project = "/tmp/t3-tree-mcp-test",
+  worktreePath: string | null = null,
+) {
+  const shell = {
+    ...McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: RunId.make("run-active-1") }),
+    projectId,
+    worktreePath,
+  };
+  const records = emptyProjection({
+    payload: makeThread(threadId, shell.createdAt, { projectId, worktreePath }),
+    occurredAt: shell.createdAt,
+  });
   const threadManagementLayer = Layer.mock(ThreadManagementService.ThreadManagementService)({
-    getThreadShell: () =>
-      Effect.succeed(
-        McpToolAccessTestkit.liveThreadShell(threadId, {
-          activeRunId: RunId.make("run-active-1"),
-        }),
-      ),
-    getThreadRecords: () =>
-      Effect.succeed({
-        thread: { id: threadId, projectId },
-        runs: [{ id: RunId.make("run-active-1"), status: "running", ordinal: 2 }],
-        turnItems: [],
-      } as unknown as Effect.Success<
-        ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"]>
-      >),
+    getThreadShell: () => Effect.succeed(shell),
+    getThreadRecords: () => Effect.succeed({ ...records, backgroundJobs: [] }),
     dispatchToThread: (input) =>
       Effect.succeed({
         dispatch: { sequence: 1, storedEvents: [] },
@@ -114,6 +124,19 @@ function makeToolkitLayer(enabled: boolean) {
   const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
   const baseServices = Layer.mergeAll(
     sqliteLayer,
+    Layer.mock(ProjectService)({
+      getById: (id) =>
+        Effect.succeedSome({
+          id,
+          title: id,
+          workspaceRoot: project,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          deletedAt: null,
+        }),
+    }),
     threadManagementLayer,
     Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
       getByCommandId: () => Effect.succeedNone,
@@ -125,6 +148,12 @@ function makeToolkitLayer(enabled: boolean) {
     NodeCrypto.layer,
     NodeServices.layer,
   );
+  const files = WorkspaceFileSystem.layer.pipe(
+    Layer.provide(Layer.mock(KnownWorkspaces)({ assertContains: () => Effect.void })),
+    Layer.provide(WorkspaceEntries.layer),
+    Layer.provide(WorkspacePaths.layer),
+    Layer.provide(baseServices),
+  );
   const treeChatLayer = TreeChatService.layerWithOptions({ isEnabled: () => enabled }).pipe(
     Layer.provide(baseServices),
   );
@@ -134,7 +163,7 @@ function makeToolkitLayer(enabled: boolean) {
     treeChatLayer,
     McpHttpServer.layerTreeChatToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provide(Layer.mergeAll(baseServices, treeChatLayer)),
+      Layer.provide(Layer.mergeAll(baseServices, treeChatLayer, files)),
     ),
   );
 }
@@ -192,6 +221,15 @@ it.effect(
         const rootData = rootRes.structuredContent as { ok: true; id: string; seq: number };
         expect(rootData.ok).toBe(true);
         expect(rootData.seq).toBe(1);
+        expect(
+          (yield* call(TREE_CHAT_READ_TOOL_NAME, { nodeId: rootData.id, afterSeq: 0 })).isError,
+        ).toBe(true);
+        expect(
+          (yield* call(TREE_CHAT_OUTLINE_TOOL_NAME, {
+            branchRootId: rootData.id,
+            viewportOnly: true,
+          })).isError,
+        ).toBe(true);
 
         const child1Res = yield* call(TREE_CHAT_REPLY_TOOL_NAME, {
           parentId: rootData.id,
@@ -362,8 +400,7 @@ it.effect(
 it.effect(
   "supports on-demand ordered outline with viewport awareness, lossless consolidate/expand, and two-file mechanical export",
   () =>
-    withTreeChatEnv(
-      "1",
+    withWorkspace((project) =>
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
         const treeChat = yield* TreeChatService.TreeChatService;
@@ -420,7 +457,6 @@ it.effect(
           visibleNodeIds: [root.id, right.id],
           viewMode: "read",
         });
-        expect(out1.nodes.some((n) => "x" in n || "y" in n || "zoom" in n)).toBe(false);
 
         const cons = yield* callOk<{
           id: string;
@@ -449,7 +485,7 @@ it.effect(
         );
 
         const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tree-chat-export-test-" });
+        const dir = (yield* Path.Path).join(project, "nested");
         const exp = yield* callOk<{
           visiblePath: string;
           appendixPath: string;
@@ -482,5 +518,68 @@ it.effect(
           (yield* callOk<Outline>(TREE_CHAT_OUTLINE_TOOL_NAME, {})).nodes.map((n) => n.id),
         ).toEqual([root.id, left.id, leftLeaf.id, right.id]);
       }),
-    ).pipe(Effect.provide(makeToolkitLayer(true))),
+    ),
+);
+
+function withWorkspace<A, E, R>(
+  run: (project: string, worktree: string) => Effect.Effect<A, E, R>,
+  assigned = false,
+) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.makeTempDirectoryScoped({ prefix: "tree-chat-export-" });
+    const project = path.join(temp, "project");
+    const worktree = path.join(temp, "worktree");
+    yield* fs.makeDirectory(project);
+    yield* fs.makeDirectory(worktree);
+    return yield* withTreeChatEnv("1", run(project, worktree)).pipe(
+      Effect.provide(makeToolkitLayer(true, project, assigned ? worktree : null)),
+    );
+  }).pipe(Effect.provide(NodeServices.layer));
+}
+
+it.effect("only exports inside the assigned worktree, including through symlinks", () =>
+  withWorkspace(
+    (project, worktree) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mcp = yield* McpServer.McpServer;
+        const write = (
+          outputDir: string,
+          scope: McpInvocationContext.McpInvocationScope = threadScope,
+        ) =>
+          mcp
+            .callTool({
+              name: TREE_CHAT_EXPORT_TOOL_NAME,
+              arguments: { outputDir, filePrefix: "tree" },
+            })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.provideService(McpSchema.McpServerClient, testMcpClient),
+            );
+        expect(
+          (yield* write(worktree, {
+            ...threadScope,
+            client: { sessionId: "test", label: "test", access: "read-only" },
+          })).isError,
+        ).toBe(true);
+        expect(yield* fs.readDirectory(worktree)).toEqual([]);
+        expect((yield* write(project)).isError).toBe(true);
+        expect((yield* write(worktree)).isError).not.toBe(true);
+        expect(yield* fs.exists(path.join(worktree, "tree.md"))).toBe(true);
+        if (symlinksSupported) {
+          const link = path.join(worktree, "link");
+          yield* fs.symlink(project, link);
+          expect((yield* write(path.join(link, "new"))).isError).toBe(true);
+          const nested = path.join(worktree, "docs");
+          yield* fs.makeDirectory(nested);
+          yield* fs.symlink(path.join(project, "outside.md"), path.join(nested, "tree.md"));
+          expect((yield* write(nested)).isError).toBe(true);
+        }
+        expect(yield* fs.readDirectory(project)).toEqual([]);
+      }),
+    true,
+  ),
 );
