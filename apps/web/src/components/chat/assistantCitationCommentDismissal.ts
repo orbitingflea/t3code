@@ -111,13 +111,15 @@ export function assistantCitationRecordingOffset(
 ): number | null {
   const match = locateAssistantCitationOccurrence(prompt, occurrence);
   if (!match) return null;
-  let end = match.end;
+  const afterClose = (offset: number) =>
+    offset + (/^(?:~~|\*|`)+(?=\s|$)/.exec(prompt.slice(offset))?.[0].length ?? 0);
+  let end = afterClose(match.end);
   for (const reference of collectComposerContextReferences(prompt)) {
     if (reference.start < end) continue;
     const entry = records.get(reference.contextId);
     if (entry?.kind !== "file" || voiceMessageDuration(entry.record) === null) break;
     if (!/^ *$/.test(prompt.slice(end, reference.start))) break;
-    end = reference.end;
+    end = afterClose(reference.end);
   }
   return end;
 }
