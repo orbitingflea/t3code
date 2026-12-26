@@ -14,7 +14,9 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
+  hasChatVoiceAttachments,
   hasPendingVoiceTranscripts,
+  isChatVoiceAttachment,
   parseTreeChatVoiceNodeId,
 } from "@t3tools/shared/fork/voiceTranscription";
 import {
@@ -41,6 +43,7 @@ import * as TreeChatService from "../treeChat/TreeChatService.ts";
 import { readChatVoiceContext, readTreeVoiceContext } from "./voiceContext.ts";
 import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
+import { unansweredEarlierRunIds } from "./voiceHandoffHistory.ts";
 import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
@@ -253,11 +256,36 @@ const make = Effect.gen(function* () {
           messageIds: resumedRuns.map((run) => run.userMessageId),
         })
         .pipe(Effect.option);
-      const waitedForMessage =
+      let waitedForMessage =
         Option.isSome(resumed) &&
         resumed.value.messages.some((message) =>
           precedingVoiceMessageIds(message).includes(messageId),
         );
+      if (!waitedForMessage) {
+        const earlierRunIds = unansweredEarlierRunIds(latestRun, { runs: latest.value.runs });
+        if (earlierRunIds.includes(messageRunId)) {
+          const runsById = new Map(latest.value.runs.map((run) => [run.id, run]));
+          const earlierMessageIds = earlierRunIds.flatMap((id) => {
+            const run = runsById.get(id);
+            return run === undefined ? [] : [run.userMessageId];
+          });
+          const earlierMessages = yield* projections
+            .getThreadRecords(threadId, ["messages"], { messageIds: earlierMessageIds })
+            .pipe(Effect.option);
+          waitedForMessage =
+            Option.isSome(earlierMessages) &&
+            earlierMessages.value.messages.every(
+              (message) =>
+                !hasChatVoiceAttachments(message.attachments) ||
+                message.attachments
+                  .filter(isChatVoiceAttachment)
+                  .every(
+                    (attachment) =>
+                      message.voiceTranscripts?.[attachment.id]?.status === "completed",
+                  ),
+            );
+        }
+      }
       if (!waitedForMessage) return;
     }
     yield* threads

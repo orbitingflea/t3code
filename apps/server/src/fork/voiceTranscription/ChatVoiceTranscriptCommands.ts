@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { unansweredEarlierRunIds } from "./voiceHandoffHistory.ts";
 import { precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 
 type VoiceTranscriptCommand = Extract<
@@ -146,13 +147,30 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
 }) {
   const { manualContinuationOfRunId, projection, ...rest } = input;
   const source = unsentManualContinuationSource({ manualContinuationOfRunId }, projection);
-  if (source === undefined) return;
+  const targetRun = projection.runs.find((run) => run.id === manualContinuationOfRunId);
+  const candidateMessageIds = new Set<MessageId>();
+  if (source !== undefined) candidateMessageIds.add(source.userMessageId);
+  if (targetRun !== undefined) {
+    candidateMessageIds.add(targetRun.userMessageId);
+    const runsById = new Map(projection.runs.map((run) => [run.id, run]));
+    for (const earlierRunId of unansweredEarlierRunIds(targetRun, {
+      runs: projection.runs,
+      providerTurns: projection.providerTurns,
+    })) {
+      const earlier = runsById.get(earlierRunId);
+      if (earlier !== undefined) candidateMessageIds.add(earlier.userMessageId);
+    }
+  }
+  if (candidateMessageIds.size === 0) return;
   const { messages } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["messages"], { messageIds: [source.userMessageId] })
+    .getThreadRecords(input.threadId, ["messages"], { messageIds: [...candidateMessageIds] })
     .pipe(Effect.mapError(input.onProjectionError));
+  const messageIds = Array.from(
+    new Set([...messages.flatMap(precedingVoiceMessageIds), ...candidateMessageIds]),
+  );
   yield* updateVoiceTranscripts({
     ...rest,
-    messageIds: [...messages.flatMap(precedingVoiceMessageIds), source.userMessageId],
+    messageIds,
     update: (voiceTranscripts, nowIso) => retryVoiceTranscripts({ voiceTranscripts, nowIso }),
   });
 });

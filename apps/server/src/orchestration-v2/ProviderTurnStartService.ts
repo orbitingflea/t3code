@@ -61,6 +61,7 @@ import {
 import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import {
+  prepareEarlierVoiceHistoryForDelivery,
   prepareVoiceMessageForDelivery,
   stripChatVoiceAttachments,
   waitForPendingVoiceTranscriptsBeforeLease,
@@ -531,6 +532,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1198,12 +1200,13 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
-      const handoffs = projection.contextHandoffs.filter(
-        (handoff) =>
-          !isSideChatHandoff(handoff) &&
-          (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
-          isPendingForRun(handoff),
-      );
+      let handoffs: ReadonlyArray<OrchestrationV2ContextHandoff> =
+        projection.contextHandoffs.filter(
+          (handoff) =>
+            !isSideChatHandoff(handoff) &&
+            (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
+            isPendingForRun(handoff),
+        );
       // Carried forward until a provider turn accepts them, and re-sent when a fresh native
       // session rebuilds full history (provider switch, resume recovery, or rewind). A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
@@ -1333,6 +1336,44 @@ export const layer: Layer.Layer<
       }
       const providerMessage = voiceResolution.message;
       const targetSupportsNativeAudio = voiceResolution.nativeAudio;
+      const handoffRuns = yield* Effect.cached(
+        projection.omittedCompletedRuns
+          ? projectionStore
+              .getThreadRecords(threadId, ["runs"])
+              .pipe(Effect.map((records) => records.runs))
+          : Effect.succeed(projection.runs),
+      );
+      if (!targetSupportsNativeAudio) {
+        const earlierVoice = yield* prepareEarlierVoiceHistoryForDelivery({
+          threadId: input.threadId,
+          runId: run.id,
+          run,
+          handoffs,
+          runs: projection.runs,
+          loadHandoffRuns: handoffRuns,
+          attempts: projection.attempts,
+          providerTurns: projection.providerTurns,
+          slashCommandMessageIds,
+          attachmentsDir,
+          eventSink,
+          projectionStore,
+          isActive: isStartingAttemptActive,
+        });
+        if (earlierVoice._tag === "cancelled") {
+          return;
+        }
+        if (earlierVoice._tag === "failed") {
+          yield* settleStartFailure({
+            signal: "voice-transcription-failed",
+            title: "Voice transcription failed",
+            error: new Error(earlierVoice.error),
+            code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+            message: earlierVoice.error,
+          });
+          return;
+        }
+        handoffs = earlierVoice.handoffs;
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -2465,13 +2506,6 @@ export const layer: Layer.Layer<
           );
           return { handoffs, attachments };
         },
-      );
-      const handoffRuns = yield* Effect.cached(
-        projection.omittedCompletedRuns
-          ? projectionStore
-              .getThreadRecords(threadId, ["runs"])
-              .pipe(Effect.map((records) => records.runs))
-          : Effect.succeed(projection.runs),
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
