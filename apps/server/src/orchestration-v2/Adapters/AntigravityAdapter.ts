@@ -236,13 +236,15 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const bashRuntime =
+        options.bash === undefined ? undefined : yield* options.bash.prepareRuntime(input, scope);
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options
             .makeRuntime({
               ...input,
-              ...options.bash?.environment(input),
+              ...bashRuntime?.environment,
               ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
               clientFileReads: true,
               sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -270,7 +272,7 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      return {
+      const wrapped = {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -426,6 +428,7 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
         ),
       } satisfies typeof runtime;
+      return bashRuntime ? bashRuntime.track(wrapped) : wrapped;
     },
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
       cause._tag === "ProviderSetupError"
@@ -536,13 +539,19 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",
     geminiPromptUsage: true,
+    onTurnRuntimeReady: ({ sessionId, runtime, runtimePolicy }) =>
+      (options.bash?.onTurnRuntimeReady(runtime, runtimePolicy) ?? Effect.void).pipe(
+        Effect.andThen(
+          resolveLiveState === undefined
+            ? Effect.void
+            : (options.rememberSessionState?.(sessionId, resolveLiveState(runtime)) ?? Effect.void),
+        ),
+      ),
     ...(resolveLiveState === undefined
       ? {}
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-          onTurnRuntimeReady: ({ sessionId, runtime }) =>
-            options.rememberSessionState?.(sessionId, resolveLiveState(runtime)) ?? Effect.void,
           watchPromptOutcome: (sessionId, turnStart, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               watchAntigravityPromptOutcome(state, sessionId, turnStart),

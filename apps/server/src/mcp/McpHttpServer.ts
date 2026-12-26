@@ -63,7 +63,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { customizeAdvertisedTool } from "../fork/threadSend/fyiForwarder.ts";
-import { makeLimitBashAccess } from "../fork/backgroundJobs/BashAccess.ts";
+import { makeLimitBashAccess, recordBashMcpListed } from "../fork/backgroundJobs/BashAccess.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -2033,6 +2033,9 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
+    const mcpSessions = Option.getOrUndefined(
+      yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
+    );
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
@@ -2046,10 +2049,20 @@ const layerDeferredListing = McpServer.visibility(
         return false;
       }
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
-      if (mode === undefined || providerSessionId === undefined) {
-        return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
+      const listed =
+        mode === undefined || providerSessionId === undefined
+          ? target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL
+          : exposure.isListed(providerSessionId, target, mode);
+      if (
+        listed &&
+        mcpSessions !== undefined &&
+        providerSessionId !== undefined &&
+        ((target === "bash" && Option.getOrUndefined(scope)?.capabilities.has("bash") === true) ||
+          target === McpToolExposure.TOOL_CALL)
+      ) {
+        recordBashMcpListed(mcpSessions, providerSessionId);
       }
-      return exposure.isListed(providerSessionId, target, mode);
+      return listed;
     });
   }),
   { global: true },

@@ -31,6 +31,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -62,6 +63,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
+import { recordBashMcpListed } from "../../fork/backgroundJobs/BashAccess.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
@@ -1362,7 +1364,18 @@ it.effect("switches the host Bash hook with turn permissions and removes its mar
           browserToolsAvailable: false,
           capabilities: new Set(["bash"]),
         });
-        const agy = yield* openAgyHarness({ instanceId, threadId, enableContinuation: false });
+        const agy = yield* openAgyHarness({
+          instanceId,
+          threadId,
+          enableContinuation: false,
+          runtime: {
+            onStart: () =>
+              Effect.sync(() => {
+                recordBashMcpListed(sessions, "session-bash");
+                return agyStartResult();
+              }),
+          },
+        });
         yield* agy.thread.turn("command");
         const marker = agy.controller().attachedInput().processEnvironment?.T3CODE_BASH_MARKER;
         assert.isDefined(marker);
@@ -1376,6 +1389,96 @@ it.effect("switches the host Bash hook with turn permissions and removes its mar
     );
     assert.isFalse(yield* fs.exists(marker));
   }).pipe(Effect.provide(layerSession)),
+);
+
+it.effect(
+  "refuses to activate the host Bash hook without a live T3 MCP listing and recovers on restart",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const sessions = yield* McpProviderSessions.McpProviderSessions;
+          const instanceId = ProviderInstanceId.make("antigravity-bash-unavailable");
+          const threadId = ThreadId.make("thread-antigravity-bash-unavailable");
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("env-bash-unavailable"),
+            threadId,
+            providerSessionId: "session-bash-unavailable",
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1:3773/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+            capabilities: new Set(["bash"]),
+          });
+          // Spawn 0: T3 MCP fails to connect (or is filtered out by profile mcp_config.json).
+          // Spawn 1: T3 MCP connects and lists tools.
+          // Spawn 2 (after termination): T3 MCP fails to connect again; stale state must not pass.
+          let prompts = 0;
+          const agy = yield* openAgyHarness({
+            instanceId,
+            threadId,
+            enableContinuation: false,
+            runtime: (spawnIndex) => {
+              const connect = () =>
+                Effect.sync(() => {
+                  if (spawnIndex === 1) {
+                    recordBashMcpListed(sessions, "session-bash-unavailable");
+                  }
+                  return agyStartResult();
+                });
+              return {
+                onStart: connect,
+                onResumeSession: connect,
+                onPrompt: () =>
+                  Effect.sync(() => {
+                    prompts += 1;
+                    return END_TURN;
+                  }),
+              };
+            },
+          });
+
+          const firstError = yield* agy.thread.startTurn("command").pipe(Effect.flip);
+          assert.equal(
+            makeProviderFailure({ cause: firstError }).message,
+            "T3 Bash is unavailable. No command started.",
+          );
+          assert.equal(prompts, 0);
+          const firstMarker = agy.controller().attachedInput()
+            .processEnvironment?.T3CODE_BASH_MARKER;
+          assert.isDefined(firstMarker);
+          assert.isFalse(yield* fs.exists(firstMarker));
+
+          // Retry spawns a fresh runtime with its own marker; once T3 MCP connects, it activates.
+          yield* agy.thread.turn("command");
+          assert.equal(prompts, 1);
+          assert.equal(agy.spawnCount(), 2);
+          const secondMarker = agy.controller().attachedInput()
+            .processEnvironment?.T3CODE_BASH_MARKER;
+          assert.isDefined(secondMarker);
+          assert.notEqual(secondMarker, firstMarker);
+          assert.isTrue(yield* fs.exists(secondMarker));
+
+          // After a runtime termination, a restarted process gets a fresh inactive marker and fails
+          // closed when T3 MCP does not connect, while tearing down the broken process immediately.
+          yield* agy.controller().terminate(acpTransportError("process exited"));
+          const thirdError = yield* agy.thread.startTurn("command").pipe(Effect.flip);
+          assert.equal(
+            makeProviderFailure({ cause: thirdError }).message,
+            "T3 Bash is unavailable. No command started.",
+          );
+          assert.equal(prompts, 1);
+          assert.equal(agy.spawnCount(), 3);
+          const thirdMarker = agy.controller().attachedInput()
+            .processEnvironment?.T3CODE_BASH_MARKER;
+          assert.isDefined(thirdMarker);
+          assert.notEqual(thirdMarker, secondMarker);
+          assert.isFalse(yield* fs.exists(secondMarker));
+          assert.isFalse(yield* fs.exists(thirdMarker));
+        }),
+      );
+    }).pipe(Effect.provide(layerSession)),
 );
 
 describe("AntigravityAdapter silent prompts", () => {
