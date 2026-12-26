@@ -71,7 +71,7 @@ export const makeVoiceDecoder = Effect.gen(function* () {
             "s16le",
             "pipe:1",
           ],
-          { stdin: "ignore", stdout: "pipe", stderr: "ignore" },
+          { stdin: "ignore", stdout: "pipe", stderr: "ignore", killSignal: "SIGKILL" },
         ),
       );
       const chunks: Uint8Array[] = [];
