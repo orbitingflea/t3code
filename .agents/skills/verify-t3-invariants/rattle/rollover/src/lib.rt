@@ -1,0 +1,842 @@
+//! Formal state-machine model of `apps/server/src/fork/launchHook/launchHookSessionProxy.ts`.
+//!
+//! Every state field, enum variant, and indivisible step maps 1-to-1 to the synchronous
+//! transitions between `yield*` suspension points in `openSessionWithLaunchHookRollover`.
+//!
+//! `specs/Lib.antt` states the invariants and per-step contracts; `proofs/Story.antt` proves
+//! the trace-level properties over every reachable execution history.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// `MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN` (launchHookSessionProxy.ts:45).
+pub const MAX_ROLLOVERS: u64 = 3;
+
+/// Upper bound on the generation counter to avoid `u64` overflow in the finite-width model.
+/// A single session rotates at most `MAX_ROLLOVERS` times per turn; hitting `MAX_GEN` closes safely.
+pub const MAX_GEN: u64 = 18446744073709551600;
+
+/// `RolloverPhase._tag` (launchHookSessionProxy.ts:176-191).
+#[derive(Clone, Copy)]
+pub enum RolloverTag {
+    Idle,
+    Interrupting,
+    Swapping,
+}
+
+/// `RotationTrigger.kind` (launchHookSessionProxy.ts:149-163).
+#[derive(Clone, Copy)]
+pub enum TriggerKind {
+    NoTrigger,
+    UsageLimit,
+    RestartGraceful,
+    RestartDeadline,
+}
+
+/// Indivisible suspension points of `executeRotation` (launchHookSessionProxy.ts:1299-1668).
+#[derive(Clone, Copy)]
+pub enum ExecStage {
+    ExecIdle,
+    Step1Interrupt,
+    Step2Teardown,
+    Step3Open,
+    Step4Continue,
+}
+
+/// `Step4Signal._tag` (launchHookSessionProxy.ts:165-174).
+#[derive(Clone, Copy)]
+pub enum Step4SignalVal {
+    SigPending,
+    SigUsageLimit,
+    SigStreamClosed,
+}
+
+/// `RolloverInterruptOutcome._tag` (launchHookSessionProxy.ts:138-147).
+#[derive(Clone, Copy)]
+pub enum InterruptSettledVal {
+    IntPending,
+    IntCompleted,
+    IntUserInterrupted,
+    IntStreamClosed,
+    IntSettled,
+}
+
+/// Root `turn.terminal` classification in `startForwarder` (launchHookSessionProxy.ts:945-1011).
+#[derive(Clone, Copy)]
+pub enum TerminalKind {
+    TermCompleted,
+    TermInterrupted,
+    TermFailedOther,
+    TermFailedUsageLimit,
+    TermFailedNoAvailableAccount,
+}
+
+/// `Effect.raceFirst(continueEffect, abort, step4.signal)` outcome in Step 4
+/// (launchHookSessionProxy.ts:1606-1665).
+#[derive(Clone, Copy)]
+pub enum ContinueOutcome {
+    ContinueSucceeded,
+    ContinueFailed,
+    ContinueRaceWakeup,
+}
+
+/// Model of `openSessionWithLaunchHookRollover` session & `ActiveProxyTurn` state
+/// (launchHookSessionProxy.ts:201-229, 423-431).
+#[derive(Clone, Copy)]
+pub struct ProxyState {
+    // Session-level state (lines 423-431)
+    pub closed: bool,
+    pub generation: u64,
+    pub current_gen: Option<u64>,
+    pub proxy_stream_ended: bool,
+
+    // ActiveProxyTurn state (lines 201-229)
+    pub has_active_turn: bool,
+    pub turn_start_completed: bool,
+    pub is_compact: bool,
+    pub started_via_resume: bool,
+    pub rollover_count: u64,
+    pub user_interrupt_requested: bool,
+    pub terminal_emitted: bool,
+    pub terminals_emitted_count: u64,
+
+    // RolloverPhase (lines 176-191)
+    pub phase: RolloverTag,
+    pub from_generation: u64,
+    pub rollover_aborted: bool,
+
+    // Interrupting Deferred (line 181)
+    pub interrupt_settled: InterruptSettledVal,
+
+    // Step4State (lines 170-174, 189)
+    pub has_step4: bool,
+    pub step4_expected_gen: u64,
+    pub step4_signal: Step4SignalVal,
+    pub step4_usage_limit_deferred: bool,
+
+    // executeRotation loop variables (lines 1303-1305)
+    pub exec_stage: ExecStage,
+    pub exec_expected_gen: u64,
+    pub exec_trigger: TriggerKind,
+}
+
+/// Indivisible synchronous transitions in `launchHookSessionProxy.ts`.
+#[derive(Clone, Copy)]
+pub enum Event {
+    /// `startRotation(turn, expectedGeneration, trigger)` (lines 1255-1297).
+    StartRotation(u64, TriggerKind),
+    /// `startForwarder` handling `provider_session.updated` with `status === "stopped"` (lines 798-808).
+    ForwardSessionStopped(u64),
+    /// `startForwarder` handling root `turn.terminal` (lines 945-1011).
+    /// Fields: `(gen, kind, thread_broken, has_known_native_id)`.
+    ForwardTurnTerminal(u64, TerminalKind, bool, bool),
+    /// `startForwarder` `Effect.flatMap` stream exit (lines 1015-1046).
+    ForwardStreamClosed(u64),
+    /// `interruptTurn` targeting active turn (lines 1995-2026); bool = `grace_expired`.
+    UserInterrupt(bool),
+    /// `executeRotation` Step 1 resolution (lines 1368-1457); bool = `timed_out`.
+    ExecStep1Resolve(bool),
+    /// `executeRotation` Step 2 teardown (lines 1459-1511); bool = `can_resume_native_thread`.
+    ExecStep2Teardown(bool),
+    /// `executeRotation` Step 3 open replacement & install Step 4 (lines 1513-1551); bool = `open_ok`.
+    ExecStep3Open(bool),
+    /// `executeRotation` Step 4 completion (lines 1606-1666).
+    ExecStep4Finish(ContinueOutcome),
+    /// `Scope.addFinalizer` session close (lines 1682-1695).
+    CloseSession,
+}
+
+/// Observable effect of one step.
+#[derive(Clone, Copy)]
+pub enum Reply {
+    Ignored,
+    DroppedStale,
+    Suppressed,
+    ForwardedSessionStopped,
+    RotationStarted,
+    RolloverSettled,
+    Step4UsageLimitDeferred,
+    EmittedTerminal,
+    ProxyStreamEnded,
+    UserInterruptRecorded,
+    AdvancedToStep2,
+    AdvancedToStep3,
+    AdvancedToStep4,
+    ChainedRollover,
+    RolloverSucceeded,
+    RolloverStoppedStreamClosed,
+    RolloverKeptLiveSession,
+    RolloverAbortedInterrupted,
+    RolloverFailed,
+    SessionClosed,
+}
+
+/// Initial state after `installGeneration(initial)` and `beginTurnTracking` + `turnStartCompleted = true`
+/// (launchHookSessionProxy.ts:1669-1680, 1806-1848).
+pub fn initial_state(is_compact: bool, started_via_resume: bool) -> ProxyState
+    ensures { specs.WellFormed result }
+    ensures { result.generation ≡ 1 }
+    ensures { result.current_gen ≡ Some 1 }
+    ensures { result.rollover_count ≡ 0 }
+    ensures { result.phase ≡ types.Idle }
+    ensures { result.exec_stage ≡ types.ExecIdle }
+    ensures { result.closed ≡ false }
+    ensures { result.has_active_turn ≡ true }
+    ensures { result.user_interrupt_requested ≡ false }
+    ensures { result.terminal_emitted ≡ false }
+    ensures { result.terminals_emitted_count ≡ 0 }
+    ensures { result.proxy_stream_ended ≡ false }
+{
+    ProxyState {
+        closed: false,
+        generation: 1,
+        current_gen: Some(1),
+        proxy_stream_ended: false,
+        has_active_turn: true,
+        turn_start_completed: true,
+        is_compact,
+        started_via_resume,
+        rollover_count: 0,
+        user_interrupt_requested: false,
+        terminal_emitted: false,
+        terminals_emitted_count: 0,
+        phase: RolloverTag::Idle,
+        from_generation: 0,
+        rollover_aborted: false,
+        interrupt_settled: InterruptSettledVal::IntPending,
+        has_step4: false,
+        step4_expected_gen: 0,
+        step4_signal: Step4SignalVal::SigPending,
+        step4_usage_limit_deferred: false,
+        exec_stage: ExecStage::ExecIdle,
+        exec_expected_gen: 0,
+        exec_trigger: TriggerKind::NoTrigger,
+    }
+}
+
+/// `step4ForGeneration(turn, gen) !== undefined` (launchHookSessionProxy.ts:439-445).
+pub fn step4_for_generation(state: &ProxyState, g: u64) -> bool
+    ensures { result ≡ specs.step4_matches state.now g }
+{
+    match state.phase {
+        RolloverTag::Swapping => state.has_step4 && state.step4_expected_gen == g,
+        RolloverTag::Idle => false,
+        RolloverTag::Interrupting => false,
+    }
+}
+
+/// `isRolloverSuppressingGeneration(turn, gen)` (launchHookSessionProxy.ts:446-450).
+pub fn is_rollover_suppressing_generation(state: &ProxyState, g: u64) -> bool
+    ensures { result ≡ specs.suppressing state.now g }
+{
+    if !state.has_active_turn {
+        return false;
+    }
+    let from_match = match state.phase {
+        RolloverTag::Idle => false,
+        RolloverTag::Interrupting => state.from_generation == g,
+        RolloverTag::Swapping => state.from_generation == g,
+    };
+    if from_match {
+        return true;
+    }
+    step4_for_generation(state, g) && state.step4_usage_limit_deferred
+}
+
+/// `tearDownCurrentInner` (launchHookSessionProxy.ts:1244-1253).
+fn tear_down_current_inner(state: &mut ProxyState)
+    ensures { state.new.current_gen ≡ None }
+    ensures { state.old.generation < types.MAX_GEN → state.new.generation ≡ state.old.generation + 1 }
+    ensures { state.old.generation ≤ state.new.generation }
+    ensures { state.new.closed ≡ state.old.closed }
+    ensures { state.new.proxy_stream_ended ≡ state.old.proxy_stream_ended }
+    ensures { state.new.has_active_turn ≡ state.old.has_active_turn }
+    ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
+    ensures { state.new.is_compact ≡ state.old.is_compact }
+    ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
+    ensures { state.new.rollover_count ≡ state.old.rollover_count }
+    ensures { state.new.user_interrupt_requested ≡ state.old.user_interrupt_requested }
+    ensures { state.new.terminal_emitted ≡ state.old.terminal_emitted }
+    ensures { state.new.terminals_emitted_count ≡ state.old.terminals_emitted_count }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.from_generation ≡ state.old.from_generation }
+    ensures { state.new.rollover_aborted ≡ state.old.rollover_aborted }
+    ensures { state.new.interrupt_settled ≡ state.old.interrupt_settled }
+    ensures { state.new.has_step4 ≡ state.old.has_step4 }
+    ensures { state.new.step4_expected_gen ≡ state.old.step4_expected_gen }
+    ensures { state.new.step4_signal ≡ state.old.step4_signal }
+    ensures { state.new.step4_usage_limit_deferred ≡ state.old.step4_usage_limit_deferred }
+    ensures { state.new.exec_stage ≡ state.old.exec_stage }
+    ensures { state.new.exec_expected_gen ≡ state.old.exec_expected_gen }
+    ensures { state.new.exec_trigger ≡ state.old.exec_trigger }
+{
+    if state.generation < MAX_GEN {
+        state.generation = state.generation + 1;
+    }
+    state.current_gen = None;
+}
+
+/// Resets rollover phase and execution loop variables on `executeRotation` exit
+/// (launchHookSessionProxy.ts:1280-1287).
+fn reset_rollover_to_idle(state: &mut ProxyState)
+    ensures { state.new.phase ≡ types.Idle }
+    ensures { state.new.has_step4 ≡ false }
+    ensures { state.new.step4_expected_gen ≡ 0 }
+    ensures { state.new.step4_signal ≡ types.SigPending }
+    ensures { state.new.step4_usage_limit_deferred ≡ false }
+    ensures { state.new.rollover_aborted ≡ false }
+    ensures { state.new.interrupt_settled ≡ types.IntPending }
+    ensures { state.new.exec_stage ≡ types.ExecIdle }
+    ensures { state.new.exec_expected_gen ≡ 0 }
+    ensures { state.new.exec_trigger ≡ types.NoTrigger }
+    ensures { state.new.closed ≡ state.old.closed }
+    ensures { state.new.generation ≡ state.old.generation }
+    ensures { state.new.current_gen ≡ state.old.current_gen }
+    ensures { state.new.proxy_stream_ended ≡ state.old.proxy_stream_ended }
+    ensures { state.new.has_active_turn ≡ state.old.has_active_turn }
+    ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
+    ensures { state.new.is_compact ≡ state.old.is_compact }
+    ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
+    ensures { state.new.rollover_count ≡ state.old.rollover_count }
+    ensures { state.new.user_interrupt_requested ≡ state.old.user_interrupt_requested }
+    ensures { state.new.terminal_emitted ≡ state.old.terminal_emitted }
+    ensures { state.new.terminals_emitted_count ≡ state.old.terminals_emitted_count }
+{
+    state.phase = RolloverTag::Idle;
+    state.from_generation = 0;
+    state.rollover_aborted = false;
+    state.interrupt_settled = InterruptSettledVal::IntPending;
+    state.has_step4 = false;
+    state.step4_expected_gen = 0;
+    state.step4_signal = Step4SignalVal::SigPending;
+    state.step4_usage_limit_deferred = false;
+    state.exec_stage = ExecStage::ExecIdle;
+    state.exec_expected_gen = 0;
+    state.exec_trigger = TriggerKind::NoTrigger;
+}
+
+/// `emitSyntheticTerminal` + `clearActiveTurn` (launchHookSessionProxy.ts:537-611).
+fn emit_terminal_once(state: &mut ProxyState)
+    ensures { state.new.terminal_emitted ≡ true }
+    ensures { state.new.has_active_turn ≡ false }
+    ensures { state.old.terminal_emitted ≡ false → state.old.terminals_emitted_count ≡ 0 → state.new.terminals_emitted_count ≡ 1 }
+    ensures { state.old.terminal_emitted ≡ true → state.new.terminals_emitted_count ≡ state.old.terminals_emitted_count }
+    ensures { state.new.closed ≡ state.old.closed }
+    ensures { state.new.generation ≡ state.old.generation }
+    ensures { state.new.current_gen ≡ state.old.current_gen }
+    ensures { state.new.proxy_stream_ended ≡ state.old.proxy_stream_ended }
+    ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
+    ensures { state.new.is_compact ≡ state.old.is_compact }
+    ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
+    ensures { state.new.rollover_count ≡ state.old.rollover_count }
+    ensures { state.new.user_interrupt_requested ≡ state.old.user_interrupt_requested }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.from_generation ≡ state.old.from_generation }
+    ensures { state.new.rollover_aborted ≡ state.old.rollover_aborted }
+    ensures { state.new.interrupt_settled ≡ state.old.interrupt_settled }
+    ensures { state.new.has_step4 ≡ state.old.has_step4 }
+    ensures { state.new.step4_expected_gen ≡ state.old.step4_expected_gen }
+    ensures { state.new.step4_signal ≡ state.old.step4_signal }
+    ensures { state.new.step4_usage_limit_deferred ≡ state.old.step4_usage_limit_deferred }
+    ensures { state.new.exec_stage ≡ state.old.exec_stage }
+    ensures { state.new.exec_expected_gen ≡ state.old.exec_expected_gen }
+    ensures { state.new.exec_trigger ≡ state.old.exec_trigger }
+{
+    if !state.terminal_emitted {
+        state.terminal_emitted = true;
+        if state.terminals_emitted_count < MAX_GEN {
+            state.terminals_emitted_count = state.terminals_emitted_count + 1;
+        }
+    }
+    state.has_active_turn = false;
+}
+
+/// `finishWithTerminalAndStop` + `executeRotation` exit cleanup (lines 1320-1335, 1280-1287).
+fn finish_with_terminal_and_stop(state: &mut ProxyState)
+    ensures { state.new.terminal_emitted ≡ true }
+    ensures { state.new.has_active_turn ≡ false }
+    ensures { state.new.proxy_stream_ended ≡ true }
+    ensures { state.new.phase ≡ types.Idle }
+    ensures { state.new.has_step4 ≡ false }
+    ensures { state.new.step4_signal ≡ types.SigPending }
+    ensures { state.new.step4_usage_limit_deferred ≡ false }
+    ensures { state.new.exec_stage ≡ types.ExecIdle }
+    ensures { state.old.terminal_emitted ≡ false → state.old.terminals_emitted_count ≡ 0 → state.new.terminals_emitted_count ≡ 1 }
+    ensures { state.old.terminal_emitted ≡ true → state.new.terminals_emitted_count ≡ state.old.terminals_emitted_count }
+    ensures { state.new.closed ≡ state.old.closed }
+    ensures { state.new.generation ≡ state.old.generation }
+    ensures { state.new.current_gen ≡ state.old.current_gen }
+    ensures { state.new.rollover_count ≡ state.old.rollover_count }
+    ensures { state.new.user_interrupt_requested ≡ state.old.user_interrupt_requested }
+    ensures { state.new.is_compact ≡ state.old.is_compact }
+    ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
+{
+    emit_terminal_once(state);
+    state.proxy_stream_ended = true;
+    reset_rollover_to_idle(state);
+}
+
+/// `startRotation(turn, expectedGeneration, trigger)` (launchHookSessionProxy.ts:1255-1297).
+fn start_rotation(state: &mut ProxyState, expected_gen: u64, trigger: TriggerKind) -> Reply
+    ensures { specs.Rules state.old (types.StartRotation expected_gen trigger) result state.new }
+{
+    let valid_trigger = match trigger {
+        TriggerKind::NoTrigger => false,
+        TriggerKind::UsageLimit => true,
+        TriggerKind::RestartGraceful => true,
+        TriggerKind::RestartDeadline => true,
+    };
+    let is_idle = match state.phase {
+        RolloverTag::Idle => true,
+        RolloverTag::Interrupting => false,
+        RolloverTag::Swapping => false,
+    };
+    if !valid_trigger
+        || state.closed
+        || !state.has_active_turn
+        || !state.turn_start_completed
+        || state.is_compact
+        || state.terminal_emitted
+        || state.user_interrupt_requested
+        || expected_gen != state.generation
+        || state.rollover_count >= MAX_ROLLOVERS
+        || !is_idle
+    {
+        return Reply::Ignored;
+    }
+    state.from_generation = expected_gen;
+    state.rollover_aborted = false;
+    state.interrupt_settled = InterruptSettledVal::IntPending;
+    state.has_step4 = false;
+    state.step4_expected_gen = 0;
+    state.step4_signal = Step4SignalVal::SigPending;
+    state.step4_usage_limit_deferred = false;
+    state.exec_expected_gen = expected_gen;
+    state.exec_trigger = trigger;
+    match trigger {
+        TriggerKind::UsageLimit => {
+            state.phase = RolloverTag::Swapping;
+            state.exec_stage = ExecStage::Step2Teardown;
+        }
+        TriggerKind::RestartGraceful => {
+            state.phase = RolloverTag::Interrupting;
+            state.exec_stage = ExecStage::Step1Interrupt;
+        }
+        TriggerKind::RestartDeadline => {
+            state.phase = RolloverTag::Interrupting;
+            state.exec_stage = ExecStage::Step1Interrupt;
+        }
+        TriggerKind::NoTrigger => {
+            return Reply::Ignored;
+        }
+    }
+    Reply::RotationStarted
+}
+
+/// `startForwarder` handling `provider_session.updated(stopped)` (launchHookSessionProxy.ts:798-808).
+fn forward_session_stopped(state: &mut ProxyState, g: u64) -> Reply
+    ensures { specs.Rules state.old (types.ForwardSessionStopped g) result state.new }
+{
+    if state.closed || g != state.generation {
+        return Reply::DroppedStale;
+    }
+    if is_rollover_suppressing_generation(state, g) {
+        return Reply::Suppressed;
+    }
+    Reply::ForwardedSessionStopped
+}
+
+/// `startForwarder` handling root `turn.terminal` (launchHookSessionProxy.ts:945-1011).
+fn forward_turn_terminal(
+    state: &mut ProxyState,
+    g: u64,
+    kind: TerminalKind,
+    thread_broken: bool,
+    has_known_native_id: bool,
+) -> Reply
+    ensures {
+        specs.Rules state.old
+            (types.ForwardTurnTerminal g kind thread_broken has_known_native_id)
+            result
+            state.new
+    }
+{
+    if state.closed || g != state.generation || !state.has_active_turn {
+        return Reply::DroppedStale;
+    }
+    let interrupting_this_gen = match state.phase {
+        RolloverTag::Interrupting => state.from_generation == g,
+        RolloverTag::Idle => false,
+        RolloverTag::Swapping => false,
+    };
+    if interrupting_this_gen {
+        match kind {
+            TerminalKind::TermCompleted => {
+                emit_terminal_once(state);
+                state.interrupt_settled = InterruptSettledVal::IntCompleted;
+                return Reply::EmittedTerminal;
+            }
+            TerminalKind::TermInterrupted
+            | TerminalKind::TermFailedOther
+            | TerminalKind::TermFailedUsageLimit
+            | TerminalKind::TermFailedNoAvailableAccount => {
+                if state.user_interrupt_requested {
+                    emit_terminal_once(state);
+                    state.interrupt_settled = InterruptSettledVal::IntUserInterrupted;
+                    return Reply::EmittedTerminal;
+                }
+                state.interrupt_settled = InterruptSettledVal::IntSettled;
+                return Reply::RolloverSettled;
+            }
+        }
+    }
+
+    let cannot_replay_broken_resume =
+        state.started_via_resume && (thread_broken || !has_known_native_id);
+    let is_usage_limit = match kind {
+        TerminalKind::TermFailedUsageLimit => true,
+        TerminalKind::TermCompleted => false,
+        TerminalKind::TermInterrupted => false,
+        TerminalKind::TermFailedOther => false,
+        TerminalKind::TermFailedNoAvailableAccount => false,
+    };
+    let eligible = !state.is_compact
+        && !state.user_interrupt_requested
+        && !cannot_replay_broken_resume
+        && state.rollover_count < MAX_ROLLOVERS
+        && is_usage_limit;
+
+    let is_idle = match state.phase {
+        RolloverTag::Idle => true,
+        RolloverTag::Interrupting => false,
+        RolloverTag::Swapping => false,
+    };
+    if eligible && is_idle && state.turn_start_completed && !state.terminal_emitted {
+        state.phase = RolloverTag::Swapping;
+        state.from_generation = g;
+        state.rollover_aborted = false;
+        state.interrupt_settled = InterruptSettledVal::IntPending;
+        state.has_step4 = false;
+        state.step4_expected_gen = 0;
+        state.step4_signal = Step4SignalVal::SigPending;
+        state.step4_usage_limit_deferred = false;
+        state.exec_stage = ExecStage::Step2Teardown;
+        state.exec_expected_gen = g;
+        state.exec_trigger = TriggerKind::UsageLimit;
+        return Reply::RotationStarted;
+    }
+
+    if eligible && step4_for_generation(state, g) && !state.step4_usage_limit_deferred {
+        state.step4_usage_limit_deferred = true;
+        state.step4_signal = Step4SignalVal::SigUsageLimit;
+        return Reply::Step4UsageLimitDeferred;
+    }
+
+    emit_terminal_once(state);
+    Reply::EmittedTerminal
+}
+
+/// `startForwarder` stream exit handler (launchHookSessionProxy.ts:1015-1046).
+fn forward_stream_closed(state: &mut ProxyState, g: u64) -> Reply
+    ensures { specs.Rules state.old (types.ForwardStreamClosed g) result state.new }
+{
+    if state.closed || g != state.generation {
+        return Reply::DroppedStale;
+    }
+    let swapping_from_this_gen = match state.phase {
+        RolloverTag::Swapping => state.has_active_turn && state.from_generation == g,
+        RolloverTag::Idle => false,
+        RolloverTag::Interrupting => false,
+    };
+    if swapping_from_this_gen {
+        return Reply::Suppressed;
+    }
+    let step4_match = step4_for_generation(state, g);
+    if step4_match && state.step4_usage_limit_deferred {
+        return Reply::Suppressed;
+    }
+    let interrupting_from_this_gen = match state.phase {
+        RolloverTag::Interrupting => state.has_active_turn && state.from_generation == g,
+        RolloverTag::Idle => false,
+        RolloverTag::Swapping => false,
+    };
+    if interrupting_from_this_gen {
+        state.interrupt_settled = InterruptSettledVal::IntStreamClosed;
+        return Reply::RolloverSettled;
+    }
+    if state.has_active_turn {
+        state.has_active_turn = false;
+    }
+    state.proxy_stream_ended = true;
+    if step4_match {
+        state.step4_signal = Step4SignalVal::SigStreamClosed;
+    }
+    Reply::ProxyStreamEnded
+}
+
+/// `interruptTurn` targeting active turn (launchHookSessionProxy.ts:1995-2026).
+fn user_interrupt(state: &mut ProxyState, grace_expired: bool) -> Reply
+    ensures { specs.Rules state.old (types.UserInterrupt grace_expired) result state.new }
+{
+    if !state.has_active_turn {
+        return Reply::Ignored;
+    }
+    state.user_interrupt_requested = true;
+    match state.phase {
+        RolloverTag::Swapping => {
+            state.rollover_aborted = true;
+        }
+        RolloverTag::Interrupting => {
+            if grace_expired {
+                state.rollover_aborted = true;
+            }
+        }
+        RolloverTag::Idle => {}
+    }
+    Reply::UserInterruptRecorded
+}
+
+/// `executeRotation` Step 1 interrupt resolution (launchHookSessionProxy.ts:1368-1457).
+fn exec_step1_resolve(state: &mut ProxyState, timed_out: bool) -> Reply
+    ensures { specs.Rules state.old (types.ExecStep1Resolve timed_out) result state.new }
+{
+    let in_step1 = match state.exec_stage {
+        ExecStage::Step1Interrupt => true,
+        ExecStage::ExecIdle => false,
+        ExecStage::Step2Teardown => false,
+        ExecStage::Step3Open => false,
+        ExecStage::Step4Continue => false,
+    };
+    if !in_step1 {
+        return Reply::Ignored;
+    }
+    // Check clean inner terminal outcomes first so a clean user interrupt keeps the live session.
+    match state.interrupt_settled {
+        InterruptSettledVal::IntCompleted | InterruptSettledVal::IntUserInterrupted => {
+            reset_rollover_to_idle(state);
+            return Reply::RolloverKeptLiveSession;
+        }
+        InterruptSettledVal::IntPending
+        | InterruptSettledVal::IntStreamClosed
+        | InterruptSettledVal::IntSettled => {}
+    }
+    if state.closed
+        || !state.has_active_turn
+        || state.terminal_emitted
+        || state.exec_expected_gen != state.generation
+        || state.rollover_count >= MAX_ROLLOVERS
+    {
+        reset_rollover_to_idle(state);
+        return Reply::Ignored;
+    }
+    if state.rollover_aborted || state.user_interrupt_requested {
+        tear_down_current_inner(state);
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverAbortedInterrupted;
+    }
+    if timed_out {
+        tear_down_current_inner(state);
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverFailed;
+    }
+    match state.interrupt_settled {
+        InterruptSettledVal::IntStreamClosed | InterruptSettledVal::IntSettled => {
+            state.phase = RolloverTag::Swapping;
+            state.exec_stage = ExecStage::Step2Teardown;
+            Reply::AdvancedToStep2
+        }
+        InterruptSettledVal::IntPending
+        | InterruptSettledVal::IntCompleted
+        | InterruptSettledVal::IntUserInterrupted => Reply::Ignored,
+    }
+}
+
+/// `executeRotation` Step 2 teardown (launchHookSessionProxy.ts:1308-1343, 1459-1511).
+fn exec_step2_teardown(state: &mut ProxyState, can_resume_native_thread: bool) -> Reply
+    ensures { specs.Rules state.old (types.ExecStep2Teardown can_resume_native_thread) result state.new }
+{
+    let in_step2 = match state.exec_stage {
+        ExecStage::Step2Teardown => true,
+        ExecStage::ExecIdle => false,
+        ExecStage::Step1Interrupt => false,
+        ExecStage::Step3Open => false,
+        ExecStage::Step4Continue => false,
+    };
+    if !in_step2 {
+        return Reply::Ignored;
+    }
+    if state.closed
+        || !state.has_active_turn
+        || state.terminal_emitted
+        || state.exec_expected_gen != state.generation
+        || state.rollover_count >= MAX_ROLLOVERS
+    {
+        reset_rollover_to_idle(state);
+        return Reply::Ignored;
+    }
+    if state.generation >= MAX_GEN {
+        tear_down_current_inner(state);
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverFailed;
+    }
+    let is_usage_limit = match state.exec_trigger {
+        TriggerKind::UsageLimit => true,
+        TriggerKind::NoTrigger => false,
+        TriggerKind::RestartGraceful => false,
+        TriggerKind::RestartDeadline => false,
+    };
+    if state.user_interrupt_requested && is_usage_limit {
+        tear_down_current_inner(state);
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverAbortedInterrupted;
+    }
+    state.phase = RolloverTag::Swapping;
+    if state.started_via_resume && !can_resume_native_thread {
+        tear_down_current_inner(state);
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverFailed;
+    }
+    // Strict retire-before-swap: tear down old inner generation before Step 3 opens replacement.
+    tear_down_current_inner(state);
+    if state.closed || state.user_interrupt_requested || state.rollover_aborted {
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverAbortedInterrupted;
+    }
+    state.exec_stage = ExecStage::Step3Open;
+    Reply::AdvancedToStep3
+}
+
+/// `executeRotation` Step 3 open replacement & enter Step 4 (launchHookSessionProxy.ts:1513-1551).
+fn exec_step3_open(state: &mut ProxyState, open_ok: bool) -> Reply
+    ensures { specs.Rules state.old (types.ExecStep3Open open_ok) result state.new }
+{
+    let in_step3 = match state.exec_stage {
+        ExecStage::Step3Open => true,
+        ExecStage::ExecIdle => false,
+        ExecStage::Step1Interrupt => false,
+        ExecStage::Step2Teardown => false,
+        ExecStage::Step4Continue => false,
+    };
+    if !in_step3 {
+        return Reply::Ignored;
+    }
+    if state.rollover_aborted || state.closed || state.user_interrupt_requested {
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverAbortedInterrupted;
+    }
+    if !open_ok || state.rollover_count >= MAX_ROLLOVERS || state.generation >= MAX_GEN {
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverFailed;
+    }
+    // openGeneration + installGeneration + enter Step 4
+    let next_gen = state.generation + 1;
+    state.rollover_count = state.rollover_count + 1;
+    state.has_step4 = true;
+    state.step4_expected_gen = next_gen;
+    state.step4_signal = Step4SignalVal::SigPending;
+    state.step4_usage_limit_deferred = false;
+    state.generation = next_gen;
+    state.current_gen = Some(next_gen);
+    state.exec_stage = ExecStage::Step4Continue;
+    Reply::AdvancedToStep4
+}
+
+/// `executeRotation` Step 4 completion (launchHookSessionProxy.ts:1606-1666).
+fn exec_step4_finish(state: &mut ProxyState, outcome: ContinueOutcome) -> Reply
+    ensures { specs.Rules state.old (types.ExecStep4Finish outcome) result state.new }
+{
+    let in_step4 = match state.exec_stage {
+        ExecStage::Step4Continue => state.has_step4,
+        ExecStage::ExecIdle => false,
+        ExecStage::Step1Interrupt => false,
+        ExecStage::Step2Teardown => false,
+        ExecStage::Step3Open => false,
+    };
+    if !in_step4 {
+        return Reply::Ignored;
+    }
+    // Priority 1: User stop / abort always beats Step-4 usage_limit chaining.
+    if state.rollover_aborted || state.closed || state.user_interrupt_requested {
+        tear_down_current_inner(state);
+        finish_with_terminal_and_stop(state);
+        return Reply::RolloverAbortedInterrupted;
+    }
+    // Priority 2: Step-4 replacement usage_limit chains directly across ANY continueEffect outcome.
+    match state.step4_signal {
+        Step4SignalVal::SigUsageLimit => {
+            let next_from = state.step4_expected_gen;
+            state.exec_expected_gen = next_from;
+            state.exec_trigger = TriggerKind::UsageLimit;
+            state.from_generation = next_from;
+            state.phase = RolloverTag::Swapping;
+            state.has_step4 = false;
+            state.step4_expected_gen = 0;
+            state.step4_signal = Step4SignalVal::SigPending;
+            state.step4_usage_limit_deferred = false;
+            state.exec_stage = ExecStage::Step2Teardown;
+            return Reply::ChainedRollover;
+        }
+        // Priority 3: Replacement inner stream closed during Step 4 -> tear down & exit cleanly (no hang).
+        Step4SignalVal::SigStreamClosed => {
+            tear_down_current_inner(state);
+            reset_rollover_to_idle(state);
+            return Reply::RolloverStoppedStreamClosed;
+        }
+        Step4SignalVal::SigPending => {}
+    }
+    // Priority 4: Replacement turn already emitted its terminal event.
+    if state.terminal_emitted {
+        reset_rollover_to_idle(state);
+        return Reply::RolloverKeptLiveSession;
+    }
+    // Priority 5/6: continueEffect settled normally or failed.
+    match outcome {
+        ContinueOutcome::ContinueFailed => {
+            tear_down_current_inner(state);
+            finish_with_terminal_and_stop(state);
+            Reply::RolloverFailed
+        }
+        ContinueOutcome::ContinueSucceeded => {
+            reset_rollover_to_idle(state);
+            Reply::RolloverSucceeded
+        }
+        ContinueOutcome::ContinueRaceWakeup => Reply::Ignored,
+    }
+}
+
+/// `Scope.addFinalizer` session close (launchHookSessionProxy.ts:1682-1695).
+fn close_session(state: &mut ProxyState) -> Reply
+    ensures { specs.Rules state.old types.CloseSession result state.new }
+{
+    state.closed = true;
+    match state.phase {
+        RolloverTag::Idle => {}
+        RolloverTag::Interrupting | RolloverTag::Swapping => {
+            state.rollover_aborted = true;
+        }
+    }
+    state.has_active_turn = false;
+    tear_down_current_inner(state);
+    state.proxy_stream_ended = true;
+    Reply::SessionClosed
+}
+
+/// Single step of the `launchHookSessionProxy` rollover state machine.
+pub fn step(state: &mut ProxyState, event: Event) -> Reply
+    ensures { specs.Rules state.old event result state.new }
+{
+    match event {
+        Event::StartRotation(expected_gen, trigger) => start_rotation(state, expected_gen, trigger),
+        Event::ForwardSessionStopped(g) => forward_session_stopped(state, g),
+        Event::ForwardTurnTerminal(g, kind, broken, has_native) => {
+            forward_turn_terminal(state, g, kind, broken, has_native)
+        }
+        Event::ForwardStreamClosed(g) => forward_stream_closed(state, g),
+        Event::UserInterrupt(grace_expired) => user_interrupt(state, grace_expired),
+        Event::ExecStep1Resolve(timed_out) => exec_step1_resolve(state, timed_out),
+        Event::ExecStep2Teardown(can_resume) => exec_step2_teardown(state, can_resume),
+        Event::ExecStep3Open(open_ok) => exec_step3_open(state, open_ok),
+        Event::ExecStep4Finish(outcome) => exec_step4_finish(state, outcome),
+        Event::CloseSession => close_session(state),
+    }
+}
