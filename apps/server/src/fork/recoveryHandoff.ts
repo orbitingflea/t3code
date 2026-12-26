@@ -27,15 +27,26 @@ export function recoveryDeliveries(batch: ReadonlyArray<Handoff>): ReadonlyArray
     ]),
   );
   for (const id of delivered) omitted.delete(id);
-  const unreadOmitted = batch.reduce(
-    (sum, handoff) =>
-      sum +
-      Math.max(
-        0,
-        (handoff.history?.omittedItems ?? 0) - (handoff.history?.omittedItemIds?.length ?? 0),
-      ),
-    0,
+  const recoveredThrough = new Map(
+    batch.flatMap(({ recovery, history }) =>
+      recovery
+        ? (history?.omittedRuns ?? []).map((run) => [run.runId, run.throughOrdinal] as const)
+        : [],
+    ),
   );
+  let unreadOmitted = 0;
+  for (const { history, recovery } of batch) {
+    if (!history) continue;
+    if (
+      !recovery &&
+      history.omittedRuns?.length &&
+      history.omittedRuns.every(
+        (run) => (recoveredThrough.get(run.runId) ?? -1) >= run.throughOrdinal,
+      )
+    )
+      continue;
+    unreadOmitted += Math.max(0, history.omittedItems - (history.omittedItemIds?.length ?? 0));
+  }
   return batch.map((handoff): Handoff => {
     const { delivery, recovery } = handoff;
     if (!recovery || !delivery) return handoff;
