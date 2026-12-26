@@ -1634,14 +1634,26 @@ function makeRecordingAdapter(input: {
     driver: ProviderDriverKind,
     events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
   ) => Effect.Effect<void>;
+  readonly injectHistory?: NonNullable<
+    ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"]
+  >;
+  readonly onOpenSession?: () => Effect.Effect<void>;
 }): ProviderAdapter.ProviderAdapter["Service"] {
-  const { instanceId: adapterInstanceId, driver, startedTurns, onStartTurn } = input;
+  const {
+    instanceId: adapterInstanceId,
+    driver,
+    startedTurns,
+    onStartTurn,
+    injectHistory,
+    onOpenSession,
+  } = input;
   return {
     instanceId: adapterInstanceId,
     driver,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: Effect.fn("voiceTestAdapter.openSession")(function* (session) {
+      if (onOpenSession !== undefined) yield* onOpenSession();
       const now = yield* DateTime.now;
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       const makeThread = (threadId: ThreadId, existing?: OrchestrationV2ProviderThread) =>
@@ -1674,6 +1686,7 @@ function makeRecordingAdapter(input: {
         resumeThread: (req: { readonly providerThread: OrchestrationV2ProviderThread }) =>
           Effect.succeed(req.providerThread),
         unloadThread: () => Effect.void,
+        ...(injectHistory === undefined ? {} : { injectHistory }),
         startTurn: Effect.fn("voiceTestAdapter.startTurn")(function* (
           turn: ProviderAdapter.ProviderAdapterTurnInput,
         ) {
@@ -1772,6 +1785,10 @@ function makeEndToEndVoiceBaseLayer(input: {
     driver: ProviderDriverKind,
     events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
   ) => Effect.Effect<void>;
+  readonly nonAudioInjectHistory?: NonNullable<
+    ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"]
+  >;
+  readonly onNonAudioOpenSession?: () => Effect.Effect<void>;
 }) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const serverConfigLayer = ServerConfig.layerTest(input.baseDir, input.baseDir);
@@ -1838,6 +1855,12 @@ function makeEndToEndVoiceBaseLayer(input: {
     driver: ProviderDriverKind.make("codex"),
     startedTurns: input.nonAudioTurns,
     onStartTurn: input.onNonAudioStartTurn,
+    ...(input.nonAudioInjectHistory === undefined
+      ? {}
+      : { injectHistory: input.nonAudioInjectHistory }),
+    ...(input.onNonAudioOpenSession === undefined
+      ? {}
+      : { onOpenSession: input.onNonAudioOpenSession }),
   });
   const harnessLayer = ProviderReplayHarness.layerWithRegistry(
     { name: input.name },
@@ -2552,5 +2575,544 @@ it.effect(
           ),
         );
       }).pipe(Effect.provide(baseLayer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "does not block slash commands on deferred-history providers for earlier failed or pending voice transcripts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-slash-deferred-" });
+      const switchThreadId = ThreadId.make("thread-voice-slash-switch");
+      const switchProjectId = ProjectId.make("project-voice-slash-switch");
+      const retryThreadId = ThreadId.make("thread-voice-slash-retry");
+      const retryProjectId = ProjectId.make("project-voice-slash-retry");
+      const switchClip = makeVoiceAttachment("thread-voice-slash-switch-clip", "Voice.wav");
+      const retryClip = makeVoiceAttachment("thread-voice-slash-retry-clip", "Voice.wav");
+      const switchAttempts = yield* Queue.unbounded<number>();
+      const retryAttempts = yield* Queue.unbounded<number>();
+      const retryPendingStarted = yield* Deferred.make<void>();
+      const releaseRetryPending = yield* Deferred.make<void>();
+      let phase: "switch" | "retry" = "switch";
+      let switchAttempt = 0;
+      let retryAttempt = 0;
+
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+
+      const layer = makeEndToEndVoiceLayer({
+        name: "voice-slash-deferred",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        transcribeVoice: () => {
+          if (phase === "switch") {
+            switchAttempt += 1;
+            const current = switchAttempt;
+            return Queue.offer(switchAttempts, current).pipe(
+              Effect.andThen(
+                current <= VOICE_TRANSCRIPTION_MAX_RETRIES + 1
+                  ? Effect.fail(
+                      new ProviderDriverError({
+                        driver: ProviderDriverKind.make("antigravity"),
+                        instanceId: antigravityInstanceId,
+                        detail: "quota exceeded",
+                      }),
+                    )
+                  : Effect.succeed("Switch voice request"),
+              ),
+            );
+          }
+          retryAttempt += 1;
+          const current = retryAttempt;
+          return Effect.gen(function* () {
+            if (current === 1) {
+              yield* Deferred.succeed(retryPendingStarted, undefined);
+              yield* Deferred.await(releaseRetryPending);
+            }
+            yield* Queue.offer(retryAttempts, current);
+            if (current <= VOICE_TRANSCRIPTION_MAX_RETRIES + 1) {
+              return yield* new ProviderDriverError({
+                driver: ProviderDriverKind.make("antigravity"),
+                instanceId: antigravityInstanceId,
+                detail: "temporary failure",
+              });
+            }
+            return "Retry voice request";
+          });
+        },
+        onAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, {
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "429 Too Many Requests",
+              retryable: true,
+            },
+          }),
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(switchProjectId, switchThreadId, baseDir);
+        yield* seedProjectAndThread(retryProjectId, retryThreadId, baseDir);
+        yield* writeVoiceAttachmentFile(switchClip);
+        yield* writeVoiceAttachmentFile(retryClip);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+
+        const switchVoiceMessageId = MessageId.make("msg-slash-switch-1");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-switch-1"),
+          threadId: switchThreadId,
+          messageId: switchVoiceMessageId,
+          text: "[Voice](t3-context://v1/file/file_ss1)",
+          attachments: [switchClip],
+          context: makeVoiceContext([{ contextId: "file_ss1", attachment: switchClip }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection: audioModelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const switchFirstRun = (yield* projections.getThreadRecords(switchThreadId, ["runs"]))
+          .runs[0]!;
+        yield* worker.drain();
+        yield* waitForRunStatus(
+          switchThreadId,
+          switchFirstRun.id,
+          (run) => run.status === "failed",
+        );
+        yield* advanceFailedTranscriptionAttempts(switchAttempts);
+        yield* waitForVoiceMessage(
+          switchThreadId,
+          switchVoiceMessageId,
+          (msg) => msg.voiceTranscripts?.[switchClip.id]?.status === "failed",
+        );
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-switch-2"),
+          threadId: switchThreadId,
+          messageId: MessageId.make("msg-slash-switch-2"),
+          text: "/status",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const switchStatusRun = (yield* projections.getThreadRecords(switchThreadId, [
+          "runs",
+        ])).runs.find((run) => run.ordinal === 2)!;
+        yield* worker.drain();
+        const settledSwitchStatus = yield* waitForRunStatus(
+          switchThreadId,
+          switchStatusRun.id,
+          (run) => run.status === "completed" || run.status === "failed",
+        );
+        assert.strictEqual(settledSwitchStatus.status, "completed");
+        yield* worker.drain();
+        const switchStatusTurn = yield* Queue.take(nonAudioTurns);
+        assert.strictEqual(switchStatusTurn.message.text, "/status");
+        assert.deepStrictEqual(switchStatusTurn.message.attachments, []);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-switch-3"),
+          threadId: switchThreadId,
+          messageId: MessageId.make("msg-slash-switch-3"),
+          text: "continue",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const switchContinueRun = (yield* projections.getThreadRecords(switchThreadId, [
+          "runs",
+        ])).runs.find((run) => run.ordinal === 3)!;
+        yield* worker.drain();
+        const settledSwitchContinue = yield* waitForRunStatus(
+          switchThreadId,
+          switchContinueRun.id,
+          (run) => run.status === "completed" || run.status === "failed",
+        );
+        assert.strictEqual(settledSwitchContinue.status, "failed");
+        assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
+
+        const switchResumedWaiter = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (
+              event,
+            ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "run.created" }> =>
+              event.type === "run.created" &&
+              event.threadId === switchThreadId &&
+              event.payload.manualContinuationOfRunId === switchContinueRun.id,
+          ),
+          Stream.map((event) => event.payload),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* chatVoice.retryMessage({
+          threadId: switchThreadId,
+          messageId: switchVoiceMessageId,
+        });
+        const switchResumedRun = Option.getOrThrow(yield* Fiber.join(switchResumedWaiter));
+        yield* worker.drain();
+        yield* waitForRunStatus(
+          switchThreadId,
+          switchResumedRun.id,
+          (run) => run.status === "completed",
+        );
+        const switchDelivered = yield* Queue.take(nonAudioTurns);
+        assert.include(switchDelivered.message.text, "Switch voice request");
+        assert.deepStrictEqual(switchDelivered.message.attachments, []);
+
+        phase = "retry";
+        const retryVoiceMessageId = MessageId.make("msg-slash-retry-1");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-retry-1"),
+          threadId: retryThreadId,
+          messageId: retryVoiceMessageId,
+          text: "[Voice](t3-context://v1/file/file_sr1)",
+          attachments: [retryClip],
+          context: makeVoiceContext([{ contextId: "file_sr1", attachment: retryClip }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* Deferred.await(retryPendingStarted);
+        const retryFirstRun = (yield* projections.getThreadRecords(retryThreadId, ["runs"]))
+          .runs[0]!;
+        yield* failVoiceRun(retryThreadId, retryFirstRun, "slash-retry-1");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-retry-2"),
+          threadId: retryThreadId,
+          messageId: MessageId.make("msg-slash-retry-2"),
+          text: "/status",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const retryStatusRun = (yield* projections.getThreadRecords(retryThreadId, [
+          "runs",
+        ])).runs.find((run) => run.ordinal === 2)!;
+        yield* worker.drain();
+        const settledRetryStatus = yield* waitForRunStatus(
+          retryThreadId,
+          retryStatusRun.id,
+          (run) => run.status === "completed" || run.status === "failed",
+        );
+        assert.strictEqual(settledRetryStatus.status, "completed");
+        yield* worker.drain();
+        const retryStatusTurn = yield* Queue.take(nonAudioTurns);
+        assert.strictEqual(retryStatusTurn.message.text, "/status");
+        assert.deepStrictEqual(retryStatusTurn.message.attachments, []);
+
+        yield* Deferred.succeed(releaseRetryPending, undefined);
+        yield* advanceFailedTranscriptionAttempts(retryAttempts);
+        yield* waitForVoiceMessage(
+          retryThreadId,
+          retryVoiceMessageId,
+          (msg) => msg.voiceTranscripts?.[retryClip.id]?.status === "failed",
+        );
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-retry-3"),
+          threadId: retryThreadId,
+          messageId: MessageId.make("msg-slash-retry-3"),
+          text: "also run lint",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const retryPromptRun = (yield* projections.getThreadRecords(retryThreadId, [
+          "runs",
+        ])).runs.find((run) => run.ordinal === 3)!;
+        yield* worker.drain();
+        const settledRetryPrompt = yield* waitForRunStatus(
+          retryThreadId,
+          retryPromptRun.id,
+          (run) => run.status === "completed" || run.status === "failed",
+        );
+        assert.strictEqual(settledRetryPrompt.status, "failed");
+        assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-retry-4"),
+          threadId: retryThreadId,
+          messageId: MessageId.make("msg-slash-retry-4"),
+          text: "",
+          attachments: [],
+          manualContinuationOfRunId: retryPromptRun.id,
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* waitForVoiceMessage(
+          retryThreadId,
+          retryVoiceMessageId,
+          (msg) => msg.voiceTranscripts?.[retryClip.id]?.status === "completed",
+        );
+        const retryResumeRun = (yield* projections.getThreadRecords(retryThreadId, [
+          "runs",
+        ])).runs.find((run) => run.ordinal === 4)!;
+        yield* worker.drain();
+        yield* waitForRunStatus(
+          retryThreadId,
+          retryResumeRun.id,
+          (run) => run.status === "completed",
+        );
+        const retryDelivered = yield* Queue.take(nonAudioTurns);
+        assert.include(retryDelivered.message.text, "Retry voice request");
+        assert.deepStrictEqual(retryDelivered.message.attachments, []);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "still blocks slash commands on providers with injectHistory and releases the workspace lease while waiting",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-slash-inject-" });
+      const projectId = ProjectId.make("project-voice-slash-inject");
+      const threadId = ThreadId.make("thread-voice-slash-inject");
+      const pendingThreadId = ThreadId.make("thread-voice-slash-inject-pending");
+      const siblingThreadId = ThreadId.make("thread-voice-slash-inject-sibling");
+      const clip = makeVoiceAttachment("thread-voice-slash-inject-clip", "Voice.wav");
+      const pendingClip = makeVoiceAttachment(
+        "thread-voice-slash-inject-pending-clip",
+        "Voice.wav",
+      );
+      const attempts = yield* Queue.unbounded<number>();
+      const pendingStarted = yield* Deferred.make<void>();
+      const pendingSessionOpened = yield* Deferred.make<void>();
+      const releasePending = yield* Deferred.make<void>();
+      let phase: "pending" | "failed" = "pending";
+      let attempt = 0;
+      const injectedTexts: Array<string> = [];
+
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+
+      const layer = makeEndToEndVoiceLayer({
+        name: "voice-slash-inject",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        onNonAudioOpenSession: () =>
+          Deferred.succeed(pendingSessionOpened, undefined).pipe(Effect.asVoid),
+        nonAudioInjectHistory: ({ messages }) =>
+          Effect.sync(() => {
+            injectedTexts.push(messages.map((message) => message.text).join("\n"));
+            return true;
+          }),
+        transcribeVoice: () => {
+          if (phase === "pending") {
+            return Effect.gen(function* () {
+              yield* Deferred.succeed(pendingStarted, undefined);
+              yield* Deferred.await(releasePending);
+              return "Injected after releasing lease";
+            });
+          }
+          attempt += 1;
+          const current = attempt;
+          return Queue.offer(attempts, current).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ProviderDriverError({
+                  driver: ProviderDriverKind.make("antigravity"),
+                  instanceId: antigravityInstanceId,
+                  detail: "quota exceeded",
+                }),
+              ),
+            ),
+          );
+        },
+        onAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, {
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "429 Too Many Requests",
+              retryable: true,
+            },
+          }),
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        for (const extraThreadId of [pendingThreadId, siblingThreadId]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`cmd:thread:${extraThreadId}`),
+            threadId: extraThreadId,
+            projectId,
+            title: extraThreadId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        yield* writeVoiceAttachmentFile(clip);
+        yield* writeVoiceAttachmentFile(pendingClip);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-inject-pending-1"),
+          threadId: pendingThreadId,
+          messageId: MessageId.make("msg-slash-inject-pending-1"),
+          text: "[Voice](t3-context://v1/file/file_sip1)",
+          attachments: [pendingClip],
+          context: makeVoiceContext([{ contextId: "file_sip1", attachment: pendingClip }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection: audioModelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const pendingFirstRun = (yield* projections.getThreadRecords(pendingThreadId, ["runs"]))
+          .runs[0]!;
+        yield* worker.drain();
+        yield* waitForRunStatus(
+          pendingThreadId,
+          pendingFirstRun.id,
+          (run) => run.status === "failed",
+        );
+        yield* worker.drain();
+        yield* Deferred.await(pendingStarted);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-inject-pending-2"),
+          threadId: pendingThreadId,
+          messageId: MessageId.make("msg-slash-inject-pending-2"),
+          text: "/status",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const pendingStatusRun = (yield* projections.getThreadRecords(pendingThreadId, [
+          "runs",
+        ])).runs.find((run) => run.ordinal === 2)!;
+        const pendingStatusDrain = yield* worker.drain().pipe(Effect.forkChild);
+        yield* Deferred.await(pendingSessionOpened);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-inject-sibling-1"),
+          threadId: siblingThreadId,
+          messageId: MessageId.make("msg-slash-inject-sibling-1"),
+          text: "unrelated turn in same checkout",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const siblingRun = (yield* projections.getThreadRecords(siblingThreadId, ["runs"]))
+          .runs[0]!;
+        yield* worker.drain();
+        yield* waitForRunStatus(
+          siblingThreadId,
+          siblingRun.id,
+          (run) => run.status === "completed",
+        );
+        const siblingTurn = yield* Queue.take(nonAudioTurns);
+        assert.strictEqual(siblingTurn.message.text, "unrelated turn in same checkout");
+        assert.deepStrictEqual(injectedTexts, []);
+
+        yield* Deferred.succeed(releasePending, undefined);
+        yield* Fiber.join(pendingStatusDrain);
+        yield* waitForRunStatus(
+          pendingThreadId,
+          pendingStatusRun.id,
+          (run) => run.status === "completed",
+        );
+        const pendingStatusTurn = yield* Queue.take(nonAudioTurns);
+        assert.strictEqual(pendingStatusTurn.message.text, "/status");
+        assert.isTrue(
+          injectedTexts.some((text) => text.includes("Injected after releasing lease")),
+        );
+
+        phase = "failed";
+        const injectedCountBeforeFailed = injectedTexts.length;
+        const voiceMessageId = MessageId.make("msg-slash-inject-1");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-inject-1"),
+          threadId,
+          messageId: voiceMessageId,
+          text: "[Voice](t3-context://v1/file/file_si1)",
+          attachments: [clip],
+          context: makeVoiceContext([{ contextId: "file_si1", attachment: clip }]),
+          dispatchMode: { type: "start_immediately" },
+          modelSelection: audioModelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const firstRun = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
+        yield* worker.drain();
+        yield* waitForRunStatus(threadId, firstRun.id, (run) => run.status === "failed");
+        yield* advanceFailedTranscriptionAttempts(attempts);
+        yield* waitForVoiceMessage(
+          threadId,
+          voiceMessageId,
+          (msg) => msg.voiceTranscripts?.[clip.id]?.status === "failed",
+        );
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:slash-inject-2"),
+          threadId,
+          messageId: MessageId.make("msg-slash-inject-2"),
+          text: "/status",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const secondRun = (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+          (run) => run.ordinal === 2,
+        )!;
+        yield* worker.drain();
+        const settledSecondRun = yield* waitForRunStatus(
+          threadId,
+          secondRun.id,
+          (run) => run.status === "completed" || run.status === "failed",
+        );
+        assert.strictEqual(settledSecondRun.status, "failed");
+        assert.strictEqual(injectedTexts.length, injectedCountBeforeFailed);
+        assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
+      }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

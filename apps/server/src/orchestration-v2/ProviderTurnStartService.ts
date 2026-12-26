@@ -62,6 +62,7 @@ import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import {
   prepareEarlierVoiceItemsForDelivery,
+  prepareEarlierVoiceWaitBeforeLoad,
   prepareVoiceMessageForDelivery,
   stripChatVoiceAttachments,
   waitForPendingVoiceTranscriptsBeforeLease,
@@ -1048,6 +1049,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
+      waitedForEarlierVoice = false,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1825,6 +1827,22 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const slashCommand = isSlashCommandMessage(providerMessage);
+      const deliversEarlierHistory = !slashCommand || session.injectHistory !== undefined;
+      if (!waitedForEarlierVoice && !targetSupportsNativeAudio && deliversEarlierHistory) {
+        const waitForVoice = yield* prepareEarlierVoiceWaitBeforeLoad({
+          threadId: input.threadId,
+          beforeOrdinal: run.ordinal,
+          runs: projection.runs,
+          eventSink,
+          projectionStore,
+          isActive: isStartingAttemptActive,
+        });
+        if (waitForVoice !== undefined) {
+          yield* baseline;
+          return { waitForVoice };
+        }
+      }
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
@@ -2028,7 +2046,6 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -3226,7 +3243,8 @@ export const layer: Layer.Layer<
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
-      const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
+      const deliveryRuns =
+        !deliversEarlierHistory || effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
       const unansweredRunIds = new Set(
         effectiveHandoffs.flatMap((handoff) => {
           if (
@@ -3276,7 +3294,7 @@ export const layer: Layer.Layer<
                 item.runId !== null &&
                 unansweredRunIds.has(item.runId),
             );
-      if (!targetSupportsNativeAudio) {
+      if (!targetSupportsNativeAudio && deliversEarlierHistory) {
         const earlierVoice = yield* prepareEarlierVoiceItemsForDelivery({
           threadId: input.threadId,
           retryUserItems: retryHandoff.userItems,
@@ -4111,6 +4129,7 @@ export const layer: Layer.Layer<
             projectionStore,
           });
           let policyPaths: ReadonlyArray<string> = [];
+          let waitedForEarlierVoice = false;
           const withLease = Effect.gen(function* () {
             const project =
               thread.worktreePath === null
@@ -4122,7 +4141,13 @@ export const layer: Layer.Layer<
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
             // Settling a turn a restart cut off, or moving to a compacted session, changes what a
             // start reads, so it starts again; each can happen once.
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startAttempt = start(
+              input,
+              captureStartingRun,
+              admissionValid,
+              shared?.paths,
+              waitedForEarlierVoice,
+            );
             const startSettled = startAttempt.pipe(
               Effect.filterOrElse(
                 (started) => started !== CUT_TURN_SETTLED,
@@ -4147,16 +4172,25 @@ export const layer: Layer.Layer<
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
-            (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
+            (providerTurn &&
+              ("retryCheckout" in providerTurn ||
+                "worktreeSetup" in providerTurn ||
+                "waitForVoice" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
-            } else if (providerTurn.retryCheckout !== undefined) {
+            } else if (
+              "retryCheckout" in providerTurn &&
+              providerTurn.retryCheckout !== undefined
+            ) {
               thread = providerTurn.retryCheckout.thread;
               // A policy override can name a cwd outside the project. Lease it on retry, but
               // resolve grants again under the new leases in case a folder was removed.
               policyPaths = providerTurn.retryCheckout.policyPaths;
+            } else if ("waitForVoice" in providerTurn && providerTurn.waitForVoice !== undefined) {
+              waitedForEarlierVoice = true;
+              yield* providerTurn.waitForVoice;
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }

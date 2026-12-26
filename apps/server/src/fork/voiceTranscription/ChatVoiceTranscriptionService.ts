@@ -43,7 +43,7 @@ import * as TreeChatService from "../treeChat/TreeChatService.ts";
 import { readChatVoiceContext, readTreeVoiceContext } from "./voiceContext.ts";
 import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
-import { precedingVoiceMessageIds, recentUnansweredRuns } from "./VoiceTurnDelivery.ts";
+import { loadRecentUnansweredRuns, precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
   transcribeServerModelDictation,
@@ -260,7 +260,12 @@ const make = Effect.gen(function* () {
           precedingVoiceMessageIds(message).includes(messageId),
         );
       if (!waitedForMessage) {
-        const earlierRuns = recentUnansweredRuns(latestRun.ordinal, latest.value.runs);
+        const earlierRuns = yield* loadRecentUnansweredRuns({
+          threadId,
+          beforeOrdinal: latestRun.ordinal,
+          runs: latest.value.runs,
+          projectionStore: projections,
+        }).pipe(Effect.orElseSucceed(() => []));
         if (earlierRuns.some((run) => run.id === messageRunId)) {
           const earlierMessages = yield* projections
             .getThreadRecords(threadId, ["messages"], {
