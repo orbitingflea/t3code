@@ -189,12 +189,12 @@ export function ReadAloudSection() {
       () => {
         if (!abort.signal.aborted)
           setCatalogState((previous) => ({
-            ...(previous.key === catalogKey
-              ? previous
-              : { catalog: EMPTY_SPEECH_SYNTHESIS_CATALOG, keys: null }),
             key: catalogKey,
             version: catalogVersion,
+            catalog:
+              previous.key === catalogKey ? previous.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG,
             failed: true,
+            keys: null,
           }));
       },
     );
