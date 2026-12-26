@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  EMPTY_ANYTASK_INPUT,
   EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
   formatAnytaskThreadStatusPrefix,
   IDLE_ANYTASK_POLL_MOUNT_ATOM,
@@ -11,21 +12,12 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { memo, useSyncExternalStore } from "react";
 
 import { useSidebarVisibility } from "../../components/ui/sidebar";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { anytaskBoardAtom, anytaskThreadRollupAtom, EMPTY_ANYTASK_INPUT } from "./anytaskState";
+import { anytaskBoardAtom, anytaskThreadRollupAtom } from "./anytaskState";
 
-function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-}
-
-function readDocumentVisible(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
-}
-
-const readServerDocumentVisible = () => true;
+const readDocumentVisible = () => getDocumentActivity().visible;
 
 const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPoller({
   environmentId,
@@ -44,11 +36,7 @@ const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPolle
 /** Polls anytask board snapshots for connected, authorized environments while the sidebar is visible. */
 export const SidebarAnytaskRollupSync = memo(function SidebarAnytaskRollupSync() {
   const sidebarVisible = useSidebarVisibility();
-  const documentVisible = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    readDocumentVisible,
-    readServerDocumentVisible,
-  );
+  const documentVisible = useSyncExternalStore(subscribeDocumentActivity, readDocumentVisible);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   if (!sidebarVisible || !documentVisible) return null;
   return (

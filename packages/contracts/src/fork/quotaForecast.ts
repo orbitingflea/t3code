@@ -32,7 +32,6 @@ const QuotaForecastHistoryAccount = Schema.Struct({
   windows: QuotaForecastWindows,
   families: Schema.Record(Schema.String, QuotaForecastWindows),
 });
-export type QuotaForecastHistoryAccount = typeof QuotaForecastHistoryAccount.Type;
 
 const QuotaForecastHistoryPoint = Schema.Struct({
   ts: Schema.Number,

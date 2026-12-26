@@ -1,6 +1,8 @@
 import type { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -8,12 +10,7 @@ import { observeResize } from "~/lib/observeResize";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
-import {
-  computeRowEndIndex,
-  formatRelativeAge,
-  taskIdentityKey,
-  type AnytaskSectionGroup,
-} from "./anytaskState";
+import { computeRowEndIndex, taskIdentityKey, type AnytaskSectionGroup } from "./anytaskState";
 import { isTaskUnread, type TaskboardSeenState } from "./taskboardUnread";
 import { TaskDetailTray, taskOverview } from "./TaskDetailTray";
 
@@ -22,7 +19,8 @@ const TRAY_CLOSE_MS = 160;
 
 function TaskHoverPreview(props: { readonly task: AnytaskSummary }) {
   const { task } = props;
-  const age = formatRelativeAge(task.updatedAt);
+  const m = useMessages();
+  const age = formatRelativeTimeLabel(task.updatedAt, m);
   const showAsk = task.state === "blocked" && Boolean(task.ask);
   const overview = taskOverview(task);
 
@@ -178,6 +176,7 @@ export function TaskSectionCard(props: {
     onToggleTask,
     onCloseTask,
   } = props;
+  const m = useMessages();
   const [wall, setWall] = useState<HTMLDivElement | null>(null);
 
   // The tray keeps its task while it plays the close transition after the task is deselected.
@@ -213,7 +212,7 @@ export function TaskSectionCard(props: {
     group.state === "done" && group.totalCount > group.items.length
       ? `${group.items.length} / ${group.totalCount}`
       : String(group.totalCount);
-  const latestAge = formatRelativeAge(group.items[0]!.updatedAt);
+  const latestAge = formatRelativeTimeLabel(group.items[0]!.updatedAt, m);
   const hasUnread = group.items.some((task) => isTaskUnread(seen, task));
 
   const wallChildren: Array<ReactNode> = [];

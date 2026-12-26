@@ -24,7 +24,6 @@ export const HostMonitorCore = Schema.Struct({
   id: NonNegativeInt,
   utilization: HostMonitorMetricTriplet,
 });
-export type HostMonitorCore = typeof HostMonitorCore.Type;
 
 export const HostMonitorMount = Schema.Struct({
   mountPoint: Schema.String,

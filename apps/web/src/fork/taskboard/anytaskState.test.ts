@@ -138,9 +138,12 @@ vi.mock(import("../../connection/runtime"), () => {
 });
 
 import {
+  ANYTASK_BOARD_POLL_INTERVAL_MS as BOARD_POLL_INTERVAL_MS,
   ANYTASK_MOBILE_POLL_INTERVAL_MS,
   ANYTASK_ROLLUP_ONLY_INPUT,
+  ANYTASK_UNAVAILABLE_POLL_INTERVAL_MS as UNAVAILABLE_POLL_INTERVAL_MS,
   createAnytaskBoardAtoms,
+  EMPTY_ANYTASK_INPUT,
 } from "@t3tools/client-runtime/fork/anytask-thread-status";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -148,14 +151,10 @@ import {
   anytaskBoardAtom,
   anytaskTaskDetailAtom,
   anytaskThreadRollupAtom,
-  BOARD_POLL_INTERVAL_MS,
   computeRowEndIndex,
   DONE_DISPLAY_LIMIT,
-  EMPTY_ANYTASK_INPUT,
-  formatRelativeAge,
   groupAnytaskSections,
   taskIdentityKey,
-  UNAVAILABLE_POLL_INTERVAL_MS,
   useTaskboardUiStore,
 } from "./anytaskState";
 
@@ -225,37 +224,37 @@ describe("anytaskState helpers", () => {
     expect(reusedTask1Key).not.toBe(task1Key);
     useTaskboardUiStore.setState({
       expandedTaskKeyByEnv: {},
-      detailsExpandedTaskKeysByEnv: {},
+      detailsExpandedByEnv: {},
       sectionOpenByEnv: {},
     });
 
     const store = useTaskboardUiStore.getState();
     store.toggleTaskExpanded(envA, task1Key);
-    store.toggleTaskDetailsExpanded(envA, task1Key);
+    store.toggleTaskDetailsExpanded(envA);
     store.toggleSectionOpen(envA, "done");
 
     const after = useTaskboardUiStore.getState();
     expect(after.expandedTaskKeyByEnv[envA]).toBe(task1Key);
     expect(after.expandedTaskKeyByEnv[envB]).toBeUndefined();
-    expect(after.detailsExpandedTaskKeysByEnv[envA]).toEqual({ [task1Key]: true });
+    expect(after.detailsExpandedByEnv[envA]).toBe(true);
     expect(after.sectionOpenByEnv[envA]?.done).toBe(true);
     expect(after.sectionOpenByEnv[envB]).toBeUndefined();
 
     // Opening another task replaces the open one and resets Details.
     after.toggleTaskExpanded(envA, task2Key);
     expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[envA]).toBe(task2Key);
-    expect(useTaskboardUiStore.getState().detailsExpandedTaskKeysByEnv[envA]).toEqual({});
+    expect(useTaskboardUiStore.getState().detailsExpandedByEnv[envA]).toBe(false);
 
-    after.toggleTaskDetailsExpanded(envA, task2Key);
+    after.toggleTaskDetailsExpanded(envA);
     after.toggleTaskExpanded(envA, task2Key);
     expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[envA]).toBeNull();
-    expect(useTaskboardUiStore.getState().detailsExpandedTaskKeysByEnv[envA]).toEqual({});
+    expect(useTaskboardUiStore.getState().detailsExpandedByEnv[envA]).toBe(false);
 
     after.toggleTaskExpanded(envA, task3Key);
-    after.toggleTaskDetailsExpanded(envA, task3Key);
+    after.toggleTaskDetailsExpanded(envA);
     after.collapseTask(envA);
     expect(useTaskboardUiStore.getState().expandedTaskKeyByEnv[envA]).toBeNull();
-    expect(useTaskboardUiStore.getState().detailsExpandedTaskKeysByEnv[envA]).toEqual({});
+    expect(useTaskboardUiStore.getState().detailsExpandedByEnv[envA]).toBe(false);
   });
 
   it("finds the last pill on the selected pill's wrapped row", () => {
@@ -271,14 +270,6 @@ describe("anytaskState helpers", () => {
     // Tiny float drift stays on the row, while a wider overshoot wraps cleanly.
     expect(computeRowEndIndex([45, 45.04], 10, 100, 0)).toBe(1);
     expect(computeRowEndIndex([45, 45.3], 10, 100, 0)).toBe(0);
-  });
-
-  it("formats relative ages concisely", () => {
-    const now = Date.parse("2026-11-29T12:00:00.000Z");
-    expect(formatRelativeAge("2026-11-29T11:59:45.000Z", now)).toBe("just now");
-    expect(formatRelativeAge("2026-11-29T11:45:00.000Z", now)).toBe("15m ago");
-    expect(formatRelativeAge("2026-11-29T09:00:00.000Z", now)).toBe("3h ago");
-    expect(formatRelativeAge("2026-11-24T12:00:00.000Z", now)).toBe("5d ago");
   });
 
   it("waits for slow requests to settle before polling and stops polling immediately on unmount", async () => {
@@ -303,7 +294,11 @@ describe("anytaskState helpers", () => {
       expect(runtimeMock.getBoardCalls).toBe(1);
 
       const unmountDetail = registry.mount(
-        anytaskTaskDetailAtom({ environmentId: testEnvId, input: { id: "t-1" } }),
+        anytaskTaskDetailAtom({
+          environmentId: testEnvId,
+          input: { id: "t-1" },
+          createdAt: "2026-11-29T10:00:00.000000Z",
+        }),
       );
       await vi.advanceTimersByTimeAsync(50);
       expect(runtimeMock.readTaskCalls).toBe(1);

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isDefaultThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
   THREAD_DETAILS_ITEMS,
@@ -82,15 +81,6 @@ describe("fork thread details default visibility", () => {
       ),
     ).toEqual({ repositories: true });
 
-    expect(setThreadDetailsItem(base, itemById("changes"), true)).toEqual({ changes: true });
-    expect(
-      setThreadDetailsItem(
-        { threadDetailsItems: { changes: true }, threadDetailsUsageEnabled: false },
-        itemById("changes"),
-        false,
-      ),
-    ).toEqual({});
-
     expect(setThreadDetailsItem(base, itemById("machineLoad"), false)).toEqual({
       machineLoad: false,
     });
@@ -103,7 +93,7 @@ describe("fork thread details default visibility", () => {
     ).toEqual({});
   });
 
-  it("treats stored overrides matching the fork defaults as default visibility and resets cleanly", () => {
+  it("treats stored overrides matching the fork defaults as default visibility", () => {
     const matchingStored = resolveThreadDetailsVisibility({
       threadDetailsItems: {
         branch: false,
@@ -115,17 +105,5 @@ describe("fork thread details default visibility", () => {
       threadDetailsUsageEnabled: false,
     });
     expect(isDefaultThreadDetailsVisibility(matchingStored)).toBe(true);
-
-    const resetVisibility = resolveThreadDetailsVisibility({
-      threadDetailsItems: RESET_THREAD_DETAILS_ITEMS.threadDetailsItems,
-      threadDetailsUsageEnabled: RESET_THREAD_DETAILS_ITEMS.threadDetailsUsageEnabled,
-    });
-    expect(isDefaultThreadDetailsVisibility(resetVisibility)).toBe(true);
-    expect(resetVisibility.branch).toBe(false);
-    expect(resetVisibility.gitActions).toBe(false);
-    expect(resetVisibility.changes).toBe(false);
-    expect(resetVisibility.machineLoad).toBe(true);
-    expect(resetVisibility.usage).toBe(false);
-    expect(resetVisibility.context).toBe(false);
   });
 });

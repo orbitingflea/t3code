@@ -40,7 +40,7 @@ export const parseAntigravityAutoCompactWindow = (value: string): number | null 
   const trimmed = value.trim();
   if (trimmed === "") return ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT;
   if (trimmed === "0") return null;
-  return /^(?:[1-9]\d{5}|1000000)$/.test(trimmed)
+  return ANTIGRAVITY_AUTO_COMPACT_WINDOW_PATTERN.test(trimmed)
     ? Number(trimmed)
     : ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT;
 };

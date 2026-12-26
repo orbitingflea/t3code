@@ -39,8 +39,6 @@ interface ShownBoard {
 interface BoardComposer {
   readonly root: HTMLElement;
   readonly threadKey: string;
-  /** The thread's own composer, not a sub-thread's. */
-  readonly main: boolean;
   /** False when the composer cannot take text now, such as a question with fixed choices. */
   readonly insert: (ref: string, focus: boolean) => boolean;
 }
@@ -83,7 +81,6 @@ function insertRef(ref: string, panelThreadKey: string) {
   const candidates = [...composers].map((composer) => ({
     composer,
     threadKey: composer.threadKey,
-    main: composer.main,
     connected: composer.root.isConnected,
   }));
   const ordered = insertCandidates(

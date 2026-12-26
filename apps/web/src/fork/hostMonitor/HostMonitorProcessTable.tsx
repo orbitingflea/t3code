@@ -39,6 +39,7 @@ import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { toastManager } from "../../components/ui/toast";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -87,6 +88,23 @@ const LOAD_TONE: Readonly<Record<LoadLevel, string>> = {
   warning: "text-warning font-medium",
   critical: "text-error font-medium",
 };
+
+function toggleSetKey(current: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(current);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
+function copyText(value: string, label: string) {
+  void writeTextToClipboard(value).catch((error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: `Failed to copy ${label}`,
+      description: error instanceof Error ? error.message : "Could not write to clipboard.",
+    });
+  });
+}
 
 interface ProcessTableProps {
   readonly forest: ReadonlyArray<ProcessNode>;
@@ -182,18 +200,18 @@ export function HostMonitorProcessTable({
         .program
     : focused?.program;
 
-  const toggleCollapsed = (key: string) => {
-    const next = new Set(collapsedKeys);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setCollapsedKeys(next);
-  };
-
-  const toggleExpandedGroup = (key: string) => {
-    const next = new Set(expandedGroupKeys);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setExpandedGroupKeys(next);
+  const showRowContextMenu = async <T extends string>(
+    menuItems: Array<ContextMenuItem<T>>,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ): Promise<T | null> => {
+    const menuToken = longPressRef.current.menuToken + 1;
+    longPressRef.current.menuToken = menuToken;
+    const selected = (await readLocalApi()?.contextMenu.show(menuItems, position, source)) ?? null;
+    if (longPressRef.current.menuToken === menuToken) {
+      longPressRef.current.suppressClick = false;
+    }
+    return selected;
   };
 
   const openRowMenu = async (
@@ -210,23 +228,18 @@ export function HostMonitorProcessTable({
       { id: "copy-pid", label: "Copy PID" },
       { id: "copy-command", label: "Copy command" },
     );
-    const menuToken = longPressRef.current.menuToken + 1;
-    longPressRef.current.menuToken = menuToken;
-    const selected = await readLocalApi()?.contextMenu.show(menuItems, position, source);
-    if (longPressRef.current.menuToken === menuToken) {
-      longPressRef.current.suppressClick = false;
-    }
+    const selected = await showRowContextMenu(menuItems, position, source);
     if (selected === "show-tree") {
       setFocused({ key: row.key, program, pid: row.process.pid });
       setCollapsedKeys(new Set());
       return;
     }
     if (selected === "copy-pid") {
-      await writeTextToClipboard(String(row.process.pid)).catch(() => {});
+      copyText(String(row.process.pid), "PID");
       return;
     }
     if (selected === "copy-command") {
-      await writeTextToClipboard(row.process.command.trim() || row.process.name).catch(() => {});
+      copyText(row.process.command.trim() || row.process.name, "command");
     }
   };
 
@@ -238,14 +251,9 @@ export function HostMonitorProcessTable({
     if (row.rawValue === null) return;
     const label = row.groupBy === "programs" ? "Copy program" : "Copy cgroup path";
     const menuItems: Array<ContextMenuItem<GroupMenuAction>> = [{ id: "copy-group-value", label }];
-    const menuToken = longPressRef.current.menuToken + 1;
-    longPressRef.current.menuToken = menuToken;
-    const selected = await readLocalApi()?.contextMenu.show(menuItems, position, source);
-    if (longPressRef.current.menuToken === menuToken) {
-      longPressRef.current.suppressClick = false;
-    }
+    const selected = await showRowContextMenu(menuItems, position, source);
     if (selected === "copy-group-value") {
-      await writeTextToClipboard(row.rawValue).catch(() => {});
+      copyText(row.rawValue, row.groupBy === "programs" ? "program" : "cgroup path");
     }
   };
 
@@ -439,7 +447,7 @@ export function HostMonitorProcessTable({
                 memoryTotalBytes={memoryTotalBytes}
                 onToggleExpanded={() => {
                   if (consumeSuppressedClick()) return;
-                  toggleExpandedGroup(item.key);
+                  setExpandedGroupKeys((current) => toggleSetKey(current, item.key));
                 }}
                 onContextMenu={handleGroupContextMenu}
                 onPointerDown={handleGroupPointerDown}
@@ -454,7 +462,7 @@ export function HostMonitorProcessTable({
                 memoryTotalBytes={memoryTotalBytes}
                 onToggleCollapsed={() => {
                   if (consumeSuppressedClick()) return;
-                  toggleCollapsed(item.key);
+                  setCollapsedKeys((current) => toggleSetKey(current, item.key));
                 }}
                 onContextMenu={handleRowContextMenu}
                 onPointerDown={handleRowPointerDown}

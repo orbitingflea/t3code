@@ -55,6 +55,11 @@ const ok = (args, input) => {
   NodeAssert.equal(run.status, 0, `wb ${args.join(" ")} exits 0: ${run.stderr}`);
   return run.json;
 };
+const exact = (n) => Math.round(n * 1e6) / 1e6 + 0;
+const hits = (region) =>
+  ok(["read", region])
+    .map((entry) => entry.id)
+    .sort();
 
 const shape = (id, type, parentId, x, y, props) => ({
   id: `shape:${id}`,
@@ -210,31 +215,6 @@ try {
     checked++;
   }
 
-  // --room is rejected, legacy ?room= edits return HTTP 400, and legacy /connect/<room> upgrades fail.
-  {
-    const run = wb(["pages", "--room", "other"]);
-    NodeAssert.notEqual(run.status, 0, "--room is rejected");
-    const edit = await fetch(`http://127.0.0.1:${port}/api/board/edit?room=other`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ puts: [], deletes: [] }),
-    });
-    NodeAssert.equal(edit.status, 400, "POST /api/board/edit?room=... returns 400");
-    const { WebSocket } = await import("ws");
-    await NodeAssert.rejects(
-      new Promise((resolve, reject) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/connect/legacy-project`);
-        ws.once("open", () => {
-          ws.close();
-          resolve();
-        });
-        ws.once("error", reject);
-      }),
-      "legacy /connect/<room> upgrade is rejected",
-    );
-    checked++;
-  }
-
   // A board that already holds a shape whose parent is gone still reads.
   {
     ok(
@@ -268,7 +248,6 @@ try {
         ],
       }),
     );
-    const exact = (n) => Math.round(n * 1e6) / 1e6 + 0;
     const item = (id) => {
       const found = ok(["read"]).find((entry) => entry.id === `shape:${id}`);
       return {
@@ -281,10 +260,6 @@ try {
         }),
       };
     };
-    const hits = (region) =>
-      ok(["read", region])
-        .map((entry) => entry.id)
-        .sort();
 
     NodeAssert.deepEqual(
       item("r"),
@@ -395,10 +370,6 @@ try {
       }),
     );
     ok(["delete", "shape:leaf"]);
-    const hits = (region) =>
-      ok(["read", region])
-        .map((entry) => entry.id)
-        .sort();
     NodeAssert.deepEqual(
       hits("2320,70,10,10"),
       ["shape:outer", "shape:sibling"],
@@ -456,7 +427,6 @@ try {
       }),
     );
     ok(["delete", "shape:tGroup", "shape:rotTarget"]);
-    const exact = (n) => Math.round(n * 1e6) / 1e6 + 0;
     const ends = (id) => {
       const found = ok(["read"]).find((entry) => entry.id === `shape:${id}`);
       return {

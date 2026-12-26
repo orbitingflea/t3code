@@ -43,7 +43,7 @@ export function parseRemoteOpenSshPort(raw: string): RemoteOpenSshPortParseResul
     return { _tag: "invalid", reason: "SSH port must be a whole number between 1 and 65535." };
   }
   const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+  if (parsed > 65535) {
     return { _tag: "invalid", reason: "SSH port must be a whole number between 1 and 65535." };
   }
   return { _tag: "ok", port: parsed === DEFAULT_SSH_PORT ? undefined : parsed };

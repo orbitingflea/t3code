@@ -1,4 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EMPTY_ANYTASK_INPUT } from "@t3tools/client-runtime/fork/anytask-thread-status";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type {
   AnytaskSnapshot,
@@ -31,7 +32,6 @@ import {
 } from "../dashboard/dashboardCitation";
 import {
   anytaskBoardAtom,
-  EMPTY_ANYTASK_INPUT,
   groupAnytaskSections,
   SECTION_DEFAULT_OPEN,
   taskIdentityKey,
@@ -48,6 +48,34 @@ import { TaskSectionCard } from "./TaskSectionCard";
 const EMPTY_SECTION_MAP: Readonly<Partial<Record<AnytaskState, boolean>>> = {};
 /** Long enough for the tray's open transition; afterwards a remount (poll, tab switch) is static. */
 const OPEN_ANIMATION_MS = 200;
+
+function TaskboardRetryEmpty(props: {
+  readonly icon?: boolean;
+  readonly title: string;
+  readonly description: string;
+  readonly actionLabel: string;
+  readonly disabled: boolean;
+  readonly onAction: () => void;
+}) {
+  return (
+    <Empty size="compact">
+      <EmptyHeader>
+        {props.icon ? (
+          <EmptyMedia variant="icon">
+            <ListTodoIcon />
+          </EmptyMedia>
+        ) : null}
+        <EmptyTitle>{props.title}</EmptyTitle>
+        <EmptyDescription>{props.description}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button size="sm" variant="outline" disabled={props.disabled} onClick={props.onAction}>
+          {props.actionLabel}
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
 
 export function TaskboardPanel(props: {
   readonly threadRef: ScopedThreadRef;
@@ -133,11 +161,7 @@ export function TaskboardPanel(props: {
   const seenOpenTaskId = openTask?.id ?? null;
 
   const syncSeenForSnapshot = useEffectEvent(
-    (
-      _envId: ScopedThreadRef["environmentId"],
-      readyTasks: ReadonlyArray<AnytaskSummary>,
-      openTaskId: string | null,
-    ) => {
+    (readyTasks: ReadonlyArray<AnytaskSummary>, openTaskId: string | null) => {
       if (reconcileSeenState(seen, readyTasks, openTaskId) !== seen) {
         setSeen((current) => reconcileSeenState(current, readyTasks, openTaskId));
       }
@@ -147,8 +171,8 @@ export function TaskboardPanel(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles seen state in localStorage only when this tab's snapshot or open task changes, never on another tab's storage event
   useEffect(() => {
     if (rawSnapshot?.status !== "ready") return;
-    syncSeenForSnapshot(environmentId, rawSnapshot.tasks, seenOpenTaskId);
-  }, [environmentId, rawSnapshot, seenOpenTaskId]);
+    syncSeenForSnapshot(rawSnapshot.tasks, seenOpenTaskId);
+  }, [rawSnapshot, seenOpenTaskId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the one-shot open animation so later tray remounts stay static
   useEffect(() => {
@@ -280,64 +304,33 @@ export function TaskboardPanel(props: {
               <Spinner />
             </div>
           ) : boardQuery.error !== null && snapshot === null ? (
-            <Empty size="compact">
-              <EmptyHeader>
-                <EmptyTitle>Could not load tasks</EmptyTitle>
-                <EmptyDescription>{boardQuery.error}</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={boardQuery.isPending}
-                  onClick={handleRefresh}
-                >
-                  Retry
-                </Button>
-              </EmptyContent>
-            </Empty>
+            <TaskboardRetryEmpty
+              title="Could not load tasks"
+              description={boardQuery.error}
+              actionLabel="Retry"
+              disabled={boardQuery.isPending}
+              onAction={handleRefresh}
+            />
           ) : snapshot?.status === "unavailable" ? (
-            <Empty size="compact">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ListTodoIcon />
-                </EmptyMedia>
-                <EmptyTitle>anytask is not available</EmptyTitle>
-                <EmptyDescription>
-                  {snapshot.message ??
-                    "Install anytask and ensure it is on PATH to view tasks on this host."}
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={boardQuery.isPending}
-                  onClick={handleRefresh}
-                >
-                  Check again
-                </Button>
-              </EmptyContent>
-            </Empty>
+            <TaskboardRetryEmpty
+              icon
+              title="anytask is not available"
+              description={
+                snapshot.message ??
+                "Install anytask and ensure it is on PATH to view tasks on this host."
+              }
+              actionLabel="Check again"
+              disabled={boardQuery.isPending}
+              onAction={handleRefresh}
+            />
           ) : snapshot?.status === "error" && tasks.length === 0 ? (
-            <Empty size="compact">
-              <EmptyHeader>
-                <EmptyTitle>Could not read tasks</EmptyTitle>
-                <EmptyDescription>
-                  {snapshot.message ?? "anytask returned an error."}
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={boardQuery.isPending}
-                  onClick={handleRefresh}
-                >
-                  Retry
-                </Button>
-              </EmptyContent>
-            </Empty>
+            <TaskboardRetryEmpty
+              title="Could not read tasks"
+              description={snapshot.message ?? "anytask returned an error."}
+              actionLabel="Retry"
+              disabled={boardQuery.isPending}
+              onAction={handleRefresh}
+            />
           ) : visibleTaskCount === 0 ? (
             <Empty size="compact">
               <EmptyHeader>

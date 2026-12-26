@@ -1,5 +1,7 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { AnytaskSummary } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useMessages } from "gt-react";
 import { ChevronRightIcon, XIcon } from "lucide-react";
 
 import ChatMarkdown from "../../components/ChatMarkdown";
@@ -8,12 +10,7 @@ import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { taskboardCitationSourceProps } from "../dashboard/dashboardCitation";
-import {
-  anytaskTaskDetailAtom,
-  formatRelativeAge,
-  taskIdentityKey,
-  useTaskboardUiStore,
-} from "./anytaskState";
+import { anytaskTaskDetailAtom, useTaskboardUiStore } from "./anytaskState";
 
 export function taskOverview(task: AnytaskSummary): string | null {
   return task.overview !== null && task.overview.trim().length > 0 ? task.overview : null;
@@ -44,35 +41,23 @@ function TaskBodyDetail(props: {
     );
   }
 
-  if (detailQuery.error !== null) {
-    return (
-      <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 text-xs">
-        <span className="min-w-0 truncate text-destructive-foreground">{detailQuery.error}</span>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={detailQuery.isPending}
-          onClick={detailQuery.refresh}
-        >
-          Retry
-        </Button>
-      </div>
-    );
-  }
-
   const result = detailQuery.data;
-  if (result === null) return null;
+  if (detailQuery.error === null && result === null) return null;
 
-  if (result.status === "not_found") {
+  if (detailQuery.error === null && result?.status === "not_found") {
     return <p className="text-muted-foreground text-xs">Task is no longer available.</p>;
   }
 
-  if (result.status === "error" || result.detail === null) {
+  const errorMessage =
+    detailQuery.error ??
+    (result === null || result.status === "error" || result.detail === null
+      ? (result?.message ?? "Could not load task details.")
+      : null);
+
+  if (errorMessage !== null) {
     return (
       <div className="flex items-center justify-between gap-2 rounded-md border border-destructive/25 bg-destructive/8 px-2.5 py-1.5 text-xs">
-        <span className="min-w-0 truncate text-destructive-foreground">
-          {result.message ?? "Could not load task details."}
-        </span>
+        <span className="min-w-0 truncate text-destructive-foreground">{errorMessage}</span>
         <Button
           size="xs"
           variant="outline"
@@ -85,12 +70,13 @@ function TaskBodyDetail(props: {
     );
   }
 
-  if (result.detail.body.trim().length === 0) return null;
+  const detail = result?.detail;
+  if (!detail || detail.body.trim().length === 0) return null;
 
   return (
     <div className="min-w-0 border-border/50 border-t pt-2">
       <ChatMarkdown
-        text={result.detail.body}
+        text={detail.body}
         cwd={undefined}
         // Task text belongs to no folder, but `~/` links need a base. At `/`, `./\host\share` would
         // join into a Windows network path.
@@ -117,12 +103,12 @@ export function TaskDetailTray(props: {
   readonly onClose: () => void;
 }) {
   const { task, open, animateOpen, visible, blocked, threadRef, onClose } = props;
-  const taskKey = taskIdentityKey(task);
+  const m = useMessages();
   const detailsExpanded = useTaskboardUiStore(
-    (state) => state.detailsExpandedTaskKeysByEnv[threadRef.environmentId]?.[taskKey] === true,
+    (state) => state.detailsExpandedByEnv[threadRef.environmentId] === true,
   );
   const toggleTaskDetailsExpanded = useTaskboardUiStore((state) => state.toggleTaskDetailsExpanded);
-  const age = formatRelativeAge(task.updatedAt);
+  const age = formatRelativeTimeLabel(task.updatedAt, m);
   const showAsk = task.state === "blocked" && Boolean(task.ask);
   const overview = taskOverview(task);
 
@@ -189,7 +175,7 @@ export function TaskDetailTray(props: {
                 <button
                   type="button"
                   aria-expanded={detailsExpanded}
-                  onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId, taskKey)}
+                  onClick={() => toggleTaskDetailsExpanded(threadRef.environmentId)}
                   className="flex w-fit cursor-pointer items-center gap-1 rounded-sm text-2xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
                 >
                   <ChevronRightIcon

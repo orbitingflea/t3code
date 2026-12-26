@@ -11,7 +11,7 @@ export function isHiddenThread(
 export function withHiddenThreadTag(
   tags: ReadonlyArray<string> | undefined,
 ): ReadonlyArray<string> {
-  if (tags === undefined || tags.length === 0) return [HIDDEN_THREAD_TAG];
+  if (tags === undefined) return [HIDDEN_THREAD_TAG];
   if (tags.includes(HIDDEN_THREAD_TAG)) return tags;
   return [...tags, HIDDEN_THREAD_TAG];
 }
@@ -19,7 +19,7 @@ export function withHiddenThreadTag(
 export function withoutHiddenThreadTag(
   tags: ReadonlyArray<string> | undefined,
 ): ReadonlyArray<string> {
-  if (tags === undefined || tags.length === 0) return [];
+  if (tags === undefined) return [];
   if (!tags.includes(HIDDEN_THREAD_TAG)) return tags;
   return tags.filter((tag) => tag !== HIDDEN_THREAD_TAG);
 }

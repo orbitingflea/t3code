@@ -25,15 +25,6 @@ const room = new TLSocketRoom<TLRecord, undefined>({ storage, schema });
 let save = Promise.resolve();
 let savedClock: number | undefined;
 
-const legacySnapshots = (await NodeFSP.readdir(config.dataDir).catch(() => [])).filter(
-  (name) => name.startsWith("room-") && name.endsWith(".json") && name !== "room-main.json",
-);
-if (legacySnapshots.length > 0) {
-  console.warn(
-    `whiteboard sync: serving only room-main.json; ${legacySnapshots.length} legacy room snapshot(s) in ${config.dataDir} were left untouched on disk`,
-  );
-}
-
 function persist() {
   save = save
     .catch(() => undefined)
@@ -124,10 +115,6 @@ const server = NodeHttp.createServer(async (req, res) => {
       );
     if (req.method !== "POST" || url.pathname !== "/api/board/edit")
       return json(res, 404, { error: "not found" });
-    if (url.searchParams.has("room"))
-      return json(res, 400, {
-        error: "room query parameter is not supported; omit room and use pages instead",
-      });
     const contentType = req.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
     if (contentType !== "application/json")
       return json(res, 415, { error: "content-type must be application/json" });

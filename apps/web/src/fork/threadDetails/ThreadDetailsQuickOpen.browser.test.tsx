@@ -3,7 +3,6 @@ import {
   AuthFilesystemWriteScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectWriteFileInput } from "@t3tools/contracts/project";
@@ -144,39 +143,14 @@ vi.mock(import("../../lib/terminalFocus"), () => ({
 }));
 
 vi.mock(import("~/state/entities"), async (importOriginal) => {
-  const threadShell = () => ({
-    id: "thread-1",
+  const { createThreadDetailsEntitiesMock } = await import("./threadDetailsEntitiesMock");
+  return createThreadDetailsEntitiesMock(await importOriginal(), {
     environmentId: "env-1",
+    threadId: "thread-1",
     projectId: "proj-1",
+    projectName: "repo",
     worktreePath: "/work/repo",
-    branch: null,
-    runtime: null,
-    pullRequests: [],
   });
-  return {
-    ...(await importOriginal()),
-    useProject: (() => ({
-      id: "proj-1",
-      environmentId: "env-1",
-      title: "repo",
-      workspaceRoot: "/work/repo",
-      scripts: [],
-    })) as never,
-    useProjects: (() => []) as never,
-    useQuietThreadShell: threadShell as never,
-    readThreadShell: threadShell as never,
-    useServerConfigs: (() =>
-      new Map([
-        [
-          EnvironmentId.make("env-1"),
-          {
-            scratchWorkspaceRoot: "/home/user/.t3/scratch",
-            environment: { capabilities: { pullRequests: true } },
-          },
-        ],
-      ])) as never,
-    useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("env-1")]),
-  };
 });
 
 vi.mock(import("~/state/vcs"), async (importOriginal) => {
@@ -192,27 +166,17 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 });
 
 import { render } from "../../../test/render";
-import { ChatCanvasContext } from "../../components/chat/ChatCanvasContext";
-import { resolveChatCanvasLayout } from "../../components/chat/chatCanvasLayout";
-import { ThreadDetailsPanel } from "../../components/chat/ThreadDetailsPanel";
-import { PopoverCreateHandle } from "../../components/ui/popover";
-import {
-  __resetClientSettingsPersistenceForTests,
-  __setClientSettingsForTests,
-} from "../../hooks/useSettings";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { createThreadDetailsFixture, ThreadDetailsPanelHarness } from "./threadDetailsTestHarness";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("env-1"),
   threadId: ThreadId.make("thread-1"),
 };
-
-const container = { width: 1200, height: 800 };
-const placement = { x: 908, y: 0, right: 12, width: 280, height: 600 } as const;
 
 function setup(options?: {
   whiteboardOffered?: boolean;
@@ -235,33 +199,10 @@ function setup(options?: {
   state.linksFileCached = options?.linksFile ?? null;
   state.writeCalls = [];
   state.writeError = options?.writeError ?? null;
-  useRightPanelStore.setState({
-    byThreadKey: {},
-    threadPanelVisibilityByThreadKey: {},
-    userActionRevisionByThreadKey: {},
+  return createThreadDetailsFixture({
+    ...(options?.threadDetailsItems ? { threadDetailsItems: options.threadDetailsItems } : {}),
+    resetFullRightPanel: true,
   });
-  __resetClientSettingsPersistenceForTests();
-  if (options?.threadDetailsItems) {
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      threadDetailsItems: options.threadDetailsItems,
-    });
-  }
-  const anchor = document.createElement("div");
-  document.body.append(anchor);
-  return {
-    anchor: { current: anchor },
-    handle: PopoverCreateHandle(),
-    [Symbol.dispose]: () => {
-      __resetClientSettingsPersistenceForTests();
-      useRightPanelStore.setState({
-        byThreadKey: {},
-        threadPanelVisibilityByThreadKey: {},
-        userActionRevisionByThreadKey: {},
-      });
-      anchor.remove();
-    },
-  };
 }
 
 function Panel({
@@ -273,56 +214,15 @@ function Panel({
   gitCwd?: string | null;
   workspaceMutationId?: string | null;
 }) {
-  const noop = () => {};
-  const scriptResult = async () => ({ ok: true }) as never;
   return (
-    <ChatCanvasContext
-      value={{
-        container,
-        lane: { padding: 48, minChatWidth: 640 },
-        layout: resolveChatCanvasLayout({ container, preview: null }),
-        previewKey: null,
-        measureDetailsCard: noop,
-        detailsCardTopInset: 0,
-        preferredDetailsCard: placement,
-        detailsCardPlacement: placement,
-      }}
-    >
-      <ThreadDetailsPanel
-        anchor={fixture.anchor}
-        handle={fixture.handle}
-        environmentId={threadRef.environmentId}
-        threadId={threadRef.threadId}
-        projectId={ProjectId.make("proj-1")}
-        composerDraftTarget={threadRef}
-        worktreePath={gitCwd}
-        isServerThread
-        activeProjectName="repo"
-        activeProjectScripts={[]}
-        preferredScriptId={null}
-        keybindings={[]}
-        availableEditors={[]}
-        showOpenInPicker={false}
-        openInShortcutEnabled={false}
-        gitCwd={gitCwd}
-        workspaceMutationId={workspaceMutationId}
-        isGitRepo={false}
-        offersWorkspaceModes={false}
-        envLocked
-        availableEnvironments={[]}
-        onEnvModeChange={noop}
-        envMode="local"
-        startFromOrigin={false}
-        onStartFromOriginChange={noop}
-        onComposerFocusRequest={noop}
-        onRunProjectScript={noop}
-        onAddProjectScript={scriptResult}
-        onUpdateProjectScript={scriptResult}
-        onDeleteProjectScript={scriptResult}
-        usage={{} as never}
-        taskList={null}
-      />
-    </ChatCanvasContext>
+    <ThreadDetailsPanelHarness
+      fixture={fixture}
+      threadRef={threadRef}
+      projectId={ProjectId.make("proj-1")}
+      activeProjectName="repo"
+      gitCwd={gitCwd}
+      workspaceMutationId={workspaceMutationId}
+    />
   );
 }
 
@@ -643,7 +543,7 @@ it("renders Chinese controls when the active locale is zh", async () => {
   await expect.element(page.getByRole("button", { name: "取消" })).toBeVisible();
 });
 
-it("opens added absolute host file paths in the right panel while keeping same-origin and http(s) URLs as external links", async () => {
+it("opens added absolute host and workspace file paths in the right panel", async () => {
   using fixture = setup({ linksFile: null });
   useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", true);
   await using _screen = await render(<Panel fixture={fixture} />);
@@ -688,25 +588,4 @@ it("opens added absolute host file paths in the right panel while keeping same-o
     isOpen: true,
     activeSurfaceId: "file:docs/design.md",
   });
-
-  // Same-origin web paths (even with file-like extensions) and http(s) URLs continue opening in a new window.
-  await page.getByRole("button", { name: "Add link" }).click();
-  await page.getByRole("textbox", { name: "Path or URL" }).fill("/port/8080/index.html");
-  await page.getByRole("textbox", { name: "Label" }).fill("Preview page");
-  await page.getByRole("button", { name: "Save" }).click();
-
-  const sameOriginLink = page.getByRole("link", { name: "Preview page" });
-  await expect.element(sameOriginLink).toHaveAttribute("href", "/port/8080/index.html");
-  await expect.element(sameOriginLink).toHaveAttribute("target", "_blank");
-  await expect.element(sameOriginLink).toHaveAttribute("rel", "noopener noreferrer");
-
-  await page.getByRole("button", { name: "Add link" }).click();
-  await page.getByRole("textbox", { name: "Path or URL" }).fill("https://example.com/docs");
-  await page.getByRole("textbox", { name: "Label" }).fill("External docs");
-  await page.getByRole("button", { name: "Save" }).click();
-
-  const externalLink = page.getByRole("link", { name: "External docs" });
-  await expect.element(externalLink).toHaveAttribute("href", "https://example.com/docs");
-  await expect.element(externalLink).toHaveAttribute("target", "_blank");
-  await expect.element(externalLink).toHaveAttribute("rel", "noopener noreferrer");
 });
