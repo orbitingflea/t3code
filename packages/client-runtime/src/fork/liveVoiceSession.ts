@@ -235,6 +235,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private readonly sendChains = new Map<string, Promise<void>>();
   /** Messages sent for each unfinished split utterance, or "failed" once one could not be sent. */
   private readonly splitUtterances = new Map<string, ReadonlyArray<MessageId> | "failed">();
+  private readonly queuedSplits = new Set<{ id: string; wav: Uint8Array<ArrayBuffer> }>();
 
   constructor(deps: LiveVoiceSessionDeps<Target>) {
     this.deps = deps;
@@ -632,11 +633,13 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     }
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
-    const pending = activeUtteranceId ? this.sendChains.get(scopedThreadKey(target)) : undefined;
+    for (const clip of this.queuedSplits) {
+      if (clip.id === activeUtteranceId && this.queuedSplits.delete(clip))
+        void this.attachDraftOrNotify(target, clip.wav);
+    }
     for (const action of actions) {
       if (action.type !== "draft") continue;
-      const draft = () => this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
-      void (pending ? pending.then(draft) : draft());
+      void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
     }
     return true;
   }
@@ -907,10 +910,14 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
           : this.snapshot.phase,
     });
 
+    const clip =
+      chunkRole === "preliminary" && utteranceId && wav ? { id: utteranceId, wav } : null;
+    if (clip) this.queuedSplits.add(clip);
     const queueKey = scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId));
     const prevChain = this.sendChains.get(queueKey) ?? Promise.resolve();
     const nextChain = prevChain
       .then(async () => {
+        if (clip && !this.queuedSplits.delete(clip)) return;
         const preceding =
           utteranceId === undefined ? undefined : this.splitUtterances.get(utteranceId);
         if (utteranceId !== undefined && chunkRole === "final") {
