@@ -3322,6 +3322,15 @@ export const layerWithOptions = (
               modelFamily: normalizeModelMetricLabel(model),
             },
           });
+        const attachForOperation = <E>(
+          threadId: ThreadId,
+          mapError: (cause: ProviderSessionActivityError) => E,
+        ) =>
+          ensureThreadAttached({
+            providerSessionId,
+            threadId,
+            providerInstanceId: runtime.instanceId,
+          }).pipe(Effect.mapError(mapError));
         // A start, continuation or compaction keeps the session busy until its turn.terminal.
         const busyTurn = <E>(
           input: Pick<
@@ -3330,13 +3339,17 @@ export const layerWithOptions = (
           >,
           run: () => Effect.Effect<void, E>,
         ) =>
-          observeActivity(
-            providerSessionId,
-            ensureThreadAttached({
-              providerSessionId,
-              threadId: input.threadId,
-              providerInstanceId: runtime.instanceId,
-            }),
+          attachForOperation(
+            input.threadId,
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: runtime.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                cause,
+                refusedBeforePrompt: true,
+              }),
           ).pipe(
             // Failed or stopped starts may omit turn.terminal; clear their turns so sessions can idle.
             Effect.andThen(
@@ -3413,13 +3426,14 @@ export const layerWithOptions = (
             subscribeEvents().pipe(Effect.map((subscription) => subscription.events)),
           ),
           ensureThread: (input) =>
-            observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
-                providerSessionId,
-                threadId: input.threadId,
-                providerInstanceId: runtime.instanceId,
-              }),
+            attachForOperation(
+              input.threadId,
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterEnsureThreadError({
+                  driver: runtime.driver,
+                  threadId: input.threadId,
+                  cause,
+                }),
             ).pipe(
               Effect.andThen(runtime.ensureThread(input)),
               Effect.tap((providerThread) =>
@@ -3448,13 +3462,15 @@ export const layerWithOptions = (
                 : { modelSelection: input.modelSelection }),
               ...(input.runtimePolicy === undefined ? {} : { runtimePolicy: input.runtimePolicy }),
             });
-            return observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
-                providerSessionId,
-                threadId,
-                providerInstanceId: runtime.instanceId,
-              }),
+            return attachForOperation(
+              threadId,
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterResumeThreadError({
+                  driver: runtime.driver,
+                  providerSessionId,
+                  providerThreadId: input.providerThread.id,
+                  cause,
+                }),
             ).pipe(
               Effect.andThen(
                 holdThreadLoaded({
@@ -3501,13 +3517,14 @@ export const layerWithOptions = (
             );
           },
           forkThread: (input) =>
-            observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
-                providerSessionId,
-                threadId: input.targetThreadId,
-                providerInstanceId: runtime.instanceId,
-              }),
+            attachForOperation(
+              input.targetThreadId,
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterForkThreadError({
+                  driver: runtime.driver,
+                  providerThreadId: input.sourceProviderThread.id,
+                  cause,
+                }),
             ).pipe(
               Effect.andThen(runtime.forkThread(input)),
               Effect.tap((providerThread) =>
