@@ -188,13 +188,14 @@ export function ReadAloudSection() {
       },
       () => {
         if (!abort.signal.aborted)
-          setCatalogState({
+          setCatalogState((previous) => ({
             key: catalogKey,
             version: catalogVersion,
-            catalog: EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            catalog:
+              previous.key === catalogKey ? previous.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG,
             failed: true,
             keys: null,
-          });
+          }));
       },
     );
     return () => {
