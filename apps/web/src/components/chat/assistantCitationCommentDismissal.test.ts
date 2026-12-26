@@ -97,6 +97,15 @@ describe("stored citation comment persistence", () => {
     expect(placed(`${cite} ${first} ${second} ${notes} `)).toBe(`${cite} ${first} ${second}`);
     expect(placed(`${cite} ${notes} ${first} `)).toBe(cite);
     expect(placed(`${first} ${cite} then ${second} `)).toBe(`${first} ${cite}`);
+    expect(placed(`**${cite}** ${first} ${second} ${notes} `)).toBe(
+      `**${cite}** ${first} ${second}`,
+    );
+    expect(placed(`**${cite}** ${notes} ${first} `)).toBe(`**${cite}**`);
+    expect(placed(`~~***${cite}***~~ ${first} `)).toBe(`~~***${cite}***~~ ${first}`);
+    expect(placed(`\`${cite}\` ${first} `)).toBe(`\`${cite}\` ${first}`);
+    expect(placed(`**${cite} ${first}** ${second} `)).toBe(`**${cite} ${first}** ${second}`);
+    expect(placed(`${cite}**bold** ${first} `)).toBe(cite);
+    expect(placed(`${cite} * ${first} `)).toBe(cite);
     expect(placed(`${first} `)).toBeNull();
   });
 });
