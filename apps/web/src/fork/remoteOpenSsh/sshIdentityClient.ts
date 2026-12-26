@@ -1,6 +1,7 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { getBrowseParentPath } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isPosixAbsolutePath } from "@t3tools/shared/path";
+import { normalizeProjectPathForDispatch } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -383,20 +384,10 @@ export function resolveWebVscodeBaseUrl(input: {
   return null;
 }
 
-function parentFolderForFilePath(filePath: string): string | null {
-  const isPosix = isPosixAbsolutePath(filePath);
-  const trimmed = filePath.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
-  const separatorIndex = isPosix
-    ? trimmed.lastIndexOf("/")
-    : Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  if (separatorIndex < 0) return null;
-  if (separatorIndex === 0) return trimmed.slice(0, 1);
-  const parent = trimmed.slice(0, separatorIndex);
-  return /^\/?[a-zA-Z]:$/.test(parent) ? `${parent}${trimmed[separatorIndex]}` : parent;
-}
-
 function buildWebVscodeFolderUrl(baseUrl: string, cwd: string | null, isFile = false): string {
-  const folder = cwd && isFile ? parentFolderForFilePath(cwd) : cwd;
+  const raw = cwd && isFile ? getBrowseParentPath(cwd) : cwd;
+  const folder =
+    raw && isFile && !/^\/[a-zA-Z]:\/$/.test(raw) ? normalizeProjectPathForDispatch(raw) : raw;
   if (!folder || folder.length === 0) return baseUrl;
   const separator = baseUrl.includes("?") ? "&" : "?";
   return `${baseUrl}${separator}folder=${encodeURIComponent(folder)}`;
