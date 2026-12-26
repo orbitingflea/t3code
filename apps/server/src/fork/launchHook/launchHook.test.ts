@@ -1767,7 +1767,7 @@ describe("launchHook mock-hook lifecycle integration", () => {
               runtimePolicy: RUNTIME_POLICY,
             });
             const qDeadline = queuesBySession.get(String(sDeadline))!;
-            yield* Queue.offer(qDeadline, {
+            const running = {
               type: "provider_turn.updated",
               driver: CODEX_DRIVER,
               providerTurn: {
@@ -1780,6 +1780,16 @@ describe("launchHook mock-hook lifecycle integration", () => {
                 status: "running",
                 startedAt: now,
                 completedAt: null,
+              },
+            } as const;
+            yield* Queue.offer(qDeadline, running);
+            yield* Queue.offer(qDeadline, {
+              ...running,
+              providerTurn: {
+                ...running.providerTurn,
+                id: ProviderTurnId.make("pturn:child"),
+                providerThreadId: ProviderThreadId.make("pthread:child"),
+                runAttemptId: null,
               },
             });
             yield* waitForCondition(() =>
@@ -1853,6 +1863,10 @@ describe("launchHook mock-hook lifecycle integration", () => {
               (e.input as Record<string, unknown>).lease_id === "lease:psess_boundary",
           );
           assert.isDefined(boundaryRelease);
+          assert.strictEqual(
+            (boundaryRelease!.input as Record<string, unknown>).reason,
+            "quota_exhausted",
+          );
           assert.deepStrictEqual((boundaryRelease!.input as Record<string, unknown>).report, {
             error_kind: "quota_exhausted",
             rate_limit: { reset_at: Date.parse("2026-12-06T04:00:00.000Z") / 1_000 },

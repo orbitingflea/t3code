@@ -2259,6 +2259,16 @@ describe("LaunchHookSessionProxy", () => {
                 return false;
               }),
             isRolloverSafe: Effect.succeed(true),
+            nativeTurnKept: ({ providerThread }) =>
+              Effect.sync(() => {
+                record("nativeTurnKept", providerThread);
+                return true;
+              }),
+            injectHistory: ({ providerThread }) =>
+              Effect.sync(() => {
+                record("injectHistory", providerThread);
+                return true;
+              }),
             ensureThread: ({ existingProviderThread }) =>
               Effect.succeed(
                 existingProviderThread ??
@@ -2439,6 +2449,8 @@ describe("LaunchHookSessionProxy", () => {
           const invokeAll = (target: OrchestrationV2ProviderThread, turnId: ProviderTurnId) =>
             Effect.gen(function* () {
               yield* proxy.hasPendingBackgroundWorkForThread!(target);
+              yield* proxy.nativeTurnKept!({ providerThread: target, nativeTurnId: "turn" });
+              yield* proxy.injectHistory!({ providerThread: target, messages: [], context: "" });
               yield* proxy.steerTurn({
                 threadId: target.appThreadId ?? threadId,
                 runId: RunId.make("run-i08"),
@@ -2483,7 +2495,7 @@ describe("LaunchHookSessionProxy", () => {
 
           yield* invokeAll(childThread, childTurnId);
           const childCalls = recorded.splice(0, recorded.length);
-          assert.strictEqual(childCalls.length, 17);
+          assert.strictEqual(childCalls.length, 19);
           for (const call of childCalls) {
             assert.strictEqual(call.threadId, childThreadId, `${call.method} misrouted child`);
             assert.strictEqual(call.nativeId, "child-native-1", `${call.method} wrong nativeId`);
@@ -2494,7 +2506,7 @@ describe("LaunchHookSessionProxy", () => {
 
           yield* invokeAll(staleRoot, rootTurnId);
           const rootCalls = recorded.splice(0, recorded.length);
-          assert.strictEqual(rootCalls.length, 17);
+          assert.strictEqual(rootCalls.length, 19);
           for (const call of rootCalls) {
             assert.strictEqual(call.threadId, rootThreadId, `${call.method} wrong root id`);
             assert.strictEqual(
@@ -4832,12 +4844,12 @@ rl.on("close", () => process.exit(0));
           //    and spurious wakeups before a replacement turn emits running do not tear it down.
           {
             const rig = makeFakeCoordinatorRig();
-            const turn2Id = ProviderTurnId.make("pturn-init-dl-2");
             const turn3Id = ProviderTurnId.make("pturn-init-dl-3");
+            const turn4Id = ProviderTurnId.make("pturn-init-dl-4");
             const attemptId = RunAttemptId.make("attempt-init-dl");
             const emit = makeProxyEvents({ driver, threadId, providerThreadId, attemptId });
-            const releaseGen3Running = yield* Deferred.make<void>();
-            const gen3ResumeStarted = yield* Deferred.make<void>();
+            const releaseGen4Running = yield* Deferred.make<void>();
+            const gen4ResumeStarted = yield* Deferred.make<void>();
             let promptOfferFinished = false;
             const factory = makeFakeInnerFactory({
               driver,
@@ -4846,28 +4858,33 @@ rl.on("close", () => process.exit(0));
               supportsResumeTurn: true,
               timeline: rig.timeline,
               onCreated: (handle) => {
-                if (handle.gen === 2) {
+                if (handle.gen === 3) {
                   // Simulate ClaudeAdapter ordering: emits `running` before delivering the prompt.
                   handle.onStartTurn = () =>
                     Effect.gen(function* () {
-                      emit.turn(handle, turn2Id, "running");
-                      yield* Effect.yieldNow;
-                      yield* Effect.yieldNow;
+                      emit.turn(handle, turn3Id, "running");
+                      yield* rig.emitRestartRequired({
+                        event: "restart_required",
+                        leaseId: "lease-3",
+                        leaseEpoch: 3,
+                        reason: "during_start",
+                        deadlineAtMs: undefined,
+                      });
                       promptOfferFinished = true;
                     });
                   handle.onInterrupt = () =>
                     Effect.sync(() => {
                       assert.isTrue(promptOfferFinished);
-                      emit.terminal(handle, turn2Id, "interrupted");
+                      emit.terminal(handle, turn3Id, "interrupted");
                     });
-                } else if (handle.gen === 3) {
+                } else if (handle.gen === 4) {
                   handle.onResumeTurn = () =>
-                    Deferred.succeed(gen3ResumeStarted, undefined).pipe(
+                    Deferred.succeed(gen4ResumeStarted, undefined).pipe(
                       Effect.andThen(
                         Effect.forkIn(
-                          Deferred.await(releaseGen3Running).pipe(
+                          Deferred.await(releaseGen4Running).pipe(
                             Effect.andThen(
-                              Effect.sync(() => emit.turn(handle, turn3Id, "running")),
+                              Effect.sync(() => emit.turn(handle, turn4Id, "running")),
                             ),
                           ),
                           sessionScope,
@@ -4876,11 +4893,11 @@ rl.on("close", () => process.exit(0));
                       Effect.asVoid,
                     );
                   handle.onInterrupt = () =>
-                    Effect.sync(() => emit.terminal(handle, turn3Id, "interrupted"));
-                } else if (handle.gen === 4) {
+                    Effect.sync(() => emit.terminal(handle, turn4Id, "interrupted"));
+                } else if (handle.gen === 5) {
                   handle.onResumeTurn = () =>
                     Effect.sync(() =>
-                      emit.terminal(handle, ProviderTurnId.make("pturn-init-dl-4"), "completed"),
+                      emit.terminal(handle, ProviderTurnId.make("pturn-init-dl-5"), "completed"),
                     );
                 }
               },
@@ -4891,7 +4908,7 @@ rl.on("close", () => process.exit(0));
                 Effect.tap(() =>
                   args.launchHookSession?.leaseId === "lease-1" ||
                   args.launchHookSession?.leaseId === "lease-2" ||
-                  args.launchHookSession?.leaseId === "lease-3"
+                  args.launchHookSession?.leaseId === "lease-4"
                     ? rig
                         .emitRestartDeadline({
                           event: "restart_required",
@@ -4916,8 +4933,11 @@ rl.on("close", () => process.exit(0));
               safepointPollMs: 15,
               interruptTimeoutMs: 5_000,
             });
-            // lease-1 expired during initial open and was replaced with lease-2 before returning.
-            assert.strictEqual(factory.handles.length, 2);
+            assert.strictEqual(factory.handles.length, 3);
+            assert.deepStrictEqual(
+              rig.releases.map((release) => release.leaseId),
+              ["lease-1", "lease-2"],
+            );
             const observed = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             yield* Stream.runForEach(proxy.events, (e) => Queue.offer(observed, e)).pipe(
               Effect.forkIn(sessionScope),
@@ -4931,25 +4951,24 @@ rl.on("close", () => process.exit(0));
                 attemptId,
               }),
             );
-            yield* Deferred.await(gen3ResumeStarted);
-            // Send spurious restart_required wakeups while gen 3 has not yet emitted running.
+            yield* Deferred.await(gen4ResumeStarted);
             yield* rig.emitRestartRequired({
               event: "restart_required",
-              leaseId: "lease-3",
-              leaseEpoch: 3,
+              leaseId: "lease-4",
+              leaseEpoch: 4,
               reason: "spurious_wakeup",
               deadlineAtMs: 0,
             });
             yield* Effect.yieldNow;
             yield* Effect.yieldNow;
-            assert.strictEqual(factory.handles.length, 3);
-            yield* Deferred.succeed(releaseGen3Running, undefined);
+            assert.strictEqual(factory.handles.length, 4);
+            yield* Deferred.succeed(releaseGen4Running, undefined);
             yield* collectUntilMatch(observed, (list) =>
               list.some((e) => e.type === "turn.terminal" && e.status === "completed"),
             );
-            assert.strictEqual(factory.handles.length, 4);
-            assert.strictEqual(factory.handles[1]!.interruptedTurns.length, 1);
+            assert.strictEqual(factory.handles.length, 5);
             assert.strictEqual(factory.handles[2]!.interruptedTurns.length, 1);
+            assert.strictEqual(factory.handles[3]!.interruptedTurns.length, 1);
             yield* Scope.close(sessionScope, Exit.void);
           }
 
