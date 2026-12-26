@@ -617,7 +617,7 @@ export function parseDiffFenceBlock(
       hasHunkBody = true;
       if (hunkOldRemaining > 0) hunkOldRemaining -= 1;
       pushLine("del", rawLine.slice(1));
-    } else if (rawLine.startsWith(" ")) {
+    } else if (rawLine.startsWith(" ") || (inHunk && rawLine === "")) {
       hasHunkBody = true;
       if (hunkOldRemaining > 0) hunkOldRemaining -= 1;
       if (hunkNewRemaining > 0) hunkNewRemaining -= 1;
