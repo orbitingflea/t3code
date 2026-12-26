@@ -1288,6 +1288,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         kept(""),
       );
 
+      // Saving a token before entering the first serverUrl keeps it; clearing serverUrl drops it.
+      yield* service.updateSettings({
+        sourceControlHosts: {
+          "bitbucket-data-center": { serverUrl: "", accessToken: "first-token" },
+        },
+      });
+      const firstUrl = yield* service.updateSettings({
+        sourceControlHosts: { "bitbucket-data-center": { serverUrl: saved.bitbucketUrl } },
+      });
+      assert.equal(
+        firstUrl.sourceControlHosts["bitbucket-data-center"]?.accessToken,
+        "first-token",
+      );
+      const clearedUrl = yield* service.updateSettings({
+        sourceControlHosts: { "bitbucket-data-center": { serverUrl: "" } },
+      });
+      assert.equal(clearedUrl.sourceControlHosts["bitbucket-data-center"]?.accessToken, "");
+
       // The settings form sends only changed fields, omitting accessToken when serverUrl changes.
       yield* service.updateSettings({
         sourceControlHosts: {

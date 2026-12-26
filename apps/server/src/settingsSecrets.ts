@@ -319,7 +319,6 @@ export function withoutRedirectedSecrets(
 ): ServerSettings {
   const kept = (secret: unknown, saved: unknown) =>
     secret === SECRET_REDACTED ||
-    (typeof secret === "string" && secret !== "" && secret === saved) ||
     (isSecretReference(secret) &&
       isSecretReference(saved) &&
       secret.provider === saved.provider &&
@@ -333,7 +332,9 @@ export function withoutRedirectedSecrets(
     if (previous === null || previous === undefined) return entry;
     const fields = entry as Readonly<Record<string, unknown>>;
     const saved = previous as Readonly<Record<string, unknown>>;
-    return destination(saved[url]) !== destination(fields[url]) &&
+    const previousUrl = saved[url];
+    if (typeof previousUrl !== "string" || previousUrl.trim() === "") return entry;
+    return destination(previousUrl) !== destination(fields[url]) &&
       kept(fields[secret], saved[secret])
       ? { ...entry, [secret]: "" }
       : entry;
