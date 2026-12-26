@@ -74,26 +74,38 @@ export const layerWithOptions = (options?: SshIdentitiesServiceOptions) =>
             entries,
           })),
         ),
-        route("POST", "/api/ssh-identities/github", 201, ({ ownerKey }) =>
+        route("POST", "/api/ssh-identities/github", 201, ({ ownerKey }, { authorizedKeysPath }) =>
           readBody(AddGitHubBody, "Request body must include a username string.").pipe(
-            Effect.flatMap((body) => service.addGitHub(ownerKey, body.username)),
+            Effect.flatMap((body) =>
+              service.addGitHub(ownerKey, body.username, authorizedKeysPath),
+            ),
             Effect.map((entry) => ({ entry })),
           ),
         ),
-        route("POST", "/api/ssh-identities/public-key", 201, ({ ownerKey }) =>
-          readBody(AddPublicKeyBody, "Request body must include a publicKey string.").pipe(
-            Effect.flatMap((body) => service.addPublicKey(ownerKey, body.publicKey, body.label)),
-            Effect.map((entry) => ({ entry })),
-          ),
+        route(
+          "POST",
+          "/api/ssh-identities/public-key",
+          201,
+          ({ ownerKey }, { authorizedKeysPath }) =>
+            readBody(AddPublicKeyBody, "Request body must include a publicKey string.").pipe(
+              Effect.flatMap((body) =>
+                service.addPublicKey(ownerKey, body.publicKey, body.label, authorizedKeysPath),
+              ),
+              Effect.map((entry) => ({ entry })),
+            ),
         ),
-        route("DELETE", "/api/ssh-identities/:id", 200, ({ ownerKey }) =>
-          Effect.flatMap(entryId, (id) => service.deleteEntry(ownerKey, id)),
+        route("DELETE", "/api/ssh-identities/:id", 200, ({ ownerKey }, { authorizedKeysPath }) =>
+          Effect.flatMap(entryId, (id) => service.deleteEntry(ownerKey, id, authorizedKeysPath)),
         ),
-        route("POST", "/api/ssh-identities/:id/refresh", 200, ({ ownerKey }) =>
-          entryId.pipe(
-            Effect.flatMap((id) => service.refreshGitHub(ownerKey, id)),
-            Effect.map((entry) => ({ entry })),
-          ),
+        route(
+          "POST",
+          "/api/ssh-identities/:id/refresh",
+          200,
+          ({ ownerKey }, { authorizedKeysPath }) =>
+            entryId.pipe(
+              Effect.flatMap((id) => service.refreshGitHub(ownerKey, id, authorizedKeysPath)),
+              Effect.map((entry) => ({ entry })),
+            ),
         ),
       ),
     ),

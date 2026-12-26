@@ -1,13 +1,4 @@
-import {
-  type AuthEnvironmentScope,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-} from "@t3tools/contracts/auth";
-import type {
-  EnvironmentAuthInvalidError,
-  EnvironmentInternalError,
-} from "@t3tools/contracts/environmentHttp";
-import type { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
@@ -17,14 +8,16 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
+import type * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../../auth/SessionStore.ts";
 import {
-  failEnvironmentAuthInvalid,
+  appendDpopChallengeOnUnauthorized,
+  authenticateMediaRequest,
   failEnvironmentInternal,
-  failEnvironmentScopeRequired,
 } from "../../auth/http.ts";
 import * as ServerConfig from "../../config.ts";
+import { withAuthenticatedRawRoute } from "../authenticatedRoute.ts";
+import { escapeHtml } from "../hostFiles/hostFilesPages.ts";
 import * as CodeServerManager from "./CodeServerManager.ts";
 import {
   BUILTIN_PROXY_STATUS_PATH,
@@ -39,17 +32,6 @@ import {
 import { isWebSocketUpgrade, proxyHttp, proxyWebSocket, servedPortOf } from "./proxyTransport.ts";
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const;
-
-const HTML_ENTITIES: Readonly<Record<string, string>> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (character) => HTML_ENTITIES[character] ?? character);
 
 const unavailableResponse = (
   request: HttpServerRequest.HttpServerRequest,
@@ -71,51 +53,19 @@ const unavailableResponse = (
   });
 };
 
-const authenticateRequest = Effect.fnUntraced(function* (
-  requiredScope: AuthEnvironmentScope,
-  options: { readonly allowTicket: boolean },
-) {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  const authEffect = options.allowTicket
-    ? auth.authenticateWebSocketUpgrade(request, "media")
-    : auth.authenticateHttpRequest(request);
-  const session = yield* authEffect.pipe(
-    Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-      failEnvironmentAuthInvalid(
-        EnvironmentAuth.serverAuthCredentialReason(error),
-        EnvironmentAuth.serverAuthDpopFailureReason(error),
-      ),
-    ),
-    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-      failEnvironmentInternal("internal_error", error),
-    ),
-  );
-  if (!session.scopes.includes(requiredScope)) {
-    return yield* failEnvironmentScopeRequired(requiredScope);
-  }
-  return session;
-});
-
-const toNoStoreResponse = (
-  error: EnvironmentAuthInvalidError | EnvironmentScopeRequiredError | EnvironmentInternalError,
+const withAuthenticatedProxyRoute = <E, R>(
+  handler: (
+    session: EnvironmentAuth.AuthenticatedSession,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
 ) =>
-  HttpServerRespondable.toResponse(error).pipe(
-    Effect.map((response) => HttpServerResponse.setHeaders(response, NO_STORE_HEADERS)),
-  );
-
-const respondAuthErrors = <R>(
-  effect: Effect.Effect<
-    HttpServerResponse.HttpServerResponse,
-    EnvironmentAuthInvalidError | EnvironmentScopeRequiredError | EnvironmentInternalError,
-    R
-  >,
-) =>
-  effect.pipe(
-    Effect.catchTags({
-      EnvironmentAuthInvalidError: toNoStoreResponse,
-      EnvironmentScopeRequiredError: toNoStoreResponse,
-      EnvironmentInternalError: toNoStoreResponse,
+  authenticateMediaRequest(AuthOrchestrationOperateScope).pipe(
+    Effect.catchTags({ EnvironmentAuthInvalidError: appendDpopChallengeOnUnauthorized }),
+    Effect.matchEffect({
+      onFailure: (error) =>
+        HttpServerRespondable.toResponse(error).pipe(
+          Effect.map(HttpServerResponse.setHeaders(NO_STORE_HEADERS)),
+        ),
+      onSuccess: handler,
     }),
   );
 
@@ -131,20 +81,15 @@ const awaitSessionInvalidation = (
   );
 
 const statusHandler = (manager: CodeServerManager.CodeServerManagerShape) =>
-  respondAuthErrors(
-    Effect.gen(function* () {
-      yield* authenticateRequest(AuthOrchestrationReadScope, { allowTicket: false });
-      const status = yield* manager.status;
-      return HttpServerResponse.jsonUnsafe(status, { status: 200, headers: NO_STORE_HEADERS });
-    }),
-  );
+  withAuthenticatedRawRoute(AuthOrchestrationReadScope, () =>
+    Effect.map(manager.status, (status) =>
+      HttpServerResponse.jsonUnsafe(status, { status: 200, headers: NO_STORE_HEADERS }),
+    ),
+  ).pipe(Effect.map(HttpServerResponse.setHeaders(NO_STORE_HEADERS)));
 
-const portProxyHandler = respondAuthErrors(
+const portProxyHandler = withAuthenticatedProxyRoute((session) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
-    const session = yield* authenticateRequest(AuthOrchestrationOperateScope, {
-      allowTicket: true,
-    });
     const parsed = parsePortProxyRequest(request.url);
     if (parsed._tag === "InvalidPort") {
       return HttpServerResponse.text("Not Found", { status: 404, headers: NO_STORE_HEADERS });
@@ -185,12 +130,9 @@ const portProxyHandler = respondAuthErrors(
 );
 
 const vscodeProxyHandler = (manager: CodeServerManager.CodeServerManagerShape) =>
-  respondAuthErrors(
+  withAuthenticatedProxyRoute((session) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const session = yield* authenticateRequest(AuthOrchestrationOperateScope, {
-        allowTicket: true,
-      });
       const parsed = parseVscodeRequest(request.url);
       if (parsed._tag === "NotMatched") {
         return HttpServerResponse.text("Not Found", { status: 404, headers: NO_STORE_HEADERS });

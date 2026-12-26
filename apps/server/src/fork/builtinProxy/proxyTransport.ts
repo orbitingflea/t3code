@@ -1,5 +1,4 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
-import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -11,6 +10,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 
+import { upstreamWebSocketConstructor } from "../../device/DeviceHubProxy.ts";
 import { rewriteRedirectLocation } from "./proxyPolicy.ts";
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const;
@@ -133,13 +133,10 @@ const openUpstreamWebSocket = (
       return (socketUrl, options) => {
         const created = make(socketUrl, options);
         nativeSocket = created;
-        // Effect drops its listeners before closing a socket that is still connecting, and `ws`
-        // then emits an `error` nobody handles, which exits the server.
-        created.addEventListener("error", () => undefined);
         return created;
       };
     }),
-  ).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor));
+  ).pipe(Layer.provide(upstreamWebSocketConstructor));
   return Effect.gen(function* () {
     const socket = yield* Socket.makeWebSocket(url, {
       openTimeout: "10 seconds",

@@ -53,8 +53,8 @@ export const layer = HttpRouter.add(
     }
 
     const session = yield* serverAuth.authenticateHttpRequest(request);
+    if (!session.scopes.includes(AuthAccessWriteScope)) return failure(403);
     const scopes = AuthStandardClientScopes.filter((scope) => session.scopes.includes(scope));
-    if (!session.scopes.includes(AuthAccessWriteScope) || scopes.length === 0) return failure(403);
 
     const { credential } = yield* serverAuth.issuePairingCredential(
       { label: app.label, scopes },

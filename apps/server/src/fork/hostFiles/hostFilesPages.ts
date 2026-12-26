@@ -13,7 +13,7 @@ const HTML_ENTITIES: Readonly<Record<string, string>> = {
   '"': "&quot;",
   "'": "&#39;",
 };
-const escapeHtml = (value: string) =>
+export const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (character) => HTML_ENTITIES[character] ?? character);
 
 const page = (title: string, body: string, style = PAGE_STYLE) =>

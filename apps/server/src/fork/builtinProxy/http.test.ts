@@ -41,7 +41,16 @@ const OPERATOR = { authorization: "Bearer operator" };
 const makeAuthLayer = () =>
   Layer.mock(EnvironmentAuth.EnvironmentAuth)({
     authenticateHttpRequest: (request) => {
-      const scopes = SESSION_SCOPES[request.headers.authorization ?? ""];
+      const authHeader = request.headers.authorization ?? "";
+      if (/^DPoP /i.test(authHeader)) {
+        return Effect.fail(
+          new EnvironmentAuth.ServerAuthInvalidCredentialError({
+            credentialFailureReason: "session_revoked",
+            dpopFailureReason: "invalid_proof",
+          }),
+        );
+      }
+      const scopes = SESSION_SCOPES[authHeader];
       return scopes === undefined
         ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError())
         : Effect.succeed({
@@ -52,10 +61,18 @@ const makeAuthLayer = () =>
           });
     },
     authenticateWebSocketUpgrade: (request) => {
+      const authHeader = request.headers.authorization ?? "";
+      if (/^DPoP /i.test(authHeader)) {
+        return Effect.fail(
+          new EnvironmentAuth.ServerAuthInvalidCredentialError({
+            credentialFailureReason: "session_revoked",
+            dpopFailureReason: "invalid_proof",
+          }),
+        );
+      }
       const url = new URL(request.url, "http://t3.test");
       const ticket = url.searchParams.get("wsTicket");
-      const key =
-        ticket === "op-ticket" ? "Bearer operator" : (request.headers.authorization ?? "");
+      const key = ticket === "op-ticket" ? "Bearer operator" : authHeader;
       const scopes = SESSION_SCOPES[key];
       return scopes === undefined
         ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError())
@@ -343,6 +360,29 @@ describe("builtin proxy routes", () => {
         cookie: null,
         authorization: null,
       });
+
+      // Percent-encoded wsTicket/dpop params authenticate but are stripped before upstream.
+      const encodedTicketRes = yield* request(
+        `/port/${upstream.port}/items?%77sTicket=op-ticket&%64pop=proof&ok=1`,
+      );
+      expect(encodedTicketRes.status).toBe(200);
+      expect(yield* Effect.promise(() => encodedTicketRes.json())).toMatchObject({
+        url: "/items?ok=1",
+      });
+
+      // DPoP auth failures preserve the WWW-Authenticate challenge header and failure reasons.
+      for (const path of ["/api/builtin-proxy/status", `/port/${upstream.port}/`, "/vscode/"]) {
+        const dpopRes = yield* request(path, { headers: { authorization: "DPoP bad-token" } });
+        expect(dpopRes.status, path).toBe(401);
+        expect(dpopRes.headers.get("www-authenticate"), path).toBe("DPoP");
+        expect(dpopRes.headers.get("cache-control"), path).toBe("no-store");
+        expect(yield* Effect.promise(() => dpopRes.json()), path).toMatchObject({
+          code: "auth_invalid",
+          reason: "invalid_credential",
+          credentialFailureReason: "session_revoked",
+          dpopFailureReason: "invalid_proof",
+        });
+      }
     }).pipe(
       Effect.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-builtin-proxy-http-" }).pipe(

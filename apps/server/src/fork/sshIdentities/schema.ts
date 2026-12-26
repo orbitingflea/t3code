@@ -14,9 +14,8 @@ const ALLOWED_SSH_KEY_TYPES = [
 ] as const;
 
 export const SshPublicKeyType = Schema.Literals(ALLOWED_SSH_KEY_TYPES);
-export type SshPublicKeyType = typeof SshPublicKeyType.Type;
 
-export const SshPublicKeyRecord = Schema.Struct({
+const SshPublicKeyRecord = Schema.Struct({
   keyType: SshPublicKeyType,
   keyData: Schema.String,
   fingerprint: Schema.String,
@@ -24,7 +23,7 @@ export const SshPublicKeyRecord = Schema.Struct({
 });
 export type SshPublicKeyRecord = typeof SshPublicKeyRecord.Type;
 
-export const SshGitHubIdentityEntry = Schema.Struct({
+const SshGitHubIdentityEntry = Schema.Struct({
   id: Schema.String,
   kind: Schema.Literal("github"),
   username: Schema.String,
@@ -33,9 +32,8 @@ export const SshGitHubIdentityEntry = Schema.Struct({
   updatedAt: Schema.String,
   lastSyncedAt: Schema.String,
 });
-export type SshGitHubIdentityEntry = typeof SshGitHubIdentityEntry.Type;
 
-export const SshPublicKeyIdentityEntry = Schema.Struct({
+const SshPublicKeyIdentityEntry = Schema.Struct({
   id: Schema.String,
   kind: Schema.Literal("public-key"),
   label: Schema.NullOr(Schema.String),
@@ -43,9 +41,8 @@ export const SshPublicKeyIdentityEntry = Schema.Struct({
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
-export type SshPublicKeyIdentityEntry = typeof SshPublicKeyIdentityEntry.Type;
 
-export const SshIdentityEntry = Schema.Union([SshGitHubIdentityEntry, SshPublicKeyIdentityEntry]);
+const SshIdentityEntry = Schema.Union([SshGitHubIdentityEntry, SshPublicKeyIdentityEntry]);
 export type SshIdentityEntry = typeof SshIdentityEntry.Type;
 
 export const SshIdentityStoreFile = Schema.Struct({
@@ -54,7 +51,7 @@ export const SshIdentityStoreFile = Schema.Struct({
 });
 export type SshIdentityStoreFile = typeof SshIdentityStoreFile.Type;
 
-export const SshIdentityErrorCode = Schema.Literals([
+const SshIdentityErrorCode = Schema.Literals([
   "invalid_request",
   "invalid_username",
   "github_not_found",
@@ -65,7 +62,7 @@ export const SshIdentityErrorCode = Schema.Literals([
   "duplicate",
   "not_found",
 ]);
-export type SshIdentityErrorCode = typeof SshIdentityErrorCode.Type;
+type SshIdentityErrorCode = typeof SshIdentityErrorCode.Type;
 
 const ERROR_HTTP_STATUS: Readonly<Record<SshIdentityErrorCode, number>> = {
   invalid_request: 400,

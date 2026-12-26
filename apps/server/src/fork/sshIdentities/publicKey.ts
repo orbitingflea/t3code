@@ -40,6 +40,52 @@ function isBlobOfType(keyType: string, bytes: Uint8Array): boolean {
   );
 }
 
+function decodeValidKeyBlob(keyType: string, keyData: string): Uint8Array | null {
+  const blob = Base64.decode(keyData);
+  if (
+    Result.isFailure(blob) ||
+    Base64.encode(blob.success) !== keyData ||
+    !isBlobOfType(keyType, blob.success)
+  ) {
+    return null;
+  }
+  return blob.success;
+}
+
+/** Joins terminal-wrapped base64 lines without gluing a newline-separated comment onto keyData. */
+function splitKeyAndComment(keyType: string, rest: string) {
+  const lines = rest.split(/\r\n?|\n/);
+  let keyData = "";
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const [, part = "", tail = ""] = /^(\S*)([\s\S]*)$/.exec(line) ?? [];
+    if (part.length === 0) {
+      return {
+        keyData,
+        blob: decodeValidKeyBlob(keyType, keyData),
+        comment: lines.slice(index).join("\n"),
+      };
+    }
+    keyData += part;
+    if (tail.length > 0) {
+      return {
+        keyData,
+        blob: decodeValidKeyBlob(keyType, keyData),
+        comment: [tail, ...lines.slice(index + 1)].join("\n"),
+      };
+    }
+    const blob = decodeValidKeyBlob(keyType, keyData);
+    if (blob !== null) {
+      return {
+        keyData,
+        blob,
+        comment: lines.slice(index + 1).join("\n"),
+      };
+    }
+  }
+  return { keyData, blob: null, comment: "" };
+}
+
 export const parseAndValidateSshPublicKey = Effect.fn("ForkSshIdentities.parsePublicKey")(
   function* (raw: string) {
     if (raw.length > MAX_INPUT_CHARS) {
@@ -56,22 +102,21 @@ export const parseAndValidateSshPublicKey = Effect.fn("ForkSshIdentities.parsePu
     }
 
     const [, keyType, rest = ""] = /^(\S+)\s+([\s\S]+)$/.exec(raw.trim()) ?? [];
-    // A terminal can wrap a copied key, so line breaks carry no meaning.
-    const [, keyData = "", comment = ""] =
-      /^(\S+)([\s\S]*)$/.exec(rest.replace(/[\r\n]+/g, "")) ?? [];
-    if (!isPublicKeyType(keyType) || SECOND_KEY.test(comment)) {
+    if (!isPublicKeyType(keyType)) {
       return yield* sshIdentityError(
         "invalid_public_key",
         "Invalid SSH public key. Provide a single OpenSSH public key without authorized_keys options.",
       );
     }
 
-    const blob = Base64.decode(keyData);
-    if (
-      Result.isFailure(blob) ||
-      Base64.encode(blob.success) !== keyData ||
-      !isBlobOfType(keyType, blob.success)
-    ) {
+    const { keyData, blob, comment } = splitKeyAndComment(keyType, rest);
+    if (SECOND_KEY.test(comment.replace(/[\r\n]+/g, ""))) {
+      return yield* sshIdentityError(
+        "invalid_public_key",
+        "Invalid SSH public key. Provide a single OpenSSH public key without authorized_keys options.",
+      );
+    }
+    if (blob === null) {
       return yield* sshIdentityError(
         "invalid_public_key",
         "SSH public key payload does not match its declared key type.",
@@ -79,7 +124,7 @@ export const parseAndValidateSshPublicKey = Effect.fn("ForkSshIdentities.parsePu
     }
 
     const digest = yield* Digest.Digest;
-    const sha256 = yield* digest.digest(Digest.sha256, blob.success);
+    const sha256 = yield* digest.digest(Digest.sha256, blob);
     return {
       keyType,
       keyData,

@@ -119,6 +119,18 @@ describe("SSH public key validator", () => {
 
       const comment = "frontend private key AAAA-team";
       expect((yield* runParse(`${edKey} ${comment}`)).comment).toBe(comment);
+
+      // Newline-separated comment does not concatenate onto keyData.
+      for (const newlineSample of [
+        `${keyType} ${keyData}\nalice@laptop`,
+        `${keyType} ${keyData}\r\nlaptop`,
+        `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)}\nalice@laptop`,
+      ]) {
+        const parsed = yield* runParse(newlineSample);
+        expect(parsed.keyType).toBe("ssh-ed25519");
+        expect(parsed.keyData).toBe(keyData);
+        expect(parsed.comment).toMatch(/laptop$/);
+      }
     }),
   );
 
@@ -166,8 +178,10 @@ describe("SSH public key validator", () => {
         `restrict ${validEd}`,
         `environment="FOO=bar" ${validEd}`,
         `cert-authority ${validEd}`,
-        // Multiple keys pasted together.
+        // Multiple keys pasted together (with or without comments, or wrapped).
         `${validEd}\n${validRsa}`,
+        `${makeEd25519PublicKey(0x19)}\n${validRsa}`,
+        `${makeEd25519PublicKey(0x19)}\n${wrapAtColumn(validRsa, 24)}`,
         `${validEd}\ncommand="/bin/sh" ${validRsa}`,
         `${validEd}\n${validRsa.replace(" ", "\n")}`,
         // Wire-format key type mismatch.
