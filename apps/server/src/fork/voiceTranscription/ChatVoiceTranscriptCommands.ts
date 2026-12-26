@@ -24,7 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { precedingVoiceMessageIds, recentUnansweredRuns } from "./VoiceTurnDelivery.ts";
+import { loadRecentUnansweredRuns, precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
 
 type VoiceTranscriptCommand = Extract<
   OrchestrationV2InternalCommand,
@@ -258,10 +258,13 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
   const { manualContinuationOfRunId, projection, ...rest } = input;
   const source = unsentManualContinuationSource({ manualContinuationOfRunId }, projection);
   if (source === undefined) return;
-  const runIds = [
-    source.id,
-    ...recentUnansweredRuns(source.ordinal, projection.runs).map((run) => run.id),
-  ];
+  const earlierRuns = yield* loadRecentUnansweredRuns({
+    threadId: input.threadId,
+    beforeOrdinal: source.ordinal,
+    runs: projection.runs,
+    projectionStore: input.projectionStore,
+  }).pipe(Effect.mapError(input.onProjectionError));
+  const runIds = [source.id, ...earlierRuns.map((run) => run.id)];
   const { messages } = yield* input.projectionStore
     .getThreadRecords(input.threadId, ["messages"], {
       messageRunIds: runIds,

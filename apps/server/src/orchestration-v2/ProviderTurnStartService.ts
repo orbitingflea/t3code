@@ -3226,7 +3226,9 @@ export const layer: Layer.Layer<
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
-      const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
+      const deliversEarlierHistory = !slashCommand || session.injectHistory !== undefined;
+      const deliveryRuns =
+        !deliversEarlierHistory || effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
       const unansweredRunIds = new Set(
         effectiveHandoffs.flatMap((handoff) => {
           if (
@@ -3276,7 +3278,7 @@ export const layer: Layer.Layer<
                 item.runId !== null &&
                 unansweredRunIds.has(item.runId),
             );
-      if (!targetSupportsNativeAudio) {
+      if (!targetSupportsNativeAudio && deliversEarlierHistory) {
         const earlierVoice = yield* prepareEarlierVoiceItemsForDelivery({
           threadId: input.threadId,
           retryUserItems: retryHandoff.userItems,

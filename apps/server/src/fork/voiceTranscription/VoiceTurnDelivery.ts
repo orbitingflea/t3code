@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { isSlashCommandMessage } from "../../orchestration-v2/ContextHandoffDelivery.ts";
 import { withContextSources } from "../../orchestration-v2/ContextHandoffService.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -102,25 +103,65 @@ export function stripChatVoiceAttachments(
   return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
 }
 
-export function recentUnansweredRuns(
-  beforeOrdinal: number,
-  runs: ReadonlyArray<OrchestrationV2Run>,
-): ReadonlyArray<OrchestrationV2Run> {
-  const lastCompleted = Math.max(
-    0,
-    ...runs
-      .filter((source) => source.ordinal < beforeOrdinal && source.status === "completed")
-      .map((source) => source.ordinal),
-  );
-  return runs.filter(
-    (source) =>
-      source.ordinal < beforeOrdinal &&
-      source.ordinal > lastCompleted &&
-      (source.status === "failed" ||
-        source.status === "interrupted" ||
-        (source.status === "cancelled" && !cancelledBeforeStart(source))),
-  );
-}
+const isUnansweredEarlierRun = (source: OrchestrationV2Run): boolean =>
+  source.status === "failed" ||
+  source.status === "interrupted" ||
+  (source.status === "cancelled" && !cancelledBeforeStart(source));
+
+export const loadRecentUnansweredRuns = Effect.fn("VoiceTurnDelivery.loadRecentUnansweredRuns")(
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly beforeOrdinal: number;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly projectionStore: Pick<
+      ProjectionStore.ProjectionStoreV2["Service"],
+      "getThreadRecords"
+    >;
+  }) {
+    const earlier = input.runs
+      .filter((source) => source.ordinal < input.beforeOrdinal)
+      .toSorted((left, right) => right.ordinal - left.ordinal);
+    const result: Array<OrchestrationV2Run> = [];
+    let index = 0;
+    while (index < earlier.length) {
+      const current = earlier[index]!;
+      if (current.status === "completed") {
+        const batch: Array<OrchestrationV2Run> = [];
+        while (
+          index < earlier.length &&
+          earlier[index]!.status === "completed" &&
+          batch.length < 8
+        ) {
+          batch.push(earlier[index]!);
+          index += 1;
+        }
+        if (!earlier.slice(index).some(isUnansweredEarlierRun)) {
+          break;
+        }
+        const { messages } = yield* input.projectionStore.getThreadRecords(
+          input.threadId,
+          ["messages"],
+          { messageIds: batch.map((source) => source.userMessageId) },
+        );
+        const messagesById = new Map(messages.map((message) => [message.id, message]));
+        if (
+          batch.some((source) => {
+            const message = messagesById.get(source.userMessageId);
+            return message === undefined || !isSlashCommandMessage(message);
+          })
+        ) {
+          break;
+        }
+        continue;
+      }
+      if (isUnansweredEarlierRun(current)) {
+        result.push(current);
+      }
+      index += 1;
+    }
+    return result.reverse();
+  },
+);
 
 const resolveTargetModelSupportsNativeAudio = Effect.fn(
   "VoiceTurnDelivery.resolveTargetModelSupportsNativeAudio",
@@ -412,29 +453,42 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
   if (nativeAudio) return;
 
   const messageIds = new Set<MessageId>([run.userMessageId]);
+  let rawMessageId = run.userMessageId;
   if (run.manualContinuationOfRunId !== undefined) {
     const continuation = yield* input.projectionStore
       .getThreadRecords(input.threadId, ["runs", "attempts", "providerTurns"])
       .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
     const source = unsentManualContinuationSource(run, continuation);
-    if (source !== undefined) messageIds.add(source.userMessageId);
+    if (source !== undefined) {
+      messageIds.add(source.userMessageId);
+      rawMessageId = source.userMessageId;
+    }
   }
-  const { runs: recentRuns } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 8 })
-    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-  const earlierRunIds = recentUnansweredRuns(run.ordinal, recentRuns).map((source) => source.id);
   const { messages: ownMessages } = yield* input.projectionStore
     .getThreadRecords(input.threadId, ["messages"], { messageIds: [...messageIds] })
     .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
-  const { messages: earlierMessages } =
-    earlierRunIds.length === 0
-      ? { messages: [] }
-      : yield* input.projectionStore
-          .getThreadRecords(input.threadId, ["messages"], {
-            messageRunIds: earlierRunIds,
-            messageRoles: ["user"],
-          })
-          .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+  const rawMessage = ownMessages.find((message) => message.id === rawMessageId);
+  let earlierMessages: ReadonlyArray<OrchestrationV2ConversationMessage> = [];
+  if (rawMessage === undefined || !isSlashCommandMessage(rawMessage)) {
+    const { runs: recentRuns } = yield* input.projectionStore
+      .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 8 })
+      .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+    const earlierRuns = yield* loadRecentUnansweredRuns({
+      threadId: input.threadId,
+      beforeOrdinal: run.ordinal,
+      runs: recentRuns,
+      projectionStore: input.projectionStore,
+    }).pipe(Effect.orElseSucceed(() => []));
+    if (earlierRuns.length > 0) {
+      const { messages } = yield* input.projectionStore
+        .getThreadRecords(input.threadId, ["messages"], {
+          messageRunIds: earlierRuns.map((source) => source.id),
+          messageRoles: ["user"],
+        })
+        .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+      earlierMessages = messages;
+    }
+  }
   const seenMessageIds = new Set<MessageId>();
   const messages = [...ownMessages, ...earlierMessages].filter((message) => {
     if (seenMessageIds.has(message.id)) return false;
