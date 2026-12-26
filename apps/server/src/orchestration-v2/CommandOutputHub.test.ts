@@ -306,6 +306,32 @@ layer("CommandOutputHub", (it) => {
       });
       const late = yield* subscribeFrames(threadId);
       assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+
+      // An empty replacing delta clears live and finished tails for existing and new readers.
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "replace",
+        text: "",
+        truncated: false,
+        running: true,
+      });
+      yield* hub.finish({ threadId, itemId: ITEM_ID });
+      yield* writeCommandItem(threadId, { status: "completed", exitCode: 0 });
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* takeFrame(existing), {
+        kind: "replace",
+        text: "",
+        truncated: false,
+        running: false,
+      });
+      const afterClear = yield* subscribeFrames(threadId);
+      assert.deepEqual(yield* takeFrame(afterClear), {
+        kind: "replace",
+        text: "",
+        truncated: false,
+        running: false,
+      });
     }),
   );
 

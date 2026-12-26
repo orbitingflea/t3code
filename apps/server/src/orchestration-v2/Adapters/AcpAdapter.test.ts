@@ -3100,6 +3100,385 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "streams ACP terminal output via command_output.delta with replace snapshots, split UTF-8, linked calls, and late output",
+    () =>
+      Effect.gen(function* () {
+        const euro = Buffer.from("€", "utf8");
+        const acp = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("streamTerm.onPrompt")(function* (_p, _o, ctrl) {
+              // 1. Standalone terminal: first item persisted before deltas, split UTF-8, replace snapshot, metadata change, exit flush.
+              yield* ctrl.emitSessionUpdate(u.term("t-main", { command: "run build" }));
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "terminal_output_chunk",
+                terminalId: "t-main",
+                data: Buffer.concat([Buffer.from("price="), euro.subarray(0, 1)]).toString(
+                  "base64",
+                ),
+              });
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "terminal_output_chunk",
+                terminalId: "t-main",
+                data: euro.subarray(1, 2).toString("base64"),
+              });
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "terminal_output_chunk",
+                terminalId: "t-main",
+                data: Buffer.concat([euro.subarray(2), Buffer.from("\n")]).toString("base64"),
+              });
+              yield* ctrl.emitSessionUpdate(
+                u.term("t-main", {
+                  output: { data: Buffer.from("reset-snapshot\n").toString("base64") },
+                }),
+              );
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "terminal_output_chunk",
+                terminalId: "t-main",
+                data: Buffer.concat([Buffer.from("tail"), Buffer.from([0xf0, 0x9f])]).toString(
+                  "base64",
+                ),
+              });
+              yield* ctrl.emitSessionUpdate(u.term("t-main", { exitStatus: { exitCode: 0 } }));
+
+              // 2. Chunk-first standalone terminal: first chunk persists the item; next chunk seeds replace:true.
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-chunk-first", "first "));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-chunk-first", "second"));
+              yield* ctrl.emitSessionUpdate(
+                u.term("t-chunk-first", { exitStatus: { exitCode: 0 } }),
+              );
+
+              // 3. Shared terminal linked to two running commands, one finished command, and one search tool.
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-cmd-1", {
+                  title: "Cmd 1",
+                  kind: "execute",
+                  status: "in_progress",
+                  rawInput: { command: "cmd 1" },
+                  content: [{ type: "terminal", terminalId: "t-shared" }],
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-cmd-2", {
+                  title: "Cmd 2",
+                  kind: "execute",
+                  status: "in_progress",
+                  rawInput: { command: "cmd 2" },
+                  content: [{ type: "terminal", terminalId: "t-shared" }],
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(
+                u.done("call-finished", {
+                  title: "Finished cmd",
+                  kind: "execute",
+                  rawInput: { command: "done" },
+                  content: [{ type: "terminal", terminalId: "t-shared" }],
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-search", {
+                  title: "Grep",
+                  kind: "search",
+                  status: "in_progress",
+                  rawInput: { query: "foo", path: "src" },
+                  content: [{ type: "terminal", terminalId: "t-shared" }],
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-shared", "shared-1\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-shared", "shared-2\n"));
+              yield* ctrl.emitSessionUpdate(u.done("call-cmd-1", { kind: "execute" }));
+              yield* ctrl.emitSessionUpdate(u.done("call-cmd-2", { kind: "execute" }));
+              // Late output after completion must persist via turn_item.updated, not delta.
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-shared", "late-after-done\n"));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acp.thread.turn("run");
+
+        const allEvents = acp.harness.events();
+        const itemsByNative = (nativeId: string) =>
+          acp.items().filter((i) => i.nativeItemRef?.nativeId === nativeId);
+        const deltasForItem = (itemId: string) =>
+          acp
+            .eventsOf("command_output.delta")
+            .filter((e) => e.itemId === itemId)
+            .map((e) => ({ chunk: e.chunk, ...(e.replace ? { replace: true } : {}) }));
+
+        // Standalone t-main: only start and completion turn_item.updated, first item precedes first delta.
+        const mainItems = itemsByNative("acp-agent-terminal:t-main");
+        assert.equal(mainItems.length, 2);
+        assert.equal(mainItems[0]?.status, "running");
+        assert.equal(mainItems[1]?.status, "completed");
+        assert.equal(
+          mainItems[1]?.type === "command_execution" ? mainItems[1].output : undefined,
+          "reset-snapshot\ntail\ufffd",
+        );
+        const mainItemId = mainItems[0]!.id;
+        const firstMainItemIdx = allEvents.findIndex(
+          (e) => e.type === "turn_item.updated" && e.turnItem.id === mainItemId,
+        );
+        const firstMainDeltaIdx = allEvents.findIndex(
+          (e) => e.type === "command_output.delta" && e.itemId === mainItemId,
+        );
+        assert.isAbove(firstMainDeltaIdx, firstMainItemIdx);
+        assert.deepEqual(deltasForItem(mainItemId), [
+          { chunk: "price=" },
+          { chunk: "€\n" },
+          { chunk: "reset-snapshot\n", replace: true },
+          { chunk: "tail" },
+        ]);
+
+        // Chunk-first terminal: initial chunk persisted, second chunk seeds hub with replace:true.
+        const chunkFirstItems = itemsByNative("acp-agent-terminal:t-chunk-first");
+        assert.equal(chunkFirstItems.length, 2);
+        assert.equal(
+          chunkFirstItems[0]?.type === "command_execution" ? chunkFirstItems[0].output : undefined,
+          "first ",
+        );
+        assert.equal(
+          chunkFirstItems[1]?.type === "command_execution" ? chunkFirstItems[1].output : undefined,
+          "first second",
+        );
+        assert.deepEqual(deltasForItem(chunkFirstItems[0]!.id), [
+          { chunk: "first second", replace: true },
+        ]);
+
+        // Shared linked terminal: both running commands streamed deltas and persisted final + late output.
+        for (const callId of ["call-cmd-1", "call-cmd-2"]) {
+          const callItems = itemsByNative(callId);
+          assert.deepEqual(
+            callItems.map((i) => i.status),
+            ["running", "completed", "completed"],
+          );
+          assert.equal(
+            callItems[1]?.type === "command_execution" ? callItems[1].output : undefined,
+            "shared-1\nshared-2\n",
+          );
+          assert.equal(
+            callItems[2]?.type === "command_execution" ? callItems[2].output : undefined,
+            "shared-1\nshared-2\nlate-after-done\n",
+          );
+          assert.deepEqual(deltasForItem(callItems[0]!.id), [
+            { chunk: "shared-1\n" },
+            { chunk: "shared-2\n" },
+          ]);
+        }
+
+        // Already-finished linked command persisted every late chunk and emitted no deltas.
+        const finishedItems = itemsByNative("call-finished");
+        assert.equal(finishedItems.length, 4);
+        assert.deepEqual(deltasForItem(finishedItems[0]!.id), []);
+        const lastFinishedItem = finishedItems.at(-1);
+        assert.equal(
+          lastFinishedItem?.type === "command_execution" ? lastFinishedItem.output : undefined,
+          "shared-1\nshared-2\nlate-after-done\n",
+        );
+
+        // Non-command linked tool (search) persisted chunks normally and emitted no deltas.
+        const searchItems = itemsByNative("call-search");
+        assert.isAtLeast(searchItems.length, 4);
+        assert.deepEqual(deltasForItem(searchItems[0]!.id), []);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "persists accumulated ACP terminal output on Stop and turn end without exitStatus",
+    () =>
+      Effect.gen(function* () {
+        const acpEnd = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("turnEndTerm.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.term("t-end", { command: "watch" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-end", "line-a\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-end", "line-b\n"));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acpEnd.thread.turn("run");
+        const endItems = acpEnd
+          .items()
+          .filter((i) => i.nativeItemRef?.nativeId === "acp-agent-terminal:t-end");
+        assert.deepEqual(
+          endItems.map((i) => i.status),
+          ["running", "completed"],
+        );
+        assert.equal(
+          endItems[1]?.type === "command_execution" ? endItems[1].output : undefined,
+          "line-a\nline-b\n",
+        );
+
+        const streamed = yield* Deferred.make<void>();
+        const cancelled = yield* Deferred.make<void>();
+        const acpStop = yield* openAcpHarness({
+          runtime: {
+            onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+            onPrompt: Effect.fn("stopTerm.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.term("t-stop", { command: "sleep 60" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-stop", "before-stop-1\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-stop", "before-stop-2\n"));
+              yield* Deferred.succeed(streamed, undefined);
+              return yield* Deferred.await(cancelled).pipe(
+                Effect.as({ stopReason: "cancelled" as const }),
+              );
+            }),
+          },
+        });
+        const turn = yield* acpStop.thread.startTurn("run");
+        yield* Deferred.await(streamed);
+        yield* acpStop.harness.awaitEventOf(
+          "command_output.delta",
+          (e) => e.chunk === "before-stop-2\n",
+        );
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const stopItems = acpStop
+          .items()
+          .filter((i) => i.nativeItemRef?.nativeId === "acp-agent-terminal:t-stop");
+        assert.deepEqual(
+          stopItems.map((i) => i.status),
+          ["running", "interrupted"],
+        );
+        assert.equal(
+          stopItems[1]?.type === "command_execution" ? stopItems[1].output : undefined,
+          "before-stop-1\nbefore-stop-2\n",
+        );
+
+        // AcpRequestError while a command is still running must flush streamed output into persisted history.
+        const acpFail = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("errTerm.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.term("t-err", { command: "failing-step" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-err", "before-error-1\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-err", "before-error-2\n"));
+              return yield* acpRequestError({ code: -32603, message: "agent error" });
+            }),
+          },
+        });
+        const failedTurn = yield* acpFail.thread.startTurn("run");
+        assert.equal((yield* failedTurn.awaitTerminal()).status, "failed");
+        const errItems = acpFail
+          .items()
+          .filter((i) => i.nativeItemRef?.nativeId === "acp-agent-terminal:t-err");
+        assert.deepEqual(
+          errItems.map((i) => i.status),
+          ["running", "running"],
+        );
+        assert.equal(
+          errItems[1]?.type === "command_execution" ? errItems[1].output : undefined,
+          "before-error-1\nbefore-error-2\n",
+        );
+
+        // Output clear, terminal switch on one call, and tool_call_update rawOutput resync live hub with replace:true.
+        const acpSync = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("syncTerm.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-multi", {
+                  title: "Multi",
+                  kind: "execute",
+                  status: "in_progress",
+                  rawInput: { command: "multi" },
+                  content: [
+                    { type: "terminal", terminalId: "t-a" },
+                    { type: "terminal", terminalId: "t-b" },
+                  ],
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-a", "from-a\n"));
+              yield* ctrl.emitSessionUpdate(u.term("t-a", { output: null }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-a", "after-clear\n"));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-b", "from-b\n"));
+              yield* ctrl.emitSessionUpdate(
+                u.tcu("call-multi", {
+                  kind: "execute",
+                  status: "in_progress",
+                  rawOutput: { type: "Text", text: "override-from-update\n" },
+                }),
+              );
+              yield* ctrl.emitSessionUpdate(u.done("call-multi", { kind: "execute" }));
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acpSync.thread.turn("run");
+        const syncItems = acpSync.items().filter((i) => i.nativeItemRef?.nativeId === "call-multi");
+        const syncDeltas = acpSync
+          .eventsOf("command_output.delta")
+          .filter((e) => e.itemId === syncItems[0]!.id)
+          .map((e) => ({ chunk: e.chunk, ...(e.replace ? { replace: true } : {}) }));
+        assert.deepEqual(syncDeltas, [
+          { chunk: "from-a\n" },
+          { chunk: "", replace: true },
+          { chunk: "after-clear\n" },
+          { chunk: "from-b\n", replace: true },
+          { chunk: "override-from-update\n", replace: true },
+        ]);
+
+        // Clearing via output: null or empty snapshot followed by exit clears CommandOutputHub before completion.
+        const acpClear = yield* openAcpHarness({
+          runtime: {
+            onPrompt: Effect.fn("clearExit.onPrompt")(function* (_p, _o, ctrl) {
+              yield* ctrl.emitSessionUpdate(u.term("t-null", { command: "clear-null" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-null", "x".repeat(486)));
+              yield* ctrl.emitSessionUpdate(u.term("t-null", { output: null }));
+              yield* ctrl.emitSessionUpdate(u.term("t-null", { exitStatus: { exitCode: 0 } }));
+
+              yield* ctrl.emitSessionUpdate(u.term("t-empty", { command: "clear-empty" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-empty", "y".repeat(486)));
+              yield* ctrl.emitSessionUpdate(u.term("t-empty", { output: { data: "" } }));
+              yield* ctrl.emitSessionUpdate(u.term("t-empty", { exitStatus: { exitCode: 0 } }));
+
+              yield* ctrl.emitSessionUpdate(u.term("t-combined", { command: "clear-exit" }));
+              yield* ctrl.emitSessionUpdate(u.termChunk("t-combined", "z".repeat(486)));
+              yield* ctrl.emitSessionUpdate(
+                u.term("t-combined", { output: null, exitStatus: { exitCode: 0 } }),
+              );
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acpClear.thread.turn("run");
+        const clearEvents = acpClear.harness.events();
+        for (const [termId, char] of [
+          ["t-null", "x"],
+          ["t-empty", "y"],
+          ["t-combined", "z"],
+        ] as const) {
+          const items = acpClear
+            .items()
+            .filter((i) => i.nativeItemRef?.nativeId === `acp-agent-terminal:${termId}`);
+          const itemId = items[0]!.id;
+          const deltas = acpClear
+            .eventsOf("command_output.delta")
+            .filter((e) => e.itemId === itemId)
+            .map((e) => ({ chunk: e.chunk, ...(e.replace ? { replace: true } : {}) }));
+          assert.deepEqual(deltas, [{ chunk: char.repeat(486) }, { chunk: "", replace: true }]);
+          const clearDeltaIdx = clearEvents.findIndex(
+            (e) =>
+              e.type === "command_output.delta" &&
+              e.itemId === itemId &&
+              e.chunk === "" &&
+              e.replace === true,
+          );
+          const completedItemIdx = clearEvents.findIndex(
+            (e) =>
+              e.type === "turn_item.updated" &&
+              e.turnItem.id === itemId &&
+              e.turnItem.status === "completed",
+          );
+          assert.isAbove(completedItemIdx, clearDeltaIdx);
+          const lastItem = items.at(-1);
+          assert.equal(lastItem?.status, "completed");
+          assert.equal(
+            lastItem?.type === "command_execution" ? lastItem.output : "unexpected",
+            undefined,
+          );
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;

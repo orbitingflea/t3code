@@ -143,24 +143,37 @@ function appendTerminalOutput(
   return { output: combined.slice(start), outputBytes: combinedBytes - dropped };
 }
 
-export function applyAcpAgentTerminalUpdate(
+export interface AcpAgentTerminalOutputDelta {
+  readonly chunk: string;
+  readonly replace?: true;
+}
+
+export interface AcpAgentTerminalUpdateResult {
+  readonly state: AcpAgentTerminalState;
+  readonly outputDelta?: AcpAgentTerminalOutputDelta;
+}
+
+export function applyAcpAgentTerminalUpdateWithDelta(
   previous: AcpAgentTerminalState | undefined,
   update: AcpAgentTerminalUpdate,
-): AcpAgentTerminalState {
+): AcpAgentTerminalUpdateResult {
   const current = previous ?? { output: "", outputBytes: 0 };
   if (update.sessionUpdate === "terminal_output_chunk") {
     const decoded = decodeTerminalOutputChunk(current.pendingOutputBytes, update.data);
-    if (decoded === undefined) return current;
+    if (decoded === undefined) return { state: current };
     const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = current;
-    return {
+    const state: AcpAgentTerminalState = {
       ...withoutPendingOutputBytes,
       ...appendTerminalOutput(current.output, current.outputBytes, decoded.text),
       ...(decoded.pendingOutputBytes === undefined
         ? {}
         : { pendingOutputBytes: decoded.pendingOutputBytes }),
     };
+    return decoded.text.length > 0 ? { state, outputDelta: { chunk: decoded.text } } : { state };
   }
   let next: AcpAgentTerminalState = current;
+  let replacedOutput = false;
+  let flushedPendingText = "";
   if (update.command === null) {
     const { command: _command, ...withoutCommand } = next;
     next = withoutCommand;
@@ -187,24 +200,41 @@ export function applyAcpAgentTerminalUpdate(
           ? {}
           : { pendingOutputBytes: decoded.pendingOutputBytes }),
       };
+      replacedOutput = update.output !== null;
     }
   }
   if (update.exitStatus === null) {
     const { exitStatus: _exitStatus, ...withoutExitStatus } = next;
     next = withoutExitStatus;
   } else if (update.exitStatus !== undefined) {
-    const pendingText =
+    flushedPendingText =
       next.pendingOutputBytes === undefined
         ? ""
         : Buffer.from(next.pendingOutputBytes).toString("utf8");
     const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = next;
     next = {
       ...withoutPendingOutputBytes,
-      ...appendTerminalOutput(next.output, next.outputBytes, pendingText),
+      ...appendTerminalOutput(next.output, next.outputBytes, flushedPendingText),
       exitStatus: update.exitStatus,
     };
   }
-  return next;
+  if (replacedOutput) {
+    const snapshot = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+    return snapshot.length > 0
+      ? { state: next, outputDelta: { chunk: snapshot, replace: true } }
+      : { state: next };
+  }
+  if (flushedPendingText.length > 0) {
+    return { state: next, outputDelta: { chunk: flushedPendingText } };
+  }
+  return { state: next };
+}
+
+export function applyAcpAgentTerminalUpdate(
+  previous: AcpAgentTerminalState | undefined,
+  update: AcpAgentTerminalUpdate,
+): AcpAgentTerminalState {
+  return applyAcpAgentTerminalUpdateWithDelta(previous, update).state;
 }
 
 export type AcpPlanUpdate =
@@ -901,7 +931,10 @@ function toolCallContentTexts(state: AcpToolCallState): string {
     .join("\u0000");
 }
 
-function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallState): boolean {
+export function toolCallLocationsChanged(
+  previous: AcpToolCallState,
+  next: AcpToolCallState,
+): boolean {
   const before = previous.data.locations;
   const after = next.data.locations;
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
