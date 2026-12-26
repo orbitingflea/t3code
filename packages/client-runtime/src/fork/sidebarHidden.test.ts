@@ -162,11 +162,23 @@ describe("Hide queued offline on a running thread", () => {
   });
 
   it.effect.each([
-    ["is sent after new work", worked, 1],
-    ["gives way to a later pin", { ...worked, pinnedAt: NOW }, 0],
-  ] as const)("%s", ([, onReconnect, expectedSends]) =>
+    ["is sent after new work", running, worked, 1],
+    ["gives way to a later pin", running, { ...worked, pinnedAt: NOW }, 0],
+    [
+      "is sent after a message clears snooze",
+      makeShell({ snoozedUntil: NOW, snoozedAt: EARLIER }),
+      makeShell({ status: "running", itemCount: 1, snoozedUntil: null, snoozedAt: null }),
+      1,
+    ],
+    [
+      "is sent after auto-settle and message reactivation",
+      running,
+      makeShell({ status: "running", itemCount: 2, unsettledAt: NOW }),
+      1,
+    ],
+  ] as const)("%s", ([, queued, onReconnect, expectedSends]) =>
     Effect.gen(function* () {
-      const shell = yield* SubscriptionRef.make(shellOf("cached", running));
+      const shell = yield* SubscriptionRef.make(shellOf("cached", queued));
       let sends = 0;
       const outbox = yield* makeThreadTriageOutbox({
         shells: { changes: () => SubscriptionRef.changes(shell) },
@@ -175,7 +187,7 @@ describe("Hide queued offline on a running thread", () => {
         readFamily: () => Effect.die("unused"),
       });
       yield* outbox.queueWhenOffline(
-        { environmentId, threadId: running.id },
+        { environmentId, threadId: queued.id },
         { type: "hide" },
         Effect.fail(new EnvironmentRpcUnavailableError({ environmentId, message: "offline" })),
       );

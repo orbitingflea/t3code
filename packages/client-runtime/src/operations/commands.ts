@@ -39,7 +39,6 @@ import type {
 } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
-import type { ThreadTag } from "@t3tools/contracts/threadTags";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -371,6 +370,7 @@ const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   observe(session);
   return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
 });
+export { allocateCommandId, dispatch };
 
 // The socket can close after the server accepted the frame but before it answered.
 // The server replays an accepted commandId from its receipt, so the same command
@@ -883,23 +883,6 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     threadId: input.threadId,
     group: input.group,
     ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
-  });
-});
-
-export interface SetThreadTagInput extends ThreadCommandInput {
-  readonly tag: ThreadTag;
-  readonly tagged: boolean;
-}
-
-export const setThreadTag = Effect.fn("EnvironmentCommands.setThreadTag")(function* (
-  input: SetThreadTagInput,
-) {
-  return yield* dispatch({
-    type: "thread.tag.set",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    tag: input.tag,
-    tagged: input.tagged,
   });
 });
 
