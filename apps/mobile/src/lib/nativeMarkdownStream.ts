@@ -1,6 +1,5 @@
 import { escapeLinkLabelBrackets } from "@t3tools/shared/markdownMath";
 import {
-  markdownWithNativeAutolinks,
   mayShareUnfinishedHtmlTag,
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
@@ -111,13 +110,7 @@ function foldableBlockHtml(source: string): string | null {
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
   if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
-  const checksOf = (source: string) => {
-    const parsed = markdownForNativeParsing(source);
-    return fileLinkChecks(
-      needsOwnAutolinkParse(parsed) ? markdownWithNativeAutolinks(parsed) : parsed,
-      fileLink,
-    );
-  };
+  const checksOf = (source: string) => fileLinkChecks(markdownForNativeParsing(source), fileLink);
   const fold = createMarkdownBlockFold(
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
     // Table-cell `<br>` tags rewrite strictly to `&#10;`, so they stay inside their block.
@@ -125,15 +118,15 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
       const html = foldableBlockHtml(source);
       if (html === null) return null;
       const checks = checksOf(html);
-      const scriptPunctuation = needsOwnAutolinkParse(html);
       const prepared = byChecks((documentChecks) =>
         wholeNativeMarkdown(html, options, documentChecks),
       );
       return {
         html,
+        hasTableBreak: html !== source,
+        scriptPunctuation: needsOwnAutolinkParse(html),
+        hasHttpUrl: HTTP_SCHEME.test(html),
         checks,
-        scriptPunctuation,
-        plainUrl: !scriptPunctuation && HTTP_SCHEME.test(html),
         // The document's checks only matter to a block where they find what its own did not.
         prepared: (document: FileLinkChecks) =>
           prepared({
@@ -152,8 +145,9 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
       return {
         empty: blocks.length === 0,
         opensTag,
+        hasTableBreak: blocks.some((block) => block.hasTableBreak),
         scriptPunctuation: blocks.some((block) => block.scriptPunctuation),
-        plainUrl: blocks.some((block) => block.plainUrl),
+        hasHttpUrl: blocks.some((block) => block.hasHttpUrl),
         checks: {
           inlineCode: blocks.some((block) => block.checks.inlineCode),
           prose: blocks.some((block) => block.checks.prose),
@@ -177,10 +171,11 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
       return wholeNativeMarkdown(markdown, options);
     }
     const { finished } = blocks;
-    const tailScript = needsOwnAutolinkParse(tailHtml);
+    // Script punctuation triggers a whole-document autolink pass before file-link checks.
     if (
-      (finished.scriptPunctuation || tailScript) &&
-      (finished.plainUrl || (!tailScript && HTTP_SCHEME.test(tailHtml)))
+      (finished.hasTableBreak || tailHtml !== blocks.tail) &&
+      (finished.scriptPunctuation || needsOwnAutolinkParse(tailHtml)) &&
+      (finished.hasHttpUrl || HTTP_SCHEME.test(tailHtml))
     ) {
       return wholeNativeMarkdown(markdown, options);
     }
