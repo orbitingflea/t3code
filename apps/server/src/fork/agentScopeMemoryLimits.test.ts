@@ -58,7 +58,6 @@ const runOutput = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => 
 const withMemoryEnv = <A, E>(
   options: {
     readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly total?: number;
     readonly swapKb?: number;
     readonly failProbeUntilSliceUpdated?: boolean;
   },
@@ -79,7 +78,7 @@ const withMemoryEnv = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
 
-    const memory = { total: options.total ?? 16 * GiB, swapKb: options.swapKb ?? 2 * 1024 ** 2 };
+    const memory = { total: 16 * GiB, swapKb: options.swapKb ?? 2 * 1024 ** 2 };
     const calls: Array<ReadonlyArray<string>> = [];
     const { logs, layer: loggerLayer } = collectLogs();
     let sliceUpdated = false;
@@ -218,7 +217,7 @@ describe("fork/agentScopeMemoryLimits", () => {
   );
 
   it.effect(
-    "keeps upstream defaults when blank and applies scope overrides across wrap and live RAM resize",
+    "keeps the default slice limits and omits the per-scope memory cap when both overrides are blank",
     () =>
       withMemoryEnv(
         {

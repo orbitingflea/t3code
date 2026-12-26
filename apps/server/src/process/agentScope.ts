@@ -622,6 +622,15 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.forkIn(layerScope));
   });
 
+  const writeCgroupKill = (controlGroup: string) =>
+    fileSystem
+      .writeFileString(path.join("/sys/fs/cgroup", controlGroup, "cgroup.kill"), "1")
+      .pipe(Effect.isSuccess);
+  const sendSigkill = (systemctl: string, unit: string) =>
+    run(systemctl, ["--user", "kill", "--signal=SIGKILL", unit]).pipe(
+      Effect.map((result) => result._tag === "Some" && result.value.code === 0),
+    );
+
   const kill: AgentScopeShape["kill"] = Effect.fn("AgentScope.kill")(function* (threadId) {
     const tracked = scopeByThread.get(threadId);
     if (tracked === undefined || tracked.shared) return false;
@@ -639,22 +648,8 @@ export const make = Effect.gen(function* () {
     tracked.forceKilled = true;
     const controlGroup = values.get("ControlGroup") ?? "";
     // cgroup.kill (Linux 5.14+) kills the whole tree at once; systemd's kill is the fallback.
-    const killedByCgroup =
-      controlGroup.length > 0 &&
-      (yield* fileSystem
-        .writeFileString(path.join("/sys/fs/cgroup", controlGroup, "cgroup.kill"), "1")
-        .pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        ));
-    if (killedByCgroup) return true;
-    const killed = yield* run(scope.systemctl, [
-      "--user",
-      "kill",
-      "--signal=SIGKILL",
-      tracked.unit,
-    ]);
-    return killed._tag === "Some" && killed.value.code === 0;
+    if (controlGroup && (yield* writeCgroupKill(controlGroup))) return true;
+    return yield* sendSigkill(scope.systemctl, tracked.unit);
   });
 
   const reapScope: NonNullable<AgentScopeShape["reapScope"]> = Effect.fn("AgentScope.reapScope")(
@@ -664,17 +659,8 @@ export const make = Effect.gen(function* () {
       return yield* reapAgentScope(
         {
           readScope: (target) => readScope(scope.systemctl, target),
-          writeCgroupKill: (controlGroup) =>
-            fileSystem
-              .writeFileString(path.join("/sys/fs/cgroup", controlGroup, "cgroup.kill"), "1")
-              .pipe(
-                Effect.as(true),
-                Effect.orElseSucceed(() => false),
-              ),
-          sendSigkill: (target) =>
-            run(scope.systemctl, ["--user", "kill", "--signal=SIGKILL", target]).pipe(
-              Effect.map((result) => result._tag === "Some" && result.value.code === 0),
-            ),
+          writeCgroupKill,
+          sendSigkill: (target) => sendSigkill(scope.systemctl, target),
         },
         unit,
         timeoutMs,
