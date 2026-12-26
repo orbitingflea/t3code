@@ -61,8 +61,8 @@ export interface BrowserEnvironmentHosts {
   readonly hosts: ReadonlyArray<ExternalBrowserHostSummary>;
 }
 
-const legacyHostIdentity = (host: ExternalBrowserHostSummary) =>
-  `${host.label}\n${host.browserName}\n${host.os}`;
+const hostIdentity = (host: ExternalBrowserHostSummary) =>
+  host.browserId ?? `${host.label}\n${host.browserName}\n${host.os}`;
 
 const matchLocalSource = (
   sources: ReadonlyArray<BrowserImportSource>,
@@ -83,21 +83,6 @@ export function groupBrowsers(
   sources: ReadonlyArray<BrowserImportSource>,
   environments: ReadonlyArray<BrowserEnvironmentHosts>,
 ): ReadonlyArray<BrowserEntry> {
-  const uniqueIdByLegacy = new Map<string, string | null>();
-  for (const { hosts } of environments) {
-    for (const host of hosts) {
-      if (host.browserId === undefined) continue;
-      const legacy = legacyHostIdentity(host);
-      const prev = uniqueIdByLegacy.get(legacy);
-      uniqueIdByLegacy.set(
-        legacy,
-        prev === undefined || prev === host.browserId ? host.browserId : null,
-      );
-    }
-  }
-  const hostGroupId = (host: ExternalBrowserHostSummary) =>
-    host.browserId ?? uniqueIdByLegacy.get(legacyHostIdentity(host)) ?? legacyHostIdentity(host);
-
   const claimed = new Set<string>();
   const claim = (environmentId: EnvironmentId, host: ExternalBrowserHostSummary) =>
     claimed.add(`${environmentId}\n${host.clientId}`);
@@ -120,9 +105,7 @@ export function groupBrowsers(
 
   const installed = sources.map((source): BrowserEntry => {
     const localConnections = localBySource.get(source.id) ?? [];
-    const localIds = new Set(
-      localConnections.map(({ host }) => host.browserId ?? legacyHostIdentity(host)),
-    );
+    const localIds = new Set(localConnections.map(({ host }) => hostIdentity(host)));
 
     const remoteConnections = environments.flatMap(({ environmentId, local, hosts }) =>
       local
@@ -131,8 +114,8 @@ export function groupBrowsers(
             .filter(
               (host) =>
                 !isClaimed(environmentId, host) &&
-                !host.loopbackShared &&
-                localIds.has(hostGroupId(host)),
+                (host.browserId !== undefined || !host.loopbackShared) &&
+                localIds.has(hostIdentity(host)),
             )
             .map((host) => {
               claim(environmentId, host);
@@ -152,7 +135,7 @@ export function groupBrowsers(
   for (const { environmentId, hosts } of environments) {
     for (const host of hosts) {
       if (isClaimed(environmentId, host)) continue;
-      const groupId = hostGroupId(host);
+      const groupId = hostIdentity(host);
       const entry = others.get(groupId);
       others.set(groupId, {
         key: `host:${groupId}`,
