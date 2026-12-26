@@ -13,6 +13,12 @@ import type {
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { claimVoiceMicrophone } from "../fork/voiceMicrophone";
@@ -1112,6 +1118,44 @@ it("records again instead of reusing failed raw audio when retryFailedAudio is d
     expect(mocks.voice.state.phase).toBe("recording");
     expect(mocks.microphoneRequests).toHaveLength(2);
     expect(mocks.committed).toHaveBeenCalledTimes(1);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("reserves a raw recording's attachment order before fetching its audio", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  let attachments: Array<{ readonly id: string }> = [];
+  mocks.committed.mockImplementation(async (_wav, addition: AttachmentAddition) => {
+    attachments = insertInAddedOrder(attachments, [{ id: "recording" }], addition);
+  });
+  try {
+    let markFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      markFetchStarted = resolve;
+    });
+    let resolveFetch!: () => void;
+    const fetchGate = new Promise<void>((resolve) => {
+      resolveFetch = resolve;
+    });
+    using _fetch = stubGlobal("fetch", async () => {
+      markFetchStarted();
+      await fetchGate;
+      return new Response(new Float32Array(160).fill(0.1).buffer);
+    });
+    await using _screen = await render(<Probe ownerKey="thread-a" acceptsAudio />);
+    await act(() => mocks.voice.start());
+    const stopping = mocks.voice.stop();
+    await fetchStarted;
+    const later = beginAttachmentAddition();
+    attachments = insertInAddedOrder(attachments, [{ id: "later-file" }], later);
+    endAttachmentAddition(later);
+    resolveFetch();
+    await act(() => stopping);
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+    expect(attachments.map((item) => item.id)).toEqual(["recording", "later-file"]);
   } finally {
     localStorage.removeItem(key);
   }

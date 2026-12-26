@@ -5,9 +5,9 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
+  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
-  VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -23,7 +23,7 @@ import type {
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
-import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -37,8 +37,7 @@ import {
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { bindAudioGrant, readCleanupGrant, readRawAudioChoice } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
-import { isSilentVoiceSamples } from "@t3tools/shared/fork/voiceTranscription";
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -66,9 +65,7 @@ export type VoiceRecordingContext = {
 export type VoiceInputTarget = {
   readonly attachOnCancel?: boolean | undefined;
   readonly retryFailedRecording?: boolean | undefined;
-  readonly attachRecording?:
-    | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
-    | null;
+  readonly attachRecording?: VoiceRecordingHandler | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -283,19 +280,9 @@ export class VoiceInputSession {
       getRecordingHandler: () => {
         if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
-          const response = await fetch(uri, { signal: options.signal });
-          const samples = new Float32Array(await response.arrayBuffer());
-          options.signal.throwIfAborted();
-          if (isSilentVoiceSamples(samples)) {
-            throw new VoiceTranscriptionError({
-              code: "no-speech",
-              ...translatableMessage(msg("No speech was detected.")),
-            });
-          }
-          const wav = encodeSpeechWav(samples);
           const target = this.target;
           if (!target?.attachRecording) throw new Error();
-          await target.attachRecording(wav, options.signal);
+          await target.attachRecording(uri, options);
           const waiting =
             this.pendingSubmission && this.target?.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
