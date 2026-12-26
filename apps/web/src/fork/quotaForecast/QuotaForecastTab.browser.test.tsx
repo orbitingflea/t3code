@@ -829,11 +829,11 @@ describe("QuotaForecastTab loading and shared history cache", () => {
 
       await screen.getByRole("button", { name: "GCP · Local" }).click();
       await expect.element(screen.getByText("Local Billing")).toBeVisible();
-      await expect.element(screen.getByText("$80", { exact: true }).first()).toBeVisible();
+      await expect.element(screen.getByText("$20 / $100 cap")).toBeVisible();
 
       await screen.getByRole("button", { name: "GCP · VPS" }).click();
       await expect.element(screen.getByText("VPS Billing")).toBeVisible();
-      await expect.element(screen.getByText("$40", { exact: true }).first()).toBeVisible();
+      await expect.element(screen.getByText("$60 / $100 cap")).toBeVisible();
 
       await screen.rerender(
         <RegistryContext.Provider value={registry}>
@@ -851,7 +851,7 @@ describe("QuotaForecastTab loading and shared history cache", () => {
 
       await screen.getByRole("button", { name: "GCP" }).click();
       await expect.element(screen.getByText("Local Billing")).toBeVisible();
-      await expect.element(screen.getByText("$80", { exact: true }).first()).toBeVisible();
+      await expect.element(screen.getByText("$20 / $100 cap")).toBeVisible();
 
       using refreshSpy = vi.spyOn(registry, "refresh");
       refreshRef.current?.();

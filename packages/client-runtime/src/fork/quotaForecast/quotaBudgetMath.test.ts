@@ -221,6 +221,11 @@ describe("buildBudgetForecastSeries", () => {
       [16, 90, undefined],
     ]);
 
+    // A cached snapshot keeps its refill, as its chart does, after the refill time passes.
+    const cached = buildBudgetForecastSeries(budget, refillMs + DAY_MS);
+    expect(cached.nextRefill).toEqual(result.nextRefill);
+    expect(cached.series.nowMs).toBe(nowMs);
+
     const noRefills = buildBudgetForecastSeries({ ...budget, refills: [] }, nowMs);
     expect(noRefills.nextRefill).toBeNull();
     expect(noRefills.series.forecastPoints.at(-1)).toMatchObject({ tsMs: endMs, remaining: 20 });

@@ -350,7 +350,7 @@ export function buildBudgetForecastSeries(
     endMs,
   });
 
-  const nextRefillAtMs = refills?.find((refill) => refill.atMs > nowMs)?.atMs;
+  const nextRefillAtMs = refills?.[0]?.atMs;
   return {
     series: {
       historyPoints,

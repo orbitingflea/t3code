@@ -414,7 +414,9 @@ function buildBudgetForecastView(
             ? "None scheduled"
             : nextRefill.atMs > nowMs
               ? `In ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
-              : "Resetting",
+              : resetsMonthly
+                ? "Resetting"
+                : "Due now",
         tone: "default",
         needsHistory: false,
       },
