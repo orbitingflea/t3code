@@ -4495,20 +4495,22 @@ export default function ChatView(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div
-                      // The dictation level pill floats in the same spot, so the headline steps up for it.
-                      className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"
-                      style={
-                        forceExpandedMobileComposer
-                          ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
-                          : undefined
-                      }
-                    >
-                      <DraftHeroHeadline
-                        draftId={draftId}
-                        activeProjectRef={activeProjectRef}
-                        activeProjectTitle={activeProject?.title ?? null}
-                      />
+                    <div>
+                      <div
+                        // The dictation level pill floats in the same spot, so the headline steps up for it.
+                        className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"
+                        style={
+                          forceExpandedMobileComposer
+                            ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
+                            : undefined
+                        }
+                      >
+                        <DraftHeroHeadline
+                          draftId={draftId}
+                          activeProjectRef={activeProjectRef}
+                          activeProjectTitle={activeProject?.title ?? null}
+                        />
+                      </div>
                     </div>
                   ) : null}
                   <div
