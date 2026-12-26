@@ -731,13 +731,15 @@ const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: s
 
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+type AdvertisedJsonSchema = ReturnType<typeof advertisedJsonSchema>;
+
 /**
  * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
  * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
  * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
-const advertisedArgumentsOnly = (tool: Tool.Any) => {
-  const { properties } = advertisedJsonSchema(tool);
+const advertisedArgumentsOnly = (tool: Tool.Any, schema: AdvertisedJsonSchema) => {
+  const { properties } = schema;
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
   const acceptedText = [...accepted].join(", ") || "none";
   const targetSchema =
@@ -769,16 +771,24 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
 /** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
 const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
-): Toolkit.Toolkit<Tools> =>
-  Toolkit.make(
-    ...Object.values(toolkit.tools).map((tool) =>
-      tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
+): {
+  readonly toolkit: Toolkit.Toolkit<Tools>;
+  readonly schemas: ReadonlyMap<Tool.Any, AdvertisedJsonSchema>;
+} => {
+  const schemas = new Map<Tool.Any, AdvertisedJsonSchema>();
+  const decoded = Toolkit.make(
+    ...Object.values(toolkit.tools).map((tool) => {
+      const schema = advertisedJsonSchema(tool);
+      schemas.set(tool, schema);
+      return tool.setParameters(
+        advertisedArgumentsOnly(tool, schema).pipe(
           Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
         ),
-      ),
-    ),
+      );
+    }),
   ) as unknown as Toolkit.Toolkit<Tools>;
+  return { toolkit: decoded, schemas };
+};
 
 const parameterValidationMessage = (error: unknown) =>
   AiError.isAiError(error) && error.reason._tag === "ToolParameterValidationError"
@@ -837,13 +847,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
   const saveServices = yield* Effect.context<
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
   >();
-  const built = yield* decodeAsAdvertised(PreviewSnapshotToolkit);
+  const advertised = decodeAsAdvertised(PreviewSnapshotToolkit);
+  const built = yield* advertised.toolkit;
   const tool = PreviewSnapshotTool;
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: tool.name,
       description: Tool.getDescription(tool),
-      inputSchema: advertisedJsonSchema(tool),
+      inputSchema: advertised.schemas.get(tool) ?? advertisedJsonSchema(tool),
       annotations: {
         ...Context.getOption(tool.annotations, Tool.Title).pipe(
           Option.map((title) => ({ title })),
@@ -1028,6 +1039,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   R,
 >(
   tool: T,
+  inputSchema: AdvertisedJsonSchema,
   handle: (payload: Schema.Json) => Effect.Effect<{ readonly encodedResult: unknown }, E, R>,
   provide: (
     effect: Effect.Effect<{ readonly encodedResult: unknown }, E, R>,
@@ -1044,7 +1056,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
     tool: new McpSchema.Tool({
       name: tool.name,
       description: Tool.getDescription(tool),
-      inputSchema: advertisedJsonSchema(tool),
+      inputSchema,
       annotations: {
         ...Context.getOption(tool.annotations, Tool.Title).pipe(
           Option.map((title) => ({ title })),
@@ -1101,9 +1113,11 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
+  const advertised = decodeAsAdvertised(DeviceScreenshotToolkit);
+  const built = yield* advertised.toolkit;
   yield* registerImageTool(
     DeviceScreenshotTool,
+    advertised.schemas.get(DeviceScreenshotTool) ?? advertisedJsonSchema(DeviceScreenshotTool),
     (payload) =>
       built
         .handle("device_screenshot", payload)
@@ -1142,9 +1156,11 @@ const isDeviceToolError = Schema.is(DeviceToolError);
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
   const threads = yield* ThreadManagementService.ThreadManagementService;
-  const built = yield* decodeAsAdvertised(HtmlPreviewToolkit);
+  const advertised = decodeAsAdvertised(HtmlPreviewToolkit);
+  const built = yield* advertised.toolkit;
   yield* registerImageTool(
     HtmlPreviewTool,
+    advertised.schemas.get(HtmlPreviewTool) ?? advertisedJsonSchema(HtmlPreviewTool),
     (payload) =>
       built
         .handle("html_preview", payload)
@@ -1556,7 +1572,11 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   A,
   E,
   R,
->(toolkit: Toolkit.Toolkit<Tools>, registration: Effect.Effect<A, E, R>) {
+>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  schemas: ReadonlyMap<Tool.Any, AdvertisedJsonSchema>,
+  registration: Effect.Effect<A, E, R>,
+) {
   const server = yield* McpServer.McpServer;
   const tools: Record<string, Tool.Any> = toolkit.tools;
   const advertisingServer = McpServer.McpServer.of({
@@ -1565,7 +1585,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
       const tool = tools[options.tool.name];
       return tool === undefined
         ? server.addTool(options)
-        : customizeAdvertisedTool(options, advertisedJsonSchema(tool)).pipe(
+        : customizeAdvertisedTool(options, schemas.get(tool) ?? advertisedJsonSchema(tool)).pipe(
             Effect.flatMap(server.addTool),
           );
     }),
@@ -1593,13 +1613,18 @@ const provideRegistrationServices = <Services>() =>
 export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
-) =>
-  Layer.effectDiscard(
+) => {
+  const advertised = decodeAsAdvertised(toolkit);
+  return Layer.effectDiscard(
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withAdvertisedSchemas(
+              toolkit,
+              advertised.schemas,
+              McpServer.registerToolkit(advertised.toolkit),
+            ),
           ),
         ),
       ),
@@ -1613,6 +1638,7 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
     Layer.provide(McpServer.McpServer.layer),
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
+};
 
 /** A served tool without work-log copy in `T3_MCP_TOOLS` fails to compile here. */
 type RequirePresentation<Tools> = [Exclude<keyof Tools & string, T3McpToolId>] extends [never]
