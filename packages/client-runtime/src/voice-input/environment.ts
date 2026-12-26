@@ -39,6 +39,7 @@ import {
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { translatableError } from "../errors/translatable.ts";
+import { splitServerModelPcm } from "../fork/serverModelPcmChunks.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
@@ -249,7 +250,7 @@ export const transcribeCloudPcm = (
   );
 };
 
-export const transcribeServerModelPcm = (
+const sendServerModelChunk = (
   prepared: PreparedConnection,
   pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
@@ -261,7 +262,7 @@ export const transcribeServerModelPcm = (
     prepared,
     method: "POST",
     canSend,
-    timeoutMs: 300_000,
+    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
     path: (urls) => urls.transcribeServerModel(),
     run: ({ client, headers }) =>
       client.transcribeServerModel({
@@ -281,6 +282,24 @@ export const transcribeServerModelPcm = (
           })
         : error,
     ),
+  );
+
+export const transcribeServerModelPcm: typeof sendServerModelChunk = (
+  prepared,
+  pcm,
+  options,
+  canSend,
+  context,
+) =>
+  Effect.forEach(splitServerModelPcm(pcm), (chunk) =>
+    sendServerModelChunk(prepared, chunk, options, canSend, context),
+  ).pipe(
+    Effect.map((results) => ({
+      text: results
+        .map(({ text }) => text.trim())
+        .filter((text) => text.length > 0)
+        .join(" "),
+    })),
   );
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
