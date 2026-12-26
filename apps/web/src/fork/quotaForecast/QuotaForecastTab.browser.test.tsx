@@ -98,10 +98,7 @@ function makeRegistry(providers: ReadonlyArray<ServerProvider>, options?: Regist
   const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
     [ENV_ID, presentation],
   ]);
-  const historyAtom = quotaForecastHistoryAtom({
-    environmentId: ENV_ID,
-    input: SEVEN_DAY_QUERY_INPUT,
-  });
+  const historyAtom = quotaForecastHistoryAtom(presentations, ENV_ID, SEVEN_DAY_QUERY_INPUT);
   const budgetsAtom = quotaForecastBudgetsAtom({
     environmentId: ENV_ID,
     input: ENV_ID,
@@ -579,26 +576,26 @@ describe("QuotaForecastTab loading and shared history cache", () => {
       refusedRouteIds: [],
     } as unknown as EnvironmentPresentationWithProviders;
 
-    const offlineHistoryAtom = quotaForecastHistoryAtom({
-      environmentId: offlineEnvId,
-      input: SEVEN_DAY_QUERY_INPUT,
-    });
-    const connectedHistoryAtom = quotaForecastHistoryAtom({
-      environmentId: connectedEnvId,
-      input: SEVEN_DAY_QUERY_INPUT,
-    });
+    const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [offlineEnvId, offlinePresentation],
+      [connectedEnvId, connectedPresentation],
+    ]);
+    const offlineHistoryAtom = quotaForecastHistoryAtom(
+      presentations,
+      offlineEnvId,
+      SEVEN_DAY_QUERY_INPUT,
+    );
+    const connectedHistoryAtom = quotaForecastHistoryAtom(
+      presentations,
+      connectedEnvId,
+      SEVEN_DAY_QUERY_INPUT,
+    );
 
     using stack = new DisposableStack();
     const registry = stack.adopt(
       AtomRegistry.make({
         initialValues: [
-          Atom.initialValue(
-            environmentPresentations.presentationsWithProvidersAtom,
-            new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
-              [offlineEnvId, offlinePresentation],
-              [connectedEnvId, connectedPresentation],
-            ]),
-          ),
+          Atom.initialValue(environmentPresentations.presentationsWithProvidersAtom, presentations),
           Atom.initialValue(
             offlineHistoryAtom,
             AsyncResult.failure(Cause.fail(new Error("Offline environment"))),
@@ -622,6 +619,106 @@ describe("QuotaForecastTab loading and shared history cache", () => {
     await expect.element(screen.getByText("10.0%/h")).toBeVisible();
     await expect.element(screen.getByText("Measured from history")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Offline environment");
+    window.localStorage.clear();
+  });
+
+  it("drops cached pool history when a configured pool source is removed while another remains enabled", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const claude = makeProvider("claudeAgent", forecastWindows);
+    const makePoolPresentation = (
+      sources: Record<
+        string,
+        { readonly kind: string; readonly url: string; readonly enabled: boolean }
+      >,
+    ) =>
+      ({
+        entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
+        connection: { phase: "connected" },
+        serverConfig: {
+          providers: [claude],
+          usageLimitSources: Object.keys(sources).map((id) => ({
+            id: UsageLimitSourceId.make(id),
+            kind: "pool",
+            label: id,
+            checkedAt: CHECKED_AT,
+            accounts: [],
+          })),
+          settings: { usageLimitSources: sources },
+        },
+        refusedRouteIds: [],
+      }) as unknown as EnvironmentPresentationWithProviders;
+
+    const twoPools = makePoolPresentation({
+      "pool-1": { kind: "pool", url: "http://pool-1.test", enabled: true },
+      "pool-2": { kind: "pool", url: "http://pool-2.test", enabled: true },
+    });
+    const onePool = makePoolPresentation({
+      "pool-2": { kind: "pool", url: "http://pool-2.test", enabled: true },
+    });
+    const twoPoolsPresentations = new Map([[ENV_ID, twoPools]]);
+    const onePoolPresentations = new Map([[ENV_ID, onePool]]);
+    const initialHistoryAtom = quotaForecastHistoryAtom(
+      twoPoolsPresentations,
+      ENV_ID,
+      SEVEN_DAY_QUERY_INPUT,
+    );
+    const updatedHistoryAtom = quotaForecastHistoryAtom(
+      onePoolPresentations,
+      ENV_ID,
+      SEVEN_DAY_QUERY_INPUT,
+    );
+
+    using stack = new DisposableStack();
+    const initialRegistry = stack.adopt(
+      AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(
+            environmentPresentations.presentationsWithProvidersAtom,
+            twoPoolsPresentations,
+          ),
+          Atom.initialValue(initialHistoryAtom, AsyncResult.success(multiProviderHistory)),
+        ],
+      }),
+      (value) => value.dispose(),
+    );
+    initialRegistry.mount(environmentPresentations.presentationsWithProvidersAtom);
+    initialRegistry.mount(initialHistoryAtom);
+
+    const updatedRegistry = stack.adopt(
+      AtomRegistry.make({
+        initialValues: [
+          Atom.initialValue(
+            environmentPresentations.presentationsWithProvidersAtom,
+            onePoolPresentations,
+          ),
+          Atom.initialValue(initialHistoryAtom, AsyncResult.success(multiProviderHistory)),
+          Atom.initialValue(updatedHistoryAtom, AsyncResult.initial(true)),
+        ],
+      }),
+      (value) => value.dispose(),
+    );
+    updatedRegistry.mount(environmentPresentations.presentationsWithProvidersAtom);
+    updatedRegistry.mount(initialHistoryAtom);
+    updatedRegistry.mount(updatedHistoryAtom);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={initialRegistry}>
+        <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+      </RegistryContext.Provider>,
+      { router: false }, // QuotaForecastTab renders standalone without router context.
+    );
+    await expect.element(screen.getByText("10.0%/h")).toBeVisible();
+
+    await screen.rerender(
+      <RegistryContext.Provider value={updatedRegistry}>
+        <QuotaForecastTab now={FORECAST_NOW_MS} refreshRef={null} />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByRole("status", { name: "Loading Claude quota forecast" }))
+      .toBeInTheDocument();
+    expect(screen.container.textContent).not.toContain("10.0%/h");
     window.localStorage.clear();
   });
 

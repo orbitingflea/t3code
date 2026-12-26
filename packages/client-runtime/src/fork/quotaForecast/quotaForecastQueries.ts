@@ -68,19 +68,16 @@ export function createQuotaForecastQueries<R, ER>(
 ) {
   const forcedBudgetRefreshEnvs = new Set<EnvironmentId>();
 
-  const historyAtom = createEnvironmentQueryAtomFamily(runtime, {
+  const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:quota-forecast:history",
-    persistence: persistRecent(
-      GetQuotaForecastHistoryResult,
-      (value) =>
-        value.sources.every((source) => source.error === undefined) &&
-        value.sources.some((source) => source.points.length > 0),
+    persistence: persistRecent(GetQuotaForecastHistoryResult, (value) =>
+      value.sources.every((source) => source.error === undefined),
     ),
     staleTimeMs: HISTORY_STALE_TIME_MS,
     idleTtlMs: IDLE_TTL_MS,
     refreshIntervalMs: REFRESH_INTERVAL_MS,
     execute: Effect.fn("quotaForecastHistory.execute")(function* (
-      input: QuotaForecastHistoryQueryKey,
+      input: QuotaForecastHistoryQueryKey & { readonly poolSources: ReadonlyArray<string> },
     ) {
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       return yield* request(QUOTA_FORECAST_WS_METHODS.getHistory, {
@@ -91,6 +88,22 @@ export function createQuotaForecastQueries<R, ER>(
       });
     }),
   });
+
+  const historyAtom = (
+    presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+    environmentId: EnvironmentId,
+    input: QuotaForecastHistoryQueryKey,
+  ) => {
+    const config = presentations.get(environmentId)?.serverConfig;
+    const sources = config?.settings?.usageLimitSources
+      ? Object.entries(config.settings.usageLimitSources)
+          .filter(([, s]) => s.enabled && s.kind === "pool")
+          .map(([id, s]) => JSON.stringify([id, s.url ?? ""]))
+      : (config?.usageLimitSources ?? [])
+          .filter((s) => s.kind === "pool")
+          .map((s) => JSON.stringify([s.id, s.origin ?? ""]));
+    return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
+  };
 
   const environmentBudgetsAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:quota-forecast:budgets",

@@ -63,7 +63,9 @@ const selectionAtom = Atom.make((get) => {
     preferences,
     selection,
     historyAtom:
-      environmentId === null ? null : queries.historyAtom({ environmentId, input: historyInput }),
+      environmentId === null
+        ? null
+        : queries.historyAtom(presentations, environmentId, historyInput),
   };
 }).pipe(Atom.withLabel("nitro:quota-forecast:selection"));
 
