@@ -253,38 +253,32 @@ const resolveBackgroundRunId = Effect.fn("BackgroundJobTools.resolveBackgroundRu
     (task) => task.kind === "subagent" && task.providerInstanceId === providerInstanceId,
   );
   if (candidates.length === 0) return thread?.latestRunId;
-  const subagentIds = candidates.flatMap((task) => {
-    const trimmed = task.taskId.trim();
-    return trimmed.length > 0 ? [NodeId.make(trimmed)] : [];
-  });
-  const appOwnedIds =
-    subagentIds.length === 0
-      ? new Set<string>()
-      : yield* (yield* ThreadManagementService.ThreadManagementService)
-          .getThreadRecords(threadId, ["subagents"], { subagentIds })
-          .pipe(
-            Effect.map(
-              ({ subagents }) =>
-                new Set(
-                  subagents
-                    .filter((subagent) => subagent.origin === "app_owned")
-                    .map((subagent) => String(subagent.id)),
-                ),
-            ),
-            Effect.tapError((error) =>
-              Effect.logWarning("background-jobs.resolve-owner-subagents-failed", {
-                threadId,
-                error,
-              }),
-            ),
-            Effect.mapError(
-              () =>
-                new OrchestratorMcpFailure({
-                  code: "orchestration_error",
-                  message: "Could not read thread subagents to resolve background job owner.",
-                }),
-            ),
-          );
+  const subagentIds = candidates.map((task) => NodeId.make(task.taskId));
+  const appOwnedIds = yield* (yield* ThreadManagementService.ThreadManagementService)
+    .getThreadRecords(threadId, ["subagents"], { subagentIds })
+    .pipe(
+      Effect.map(
+        ({ subagents }) =>
+          new Set(
+            subagents
+              .filter((subagent) => subagent.origin === "app_owned")
+              .map((subagent) => String(subagent.id)),
+          ),
+      ),
+      Effect.tapError((error) =>
+        Effect.logWarning("background-jobs.resolve-owner-subagents-failed", {
+          threadId,
+          error,
+        }),
+      ),
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "Could not read thread subagents to resolve background job owner.",
+          }),
+      ),
+    );
   const nativeSubagents = candidates.filter((task) => !appOwnedIds.has(task.taskId));
   if (nativeSubagents.length === 0) return thread?.latestRunId;
   const runIds = new Set(nativeSubagents.map((task) => task.runId));

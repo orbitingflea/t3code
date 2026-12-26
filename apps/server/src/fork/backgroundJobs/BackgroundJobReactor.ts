@@ -56,7 +56,7 @@ function formatBackgroundJobWakeMessage(input: {
   return `${header}\n${logLine}\n\nLast lines of output:\n${trimmedTail}`;
 }
 
-export interface BackgroundJobReactorShape {
+interface BackgroundJobReactorShape {
   readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   readonly sweep: Effect.Effect<void>;
 }

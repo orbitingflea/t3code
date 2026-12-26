@@ -32,15 +32,27 @@ export const makeJobExitReason = (deps: {
     if (!unit.startsWith("t3code-job-") || !unit.endsWith(".scope")) return undefined;
     const scope = yield* deps.systemd;
     if (!scope) return undefined;
+    let lastState: ScopeState | undefined;
+    let reason: "timeout" | "oom-kill" | undefined;
     for (let i = 0; i < 20; i++) {
       const state = yield* deps.readScope(scope.systemctl, unit);
       if (!state) return undefined;
+      lastState = state;
       if (state.result === "timeout" || state.result === "oom-kill") {
-        if (clear) yield* deps.forget(scope.systemctl, unit);
-        return state.result;
+        reason = state.result;
+        break;
       }
-      if (deps.classifyScope(state) !== "stopping") return undefined;
+      if (deps.classifyScope(state) !== "stopping") break;
       yield* Effect.sleep("100 millis");
     }
-    return undefined;
+    if (
+      clear &&
+      lastState !== undefined &&
+      (reason !== undefined ||
+        (lastState.loadState === "loaded" &&
+          (lastState.activeState === "failed" || lastState.activeState === "deactivating")))
+    ) {
+      yield* deps.forget(scope.systemctl, unit);
+    }
+    return reason;
   });
