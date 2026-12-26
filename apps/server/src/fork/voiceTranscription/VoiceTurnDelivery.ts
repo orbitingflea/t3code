@@ -19,6 +19,7 @@ import {
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -29,7 +30,10 @@ import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 
-export type VoiceTurnMessageResolution =
+const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 15 * 60_000;
+const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 7 * 60_000;
+
+type VoiceTurnMessageResolution =
   | {
       readonly _tag: "ready";
       readonly message: OrchestrationV2ConversationMessage;
@@ -38,7 +42,7 @@ export type VoiceTurnMessageResolution =
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
 
-export type EarlierVoiceItemsResolution =
+type EarlierVoiceItemsResolution =
   | {
       readonly _tag: "ready";
       readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
@@ -65,7 +69,6 @@ type VoiceTranscriptSettlement =
 
 interface VoiceTranscriptWait {
   readonly threadId: ThreadId;
-  readonly runId?: RunId | undefined;
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly isActive?: Effect.Effect<boolean> | undefined;
@@ -195,16 +198,21 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   };
 });
 
-/**
- * Settles once this message and every earlier part of its utterance are transcribed. It has no time
- * limit of its own: the transcriber bounds every attempt, and a stopped turn is no longer active.
- */
+/** Settles once this message and every earlier part of its utterance are transcribed. */
 const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts")(function* (
   input: VoiceTranscriptWait,
   messageId: MessageId,
   message: VoiceMessage,
 ): Effect.fn.Return<VoiceTranscriptSettlement> {
   const precedingMessageIds = precedingVoiceMessageIds(message);
+  const recordingCount =
+    message.attachments.filter(isChatVoiceAttachment).length + precedingMessageIds.length;
+  const timeout = Duration.millis(
+    Math.max(
+      MIN_VOICE_TRANSCRIPTION_WAIT_MS,
+      recordingCount * PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS,
+    ),
+  );
   const inspect = inspectVoiceTranscripts(input, messageId, precedingMessageIds).pipe(
     Effect.orElseSucceed(() => ({
       _tag: "failed" as const,
@@ -230,8 +238,15 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
     Stream.filter((result) => result !== null),
     Stream.runHead,
     Effect.orElseSucceed(() => Option.none()),
+    Effect.timeoutOption(timeout),
   );
-  return Option.getOrElse(settled, () => ({
+  if (Option.isNone(settled)) {
+    return {
+      _tag: "failed" as const,
+      error: "Voice transcription timed out.",
+    };
+  }
+  return Option.getOrElse(settled.value, () => ({
     _tag: "failed" as const,
     error: "Voice transcription was interrupted.",
   }));
@@ -335,9 +350,16 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     Effect.orElseSucceed(() => true),
   );
 
+  const wait: VoiceTranscriptWait = {
+    threadId: input.threadId,
+    eventSink: input.eventSink,
+    projectionStore: input.projectionStore,
+    isActive,
+  };
+
   for (const message of messages) {
     if (!needsVoiceTranscripts(message)) continue;
-    const outcome = yield* awaitVoiceTranscripts({ ...input, isActive }, message.id, message);
+    const outcome = yield* awaitVoiceTranscripts(wait, message.id, message);
     if (outcome._tag === "cancelled") return;
   }
 });

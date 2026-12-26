@@ -15,7 +15,7 @@ import * as ServerSettingsModule from "../../serverSettings.ts";
 const antigravity = ProviderDriverKind.make("antigravity");
 export const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 
-export interface VoiceTestInstance {
+interface VoiceTestInstance {
   readonly instanceId?: ProviderInstanceId;
   readonly models?: ServerProvider["models"];
   readonly transcribeVoice: NonNullable<ProviderInstance["transcribeVoice"]>;

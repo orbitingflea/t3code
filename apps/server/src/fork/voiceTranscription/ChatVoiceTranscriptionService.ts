@@ -70,7 +70,6 @@ function compareChronological(
 }
 
 const MAX_CONCURRENT_RECORDINGS = 4;
-/** A turn waits for its recording without a time limit, so one bad read or write must not end the work. */
 const STORE_RETRY = { times: 3, schedule: Schedule.spaced("1 second") };
 
 const make = Effect.gen(function* () {
@@ -96,7 +95,7 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId) {
       const projection = yield* projections
         .getThreadRecords(threadId, ["messages", "runs"], {
-          messageRoles: ["user", "assistant"],
+          messageRoles: ["user"],
         })
         .pipe(Effect.retry(STORE_RETRY), Effect.option);
       if (Option.isNone(projection) || projection.value.thread.deletedAt !== null) return false;
@@ -154,7 +153,7 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.catch(withoutContext));
 
       const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcriber.transcribeAttachment({
-        attachment: attachment?.type === "file" ? attachment : undefined,
+        attachment,
         prompt: buildVoiceTranscriptionPrompt(context),
         logContext: { threadId, messageId: message.id, attachmentId },
         projectId: projection.value.thread.projectId,

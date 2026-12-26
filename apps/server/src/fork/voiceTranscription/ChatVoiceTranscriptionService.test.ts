@@ -995,6 +995,59 @@ it.effect("stops waiting for a steered recording when its turn ends", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("times out waiting for an orphaned pending voice transcript", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-wait-timeout-" });
+    const threadId = ThreadId.make("thread-voice-wait-timeout");
+    const messageId = MessageId.make("msg-voice-wait-timeout");
+    const att = makeVoiceAttachment("thread-voice-wait-timeout-att");
+    const layer = makeBaseLayer("voice-wait-timeout", baseDir);
+
+    yield* Effect.gen(function* () {
+      yield* seedProjectAndThread(ProjectId.make("project-voice-wait-timeout"), threadId, baseDir);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd:voice-wait-timeout"),
+        threadId,
+        messageId,
+        text: "",
+        attachments: [att],
+        dispatchMode: { type: "start_immediately" },
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+      const message = messages.find((candidate) => candidate.id === messageId)!;
+
+      const waiting = yield* Deferred.make<void>();
+      const delivery = yield* prepareVoiceMessageForDelivery({
+        threadId,
+        message,
+        modelSelections: [modelSelection],
+        providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
+        eventSink,
+        projectionStore: projections,
+        isActive: Deferred.succeed(waiting, undefined).pipe(Effect.as(true)),
+      }).pipe(Effect.forkChild);
+
+      yield* Deferred.await(waiting);
+      yield* TestClock.adjust("14 minutes");
+      assert.isUndefined(delivery.pollUnsafe());
+
+      yield* TestClock.adjust("1 minute");
+      assert.deepStrictEqual(yield* Fiber.join(delivery), {
+        _tag: "failed",
+        error: "Voice transcription timed out.",
+      });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const failVoiceRun = (threadId: ThreadId, run: OrchestrationV2Run, idPrefix: string) =>
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;

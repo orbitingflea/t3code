@@ -1315,7 +1315,6 @@ export const layer: Layer.Layer<
       );
       const voiceResolution = yield* prepareVoiceMessageForDelivery({
         threadId: input.threadId,
-        runId: run.id,
         message: rawProviderMessage,
         modelSelections: [run.modelSelection],
         providerRegistry,
@@ -3280,7 +3279,6 @@ export const layer: Layer.Layer<
       if (!targetSupportsNativeAudio) {
         const earlierVoice = yield* prepareEarlierVoiceItemsForDelivery({
           threadId: input.threadId,
-          runId: run.id,
           retryUserItems: retryHandoff.userItems,
           handedOffUserItems,
           handoffs: effectiveHandoffs,
