@@ -4,7 +4,11 @@ import {
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
 import { voiceMessageDisplayText } from "@t3tools/client-runtime/fork/chat-voice-transcription";
+=======
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
@@ -32,7 +36,6 @@ import {
 import { hasVoiceTranscripts } from "@t3tools/shared/fork/voiceTranscription";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { T3UIKit } from "app-t3uikit";
-import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -199,7 +202,7 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
-      const reason = Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+      const reason = atomCommandFailureMessage(result, mNow);
       setFailure({ reason, move: beforeRunId !== undefined });
     }
   };
@@ -220,8 +223,7 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
               void resumeQueue(target).then((result) => {
                 setResuming(false);
                 if (result._tag === "Failure") {
-                  const reason =
-                    Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+                  const reason = atomCommandFailureMessage(result, mNow);
                   setFailure({ reason });
                 }
               });

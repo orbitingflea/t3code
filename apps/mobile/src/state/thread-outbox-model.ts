@@ -17,6 +17,7 @@ import {
   ModelSelection,
   type ModelSelection as ModelSelectionType,
 } from "@t3tools/contracts/modelSelection";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   ProviderInteractionMode,
@@ -59,7 +60,11 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   chat: Schema.optional(Schema.Boolean),
+=======
+  group: Schema.optional(ThreadGroup),
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -79,6 +84,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
+  sourceDraftKey: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
 });
 
@@ -98,7 +104,12 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   readonly chat?: boolean;
+=======
+  /** The group the new thread joins, as the draft stored it. */
+  readonly group?: ThreadGroup;
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 }
 
 export interface QueuedThreadMessage {
@@ -120,6 +131,8 @@ export interface QueuedThreadMessage {
   /** Starts a new provider session (`/clear`). */
   readonly freshContext?: boolean;
   readonly creation?: QueuedThreadCreation;
+  /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
+  readonly sourceDraftKey?: string;
   readonly createdAt: string;
 }
 

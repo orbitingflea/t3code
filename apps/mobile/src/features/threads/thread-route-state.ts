@@ -1,3 +1,5 @@
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+
 export type NewTaskDraftRouteParams = {
   readonly requestId?: string;
   readonly environmentId?: string | string[];
@@ -8,7 +10,12 @@ export type NewTaskDraftRouteParams = {
   readonly cloning?: string | string[];
   readonly draftId?: string | string[];
   readonly incomingShareId?: string | string[];
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   readonly classicThread?: boolean;
+=======
+  /** The group the new thread joins, when the draft starts from a group heading. */
+  readonly group?: ThreadGroup;
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 };
 
 export function isDraftThreadRoute(
@@ -38,5 +45,6 @@ export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
     draft.branch ?? null,
     draft.worktreePath ?? null,
     first(draft.incomingShareId),
+    draft.group?.id ?? null,
   ]);
 }

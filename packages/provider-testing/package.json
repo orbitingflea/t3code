@@ -11,9 +11,12 @@
     "./replayWorkspace": "./src/replayWorkspace.ts",
     "./TestProviderHost": "./src/TestProviderHost.ts"
   },
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   "scripts": {
     "test": "vp test run --passWithNoTests --config ../../vite.config.ts --dir ."
   },
+=======
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",

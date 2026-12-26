@@ -215,8 +215,14 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   captureAttachmentInsertion: (markdownOffset?: number) => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
+=======
+  captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  /** Skips the wait when `draftKey` is given and the editor shows another draft. */
+  waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
   readSnapshot: () => {
@@ -1493,7 +1499,7 @@ function ComposerPromptEditorTiptapInner(
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
-  const finishCompositionWait = useRef<(() => void) | null>(null);
+  const compositionWaits = useRef(new Set<() => void>());
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -2105,20 +2111,27 @@ function ComposerPromptEditorTiptapInner(
           }
           return handled;
         },
-        handleTextInput: (view, from, to, text) => {
+        handleTextInput: (view, inputFrom, inputTo, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
+          const textSelection =
+            selection instanceof AllSelection
+              ? TextSelection.between(selection.$from, selection.$to)
+              : selection;
           // Compose preedit updates replace a range even without a user selection.
+          // After Select All, a key press reports the document's range and a DOM edit the text's.
           if (
             !closer ||
-            !(selection instanceof TextSelection) ||
-            selection.empty ||
-            selection.from !== from ||
-            selection.to !== to
+            !(textSelection instanceof TextSelection) ||
+            textSelection.empty ||
+            ![selection, textSelection].some(
+              (range) => range.from === inputFrom && range.to === inputTo,
+            )
           ) {
             return false;
           }
+          const { from, to } = textSelection;
           // Do not wrap chips, atoms, or styled text; default replacement preserves marks.
           // Shown Markdown source is plain text, so typed delimiters wrap it.
           let touchesSpecial = false;
@@ -2133,7 +2146,7 @@ function ComposerPromptEditorTiptapInner(
             return true;
           });
           if (touchesSpecial) return false;
-          if (!selectionInOneCodeBlock(view.state)) {
+          if (!selectionInOneCodeBlock({ selection: textSelection })) {
             const map = serializeEditorDoc(view.state.doc);
             const startMd = flatToMarkdown(map, pmToFlat(map, from));
             const endMd = flatToMarkdown(map, pmToFlat(map, to));
@@ -2350,7 +2363,7 @@ function ComposerPromptEditorTiptapInner(
     // when returning to a thread.
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
-    if (draftChanged) finishCompositionWait.current?.();
+    if (draftChanged) for (const finish of compositionWaits.current) finish();
     appliedDraftKeyRef.current = draftKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
@@ -2600,7 +2613,7 @@ function ComposerPromptEditorTiptapInner(
     return () => {
       // Capture focus before the keyed editor's DOM is removed.
       restoreFocusRef.current = editor.view.hasFocus();
-      finishCompositionWait.current?.();
+      for (const finish of compositionWaits.current) finish();
     };
   }, [editor, restoreFocusRef]);
 
@@ -2685,17 +2698,18 @@ function ComposerPromptEditorTiptapInner(
               markdownOffset,
             )
           : undefined,
-      waitForComposition: (signal) => {
+      waitForComposition: (signal, forDraftKey) => {
+        if (forDraftKey !== undefined && forDraftKey !== props.draftKey) return;
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
         const { dom } = editor.view;
         return new Promise<void>((resolve) => {
           const finish = () => {
             dom.removeEventListener("compositionend", finish);
             signal.removeEventListener("abort", finish);
-            finishCompositionWait.current = null;
+            compositionWaits.current.delete(finish);
             resolve();
           };
-          finishCompositionWait.current = finish;
+          compositionWaits.current.add(finish);
           // ProseMirror queues its final DOM flush before this listener resumes the draft read.
           dom.addEventListener("compositionend", finish);
           signal.addEventListener("abort", finish);
@@ -2761,7 +2775,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {

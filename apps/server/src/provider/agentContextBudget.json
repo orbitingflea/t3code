@@ -1,5 +1,11 @@
 {
+<<<<<<< 987a6259e56d0d3a1b678af93bd874ee4797c7e2
   "claudeSystemAppendBytes": 6957,
   "codexAdditionalContextBytes": 9014,
   "mcpToolListJsonBytes": 67856
+=======
+  "claudeSystemAppendBytes": 6968,
+  "codexAdditionalContextBytes": 8759,
+  "mcpToolListJsonBytes": 65347
+>>>>>>> f6e88cec570e68c61ae2a178e55cf62408adc2e8
 }
