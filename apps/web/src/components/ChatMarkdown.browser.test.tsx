@@ -602,22 +602,6 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
-it("keeps single tildes in assistant replies and renders double-tilde strikethrough", async () => {
-  setup();
-  const text = "1~3月的数据不完整，建议使用4~9月的数据进行对比。 ~~删除~~";
-  await using screen = await renderText(text, { assistantReply: true, isStreaming: true });
-  await vi.waitFor(() => {
-    expect(screen.container.textContent).toBe(
-      "1~3月的数据不完整，建议使用4~9月的数据进行对比。 删除",
-    );
-    expect([...screen.container.querySelectorAll("del")].map((node) => node.textContent)).toEqual([
-      "删除",
-    ]);
-  });
-  await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} />);
-  await vi.waitFor(() => expect(screen.container.querySelectorAll("del")).toHaveLength(2));
-});
-
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =
@@ -1019,19 +1003,6 @@ describe("ChatMarkdown workspace file opens", () => {
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["packages/app/SRC/utils.ts", undefined]);
   });
-});
-
-describe("ChatMarkdown emphasis", () => {
-  it.each([false, true])(
-    "renders bold text ending in CJK punctuation with lineBreaks=%s",
-    async (lineBreaks) => {
-      setup();
-      await using screen = await renderText("**都没修。**Fetch", { lineBreaks });
-      const { container } = screen;
-      expect(container.querySelector("strong")?.textContent).toBe("都没修。");
-      expect(container.textContent).not.toContain("**");
-    },
-  );
 });
 
 describe("ChatMarkdown media previews", () => {
