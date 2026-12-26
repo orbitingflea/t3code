@@ -273,7 +273,7 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { useFileLinkPrefix } from "../fork/FileLinkPathPrefix";
-import { VerifiedFileLink } from "../fork/VerifiedFileLink";
+import { markdownFileLinkFallback, VerifiedFileLink } from "../fork/VerifiedFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
@@ -1090,7 +1090,7 @@ function useChatMarkdownState(
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
-  const openExternalLinkInPreview = (url: string, onOpened?: () => void, signal?: AbortSignal) => {
+  const openExternalLinkInPreview = (url: string) => {
     if (!threadRef || !canOperatePreview) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
@@ -1102,13 +1102,9 @@ function useChatMarkdownState(
         ),
       );
     }
-    const opened = {
-      ...(onOpened ? { onOpened } : {}),
-      ...(signal ? { signal } : {}),
-    };
-    return openUrlInPreview({ threadRef, url, openPreview, ...opened }).then((result) => {
+    return openUrlInPreview({ threadRef, url, openPreview }).then((result) => {
       if (result._tag === "Success") recordVisitForThread(threadRef, url);
-      else if (!isAtomCommandInterrupted(result) && !signal?.aborted) {
+      else if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         if (isBrowserSettingsReadError(error)) {
           toastManager.add(
@@ -1129,7 +1125,7 @@ function useChatMarkdownState(
     issueTrackers,
     openChangeRequestLink,
     openIssueLink,
-    openExternalLinkInPreview,
+    openPreview,
   });
   const openMarkdownFileInPreview = (path: string) => {
     const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
@@ -1324,9 +1320,10 @@ function useChatMarkdownState(
     // Read aloud says a path in code and a link labelled with its file, not an image.
     spoken: boolean,
     mediaSource?: string,
-    linkHref?: string,
     // A link's own descriptive label, which then renders as the link instead of a chip.
     linkLabel?: ReactNode,
+    fallback?: ReactNode,
+    linkHref?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1353,7 +1350,7 @@ function useChatMarkdownState(
           ? fileLinkMeta.filePath
           : null;
 
-    return (
+    const chip = (
       <MarkdownFileLink
         environmentId={environmentId}
         href={linkHref ?? fileLinkMeta.targetPath}
@@ -1442,6 +1439,17 @@ function useChatMarkdownState(
       >
         {linkLabel}
       </MarkdownFileLink>
+    );
+    return (
+      <VerifiedFileLink
+        environmentId={environmentId}
+        cwd={cwd}
+        fileLinkMeta={fileLinkMeta}
+        workspaceMutationId={workspaceMutationId}
+        fallback={fallback}
+      >
+        {chip}
+      </VerifiedFileLink>
     );
   };
 
@@ -1550,20 +1558,13 @@ function MarkdownCode({
 }: ComponentProps<"code"> & { node?: HastElement | undefined }) {
   const {
     cwd,
-    environmentId,
     homeDirectory,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
     fileLinkChip,
     sourceControlContent,
     windowsDrivePaths,
-    workspaceMutationId,
   } = use(ChatMarkdownRendererContext);
-  const inlineCode = (
-    <code {...props} className={className}>
-      {children}
-    </code>
-  );
   if (!sourceControlContent && node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
@@ -1575,25 +1576,23 @@ function MarkdownCode({
       fileLinkMeta &&
       (windowsDrivePaths !== false || !isWindowsDrivePath(fileLinkMeta.filePath))
     ) {
-      return (
-        <VerifiedFileLink
-          environmentId={environmentId}
-          cwd={cwd}
-          fileLinkMeta={fileLinkMeta}
-          workspaceMutationId={workspaceMutationId}
-          fallback={inlineCode}
-        >
-          {fileLinkChip(
-            fileLinkMeta,
-            `\`${codeText}\``,
-            true,
-            inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
-          )}
-        </VerifiedFileLink>
+      return fileLinkChip(
+        fileLinkMeta,
+        `\`${codeText}\``,
+        true,
+        inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+        undefined,
+        <code {...props} className={className}>
+          {children}
+        </code>,
       );
     }
   }
-  return inlineCode;
+  return (
+    <code {...props} className={className}>
+      {children}
+    </code>
+  );
 }
 
 const CHAT_MARKDOWN_COMPONENTS = {
@@ -1723,7 +1722,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       markdownFileLinkMetaByHref,
       sourceControlContent,
       threadRef,
-      workspaceMutationId,
       openMarkdownMedia,
       openChangeRequestLink,
       startDeferredLinkOpen,
@@ -2144,39 +2142,25 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
-    const isExplicitMarkdownLink = source.startsWith("[") && source.includes("](");
-    const copyMarkdown = isExplicitMarkdownLink
-      ? source
-      : // Drive paths keep backslash escapes literally, so character references stand in.
-        `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(authoredHref)})`;
+    const copyMarkdown =
+      source.startsWith("[") && source.includes("](")
+        ? source
+        : // Drive paths keep backslash escapes literally, so character references stand in.
+          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(authoredHref)})`;
     // Path, blank, and image-only labels render as a chip; any other label is the link itself.
     const labelledWithFile = isMarkdownFileLinkLabel(
       hostFileLinkLabel(label, hostFileOrigins),
       normalizedHref,
     );
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
-    const renderedChip = fileLinkChip(
+    return fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
       labelledWithFile,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
-      authoredHref === normalizedHref ? undefined : authoredHref,
       labelledWithFile ? undefined : children,
-    );
-    return (
-      <VerifiedFileLink
-        environmentId={environmentId}
-        cwd={cwd}
-        fileLinkMeta={fileLinkMeta}
-        workspaceMutationId={workspaceMutationId}
-        fallback={
-          <span data-markdown-copy={isExplicitMarkdownLink ? source : undefined}>
-            {label ? children : authoredHref || fileLinkMeta.targetPath}
-          </span>
-        }
-      >
-        {renderedChip}
-      </VerifiedFileLink>
+      markdownFileLinkFallback(source, label, children, authoredHref || fileLinkMeta.targetPath),
+      authoredHref === normalizedHref ? undefined : authoredHref,
     );
   },
   code: MarkdownCode,
@@ -2270,19 +2254,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (fileLinkMeta && insideLink) {
         return <span data-markdown-copy={copyMarkdown}>{altText || fileLinkMeta.basename}</span>;
       }
-      if (fileLinkMeta) {
-        return (
-          <VerifiedFileLink
-            environmentId={environmentId}
-            cwd={cwd}
-            fileLinkMeta={fileLinkMeta}
-            workspaceMutationId={workspaceMutationId}
-            fallback={<span data-markdown-copy={copyMarkdown}>{altText || srcString}</span>}
-          >
-            {fileLinkChip(fileLinkMeta, copyMarkdown, false, srcString)}
-          </VerifiedFileLink>
+      if (fileLinkMeta)
+        return fileLinkChip(
+          fileLinkMeta,
+          copyMarkdown,
+          false,
+          srcString,
+          undefined,
+          <span data-markdown-copy={copyMarkdown}>{altText || srcString}</span>,
         );
-      }
     }
     const kind = mediaKind ?? "image";
     const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;

@@ -8,7 +8,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { openUrlInPreview, type OpenPreviewMutation } from "~/browser/openFileInPreview";
+import type { OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { resetPreviewStateForTests } from "~/previewStateStore";
 import {
   type RightPanelSurface,
@@ -78,13 +78,7 @@ function setupPanel() {
   });
 }
 
-function Harness(props: {
-  readonly openExternalLinkInPreview: (
-    url: string,
-    onOpened: () => void,
-    signal?: AbortSignal,
-  ) => Promise<AtomCommandResult<void, unknown>>;
-}) {
+function Harness(props: { readonly openPreview: OpenPreviewMutation<never> }) {
   const state = useRightPanelStore((store) => selectThreadRightPanelState(store.byThreadKey, ref));
   const store = () => useRightPanelStore.getState();
   const anchorLink = chatAnchorPanelLinks({
@@ -93,7 +87,7 @@ function Harness(props: {
     issueTrackers: undefined,
     openChangeRequestLink: () => false,
     openIssueLink: () => false,
-    openExternalLinkInPreview: props.openExternalLinkInPreview,
+    openPreview: props.openPreview,
   });
   const noop = () => {};
   return (
@@ -200,20 +194,7 @@ describe("slow web-link drop cancellation", () => {
     const deferred1 = Promise.withResolvers<AtomCommandResult<PreviewSessionSnapshot, never>>();
     const openPreview1 = vi.fn<OpenPreviewMutation<never>>(() => deferred1.promise);
     {
-      await using screen = await render(
-        <Harness
-          openExternalLinkInPreview={(url, onOpened, signal) =>
-            openUrlInPreview({
-              threadRef: ref,
-              url,
-              openPreview: openPreview1,
-              onOpened,
-              ...(signal ? { signal } : {}),
-            })
-          }
-        />,
-        { router: false },
-      );
+      await using screen = await render(<Harness openPreview={openPreview1} />, { router: false });
       await dropLinkOnRightPane(screen);
       await vi.waitFor(() => expect(openPreview1).toHaveBeenCalledOnce());
 
@@ -236,20 +217,7 @@ describe("slow web-link drop cancellation", () => {
     const deferred2 = Promise.withResolvers<AtomCommandResult<PreviewSessionSnapshot, never>>();
     const openPreview2 = vi.fn<OpenPreviewMutation<never>>(() => deferred2.promise);
     {
-      await using screen = await render(
-        <Harness
-          openExternalLinkInPreview={(url, onOpened, signal) =>
-            openUrlInPreview({
-              threadRef: ref,
-              url,
-              openPreview: openPreview2,
-              onOpened,
-              ...(signal ? { signal } : {}),
-            })
-          }
-        />,
-        { router: false },
-      );
+      await using screen = await render(<Harness openPreview={openPreview2} />, { router: false });
       await dropLinkOnRightPane(screen);
       await vi.waitFor(() => expect(openPreview2).toHaveBeenCalledOnce());
 
@@ -272,20 +240,7 @@ describe("slow web-link drop cancellation", () => {
     const deferred3 = Promise.withResolvers<AtomCommandResult<PreviewSessionSnapshot, never>>();
     const openPreview3 = vi.fn<OpenPreviewMutation<never>>(() => deferred3.promise);
     {
-      await using screen = await render(
-        <Harness
-          openExternalLinkInPreview={(url, onOpened, signal) =>
-            openUrlInPreview({
-              threadRef: ref,
-              url,
-              openPreview: openPreview3,
-              onOpened,
-              ...(signal ? { signal } : {}),
-            })
-          }
-        />,
-        { router: false },
-      );
+      await using screen = await render(<Harness openPreview={openPreview3} />, { router: false });
       await dropLinkOnRightPane(screen);
       await vi.waitFor(() => expect(openPreview3).toHaveBeenCalledOnce());
 
