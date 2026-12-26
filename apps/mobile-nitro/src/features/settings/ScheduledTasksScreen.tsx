@@ -30,6 +30,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -53,7 +54,8 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -82,10 +84,13 @@ import {
   changeDraftProject,
   createDraft,
   editDraft,
+  hasUnsavedScheduledTaskSessionChanges,
+  markScheduledTaskEditorSaved,
   readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
   scheduledTaskEditorAtom,
+  setScheduledTaskEditorSaving,
   setScheduledTaskEditorSession,
   unbindDraftFromThread,
   updateScheduledTaskEditorDraft,
@@ -398,6 +403,7 @@ function FormField(props: {
   readonly placeholder?: string;
   readonly disabled?: boolean;
   readonly multiline?: boolean;
+  readonly verbatim?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -409,8 +415,15 @@ function FormField(props: {
         defaultValue={props.defaultValue}
         placeholder={props.placeholder ?? ""}
         multiline={props.multiline === true}
+        verbatim={props.verbatim}
         onTextChanged={(change) => props.onChange(change.text)}
-        onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
+        onBeforeTextChange={(edit) =>
+          props.disabled === true
+            ? edit.text
+            : props.verbatim === true
+              ? plainTypedText(edit.text, edit.proposedText)
+              : edit.proposedText
+        }
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>
@@ -473,6 +486,13 @@ function ScheduledTaskEditor(props: {
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const sessionKey = `${props.initialEnvironmentId}:${props.task?.id ?? props.template?.id ?? "new"}`;
 
+  // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
+  const [promptRevision, setPromptRevision] = useState(0);
+  const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
+  const leavingRef = useRef(false);
+  const keepSessionOnUnmountRef = useRef(false);
+  const confirmingDiscardRef = useRef(false);
+
   // Initialize the shared editor session once per task so sub-pickers (branch, thread, model)
   // read and update the same draft across navigation pushes. A live update of the task is merged
   // into the open draft instead of replacing it.
@@ -480,6 +500,7 @@ function ScheduledTaskEditor(props: {
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
     if (existing !== null && existing.key === sessionKey) {
+      if (existing.saved === true) return;
       if (props.task !== null && existing.draft.task !== props.task) {
         setScheduledTaskEditorSession(rebaseScheduledTaskEditorSession(existing, props.task));
       }
@@ -509,14 +530,89 @@ function ScheduledTaskEditor(props: {
   }, [props.initialEnvironmentId, props.task, props.template, sessionKey]);
   useEffect(
     () => () => {
-      if (readScheduledTaskEditorSession()?.key === sessionKey) {
+      if (
+        !keepSessionOnUnmountRef.current &&
+        readScheduledTaskEditorSession()?.key === sessionKey
+      ) {
         setScheduledTaskEditorSession(null);
       }
     },
     [sessionKey],
   );
+  useLayoutEffect(() => {
+    return navigation.addListener("beforeRemove", (event) => {
+      if (leavingRef.current) return;
+      const currentSession = readScheduledTaskEditorSession();
+      if (currentSession?.key === sessionKey && currentSession.saved === true) return;
+      const isSaving = currentSession?.key === sessionKey && currentSession.saving === true;
+      const hasChanges = hasUnsavedScheduledTaskSessionChanges(
+        currentSession,
+        sessionKey,
+        props.initialEnvironmentId,
+      );
+      if (!hasChanges && !isSaving) return;
+      const { action } = event.data;
+      // UIKit reports Back and the back swipe only once the page is gone, and putting it back while
+      // the alert opens can fail. So that page closes, and Keep editing opens it again.
+      const closed = Platform.OS === "ios" && action.type === "POP";
+      if (!closed) event.preventDefault();
+      else keepSessionOnUnmountRef.current = true;
+      if (confirmingDiscardRef.current) return;
+      confirmingDiscardRef.current = true;
+      const reopen = () => {
+        navigation.push("ScheduledTask", {
+          environmentId: props.initialEnvironmentId,
+          taskId: props.task?.id ?? null,
+          ...(props.template === undefined ? {} : { templateId: props.template.id }),
+        });
+      };
+      if (isSaving) {
+        void showAlert(
+          mNow(msg("Saving task")),
+          mNow(msg("Wait for the task to finish saving before leaving.")),
+        ).then(() => {
+          confirmingDiscardRef.current = false;
+          if (!closed) return;
+          const latest = readScheduledTaskEditorSession();
+          if (latest?.key !== sessionKey) return;
+          if (latest.saved === true) setScheduledTaskEditorSession(null);
+          else reopen();
+        });
+        return;
+      }
+      void showAlert(
+        mNow(msg("Discard changes?")),
+        mNow(msg("Your unsaved changes will be lost.")),
+        [
+          { title: mNow(msg("Keep editing")), style: "cancel" },
+          { title: mNow(msg("Discard changes")), style: "destructive" },
+        ],
+      ).then((choice) => {
+        confirmingDiscardRef.current = false;
+        if (choice === 1) {
+          leavingRef.current = true;
+          if (closed) {
+            if (readScheduledTaskEditorSession()?.key === sessionKey) {
+              setScheduledTaskEditorSession(null);
+            }
+          } else {
+            navigation.dispatch(action);
+          }
+        } else if (closed) {
+          reopen();
+        }
+      });
+    });
+  }, [navigation, props.initialEnvironmentId, props.task?.id, props.template, sessionKey]);
 
   const activeSession = session !== null && session.key === sessionKey ? session : null;
+  const saving = activeSession?.saving === true;
+  const saved = activeSession?.saved === true;
+  useEffect(() => {
+    if (!saved) return;
+    leavingRef.current = true;
+    if (navigation.isFocused()) navigation.goBack();
+  }, [saved, navigation]);
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
@@ -579,12 +675,6 @@ function ScheduledTaskEditor(props: {
     RUNTIME_MODE_CHOICES.find((choice) => choice.mode === effectiveRuntimeMode)?.label ??
     effectiveRuntimeMode;
 
-  // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
-  const [promptRevision, setPromptRevision] = useState(0);
-  const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const submissionPending = useRef(false);
-
   const disabled = !canOperate || saving || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
   const offersOnce =
@@ -611,11 +701,20 @@ function ScheduledTaskEditor(props: {
       baseRef: "",
       checkoutPath: "",
     };
+    const currentBase = readScheduledTaskEditorSession()?.base ?? base;
     setScheduledTaskEditorSession({
       key: sessionKey,
       environmentId: nextEnvironmentId,
       draft: nextDraft,
-      base: nextDraft,
+      base: {
+        ...currentBase,
+        projectId: nextProject?.id ?? null,
+        threadId: null,
+        modelSelection: nextModel,
+        modelSelectionIsExplicit: false,
+        baseRef: "",
+        checkoutPath: "",
+      },
     });
     setCheckoutPathRevision((revision) => revision + 1);
   };
@@ -630,7 +729,8 @@ function ScheduledTaskEditor(props: {
       currentSession?.key === sessionKey ? currentSession.base.threadId : (task?.threadId ?? null);
     if (
       !canOperate ||
-      submissionPending.current ||
+      (currentSession?.key === sessionKey &&
+        (currentSession.saving === true || currentSession.saved === true)) ||
       saving ||
       environmentUnavailable ||
       automaticBaseRefLoading
@@ -749,21 +849,21 @@ function ScheduledTaskEditor(props: {
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
-    submissionPending.current = true;
-    setSaving(true);
+    setScheduledTaskEditorSaving(sessionKey, true);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.upsertScheduledTask,
       { environmentId: currentEnvId, input },
       { reportFailure: false },
     );
-    setSaving(false);
     if (result._tag === "Failure") {
-      submissionPending.current = false;
+      setScheduledTaskEditorSaving(sessionKey, false);
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    navigation.goBack();
+    if (markScheduledTaskEditorSaved(sessionKey)) return;
+    leavingRef.current = true;
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   const scheduleOptions = [
@@ -1097,6 +1197,7 @@ function ScheduledTaskEditor(props: {
             label={m(msg("Checkout path"))}
             placeholder="/path/to/worktree"
             defaultValue={draft.checkoutPath}
+            verbatim
             disabled={disabled}
             onChange={(checkoutPath) =>
               updateDraft((current) => ({
@@ -1152,6 +1253,7 @@ function ScheduledTaskEditor(props: {
               label={m(msg({ context: "time of day" })`Time`)}
               placeholder="09:00"
               defaultValue={draft.schedule.timeOfDay}
+              verbatim
               disabled={disabled}
               onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
             />
@@ -1226,6 +1328,7 @@ function ScheduledTaskEditor(props: {
               key={`interval:${base.schedule.intervalMinutes}`}
               label={m(msg("Minutes between runs"))}
               defaultValue={draft.schedule.intervalMinutes}
+              verbatim
               disabled={disabled}
               onChange={(intervalMinutes) => updateSchedule({ intervalMinutes })}
             />
@@ -1264,6 +1367,7 @@ function ScheduledTaskEditor(props: {
               label={m(msg("Skip requests older than (minutes)"))}
               placeholder={m(msg("Run every request"))}
               defaultValue={draft.schedule.maxDeliveryAgeMinutes}
+              verbatim
               disabled={disabled}
               onChange={(maxDeliveryAgeMinutes) => updateSchedule({ maxDeliveryAgeMinutes })}
             />
@@ -1285,6 +1389,7 @@ function ScheduledTaskEditor(props: {
                 label={m(msg("Duplicate request key"))}
                 placeholder="{{headers.delivery-id}}"
                 defaultValue={draft.schedule.replayKey}
+                verbatim
                 disabled={disabled}
                 onChange={(replayKey) => updateSchedule({ replayKey })}
               />
@@ -1296,6 +1401,7 @@ function ScheduledTaskEditor(props: {
               label={m(msg("Coalesce key template"))}
               placeholder="{{body.id}}"
               defaultValue={draft.schedule.coalesceKey}
+              verbatim
               disabled={disabled}
               onChange={(coalesceKey) => updateSchedule({ coalesceKey })}
             />
@@ -1306,6 +1412,7 @@ function ScheduledTaskEditor(props: {
                 label={m(msg("Coalesce window (seconds, 10–3600)"))}
                 placeholder="120"
                 defaultValue={draft.schedule.coalesceWindowSeconds}
+                verbatim
                 disabled={disabled}
                 onChange={(coalesceWindowSeconds) => updateSchedule({ coalesceWindowSeconds })}
               />
@@ -1328,6 +1435,7 @@ function ScheduledTaskEditor(props: {
               // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
               placeholder='test -n "$(git status --porcelain)"'
               defaultValue={draft.gateScript}
+              verbatim
               disabled={disabled}
               onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
             />
@@ -1513,6 +1621,7 @@ function WebhookFilterRows(props: {
             label={m(msg({ context: "webhook payload field path" })`Path`)}
             placeholder="body.action"
             defaultValue={filter.path}
+            verbatim
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
@@ -1542,6 +1651,7 @@ function WebhookFilterRows(props: {
               // oxlint-disable-next-line t3code/no-untranslated-copy -- webhook action values
               placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
               defaultValue={filter.value}
+              verbatim
               disabled={props.disabled}
               onChange={(value) => update(filter.id, { value })}
             />

@@ -46,6 +46,8 @@ export type ScheduledTaskEditorSession = {
   readonly draft: ScheduledTaskDraft;
   /** Per field, what the server last sent while the draft still matched it. */
   readonly base: ScheduledTaskDraft;
+  readonly saving?: boolean;
+  readonly saved?: boolean;
 };
 
 export const scheduledTaskEditorAtom = Atom.make<ScheduledTaskEditorSession | null>(null).pipe(
@@ -54,6 +56,19 @@ export const scheduledTaskEditorAtom = Atom.make<ScheduledTaskEditorSession | nu
 
 export function setScheduledTaskEditorSession(session: ScheduledTaskEditorSession | null): void {
   appAtomRegistry.set(scheduledTaskEditorAtom, session);
+}
+
+export function setScheduledTaskEditorSaving(sessionKey: string, saving: boolean): void {
+  const session = appAtomRegistry.get(scheduledTaskEditorAtom);
+  if (session === null || session.key !== sessionKey) return;
+  appAtomRegistry.set(scheduledTaskEditorAtom, { ...session, saving });
+}
+
+export function markScheduledTaskEditorSaved(sessionKey: string): boolean {
+  const session = appAtomRegistry.get(scheduledTaskEditorAtom);
+  if (session === null || session.key !== sessionKey) return false;
+  appAtomRegistry.set(scheduledTaskEditorAtom, { ...session, saving: false, saved: true });
+  return true;
 }
 
 export function updateScheduledTaskEditorDraft(
@@ -138,6 +153,20 @@ export function hasScheduledTaskDraftChanges(
   current: ScheduledTaskDraft,
 ): boolean {
   return draftSignature(initial) !== draftSignature(current);
+}
+
+export function hasUnsavedScheduledTaskSessionChanges(
+  session: ScheduledTaskEditorSession | null,
+  sessionKey: string,
+  initialEnvironmentId: EnvironmentId,
+): boolean {
+  return (
+    session !== null &&
+    session.key === sessionKey &&
+    session.saved !== true &&
+    (session.environmentId !== initialEnvironmentId ||
+      hasScheduledTaskDraftChanges(session.base, session.draft))
+  );
 }
 
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */

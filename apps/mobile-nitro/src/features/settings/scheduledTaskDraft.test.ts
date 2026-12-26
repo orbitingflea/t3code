@@ -14,6 +14,7 @@ import {
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
+  hasUnsavedScheduledTaskSessionChanges,
   rebaseScheduledTaskEditorSession,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
@@ -107,10 +108,32 @@ describe("scheduledTaskDraft", () => {
 
   it("detects draft changes accurately", () => {
     const initial = createDraft(projectA, selection);
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
     expect(hasScheduledTaskDraftChanges(initial, { ...initial })).toBe(false);
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
+    const session = { key: "env-a:new", environmentId: envA, draft: initial, base: initial };
+    expect(hasUnsavedScheduledTaskSessionChanges(session, "env-a:new", envA)).toBe(false);
+    expect(hasUnsavedScheduledTaskSessionChanges(session, "other:new", envA)).toBe(false);
+    expect(
+      hasUnsavedScheduledTaskSessionChanges({ ...session, environmentId: envB }, "env-a:new", envA),
+    ).toBe(true);
+    expect(
+      hasUnsavedScheduledTaskSessionChanges(
+        { ...session, draft: { ...initial, prompt: "Updated prompt" } },
+        "env-a:new",
+        envA,
+      ),
+    ).toBe(true);
+    expect(
+      hasUnsavedScheduledTaskSessionChanges(
+        { ...session, draft: { ...initial, prompt: "Updated prompt" }, saved: true },
+        "env-a:new",
+        envA,
+      ),
+    ).toBe(false);
   });
 
   it("keeps what the user changed when the task is updated elsewhere", () => {
