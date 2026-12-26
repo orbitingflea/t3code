@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { checkAnySpeechProviderReadiness } from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   CloudSpeechSynthesisProvider,
@@ -21,7 +22,8 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { replyVoicesAtom } from "../../state/voice.ts";
+import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
+import { liveVoiceConnectionAtom, replyVoicesAtom, runSpeech } from "../../state/voice.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { liveVoiceSession } from "../voice/liveVoiceSession.ts";
@@ -56,10 +58,12 @@ export function VoiceCallSection() {
     value === "system" ? m(msg("This device")) : READ_ALOUD_LABELS[value];
 
   const mountedRef = useRef(true);
+  const engineAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      engineAbortRef.current?.abort();
     };
   }, []);
 
@@ -80,8 +84,28 @@ export function VoiceCallSection() {
       ENGINES.map((value) => ({ title: engineLabel(value), selected: value === engine })),
     );
     const next = ENGINES[index];
-    if (next === undefined || next === engine) return;
+    if (next === undefined) return;
+    engineAbortRef.current?.abort();
+    engineAbortRef.current = null;
+    if (next === engine) return;
     if (isCloudEngine(next)) {
+      const abort = new AbortController();
+      engineAbortRef.current = abort;
+      const connections = appAtomRegistry
+        .get(connectedEnvironmentIdsAtom)
+        .map((environmentId) => appAtomRegistry.get(liveVoiceConnectionAtom(environmentId)))
+        .filter((prepared) => prepared !== null);
+      const readiness = await checkAnySpeechProviderReadiness({
+        connections,
+        provider: next,
+        signal: abort.signal,
+        run: runSpeech,
+      });
+      if (!mountedRef.current || abort.signal.aborted || engineAbortRef.current !== abort) return;
+      if (readiness.status !== "ready") {
+        void showAlert(READ_ALOUD_LABELS[next], readiness.message);
+        return;
+      }
       const provider = READ_ALOUD_LABELS[next];
       const confirmed = await confirmAlert({
         title: m(msg`Use ${{ provider }} for replies?`),
@@ -90,7 +114,13 @@ export function VoiceCallSection() {
         ),
         confirmTitle: m(msg`Use ${{ provider }}`),
       });
-      if (!confirmed) return;
+      if (
+        !confirmed ||
+        !mountedRef.current ||
+        abort.signal.aborted ||
+        engineAbortRef.current !== abort
+      )
+        return;
     }
     // Without an environment of its own, the setting follows the one each call is on.
     await saveSpeech({ provider: next, environmentId: null, model: "", voice: "" });

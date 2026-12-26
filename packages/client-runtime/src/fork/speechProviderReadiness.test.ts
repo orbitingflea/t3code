@@ -1,16 +1,18 @@
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   type SpeechSynthesisCatalog,
 } from "@t3tools/contracts/readAloud";
 import type { CloudSpeechKeys } from "@t3tools/contracts/speech";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
+import type { PreparedConnection } from "../connection/model.ts";
 import {
+  checkAnySpeechProviderReadiness,
   checkSpeechProviderReadiness,
   resolveInstalledLocalSpeechModel,
-} from "./speechProviderReadiness";
+} from "./speechProviderReadiness.ts";
 
-const prepared = {} as PreparedConnection;
+const conn = (label: string) => ({ label }) as PreparedConnection;
+const prepared = conn("Mac");
 const noKeys: CloudSpeechKeys = { openai: false, xai: false };
 const openAiKeys: CloudSpeechKeys = { openai: true, xai: false };
 const local = (states: ReadonlyArray<readonly [string, "downloadable" | "installed"]>) => ({
@@ -25,6 +27,29 @@ const local = (states: ReadonlyArray<readonly [string, "downloadable" | "install
 });
 
 describe("speechProviderReadiness", () => {
+  it("refuses when disconnected or lacking permission", async () => {
+    const unused = async () => {
+      throw new Error("should not fetch");
+    };
+    const disconnected = await checkSpeechProviderReadiness({
+      prepared: null,
+      provider: "openai-realtime",
+      environmentLabel: "Mac",
+      getCatalog: unused,
+      getKeys: unused,
+    });
+    const denied = await checkSpeechProviderReadiness({
+      prepared,
+      canUse: false,
+      provider: "local",
+      environmentLabel: "Mac",
+      getCatalog: unused,
+      getKeys: unused,
+    });
+    expect(disconnected).toEqual({ status: "unavailable", message: "Connect to Mac to continue." });
+    expect(denied).toEqual({ status: "unavailable", message: "Connect to Mac to continue." });
+  });
+
   it("resolves an installed local model and refuses when none is installed", async () => {
     const none = local([["kokoro", "downloadable"]]);
     const fallback = local([
@@ -39,7 +64,7 @@ describe("speechProviderReadiness", () => {
         provider: "local",
         environmentLabel: "Mac",
         getCatalog: async () => catalog,
-        getKeys: vi.fn(),
+        getKeys: async () => noKeys,
       });
     expect((await run(none)).status).toBe("unavailable");
     expect(await run(fallback)).toMatchObject({ status: "ready", model: "supertonic" });
@@ -75,5 +100,34 @@ describe("speechProviderReadiness", () => {
       },
     });
     expect(res.status).toBe(expected);
+  });
+
+  it("checks readiness across connected environments", async () => {
+    const linux = conn("Linux");
+    const empty = await checkAnySpeechProviderReadiness({
+      connections: [],
+      provider: "google-chirp",
+    });
+    expect(empty.status).toBe("unavailable");
+    const ready = await checkAnySpeechProviderReadiness({
+      connections: [prepared, linux],
+      provider: "google-chirp",
+      getCatalog: async (c) => ({
+        ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+        hostAuthAvailable: c === linux,
+      }),
+      getKeys: async () => noKeys,
+    });
+    expect(ready).toMatchObject({ status: "ready", model: "" });
+    const errored = await checkAnySpeechProviderReadiness({
+      connections: [prepared, linux],
+      provider: "google-chirp",
+      getCatalog: async (c) => {
+        if (c === linux) throw new Error("offline");
+        return { ...EMPTY_SPEECH_SYNTHESIS_CATALOG, hostAuthAvailable: false };
+      },
+      getKeys: async () => noKeys,
+    });
+    expect(errored.status).toBe("error");
   });
 });
