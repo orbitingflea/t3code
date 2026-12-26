@@ -2,6 +2,7 @@ import { PHONE_HIDE_COPY } from "@t3tools/client-runtime/fork/copy";
 import { useAtomValue } from "@effect/atom-react";
 import {
   appendPullRequestAgentPrompt,
+  pullRequestAgentPrompt,
   pullRequestAgentThread,
   pullRequestComposerContext,
   type PullRequestAgentTask,
@@ -21,11 +22,13 @@ import type {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, select } from "gt-i18n";
+import { useRef } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { beginNewChatFromPullRequest } from "../../state/newChat.ts";
 import { addPullRequestContext } from "../../state/reviewComments.ts";
@@ -128,6 +131,8 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const loading = connected && relations.waiting && threads.length === 0;
   const disabled = pr === null || loading;
   const actions = pr ? pullRequestAgentActions(pr, canWatch, m) : [];
+  const previousPrompts = useRef(new Map<string, string>());
+  const pending = useRef(false);
 
   const openThread = (thread: LinkedThread) =>
     navigation.push("Thread", {
@@ -141,8 +146,8 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
         )?.title ?? mNow(msg("Project")),
     });
 
-  const ask = (thread: LinkedThread | undefined, task: PullRequestAgentTask) => {
-    if (pr === null || !canAsk) return;
+  const ask = async (thread: LinkedThread | undefined, task: PullRequestAgentTask) => {
+    if (pr === null || !canAsk || pending.current) return;
     const terminology = sourceControlClients.get(pr.provider).changeRequest;
     if (connected && thread === undefined && !canCheckout) {
       alert(
@@ -153,44 +158,58 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       );
       return;
     }
-    const ref =
-      thread === undefined
-        ? {
-            environmentId: params.environmentId,
-            threadId: beginNewChatFromPullRequest({
+    pending.current = true;
+    try {
+      await waitForComposerDraftsLoaded().catch(() => undefined);
+      const ref =
+        thread === undefined
+          ? {
               environmentId: params.environmentId,
-              projectId: params.projectId,
-              pullRequestReference: pr.url,
-            }).threadId,
-          }
-        : { environmentId: params.environmentId, threadId: thread.id };
-    const context = pullRequestComposerContext(
-      {
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        headBranch: pr.headBranch,
-        baseBranch: pr.baseBranch,
-        state: pr.state,
-        isDraft: pr.isDraft,
-      },
-      randomUUID(),
-    );
-    if (!addPullRequestContext(ref, context)) {
-      alert(
-        mNow(msg("Couldn't open a thread")),
-        mNow(msg("Remove some context from this thread's draft, then try again.")),
+              threadId: beginNewChatFromPullRequest({
+                environmentId: params.environmentId,
+                projectId: params.projectId,
+                pullRequestReference: pr.url,
+              }).threadId,
+            }
+          : { environmentId: params.environmentId, threadId: thread.id };
+      const context = pullRequestComposerContext(
+        {
+          number: pr.number,
+          title: pr.title,
+          url: pr.url,
+          headBranch: pr.headBranch,
+          baseBranch: pr.baseBranch,
+          state: pr.state,
+          isDraft: pr.isDraft,
+        },
+        randomUUID(),
       );
-      return;
+      if (!addPullRequestContext(ref, context)) {
+        alert(
+          mNow(msg("Couldn't open a thread")),
+          mNow(msg("Remove some context from this thread's draft, then try again.")),
+        );
+        return;
+      }
+      const draftKey = `${ref.environmentId}:${ref.threadId}`;
+      const existing = readComposerDraft(draftKey).text;
+      const nextText = appendPullRequestAgentPrompt(
+        existing,
+        task,
+        terminology,
+        previousPrompts.current.get(draftKey),
+      );
+      if (nextText !== existing) queueComposerDraft(ref, nextText, "append");
+      previousPrompts.current.set(draftKey, pullRequestAgentPrompt(task, terminology));
+      if (thread === undefined) navigation.push("NewChat");
+      else openThread(thread);
+    } finally {
+      pending.current = false;
     }
-    const prompt = appendPullRequestAgentPrompt("", task, terminology);
-    if (prompt !== "") queueComposerDraft(ref, prompt);
-    if (thread === undefined) navigation.push("NewChat");
-    else openThread(thread);
   };
 
   /** Runs `task` in the picked thread (`"new"` for a new one), or the only one there is. */
-  const start = (task: PullRequestAgentTask, threadId?: string) => {
+  const start = async (task: PullRequestAgentTask, threadId?: string) => {
     if (disabled) return;
     const thread = pullRequestAgentThread(threads, threadId);
     if (threadId && threadId !== "new" && !thread) return;
@@ -199,7 +218,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       return;
     }
     if (!canAsk || actions.find((action) => action.task === task)?.disabled) return;
-    ask(thread?.archivedAt ? undefined : thread, task);
+    await ask(thread?.archivedAt ? undefined : thread, task);
   };
 
   const chooseThread =
@@ -209,7 +228,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
   const choose = async (task: PullRequestAgentTask) => {
     if (disabled) return;
     if (!chooseThread) {
-      start(task);
+      await start(task);
       return;
     }
     const options = [
@@ -233,7 +252,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       options.map((option) => ({ title: option.title, selected: false })),
     );
     const picked = options[index];
-    if (picked) start(task, picked.id);
+    if (picked) await start(task, picked.id);
   };
 
   return { threads, canAsk, canWatch, disabled, actions, chooseThread, start, choose, openThread };

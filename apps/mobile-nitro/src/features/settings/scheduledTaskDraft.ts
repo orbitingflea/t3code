@@ -140,6 +140,19 @@ export function hasScheduledTaskDraftChanges(
   return draftSignature(initial) !== draftSignature(current);
 }
 
+export function hasUnsavedScheduledTaskSessionChanges(
+  session: ScheduledTaskEditorSession | null,
+  sessionKey: string,
+  initialEnvironmentId: EnvironmentId,
+): boolean {
+  return (
+    session !== null &&
+    session.key === sessionKey &&
+    (session.environmentId !== initialEnvironmentId ||
+      hasScheduledTaskDraftChanges(session.base, session.draft))
+  );
+}
+
 /** Leaves the thread but keeps the mode. Matches MCP: new threads stay out of the shared checkout. */
 export function unbindDraftFromThread(draft: ScheduledTaskDraft): ScheduledTaskDraft {
   if (draft.threadId === null) return draft;
