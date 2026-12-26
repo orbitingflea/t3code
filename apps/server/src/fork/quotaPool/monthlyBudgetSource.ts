@@ -88,8 +88,12 @@ function unreadBudget(now: DateTime.Utc, error: string): QuotaForecastBudgetSnap
 export const makeMonthlyBudgetSource = Effect.gen(function* () {
   const command = (yield* HostProcess.Environment)[QUOTA_FORECAST_BUDGET_COMMAND_ENV]?.trim();
   const runner = yield* ProcessRunner.ProcessRunner;
-  const lastRead = yield* Ref.make<{ readonly atMs: number; readonly budgets: Budgets }>({
-    atMs: Number.NEGATIVE_INFINITY,
+  const lastRead = yield* Ref.make<{
+    readonly succeededAtMs: number;
+    readonly budgets: Budgets;
+    readonly failure?: { readonly at: DateTime.Utc; readonly error: string };
+  }>({
+    succeededAtMs: Number.NEGATIVE_INFINITY,
     budgets: [],
   });
   const lock = yield* Semaphore.make(1);
@@ -129,18 +133,21 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (!command) return { now: nowMs / 1000, budgets: [] };
     const read = Effect.gen(function* () {
-      const last = yield* Ref.get(lastRead);
-      if (!input.force && nowMs - last.atMs < CACHE_TTL_MS) return last.budgets;
-      return yield* runCommand(command).pipe(
-        Effect.tap((budgets) => Ref.set(lastRead, { atMs: nowMs, budgets })),
-        Effect.catch((error) => {
-          const budgets =
-            last.budgets.length === 0
-              ? [unreadBudget(now, error)]
-              : last.budgets.map((budget) => ({ ...budget, error }));
-          return Ref.set(lastRead, { atMs: last.atMs, budgets }).pipe(Effect.as(budgets));
-        }),
-      );
+      let last = yield* Ref.get(lastRead);
+      if (input.force || nowMs - last.succeededAtMs >= CACHE_TTL_MS) {
+        last = yield* runCommand(command).pipe(
+          Effect.match({
+            onSuccess: (budgets) => ({ succeededAtMs: nowMs, budgets }),
+            onFailure: (error) => ({ ...last, failure: { at: now, error } }),
+          }),
+        );
+        yield* Ref.set(lastRead, last);
+      }
+      const { budgets, failure } = last;
+      if (!failure) return budgets;
+      return budgets.length === 0
+        ? [unreadBudget(failure.at, failure.error)]
+        : budgets.map((budget) => ({ ...budget, error: failure.error }));
     });
     return { now: nowMs / 1000, budgets: yield* lock.withPermit(read) };
   });
