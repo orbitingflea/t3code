@@ -1385,9 +1385,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       // The settings form sends only changed fields, omitting accessToken when serverUrl changes.
       yield* service.updateSettings({
         sourceControlHosts: {
-          "bitbucket-data-center": { serverUrl: saved.bitbucketUrl, accessToken: "saved-fixture" },
+          "bitbucket-data-center": { serverUrl: "bitbucket.test/bb", accessToken: "saved-fixture" },
         },
       });
+      for (const serverUrl of ["bitbucket.test/bb/", saved.bitbucketUrl]) {
+        const equivalent = yield* service.updateSettings({
+          sourceControlHosts: { "bitbucket-data-center": { serverUrl } },
+        });
+        assert.equal(
+          equivalent.sourceControlHosts["bitbucket-data-center"]?.accessToken,
+          "saved-fixture",
+        );
+      }
       const movedLiteral = yield* service.updateSettings({
         sourceControlHosts: { "bitbucket-data-center": { serverUrl: elsewhere.bitbucketUrl } },
       });
