@@ -147,7 +147,7 @@ describe("computeTreeLayout", () => {
     expect(uniqueEdgeIds.size).toBe(layout.edges.length);
   });
 
-  it("routes multi-parent merge edges around unrelated intermediate cards", () => {
+  it("uses plain Bezier curves for multi-parent merge edges and keeps partially visible edges drawn on zoom canvas", () => {
     const nodes = [
       makeNode("root", 1, { role: "user" }),
       makeNode("left", 2, { parents: ["root"] }),
@@ -169,48 +169,21 @@ describe("computeTreeLayout", () => {
     });
     assertNoOverlaps(layout);
 
-    const middleChild = layout.nodeById.get(TreeNodeId.make("middle-child"))!;
+    for (const edge of layout.edges) {
+      expect(edge.path).toMatch(/^M -?\d+(?:\.\d+)? -?\d+(?:\.\d+)? C /);
+    }
+
     const rightEdge = layout.edges.find(
       (edge) => edge.fromId === TreeNodeId.make("right") && edge.toId === TreeNodeId.make("merge"),
     )!;
     expect(rightEdge).toBeDefined();
 
-    // Verify the edge left the direct Bezier curve and its vertical corridor clears middle-child.
-    expect(rightEdge.path).not.toContain(" C ");
-    const coords = Array.from(rightEdge.path.matchAll(/(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g)).map(
-      ([, x, y]) => ({ x: Number(x), y: Number(y) }),
-    );
-    const crossingCorridorXs: Array<number> = [];
-    for (let i = 1; i < coords.length; i += 1) {
-      const a = coords[i - 1]!;
-      const b = coords[i]!;
-      if (
-        Math.min(a.y, b.y) < middleChild.y + middleChild.height &&
-        Math.max(a.y, b.y) > middleChild.y
-      ) {
-        crossingCorridorXs.push(a.x, b.x);
-      }
-    }
-    expect(crossingCorridorXs.length).toBeGreaterThan(0);
-    for (const x of crossingCorridorXs) {
-      expect(x <= middleChild.x - 2 || x >= middleChild.x + middleChild.width + 2).toBe(true);
-    }
-
-    // Edge bounds must encompass the full routed path so zoom-canvas culling keeps visible corridors.
-    for (const pt of coords) {
-      expect(rightEdge.minX).toBeLessThanOrEqual(pt.x + 1);
-      expect(rightEdge.maxX).toBeGreaterThanOrEqual(pt.x - 1);
-    }
-    const corridorEdge = {
+    const spanningEdge = {
       ...rightEdge,
-      x1: 0,
-      x2: 0,
-      minX: 0,
-      maxX: 300,
-      y1: 0,
-      y2: 400,
-      minY: 0,
-      maxY: 400,
+      x1: -100,
+      x2: 300,
+      y1: -100,
+      y2: 300,
     };
     const stroke = vi.fn();
     const fakeCtx = {
@@ -230,7 +203,6 @@ describe("computeTreeLayout", () => {
       height: 200,
       getContext: () => fakeCtx,
     } as unknown as HTMLCanvasElement;
-    // Endpoints at world x=0 map to screen x=-100 (left of -40 cull), while corridor maxX=300 maps to x=200 (on screen).
     drawTreeChatZoomCanvas({
       canvas: fakeCanvas,
       width: 200,
@@ -239,10 +211,10 @@ describe("computeTreeLayout", () => {
       layout: {
         nodes: [],
         nodeById: new Map(),
-        edges: [corridorEdge],
-        bounds: { minX: 0, minY: 0, maxX: 300, maxY: 400, width: 300, height: 400 },
+        edges: [spanningEdge],
+        bounds: { minX: -100, minY: -100, maxX: 300, maxY: 300, width: 400, height: 400 },
       },
-      camera: { x: -100, y: 0, zoom: 1 },
+      camera: { x: 0, y: 0, zoom: 1 },
       doneById: new Map(),
       hoveredNodeId: null,
       hideResolved: false,

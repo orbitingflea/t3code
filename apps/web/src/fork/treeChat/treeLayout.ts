@@ -33,10 +33,6 @@ export interface TreeLayoutEdge {
   readonly y1: number;
   readonly x2: number;
   readonly y2: number;
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minY: number;
-  readonly maxY: number;
   readonly path: string;
 }
 
@@ -59,225 +55,6 @@ export interface TreeLayoutResult {
 function bezierEdgePath(x1: number, y1: number, x2: number, y2: number): string {
   const dy = Math.max(24, (y2 - y1) * 0.5);
   return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
-}
-
-function roundedOrthogonalPath(
-  points: ReadonlyArray<{ readonly x: number; readonly y: number }>,
-): string {
-  if (points.length < 2) return "";
-  const first = points[0]!;
-  let d = `M ${first.x} ${first.y}`;
-  for (let i = 1; i < points.length - 1; i += 1) {
-    const prev = points[i - 1]!;
-    const curr = points[i]!;
-    const next = points[i + 1]!;
-    const dx1 = curr.x - prev.x;
-    const dy1 = curr.y - prev.y;
-    const dx2 = next.x - curr.x;
-    const dy2 = next.y - curr.y;
-    const len1 = Math.hypot(dx1, dy1);
-    const len2 = Math.hypot(dx2, dy2);
-    if (len1 < 0.5 || len2 < 0.5) continue;
-    const radius = Math.min(12, len1 * 0.4, len2 * 0.4);
-    const p1x = Math.round((curr.x - (dx1 / len1) * radius) * 10) / 10;
-    const p1y = Math.round((curr.y - (dy1 / len1) * radius) * 10) / 10;
-    const p2x = Math.round((curr.x + (dx2 / len2) * radius) * 10) / 10;
-    const p2y = Math.round((curr.y + (dy2 / len2) * radius) * 10) / 10;
-    d += ` L ${p1x} ${p1y} Q ${curr.x} ${curr.y} ${p2x} ${p2y}`;
-  }
-  const last = points[points.length - 1]!;
-  d += ` L ${last.x} ${last.y}`;
-  return d;
-}
-
-function segmentIntersectsBox(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  box: {
-    readonly minX: number;
-    readonly maxX: number;
-    readonly minY: number;
-    readonly maxY: number;
-  },
-): boolean {
-  // Liang-Barsky line segment vs axis-aligned box test.
-  let t0 = 0;
-  let t1 = 1;
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const checks: ReadonlyArray<readonly [number, number]> = [
-    [-dx, x1 - box.minX],
-    [dx, box.maxX - x1],
-    [-dy, y1 - box.minY],
-    [dy, box.maxY - y1],
-  ];
-  for (const [p, q] of checks) {
-    if (p === 0) {
-      if (q < 0) return false;
-    } else {
-      const r = q / p;
-      if (p < 0) {
-        if (r > t1) return false;
-        if (r > t0) t0 = r;
-      } else {
-        if (r < t0) return false;
-        if (r < t1) t1 = r;
-      }
-    }
-  }
-  return t0 <= t1;
-}
-
-function bezierCrossesAnyObstacle(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  obstacles: ReadonlyArray<TreeLayoutNode>,
-): boolean {
-  if (obstacles.length === 0) return false;
-  const dy = Math.max(24, (y2 - y1) * 0.5);
-  const cy1 = y1 + dy;
-  const cy2 = y2 - dy;
-  const steps = 16;
-  let prevX = x1;
-  let prevY = y1;
-  for (let step = 1; step <= steps; step += 1) {
-    const t = step / steps;
-    const mt = 1 - t;
-    const x = mt * mt * mt * x1 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x2;
-    const y = mt * mt * mt * y1 + 3 * mt * mt * t * cy1 + 3 * mt * t * t * cy2 + t * t * t * y2;
-    for (const obs of obstacles) {
-      if (
-        segmentIntersectsBox(prevX, prevY, x, y, {
-          minX: obs.x - 4,
-          maxX: obs.x + obs.width + 4,
-          minY: obs.y - 4,
-          maxY: obs.y + obs.height + 4,
-        })
-      ) {
-        return true;
-      }
-    }
-    prevX = x;
-    prevY = y;
-  }
-  return false;
-}
-
-function routeEdgePath(
-  parent: TreeLayoutNode,
-  placed: TreeLayoutNode,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  allNodes: ReadonlyArray<TreeLayoutNode>,
-): {
-  readonly path: string;
-  readonly minX: number;
-  readonly maxX: number;
-  readonly minY: number;
-  readonly maxY: number;
-} {
-  const minX = Math.min(x1, x2) - 8;
-  const maxX = Math.max(x1, x2) + 8;
-  const minY = Math.min(y1, y2);
-  const maxY = Math.max(y1, y2);
-
-  const obstacles: Array<TreeLayoutNode> = [];
-  for (const candidate of allNodes) {
-    if (candidate.node.id === parent.node.id || candidate.node.id === placed.node.id) continue;
-    if (candidate.y + candidate.height <= minY || candidate.y >= maxY) continue;
-    if (candidate.x + candidate.width <= minX || candidate.x >= maxX) continue;
-    obstacles.push(candidate);
-  }
-
-  if (!bezierCrossesAnyObstacle(x1, y1, x2, y2, obstacles)) {
-    const dy = Math.max(24, (y2 - y1) * 0.5);
-    return {
-      path: bezierEdgePath(x1, y1, x2, y2),
-      minX: Math.min(x1, x2),
-      maxX: Math.max(x1, x2),
-      minY: Math.min(y1, y2, y2 - dy),
-      maxY: Math.max(y1, y2, y1 + dy),
-    };
-  }
-
-  // Route through clear inter-card gutters: drop below parent, travel vertically through a clear
-  // corridor beside obstacles, then cross horizontally in the clear gutter just above `placed`.
-  const stubY = Math.round(y1 + Math.min(18, TREE_VERTICAL_GAP * 0.32));
-  const channelY = Math.round(y2 - Math.min(22, TREE_VERTICAL_GAP * 0.42));
-
-  const verticalClear = (corridorX: number): boolean => {
-    for (const candidate of allNodes) {
-      if (candidate.node.id === parent.node.id || candidate.node.id === placed.node.id) continue;
-      if (candidate.y + candidate.height <= stubY || candidate.y >= channelY) continue;
-      if (corridorX >= candidate.x - 4 && corridorX <= candidate.x + candidate.width + 4) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  let corridorX = x1;
-  if (!verticalClear(corridorX)) {
-    const dir = x2 < x1 ? -1 : 1;
-    const candidates = [
-      dir < 0
-        ? parent.x - TREE_HORIZONTAL_GAP / 2
-        : parent.x + parent.width + TREE_HORIZONTAL_GAP / 2,
-      dir < 0
-        ? parent.x + parent.width + TREE_HORIZONTAL_GAP / 2
-        : parent.x - TREE_HORIZONTAL_GAP / 2,
-    ];
-    for (const obs of obstacles) {
-      candidates.push(obs.x - TREE_HORIZONTAL_GAP / 2, obs.x + obs.width + TREE_HORIZONTAL_GAP / 2);
-    }
-    let bestX = candidates[0]!;
-    let bestCost = Number.POSITIVE_INFINITY;
-    for (const candidateX of candidates) {
-      if (!verticalClear(candidateX)) continue;
-      const cost = Math.abs(candidateX - x1) + Math.abs(candidateX - x2) * 0.25;
-      if (cost < bestCost) {
-        bestCost = cost;
-        bestX = candidateX;
-      }
-    }
-    corridorX = Math.round(bestX);
-  }
-
-  if (corridorX === x1) {
-    return {
-      path: roundedOrthogonalPath([
-        { x: x1, y: y1 },
-        { x: x1, y: channelY },
-        { x: x2, y: channelY },
-        { x: x2, y: y2 },
-      ]),
-      minX: Math.min(x1, x2),
-      maxX: Math.max(x1, x2),
-      minY: Math.min(y1, y2, channelY),
-      maxY: Math.max(y1, y2, channelY),
-    };
-  }
-
-  return {
-    path: roundedOrthogonalPath([
-      { x: x1, y: y1 },
-      { x: x1, y: stubY },
-      { x: corridorX, y: stubY },
-      { x: corridorX, y: channelY },
-      { x: x2, y: channelY },
-      { x: x2, y: y2 },
-    ]),
-    minX: Math.min(x1, x2, corridorX),
-    maxX: Math.max(x1, x2, corridorX),
-    minY: Math.min(y1, y2, stubY, channelY),
-    maxY: Math.max(y1, y2, stubY, channelY),
-  };
 }
 
 function resolveLayerOverlaps(targets: ReadonlyArray<number>, minStep: number): Array<number> {
@@ -807,7 +584,6 @@ export function computeTreeLayout(
           : 0;
       const x2 = Math.round(placed.x + placed.width / 2 + portSpread);
       const y2 = placed.y;
-      const routed = routeEdgePath(parent, placed, x1, y1, x2, y2, layoutNodes);
       edges.push({
         id: `${parent.node.id}->${placed.node.id}`,
         fromId: parent.node.id,
@@ -816,11 +592,7 @@ export function computeTreeLayout(
         y1,
         x2,
         y2,
-        minX: routed.minX,
-        maxX: routed.maxX,
-        minY: routed.minY,
-        maxY: routed.maxY,
-        path: routed.path,
+        path: bezierEdgePath(x1, y1, x2, y2),
       });
     }
   }
