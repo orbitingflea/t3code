@@ -201,6 +201,14 @@ const retryStorageRead = <A, E extends { readonly _tag: string }>(
     }),
   );
 
+const originOf = (href: string) => {
+  try {
+    return new URL(href).origin;
+  } catch {
+    return null;
+  }
+};
+
 export const layer = Layer.effect(
   WorkerState,
   Effect.gen(function* () {
@@ -325,7 +333,8 @@ export const layer = Layer.effect(
                   ...current.environments.map((env) => {
                     const stored = existingById.get(env.environmentId);
                     if (stored === undefined) return env;
-                    if (new URL(stored.httpBaseUrl).origin !== new URL(env.httpBaseUrl).origin) {
+                    const storedOrigin = originOf(stored.httpBaseUrl);
+                    if (storedOrigin === null || storedOrigin !== originOf(env.httpBaseUrl)) {
                       return stored;
                     }
                     return {
