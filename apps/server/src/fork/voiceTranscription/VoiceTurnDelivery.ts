@@ -1,5 +1,5 @@
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EventId, type MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
@@ -19,6 +19,8 @@ import {
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -29,7 +31,11 @@ import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 
-export type VoiceTurnMessageResolution =
+const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 15 * 60_000;
+const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 7 * 60_000;
+const VOICE_TRANSCRIPTION_TIMEOUT_ERROR = "Voice transcription timed out.";
+
+type VoiceTurnMessageResolution =
   | {
       readonly _tag: "ready";
       readonly message: OrchestrationV2ConversationMessage;
@@ -38,7 +44,7 @@ export type VoiceTurnMessageResolution =
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
 
-export type EarlierVoiceItemsResolution =
+type EarlierVoiceItemsResolution =
   | {
       readonly _tag: "ready";
       readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
@@ -65,7 +71,6 @@ type VoiceTranscriptSettlement =
 
 interface VoiceTranscriptWait {
   readonly threadId: ThreadId;
-  readonly runId?: RunId | undefined;
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly isActive?: Effect.Effect<boolean> | undefined;
@@ -133,21 +138,16 @@ const resolveTargetModelSupportsNativeAudio = Effect.fn(
   );
 });
 
-const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscripts")(function* (
+const readUtteranceMessages = Effect.fn("VoiceTurnDelivery.readUtteranceMessages")(function* (
   input: VoiceTranscriptWait,
   messageId: MessageId,
   precedingMessageIds: ReadonlyArray<MessageId>,
 ) {
-  if (input.isActive !== undefined && !(yield* input.isActive)) {
-    return { _tag: "cancelled" as const };
-  }
   const { messages } = yield* input.projectionStore.getThreadRecords(input.threadId, ["messages"], {
     messageIds: [...precedingMessageIds, messageId],
   });
   const own = messages.find((message) => message.id === messageId);
-  if (own === undefined) {
-    return { _tag: "failed" as const, error: "Voice message is no longer available." };
-  }
+  if (own === undefined) return null;
   const utteranceId = extractLiveVoiceContext(own.context)?.utteranceId;
   const precedingMessages = precedingMessageIds.map((id) =>
     messages.find((message) => {
@@ -156,6 +156,22 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
       return voice !== null && voice.utteranceId === utteranceId;
     }),
   );
+  return { messages, own, precedingMessages };
+});
+
+const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscripts")(function* (
+  input: VoiceTranscriptWait,
+  messageId: MessageId,
+  precedingMessageIds: ReadonlyArray<MessageId>,
+) {
+  if (input.isActive !== undefined && !(yield* input.isActive)) {
+    return { _tag: "cancelled" as const };
+  }
+  const utterance = yield* readUtteranceMessages(input, messageId, precedingMessageIds);
+  if (utterance === null) {
+    return { _tag: "failed" as const, error: "Voice message is no longer available." };
+  }
+  const { messages, own, precedingMessages } = utterance;
   const runIds = precedingMessages.flatMap((message) =>
     message == null || message.runId === null ? [] : [message.runId],
   );
@@ -195,16 +211,101 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   };
 });
 
-/**
- * Settles once this message and every earlier part of its utterance are transcribed. It has no time
- * limit of its own: the transcriber bounds every attempt, and a stopped turn is no longer active.
- */
+const failTimedOutVoiceTranscripts = Effect.fn("VoiceTurnDelivery.failTimedOutVoiceTranscripts")(
+  function* (
+    input: VoiceTranscriptWait,
+    messageId: MessageId,
+    precedingMessageIds: ReadonlyArray<MessageId>,
+  ) {
+    const utterance = yield* readUtteranceMessages(input, messageId, precedingMessageIds).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (utterance === null) return;
+    for (const initial of [utterance.own, ...utterance.precedingMessages]) {
+      let message: OrchestrationV2ConversationMessage | undefined = initial;
+      for (let attempt = 0; attempt < 2 && message !== undefined; attempt += 1) {
+        const voiceTranscripts = message.voiceTranscripts;
+        if (
+          message.role !== "user" ||
+          voiceTranscripts === undefined ||
+          !hasPendingVoiceTranscripts(voiceTranscripts)
+        ) {
+          break;
+        }
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+        const nextTranscripts = Object.fromEntries(
+          Object.entries(voiceTranscripts).map(([id, entry]) => [
+            id,
+            entry.status === "pending"
+              ? {
+                  status: "failed" as const,
+                  error: VOICE_TRANSCRIPTION_TIMEOUT_ERROR,
+                  updatedAt: nowIso,
+                }
+              : entry,
+          ]),
+        );
+        const snapshot = message;
+        const committed = yield* input.eventSink
+          .write({
+            onlyIf: input.projectionStore.getMessagesById(input.threadId, [snapshot.id]).pipe(
+              Effect.map((latest) => {
+                const current = latest.get(snapshot.id);
+                return (
+                  current !== undefined &&
+                  DateTime.toEpochMillis(current.updatedAt) ===
+                    DateTime.toEpochMillis(snapshot.updatedAt) &&
+                  current.text === snapshot.text &&
+                  Object.entries(voiceTranscripts).every(([id, entry]) => {
+                    const live = current.voiceTranscripts?.[id];
+                    return live?.status === entry.status && live.updatedAt === entry.updatedAt;
+                  })
+                );
+              }),
+              Effect.orElseSucceed(() => false),
+            ),
+            events: [
+              {
+                id: EventId.make(
+                  `voice-transcript-timeout:${snapshot.id}:${DateTime.toEpochMillis(now)}:${attempt}`,
+                ),
+                type: "message.updated",
+                threadId: input.threadId,
+                ...(snapshot.runId === null ? {} : { runId: snapshot.runId }),
+                ...(snapshot.nodeId === null ? {} : { nodeId: snapshot.nodeId }),
+                occurredAt: now,
+                payload: { ...snapshot, voiceTranscripts: nextTranscripts },
+              },
+            ],
+          })
+          .pipe(Effect.orElseSucceed(() => []));
+        if (committed.length > 0) break;
+        message = (yield* input.projectionStore
+          .getMessagesById(input.threadId, [snapshot.id])
+          .pipe(
+            Effect.orElseSucceed(() => new Map<MessageId, OrchestrationV2ConversationMessage>()),
+          )).get(snapshot.id);
+      }
+    }
+  },
+);
+
+/** Settles once this message and every earlier part of its utterance are transcribed. */
 const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts")(function* (
   input: VoiceTranscriptWait,
   messageId: MessageId,
   message: VoiceMessage,
 ): Effect.fn.Return<VoiceTranscriptSettlement> {
   const precedingMessageIds = precedingVoiceMessageIds(message);
+  const recordingCount =
+    message.attachments.filter(isChatVoiceAttachment).length + precedingMessageIds.length;
+  const timeout = Duration.millis(
+    Math.max(
+      MIN_VOICE_TRANSCRIPTION_WAIT_MS,
+      recordingCount * PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS,
+    ),
+  );
   const inspect = inspectVoiceTranscripts(input, messageId, precedingMessageIds).pipe(
     Effect.orElseSucceed(() => ({
       _tag: "failed" as const,
@@ -230,8 +331,22 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
     Stream.filter((result) => result !== null),
     Stream.runHead,
     Effect.orElseSucceed(() => Option.none()),
+    Effect.timeoutOption(timeout),
   );
-  return Option.getOrElse(settled, () => ({
+  if (Option.isNone(settled)) {
+    if (input.isActive !== undefined && !(yield* input.isActive)) {
+      return { _tag: "cancelled" as const };
+    }
+    yield* failTimedOutVoiceTranscripts(input, messageId, precedingMessageIds);
+    const afterTimeout = yield* inspect;
+    return (
+      afterTimeout ?? {
+        _tag: "failed" as const,
+        error: VOICE_TRANSCRIPTION_TIMEOUT_ERROR,
+      }
+    );
+  }
+  return Option.getOrElse(settled.value, () => ({
     _tag: "failed" as const,
     error: "Voice transcription was interrupted.",
   }));
@@ -335,10 +450,18 @@ export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
     Effect.orElseSucceed(() => true),
   );
 
+  const wait: VoiceTranscriptWait = {
+    threadId: input.threadId,
+    eventSink: input.eventSink,
+    projectionStore: input.projectionStore,
+    isActive,
+  };
+
   for (const message of messages) {
     if (!needsVoiceTranscripts(message)) continue;
-    const outcome = yield* awaitVoiceTranscripts({ ...input, isActive }, message.id, message);
+    const outcome = yield* awaitVoiceTranscripts(wait, message.id, message);
     if (outcome._tag === "cancelled") return;
+    if (outcome._tag === "failed" && message.id === run.userMessageId) return;
   }
 });
 

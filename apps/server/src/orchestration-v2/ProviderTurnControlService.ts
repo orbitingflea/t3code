@@ -438,7 +438,6 @@ export const layer: Layer.Layer<
           if (resolvedSteerMessage !== undefined && steerModelSelections.length > 0) {
             const voiceResolution = yield* prepareVoiceMessageForDelivery({
               threadId: input.threadId,
-              ...(context.run === undefined ? {} : { runId: context.run.id }),
               message: resolvedSteerMessage,
               modelSelections: steerModelSelections,
               providerRegistry,

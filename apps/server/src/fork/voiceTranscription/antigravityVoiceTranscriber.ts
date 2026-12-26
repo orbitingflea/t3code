@@ -36,7 +36,6 @@ type AntigravityVoiceRuntime = Pick<
   | "setMode"
   | "getConfigOptions"
   | "getEvents"
-  | "setModel"
   | "setConfigOption"
   | "prompt"
   | "cancel"
@@ -53,7 +52,7 @@ type AntigravityVoiceRuntime = Pick<
   | "handleUnknownExtRequest"
 >;
 
-export interface AntigravityVoiceRuntimeOptions {
+interface AntigravityVoiceRuntimeOptions {
   readonly instanceId: ProviderInstanceId;
   readonly runtimeState: Effect.Effect<AntigravityRuntimeState>;
   readonly environment?: NodeJS.ProcessEnv | undefined;

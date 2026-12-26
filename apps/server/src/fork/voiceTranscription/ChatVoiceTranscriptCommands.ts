@@ -12,7 +12,6 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import {
   applyVoiceTranscriptOutcome,
@@ -37,7 +36,6 @@ type EmitEvent<EEmit> = (event: {
   readonly threadId: ThreadId;
   readonly runId?: RunId;
   readonly nodeId?: NodeId;
-  readonly providerInstanceId?: ProviderInstanceId;
   readonly occurredAt: DateTime.Utc;
   readonly payload: OrchestrationV2ConversationMessage;
 }) => Effect.Effect<unknown, EEmit>;
