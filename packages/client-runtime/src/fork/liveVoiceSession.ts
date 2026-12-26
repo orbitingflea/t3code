@@ -632,11 +632,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     }
     this.vadClient?.reset();
     this.syncActiveSnapshot(generation);
-    const pending = activeUtteranceId ? this.sendChains.get(scopedThreadKey(target)) : undefined;
     for (const action of actions) {
-      if (action.type !== "draft") continue;
-      const draft = () => this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
-      void (pending ? pending.then(draft) : draft());
+      if (action.type === "draft") {
+        void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
+      }
     }
     return true;
   }
