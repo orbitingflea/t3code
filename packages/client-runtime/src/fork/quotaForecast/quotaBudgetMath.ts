@@ -174,12 +174,13 @@ function computeBurnRate(
   };
 }
 
-export function formatBudgetAmount(amount: number, currency: string): string {
+export function formatBudgetAmount(amount: number, currency: string, decimals?: number): string {
   const abs = Math.abs(amount);
-  const rounded =
+  let rounded =
     abs >= 100 || Math.abs(amount - Math.round(amount)) < 0.05
       ? Math.round(amount).toString()
       : amount.toFixed(1);
+  if (decimals !== undefined) rounded = amount === 0 ? "0" : amount.toFixed(decimals);
   if (currency.toUpperCase() === "USD") return `$${rounded}`;
   return `${rounded} ${currency}`;
 }
@@ -263,21 +264,20 @@ function projectBalances(input: {
     refill(gains);
   }
   if (refills !== undefined) {
-    const scheduled = refills.filter((item) => item.atMs <= endMs);
-    for (const stopMs of new Set(scheduled.map((item) => item.atMs))) {
+    for (let i = 0; i < refills.length && refills[i]!.atMs <= endMs;) {
+      const stopMs = refills[i]!.atMs;
+      const start = i;
+      while (i < refills.length && refills[i]!.atMs === stopMs) i += 1;
       spendUntil(stopMs);
       refill(
-        scheduled
-          .filter((item) => item.atMs === stopMs)
-          .map(({ accountId, accountLabel, amount }) => ({
-            id: accountId,
-            label: accountLabel,
-            amount,
-          })),
+        refills
+          .slice(start, i)
+          .map(({ accountId: id, accountLabel: label, amount }) => ({ id, label, amount })),
       );
     }
   }
   if (endMs > atMs) spendUntil(endMs);
+  if (sumOf(balances, usableAmount) <= NEGLIGIBLE_AMOUNT) firstDepletionAtMs ??= atMs;
   return { forecastPoints, firstDepletionAtMs, resetGain };
 }
 
@@ -303,9 +303,8 @@ export function buildBudgetForecastSeries(
       : Math.max(periodEndMs, Date.parse(budget.forecastEndAt));
   const effectiveNowMs = Math.max(startMs, Math.min(endMs, nowMs));
   const parsedChecked = Date.parse(budget.checkedAt);
-  const measurementMs = Number.isFinite(parsedChecked)
-    ? Math.max(startMs, Math.min(effectiveNowMs, parsedChecked))
-    : effectiveNowMs;
+  const checkedMs = Number.isFinite(parsedChecked) ? parsedChecked : effectiveNowMs;
+  const measurementMs = Math.max(startMs, Math.min(effectiveNowMs, checkedMs));
 
   const accounts = toAccountRows(budget.accounts);
   const totalCap = sumOf(accounts, (acct) => acct.cap);
@@ -339,7 +338,7 @@ export function buildBudgetForecastSeries(
 
   const refills = budget.refills
     ?.map((refill) => ({ ...refill, atMs: Date.parse(refill.at) }))
-    .filter((refill) => refill.atMs > measurementMs)
+    .filter((refill) => refill.atMs > Math.max(measurementMs, checkedMs))
     .sort((left, right) => left.atMs - right.atMs);
   const { forecastPoints, firstDepletionAtMs, resetGain } = projectBalances({
     accounts,
