@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -60,7 +61,8 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
     const details = appAtomRegistry.get(
       environmentThreadDetails.stateAtom({ environmentId, threadId }),
     );
-    const serverThread = Option.getOrUndefined(details.data)?.thread;
+    const serverProjection = Option.getOrUndefined(details.data);
+    const serverThread = serverProjection?.thread;
     const threadShell = readThreadShell(threadRef);
     const draftSession = store.getDraftThread(draftTarget);
     const liveTarget = resolveLiveComposerDraftTarget(draftTarget);
@@ -91,6 +93,14 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
             : draftSeed.worktreePath) ?? null;
     const sameWorkspaceAsStart =
       activeProjectId === draftSeed.projectId && worktreePath === (draftSeed.worktreePath ?? null);
+    const projectionRuntime =
+      serverProjection && (threadShell === null || threadShell.runtime === null)
+        ? deriveThreadStructureRuntime(serverProjection)
+        : null;
+    const threadStarted =
+      threadHasStarted(threadShell) ||
+      (serverProjection !== undefined &&
+        (serverProjection.turnItems.length > 0 || projectionRuntime !== null));
     const sendConfig = resolveForkComposerSendConfig({
       environmentId,
       projectId: activeProjectId,
@@ -98,10 +108,11 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
       draft: composerDraft,
       draftSession,
       threadModelSelection: serverThread?.modelSelection ?? threadShell?.modelSelection,
-      threadProviderInstanceId: threadShell?.runtime?.providerInstanceId,
+      threadProviderInstanceId:
+        threadShell?.runtime?.providerInstanceId ?? projectionRuntime?.providerInstanceId,
       threadRuntimeMode: serverThread?.runtimeMode ?? threadShell?.runtimeMode,
       threadInteractionMode: serverThread?.interactionMode ?? threadShell?.interactionMode,
-      threadStarted: threadHasStarted(threadShell),
+      threadStarted,
       fallbackModelSelection: sameWorkspaceAsStart ? initialSelection : null,
       fallbackRuntimeMode: initialRuntimeMode,
       lockedProvider,

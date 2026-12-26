@@ -6,6 +6,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -14,10 +15,12 @@ import {
   type SpokenCallPlaybackOutcome,
 } from "@t3tools/contracts/fork/spokenCall";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -32,7 +35,12 @@ import { claimVoiceMicrophone, type VoiceMicrophoneOwner } from "../voiceMicroph
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
-import { environmentThreadShells, startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import {
   createDefaultLiveVoiceSessionDeps,
   readBoundThreadSelectedText,
@@ -671,7 +679,7 @@ describe("LiveVoiceSessionController", () => {
     }
   });
 
-  it("matches composer provider, workspace, unstarted thread, and fallback model rules (#1446, #1447, #1448, #1453)", () => {
+  it("matches composer provider, workspace, unstarted thread, and fallback model rules (#1446, #1447, #1448, #1453, #1925)", () => {
     const envId = EnvironmentId.make("env-model-parity");
     const projId = ProjectId.make("proj-model-parity");
     const threadId = ThreadId.make("thread-model-parity");
@@ -693,7 +701,12 @@ describe("LiveVoiceSessionController", () => {
         models: [m(`${driver}-default`, { isDefault: true })],
         ...extra,
       }) as ServerProvider;
-    const targetFor = (modelSelection: ModelSelection, draft?: DraftId, wt?: string) =>
+    const targetFor = (
+      modelSelection: ModelSelection,
+      draft?: DraftId,
+      wt?: string,
+      lockedProvider?: ProviderDriverKind,
+    ) =>
       createLiveVoiceTarget({
         environmentId: envId,
         threadId,
@@ -701,6 +714,7 @@ describe("LiveVoiceSessionController", () => {
         label: "Model parity",
         draftTarget: draft ?? { environmentId: envId, threadId },
         modelSelection,
+        lockedProvider,
         runtimeMode: "full-access",
         draftSeed: {
           projectId: projId,
@@ -717,11 +731,13 @@ describe("LiveVoiceSessionController", () => {
     const providers = Atom.make<ReadonlyArray<ServerProvider> | null>([]);
     const settings = Atom.make<ServerSettings | null>(DEFAULT_SERVER_SETTINGS);
     const shellAtom = Atom.make<EnvironmentThreadShell | null>(null);
+    const detailAtom = Atom.make(EMPTY_ENVIRONMENT_THREAD_STATE);
     const projectAtom = Atom.make({ id: projId, workspaceRoot: "/repo" } as EnvironmentProject);
     using _p = vi.spyOn(serverEnvironment, "providersValueAtom").mockReturnValue(providers);
     using _s = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settings);
     using _pr = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(projectAtom);
     using _sh = vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom);
+    using _dt = vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(detailAtom);
     using _cleanup = { [Symbol.dispose]: () => clearComposerDraftsEnvironment(envId) };
     const codexPick = { instanceId: codexId, model: "codex-default" };
     const claudePick = { instanceId: claudeId, model: "claudeAgent-default" };
@@ -789,6 +805,53 @@ describe("LiveVoiceSessionController", () => {
       options: [{ id: "effort", value: "max" }],
     };
     expect.soft(targetFor(startSel).readSendOptions()?.modelSelection).toEqual(startSel);
+
+    const codexA2 = ProviderInstanceId.make("codex-a2");
+    const codexB = ProviderInstanceId.make("codex-b");
+    const driver = ProviderDriverKind.make("codex");
+    const detail = {
+      thread: { ...shell, worktreePath: null, activeProviderThreadId: null, pullRequests: [] },
+      runs: [],
+      providerSessions: [],
+      providerThreads: [],
+      turnItems: [],
+    };
+    const setDetail = (extra: Partial<OrchestrationV2ThreadProjection>) =>
+      appAtomRegistry.set(detailAtom, {
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some({ ...detail, ...extra } as unknown as OrchestrationV2ThreadProjection),
+      });
+    const inst = (enabled: boolean) => ({ driver, enabled, config: {} });
+    const grp = (groupKey: string) => ({ continuation: { groupKey } });
+    const codexOff = p(codexId, "codex", { ...grp("a"), enabled: false, status: "disabled" });
+    const locked = targetFor(codexPick, undefined, undefined, driver);
+    appAtomRegistry.set(settings, {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [codexId]: inst(false),
+        [codexA2]: inst(true),
+        [codexB]: inst(true),
+      } as ServerSettings["providerInstances"],
+    });
+    setDetail({ runs: [{ id: "r1", ordinal: 1, status: "completed" } as never] });
+    appAtomRegistry.set(providers, [
+      p(claudeId, "claudeAgent", grp("c")),
+      codexOff,
+      p(codexA2, "codex", grp("a")),
+    ]);
+    expect.soft(locked.readSendOptions()?.modelSelection.instanceId).toBe(codexA2);
+    appAtomRegistry.set(providers, [codexOff, p(codexB, "codex", grp("b"))]);
+    expect.soft(locked.readSendOptions()).toBeNull();
+    appAtomRegistry.set(settings, DEFAULT_SERVER_SETTINGS);
+    appAtomRegistry.set(providers, [
+      p(codexId, "codex", { installed: false, status: "warning" }),
+      p(claudeId, "claudeAgent"),
+    ]);
+    setDetail({ turnItems: [{} as never] });
+    expect.soft(targetFor(codexPick).readSendOptions()?.modelSelection).toEqual(codexPick);
+    setDetail({});
+    expect.soft(targetFor(codexPick).readSendOptions()?.modelSelection).toEqual(claudePick);
   });
 
   it("syncs runtimeMode on existing threads even when thread details are unavailable (#1370)", async () => {
