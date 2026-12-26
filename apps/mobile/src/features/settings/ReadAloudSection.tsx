@@ -113,7 +113,7 @@ export function ReadAloudSection() {
   const catalog =
     catalogState.key === catalogKey ? catalogState.catalog : EMPTY_SPEECH_SYNTHESIS_CATALOG;
   const catalogError =
-    catalogState.key === catalogKey && catalogState.version === catalogVersion
+    catalogState.key === catalogKey
       ? catalogState.failed
         ? gt`Could not load speech models. Check the environment connection and speech server setup.`
         : catalog.error || ""
