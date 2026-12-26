@@ -957,6 +957,16 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         cancel: () => bound()?.cancel(),
       };
     }),
+    bindError: useStableCallback(() => {
+      const { input, session: current } = latestRef.current;
+      const failed = current?.ownerKey === input.ownerKey ? current.state : null;
+      if (!current || failed?.phase !== "error") return null;
+      return () => {
+        if (current.ownerKey !== input.ownerKey || current.state !== failed) return false;
+        current.cancel();
+        return true;
+      };
+    }),
     cancel: useStableCallback(() => {
       dropPendingStart();
       if (owns) session?.cancel();
