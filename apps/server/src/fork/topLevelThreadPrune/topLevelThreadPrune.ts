@@ -18,9 +18,11 @@ import { ensureSealedWorkerThreadsSchema } from "../workerThreadPrune/sealedWork
 import {
   buildContentTableSizeExpressions,
   buildPostOrderThreadDag,
+  emptyContentRows,
   LOCK_HANDOFF_PAUSE,
   normalizeIdleDays,
   orderPlannedThreadIds,
+  readExistingTables,
   readThreadDagRows,
   readUsedBytes,
 } from "../workerThreadPrune/threadPruneCore.ts";
@@ -30,8 +32,8 @@ import {
 } from "../workerThreadPrune/verifiedPruneTargets.ts";
 import {
   areDeletedRunForkAncestorsVerified,
-  buildTypedChildrenMaps,
   canPruneTopLevelThreadInTransaction,
+  checkCascadedChildren,
   checkSingleThreadEligibility,
   inspectDescendantsInDb,
   inspectDescendantsInMemory,
@@ -43,7 +45,7 @@ export const DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS = 7;
 
 const RECLAIM_BATCH_PAGES = 256;
 const ONLINE_RECLAIM_PAUSE = Duration.millis(25);
-const ONLINE_EFFECT_DRAIN_TIMEOUT_MS = 15_000;
+const ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS = Duration.toNanosUnsafe(Duration.seconds(15));
 const ONLINE_EFFECT_DRAIN_POLL = Duration.millis(50);
 
 const DELETION_CANCELLED_EFFECT_TYPES = [
@@ -58,48 +60,17 @@ export const TOP_LEVEL_CONTENT_TABLES = ProjectionMaintenance.DELETED_THREAD_CON
 type TopLevelContentTable = (typeof TOP_LEVEL_CONTENT_TABLES)[number];
 type TopLevelContentRows = Readonly<Record<TopLevelContentTable, number>>;
 
-interface TopLevelThreadPruneOptions {
-  readonly idleDays?: number;
-  readonly includePinned?: boolean;
-  readonly verifiedTargets?: VerifiedPruneTargets;
-}
-
 export interface TopLevelThreadPrunePlan {
   readonly now: DateTime.Utc;
   readonly idleDays: number;
   readonly includePinned: boolean;
   readonly verifiedTargets?: VerifiedPruneTargets;
   readonly topLevelThreadCount: number;
-  /** Idle top-level threads kept due to active runs, holds, recovery, schedules, PR watches, or active children/forks. */
   readonly keptThreadCount: number;
-  /** Eligible top-level threads in post-order (forks before their sources). */
   readonly threadIds: ReadonlyArray<ThreadId>;
-  /** Live subagent and side-chat threads that cascade with the planned top-level threads. */
   readonly cascadedChildCount: number;
   readonly rows: TopLevelContentRows;
-  /** Bytes of the rows' own values; index entries and page slack free more. */
   readonly rowBytes: number;
-}
-
-interface DatabaseReclaimResult {
-  readonly incrementalVacuum: boolean;
-  readonly reclaimedPages: number;
-  readonly reclaimedBytes: number;
-  readonly remainingFreelistPages: number;
-  readonly checkpointed: boolean;
-}
-
-export interface TopLevelThreadPruneResult {
-  readonly prunedThreadCount: number;
-  readonly cascadedChildCount: number;
-  readonly skippedThreadCount: number;
-  readonly purgedRowCount: number;
-  readonly rows: TopLevelContentRows;
-  readonly usedBytesBefore: number;
-  readonly usedBytesAfter: number;
-  readonly fileBytesBefore: number | null;
-  readonly fileBytesAfter: number | null;
-  readonly reclaim: DatabaseReclaimResult;
 }
 
 export const serializeTopLevelPrunePlan = (plan: TopLevelThreadPrunePlan) => ({
@@ -114,19 +85,11 @@ export const serializeTopLevelPrunePlan = (plan: TopLevelThreadPrunePlan) => ({
   rowBytes: plan.rowBytes,
 });
 
-const emptyContentRows = (): Record<TopLevelContentTable, number> =>
-  Object.fromEntries(TOP_LEVEL_CONTENT_TABLES.map((table) => [table, 0])) as Record<
-    TopLevelContentTable,
-    number
-  >;
-
-/**
- * Plans removal of top-level threads idle beyond `idleDays` (default 7) over one read-only
- * snapshot. Simulates post-order deletion so dry-run fork chains match live execution.
- */
-export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(function* (
-  options?: TopLevelThreadPruneOptions,
-) {
+export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(function* (options?: {
+  readonly idleDays?: number;
+  readonly includePinned?: boolean;
+  readonly verifiedTargets?: VerifiedPruneTargets;
+}) {
   const sql = yield* SqlClient.SqlClient;
   const idleDays = normalizeIdleDays(options?.idleDays, DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS);
   const includePinned = options?.includePinned ?? false;
@@ -137,8 +100,8 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
     .withTransaction(
       Effect.gen(function* () {
         const dagRows = yield* readThreadDagRows(sql);
-        const { postOrder, byId } = buildPostOrderThreadDag(dagRows);
-        const { parentChildrenOf, forkChildrenOf } = buildTypedChildrenMaps(dagRows);
+        const { postOrder, byId, parentChildrenOf, forkChildrenOf } =
+          buildPostOrderThreadDag(dagRows);
         const holdTables = yield* readHoldTablesInfo(sql);
         const columns = yield* buildContentTableSizeExpressions(sql, TOP_LEVEL_CONTENT_TABLES);
 
@@ -146,7 +109,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
         let topLevelThreadCount = 0;
         let keptThreadCount = 0;
         let cascadedChildCount = 0;
-        const rows = emptyContentRows();
+        const rows = emptyContentRows(TOP_LEVEL_CONTENT_TABLES);
         let rowBytes = 0;
         const threadIds: Array<ThreadId> = [];
 
@@ -161,11 +124,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
             holdTables,
           });
           if (!base.idle) continue;
-
-          if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) {
-            continue;
-          }
-
+          if (!(yield* isThreadVerifiedAtSequence(sql, threadId, verifiedTargets))) continue;
           if (!base.eligible) {
             keptThreadCount += 1;
             continue;
@@ -183,27 +142,17 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
             continue;
           }
 
-          let childUnverified = false;
-          let childBlocked = false;
-          for (const childId of descendants.cascadedIds) {
-            if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) {
-              childUnverified = true;
-              break;
-            }
-            const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
-              includePinned,
-              expectTopLevel: false,
-              holdTables,
-            });
-            if (!childCheck.eligible) {
-              childBlocked = true;
-              break;
-            }
-          }
-          if (childUnverified) {
-            continue;
-          }
-          if (childBlocked) {
+          const childStatus = yield* checkCascadedChildren(
+            sql,
+            descendants.cascadedIds,
+            now,
+            idleDays,
+            includePinned,
+            holdTables,
+            verifiedTargets,
+          );
+          if (childStatus === "unverified") continue;
+          if (childStatus === "blocked") {
             keptThreadCount += 1;
             continue;
           }
@@ -220,9 +169,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
           ) {
             continue;
           }
-          for (const table of TOP_LEVEL_CONTENT_TABLES) {
-            const expr = columns.get(table);
-            if (expr === undefined) continue;
+          for (const [table, expr] of columns) {
             const [measured] = yield* sql<{
               readonly count: number;
               readonly bytes: number | null;
@@ -256,48 +203,49 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
     .pipe(NodeSqliteClient.readOnly);
 });
 
-/**
- * Reclaims freelist pages in bounded batches on `auto_vacuum = INCREMENTAL` databases.
- * `NodeSqliteClient` drains `PRAGMA incremental_vacuum(N)` only for literal counts `1..9999`.
- * Stops early if `freelist_count` stops decreasing.
- */
 export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreelistPages")(
   function* (
     sql: SqlClient.SqlClient,
     options?: {
+      readonly reclaim?: boolean;
       readonly deadlineNanos?: bigint | undefined;
       readonly pauseBetweenBatches?: Duration.Duration;
       readonly checkpoint?: boolean;
     },
   ) {
+    const readFreelist = sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`.pipe(
+      Effect.map((rows) => rows[0]?.freelist_count ?? 0),
+    );
     const [modeRow] = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
     const [sizeRow] = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;
-    const [initialFreeRow] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
     const pageSize = sizeRow?.page_size ?? 0;
     const incrementalVacuum = modeRow?.auto_vacuum === 2;
-    let remaining = initialFreeRow?.freelist_count ?? 0;
+    let remaining = yield* readFreelist;
 
-    if (!incrementalVacuum) {
+    if (!incrementalVacuum || options?.reclaim === false) {
       return {
-        incrementalVacuum: false,
+        incrementalVacuum,
         reclaimedPages: 0,
         reclaimedBytes: 0,
         remainingFreelistPages: remaining,
         checkpointed: false,
-      } satisfies DatabaseReclaimResult;
+      };
     }
 
     const deadlineNanos = options?.deadlineNanos;
+    const pastDeadline =
+      deadlineNanos === undefined
+        ? Effect.succeed(false)
+        : Clock.monotonicTimeNanos.pipe(Effect.map((now) => now >= deadlineNanos));
     const pause = options?.pauseBetweenBatches ?? Duration.zero;
     let reclaimedPages = 0;
 
     while (remaining > 0) {
-      if (deadlineNanos !== undefined && (yield* Clock.monotonicTimeNanos) >= deadlineNanos) break;
+      if (yield* pastDeadline) break;
       const stepCount = Math.min(remaining, RECLAIM_BATCH_PAGES);
       const before = remaining;
       yield* sql.withTransaction(sql.unsafe(`PRAGMA incremental_vacuum(${stepCount})`));
-      const [afterRow] = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      const after = afterRow?.freelist_count ?? 0;
+      const after = yield* readFreelist;
       if (after >= before) {
         remaining = after;
         break;
@@ -306,26 +254,22 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
       remaining = after;
       yield* Effect.yieldNow;
       if (Duration.toMillis(pause) > 0 && remaining > 0) {
+        if (yield* pastDeadline) break;
         yield* Effect.sleep(pause);
       }
     }
 
     let checkpointed = false;
-    if (options?.checkpoint !== false) {
+    if (options?.checkpoint !== false && (reclaimedPages > 0 || !(yield* pastDeadline))) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        const [ckpt] = yield* sql<{
-          readonly busy: number;
-          readonly log: number;
-          readonly checkpointed: number;
-        }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+        const [ckpt] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
         if ((ckpt?.busy ?? 1) === 0) {
           checkpointed = true;
           break;
         }
         yield* Effect.yieldNow;
-        if (attempt < 4) {
-          yield* Effect.sleep(Duration.millis(25));
-        }
+        if (attempt >= 4 || (yield* pastDeadline)) break;
+        yield* Effect.sleep(Duration.millis(25));
       }
     }
 
@@ -335,33 +279,28 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
       reclaimedBytes: reclaimedPages * pageSize,
       remainingFreelistPages: remaining,
       checkpointed,
-    } satisfies DatabaseReclaimResult;
+    };
   },
 );
 
-const readFileSizeOrNull = Effect.fnUntraced(function* (dbPath: string | undefined) {
-  if (dbPath === undefined) return null;
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.stat(dbPath).pipe(
-    Effect.map((stat) => Number(stat.size)),
-    Effect.orElseSucceed(() => null),
-  );
-});
+const readFileSizeOrNull = (dbPath: string | undefined) =>
+  dbPath === undefined
+    ? Effect.succeed(null)
+    : Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        fs.stat(dbPath).pipe(
+          Effect.map((stat) => Number(stat.size)),
+          Effect.orElseSucceed(() => null),
+        ),
+      );
 
 const measureContentRowsForThreads = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
+  tables: ReadonlyArray<TopLevelContentTable>,
   threadIds: ReadonlyArray<ThreadId>,
 ) {
-  const counts = emptyContentRows();
+  const counts = emptyContentRows(TOP_LEVEL_CONTENT_TABLES);
   if (threadIds.length === 0) return counts;
-  const existingTables = new Set(
-    (yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_schema
-        WHERE type = 'table' AND name IN ${sql.in(TOP_LEVEL_CONTENT_TABLES)}
-      `).map((row) => row.name),
-  );
-  for (const table of TOP_LEVEL_CONTENT_TABLES) {
-    if (!existingTables.has(table)) continue;
+  for (const table of tables) {
     const [row] = yield* sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM ${sql(table)} WHERE thread_id IN ${sql.in(threadIds)}
     `;
@@ -370,81 +309,46 @@ const measureContentRowsForThreads = Effect.fnUntraced(function* (
   return counts;
 });
 
-const waitForThreadCleanupEffects = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  threadIds: ReadonlyArray<ThreadId>,
+const DELETION_RECORD_KINDS = [
+  "runs",
+  "attempts",
+  "nodes",
+  "runtimeRequests",
+  "subagents",
+  "providerThreads",
+  "providerSessions",
+  "providerTurns",
+] as const;
+
+const buildDeletionPlanForGroup = Effect.fnUntraced(function* (
+  projectionStore: ProjectionStore.ProjectionStoreV2Shape,
+  idAllocator: IdAllocator.IdAllocatorV2["Service"],
+  commandId: CommandId,
+  groupIds: ReadonlyArray<ThreadId>,
+  now: DateTime.Utc,
 ) {
-  if (threadIds.length === 0) return;
-  const deadline = (yield* Clock.currentTimeMillis) + ONLINE_EFFECT_DRAIN_TIMEOUT_MS;
-  while ((yield* Clock.currentTimeMillis) < deadline) {
-    const pending = yield* sql`
-      SELECT 1 FROM orchestration_v2_effect_outbox
-      WHERE thread_id IN ${sql.in(threadIds)}
-        AND status IN ('pending', 'running')
-        AND effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
-      LIMIT 1
-    `.pipe(NodeSqliteClient.readOnly);
-    if (pending.length === 0) return;
-    yield* Effect.sleep(ONLINE_EFFECT_DRAIN_POLL);
-  }
-});
-
-const cleanupOfflineAttachments = Effect.fnUntraced(function* (
-  attachmentsDir: string | undefined,
-  attachmentIds: ReadonlyArray<string>,
-) {
-  if (attachmentsDir === undefined || attachmentIds.length === 0) return;
-  const fs = yield* FileSystem.FileSystem;
-  for (const attachmentId of new Set(attachmentIds)) {
-    const filePath = resolveAttachmentPathById({ attachmentsDir, attachmentId });
-    if (filePath === null) continue;
-    yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
-    yield* fs.remove(`${filePath}.txt`, { force: true }).pipe(Effect.ignore);
-  }
-});
-
-const buildDeletionPlanForGroup = Effect.fnUntraced(function* (input: {
-  readonly projectionStore: ProjectionStore.ProjectionStoreV2Shape;
-  readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
-  readonly commandId: CommandId;
-  readonly threadId: ThreadId;
-  readonly cascadeIds: ReadonlyArray<ThreadId>;
-  readonly now: DateTime.Utc;
-}) {
-  const planOne = Effect.fnUntraced(function* (targetId: ThreadId, cmdId: CommandId) {
-    const projection = yield* input.projectionStore.getThreadRecords(
-      targetId,
-      [
-        "runs",
-        "attempts",
-        "nodes",
-        "runtimeRequests",
-        "subagents",
-        "providerThreads",
-        "providerSessions",
-        "providerTurns",
-      ],
-      { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
-    );
-    const attachmentIds = yield* input.projectionStore.getThreadAttachmentIds(targetId);
-    const plan = yield* planThreadDeletion({
-      command: { type: "thread.delete", commandId: cmdId, threadId: targetId },
-      projection,
-      attachmentIds,
-      now: input.now,
-      idAllocator: input.idAllocator,
-    });
-    return { plan, attachmentIds };
-  });
-
-  const root = yield* planOne(input.threadId, input.commandId);
-  const cascaded = yield* Effect.forEach(input.cascadeIds, (cascadeId) =>
-    planOne(cascadeId, CommandId.make(`${input.commandId}:cascade:${cascadeId}`)),
+  const planned = yield* Effect.forEach(groupIds, (targetId, idx) =>
+    Effect.gen(function* () {
+      const cmdId = idx === 0 ? commandId : CommandId.make(`${commandId}:cascade:${targetId}`);
+      const projection = yield* projectionStore.getThreadRecords(targetId, DELETION_RECORD_KINDS, {
+        recentCommandRuns: { keepRunIds: [] },
+        runtimeRequestStatuses: ["pending"],
+      });
+      const attachmentIds = yield* projectionStore.getThreadAttachmentIds(targetId);
+      const plan = yield* planThreadDeletion({
+        command: { type: "thread.delete", commandId: cmdId, threadId: targetId },
+        projection,
+        attachmentIds,
+        now,
+        idAllocator,
+      });
+      return { plan, attachmentIds };
+    }),
   );
   return {
-    events: [root.plan, ...cascaded.map((item) => item.plan)].flatMap((item) => item.events),
-    effects: [root.plan, ...cascaded.map((item) => item.plan)].flatMap((item) => item.effects),
-    attachmentIds: [root, ...cascaded].flatMap((item) => item.attachmentIds),
+    events: planned.flatMap((item) => item.plan.events),
+    effects: planned.flatMap((item) => item.plan.effects),
+    attachmentIds: planned.flatMap((item) => item.attachmentIds),
   };
 });
 
@@ -463,10 +367,6 @@ type ExecuteTopLevelThreadPruneDeps = {
   | { readonly mode: "offline" }
 );
 
-/**
- * Re-verifies holds inside BEGIN IMMEDIATE, commits `thread.deleted` via EventSink,
- * purges deleted content tables and stale session bindings, and reclaims freed pages.
- */
 export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute")(function* (
   plan: TopLevelThreadPrunePlan,
   deps: ExecuteTopLevelThreadPruneDeps,
@@ -474,23 +374,20 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
   const { sql, eventSink, projectionStore, projectionMaintenance, idAllocator } = deps;
   yield* ensureSealedWorkerThreadsSchema(sql);
   const holdTables = yield* readHoldTablesInfo(sql);
-  const usedBytesBefore = yield* readUsedBytes.pipe(
-    Effect.provideService(SqlClient.SqlClient, sql),
+  const existingTables = yield* readExistingTables(sql, TOP_LEVEL_CONTENT_TABLES).pipe(
+    NodeSqliteClient.readOnly,
   );
+  const usedBytes = readUsedBytes.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  const usedBytesBefore = yield* usedBytes;
   const fileBytesBefore = yield* readFileSizeOrNull(deps.dbPath);
 
   const orderedIds = yield* orderPlannedThreadIds(sql, plan.threadIds);
-  const preTotalRows = emptyContentRows();
+  const preTotalRows = emptyContentRows(TOP_LEVEL_CONTENT_TABLES);
   let prunedThreadCount = 0;
   let cascadedChildCount = 0;
   let skippedThreadCount = 0;
   const deletedGroupIds: Array<ThreadId> = [];
-  const offlineAttachmentsToClean: Array<{
-    readonly threadIds: ReadonlyArray<ThreadId>;
-    readonly attachmentIds: ReadonlyArray<string>;
-  }> = [];
-
-  const threadPause = deps.mode === "online" ? LOCK_HANDOFF_PAUSE : Duration.zero;
+  const offlineAttachmentIds: Array<string> = [];
 
   for (let index = 0; index < orderedIds.length; index += 1) {
     const threadId = orderedIds[index]!;
@@ -500,27 +397,26 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
         NodeSqliteClient.readOnly,
       );
       if (descendants.blockedByLiveDescendant) {
-        return { committed: false as const, cascadeIds: [] as ReadonlyArray<ThreadId> };
+        return { committed: false as const };
       }
       const cascadeIds = descendants.cascadedIds;
 
       const doCommit = Effect.gen(function* () {
         const groupIds = [threadId, ...cascadeIds];
-        const preCounts = yield* measureContentRowsForThreads(sql, groupIds).pipe(
+        const preCounts = yield* measureContentRowsForThreads(sql, existingTables, groupIds).pipe(
           NodeSqliteClient.readOnly,
         );
         const now = yield* DateTime.now;
         const commandId = CommandId.make(
           `fork:prune-top-level:${DateTime.toEpochMillis(plan.now)}:${index}:${threadId}`,
         );
-        const deletion = yield* buildDeletionPlanForGroup({
+        const deletion = yield* buildDeletionPlanForGroup(
           projectionStore,
           idAllocator,
           commandId,
-          threadId,
-          cascadeIds,
+          groupIds,
           now,
-        });
+        );
 
         const committed = yield* eventSink.commitCommand({
           commandId,
@@ -529,19 +425,30 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
           acceptedAt: now,
           targetThreadIds: groupIds,
           allowedOnSealed: true,
-          onlyIf: canPruneTopLevelThreadInTransaction(
-            sql,
-            threadId,
-            cascadeIds,
-            plan.now,
-            plan.idleDays,
-            plan.includePinned,
-            holdTables,
-            plan.verifiedTargets,
-          ),
+          onlyIf: Effect.gen(function* () {
+            const ok = yield* canPruneTopLevelThreadInTransaction(
+              sql,
+              threadId,
+              cascadeIds,
+              plan.now,
+              plan.idleDays,
+              plan.includePinned,
+              holdTables,
+              plan.verifiedTargets,
+            );
+            if (!ok) return false;
+            yield* sql`
+              DELETE FROM orchestration_v2_projection_provider_session_bindings
+              WHERE thread_id IN ${sql.in(groupIds)}
+            `;
+            yield* sql`
+              UPDATE projection_threads
+              SET deleted_at = ${DateTime.formatIso(now)}
+              WHERE thread_id IN ${sql.in(groupIds)} AND deleted_at IS NULL
+            `;
+            return true;
+          }),
           events: deletion.events,
-          // Offline mode has no EffectWorker running, so it purges and cleans attachments directly
-          // instead of leaving pending runtime teardown effects in the outbox.
           effects: deps.mode === "online" ? deletion.effects : [],
           cancelUnsettledEffects: {
             threadIds: groupIds,
@@ -550,41 +457,22 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
           },
         });
 
-        if (!committed.committed) {
-          return { committed: false as const, cascadeIds: [] as ReadonlyArray<ThreadId> };
-        }
-
-        // Clean up any stopped/error provider session bindings so deleted threads never linger as
-        // shared-session representatives.
-        yield* sql`
-          DELETE FROM orchestration_v2_projection_provider_session_bindings
-          WHERE thread_id IN ${sql.in(groupIds)}
-        `;
-
-        // Sync legacy projection_threads.deleted_at if a legacy row still exists.
-        const deletedAtIso = DateTime.formatIso(now);
-        yield* sql`
-          UPDATE projection_threads
-          SET deleted_at = ${deletedAtIso}
-          WHERE thread_id IN ${sql.in(groupIds)} AND deleted_at IS NULL
-        `;
-
-        return {
-          committed: true as const,
-          cascadeIds,
-          preCounts,
-          attachmentIds: deletion.attachmentIds,
-        };
+        return committed.committed
+          ? {
+              committed: true as const,
+              cascadeIds,
+              preCounts,
+              attachmentIds: deletion.attachmentIds,
+            }
+          : { committed: false as const };
       });
 
-      if (deps.threadCommands === undefined) {
-        return yield* doCommit;
-      }
-      // Lock order matches Orchestrator: deletion lock -> parent -> cascaded children (parent before child).
-      return yield* cascadeIds.reduceRight(
-        (locked, cascadeId) => deps.threadCommands!.withLock(cascadeId, locked),
-        doCommit,
-      );
+      return yield* deps.threadCommands === undefined
+        ? doCommit
+        : cascadeIds.reduceRight(
+            (locked, cascadeId) => deps.threadCommands!.withLock(cascadeId, locked),
+            doCommit,
+          );
     });
 
     const outcome =
@@ -599,7 +487,6 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
       continue;
     }
 
-    const groupIds = [threadId, ...outcome.cascadeIds];
     prunedThreadCount += 1;
     cascadedChildCount += outcome.cascadeIds.length;
     for (const table of TOP_LEVEL_CONTENT_TABLES) {
@@ -607,86 +494,77 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
     }
     deletedGroupIds.push(...outcome.cascadeIds, threadId);
 
-    if (deps.mode === "offline" && outcome.attachmentIds.length > 0) {
-      offlineAttachmentsToClean.push({
-        threadIds: groupIds,
-        attachmentIds: outcome.attachmentIds,
-      });
-    }
-
-    if (Duration.toMillis(threadPause) > 0) {
-      yield* Effect.sleep(threadPause);
+    if (deps.mode === "offline") {
+      offlineAttachmentIds.push(...outcome.attachmentIds);
+    } else {
+      yield* Effect.sleep(LOCK_HANDOFF_PAUSE);
     }
   }
 
   if (deletedGroupIds.length > 0) {
     if (deps.mode === "online") {
       if (deps.waitForCleanupEffects !== false) {
-        yield* waitForThreadCleanupEffects(sql, deletedGroupIds);
-      }
-    } else if (deps.attachmentsDir !== undefined && offlineAttachmentsToClean.length > 0) {
-      for (const batch of offlineAttachmentsToClean) {
-        const referenced = new Set<string>();
-        for (const id of batch.threadIds) {
-          const kept = yield* projectionStore.getThreadAttachmentIds(id, {
-            includeShownByLiveFork: true,
-          });
-          for (const attachmentId of kept) referenced.add(attachmentId);
+        const drainDeadline = (yield* Clock.monotonicTimeNanos) + ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS;
+        const deadline =
+          deps.reclaimDeadlineNanos < drainDeadline ? deps.reclaimDeadlineNanos : drainDeadline;
+        while ((yield* Clock.monotonicTimeNanos) < deadline) {
+          const pending = yield* sql`
+            SELECT 1 FROM orchestration_v2_effect_outbox
+            WHERE thread_id IN ${sql.in(deletedGroupIds)}
+              AND status IN ('pending', 'running')
+              AND effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
+            LIMIT 1
+          `.pipe(NodeSqliteClient.readOnly);
+          if (pending.length === 0) break;
+          yield* Effect.sleep(ONLINE_EFFECT_DRAIN_POLL);
         }
-        yield* cleanupOfflineAttachments(
-          deps.attachmentsDir,
-          batch.attachmentIds.filter((id) => !referenced.has(id)),
-        );
+      }
+    } else if (deps.attachmentsDir !== undefined && offlineAttachmentIds.length > 0) {
+      const referenced = new Set<string>();
+      for (const id of deletedGroupIds) {
+        for (const attachmentId of yield* projectionStore.getThreadAttachmentIds(id, {
+          includeShownByLiveFork: true,
+        })) {
+          referenced.add(attachmentId);
+        }
+      }
+      const fs = yield* FileSystem.FileSystem;
+      for (const attachmentId of new Set(offlineAttachmentIds)) {
+        if (referenced.has(attachmentId)) continue;
+        const filePath = resolveAttachmentPathById({
+          attachmentsDir: deps.attachmentsDir,
+          attachmentId,
+        });
+        if (filePath === null) continue;
+        yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
+        yield* fs.remove(`${filePath}.txt`, { force: true }).pipe(Effect.ignore);
       }
     }
 
-    // Ensure every deleted thread (and any deleted run-fork source it unlocked) is purged now
-    // before reclaiming database space.
     for (const id of deletedGroupIds) {
-      const [statusRow] = yield* sql<{ readonly title: string }>`
-        SELECT title FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${id} AND deleted_at IS NOT NULL
-        LIMIT 1
-      `.pipe(NodeSqliteClient.readOnly);
-      if (
-        statusRow !== undefined &&
-        statusRow.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
-      ) {
-        yield* projectionMaintenance.purgeDeletedThread(id);
-      }
+      yield* projectionMaintenance.purgeDeletedThread(id);
     }
   }
 
-  const postTotalRows = yield* measureContentRowsForThreads(sql, deletedGroupIds).pipe(
-    NodeSqliteClient.readOnly,
-  );
-  const rows = emptyContentRows();
+  const postTotalRows = yield* measureContentRowsForThreads(
+    sql,
+    existingTables,
+    deletedGroupIds,
+  ).pipe(NodeSqliteClient.readOnly);
   let purgedRowCount = 0;
   for (const table of TOP_LEVEL_CONTENT_TABLES) {
     const cleared = Math.max(0, preTotalRows[table] - postTotalRows[table]);
-    rows[table] = cleared;
+    preTotalRows[table] = cleared;
     purgedRowCount += cleared;
   }
 
-  const reclaim =
-    prunedThreadCount > 0
-      ? yield* reclaimFreelistPages(sql, {
-          deadlineNanos: deps.mode === "online" ? deps.reclaimDeadlineNanos : undefined,
-          pauseBetweenBatches: deps.mode === "online" ? ONLINE_RECLAIM_PAUSE : Duration.zero,
-        })
-      : {
-          incrementalVacuum:
-            ((yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`)[0]?.auto_vacuum ??
-              0) === 2,
-          reclaimedPages: 0,
-          reclaimedBytes: 0,
-          remainingFreelistPages:
-            (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
-              ?.freelist_count ?? 0,
-          checkpointed: false,
-        };
+  const reclaim = yield* reclaimFreelistPages(sql, {
+    reclaim: prunedThreadCount > 0,
+    deadlineNanos: deps.mode === "online" ? deps.reclaimDeadlineNanos : undefined,
+    pauseBetweenBatches: deps.mode === "online" ? ONLINE_RECLAIM_PAUSE : Duration.zero,
+  });
 
-  const usedBytesAfter = yield* readUsedBytes.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  const usedBytesAfter = yield* usedBytes;
   const fileBytesAfter = yield* readFileSizeOrNull(deps.dbPath);
 
   return {
@@ -694,11 +572,11 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
     cascadedChildCount,
     skippedThreadCount,
     purgedRowCount,
-    rows,
+    rows: preTotalRows,
     usedBytesBefore,
     usedBytesAfter,
     fileBytesBefore,
     fileBytesAfter,
     reclaim,
-  } satisfies TopLevelThreadPruneResult;
+  };
 });

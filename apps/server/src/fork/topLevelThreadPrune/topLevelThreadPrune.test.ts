@@ -300,6 +300,13 @@ describe("topLevelThreadPrune", () => {
           ["t-old", { lastActivity: OLD }],
           ["t-archived-old", { lastActivity: OLD, archivedAt: OLD }],
           ["t-empty-old", { createdAt: OLD, emptyContent: true }],
+          [
+            "t-literal-deleted-title",
+            {
+              lastActivity: OLD,
+              threadOverrides: { title: ProjectionMaintenance.DELETED_THREAD_TITLE },
+            },
+          ],
           ["t-recent", { lastActivity: THREE_DAYS_AGO }],
           ["t-open-run", { lastActivity: OLD, runStatus: "running" }],
           [
@@ -322,12 +329,17 @@ describe("topLevelThreadPrune", () => {
         ]);
 
         const plan = yield* planTopLevelThreadPrune();
-        assert.deepEqual([...plan.threadIds].sort(), ["t-archived-old", "t-empty-old", "t-old"]);
-        assert.equal(plan.topLevelThreadCount, 5);
+        assert.deepEqual([...plan.threadIds].sort(), [
+          "t-archived-old",
+          "t-empty-old",
+          "t-literal-deleted-title",
+          "t-old",
+        ]);
+        assert.equal(plan.topLevelThreadCount, 6);
         assert.equal(plan.keptThreadCount, 0);
 
         const result = yield* runOfflineExecution(plan);
-        assert.equal(result.prunedThreadCount, 3);
+        assert.equal(result.prunedThreadCount, 4);
         assert.equal(result.skippedThreadCount, 0);
         assert.isAbove(result.purgedRowCount, 0);
 
@@ -342,7 +354,12 @@ describe("topLevelThreadPrune", () => {
           ["t-open-run", "t-recent", "t-remote", "t-workflow"],
         );
 
-        for (const prunedId of ["t-old", "t-archived-old", "t-empty-old"]) {
+        for (const prunedId of [
+          "t-old",
+          "t-archived-old",
+          "t-empty-old",
+          "t-literal-deleted-title",
+        ]) {
           assert.equal(yield* countContentRows(prunedId), 0);
           const [row] = yield* sql<{ readonly deleted_at: string | null; readonly title: string }>`
             SELECT deleted_at, title FROM orchestration_v2_projection_threads
@@ -886,6 +903,60 @@ describe("topLevelThreadPrune", () => {
           WHERE thread_id = 't-clean'
         `;
         assert.equal(remainingBindings.length, 0);
+      }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "rolls back session binding and legacy thread cleanup atomically if commit fails, and skips reclaim when deadline already elapsed",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* seedThreads([["t-atomic", { lastActivity: OLD }]]);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_session_bindings (
+            provider_session_id, thread_id
+          ) VALUES (${ProviderSessionId.make("sess-atomic")}, 't-atomic')
+        `;
+        yield* sql`
+          INSERT INTO projection_threads (
+            thread_id, project_id, title, model_selection_json, runtime_mode,
+            interaction_mode, created_at, updated_at
+          ) VALUES (
+            't-atomic', 'project:prune', 'Atomic', '{"instanceId":"codex","model":"gpt-6.1"}',
+            'full-access', 'default', ${OLD}, ${OLD}
+          )
+        `;
+        yield* sql`
+          CREATE TRIGGER fail_prune_commit BEFORE INSERT ON orchestration_command_receipts
+          WHEN NEW.aggregate_id = 't-atomic'
+          BEGIN
+            SELECT RAISE(ABORT, 'simulated commit failure');
+          END
+        `;
+
+        const plan = yield* planTopLevelThreadPrune();
+        yield* Effect.flip(runOfflineExecution(plan));
+
+        const bindings = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_provider_session_bindings
+          WHERE thread_id = 't-atomic'
+        `;
+        assert.equal(bindings.length, 1);
+        const [legacy] = yield* sql<{ readonly deleted_at: string | null }>`
+          SELECT deleted_at FROM projection_threads WHERE thread_id = 't-atomic'
+        `;
+        assert.isNull(legacy?.deleted_at);
+
+        yield* sql`DROP TRIGGER fail_prune_commit`;
+        yield* sql`CREATE TABLE pad (data BLOB)`;
+        yield* sql`INSERT INTO pad VALUES (zeroblob(64 * 1024))`;
+        yield* sql`DROP TABLE pad`;
+        const expired = yield* reclaimFreelistPages(sql, {
+          deadlineNanos: yield* Clock.monotonicTimeNanos,
+        });
+        assert.equal(expired.reclaimedPages, 0);
+        assert.isFalse(expired.checkpointed);
       }).pipe(Effect.provide(makeMemoryLayer())),
   );
 

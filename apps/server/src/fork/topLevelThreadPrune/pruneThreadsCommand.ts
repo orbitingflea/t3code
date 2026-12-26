@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
 } from "@t3tools/contracts/auth";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Console from "effect/Console";
@@ -16,7 +17,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
@@ -47,8 +47,6 @@ import {
   planTopLevelThreadPrune,
   serializeTopLevelPrunePlan,
   TOP_LEVEL_CONTENT_TABLES,
-  type TopLevelThreadPrunePlan,
-  type TopLevelThreadPruneResult,
 } from "./topLevelThreadPrune.ts";
 import {
   PRUNE_THREADS_HTTP_PATH,
@@ -240,7 +238,7 @@ const callLiveServerPrune = Effect.fn("TopLevelThreadPrune.callLiveServer")(func
   ).pipe(
     Effect.provide(
       Layer.mergeAll(
-        FetchHttpClient.layer,
+        NodeHttpClient.layerNodeHttp,
         EnvironmentAuth.layerRuntime.pipe(
           Layer.provide(ServerConfig.layer(input.config)),
           Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
@@ -269,13 +267,13 @@ const runOfflinePrune = Effect.fn("TopLevelThreadPrune.runOffline")(function* (i
   return yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`PRAGMA busy_timeout = 5000`;
-    const plan: TopLevelThreadPrunePlan = yield* planTopLevelThreadPrune({
+    const plan = yield* planTopLevelThreadPrune({
       idleDays: input.idleDays,
       includePinned: input.includePinned,
       ...(input.verifiedTargets === undefined ? {} : { verifiedTargets: input.verifiedTargets }),
     });
     if (plan.threadIds.length === 0) {
-      return { plan, result: null as TopLevelThreadPruneResult | null };
+      return { plan, result: null };
     }
     const eventSink = yield* EventSink.EventSinkV2;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

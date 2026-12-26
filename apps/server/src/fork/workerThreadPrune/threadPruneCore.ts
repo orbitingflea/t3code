@@ -29,6 +29,9 @@ export const normalizeIdleDays = (idleDays: number | undefined, defaultDays: num
   return days;
 };
 
+export const emptyContentRows = <T extends string>(tables: ReadonlyArray<T>): Record<T, number> =>
+  Object.fromEntries(tables.map((table) => [table, 0])) as Record<T, number>;
+
 export const formatMiB = (bytes: number): string => `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 
 export type ThreadDagRow = {
@@ -72,15 +75,19 @@ export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
   readonly postOrder: ReadonlyArray<string>;
   readonly byId: ReadonlyMap<string, ThreadDagRow>;
   readonly childrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly parentChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly forkChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
 } {
   const byId = new Map<string, ThreadDagRow>();
   const childrenMap = new Map<string, Array<string>>();
-  const addChild = (ancestor: string | null, child: string) => {
+  const parentChildrenOf = new Map<string, Array<string>>();
+  const forkChildrenOf = new Map<string, Array<string>>();
+  const addEdge = (map: Map<string, Array<string>>, ancestor: string | null, child: string) => {
     if (ancestor === null || ancestor === child) return;
-    let list = childrenMap.get(ancestor);
+    let list = map.get(ancestor);
     if (list === undefined) {
       list = [];
-      childrenMap.set(ancestor, list);
+      map.set(ancestor, list);
     }
     if (!list.includes(child)) {
       list.push(child);
@@ -91,12 +98,14 @@ export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
     byId.set(row.thread_id, row);
   }
   for (const row of rows) {
-    addChild(row.parent_thread_id, row.thread_id);
-    addChild(row.fork_source_thread_id, row.thread_id);
+    addEdge(childrenMap, row.parent_thread_id, row.thread_id);
+    addEdge(childrenMap, row.fork_source_thread_id, row.thread_id);
+    addEdge(parentChildrenOf, row.parent_thread_id, row.thread_id);
+    addEdge(forkChildrenOf, row.fork_source_thread_id, row.thread_id);
   }
-  for (const list of childrenMap.values()) {
-    list.sort();
-  }
+  for (const list of childrenMap.values()) list.sort();
+  for (const list of parentChildrenOf.values()) list.sort();
+  for (const list of forkChildrenOf.values()) list.sort();
 
   const visited = new Set<string>();
   const expanded = new Set<string>();
@@ -127,7 +136,7 @@ export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
     }
   }
 
-  return { postOrder, byId, childrenOf: childrenMap };
+  return { postOrder, byId, childrenOf: childrenMap, parentChildrenOf, forkChildrenOf };
 }
 
 export const orderPlannedThreadIds = Effect.fnUntraced(function* (
@@ -289,19 +298,25 @@ export const hasScheduledTaskHold = Effect.fnUntraced(function* (
   return false;
 });
 
+export const readExistingTables = Effect.fnUntraced(function* <T extends string>(
+  sql: SqlClient.SqlClient,
+  tables: ReadonlyArray<T>,
+) {
+  const rows = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema
+    WHERE type = 'table' AND name IN ${sql.in(tables)}
+  `;
+  const existing = new Set(rows.map((row) => row.name));
+  return tables.filter((table) => existing.has(table));
+});
+
 export const buildContentTableSizeExpressions = Effect.fnUntraced(function* <T extends string>(
   sql: SqlClient.SqlClient,
   tables: ReadonlyArray<T>,
 ) {
-  const existing = new Set(
-    (yield* sql<{ readonly name: string }>`
-      SELECT name FROM sqlite_schema
-      WHERE type = 'table' AND name IN ${sql.in(tables)}
-    `).map((row) => row.name),
-  );
+  const existing = yield* readExistingTables(sql, tables);
   const expressions = new Map<T, string>();
-  for (const table of tables) {
-    if (!existing.has(table)) continue;
+  for (const table of existing) {
     const info = yield* sql<{ readonly name: string }>`
       SELECT name FROM pragma_table_info(${table})
     `;

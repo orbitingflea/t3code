@@ -18,34 +18,25 @@ import {
   type VerifiedPruneTargets,
 } from "../workerThreadPrune/verifiedPruneTargets.ts";
 
-export interface HoldTablesInfo {
+interface HoldTablesInfo {
   readonly scheduledTasks: ScheduledTasksSchemaInfo;
   readonly hasPendingSettleScriptsTable: boolean;
   readonly hasWorkflowStepsTable: boolean;
 }
 
-const isJsonTrue = (value: number | boolean | null): boolean => value === 1 || value === true;
-
-/**
- * Listed top-level threads in the T3 UI: root threads and human-created forks.
- * Excludes subagents, side chats, workflow steps, and remotely delegated threads.
- */
 export const isLiveTopLevelThread = (row: ThreadDagRow): boolean =>
   row.deleted_at === null &&
   row.relationship_to_parent !== "subagent" &&
-  !isJsonTrue(row.side_chat) &&
-  !isJsonTrue(row.workflow_step) &&
+  row.side_chat !== 1 &&
+  row.workflow_step !== 1 &&
   row.has_delegated_from === 0;
 
-/**
- * Subagent or side-chat child that cascades with its parent when the parent is deleted.
- */
 const isLiveCascadedChild = (row: ThreadDagRow): boolean =>
   row.deleted_at === null &&
   row.parent_thread_id !== null &&
-  !isJsonTrue(row.workflow_step) &&
+  row.workflow_step !== 1 &&
   row.has_delegated_from === 0 &&
-  (row.relationship_to_parent === "subagent" || isJsonTrue(row.side_chat));
+  (row.relationship_to_parent === "subagent" || row.side_chat === 1);
 
 function hasThreadActiveHoldFromPayload(
   payloadJson: string,
@@ -186,27 +177,6 @@ export const checkSingleThreadEligibility = Effect.fnUntraced(function* (
 
   return { idle: true, eligible: true };
 });
-
-export function buildTypedChildrenMaps(rows: ReadonlyArray<ThreadDagRow>) {
-  const parentChildrenOf = new Map<string, Array<string>>();
-  const forkChildrenOf = new Map<string, Array<string>>();
-  const addEdge = (map: Map<string, Array<string>>, from: string | null, to: string) => {
-    if (from === null || from === to) return;
-    let list = map.get(from);
-    if (list === undefined) {
-      list = [];
-      map.set(from, list);
-    }
-    if (!list.includes(to)) list.push(to);
-  };
-  for (const row of rows) {
-    addEdge(parentChildrenOf, row.parent_thread_id, row.thread_id);
-    addEdge(forkChildrenOf, row.fork_source_thread_id, row.thread_id);
-  }
-  for (const list of parentChildrenOf.values()) list.sort();
-  for (const list of forkChildrenOf.values()) list.sort();
-  return { parentChildrenOf, forkChildrenOf };
-}
 
 /**
  * In-memory descendant inspection for dry-run planning over one read snapshot.
@@ -468,6 +438,29 @@ export const areDeletedRunForkAncestorsVerified = Effect.fnUntraced(function* (
   return true;
 });
 
+export const checkCascadedChildren = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  childIds: ReadonlyArray<ThreadId>,
+  now: DateTime.Utc,
+  idleDays: number,
+  includePinned: boolean,
+  holdTables: HoldTablesInfo,
+  verifiedTargets?: VerifiedPruneTargets,
+) {
+  for (const childId of childIds) {
+    if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) {
+      return "unverified" as const;
+    }
+    const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
+      includePinned,
+      expectTopLevel: false,
+      holdTables,
+    });
+    if (!childCheck.eligible) return "blocked" as const;
+  }
+  return "ok" as const;
+});
+
 /**
  * Atomic in-transaction safety verification for removing a top-level thread and its exact cascaded
  * children. Runs inside BEGIN IMMEDIATE so concurrent runs, forks, schedules, or holds cannot slip
@@ -495,20 +488,23 @@ export const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
   if (descendants.blockedByLiveDescendant) return false;
   if (!sameThreadIdSet(descendants.cascadedIds, expectedCascadeIds)) return false;
 
-  for (const childId of descendants.cascadedIds) {
-    if (!(yield* isThreadVerifiedAtSequence(sql, childId, verifiedTargets))) return false;
-    const childCheck = yield* checkSingleThreadEligibility(sql, childId, now, idleDays, {
+  if (
+    (yield* checkCascadedChildren(
+      sql,
+      descendants.cascadedIds,
+      now,
+      idleDays,
       includePinned,
-      expectTopLevel: false,
       holdTables,
-    });
-    if (!childCheck.eligible) return false;
-  }
-
-  const groupIds = [threadId, ...descendants.cascadedIds];
-  if (!(yield* areDeletedRunForkAncestorsVerified(sql, groupIds, verifiedTargets))) {
+      verifiedTargets,
+    )) !== "ok"
+  ) {
     return false;
   }
 
-  return true;
+  return yield* areDeletedRunForkAncestorsVerified(
+    sql,
+    [threadId, ...descendants.cascadedIds],
+    verifiedTargets,
+  );
 });
