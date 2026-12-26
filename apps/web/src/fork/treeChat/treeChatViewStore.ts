@@ -1,7 +1,21 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { TreeNodeId } from "@t3tools/contracts/fork/treeChat";
 import { create } from "zustand";
 
 import type { TreeCardComposerMode } from "./TreeChatCard";
+
+export type TreeChatSubmissionTarget =
+  | { readonly kind: "reply"; readonly nodeId: TreeNodeId }
+  | { readonly kind: "root" };
+
+export interface TreeChatCapturedSubmission {
+  readonly draft: string;
+  readonly quote: string | null;
+  readonly projectId: ProjectId | null;
+  readonly clientRequestId: string;
+}
+
+export const treeChatPendingSubmissions = new Map<string, TreeChatCapturedSubmission>();
 
 export interface TreeChatCameraState {
   readonly x: number;
@@ -145,6 +159,34 @@ export function clearTreeChatComposerQuote(scopeKey: string, nodeId: TreeNodeId)
   });
 }
 
+export function clearTreeChatComposerIfUnchanged(
+  scopeKey: string,
+  target: TreeChatSubmissionTarget,
+  expected: { readonly draft: string; readonly quote: string | null },
+): boolean {
+  let cleared = false;
+  updateScopeState(scopeKey, (current) => {
+    if (target.kind === "reply") {
+      const mode = current.composerByNodeId[target.nodeId];
+      const draft = current.draftByNodeId[target.nodeId] ?? "";
+      if (mode?.kind !== "reply" || mode.quote !== expected.quote || draft !== expected.draft)
+        return current;
+      cleared = true;
+      return {
+        ...current,
+        composerByNodeId: omitRecordKey(current.composerByNodeId, target.nodeId),
+        draftByNodeId: omitRecordKey(current.draftByNodeId, target.nodeId),
+      };
+    }
+    if (current.rootDraft !== expected.draft) return current;
+    cleared = true;
+    return current.rootComposerOpen || current.rootDraft.length > 0
+      ? { ...current, rootComposerOpen: false, rootDraft: "" }
+      : current;
+  });
+  return cleared;
+}
+
 export function closeTreeChatComposer(scopeKey: string, nodeId: TreeNodeId): void {
   updateScopeState(scopeKey, (current) => {
     const composerByNodeId = omitRecordKey(current.composerByNodeId, nodeId);
@@ -200,5 +242,6 @@ export const useTreeChatRootDraft = (scopeKey: string) =>
   useTreeChatViewStore((state) => state.byScope[scopeKey]?.rootDraft ?? "");
 
 export function resetTreeChatViewStore(): void {
+  treeChatPendingSubmissions.clear();
   useTreeChatViewStore.setState({ byScope: {} });
 }
