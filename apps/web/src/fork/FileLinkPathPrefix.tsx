@@ -54,10 +54,12 @@ function PrefixedFileLinkLabel({ prefix, label }: { prefix: string; label: strin
   // box maps the pointer at its edges to the wrong end of the text.
   return (
     <span
+      // Remount on text changes so the ref refits even when the width is unchanged.
+      key={`${prefix}\0${label}`}
       ref={(box) => {
         const text = box?.firstElementChild;
         if (!box || !(text instanceof HTMLElement)) return;
-        if (prefix || label || box.hasAttribute("data-clipped")) scheduleFit(box, text);
+        scheduleFit(box, text);
         return observeResize([box, text], () => scheduleFit(box, text));
       }}
       className="group/file-link-label inline-block max-w-[calc(100%-1.2em)] overflow-x-clip whitespace-nowrap align-bottom data-clipped:before:pl-(--file-link-cut-gap) data-clipped:before:text-muted-foreground data-clipped:before:content-['…']"
