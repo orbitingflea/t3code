@@ -61,11 +61,11 @@ function makeProvider(
 function makePresentation(
   label: string,
   providers: ReadonlyArray<ServerProvider> = [],
-  phase: EnvironmentPresentationWithProviders["connection"]["phase"] = "connected",
+  connection: Partial<EnvironmentPresentationWithProviders["connection"]> = {},
 ): EnvironmentPresentationWithProviders {
   return {
     entry: { target: { _tag: "PrimaryConnectionTarget", label } },
-    connection: { phase },
+    connection: { phase: "connected", ...connection },
     serverConfig: {
       providers,
       usageLimitSources: [],
@@ -216,11 +216,16 @@ describe("selectQuotaForecast", () => {
   it("separates connecting and reconnecting environments from offline ones in emptyText", () => {
     const connectingId = EnvironmentId.make("env-connecting");
     const reconnectingId = EnvironmentId.make("env-reconnecting");
+    const approvalId = EnvironmentId.make("env-approval");
     const offlineId = EnvironmentId.make("env-offline");
     const presentations = new Map([
-      [connectingId, makePresentation("Alpha", [], "connecting")],
-      [reconnectingId, makePresentation("Beta", [], "reconnecting")],
-      [offlineId, makePresentation("Gamma", [], "offline")],
+      [connectingId, makePresentation("Alpha", [], { phase: "connecting" })],
+      [reconnectingId, makePresentation("Beta", [], { phase: "reconnecting" })],
+      [
+        approvalId,
+        makePresentation("Delta", [], { phase: "reconnecting", awaitingApproval: true }),
+      ],
+      [offlineId, makePresentation("Gamma", [], { phase: "offline" })],
     ]);
     const selection = selectQuotaForecast(presentations, DEFAULT_QUOTA_FORECAST_PREFERENCES, {
       envIds: [],
@@ -237,9 +242,10 @@ describe("selectQuotaForecast", () => {
     });
     expect(emptyText).toContain("Connecting to Alpha...");
     expect(emptyText).toContain("Reconnecting to Beta...");
-    expect(emptyText).toContain("Not connected to Gamma.");
+    expect(emptyText).toContain("Not connected to Delta, Gamma.");
     expect(emptyText).not.toContain("Not connected to Alpha");
     expect(emptyText).not.toContain("Not connected to Beta");
+    expect(emptyText).not.toContain("Reconnecting to Delta");
   });
 
   it("keeps small budget axis tick labels distinct", () => {

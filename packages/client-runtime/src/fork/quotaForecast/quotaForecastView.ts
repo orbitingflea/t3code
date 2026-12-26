@@ -358,8 +358,7 @@ function buildBudgetForecastView(
   const { series, nextRefill, totalRemaining, totalReserve } = result;
   const { firstDepletionAtMs } = series;
   const resetsMonthly = budget.refills === undefined;
-  const money = (amount: number, decimals?: number) =>
-    formatBudgetAmount(amount, result.currency, decimals);
+  const money = (value: number, d?: number) => formatBudgetAmount(value, result.currency, d);
   const top = Math.max(
     result.totalCap,
     totalReserve,
@@ -475,9 +474,10 @@ function forecastEmptyText(input: {
   const reconnecting: string[] = [];
   const offline: string[] = [];
   for (const { connection, entry } of input.presentations.values()) {
-    if (connection.phase === "connecting") connecting.push(entry.target.label);
-    else if (connection.phase === "reconnecting") reconnecting.push(entry.target.label);
-    else if (connection.phase !== "connected") offline.push(entry.target.label);
+    const { phase, awaitingApproval } = connection;
+    if (phase === "connecting") connecting.push(entry.target.label);
+    else if (phase === "reconnecting" && !awaitingApproval) reconnecting.push(entry.target.label);
+    else if (phase !== "connected") offline.push(entry.target.label);
   }
   const window = horizon.windowKind === "fiveHour" ? "5-hour" : "weekly";
   return [
