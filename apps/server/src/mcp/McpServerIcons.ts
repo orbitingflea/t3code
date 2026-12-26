@@ -183,6 +183,8 @@ const make = Effect.gen(function* () {
     },
     Effect.scoped,
     Effect.provideService(HttpClient.HttpClient, http),
+    // A redirect would carry the token and configured headers to an address nobody configured.
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     // The address and token are the user's; neither goes into traces.
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),

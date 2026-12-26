@@ -1210,12 +1210,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         readonly serverUrl: string;
         readonly hubUrl: string;
         readonly baseUrl: string;
+        readonly bitbucketUrl: string;
         readonly secret: SettingsSecretValue;
       }) => ({
         providerInstances: {
           [openCode]: {
             driver: ProviderDriverKind.make("opencode"),
             config: { serverUrl: input.serverUrl, serverPassword: input.secret },
+          },
+        },
+        sourceControlHosts: {
+          "bitbucket-data-center": {
+            serverUrl: input.bitbucketUrl,
+            accessToken: input.secret,
           },
         },
         usageLimitSources: {
@@ -1239,19 +1246,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         serverUrl: "http://127.0.0.1:4096",
         hubUrl: "https://hub.test",
         baseUrl: "https://router.test/v1",
+        bitbucketUrl: "https://bitbucket.test/bb",
       };
       const elsewhere = {
         serverUrl: "http://elsewhere.test:4096",
         hubUrl: "https://elsewhere.test",
         baseUrl: "https://elsewhere.test/v1",
+        bitbucketUrl: "https://elsewhere.test/bb",
       };
       const secrets = (settings: ServerSettings) => [
         (settings.providerInstances[openCode]?.config as { serverPassword?: unknown } | undefined)
           ?.serverPassword,
+        settings.sourceControlHosts["bitbucket-data-center"]?.accessToken,
         settings.usageLimitSources[hub]?.managementKey,
         settings.textGenerators[router]?.apiKey,
       ];
-      const kept = (secret: SettingsSecretValue) => [secret, secret, secret];
+      const kept = (secret: SettingsSecretValue) => [secret, secret, secret, secret];
       yield* decodeServerSettingsPatch({
         secretProviders: {
           personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
@@ -1278,16 +1288,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         kept(""),
       );
 
+      // Saving a token before entering the first serverUrl keeps it; clearing serverUrl drops it.
+      yield* service.updateSettings({
+        sourceControlHosts: {
+          "bitbucket-data-center": { serverUrl: "", accessToken: "first-token" },
+        },
+      });
+      const firstUrl = yield* service.updateSettings({
+        sourceControlHosts: { "bitbucket-data-center": { serverUrl: saved.bitbucketUrl } },
+      });
+      assert.equal(
+        firstUrl.sourceControlHosts["bitbucket-data-center"]?.accessToken,
+        "first-token",
+      );
+      const clearedUrl = yield* service.updateSettings({
+        sourceControlHosts: { "bitbucket-data-center": { serverUrl: "" } },
+      });
+      assert.equal(clearedUrl.sourceControlHosts["bitbucket-data-center"]?.accessToken, "");
+
+      // The settings form sends only changed fields, omitting accessToken when serverUrl changes.
+      yield* service.updateSettings({
+        sourceControlHosts: {
+          "bitbucket-data-center": { serverUrl: saved.bitbucketUrl, accessToken: "saved-fixture" },
+        },
+      });
+      const movedLiteral = yield* service.updateSettings({
+        sourceControlHosts: { "bitbucket-data-center": { serverUrl: elsewhere.bitbucketUrl } },
+      });
+      assert.equal(movedLiteral.sourceControlHosts["bitbucket-data-center"]?.accessToken, "");
+
+      yield* service.updateSettings({
+        sourceControlHosts: {
+          "bitbucket-data-center": { serverUrl: saved.bitbucketUrl, accessToken: reference },
+        },
+      });
+      const movedReference = yield* service.updateSettings({
+        sourceControlHosts: { "bitbucket-data-center": { serverUrl: elsewhere.bitbucketUrl } },
+      });
+      assert.equal(movedReference.sourceControlHosts["bitbucket-data-center"]?.accessToken, "");
+
       const sameAddress = [
         {
           serverUrl: "http://127.0.0.1:4096/",
           hubUrl: "https://hub.test//",
           baseUrl: "https://router.test/v1/",
+          bitbucketUrl: "https://bitbucket.test/bb/",
         },
         {
           serverUrl: "HTTP://127.0.0.1:4096",
           hubUrl: "https://HUB.test:443",
           baseUrl: "https://Router.test/v1//",
+          bitbucketUrl: "https://Bitbucket.test:443/bb//",
         },
       ];
       const otherAddress = [
@@ -1295,21 +1346,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           serverUrl: "http://127.0.0.1:4097",
           hubUrl: "https://hub.test:8443",
           baseUrl: "https://router.test:8443/v1",
+          bitbucketUrl: "https://bitbucket.test:8443/bb",
         },
         {
           serverUrl: "https://127.0.0.1:4096",
           hubUrl: "http://hub.test",
           baseUrl: "http://router.test/v1",
+          bitbucketUrl: "http://bitbucket.test/bb",
         },
         {
           serverUrl: "http://127.0.0.1:4096/api",
           hubUrl: "https://hub.test/api/",
           baseUrl: "https://router.test/V1",
+          bitbucketUrl: "https://bitbucket.test/BB",
         },
         {
           serverUrl: "http://127.0.0.1:4096/?team=a",
           hubUrl: "https://hub.test?team=a",
           baseUrl: "https://router.test/v1/v1/",
+          bitbucketUrl: "https://bitbucket.test/bb/extra",
         },
       ];
       for (const [addresses, expected] of [
