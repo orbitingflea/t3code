@@ -18,7 +18,7 @@ Options:
   --host <hostname>        Remote SSH hostname or IP address (or pass [user@]host[:port])
   --user <username>        SSH login username on the remote host
   --alias <name>           SSH Host alias to write (defaults to derived host name)
-  --port <number>          SSH port (omitted from config when 22)
+  --port <number>          SSH port (written explicitly, or 22 when overriding an existing Host)
   --identity-file <path>   SSH private key path (also sets IdentitiesOnly yes)
   --proxy-jump <spec>      SSH ProxyJump bastion host
   --proxy-command <cmd>    SSH ProxyCommand (for example, a tunnel helper)
@@ -378,6 +378,14 @@ fi
 start_marker="$(managed_block_start_marker "$alias_name")"
 end_marker="$(managed_block_end_marker "$alias_name")"
 
+unmanaged_exists=0
+if has_unmanaged_host_alias "$ssh_config" "$alias_name"; then
+  unmanaged_exists=1
+fi
+if [ "$dry_run" -ne 1 ] && [ "$force" -ne 1 ] && [ "$unmanaged_exists" -eq 1 ]; then
+  die "An unmanaged 'Host ${alias_name}' entry already exists in ${ssh_config}. Pick another --alias or pass --force."
+fi
+
 block_file="$(mktemp)"
 out_file="$(mktemp)"
 cleanup() {
@@ -392,8 +400,10 @@ trap cleanup EXIT
   if [ -n "$user" ]; then
     printf '  User %s\n' "$user"
   fi
-  if [ -n "$port" ] && [ "$port" -ne 22 ]; then
+  if [ -n "$port" ]; then
     printf '  Port %s\n' "$port"
+  elif [ "$unmanaged_exists" -eq 1 ]; then
+    printf '  Port 22\n'
   fi
   if [ -n "$identity_file" ]; then
     printf '  IdentityFile "%s"\n' "$identity_file"
@@ -414,14 +424,6 @@ if [ "$dry_run" -eq 1 ]; then
   printf 'Dry run: would update %s with:\n\n' "$ssh_config"
   cat "$block_file"
   exit 0
-fi
-
-unmanaged_exists=0
-if has_unmanaged_host_alias "$ssh_config" "$alias_name"; then
-  unmanaged_exists=1
-fi
-if [ "$force" -ne 1 ] && [ "$unmanaged_exists" -eq 1 ]; then
-  die "An unmanaged 'Host ${alias_name}' entry already exists in ${ssh_config}. Pick another --alias or pass --force."
 fi
 
 if [ -f "$ssh_config" ]; then
