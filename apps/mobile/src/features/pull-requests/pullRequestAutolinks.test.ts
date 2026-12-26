@@ -37,5 +37,15 @@ describe("nativePullRequestMarkdown", () => {
     );
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
+
+    const nonAlias = nativePullRequestMarkdown("\uFEFFAt 12:34:56 https://x.dev:8000", null, true);
+    expect(nonAlias.markdown).toBe("At 12:34:56 https://x.dev:8000");
+    expect(nonAlias.sourceOffset(0)).toBe(1);
+
+    const overlapping = nativePullRequestMarkdown("See :bogus:tada: end", null, true);
+    expect(overlapping.markdown).toBe("See :bogus🎉 end");
+    expect(overlapping.sourceOffset(overlapping.markdown.indexOf("end"))).toBe(
+      "See :bogus:tada: end".indexOf("end"),
+    );
   });
 });
