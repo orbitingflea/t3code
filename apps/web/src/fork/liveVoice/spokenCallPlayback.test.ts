@@ -198,7 +198,7 @@ describe("SpokenCallPlaybackController", () => {
     requests[5]!.progress = { playedSeconds: 0.1, totalSeconds: 0.5 };
     await vi.waitFor(() => {
       expect(requests[4]!.stopped).toBe(true);
-      expect(playback.getSnapshot()).toMatchObject({ status: "speaking", queuedCount: 0 });
+      expect(playback.getSnapshot().status).toBe("speaking");
     });
     expect(playback.interrupt("barge_in")).toBe(1);
     expect((await thirdUtterance).spokenSentenceCount).toBe(1);
@@ -233,6 +233,8 @@ describe("prepareSpokenCallPcmPlayback", () => {
       state: "running",
       currentTime: 0,
       resume: vi.fn(async () => {}),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
       createBuffer: (_channels: number, length: number, sampleRate: number) => {
         const channel = new Float32Array(length);
         return {

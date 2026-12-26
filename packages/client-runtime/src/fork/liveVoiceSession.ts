@@ -16,7 +16,6 @@ import {
   LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS,
   LiveVoiceStateMachine,
   type LiveVoiceSegmenterAction,
-  type LiveVoiceSegmenterConfig,
 } from "./liveVoiceStateMachine.ts";
 import type { SpokenCallBridge } from "./spokenCallBridge.ts";
 import type {
@@ -155,9 +154,6 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
     }) => void;
     readonly onCancel: (event: { readonly utteranceId: SpokenCallUtteranceId }) => void;
   }) => SpokenCallBridge;
-  readonly bargeInMinSpeechMs?: number | undefined;
-  readonly micGateTailMs?: number | undefined;
-  readonly segmenterConfig?: Partial<LiveVoiceSegmenterConfig> | undefined;
 }
 
 const IDLE_SNAPSHOT: LiveVoiceSessionSnapshot<never> = {
@@ -332,11 +328,9 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       ]);
       abort.signal.throwIfAborted();
 
-      const bargeInThresholdMs = this.deps.bargeInMinSpeechMs ?? LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS;
       const fsm = new LiveVoiceStateMachine({
         utteranceIdPrefix: `lv_${this.deps.randomUUID().slice(0, 8)}`,
-        ...this.deps.segmenterConfig,
-        earlyChunkEnabled: this.earlyChunkEnabled(prepareResult),
+        earlyChunkEnabled: prepareResult?.earlyChunkSupported === true,
       });
       const vadClient = await this.deps.createVadClient({
         modelBytes,
@@ -348,7 +342,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
               this.mode === "spoken" &&
               this.assistantPlayback !== "idle" &&
               !this.micGatedForPlayback &&
-              fsm.getSnapshot().continuousVoicedMs >= bargeInThresholdMs
+              fsm.getSnapshot().continuousVoicedMs >= LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS
             ) {
               this.stopAssistantPlayback("barge_in");
               fsm.keepUtterance();
@@ -510,12 +504,6 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     await this.pendingMove;
   }
 
-  private earlyChunkEnabled(
-    prepared: { readonly earlyChunkSupported?: boolean | undefined } | void,
-  ): boolean {
-    return this.deps.segmenterConfig?.earlyChunkEnabled ?? prepared?.earlyChunkSupported === true;
-  }
-
   private prepareEnvironment(
     environmentId: EnvironmentId,
     fsm: LiveVoiceStateMachine,
@@ -527,10 +515,10 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
       generation === this.sessionGeneration &&
       this.fsm === fsm &&
       this.target?.environmentId === environmentId;
-    fsm.setEarlyChunkEnabled(this.earlyChunkEnabled());
+    fsm.setEarlyChunkEnabled(false);
     void this.deps.prepareEndpoint(environmentId, signal).then(
       (prepared) => {
-        if (isCurrent()) fsm.setEarlyChunkEnabled(this.earlyChunkEnabled(prepared));
+        if (isCurrent()) fsm.setEarlyChunkEnabled(prepared?.earlyChunkSupported === true);
       },
       (error) => {
         if (!isCurrent()) return;
@@ -560,8 +548,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   notifySpeechSettingsChanged(): void {
     if (this.mode !== "spoken" || !this.target) return;
     this.playback?.notifySettingsChanged();
-    const generation = this.sessionGeneration;
-    this.updatePlaybackMicGate(generation, false);
+    this.updatePlaybackMicGate(this.sessionGeneration);
   }
 
   toggleMute(): void {
@@ -571,18 +558,17 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     const { muted } = fsm.getSnapshot();
     this.abortPauseCheck();
     if (fsm.isPendingMute()) {
-      if (muted) fsm.setMuted(false);
+      if (muted) fsm.unmute();
       else fsm.beginMute();
       this.syncActiveSnapshot(generation);
       return;
     }
     if (muted) {
-      const actions = fsm.setMuted(false);
+      fsm.unmute();
       this.vadClient?.reset();
       if (!this.micGatedForPlayback) {
         this.capture?.start();
       }
-      this.handleActions(actions, generation);
       this.syncActiveSnapshot(generation);
       return;
     }
@@ -734,13 +720,13 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     if (generation !== this.sessionGeneration) return;
     this.assistantPlayback = playbackSnapshot.status;
     this.assistantUsesSystemVoice = playbackSnapshot.usesSystemVoice;
-    this.updatePlaybackMicGate(generation, false);
+    this.updatePlaybackMicGate(generation);
     if (this.fsm && this.target) {
       this.syncActiveSnapshot(generation);
     }
   }
 
-  private updatePlaybackMicGate(generation: number, immediateRelease: boolean): void {
+  private updatePlaybackMicGate(generation: number): void {
     if (generation !== this.sessionGeneration) return;
     const fsmPhase = this.fsm?.getSnapshot().phase;
     const userMidUtterance = fsmPhase === "speaking" || fsmPhase === "checking_pause";
@@ -768,22 +754,12 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
     if (!this.micGatedForPlayback) return;
 
-    if (immediateRelease) {
-      this.releaseMicGateNow(generation);
-      return;
-    }
-
     this.clearMicGateResumeTimer();
-    const tailMs = this.deps.micGateTailMs ?? PLAYBACK_MIC_GATE_TAIL_MS;
-    if (tailMs <= 0) {
-      this.releaseMicGateNow(generation);
-      return;
-    }
     // oxlint-disable-next-line effecttsgo/global-timers -- the controller runs outside Effect
     this.micGateResumeTimer = setTimeout(() => {
       this.micGateResumeTimer = null;
       this.releaseMicGateNow(generation);
-    }, tailMs);
+    }, PLAYBACK_MIC_GATE_TAIL_MS);
   }
 
   private releaseMicGateNow(generation: number): void {
@@ -1035,7 +1011,7 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
 
   private syncActiveSnapshot(generation: number): void {
     if (generation !== this.sessionGeneration || !this.fsm || !this.target) return;
-    this.updatePlaybackMicGate(generation, false);
+    this.updatePlaybackMicGate(generation);
     this.spokenCallBridge?.setUserSpeaking(this.isUserBusyForSpokenCall());
     const seg = this.fsm.getSnapshot();
     const phase: LiveVoiceSessionPhase = seg.muted

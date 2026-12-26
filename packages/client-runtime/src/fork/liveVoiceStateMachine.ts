@@ -63,12 +63,8 @@ export interface LiveVoiceSegmenterSnapshot {
   readonly muted: boolean;
   readonly phase: LiveVoiceSegmenterPhase;
   readonly hasBufferedSpeech: boolean;
-  readonly hasDispatchedEarlyChunk: boolean;
   readonly activeUtteranceId: string | null;
-  readonly utteranceDurationMs: number;
-  readonly voicedDurationMs: number;
   readonly continuousVoicedMs: number;
-  readonly trailingSilenceMs: number;
   readonly pendingCheckId: number | null;
 }
 
@@ -77,7 +73,6 @@ export type LiveVoiceSegmenterAction =
       readonly type: "check_turn_endpoint";
       readonly checkId: number;
       readonly trailingPcm: Float32Array;
-      readonly utteranceDurationMs: number;
     }
   | {
       readonly type: "send";
@@ -238,25 +233,14 @@ export class LiveVoiceStateMachine {
       hasBufferedSpeech:
         (this.phase === "speaking" || this.phase === "checking_pause") &&
         this.voicedSamples >= this.utteranceMinSpeechSamples,
-      hasDispatchedEarlyChunk: this.activeUtteranceId !== null,
       activeUtteranceId: this.activeUtteranceId,
-      utteranceDurationMs: samplesToMs(this.elapsedUtteranceSamples(), this.config.sampleRate),
-      voicedDurationMs: samplesToMs(this.voicedSamples, this.config.sampleRate),
       continuousVoicedMs: samplesToMs(this.continuousVoicedSamples, this.config.sampleRate),
-      trailingSilenceMs: samplesToMs(this.trailingSilenceSamples, this.config.sampleRate),
       pendingCheckId: this.pendingCheckId,
     };
   }
 
   isPendingMute(): boolean {
     return this.pendingMute !== null;
-  }
-
-  reset(): void {
-    this.pendingMute = null;
-    this.clearUtterance();
-    this.clearPreRoll();
-    this.phase = "listening";
   }
 
   pushFrame(
@@ -364,7 +348,6 @@ export class LiveVoiceStateMachine {
           this.smartTurnSamples,
           this.smartTurnWindowSamples,
         ),
-        utteranceDurationMs: samplesToMs(this.elapsedUtteranceSamples(), this.config.sampleRate),
       });
       return actions;
     }
@@ -413,21 +396,10 @@ export class LiveVoiceStateMachine {
     return actions;
   }
 
-  setMuted(muted: boolean): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (muted) {
-      this.pendingMute = null;
-      if (this.phase === "muted") {
-        return [];
-      }
-      const actions = this.finalizeOrDiscard("mute");
-      this.clearPreRoll();
-      this.phase = "muted";
-      return actions;
-    }
-
+  unmute(): void {
     if (this.pendingMute !== null) {
       this.pendingMute = "unmute";
-      return [];
+      return;
     }
 
     if (this.phase === "muted") {
@@ -435,7 +407,6 @@ export class LiveVoiceStateMachine {
       this.clearPreRoll();
       this.phase = "listening";
     }
-    return [];
   }
 
   setEarlyChunkEnabled(enabled: boolean): void {
