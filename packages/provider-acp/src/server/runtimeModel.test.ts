@@ -4,6 +4,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
   applyAcpAgentTerminalUpdate,
+  applyAcpAgentTerminalUpdateWithDelta,
   acpContentBlockDisplayText,
   extractMcpToolCallIdentity,
   mergeToolCallState,
@@ -961,6 +962,53 @@ describe("AcpRuntimeModel", () => {
       outputBytes: 23,
       exitStatus: { exitCode: 0 },
     });
+  });
+
+  it("reports decoded output deltas for split UTF-8 chunks, snapshot replacements, and exit flushes", () => {
+    const euro = Buffer.from("€", "utf8");
+    const first = applyAcpAgentTerminalUpdateWithDelta(undefined, {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "terminal-utf8",
+      data: Buffer.concat([Buffer.from("cost="), euro.subarray(0, 1)]).toString("base64"),
+    });
+    expect(first.outputDelta).toEqual({ chunk: "cost=" });
+
+    const middle = applyAcpAgentTerminalUpdateWithDelta(first.state, {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "terminal-utf8",
+      data: euro.subarray(1, 2).toString("base64"),
+    });
+    expect(middle.outputDelta).toBeUndefined();
+
+    const completedChar = applyAcpAgentTerminalUpdateWithDelta(middle.state, {
+      sessionUpdate: "terminal_output_chunk",
+      terminalId: "terminal-utf8",
+      data: Buffer.concat([euro.subarray(2), Buffer.from([0xf0, 0x9f])]).toString("base64"),
+    });
+    expect(completedChar.outputDelta).toEqual({ chunk: "€" });
+
+    const exited = applyAcpAgentTerminalUpdateWithDelta(completedChar.state, {
+      sessionUpdate: "terminal_update",
+      terminalId: "terminal-utf8",
+      exitStatus: { exitCode: 0 },
+    });
+    expect(exited.outputDelta).toEqual({ chunk: "\ufffd" });
+    expect(exited.state.output).toBe("cost=€\ufffd");
+
+    const replaced = applyAcpAgentTerminalUpdateWithDelta(exited.state, {
+      sessionUpdate: "terminal_update",
+      terminalId: "terminal-utf8",
+      output: { data: Buffer.from("snapshot\n").toString("base64") },
+    });
+    expect(replaced.outputDelta).toEqual({ chunk: "snapshot\n", replace: true });
+
+    const cleared = applyAcpAgentTerminalUpdateWithDelta(replaced.state, {
+      sessionUpdate: "terminal_update",
+      terminalId: "terminal-utf8",
+      output: null,
+    });
+    expect(cleared.outputDelta).toBeUndefined();
+    expect(cleared.state.output).toBe("");
   });
 
   it("ignores terminal output frames outside the Base64 alphabet", () => {
