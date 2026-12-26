@@ -361,7 +361,9 @@ export const forgeEnvironmentsAtom = Atom.make((get): ReadonlyArray<ForgeEnviron
         environmentId,
         label: presentation.entry.target.label,
         connected: presentation.connection.phase === "connected",
-        connecting: presentation.connection.phase === "connecting",
+        connecting:
+          presentation.connection.phase === "connecting" ||
+          presentation.connection.phase === "reconnecting",
         pullRequests: capabilities?.pullRequests === true,
         pullRequestChecks: capabilities?.pullRequestChecks === true,
         issues: capabilities?.issues === true,

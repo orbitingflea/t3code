@@ -322,7 +322,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
     ({ environment, snapshot, error }) =>
       (!environment.connected && !environment.connecting) || snapshot !== null || error !== null,
   );
-  const hasConnected = environments.some((environment) => environment.connected);
+  const hasSnapshot = sections.some(({ snapshot }) => snapshot !== null);
   const hasError = sections.some(({ snapshot, error }) => snapshot === null && error !== null);
   const opening =
     TAB_ORDER.find((candidate) =>
@@ -350,9 +350,9 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
       {withRuns.length === 0 && settled && !hasError ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"
-          title={hasConnected ? m(msg("No workflow runs yet")) : m(msg("No environment connected"))}
+          title={hasSnapshot ? m(msg("No workflow runs yet")) : m(msg("No environment connected"))}
           detail={
-            hasConnected
+            hasSnapshot
               ? m(
                   msg(
                     "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
