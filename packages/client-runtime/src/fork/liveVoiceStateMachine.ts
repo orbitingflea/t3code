@@ -93,19 +93,14 @@ function msToSamples(ms: number, sampleRate: number): number {
 }
 
 function samplesToMs(samples: number, sampleRate: number): number {
-  if (sampleRate <= 0 || samples <= 0) {
-    return 0;
-  }
-  return Math.round((samples / sampleRate) * 1000);
+  return sampleRate > 0 && samples > 0 ? Math.round((samples / sampleRate) * 1000) : 0;
 }
 
 function flattenPrefix(chunks: ReadonlyArray<Float32Array>, sampleCount: number): Float32Array {
   const out = new Float32Array(sampleCount);
   let offset = 0;
   for (const chunk of chunks) {
-    if (offset >= sampleCount) {
-      break;
-    }
+    if (offset >= sampleCount) break;
     const take = Math.min(chunk.length, sampleCount - offset);
     out.set(take === chunk.length ? chunk : chunk.subarray(0, take), offset);
     offset += take;
@@ -253,12 +248,12 @@ export class LiveVoiceStateMachine {
 
     const probability = Number.isFinite(speechProbability) ? speechProbability : 0;
     const frame = samples.slice();
+    const isVoiced =
+      probability >=
+      (this.inVoicedRun ? this.config.speechEndThreshold : this.config.speechStartThreshold);
 
     if (this.phase === "listening") {
-      const threshold = this.inVoicedRun
-        ? this.config.speechEndThreshold
-        : this.config.speechStartThreshold;
-      if (probability < threshold) {
+      if (!isVoiced) {
         this.inVoicedRun = false;
         this.appendPreRoll(frame);
         return [];
@@ -269,23 +264,14 @@ export class LiveVoiceStateMachine {
       this.resetSmartTurnTail(this.utteranceChunks);
       this.voicedSamples = frame.length;
       this.continuousVoicedSamples = frame.length;
-      this.trailingSilenceSamples = 0;
       this.inVoicedRun = true;
-      this.checkedCurrentPause = false;
-      this.activeUtteranceId = null;
-      this.pendingCheckId = null;
       this.clearPreRoll();
       this.phase = "speaking";
 
-      if (this.totalUtteranceSamples >= this.maxUtteranceSamples) {
-        return this.finalizeMaxDuration();
-      }
-      return [];
+      return this.totalUtteranceSamples >= this.maxUtteranceSamples
+        ? this.finalizeMaxDuration()
+        : [];
     }
-
-    const isVoiced = this.inVoicedRun
-      ? probability >= this.config.speechEndThreshold
-      : probability >= this.config.speechStartThreshold;
 
     const actions: LiveVoiceSegmenterAction[] = [];
     if (this.shouldEmitEarlyChunk(isVoiced)) {
@@ -314,7 +300,7 @@ export class LiveVoiceStateMachine {
       }
     }
 
-    if (this.elapsedUtteranceSamples() >= this.maxUtteranceSamples) {
+    if (this.emittedUtteranceSamples + this.totalUtteranceSamples >= this.maxUtteranceSamples) {
       actions.push(...this.finalizeMaxDuration());
       return actions;
     }
@@ -359,35 +345,23 @@ export class LiveVoiceStateMachine {
     checkId: number,
     outcome: { readonly kind: "result"; readonly complete: boolean } | { readonly kind: "error" },
   ): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (this.phase !== "checking_pause" || this.pendingCheckId !== checkId) {
-      return [];
-    }
-
+    if (this.phase !== "checking_pause" || this.pendingCheckId !== checkId) return [];
     this.pendingCheckId = null;
     if (outcome.kind === "result" && outcome.complete) {
       return this.finalizeOrDiscard("turn_complete");
     }
-
     this.phase = "speaking";
     return [];
   }
 
   beginMute(): void {
-    if (this.pendingMute !== null) {
-      this.pendingMute = "mute";
-      return;
-    }
-    if (this.phase === "muted") {
-      return;
-    }
+    if (this.pendingMute === null && this.phase === "muted") return;
     this.pendingMute = "mute";
     this.pendingCheckId = null;
   }
 
   finishMute(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (this.pendingMute === null) {
-      return [];
-    }
+    if (this.pendingMute === null) return [];
     const nextPhase: LiveVoiceSegmenterPhase = this.pendingMute === "mute" ? "muted" : "listening";
     this.pendingMute = null;
     const actions = this.finalizeOrDiscard("mute");
@@ -401,7 +375,6 @@ export class LiveVoiceStateMachine {
       this.pendingMute = "unmute";
       return;
     }
-
     if (this.phase === "muted") {
       this.clearUtterance();
       this.clearPreRoll();
@@ -435,23 +408,21 @@ export class LiveVoiceStateMachine {
   }
 
   cancelToDraft(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    if (this.phase !== "speaking" && this.phase !== "checking_pause") {
-      return [];
-    }
-    if (this.voicedSamples < this.utteranceMinSpeechSamples) {
-      this.clearUtterance();
-      this.phase = "listening";
-      return [];
-    }
-
-    const { pcm, durationMs } = this.extractTrimmedUtterance();
+    if (this.phase !== "speaking" && this.phase !== "checking_pause") return [];
+    const action =
+      this.voicedSamples >= this.utteranceMinSpeechSamples
+        ? ({ type: "draft", ...this.extractTrimmedUtterance() } as const)
+        : null;
     this.clearUtterance();
     this.phase = "listening";
-    return [{ type: "draft", pcm, durationMs }];
+    return action === null ? [] : [action];
   }
 
   private finalizeMaxDuration(): ReadonlyArray<LiveVoiceSegmenterAction> {
-    const overflowSamples = Math.max(0, this.elapsedUtteranceSamples() - this.maxUtteranceSamples);
+    const overflowSamples = Math.max(
+      0,
+      this.emittedUtteranceSamples + this.totalUtteranceSamples - this.maxUtteranceSamples,
+    );
     const overflowPcm =
       overflowSamples > 0
         ? sliceTail(this.utteranceChunks, this.totalUtteranceSamples, overflowSamples)
@@ -473,20 +444,18 @@ export class LiveVoiceStateMachine {
   }
 
   private shouldEmitEarlyChunk(isVoiced: boolean): boolean {
-    if (!this.earlyChunkEnabled || this.pendingMute !== null || !isVoiced) {
-      return false;
-    }
-    if (this.trailingSilenceSamples < this.earlyChunkMinPauseSamples) {
-      return false;
-    }
-    if (this.voicedSamples < this.earlyChunkMinSpeechSamples) {
-      return false;
-    }
     const minUtteranceSamples =
       this.activeUtteranceId !== null
         ? this.earlyChunkNextMinUtteranceSamples
         : this.earlyChunkFirstMinUtteranceSamples;
-    return this.totalUtteranceSamples >= minUtteranceSamples;
+    return (
+      this.earlyChunkEnabled &&
+      this.pendingMute === null &&
+      isVoiced &&
+      this.trailingSilenceSamples >= this.earlyChunkMinPauseSamples &&
+      this.voicedSamples >= this.earlyChunkMinSpeechSamples &&
+      this.totalUtteranceSamples >= minUtteranceSamples
+    );
   }
 
   private emitEarlyChunk(): LiveVoiceSegmenterAction {
@@ -527,49 +496,28 @@ export class LiveVoiceStateMachine {
     const utteranceId = this.activeUtteranceId;
     const isActive = this.phase === "speaking" || this.phase === "checking_pause";
     const hasSpokenTail = this.voicedSamples >= this.utteranceMinSpeechSamples;
-    const preserveTail = reason === "turn_complete" || reason === "silence_fallback";
-    if (!isActive || (utteranceId === null && !hasSpokenTail)) {
-      if (preserveTail) {
-        this.preserveSilencePreRoll();
-      }
-      this.clearUtterance();
-      this.phase = "listening";
-      return [];
-    }
-
-    if (utteranceId !== null && !hasSpokenTail) {
-      if (preserveTail) {
-        this.preserveSilencePreRoll();
-      }
-      this.clearUtterance();
-      this.phase = "listening";
-      return [
-        {
-          type: "send",
-          reason,
-          chunkRole: "final",
-          utteranceId,
-          pcm: null,
-          durationMs: 0,
-        },
-      ];
-    }
-
-    const { pcm, durationMs } = this.extractTrimmedUtterance();
-    if (preserveTail) {
-      this.preserveSilencePreRoll();
-    }
-    this.clearUtterance();
-    this.phase = "listening";
-    return [
-      {
+    let action: LiveVoiceSegmenterAction | null = null;
+    if (isActive && hasSpokenTail) {
+      action = {
         type: "send",
         reason,
         ...(utteranceId === null ? {} : { chunkRole: "final" as const, utteranceId }),
-        pcm,
-        durationMs,
-      },
-    ];
+        ...this.extractTrimmedUtterance(),
+      };
+    } else if (isActive && utteranceId !== null) {
+      action = {
+        type: "send",
+        reason,
+        chunkRole: "final",
+        utteranceId,
+        pcm: null,
+        durationMs: 0,
+      };
+    }
+    if (reason === "turn_complete" || reason === "silence_fallback") this.preserveSilencePreRoll();
+    this.clearUtterance();
+    this.phase = "listening";
+    return action === null ? [] : [action];
   }
 
   private extractTrimmedUtterance(): { readonly pcm: Float32Array; readonly durationMs: number } {
@@ -607,9 +555,7 @@ export class LiveVoiceStateMachine {
   private resetSmartTurnTail(chunks: ReadonlyArray<Float32Array>): void {
     this.smartTurnChunks = [];
     this.smartTurnSamples = 0;
-    for (const chunk of chunks) {
-      this.appendSmartTurnTail(chunk);
-    }
+    for (const chunk of chunks) this.appendSmartTurnTail(chunk);
   }
 
   private appendSmartTurnTail(frame: Float32Array): void {
@@ -624,10 +570,6 @@ export class LiveVoiceStateMachine {
   private clearPreRoll(): void {
     this.preRollChunks = [];
     this.preRollSamples = 0;
-  }
-
-  private elapsedUtteranceSamples(): number {
-    return this.emittedUtteranceSamples + this.totalUtteranceSamples;
   }
 
   private clearUtterance(): void {

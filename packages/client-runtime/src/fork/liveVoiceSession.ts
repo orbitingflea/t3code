@@ -1,31 +1,27 @@
-import { type EnvironmentId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  LiveVoiceChunkRole,
-  LiveVoiceReplyMode,
-} from "@t3tools/contracts/fork/voiceTurnEndpoint";
-import type {
-  SpokenCallInterruptReason,
-  SpokenCallUtteranceId,
-} from "@t3tools/contracts/fork/spokenCall";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type { SpokenCallInterruptReason } from "@t3tools/contracts/fork/spokenCall";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { type M, msg, mSource } from "gt-i18n";
 
-import { scopedThreadKey, scopeThreadRef } from "../environment/index.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
+import { LiveVoiceSpokenCall, type LiveVoiceSpokenCallDeps } from "./liveVoiceSpokenCall.ts";
+import { LiveVoiceStateMachine, type LiveVoiceSegmenterAction } from "./liveVoiceStateMachine.ts";
 import {
-  LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS,
-  LiveVoiceStateMachine,
-  type LiveVoiceSegmenterAction,
-} from "./liveVoiceStateMachine.ts";
-import type { SpokenCallBridge } from "./spokenCallBridge.ts";
-import type {
-  SpokenCallPlaybackController,
-  SpokenCallPlaybackSnapshot,
-  SpokenCallPlaybackStatus,
-} from "./spokenCallPlayback.ts";
+  isLiveVoiceActive,
+  isLiveVoiceActiveIn,
+  LiveVoiceTargetTracker,
+  type LiveVoiceTargetTrackerDeps,
+  matchesLiveVoiceTarget,
+  type LiveVoiceTarget,
+} from "./liveVoiceTargetTracker.ts";
+import { LiveVoiceTurnQueue, type LiveVoiceTurnQueueDeps } from "./liveVoiceTurnQueue.ts";
+import type { SpokenCallPlaybackStatus } from "./spokenCallPlayback.ts";
+
+export { isLiveVoiceActiveIn, matchesLiveVoiceTarget, type LiveVoiceTarget };
 
 const VOICE_LEVEL_HISTORY = 512;
-const PLAYBACK_MIC_GATE_TAIL_MS = 150;
+
 export type LiveVoiceSessionPhase =
   | "idle"
   | "preparing"
@@ -35,14 +31,6 @@ export type LiveVoiceSessionPhase =
   | "sending"
   | "muted"
   | "error";
-
-/** The thread a live session talks to. Clients add what they need to send and draft there. */
-export interface LiveVoiceTarget {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly ownerKey: string;
-  readonly label: string;
-}
 
 export interface LiveVoiceFrame {
   readonly pcm: Float32Array;
@@ -85,12 +73,11 @@ export interface LiveVoiceSessionStartOptions {
   readonly mode?: LiveVoiceReplyMode | undefined;
 }
 
-export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoiceTarget> {
-  readonly randomUUID: () => string;
-  readonly prepareEndpoint: (
-    environmentId: EnvironmentId,
-    signal: AbortSignal,
-  ) => Promise<{ readonly earlyChunkSupported?: boolean | undefined } | void>;
+export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoiceTarget>
+  extends
+    LiveVoiceSpokenCallDeps<Target>,
+    LiveVoiceTurnQueueDeps<Target>,
+    LiveVoiceTargetTrackerDeps {
   readonly fetchVadModel: (
     environmentId: EnvironmentId,
     signal: AbortSignal,
@@ -112,48 +99,12 @@ export interface LiveVoiceSessionDeps<Target extends LiveVoiceTarget = LiveVoice
     readonly onLevel: (level: number) => void;
     readonly onError: (failure: { readonly message: string }) => void;
   }) => Promise<LiveVoiceCapture>;
-  readonly dispatchVoiceTurn: (input: {
-    readonly target: Target;
-    readonly messageId: MessageId;
-    readonly wav: Uint8Array<ArrayBuffer> | null;
-    readonly selectedText: string | undefined;
-    readonly replyMode?: LiveVoiceReplyMode | undefined;
-    readonly chunkRole?: LiveVoiceChunkRole | undefined;
-    readonly utteranceId?: string | undefined;
-    readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
-  }) => Promise<void>;
-  readonly attachUtteranceToDraft: (
-    target: Target,
-    wav: Uint8Array<ArrayBuffer>,
-  ) => Promise<void> | void;
-  readonly readSelectedText: (ownerKey: string, target?: Target) => string | undefined;
   readonly claimMicrophone: (
     owner: LiveVoiceMicrophoneOwner,
   ) => (() => void) | Promise<(() => void) | null>;
   readonly notifyError: (message: string) => void;
   /** Puts the session's own errors in the app's language. */
   readonly translate?: M;
-  readonly stopManualReadAloud?: () => void;
-  readonly readPauseMicWhileSpeaking?: () => boolean;
-  /** The system voice plays where echo cancellation hears it, so the user can talk over it. */
-  readonly systemVoiceEchoCancelled?: boolean;
-  readonly createSpokenPlayback?: (input: {
-    readonly environmentId: EnvironmentId;
-    readonly onStateChange: (snapshot: SpokenCallPlaybackSnapshot) => void;
-    readonly onError: (message: string) => void;
-  }) => Pick<
-    SpokenCallPlaybackController,
-    "playUtterance" | "interrupt" | "notifySettingsChanged" | "dispose"
-  >;
-  readonly connectSpokenCall?: (input: {
-    readonly target: Target;
-    readonly onPlay: (event: {
-      readonly utteranceId: SpokenCallUtteranceId;
-      readonly text: string;
-      readonly sentences: ReadonlyArray<string>;
-    }) => void;
-    readonly onCancel: (event: { readonly utteranceId: SpokenCallUtteranceId }) => void;
-  }) => SpokenCallBridge;
 }
 
 const IDLE_SNAPSHOT: LiveVoiceSessionSnapshot<never> = {
@@ -167,32 +118,13 @@ const IDLE_SNAPSHOT: LiveVoiceSessionSnapshot<never> = {
   error: null,
 };
 
-export function matchesLiveVoiceTarget(
-  target: LiveVoiceTarget | null,
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-): boolean {
-  return (
-    target !== null &&
-    threadId !== null &&
-    target.environmentId === environmentId &&
-    target.threadId === threadId
-  );
+function subscribeSet(set: Set<() => void>, listener: () => void): () => void {
+  set.add(listener);
+  return () => set.delete(listener);
 }
 
-/** Whether a conversation is on, from the first tap until the user hangs up or it fails. */
-function isLiveVoiceActive(snapshot: LiveVoiceSessionSnapshot): boolean {
-  return snapshot.phase !== "idle" && snapshot.phase !== "error" && !snapshot.hangingUp;
-}
-
-export function isLiveVoiceActiveIn(
-  snapshot: LiveVoiceSessionSnapshot,
-  environmentId: EnvironmentId,
-  threadId: ThreadId | null,
-): boolean {
-  return (
-    isLiveVoiceActive(snapshot) && matchesLiveVoiceTarget(snapshot.target, environmentId, threadId)
-  );
+function notifySet(set: Set<() => void>): void {
+  for (const listener of set) listener();
 }
 
 /** One hands-free voice conversation at a time, with its microphone, pause checks and sends. */
@@ -202,865 +134,441 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private readonly levelListeners = new Set<() => void>();
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly micOwner: LiveVoiceMicrophoneOwner = { stop: () => this.hangUp() };
+  private readonly spokenCall: LiveVoiceSpokenCall<Target>;
+  private readonly turns: LiveVoiceTurnQueue<Target>;
+  private readonly targets: LiveVoiceTargetTracker<Target>;
 
   private snapshot: LiveVoiceSessionSnapshot<Target> = IDLE_SNAPSHOT;
   private mode: LiveVoiceReplyMode = "text";
-  private target: Target | null = null;
-  /** Where the session moves once the audio already recorded for `target` is sent there. */
-  private nextTarget: Target | null = null;
-  private nextAllowFallback = true;
-  private prepareId = 0;
-  private pendingMove: Promise<void> | null = null;
   private fsm: LiveVoiceStateMachine | null = null;
   private vadClient: LiveVoiceDetector | null = null;
   private capture: LiveVoiceCapture | null = null;
-  private releaseMicrophone: (() => void) | null = null;
+  private releaseMic: (() => void) | null = null;
   private sessionAbort: AbortController | null = null;
-  private pauseCheckAbort: AbortController | null = null;
+  private pauseAbort: AbortController | null = null;
   private pendingHangUp: Promise<void> | null = null;
   private hangingUp = false;
-  private playback: ReturnType<
-    NonNullable<LiveVoiceSessionDeps<Target>["createSpokenPlayback"]>
-  > | null = null;
-  private spokenCallBridge: SpokenCallBridge | null = null;
-  private activeUtteranceId: SpokenCallUtteranceId | null = null;
-  private assistantPlayback: SpokenCallPlaybackStatus = "idle";
-  private assistantUsesSystemVoice = false;
-  private micGatedForPlayback = false;
-  private micGateResumeTimer: ReturnType<typeof setTimeout> | null = null;
-  private sessionGeneration = 0;
-  private pendingSends = 0;
-  private readonly sendChains = new Map<string, Promise<void>>();
-  /** Messages sent for each unfinished split utterance, or "failed" once one could not be sent. */
-  private readonly splitUtterances = new Map<string, ReadonlyArray<MessageId> | "failed">();
-  private readonly queuedSplits = new Set<{ id: string; wav: Uint8Array<ArrayBuffer> }>();
+  private gen = 0;
+  private startSeq = 0;
 
   constructor(deps: LiveVoiceSessionDeps<Target>) {
     this.deps = deps;
+    this.targets = new LiveVoiceTargetTracker(deps, {
+      state: () => ({
+        activeText: this.mode === "text" && isLiveVoiceActive(this.snapshot),
+        generation: this.gen,
+        fsm: this.fsm,
+        vadClient: this.vadClient,
+        signal: this.sessionAbort?.signal,
+      }),
+      onPreview: (target) => this.publish({ ...this.snapshot, target, error: null }),
+      onCommit: (fsm, commit, gen) => {
+        this.abortPause();
+        this.handleActions(fsm.finishUtterance(), gen);
+        commit();
+        if (this.capture) this.syncActiveSnapshot(gen);
+      },
+      onPrepareFailed: (error, gen) =>
+        this.failSession(this.errorText(error, msg("Could not start live voice.")), gen),
+    });
+    this.spokenCall = new LiveVoiceSpokenCall(deps, {
+      isUserMidUtterance: this.isMidUtterance,
+      isUserBusy: () => this.isMidUtterance() || this.turns.hasPendingFor(this.targets.target),
+      onMicGateChange: (gated) => {
+        if (gated) {
+          if (!this.fsm?.getSnapshot().muted && !this.fsm?.isPendingMute()) {
+            this.capture?.pause();
+            this.vadClient?.reset();
+            this.resetLevels();
+          }
+        } else if (!this.pendingHangUp && !this.fsm?.isPendingMute()) {
+          this.resumeMic();
+        }
+      },
+      onStateChange: () => this.fsm && this.targets.target && this.syncActiveSnapshot(this.gen),
+      onError: (error) => {
+        this.publish({ ...this.snapshot, error });
+        this.deps.notifyError(error);
+      },
+    });
+    this.turns = new LiveVoiceTurnQueue(deps, {
+      translate: this.translate,
+      onReportError: (target, message) => this.reportError(target, message),
+      onPendingChange: (queued) => {
+        if (!queued && this.fsm && this.targets.target) return this.syncActiveSnapshot(this.gen);
+        if (queued) this.spokenCall.setUserSpeaking(true);
+        const { phase } = this.snapshot;
+        this.publish({
+          ...this.snapshot,
+          pendingSends: this.turns.pendingSends,
+          phase:
+            queued && (phase === "listening" || phase === "checking_pause") ? "sending" : phase,
+        });
+      },
+    });
   }
 
-  private readonly translate: M = (message) => (this.deps.translate ?? mSource)(message);
-
-  private get shownTarget(): Target | null {
-    return this.nextTarget ?? this.target;
-  }
-
+  private readonly translate: M = (m) => (this.deps.translate ?? mSource)(m);
   private errorText(error: unknown, fallback: string): string {
     return errorDisplayMessage(error, this.translate) ?? this.translate(fallback);
   }
 
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  };
-
-  readonly getSnapshot = (): LiveVoiceSessionSnapshot<Target> => this.snapshot;
-
-  readonly subscribeLevel = (listener: () => void): (() => void) => {
-    this.levelListeners.add(listener);
-    return () => this.levelListeners.delete(listener);
-  };
-
-  readonly getLevelHistory = (): Float32Array => this.levelHistory;
+  readonly subscribe = (listener: () => void) => subscribeSet(this.listeners, listener);
+  readonly getSnapshot = () => this.snapshot;
+  readonly subscribeLevel = (listener: () => void) => subscribeSet(this.levelListeners, listener);
+  readonly getLevelHistory = () => this.levelHistory;
 
   async start(target: Target, options?: LiveVoiceSessionStartOptions): Promise<void> {
     const mode: LiveVoiceReplyMode = options?.mode ?? "text";
-    if (this.pendingHangUp) {
-      await this.pendingHangUp;
-    }
-    if (this.snapshot.phase !== "idle") {
-      await this.hangUp();
-    }
+    const seq = ++this.startSeq;
+    if (this.pendingHangUp || this.snapshot.phase !== "idle") await this.runHangUp();
+    if (seq !== this.startSeq) return;
 
-    const generation = ++this.sessionGeneration;
-    const release = await this.deps.claimMicrophone(this.micOwner);
+    const gen = ++this.gen;
+    const isGen = () => gen === this.gen;
+    const { deps } = this;
+    const release = await deps.claimMicrophone(this.micOwner);
     if (!release) return;
-    if (generation !== this.sessionGeneration) {
-      release();
-      return;
-    }
-    this.releaseMicrophone?.();
-    this.releaseMicrophone = release;
+    if (!isGen()) return release();
+    this.releaseMic?.();
+    this.releaseMic = release;
 
     const abort = new AbortController();
     this.sessionAbort = abort;
     this.mode = mode;
-    this.target = target;
-    this.nextTarget = null;
-    this.assistantPlayback = "idle";
-    this.assistantUsesSystemVoice = false;
-    this.micGatedForPlayback = false;
-    this.clearMicGateResumeTimer();
+    this.targets.reset(target);
     this.resetLevels();
+    if (mode === "spoken") this.spokenCall.startPlayback(target.environmentId);
+    this.publishReset({ phase: "preparing", mode, target });
 
-    let playback: ReturnType<
-      NonNullable<LiveVoiceSessionDeps<Target>["createSpokenPlayback"]>
-    > | null = null;
-    if (mode === "spoken") {
-      this.deps.stopManualReadAloud?.();
-      playback =
-        this.deps.createSpokenPlayback?.({
-          environmentId: target.environmentId,
-          onStateChange: (playbackSnapshot) => {
-            if (generation !== this.sessionGeneration) return;
-            this.handlePlaybackStateChange(playbackSnapshot, generation);
-          },
-          onError: (message) => {
-            if (generation !== this.sessionGeneration) return;
-            this.publish({ ...this.snapshot, error: message });
-            this.deps.notifyError(message);
-          },
-        }) ?? null;
-      this.playback = playback;
-    }
-
-    this.publish({
-      phase: "preparing",
-      mode,
-      target,
-      hasBufferedSpeech: false,
-      pendingSends: this.pendingSends,
-      assistantPlayback: "idle",
-      error: null,
-    });
-
+    const alive = () => isGen() && !abort.signal.aborted;
     try {
       const [prepareResult, modelBytes] = await Promise.all([
-        this.deps.prepareEndpoint(target.environmentId, abort.signal),
-        this.deps.fetchVadModel(target.environmentId, abort.signal),
+        deps.prepareEndpoint(target.environmentId, abort.signal),
+        deps.fetchVadModel(target.environmentId, abort.signal),
       ]);
       abort.signal.throwIfAborted();
 
       const fsm = new LiveVoiceStateMachine({
-        utteranceIdPrefix: `lv_${this.deps.randomUUID().slice(0, 8)}`,
+        utteranceIdPrefix: `lv_${deps.randomUUID().slice(0, 8)}`,
         earlyChunkEnabled: prepareResult?.earlyChunkSupported === true,
       });
-      const vadClient = await this.deps.createVadClient({
+      const vadClient = await deps.createVadClient({
         modelBytes,
         onFrames: (frames) => {
-          if (generation !== this.sessionGeneration || this.fsm !== fsm) return;
+          if (!isGen() || this.fsm !== fsm) return;
           for (const frame of frames) {
-            this.handleActions(fsm.pushFrame(frame.pcm, frame.speechProbability), generation);
+            this.handleActions(fsm.pushFrame(frame.pcm, frame.speechProbability), gen);
             if (
               this.mode === "spoken" &&
-              this.assistantPlayback !== "idle" &&
-              !this.micGatedForPlayback &&
-              fsm.getSnapshot().continuousVoicedMs >= LIVE_VOICE_BARGE_IN_MIN_SPEECH_MS
+              this.spokenCall.tryBargeIn(fsm.getSnapshot().continuousVoicedMs)
             ) {
-              this.stopAssistantPlayback("barge_in");
               fsm.keepUtterance();
             }
           }
-          if (this.pauseCheckAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
-            this.abortPauseCheck();
+          if (this.pauseAbort !== null && fsm.getSnapshot().pendingCheckId === null) {
+            this.abortPause();
           }
-          this.syncActiveSnapshot(generation);
+          this.syncActiveSnapshot(gen);
         },
-        onError: (message) => {
-          if (generation === this.sessionGeneration) this.failSession(message, generation);
-        },
+        onError: (message) => isGen() && this.failSession(message, gen),
       });
-      if (generation !== this.sessionGeneration || abort.signal.aborted) {
-        vadClient.dispose();
-        return;
-      }
+      if (!alive()) return vadClient.dispose();
 
       this.fsm = fsm;
       this.vadClient = vadClient;
-      if (this.target.environmentId !== target.environmentId) {
-        this.prepareEnvironment(target);
+      if (this.targets.target?.environmentId !== target.environmentId) {
+        this.targets.prepareEnvironment(target);
       }
+      if (mode === "spoken") this.spokenCall.connectBridge(target);
 
-      if (mode === "spoken" && playback && this.deps.connectSpokenCall) {
-        const activePlayback = playback;
-        const bridge = this.deps.connectSpokenCall({
-          target,
-          onPlay: (event) => {
-            if (generation !== this.sessionGeneration) return;
-            if (this.isUserBusyForSpokenCall()) {
-              bridge.reportPlayback({
-                utteranceId: event.utteranceId,
-                outcome: "interrupted",
-                spokenSentenceCount: 0,
-                interruptReason: "barge_in",
-              });
-              return;
-            }
-            this.deps.stopManualReadAloud?.();
-            this.activeUtteranceId = event.utteranceId;
-            void activePlayback.playUtterance(event.sentences).then((report) => {
-              if (this.activeUtteranceId === event.utteranceId) {
-                this.activeUtteranceId = null;
-              }
-              if (this.spokenCallBridge !== bridge) return;
-              bridge.reportPlayback({
-                utteranceId: event.utteranceId,
-                outcome: report.outcome,
-                spokenSentenceCount: report.spokenSentenceCount,
-                ...(report.interruptReason === undefined
-                  ? {}
-                  : { interruptReason: report.interruptReason }),
-                ...(report.error === undefined ? {} : { error: report.error }),
-              });
-            });
-          },
-          onCancel: (event) => {
-            if (generation !== this.sessionGeneration) return;
-            if (this.activeUtteranceId !== event.utteranceId) return;
-            this.stopAssistantPlayback("superseded");
-          },
-        });
-        this.spokenCallBridge = bridge;
-        bridge.setUserSpeaking(this.isUserBusyForSpokenCall());
-      }
-
-      const capture = await this.deps.startCapture({
+      const suppressed = () => this.spokenCall.micGated || this.fsm?.getSnapshot().muted === true;
+      const capture = await deps.startCapture({
         mode,
         signal: abort.signal,
-        onPcm: (pcm) => {
-          if (
-            generation !== this.sessionGeneration ||
-            this.micGatedForPlayback ||
-            this.fsm?.getSnapshot().muted
-          ) {
-            return;
-          }
-          vadClient.feedPcm(pcm);
-        },
+        onPcm: (pcm) => isGen() && !suppressed() && vadClient.feedPcm(pcm),
         onLevel: (level) => {
-          if (generation !== this.sessionGeneration) return;
-          const suppressed = this.micGatedForPlayback || this.fsm?.getSnapshot().muted;
-          this.pushLevel(suppressed ? 0 : level);
+          if (!isGen()) return;
+          this.levelHistory.copyWithin(0, 1);
+          this.levelHistory[VOICE_LEVEL_HISTORY - 1] = suppressed() ? 0 : level;
+          notifySet(this.levelListeners);
         },
-        onError: (failure) => {
-          if (generation === this.sessionGeneration) {
-            this.failSession(
-              failure.message || this.translate(msg("Microphone processing failed.")),
-              generation,
-            );
-          }
-        },
+        onError: (failure) =>
+          isGen() &&
+          this.failSession(
+            failure.message || this.translate(msg("Microphone processing failed.")),
+            gen,
+          ),
       });
-      if (generation !== this.sessionGeneration || abort.signal.aborted) {
-        capture.dispose();
-        vadClient.dispose();
-        return;
-      }
-
+      if (!alive()) return capture.dispose();
       this.capture = capture;
-      this.syncActiveSnapshot(generation);
+      this.syncActiveSnapshot(gen);
     } catch (error) {
-      if (generation !== this.sessionGeneration || abort.signal.aborted) return;
-      const failedTarget = this.shownTarget;
-      this.teardownResources();
-      this.publish({
-        phase: "error",
-        mode,
-        target: failedTarget,
-        hasBufferedSpeech: false,
-        pendingSends: this.pendingSends,
-        assistantPlayback: "idle",
-        error: this.errorText(error, msg("Could not start live voice.")),
-      });
+      if (alive())
+        this.failToError(mode, this.errorText(error, msg("Could not start live voice.")));
     }
   }
 
-  /**
-   * Moves live voice to another thread. What was said so far is sent to the thread it was said
-   * in, and the microphone stays open. A spoken call stays with its thread. Settles once the
-   * earlier thread's last send is counted in `pendingSends`.
-   */
-  async retarget(next: Target): Promise<void> {
-    const current = this.shownTarget;
-    if (this.mode !== "text" || !current || !isLiveVoiceActive(this.snapshot)) return;
-    if (matchesLiveVoiceTarget(current, next.environmentId, next.threadId)) return;
-
-    const { fsm, vadClient, sessionGeneration: generation } = this;
-    if (!fsm || !vadClient) {
-      this.target = next;
-      this.publish({ ...this.snapshot, target: next, error: null });
-      return;
-    }
-
-    this.nextTarget = next;
-    this.nextAllowFallback = true;
-    this.publish({ ...this.snapshot, target: next, error: null });
-    this.pendingMove ??= vadClient
-      .flush()
-      .catch(() => undefined)
-      .then(() => {
-        const previous = this.target;
-        const target = this.nextTarget;
-        if (generation !== this.sessionGeneration || this.fsm !== fsm || !previous || !target) {
-          return;
-        }
-        this.nextTarget = null;
-        this.pendingMove = null;
-        if (matchesLiveVoiceTarget(previous, target.environmentId, target.threadId)) return;
-        this.abortPauseCheck();
-        this.handleActions(fsm.finishUtterance(), generation);
-        this.target = target;
-        if (this.capture) this.syncActiveSnapshot(generation);
-        if (target.environmentId !== previous.environmentId) {
-          this.prepareEnvironment(this.nextAllowFallback ? previous : undefined);
-        }
-      });
-    await this.pendingMove;
-  }
-
-  private prepareEnvironment(fallback?: Target): void {
-    const { fsm, target, sessionGeneration: generation } = this;
-    const signal = this.sessionAbort?.signal;
-    if (!fsm || !target || !signal) return;
-    const prepareId = ++this.prepareId;
-    const isCurrent = () =>
-      prepareId === this.prepareId &&
-      generation === this.sessionGeneration &&
-      this.fsm === fsm &&
-      this.shownTarget?.environmentId === target.environmentId;
-    fsm.setEarlyChunkEnabled(false);
-    void this.deps.prepareEndpoint(target.environmentId, signal).then(
-      (prepared) => {
-        if (isCurrent()) fsm.setEarlyChunkEnabled(prepared?.earlyChunkSupported === true);
-      },
-      (error) => {
-        if (!isCurrent()) return;
-        if (fallback) {
-          void this.retarget(fallback);
-          this.nextAllowFallback = false;
-          return;
-        }
-        this.failSession(this.errorText(error, msg("Could not start live voice.")), generation);
-      },
-    );
+  /** Moves text live voice to another thread, flushing earlier speech to the previous thread. */
+  retarget(next: Target): Promise<void> {
+    return this.targets.retarget(next);
   }
 
   stopAssistantPlayback(reason: SpokenCallInterruptReason = "manual_stop"): boolean {
-    if (this.mode !== "spoken" || this.pendingHangUp) return false;
-    const wasActive =
-      this.assistantPlayback !== "idle" ||
-      this.micGatedForPlayback ||
-      this.activeUtteranceId !== null;
-    if (!wasActive) return false;
-    this.activeUtteranceId = null;
-    this.playback?.interrupt(reason);
-    this.assistantPlayback = "idle";
-    this.assistantUsesSystemVoice = false;
-    this.releaseMicGateNow(this.sessionGeneration);
-    if (this.fsm && this.target) {
-      this.syncActiveSnapshot(this.sessionGeneration);
-    }
-    return true;
+    return this.mode === "spoken" && !this.pendingHangUp && this.spokenCall.stop(reason);
   }
 
   notifySpeechSettingsChanged(): void {
-    if (this.mode !== "spoken" || !this.target) return;
-    this.playback?.notifySettingsChanged();
-    this.updatePlaybackMicGate(this.sessionGeneration);
+    if (this.mode === "spoken" && this.targets.target) this.spokenCall.notifySettingsChanged();
   }
 
   toggleMute(): void {
     const fsm = this.fsm;
-    if (!fsm || !this.target || this.pendingHangUp) return;
-    const generation = this.sessionGeneration;
+    if (!fsm || !this.targets.target || this.pendingHangUp) return;
+    const gen = this.gen;
     const { muted } = fsm.getSnapshot();
-    this.abortPauseCheck();
+    this.abortPause();
     if (fsm.isPendingMute()) {
       if (muted) fsm.unmute();
       else fsm.beginMute();
-      this.syncActiveSnapshot(generation);
-      return;
+      return this.syncActiveSnapshot(gen);
     }
     if (muted) {
       fsm.unmute();
-      this.vadClient?.reset();
-      if (!this.micGatedForPlayback) {
-        this.capture?.start();
-      }
-      this.syncActiveSnapshot(generation);
-      return;
+      this.resumeMic();
+      return this.syncActiveSnapshot(gen);
     }
-
     this.capture?.pause();
     this.resetLevels();
     fsm.beginMute();
-    this.syncActiveSnapshot(generation);
+    this.syncActiveSnapshot(gen);
 
-    const finalizeMute = () => {
-      if (generation !== this.sessionGeneration || this.pendingHangUp || this.fsm !== fsm) {
-        return;
-      }
+    const finalize = () => {
+      if (gen !== this.gen || this.pendingHangUp || this.fsm !== fsm) return;
       const actions = fsm.finishMute();
-      this.vadClient?.reset();
-      if (!fsm.getSnapshot().muted && !this.micGatedForPlayback) {
-        this.capture?.start();
-      }
-      this.handleActions(actions, generation);
-      this.syncActiveSnapshot(generation);
+      this.resumeMic();
+      this.handleActions(actions, gen);
+      this.syncActiveSnapshot(gen);
     };
-
-    const vadClient = this.vadClient;
-    if (!vadClient) {
-      finalizeMute();
-      return;
-    }
-    void vadClient
+    if (!this.vadClient) return finalize();
+    void this.vadClient
       .flush()
       .catch(() => undefined)
-      .then(finalizeMute);
+      .then(finalize);
   }
 
   cancelUtteranceToDraft(): boolean {
     const fsm = this.fsm;
-    const target = this.target;
+    const target = this.targets.target;
     if (!fsm || !target || this.pendingHangUp) return false;
     const { muted, phase, activeUtteranceId } = fsm.getSnapshot();
     if (muted || (phase !== "speaking" && phase !== "checking_pause")) return false;
-    const generation = this.sessionGeneration;
-    this.abortPauseCheck();
-    if (activeUtteranceId !== null) this.recordSplitUtterance(activeUtteranceId, "failed");
+    this.abortPause();
     const actions = fsm.cancelToDraft();
     this.capture?.pause();
-    if (!this.micGatedForPlayback && !fsm.isPendingMute()) {
-      this.capture?.start();
-    }
+    this.resumeCaptureIfLive();
     this.vadClient?.reset();
-    this.syncActiveSnapshot(generation);
-    for (const clip of this.queuedSplits) {
-      if (clip.id === activeUtteranceId && this.queuedSplits.delete(clip))
-        void this.attachDraftOrNotify(target, clip.wav);
-    }
+    this.syncActiveSnapshot(this.gen);
+    this.turns.cancelUtterance(target, activeUtteranceId);
     for (const action of actions) {
-      if (action.type !== "draft") continue;
-      void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
+      if (action.type === "draft") void this.turns.attachDraft(target, encodeSpeechWav(action.pcm));
     }
     return true;
   }
 
-  async hangUp(): Promise<void> {
-    if (this.pendingHangUp) {
-      await this.pendingHangUp;
-      return;
-    }
+  hangUp(): Promise<void> {
+    this.startSeq += 1;
+    return this.runHangUp();
+  }
+
+  private runHangUp(): Promise<void> {
+    if (this.pendingHangUp) return this.pendingHangUp;
     if (isLiveVoiceActive(this.snapshot)) {
       this.hangingUp = true;
       this.publish(this.snapshot);
     }
-    const runHangUp = async () => {
-      const generation = this.sessionGeneration;
-      const fsm = this.fsm;
-      const target = this.target;
-      const capture = this.capture;
-      const vadClient = this.vadClient;
-
-      this.abortPauseCheck();
-      this.clearMicGateResumeTimer();
-      const pendingUtteranceId = this.activeUtteranceId;
-      this.activeUtteranceId = null;
-      const interruptedCount = this.playback?.interrupt("hang_up");
-      if (pendingUtteranceId !== null && interruptedCount !== undefined) {
-        this.spokenCallBridge?.reportPlayback({
-          utteranceId: pendingUtteranceId,
-          outcome: "interrupted",
-          spokenSentenceCount: interruptedCount,
-          interruptReason: "hang_up",
-        });
-      }
-      this.playback?.dispose();
-      this.playback = null;
-      this.spokenCallBridge?.dispose();
-      this.spokenCallBridge = null;
-      this.assistantPlayback = "idle";
-      this.assistantUsesSystemVoice = false;
-      this.micGatedForPlayback = false;
-
+    const run = async () => {
+      const { gen, fsm, capture, vadClient } = this;
+      const target = this.targets.target;
+      this.abortPause();
+      this.spokenCall.dispose();
       try {
         if (capture && vadClient && fsm && target && fsm.getSnapshot().phase !== "muted") {
           await capture.stop().catch(() => undefined);
-          if (generation === this.sessionGeneration) {
-            await vadClient.flush().catch(() => undefined);
-          }
+          if (gen === this.gen) await vadClient.flush().catch(() => undefined);
         }
       } finally {
-        if (generation === this.sessionGeneration) {
-          this.sessionGeneration += 1;
-          if (fsm && target) {
-            this.handleActions(fsm.hangUp(), generation);
-          }
-          this.teardownResources();
-          this.target = null;
-          this.mode = "text";
+        if (gen === this.gen) {
+          this.gen += 1;
+          if (fsm && target) this.handleActions(fsm.hangUp(), gen);
+          this.teardown();
           this.resetLevels();
-          this.publish({
-            phase: "idle",
-            mode: "text",
-            target: null,
-            hasBufferedSpeech: false,
-            pendingSends: this.pendingSends,
-            assistantPlayback: "idle",
-            error: null,
-          });
+          this.resetToIdle();
         }
       }
     };
-
-    const pending = runHangUp().finally(() => {
+    const pending = run().finally(() => {
       if (this.pendingHangUp !== pending) return;
       this.pendingHangUp = null;
       this.hangingUp = false;
     });
     this.pendingHangUp = pending;
-    await pending;
+    return pending;
   }
 
   dismissError(): void {
-    if (this.snapshot.phase === "error") {
-      this.target = null;
-      this.mode = "text";
-      this.publish({ ...IDLE_SNAPSHOT, pendingSends: this.pendingSends });
-    } else if (this.snapshot.error !== null) {
-      this.publish({ ...this.snapshot, error: null });
-    }
+    if (this.snapshot.phase === "error") this.resetToIdle();
+    else if (this.snapshot.error !== null) this.publish({ ...this.snapshot, error: null });
   }
 
-  private handlePlaybackStateChange(
-    playbackSnapshot: SpokenCallPlaybackSnapshot,
-    generation: number,
-  ): void {
-    if (generation !== this.sessionGeneration) return;
-    this.assistantPlayback = playbackSnapshot.status;
-    this.assistantUsesSystemVoice = playbackSnapshot.usesSystemVoice;
-    this.updatePlaybackMicGate(generation);
-    if (this.fsm && this.target) {
-      this.syncActiveSnapshot(generation);
-    }
+  private resetToIdle(): void {
+    this.targets.reset(null);
+    this.mode = "text";
+    this.publishReset();
   }
 
-  private updatePlaybackMicGate(generation: number): void {
-    if (generation !== this.sessionGeneration) return;
-    const fsmPhase = this.fsm?.getSnapshot().phase;
-    const userMidUtterance = fsmPhase === "speaking" || fsmPhase === "checking_pause";
-    const pauseMicEnabled = this.deps.readPauseMicWhileSpeaking?.() === true;
-    const uncancelledVoice =
-      this.assistantUsesSystemVoice && this.deps.systemVoiceEchoCancelled !== true;
-    const shouldGate =
-      this.mode === "spoken" &&
-      this.assistantPlayback === "speaking" &&
-      (uncancelledVoice || pauseMicEnabled) &&
-      !userMidUtterance;
-
-    if (shouldGate) {
-      this.clearMicGateResumeTimer();
-      if (!this.micGatedForPlayback) {
-        this.micGatedForPlayback = true;
-        if (!this.fsm?.getSnapshot().muted && !this.fsm?.isPendingMute()) {
-          this.capture?.pause();
-          this.vadClient?.reset();
-          this.resetLevels();
-        }
-      }
-      return;
-    }
-
-    if (!this.micGatedForPlayback) return;
-
-    this.clearMicGateResumeTimer();
-    // oxlint-disable-next-line effecttsgo/global-timers -- the controller runs outside Effect
-    this.micGateResumeTimer = setTimeout(() => {
-      this.micGateResumeTimer = null;
-      this.releaseMicGateNow(generation);
-    }, PLAYBACK_MIC_GATE_TAIL_MS);
+  private publishReset(patch?: Partial<Omit<LiveVoiceSessionSnapshot<Target>, "hangingUp">>): void {
+    this.publish({ ...IDLE_SNAPSHOT, pendingSends: this.turns.pendingSends, ...patch });
   }
 
-  private releaseMicGateNow(generation: number): void {
-    this.clearMicGateResumeTimer();
-    if (!this.micGatedForPlayback) return;
-    this.micGatedForPlayback = false;
-    if (generation !== this.sessionGeneration || this.pendingHangUp) return;
-    if (this.fsm?.isPendingMute()) return;
+  private resumeMic(): void {
     this.vadClient?.reset();
-    if (this.fsm && !this.fsm.getSnapshot().muted) {
+    this.resumeCaptureIfLive();
+  }
+
+  private resumeCaptureIfLive(): void {
+    const fsm = this.fsm;
+    if (
+      !this.pendingHangUp &&
+      !this.spokenCall.micGated &&
+      fsm &&
+      !fsm.isPendingMute() &&
+      !fsm.getSnapshot().muted
+    ) {
       this.capture?.start();
     }
   }
 
-  private clearMicGateResumeTimer(): void {
-    if (this.micGateResumeTimer !== null) {
-      clearTimeout(this.micGateResumeTimer);
-      this.micGateResumeTimer = null;
-    }
-  }
-
-  private async attachDraftOrNotify(target: Target, wav: Uint8Array<ArrayBuffer>): Promise<void> {
-    try {
-      await this.deps.attachUtteranceToDraft(target, wav);
-    } catch (error) {
-      this.reportError(target, this.errorText(error, msg("Could not save draft voice recording.")));
-    }
-  }
-
   private reportError(target: Target, message: string): void {
-    if (matchesLiveVoiceTarget(this.shownTarget, target.environmentId, target.threadId)) {
+    if (matchesLiveVoiceTarget(this.targets.shown, target.environmentId, target.threadId)) {
       this.publish({ ...this.snapshot, error: message });
     }
     this.deps.notifyError(message);
   }
 
-  private handleActions(
-    actions: ReadonlyArray<LiveVoiceSegmenterAction>,
-    generation: number,
-  ): void {
-    const target = this.target;
+  private handleActions(actions: ReadonlyArray<LiveVoiceSegmenterAction>, gen: number): void {
+    const target = this.targets.target;
     if (!target) return;
     for (const action of actions) {
       if (action.type === "check_turn_endpoint") {
-        if (!this.pendingHangUp) {
-          this.runPauseCheck(target.environmentId, action.checkId, action.trailingPcm, generation);
-        }
+        if (this.pendingHangUp) continue;
+        this.abortPause();
+        const abort = new AbortController();
+        this.pauseAbort = abort;
+        const settle = (complete: boolean | null) => {
+          if (gen !== this.gen || abort.signal.aborted || !this.fsm) return;
+          this.handleActions(
+            this.fsm.resolvePauseCheck(
+              action.checkId,
+              complete === null ? { kind: "error" } : { kind: "result", complete },
+            ),
+            gen,
+          );
+          this.syncActiveSnapshot(gen);
+        };
+        void this.deps
+          .detectTurnEndpoint(
+            target.environmentId,
+            encodeSpeechWav(action.trailingPcm),
+            abort.signal,
+          )
+          .then(
+            (r) => settle(r.complete),
+            () => settle(null),
+          );
       } else if (action.type === "send") {
-        this.enqueueSend(target, action.pcm, action.chunkRole, action.utteranceId);
-      } else if (action.type === "draft") {
-        void this.attachDraftOrNotify(target, encodeSpeechWav(action.pcm));
+        if (this.mode === "spoken") this.spokenCall.stop("barge_in");
+        this.turns.enqueue(target, this.mode, action.pcm, action.chunkRole, action.utteranceId);
+      } else {
+        void this.turns.attachDraft(target, encodeSpeechWav(action.pcm));
       }
     }
   }
 
-  private runPauseCheck(
-    environmentId: EnvironmentId,
-    checkId: number,
-    trailingPcm: Float32Array,
-    generation: number,
-  ): void {
-    this.abortPauseCheck();
-    const abort = new AbortController();
-    this.pauseCheckAbort = abort;
-
-    void this.deps
-      .detectTurnEndpoint(environmentId, encodeSpeechWav(trailingPcm), abort.signal)
-      .then(
-        (result) => {
-          if (generation !== this.sessionGeneration || abort.signal.aborted || !this.fsm) return;
-          const actions = this.fsm.resolvePauseCheck(checkId, {
-            kind: "result",
-            complete: result.complete,
-          });
-          this.handleActions(actions, generation);
-          this.syncActiveSnapshot(generation);
-        },
-        () => {
-          if (generation !== this.sessionGeneration || abort.signal.aborted || !this.fsm) return;
-          const actions = this.fsm.resolvePauseCheck(checkId, { kind: "error" });
-          this.handleActions(actions, generation);
-          this.syncActiveSnapshot(generation);
-        },
-      );
+  private failSession(message: string, gen: number): void {
+    if (gen !== this.gen || this.pendingHangUp) return;
+    const { mode, fsm } = this;
+    const target = this.targets.target;
+    this.gen += 1;
+    this.abortPause();
+    if (fsm && target) this.handleActions(fsm.hangUp(), gen);
+    this.failToError(mode, message);
   }
 
-  private recordSplitUtterance(
-    utteranceId: string,
-    state: ReadonlyArray<MessageId> | "failed",
-  ): void {
-    if (this.splitUtterances.get(utteranceId) === "failed") return;
-    this.splitUtterances.set(utteranceId, state);
-    if (this.splitUtterances.size > 32) {
-      const oldest = this.splitUtterances.keys().next().value;
-      if (oldest !== undefined) {
-        this.splitUtterances.delete(oldest);
-      }
-    }
-  }
-
-  private enqueueSend(
-    target: Target,
-    pcm: Float32Array | null,
-    chunkRole?: LiveVoiceChunkRole | undefined,
-    utteranceId?: string | undefined,
-  ): void {
-    const replyMode = this.mode;
-    if (replyMode === "spoken" && this.assistantPlayback !== "idle") {
-      this.stopAssistantPlayback("barge_in");
-    }
-    const wav = pcm === null ? null : encodeSpeechWav(pcm);
-    const selectedText = this.deps.readSelectedText(target.ownerKey, target);
-    this.pendingSends += 1;
-    this.spokenCallBridge?.setUserSpeaking(true);
-    this.publish({
-      ...this.snapshot,
-      pendingSends: this.pendingSends,
-      phase:
-        this.snapshot.phase === "listening" || this.snapshot.phase === "checking_pause"
-          ? "sending"
-          : this.snapshot.phase,
-    });
-
-    const clip =
-      chunkRole === "preliminary" && utteranceId && wav ? { id: utteranceId, wav } : null;
-    if (clip) this.queuedSplits.add(clip);
-    const queueKey = scopedThreadKey(scopeThreadRef(target.environmentId, target.threadId));
-    const prevChain = this.sendChains.get(queueKey) ?? Promise.resolve();
-    const nextChain = prevChain
-      .then(async () => {
-        if (clip && !this.queuedSplits.delete(clip)) return;
-        const preceding =
-          utteranceId === undefined ? undefined : this.splitUtterances.get(utteranceId);
-        if (utteranceId !== undefined && chunkRole === "final") {
-          this.splitUtterances.delete(utteranceId);
-        }
-        if (preceding === "failed") {
-          if (wav !== null) await this.attachDraftOrNotify(target, wav);
-          return;
-        }
-
-        const messageId = MessageId.make(this.deps.randomUUID());
-        try {
-          await this.deps.dispatchVoiceTurn({
-            target,
-            messageId,
-            wav,
-            selectedText,
-            replyMode,
-            ...(chunkRole === undefined ? {} : { chunkRole }),
-            ...(utteranceId === undefined ? {} : { utteranceId }),
-            ...(preceding === undefined ? {} : { precedingMessageIds: preceding }),
-          });
-          if (utteranceId !== undefined && chunkRole === "preliminary") {
-            this.recordSplitUtterance(utteranceId, [...(preceding ?? []), messageId]);
-          }
-        } catch (error) {
-          if (utteranceId !== undefined && chunkRole === "preliminary") {
-            this.recordSplitUtterance(utteranceId, "failed");
-          }
-          let message = this.errorText(error, msg("Could not send live voice message."));
-          if (wav !== null) {
-            try {
-              await this.deps.attachUtteranceToDraft(target, wav);
-              message = `${message} ${this.translate(msg("Saved recording as a draft attachment."))}`;
-            } catch (draftError) {
-              const draftReason = this.errorText(
-                draftError,
-                msg("Could not save draft voice recording."),
-              );
-              message = `${message} ${draftReason}`;
-            }
-          }
-          this.reportError(target, message);
-        }
-      })
-      .finally(() => {
-        if (this.sendChains.get(queueKey) === nextChain) {
-          this.sendChains.delete(queueKey);
-        }
-        this.pendingSends = Math.max(0, this.pendingSends - 1);
-        if (this.fsm && this.target) {
-          this.syncActiveSnapshot(this.sessionGeneration);
-        } else {
-          this.publish({ ...this.snapshot, pendingSends: this.pendingSends });
-        }
-      });
-    this.sendChains.set(queueKey, nextChain);
-  }
-
-  private failSession(message: string, generation: number): void {
-    if (generation !== this.sessionGeneration || this.pendingHangUp) return;
-    const target = this.target;
-    const failedTarget = this.shownTarget;
-    const mode = this.mode;
-    const fsm = this.fsm;
-    this.sessionGeneration += 1;
-    this.abortPauseCheck();
-    if (fsm && target) {
-      this.handleActions(fsm.hangUp(), generation);
-    }
-    this.teardownResources();
+  private failToError(mode: LiveVoiceReplyMode, error: string): void {
+    const target = this.targets.shown;
+    this.teardown();
     this.resetLevels();
-    this.publish({
-      phase: "error",
-      mode,
-      target: failedTarget,
-      hasBufferedSpeech: false,
-      pendingSends: this.pendingSends,
-      assistantPlayback: "idle",
-      error: message,
-    });
+    this.publishReset({ phase: "error", mode, target, error });
   }
 
-  private abortPauseCheck(): void {
-    this.pauseCheckAbort?.abort();
-    this.pauseCheckAbort = null;
+  private abortPause(): void {
+    this.pauseAbort?.abort();
+    this.pauseAbort = null;
   }
 
-  private teardownResources(): void {
+  private teardown(): void {
     this.sessionAbort?.abort();
     this.sessionAbort = null;
-    this.abortPauseCheck();
-    this.clearMicGateResumeTimer();
-    this.activeUtteranceId = null;
-    this.playback?.dispose();
-    this.playback = null;
-    this.spokenCallBridge?.dispose();
-    this.spokenCallBridge = null;
-    this.assistantPlayback = "idle";
-    this.assistantUsesSystemVoice = false;
-    this.micGatedForPlayback = false;
+    this.abortPause();
+    this.spokenCall.dispose();
     this.vadClient?.dispose();
     this.vadClient = null;
     this.capture?.dispose();
     this.capture = null;
     this.fsm = null;
-    this.nextTarget = null;
-    this.pendingMove = null;
-    this.releaseMicrophone?.();
-    this.releaseMicrophone = null;
+    this.targets.clearPending();
+    this.releaseMic?.();
+    this.releaseMic = null;
   }
 
-  private isUserBusyForSpokenCall(): boolean {
-    const segPhase = this.fsm?.getSnapshot().phase;
-    const hasPendingSendForTarget =
-      this.target !== null &&
-      this.sendChains.has(
-        scopedThreadKey(scopeThreadRef(this.target.environmentId, this.target.threadId)),
-      );
-    return segPhase === "speaking" || segPhase === "checking_pause" || hasPendingSendForTarget;
-  }
+  private readonly isMidUtterance = () => {
+    const phase = this.fsm?.getSnapshot().phase;
+    return phase === "speaking" || phase === "checking_pause";
+  };
 
-  private syncActiveSnapshot(generation: number): void {
-    if (generation !== this.sessionGeneration || !this.fsm || !this.target) return;
-    this.updatePlaybackMicGate(generation);
-    this.spokenCallBridge?.setUserSpeaking(this.isUserBusyForSpokenCall());
+  private syncActiveSnapshot(gen: number): void {
+    if (gen !== this.gen || !this.fsm || !this.targets.target) return;
+    this.spokenCall.updateMicGate();
+    this.spokenCall.setUserSpeaking(
+      this.isMidUtterance() || this.turns.hasPendingFor(this.targets.target),
+    );
     const seg = this.fsm.getSnapshot();
     const phase: LiveVoiceSessionPhase = seg.muted
       ? "muted"
-      : seg.phase === "speaking"
-        ? "speaking"
-        : seg.phase === "checking_pause"
-          ? "checking_pause"
-          : this.pendingSends > 0
-            ? "sending"
-            : "listening";
+      : seg.phase === "speaking" || seg.phase === "checking_pause"
+        ? seg.phase
+        : this.turns.pendingSends > 0
+          ? "sending"
+          : "listening";
     this.publish({
       phase,
       mode: this.mode,
-      target: this.shownTarget,
+      target: this.targets.shown,
       hasBufferedSpeech: seg.hasBufferedSpeech,
-      pendingSends: this.pendingSends,
-      assistantPlayback: this.assistantPlayback,
+      pendingSends: this.turns.pendingSends,
+      assistantPlayback: this.spokenCall.status,
       error: this.snapshot.error,
     });
   }
 
-  private pushLevel(level: number): void {
-    this.levelHistory.copyWithin(0, 1);
-    this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
-    for (const listener of this.levelListeners) listener();
-  }
-
   private resetLevels(): void {
     this.levelHistory.fill(0);
-    for (const listener of this.levelListeners) listener();
+    notifySet(this.levelListeners);
   }
 
   private publish(next: Omit<LiveVoiceSessionSnapshot<Target>, "hangingUp">): void {
     this.snapshot = { ...next, hangingUp: this.hangingUp && next.phase !== "idle" };
-    for (const listener of this.listeners) listener();
+    notifySet(this.listeners);
   }
 }
