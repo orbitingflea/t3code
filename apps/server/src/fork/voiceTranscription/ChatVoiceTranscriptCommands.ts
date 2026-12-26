@@ -10,12 +10,13 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2InternalCommand,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
-import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import {
   applyVoiceTranscriptOutcome,
+  hasChatVoiceAttachments,
   hasVoiceTranscripts,
   retryVoiceTranscripts,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -79,6 +80,11 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
   },
 );
 
+const isVoiceUserTurnItem = (
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+): boolean =>
+  hasVoiceTranscripts(item.voiceTranscripts) || hasChatVoiceAttachments(item.attachments);
+
 /** Mirrors committed voice transcripts onto user_message turn items inside the write transaction. */
 export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
   "ChatVoiceTranscriptCommands.syncVoiceTranscriptTurnItemEvents",
@@ -86,7 +92,7 @@ export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
   events: ReadonlyArray<OrchestrationV2DomainEvent>,
   projectionStore: Pick<
     ProjectionStore.ProjectionStoreV2["Service"],
-    "getTurnItem" | "getMessagesById"
+    "getThreadRecords" | "getMessagesById"
   >,
 ) {
   let hasCandidate = false;
@@ -95,7 +101,9 @@ export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
       (event.type === "message.updated" &&
         event.payload.role === "user" &&
         hasVoiceTranscripts(event.payload.voiceTranscripts)) ||
-      (event.type === "turn-item.updated" && event.payload.type === "user_message")
+      (event.type === "turn-item.updated" &&
+        event.payload.type === "user_message" &&
+        isVoiceUserTurnItem(event.payload))
     ) {
       hasCandidate = true;
       break;
@@ -105,12 +113,36 @@ export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
 
   const messageIdsInBatch = new Set<MessageId>();
   const userTurnItemMessageIdsInBatch = new Set<MessageId>();
+  const standaloneVoiceMessageIdsByThread = new Map<ThreadId, Array<MessageId>>();
   for (const event of events) {
     if (event.type === "message.updated" && event.payload.role === "user") {
       messageIdsInBatch.add(event.payload.id);
     } else if (event.type === "turn-item.updated" && event.payload.type === "user_message") {
       userTurnItemMessageIdsInBatch.add(event.payload.messageId);
     }
+  }
+  for (const event of events) {
+    if (
+      event.type === "turn-item.updated" &&
+      event.payload.type === "user_message" &&
+      isVoiceUserTurnItem(event.payload) &&
+      !messageIdsInBatch.has(event.payload.messageId)
+    ) {
+      const ids = standaloneVoiceMessageIdsByThread.get(event.threadId) ?? [];
+      ids.push(event.payload.messageId);
+      standaloneVoiceMessageIdsByThread.set(event.threadId, ids);
+    }
+  }
+
+  const storedMessagesByThread = new Map<
+    ThreadId,
+    ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>
+  >();
+  for (const [threadId, messageIds] of standaloneVoiceMessageIdsByThread) {
+    storedMessagesByThread.set(
+      threadId,
+      yield* projectionStore.getMessagesById(threadId, messageIds),
+    );
   }
 
   let result: OrchestrationV2DomainEvent[] | undefined;
@@ -121,10 +153,16 @@ export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
       hasVoiceTranscripts(event.payload.voiceTranscripts) &&
       !userTurnItemMessageIdsInBatch.has(event.payload.id)
     ) {
-      const userTurnItem = yield* projectionStore.getTurnItem({
-        threadId: event.threadId,
-        itemId: derive.userTurnItem({ messageId: event.payload.id }),
-      });
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(event.threadId, ["turnItems"], {
+          firstUserMessageItemForMessageId: event.payload.id,
+        })
+        .pipe(
+          Effect.catchTags({
+            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ turnItems: [] }),
+          }),
+        );
+      const userTurnItem = turnItems[0];
       if (userTurnItem?.type === "user_message") {
         result ??= events.slice(0, index);
         result.push(event);
@@ -145,11 +183,12 @@ export const syncVoiceTranscriptTurnItemEvents = Effect.fn(
     } else if (
       event.type === "turn-item.updated" &&
       event.payload.type === "user_message" &&
+      isVoiceUserTurnItem(event.payload) &&
       !messageIdsInBatch.has(event.payload.messageId)
     ) {
-      const storedMessage = (yield* projectionStore.getMessagesById(event.threadId, [
-        event.payload.messageId,
-      ])).get(event.payload.messageId);
+      const storedMessage = storedMessagesByThread
+        .get(event.threadId)
+        ?.get(event.payload.messageId);
       if (storedMessage?.role === "user") {
         if (storedMessage.voiceTranscripts !== undefined) {
           result ??= events.slice(0, index);
