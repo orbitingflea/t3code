@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   canOperate: true,
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
+  confirmCalls: 0,
+  openRouterOnSignedIn: null as (() => void) | null,
 }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
@@ -35,7 +37,12 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({ readAloud: mocks.settings }),
 }));
 // Its provider logo loads Expo's image module, which this test environment does not run.
-vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
+vi.mock("./OpenRouterSignIn", () => ({
+  OpenRouterSignIn: ({ onSignedIn }: { onSignedIn: () => void }) => {
+    mocks.openRouterOnSignedIn = onSignedIn;
+    return null;
+  },
+}));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
   saveMobilePreferences: {},
@@ -140,7 +147,10 @@ vi.mock("@t3tools/client-runtime/voice-input", () => ({
 }));
 // Confirms at once, as if the user accepted every dialog.
 vi.mock("../../components/ui/Dialog", () => ({
-  confirm: (request: { onConfirm(): void }) => request.onConfirm(),
+  confirm: (request: { onConfirm(): void }) => {
+    mocks.confirmCalls++;
+    request.onConfirm();
+  },
 }));
 vi.mock("../voice-input/voiceDestination", () => ({
   runSpeech: async (operation: string) => {
@@ -352,4 +362,128 @@ it("gates cloud providers on connection and credentials, and local on installed 
     provider: "google-chirp",
     environmentId: EnvironmentId.make("voice-host"),
   });
+});
+
+it("clears a setup key draft when switching back to the saved provider or an unavailable provider", async () => {
+  Object.assign(mocks, {
+    settings: {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "xai",
+      environmentId: EnvironmentId.make("voice-host"),
+    },
+    failures: 0,
+    pendingKey: null,
+    pendingDownload: null,
+    catalogError: "",
+    catalogOverride: { hostAuthAvailable: false },
+    keys: { openai: false, xai: true },
+    connected: true,
+    canOperate: true,
+  });
+  await using screen = await mount();
+  const pick = async (label: string) => {
+    await click(screen.host, "Speech provider");
+    await click(screen.host, label);
+  };
+  const draft = () =>
+    screen.host.querySelector<HTMLInputElement>('input[aria-label="Read-aloud API key"]')!;
+  const enter = async (value: string) =>
+    act(async () => {
+      draft().value = value;
+      draft().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const saveButton = () =>
+    [...screen.host.querySelectorAll("button")].find((entry) => entry.textContent === "Save key")!;
+
+  await pick(READ_ALOUD_LABELS["openai-realtime"]);
+  await enter("sk-openai-secret");
+  await pick(READ_ALOUD_LABELS.xai);
+  expect(draft().value).toBe("");
+  expect(saveButton().disabled).toBe(true);
+
+  await pick(READ_ALOUD_LABELS["openai-realtime"]);
+  await enter("sk-openai-secret");
+  await pick(READ_ALOUD_LABELS["google-chirp"]);
+  expect(screen.host.querySelector('[role="alert"]')?.textContent).toContain("Google Cloud");
+  expect(draft().value).toBe("");
+  expect(saveButton().disabled).toBe(true);
+});
+
+it("ignores stale OpenRouter sign-in completions after switching away or unmounting", async () => {
+  Object.assign(mocks, {
+    settings: {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "xai",
+      environmentId: EnvironmentId.make("voice-host"),
+    },
+    failures: 0,
+    pendingKey: null,
+    pendingDownload: null,
+    catalogError: "",
+    catalogOverride: { hostAuthAvailable: false },
+    keys: { openai: false, openrouter: false, xai: true },
+    connected: true,
+    canOperate: true,
+    confirmCalls: 0,
+    openRouterOnSignedIn: null,
+  });
+  await using screen = await mount();
+  const pick = async (label: string) => {
+    await click(screen.host, "Speech provider");
+    await click(screen.host, label);
+  };
+
+  await pick(READ_ALOUD_LABELS.openrouter);
+  const staleOff = mocks.openRouterOnSignedIn!;
+  expect(staleOff).toBeTypeOf("function");
+  await pick("Off");
+  mocks.keys = { ...mocks.keys, openrouter: true };
+  await act(async () => {
+    staleOff();
+  });
+  expect(mocks.confirmCalls).toBe(0);
+  expect(mocks.settings?.provider).toBe("off");
+
+  mocks.keys = { openai: false, openrouter: false, xai: true };
+  mocks.settings = {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "xai",
+    environmentId: EnvironmentId.make("voice-host"),
+  };
+  await pick(READ_ALOUD_LABELS.openrouter);
+  const staleReselect = mocks.openRouterOnSignedIn!;
+  await pick(READ_ALOUD_LABELS.xai);
+  mocks.keys = { ...mocks.keys, openrouter: true };
+  await act(async () => {
+    staleReselect();
+  });
+  expect(mocks.confirmCalls).toBe(0);
+  expect(mocks.settings?.provider).toBe("xai");
+
+  mocks.keys = { openai: false, openrouter: false, xai: true };
+  await pick(READ_ALOUD_LABELS.openrouter);
+  const activeSignIn = mocks.openRouterOnSignedIn!;
+  mocks.keys = { ...mocks.keys, openrouter: true };
+  await act(async () => {
+    activeSignIn();
+  });
+  expect(mocks.confirmCalls).toBe(1);
+  expect(mocks.settings).toMatchObject({ provider: "openrouter" });
+
+  let staleUnmount!: () => void;
+  mocks.keys = { openai: false, openrouter: false, xai: true };
+  mocks.settings = { ...DEFAULT_READ_ALOUD_SETTINGS };
+  mocks.confirmCalls = 0;
+  {
+    await using transient = await mount();
+    await click(transient.host, "Speech provider");
+    await click(transient.host, READ_ALOUD_LABELS.openrouter);
+    staleUnmount = mocks.openRouterOnSignedIn!;
+  }
+  mocks.keys = { ...mocks.keys, openrouter: true };
+  await act(async () => {
+    staleUnmount();
+  });
+  expect(mocks.confirmCalls).toBe(0);
+  expect(mocks.settings?.provider).toBe("off");
 });
