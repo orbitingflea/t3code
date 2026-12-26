@@ -120,7 +120,9 @@ export function groupBrowsers(
 
   const installed = sources.map((source): BrowserEntry => {
     const localConnections = localBySource.get(source.id) ?? [];
-    const groupIds = new Set(localConnections.map(({ host }) => hostGroupId(host)));
+    const localIds = new Set(
+      localConnections.map(({ host }) => host.browserId ?? legacyHostIdentity(host)),
+    );
 
     const remoteConnections = environments.flatMap(({ environmentId, local, hosts }) =>
       local
@@ -129,8 +131,8 @@ export function groupBrowsers(
             .filter(
               (host) =>
                 !isClaimed(environmentId, host) &&
-                (host.browserId !== undefined || !host.loopbackShared) &&
-                groupIds.has(hostGroupId(host)),
+                !host.loopbackShared &&
+                localIds.has(hostGroupId(host)),
             )
             .map((host) => {
               claim(environmentId, host);

@@ -482,6 +482,11 @@ describe("YourBrowsersView", () => {
     expect(envsOf(groupBrowsers([source("helium", "Helium")], [localB1, oneId, legacy]))).toEqual([
       ["Helium", [local, nucbox, cups]],
     ]);
+    const localLegacy = env(local, host("ll", { ...work, loopbackShared: true }));
+    expect(envsOf(groupBrowsers([source("chrome", "Chrome")], [localLegacy, updated]))).toEqual([
+      ["Chrome", [local]],
+      ["Chrome", [nucbox]],
+    ]);
     const twoIds = env(
       nucbox,
       host("a", { browserId: "b1", ...work }),
