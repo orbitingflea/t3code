@@ -3,6 +3,7 @@ import { ARCHIVE_ENTRY_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip
 import type { ZipEntry } from "@t3tools/client-runtime/zip/tree";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePreview";
+import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { useState, useSyncExternalStore } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -51,22 +52,6 @@ export function registerZipArchive(archiveId: string, archive: OpenZipArchive): 
     openZipArchives.delete(archiveId);
     notifyZipArchiveListeners();
   };
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!;
-    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0;
-    const triple = (a << 16) | (b << 8) | c;
-    out += alphabet[(triple >> 18) & 63];
-    out += alphabet[(triple >> 12) & 63];
-    out += i + 1 < bytes.length ? alphabet[(triple >> 6) & 63] : "=";
-    out += i + 2 < bytes.length ? alphabet[triple & 63] : "=";
-  }
-  return out;
 }
 
 /** Pushed screen for a single entry inside a ZIP archive so native Back and swipe-back return to the archive listing. */
@@ -174,7 +159,7 @@ function ZipEntryContent(props: { readonly archiveName: string; readonly entry: 
           )}
         />
       ) : kind === "image" && !isSvg ? (
-        <FittedImage url={`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`} />
+        <FittedImage url={`data:${entry.mimeType};base64,${Base64.encode(entry.bytes)}`} />
       ) : decoded !== null ? (
         isSvg && rendered ? (
           <SvgFilePreview svg={decoded.text} />
