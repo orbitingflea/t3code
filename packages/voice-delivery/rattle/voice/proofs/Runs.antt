@@ -50,8 +50,12 @@ pub others-change-nothing : (on : Bool) (newer older : List Part)
     → search on (newer ++ (Neither ∷ older)) ≡ search on newer ++ (false ∷ search (on-after on newer) older)
 others-change-nothing on newer older = search-asks on newer older Neither
 
-pub elsewhere : (r : Run) → r.here ≡ false → in_session r ≡ Neither
-elsewhere r away = grind
+pub elsewhere : (r : Run) → r.here ≡ false → r.took ≡ false → in_session r ≡ Neither
+elsewhere r away untouched = grind
+
+-- A run that moved to another session still sent what was unsent when this one took its prompt.
+pub moved-sends : (r : Run) → r.here ≡ false → r.took ≡ true → r.command ≡ false → in_session r ≡ Sends
+moved-sends r away took ordinary = grind
 
 pub uncovered : (r : Run) → r.covered ≡ false → in_handoff r ≡ Neither
 uncovered r away = grind
@@ -72,7 +76,7 @@ pub handed-over-is-unsent : (r : Run) → r.covered ≡ true → r.here ≡ fals
 handed-over-is-unsent r covered away failed = grind
 
 pub answer-sends : (r : Run) → r.outcome ≡ Answered → r.command ≡ false
-    → ((r.here ≡ true → r.took ≡ true → in_session r ≡ Sends) × (r.covered ≡ true → in_handoff r ≡ Sends))
+    → ((r.took ≡ true → in_session r ≡ Sends) × (r.covered ≡ true → in_handoff r ≡ Sends))
 answer-sends r done ordinary = grind
 
 abbrev pub all-false : List Part → List Bool

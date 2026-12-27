@@ -21,7 +21,7 @@ export interface EarlierRun {
   readonly outcome: (typeof OUTCOMES)[number];
   /** Its message is a slash command, which carries no earlier messages. */
   readonly command: boolean;
-  /** It ran in the provider session of the new run. */
+  /** Its last attempt ran in the provider session of the new run. */
   readonly here: boolean;
   /** A handoff that the new run delivers covers it. */
   readonly covered: boolean;

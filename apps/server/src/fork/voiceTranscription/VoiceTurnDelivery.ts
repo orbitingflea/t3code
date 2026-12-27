@@ -439,9 +439,11 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
       Stream.mapEffect(() => inspect),
       Stream.filter((result) => result._tag !== "waiting"),
       Stream.runHead,
-      Effect.orElseSucceed(() => Option.none()),
+      Effect.flatMap(Effect.fromOption),
+      // A broken stream starts again from `afterSequence`, so it misses nothing.
+      Effect.tapError(() => Effect.sleep("1 second")),
+      Effect.eventually,
       Effect.timeoutOption(timeout),
-      Effect.map(Option.flatten),
     );
     if (Option.isSome(settled)) return settled.value;
     if (input.isActive !== undefined && !(yield* input.isActive)) {

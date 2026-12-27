@@ -110,7 +110,7 @@ pub struct Run {
     pub outcome: Outcome,
     /// Its message is a slash command, which carries no earlier messages.
     pub command: bool,
-    /// It ran in the provider session of the new run.
+    /// Its last attempt ran in the provider session of the new run.
     pub here: bool,
     /// A handoff that the new run delivers covers it.
     pub covered: bool,
@@ -133,15 +133,12 @@ pub enum Part {
 pub fn in_session(run: Run) -> Part
     ensures { result ≡ specs.in_session run }
 {
-    if !run.here {
-        return Part::Neither;
-    }
     let ended = match run.outcome {
         Outcome::Unanswered => true,
         Outcome::Dropped => true,
         _ => false,
     };
-    if ended && !run.took_last {
+    if run.here && ended && !run.took_last {
         Part::Unsent
     } else if run.took && !run.command {
         Part::Sends

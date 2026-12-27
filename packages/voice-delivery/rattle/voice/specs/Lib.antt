@@ -36,7 +36,7 @@ abbrev pub missed : Run → Bool
 missed r = elim r.outcome [ Answered ↦ false | Unanswered ↦ not r.took_last | Dropped ↦ not r.took_last | Other ↦ false ]
 
 abbrev pub in_session : Run → Part
-in_session r = cond r.here (cond (missed r) Unsent (cond (r.took && not r.command) Sends Neither)) Neither
+in_session r = cond (r.here && missed r) Unsent (cond (r.took && not r.command) Sends Neither)
 
 abbrev pub in_handoff : Run → Part
 in_handoff r = cond r.covered

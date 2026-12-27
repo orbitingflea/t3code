@@ -89,6 +89,7 @@ it.each([
     sends: {
       answered: { ...untouched, here: true, took: true, tookLast: true, outcome: "answered" },
       interrupted: { ...untouched, here: true, took: true, tookLast: true, outcome: "unanswered" },
+      moved: { ...untouched, took: true, outcome: "unanswered" },
     },
     others: {
       command: {
