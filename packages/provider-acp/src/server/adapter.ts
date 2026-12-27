@@ -4692,6 +4692,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               steer.attemptDispatched !== null && (yield* Deferred.isDone(steer.attemptDispatched));
             if (settledStatus === "completed" && inFlight && !steer.receipt.unread) {
               yield* emitPendingSteer(context, steer);
+              steer.released = true;
               yield* emitSteerStatus(context, steer.messageId, "completed", moves);
               continue;
             }
