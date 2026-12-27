@@ -1025,6 +1025,26 @@ it.effect("stops for a turn that ends, even when its event stream is broken", ()
       assert.strictEqual(unstreamed.pollUnsafe()?._tag, "Success");
       assert.strictEqual((yield* Fiber.join(unstreamed))._tag, "cancelled");
 
+      const failedAt = yield* DateTime.now;
+      const failedTranscripts = {
+        [att.id]: {
+          status: "failed" as const,
+          error: "quota exceeded",
+          updatedAt: DateTime.formatIso(failedAt),
+        },
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:voice-steer-ended-failed"),
+            threadId,
+            occurredAt: failedAt,
+            type: "message.updated",
+            payload: { ...message, voiceTranscripts: failedTranscripts },
+          },
+        ],
+      });
+      yield* TestClock.adjust("1 second");
       const start = yield* prepareVoiceMessageForStart({
         ...input,
         message: {
@@ -1034,9 +1054,11 @@ it.effect("stops for a turn that ends, even when its event stream is broken", ()
           attachments: [],
         },
         earlierRunIds: [message.runId!],
-        resumedAt: undefined,
+        resumedAt: yield* DateTime.now,
       });
       assert.strictEqual(start._tag, "cancelled");
+      const stored = yield* projections.getMessagesById(threadId, [messageId]);
+      assert.deepStrictEqual(stored.get(messageId)?.voiceTranscripts, failedTranscripts);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -185,7 +185,9 @@ export const loadContinuationVoiceMessages = Effect.fn(
       (message) => message.id === source?.userMessageId && isSlashCommandMessage(message),
     )
   ) {
-    const own = yield* withEarlierParts(voiceMessages.filter(({ runId }) => runId === source?.id));
+    const own = yield* withEarlierParts(
+      voiceMessages.filter(({ id }) => id === source?.userMessageId),
+    );
     // Not every provider sends history with a command, and only its start can tell. A start checks
     // the command's own recordings first, so a run that failed over another one does send them.
     if (input.transcribed === undefined || own.some(({ id }) => id === input.transcribed)) {
@@ -348,7 +350,7 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   };
 });
 
-/** Stores what `update` makes of a message's transcripts, unless the message keeps changing. */
+/** Stores what `update` makes of a message's transcripts for a turn that is still active. */
 const updateStoredTranscripts = Effect.fn("VoiceTurnDelivery.updateStoredTranscripts")(function* (
   input: VoiceTranscriptWait,
   messageId: MessageId,
@@ -362,6 +364,7 @@ const updateStoredTranscripts = Effect.fn("VoiceTurnDelivery.updateStoredTranscr
     .getMessagesById(input.threadId, [messageId])
     .pipe(Effect.map((messages) => messages.get(messageId)));
   const store = Effect.gen(function* () {
+    if (input.isActive !== undefined && !(yield* input.isActive)) return;
     const snapshot = yield* readMessage;
     if (snapshot === undefined) return;
     const now = yield* DateTime.now;
