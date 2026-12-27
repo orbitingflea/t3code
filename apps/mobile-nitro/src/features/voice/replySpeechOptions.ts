@@ -61,8 +61,8 @@ interface ReplySpeechOption {
 }
 
 /**
- * The engine, voice and speed that read a voice call's replies aloud. A cloud engine must work on
- * `callEnvironmentId`, or on any connected environment outside a call.
+ * The engine, voice and speed that read a voice call's replies aloud. A cloud engine and its voices
+ * come from `callEnvironmentId`, or from any connected environment outside a call.
  */
 export function useReplySpeechOptions(
   callEnvironmentId?: EnvironmentId,
@@ -71,7 +71,10 @@ export function useReplySpeechOptions(
   const { readAloud } = useAtomValue(preferencesAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
   const engine: Engine = isCloudEngine(readAloud.provider) ? readAloud.provider : "system";
-  const voicesAtom = replyVoicesAtom(engine === "system" ? null : engine);
+  const voicesAtom = replyVoicesAtom({
+    provider: engine === "system" ? null : engine,
+    environmentId: callEnvironmentId ?? null,
+  });
   const voiceCatalog = useAtomValue(voicesAtom);
   const catalog = AsyncResult.getOrElse(voiceCatalog, () => null);
   const modelIn = (from: SpeechSynthesisCatalog | null) =>

@@ -398,12 +398,20 @@ export const voiceModelsAtom = Atom.family((environmentId: EnvironmentId) =>
     .pipe(Atom.withLabel(`nitro:voice-models:${environmentId}`)),
 );
 
-/** The voices `provider` offers for replies, from the first connected environment that has any. */
-export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | null) =>
+interface ReplyVoicesKey {
+  readonly provider: SpeechSynthesisProvider | null;
+  readonly environmentId: EnvironmentId | null;
+}
+
+/**
+ * The voices `provider` offers for replies on `environmentId`. With null, they come from the first
+ * connected environment that has any.
+ */
+export const replyVoicesAtom = Atom.family(({ provider, environmentId: only }: ReplyVoicesKey) =>
   connectionAtomRuntime
     .atom((get) => {
       if (provider === null) return Effect.succeed(null);
-      const connections = get(connectedEnvironmentIdsAtom)
+      const connections = (only === null ? get(connectedEnvironmentIdsAtom) : [only])
         .map((environmentId) => get(liveVoiceConnectionAtom(environmentId)))
         .filter((prepared) => prepared !== null);
       if (connections.length === 0) return Effect.succeed(null);
@@ -416,7 +424,7 @@ export const replyVoicesAtom = Atom.family((provider: SpeechSynthesisProvider | 
         ...catalogs,
       ]);
     })
-    .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}`)),
+    .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}:${only ?? "any"}`)),
 );
 
 // Fetched only to recommend a model; download progress polls the lighter list above.
@@ -490,9 +498,11 @@ export const setCloudVoiceKey = createRuntimeCommand(connectionAtomRuntime, {
   execute: ({ prepared, provider, value }: CloudKeyTarget, registry) =>
     setCloudSpeechKey(prepared, provider, value).pipe(
       Effect.tap(() =>
-        Effect.sync(() =>
-          registry.refresh(replyVoicesAtom(provider === "openai" ? "openai-realtime" : provider)),
-        ),
+        Effect.sync(() => {
+          const engine = provider === "openai" ? "openai-realtime" : provider;
+          for (const environmentId of [null, prepared.environmentId])
+            registry.refresh(replyVoicesAtom({ provider: engine, environmentId }));
+        }),
       ),
     ),
 });
