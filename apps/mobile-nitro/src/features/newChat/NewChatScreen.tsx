@@ -329,6 +329,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
   };
 
+  const listAsUnsent = () => {
+    if (environmentId === null || projectId === undefined) return;
+    setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+  };
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
   const send = async (
     text: string,
@@ -336,6 +340,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     mentions: OrchestrationMessageContext | undefined,
     messageId?: MessageId,
   ) => {
+    // A spoken message can fail after this screen closed; its recording must stay reachable.
+    if (messageId !== undefined) listAsUnsent();
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);

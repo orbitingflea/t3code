@@ -51,6 +51,7 @@ const threadOpeningAtom = Atom.family((key: string) => {
     if (
       get(environmentThreadDetails.threadAtom(ref)) !== null ||
       get(environmentThreadDetails.errorAtom(ref)) !== null ||
+      get(environmentThreadDetails.statusAtom(ref)) === "deleted" ||
       get(liveVoiceConnectionAtom(ref.environmentId)) === null
     ) {
       return false;

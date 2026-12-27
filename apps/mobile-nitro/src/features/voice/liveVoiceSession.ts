@@ -160,6 +160,28 @@ function holdLiveThread() {
   }
 }
 
+const openNewChats = new Set<ScopedThreadRef>();
+
+/** Hangs up once the new chat it talks to closed before its first message. */
+async function hangUpClosedNewChat() {
+  const isClosed = () => {
+    const snapshot = controller.getSnapshot();
+    const { target } = snapshot;
+    return (
+      target?.startThread !== undefined &&
+      isLiveVoiceActiveIn(snapshot, target.environmentId, target.threadId) &&
+      !newChatStarted(target) &&
+      ![...openNewChats].some((ref) =>
+        isLiveVoiceActiveIn(snapshot, ref.environmentId, ref.threadId),
+      )
+    );
+  };
+  const { target } = controller.getSnapshot();
+  if (target === null || !isClosed()) return;
+  await newChatSent(target.threadId);
+  if (isClosed()) await controller.hangUp();
+}
+
 controller.subscribe(() => {
   const { phase } = controller.getSnapshot();
   const running = phase !== "idle" && phase !== "error";
@@ -169,6 +191,8 @@ controller.subscribe(() => {
     stopActivity = null;
   }
   holdLiveThread();
+  // Live voice returns to the chat it left when the next machine cannot take it.
+  void hangUpClosedNewChat();
 });
 
 /** Moves live voice to the thread the user turned to; a voice call stays with its own. */
@@ -191,17 +215,14 @@ export const liveVoiceSession = {
     void controller.start(target, { mode });
   },
   retarget: (target: ComposerVoiceTarget) => void retarget(target),
-  /** Hangs up when a new chat closes before its first message: no thread is left to talk to. */
-  leaveNewChat: (ref: ScopedThreadRef) =>
-    void newChatSent(ref.threadId).then(() => {
-      if (
-        runningMoves === 0 &&
-        !newChatStarted(ref) &&
-        isLiveVoiceActiveIn(controller.getSnapshot(), ref.environmentId, ref.threadId)
-      ) {
-        void controller.hangUp();
-      }
-    }),
+  /** Lets live voice talk to a new chat that has no thread yet, until the returned function runs. */
+  openNewChat: (ref: ScopedThreadRef) => {
+    openNewChats.add(ref);
+    return () => {
+      openNewChats.delete(ref);
+      void hangUpClosedNewChat();
+    };
+  },
   hangUp: () => void controller.hangUp(),
   toggleMute: () => {
     autoMuted = false;
