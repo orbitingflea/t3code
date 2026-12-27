@@ -1,4 +1,5 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import { useEffectiveReadAloudSettings } from "../../fork/speechSynthesis/useEffectiveReadAloud";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -827,7 +828,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   }
   const insetSettling = insetShrink.rows === rows;
-  const readAloudSettings = useClientSettings((settings) => settings.readAloud);
+  const readAloudSettings = useEffectiveReadAloudSettings(activeThreadEnvironmentId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
   useEffect(
     () =>

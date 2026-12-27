@@ -692,6 +692,9 @@ export function applyServerSettingsPatch(
     ...(patch.voiceTranscriptionModelSelection !== undefined
       ? { voiceTranscriptionModelSelection: patch.voiceTranscriptionModelSelection }
       : {}),
+    ...(patch.defaultSpeechSynthesis !== undefined
+      ? { defaultSpeechSynthesis: patch.defaultSpeechSynthesis }
+      : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }
       : {}),

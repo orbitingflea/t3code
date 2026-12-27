@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { checkAnySpeechProviderReadiness } from "@t3tools/client-runtime/fork/speech-provider-readiness";
+import {
+  mergeReadAloudSettingsUpdate,
+  resolveSpokenCallSpeechSettings,
+  selectServerDefaultSpeechSynthesis,
+} from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -8,6 +13,7 @@ import {
   READ_ALOUD_SPEEDS,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
+  type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -23,13 +29,17 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentServerConfigsAtom,
+} from "../../state/threadList.ts";
 import { liveVoiceConnectionAtom, replyVoicesAtom, runSpeech } from "../../state/voice.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { liveVoiceSession } from "./liveVoiceSession.ts";
 
 // Local models are left out: this app can neither download one nor pick an installed one.
 type Engine = "system" | CloudSpeechSynthesisProvider;
+type ActiveEngine = "system" | SpeechSynthesisProvider;
 
 const FIRST_ENGINES = ["system", "openai-realtime", "google-chirp"] as const;
 const ENGINES: ReadonlyArray<Engine> = [
@@ -49,9 +59,6 @@ export async function saveVoiceCallPreferences(patch: Partial<Preferences>) {
   liveVoiceSession.notifySpeechSettingsChanged();
 }
 
-const saveSpeech = (patch: Partial<ReadAloudSettings>) =>
-  saveVoiceCallPreferences({ readAloud: { ...readPreferences().readAloud, ...patch } });
-
 interface ReplySpeechOption {
   readonly id: string;
   readonly title: string;
@@ -70,7 +77,40 @@ export function useReplySpeechOptions(
   const m = useMessages();
   const { readAloud } = useAtomValue(preferencesAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
-  const engine: Engine = isCloudEngine(readAloud.provider) ? readAloud.provider : "system";
+  const connectedIds = useAtomValue(connectedEnvironmentIdsAtom);
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const resolveEffective = (stored: ReadAloudSettings) => {
+    const serverDefault = selectServerDefaultSpeechSynthesis({
+      environments: appAtomRegistry.get(connectedEnvironmentIdsAtom).map((environmentId) => ({
+        environmentId,
+        defaultSpeechSynthesis: appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
+          ?.settings.defaultSpeechSynthesis,
+      })),
+      boundEnvironmentId: callEnvironmentId,
+    });
+    return serverDefault
+      ? resolveSpokenCallSpeechSettings({
+          settings: stored,
+          boundEnvironmentId: serverDefault.environmentId,
+          serverDefault: serverDefault.config,
+        })
+      : stored;
+  };
+  const serverDefault = selectServerDefaultSpeechSynthesis({
+    environments: connectedIds.map((environmentId) => ({
+      environmentId,
+      defaultSpeechSynthesis: serverConfigs.get(environmentId)?.settings.defaultSpeechSynthesis,
+    })),
+    boundEnvironmentId: callEnvironmentId,
+  });
+  const effective = serverDefault
+    ? resolveSpokenCallSpeechSettings({
+        settings: readAloud,
+        boundEnvironmentId: serverDefault.environmentId,
+        serverDefault: serverDefault.config,
+      })
+    : readAloud;
+  const engine: ActiveEngine = effective.provider === "off" ? "system" : effective.provider;
   const voicesAtom = replyVoicesAtom({
     provider: engine === "system" ? null : engine,
     environmentId: callEnvironmentId ?? null,
@@ -78,11 +118,18 @@ export function useReplySpeechOptions(
   const voiceCatalog = useAtomValue(voicesAtom);
   const catalog = AsyncResult.getOrElse(voiceCatalog, () => null);
   const modelIn = (from: SpeechSynthesisCatalog | null) =>
-    from?.models.find((candidate) => candidate.id === (readAloud.model || from.defaultModel));
+    from?.models.find((candidate) => candidate.id === (effective.model || from.defaultModel));
   const voiceName = (voice: string, model = modelIn(catalog)) =>
     voice === "" ? m(msg("Default")) : (model?.voiceNames?.[voice] ?? voice);
-  const engineLabel = (value: Engine) =>
+  const engineLabel = (value: ActiveEngine) =>
     value === "system" ? m(msg("This device")) : READ_ALOUD_LABELS[value];
+
+  const saveSpeech = (patch: Partial<ReadAloudSettings>) => {
+    const stored = readPreferences().readAloud;
+    return saveVoiceCallPreferences({
+      readAloud: mergeReadAloudSettingsUpdate(stored, resolveEffective(stored), patch),
+    });
+  };
 
   const mountedRef = useRef(true);
   const engineAbortRef = useRef<AbortController | null>(null);
@@ -158,7 +205,12 @@ export function useReplySpeechOptions(
         refresh: true,
         reportFailure: false,
       });
-      if (!mountedRef.current || readPreferences().readAloud.provider !== engine) return;
+      const currentProvider = resolveEffective(readPreferences().readAloud).provider;
+      if (
+        !mountedRef.current ||
+        (currentProvider === "off" ? "system" : currentProvider) !== engine
+      )
+        return;
       const fresh = AsyncResult.getOrElse(result, () => null);
       model = modelIn(fresh);
       if (!model?.voices.length) {
@@ -171,11 +223,15 @@ export function useReplySpeechOptions(
       m(msg({ context: "speech voice" })`Voice`),
       voices.map((voice) => ({
         title: voiceName(voice, model),
-        selected: voice === readAloud.voice,
+        selected: voice === effective.voice,
       })),
     );
     const voice = voices[index];
-    if (voice !== undefined && readPreferences().readAloud.provider === engine) {
+    const currentProvider = resolveEffective(readPreferences().readAloud).provider;
+    if (
+      voice !== undefined &&
+      (currentProvider === "off" ? "system" : currentProvider) === engine
+    ) {
       await saveSpeech({ voice });
     }
   };
@@ -206,7 +262,7 @@ export function useReplySpeechOptions(
           {
             id: "voice",
             title: m(msg({ context: "speech voice" })`Voice`),
-            value: voiceName(readAloud.voice),
+            value: voiceName(effective.voice),
             disabled: !loaded || voiceCatalog.waiting,
             choose: chooseVoice,
           },

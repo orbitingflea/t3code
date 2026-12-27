@@ -306,6 +306,11 @@ it.effect("leaves host credentials unused when the managed policy locks speech c
     for (const provider of ["openai-realtime", "google-chirp"] as const) {
       const error = yield* service.stream(provider, request()).pipe(Stream.runDrain, Effect.flip);
       expect(error).toMatchObject({ provider, reason: "missing-key" });
+      if (provider === "openai-realtime") {
+        expect(error.message).toContain("OpenAI API key is missing");
+      } else {
+        expect(error.message).toContain("Google Cloud credentials are missing");
+      }
     }
   }).pipe(
     Effect.provide(

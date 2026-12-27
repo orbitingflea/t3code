@@ -1,17 +1,23 @@
+import { useSyncExternalStore } from "react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { useSearchableSetting } from "~/components/settings/settingsSearch";
 import { Switch } from "~/components/ui/switch";
 import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { FORK_SETTING_TITLES } from "../forkCopy";
+import { useEffectiveSpokenCallSpeechSettings } from "../speechSynthesis/useEffectiveReadAloud";
 import { liveVoiceSession } from "./liveVoiceSession";
 
 export function VoiceCallSettingsSection() {
   const setting = useSearchableSetting();
   const pauseMic = useClientSettings((settings) => settings.voiceCallPauseMicWhileSpeaking);
-  // A call with read aloud off speaks with the system voice.
-  const systemVoice = useClientSettings(
-    ({ readAloud }) => readAloud.provider === "off" || readAloud.provider === "system",
-  );
+  const activeCallEnvironmentId = useSyncExternalStore(liveVoiceSession.subscribe, () => {
+    const snapshot = liveVoiceSession.getSnapshot();
+    return snapshot.phase === "idle" || snapshot.phase === "error"
+      ? null
+      : (snapshot.target?.environmentId ?? null);
+  });
+  const spokenCallSpeech = useEffectiveSpokenCallSpeechSettings(activeCallEnvironmentId);
+  const systemVoice = spokenCallSpeech.provider === "system";
 
   return (
     <SettingsSection title="Voice call">

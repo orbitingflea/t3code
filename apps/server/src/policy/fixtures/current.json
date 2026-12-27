@@ -35,6 +35,7 @@
     "defaultRuntimeMode": { "value": "approval-required", "locked": true },
     "defaultSidebarRowLayout": { "value": {}, "locked": true },
     "defaultSidebarRowLayoutSetAt": { "value": "", "locked": true },
+    "defaultSpeechSynthesis": { "value": null, "locked": true },
     "defaultTheme": { "value": "", "locked": true },
     "defaultThemeSetAt": { "value": "", "locked": true },
     "defaultThreadEnvMode": { "value": "worktree", "locked": true },

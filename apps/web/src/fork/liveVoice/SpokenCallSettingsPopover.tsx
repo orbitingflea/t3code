@@ -1,6 +1,7 @@
 import { selectableSpeechModels } from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import {
   filterLocalSystemVoices,
+  mergeReadAloudSettingsUpdate,
   resolveSpokenCallSpeechSettings,
 } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { getSpeechSynthesisModels } from "@t3tools/client-runtime/voice-input";
@@ -36,6 +37,7 @@ import {
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { useSpeechProviderReadiness } from "../speechSynthesis/speechProviderReadiness";
+import { useServerDefaultSpeechSynthesis } from "../speechSynthesis/useEffectiveReadAloud";
 import type { WebLiveVoiceSession } from "./liveVoiceSession";
 
 type ActiveSpeechProvider = Exclude<ReadAloudSettings["provider"], "off">;
@@ -108,9 +110,11 @@ export function SpokenCallSettingsPopover(props: {
   const clearPendingSwitch = () =>
     setPendingSwitch((previous) => ({ provider: null, id: previous.id }));
   const readAloud = useClientSettings((value) => value.readAloud);
+  const serverDefault = useServerDefaultSpeechSynthesis(props.environmentId);
   const effective = resolveSpokenCallSpeechSettings({
     settings: readAloud,
     boundEnvironmentId: props.environmentId,
+    serverDefault,
   });
 
   const activeProvider: ActiveSpeechProvider =
@@ -171,8 +175,9 @@ export function SpokenCallSettingsPopover(props: {
   const selectableModels = selectableSpeechModels(catalog);
   const activeModel = effective.model || catalog.defaultModel;
   const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
-  const visibleSystemVoices =
-    readAloud.provider === "off" ? filterLocalSystemVoices(systemVoices) : systemVoices;
+  const visibleSystemVoices = effective.localSystemVoiceOnly
+    ? filterLocalSystemVoices(systemVoices)
+    : systemVoices;
   const voices =
     activeProvider === "system"
       ? visibleSystemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
@@ -183,10 +188,7 @@ export function SpokenCallSettingsPopover(props: {
 
   const updateReadAloud = (patch: Partial<ReadAloudSettings>) => {
     void updateClientSettings({
-      readAloud: {
-        ...getClientSettings().readAloud,
-        ...patch,
-      },
+      readAloud: mergeReadAloudSettingsUpdate(getClientSettings().readAloud, effective, patch),
     }).finally(() => {
       props.controller.notifySpeechSettingsChanged();
     });
@@ -194,7 +196,7 @@ export function SpokenCallSettingsPopover(props: {
 
   const effectiveVoice =
     activeProvider === "system" &&
-    readAloud.provider === "off" &&
+    effective.localSystemVoiceOnly &&
     effective.voice.length > 0 &&
     !visibleSystemVoices.some((voice) => voice.voiceURI === effective.voice)
       ? ""

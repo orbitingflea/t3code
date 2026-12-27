@@ -35,11 +35,9 @@ import {
   type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
 import { foldSearchText } from "@t3tools/shared/path";
-import {
-  getClientSettings,
-  useClientSettings,
-  updateClientSettings,
-} from "../../hooks/useSettings";
+import { mergeReadAloudSettingsUpdate } from "@t3tools/client-runtime/fork/spoken-call-speech";
+import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
+import { useEffectiveReadAloudSettings } from "../../fork/speechSynthesis/useEffectiveReadAloud";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -583,7 +581,7 @@ function DeviceSelectionLock({ children }: { children: ReactNode }) {
 export function ReadAloudSettingsSection() {
   const gt = useGT();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());
-  const settings = useClientSettings((value) => value.readAloud);
+  const settings = useEffectiveReadAloudSettings();
   const { environments } = useEnvironments();
 
   const prepared = Option.getOrNull(usePreparedConnection(settings.environmentId));
@@ -627,7 +625,9 @@ export function ReadAloudSettingsSection() {
   const remote = settings.provider !== "off" && settings.provider !== "system";
   const change = (patch: Partial<ReadAloudSettings>) => {
     readAloudController.stop();
-    void updateClientSettings({ readAloud: { ...settings, ...patch } });
+    void updateClientSettings({
+      readAloud: mergeReadAloudSettingsUpdate(getClientSettings().readAloud, settings, patch),
+    });
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The browser loads its installed voices asynchronously.
   useEffect(() => {

@@ -12,6 +12,7 @@ import {
   checkSpeechProviderReadiness,
   speechProviderApiKey,
 } from "@t3tools/client-runtime/fork/speech-provider-readiness";
+import { mergeReadAloudSettingsUpdate } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import {
   cloudSpeechSynthesisApiKeyProvider,
   cloudSpeechSynthesisCompanyName,
@@ -145,7 +146,11 @@ export function ReadAloudSection() {
     }
     void savePreferences({
       transform: (current) => ({
-        readAloud: { ...(current.readAloud ?? DEFAULT_READ_ALOUD_SETTINGS), ...patch },
+        readAloud: mergeReadAloudSettingsUpdate(
+          current.readAloud ?? DEFAULT_READ_ALOUD_SETTINGS,
+          settings,
+          patch,
+        ),
       }),
     });
   };

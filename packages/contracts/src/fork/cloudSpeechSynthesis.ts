@@ -132,3 +132,14 @@ export function cloudSpeechSynthesisRemoveKeyHostAuthDescription(
 ): string {
   return `Removing this Settings key revokes dictation access on ${environmentLabel}; read aloud will continue using host-configured ${company} credentials until removed on the host.`;
 }
+
+export function missingSpeechSynthesisKeyMessage(provider: string, label: string): string {
+  switch (provider) {
+    case "openai-realtime":
+      return "OpenAI API key is missing on this environment. Configure OPENAI_API_KEY on the server or add an OpenAI API key in Settings → Voice.";
+    case "google-chirp":
+      return "Google Cloud credentials are missing on this environment. Configure Google Cloud credentials or GOOGLE_CLOUD_TTS_API_KEY on the server.";
+    default:
+      return `${label} API key is missing on this environment. Add your ${label} API key in Settings → Voice.`;
+  }
+}

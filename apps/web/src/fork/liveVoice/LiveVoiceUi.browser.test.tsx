@@ -1594,4 +1594,125 @@ describe("Live voice UI", () => {
       }
     }
   });
+
+  it("adopts server defaultSpeechSynthesis in SpokenCallSettingsPopover when readAloud is untouched", async () => {
+    const h = createControllerHarness();
+    const environmentId = EnvironmentId.make("env-server-default-tts");
+    const target = new PrimaryConnectionTarget({
+      environmentId,
+      label: "Primary",
+      httpBaseUrl: window.location.origin,
+      wsBaseUrl: "ws://localhost",
+    });
+    const prepared: PreparedConnection = {
+      ...target,
+      target,
+      httpAuthorization: null,
+      socketUrl: "ws://localhost/ws",
+    };
+    const settingsAtom = Atom.make<ServerSettings | null>({
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultSpeechSynthesis: {
+        provider: "openai-realtime",
+        model: "gpt-realtime-2.1-mini",
+      },
+    });
+    const settingsSpy = vi
+      .spyOn(serverEnvironment, "settingsValueAtom")
+      .mockReturnValue(settingsAtom);
+    const preparedSpy = vi
+      .spyOn(environmentSession, "preparedConnectionValueAtom")
+      .mockReturnValue(Atom.make(Option.some(prepared)));
+    const scopeSpy = vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(
+      Atom.make(
+        AsyncResult.success({
+          authenticated: true,
+          scopes: [AuthOrchestrationOperateScope],
+        } as unknown as AuthSessionState),
+      ),
+    );
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const { pathname } = new URL(
+        input instanceof Request ? input.url : String(input),
+        window.location.href,
+      );
+      if (pathname === "/api/voice/synthesis/openai-realtime/models") {
+        return Promise.resolve(
+          Response.json({
+            ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            defaultModel: "gpt-realtime-2.1-mini",
+            apiKeyProvider: "openai",
+            hostAuthAvailable: false,
+            supportsModelSelection: true,
+            supportsVoiceSelection: true,
+            speedAppliedByProvider: true,
+            models: [
+              {
+                id: "gpt-realtime-2.1-mini",
+                name: "GPT Realtime 2.1 Mini",
+                voices: ["marin", "coral"],
+                voiceNames: { marin: "Marin", coral: "Coral" },
+              },
+            ],
+          }),
+        );
+      }
+      return realFetch(input, init);
+    });
+
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      readAloud: DEFAULT_READ_ALOUD_SETTINGS,
+    });
+
+    try {
+      await using screen = await render(
+        <SpokenCallSettingsPopover
+          environmentId={environmentId}
+          controller={h.controller}
+          triggerSize="icon-xs"
+          side="bottom"
+        />,
+      );
+
+      await screen.getByRole("button", { name: "Voice call audio settings" }).click();
+      await expect
+        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
+        .toHaveTextContent("EngineOpenAI Realtime");
+
+      const voiceTrigger = screen.getByRole("combobox", { name: "Voice call voice" });
+      await expect.element(voiceTrigger).toHaveTextContent("VoiceDefault");
+      await voiceTrigger.click();
+      await screen.getByRole("option", { name: "Coral" }).click();
+      await vi.waitFor(() => {
+        expect(getClientSettings().readAloud).toMatchObject({
+          provider: "off",
+          environmentId: null,
+          model: "",
+          voice: "coral",
+          inheritedProvider: "openai-realtime",
+        });
+      });
+      // Picking a voice on one server keeps another server on its own default (no cross-environment routing).
+      const otherEnv = EnvironmentId.make("env-other-device-only");
+      expect(
+        resolveSpokenCallSpeechSettings({
+          settings: getClientSettings().readAloud,
+          boundEnvironmentId: otherEnv,
+          serverDefault: { provider: "system" },
+        }),
+      ).toMatchObject({
+        provider: "system",
+        environmentId: null,
+        voice: "",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+      settingsSpy.mockRestore();
+      preparedSpy.mockRestore();
+      scopeSpy.mockRestore();
+      __resetClientSettingsPersistenceForTests();
+    }
+  });
 });
