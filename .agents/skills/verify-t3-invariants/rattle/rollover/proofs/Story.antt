@@ -1,15 +1,15 @@
 -- Trace-level theorems proved over every reachable history of `launchHookSessionProxy` steps.
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], false, inl, inr, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from Rattle.rollover.specs use
-    EffectOf, Monotonic, Rules, WellFormed, eligible_usage_limit, rollover_rank, step4_matches, suppressing
+    EffectOf, Monotonic, Rules, Step, WellFormed, eligible_usage_limit, is_completed_terminal, rollover_rank, step4_matches, suppressing
 from Rattle.rollover.types use
-    AdvancedToStep2, ChainedRollover, ContinueOutcome, Event, ExecIdle, ExecStep1Resolve, ExecStep4Finish,
+    AdvancedToStep2, ChainedRollover, ContinueOutcome, ContinueRaceWakeup, EmittedTerminal, Event, ExecIdle, ExecStep1Resolve, ExecStep4Finish,
     ForwardSessionStopped, ForwardStreamClosed, ForwardTurnTerminal, ForwardedSessionStopped, Idle, Ignored,
     IntCompleted, IntPending, IntUserInterrupted, NoTrigger, ProxyState, ProxyStreamEnded, Reply,
     RolloverAbortedInterrupted, RolloverFailed, RolloverKeptLiveSession, RolloverStoppedStreamClosed, RotationStarted,
     SigPending, SigStreamClosed, SigUsageLimit, StartRotation, Step1Interrupt, Step2Teardown, Step3Open,
-    Step4Continue, Step4UsageLimitDeferred, Suppressed, Swapping, TermFailedUsageLimit, TerminalKind,
+    Step4Continue, Step4UsageLimitDeferred, Suppressed, Swapping, TermCompleted, TermFailedUsageLimit, TerminalKind,
     TriggerKind, UsageLimit
 from std.Path use refl, subst, sym, ◌∙◌
 
@@ -98,7 +98,7 @@ replacement_stopped_not_suppressed {s} {g = g} h not_closed cur_gen matches not_
 -- 7. Replacement `stream_closed` liveness while turn is active (`step4_matches` requires `has_active_turn = true`):
 --    `ForwardStreamClosed g` ends the proxy stream and delivers `SigStreamClosed`, and the
 --    following `ExecStep4Finish` tears down and returns rollover cleanly to `Idle`.
-pub replacement_stream_closed_no_hang : {s m1 m2 : ProxyState} {rep1 rep2 : Reply} {g : ℕ} {outcome : ContinueOutcome}
+pub replacement_stream_closed_finish : {s m1 m2 : ProxyState} {rep1 rep2 : Reply} {g : ℕ} {outcome : ContinueOutcome}
     → History s
     → s.closed ≡ false
     → s.rollover_aborted ≡ false
@@ -116,7 +116,7 @@ pub replacement_stream_closed_no_hang : {s m1 m2 : ProxyState} {rep1 rep2 : Repl
         × (m2.phase ≡ Idle)
         × (m2.exec_stage ≡ ExecIdle)
         × (m2.current_gen ≡ None)
-replacement_stream_closed_no_hang {s} h not_closed not_aborted not_user_int in_step4 cur_gen matches not_def rules1 rules2 =
+replacement_stream_closed_finish {s} h not_closed not_aborted not_user_int in_step4 cur_gen matches not_def rules1 rules2 =
   let wf0 = history_well_formed h in
   let (wf1, _, eff1) = rules1 wf0 in
   let (r1, ended1, _, sig1, cl1, ab1, ui1, st1, h41) = eff1.3 (not_closed, cur_gen, matches, not_def) in
@@ -125,6 +125,29 @@ replacement_stream_closed_no_hang {s} h not_closed not_aborted not_user_int in_s
   let (r2, ph2, st2, _, none2) =
     eff2.3 (st1 ∙ in_step4, h41 ∙ has4_0, ab1 ∙ not_aborted, cl1 ∙ not_closed, ui1 ∙ not_user_int, sig1) in
   (r1, ended1, sig1, r2, ph2, st2, none2)
+
+pub replacement_stream_closed_no_hang : {s m1 m2 : ProxyState} {rep1 rep2 : Reply} {g : ℕ}
+    → History s
+    → s.closed ≡ false
+    → s.rollover_aborted ≡ false
+    → s.user_interrupt_requested ≡ false
+    → s.exec_stage ≡ Step4Continue
+    → g ≡ s.generation
+    → step4_matches s g ≡ true
+    → s.step4_usage_limit_deferred ≡ false
+    → Step s (ForwardStreamClosed g) rep1 m1 rep2 m2
+    → (rep1 ≡ ProxyStreamEnded)
+        × (m1.proxy_stream_ended ≡ true)
+        × (m1.step4_signal ≡ SigStreamClosed)
+        × (rep2 ≡ RolloverStoppedStreamClosed)
+        × (m2.phase ≡ Idle)
+        × (m2.exec_stage ≡ ExecIdle)
+        × (m2.current_gen ≡ None)
+replacement_stream_closed_no_hang {s} {m1} {m2} h not_closed not_aborted not_user_int in_step4 cur_gen matches not_def (rules, wake, _) =
+  let eff = (rules (history_well_formed h)).2 in
+  let (_, _, _, signal, _, _, _, _, _) = eff.3 (not_closed, cur_gen, matches, not_def) in
+  replacement_stream_closed_finish {m1 = m1} {m2 = m2} {outcome = ContinueRaceWakeup}
+    h not_closed not_aborted not_user_int in_step4 cur_gen matches not_def rules (wake signal)
 
 -- 8. Step-4 `usage_limit` chaining across ANY `ContinueOutcome`:
 pub step4_usage_limit_chains : {s m : ProxyState} {rep : Reply} (outcome : ContinueOutcome)
@@ -237,6 +260,31 @@ pub step1_clean_settlement_keeps_live_session : {s m : ProxyState} {rep : Reply}
 step1_clean_settlement_keeps_live_session _ h in_step1 clean rules =
   let wf = history_well_formed h in
   (rules wf).2.1 (in_step1, clean)
+
+pub step1_clean_terminal_keeps_live_session : {s mid m : ProxyState} {rep final : Reply}
+    → {g : ℕ} {kind : TerminalKind} {broken native timed_out : Bool}
+    → History s
+    → s.closed ≡ false
+    → g ≡ s.generation
+    → s.has_active_turn ≡ true
+    → s.exec_stage ≡ Step1Interrupt
+    → s.from_generation ≡ g
+    → s.interrupt_settled ≡ IntPending
+    → ((kind ≡ TermCompleted) ⊎ (s.user_interrupt_requested ≡ true))
+    → Rules s (ForwardTurnTerminal g kind broken native) rep mid
+    → Rules mid (ExecStep1Resolve timed_out) final m
+    → (rep ≡ EmittedTerminal)
+        × (mid.interrupt_settled ≡ cond (is_completed_terminal kind) IntCompleted IntUserInterrupted)
+        × (final ≡ RolloverKeptLiveSession) × (m.phase ≡ Idle) × (m.current_gen ≡ s.current_gen)
+step1_clean_terminal_keeps_live_session {mid = mid} {kind = kind} h open_session current active st from_gen pending clean terminal resolve =
+  let wf = history_well_formed h in
+  let (wf1, _, eff) = terminal wf in
+  let (emitted, _, _, kept, stage, settled) =
+    eff.7 (open_session, current, active, (wf.6 st).0, from_gen, pending, clean) in
+  let ok : (mid.interrupt_settled ≡ IntCompleted) ⊎ (mid.interrupt_settled ≡ IntUserInterrupted) =
+    grind only (settled) in
+  let (live, idle, same) = (resolve wf1).2.1 (stage ∙ st, ok) in
+  (emitted, settled, live, idle, same ∙ kept)
 
 -- 10. Step-1 deadline skip (when no inner turn ID exists yet and interrupt is unsettled) advances directly to Step 2.
 pub step1_without_inner_turn_id_advances_to_step2 : {s m : ProxyState} {rep : Reply} (timed_out : Bool)
