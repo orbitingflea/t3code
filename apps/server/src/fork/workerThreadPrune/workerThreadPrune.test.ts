@@ -475,9 +475,9 @@ describe("fork/workerThreadPrune", () => {
             ...worker("w:restart", { runStatus: "starting" }),
             ...worker("w:steer"),
             ...worker("w:command"),
-            ...worker("w:background_command"),
-            ...worker("w:system"),
-            ...worker("w:other"),
+            ...worker("w:monitor"),
+            ...worker("w:question"),
+            ...worker("w:queued-notice"),
             ...worker("w:deliv"),
             ...worker("w:sub-res", {
               forkedFrom: { type: "node", nodeId: NodeId.make("node:parent:1") },
@@ -530,22 +530,25 @@ describe("fork/workerThreadPrune", () => {
             ${JSON.stringify({ inputIntent: "steer" })}, ${OLD}
           )
         `;
-        for (const [id, source] of [
-          ["command", { kind: "command" }],
-          ["background_command", { kind: "background_command" }],
-          ["system", { kind: "system", launchedThreadId: "child" }],
-          ["other", { kind: "system" }],
+        for (const [id, notice] of [
+          ["command", { source: { kind: "command" }, providerTurnId: "turn" }],
+          ["monitor", { source: { kind: "monitor" }, providerTurnId: "turn" }],
+          [
+            "question",
+            { source: { kind: "delegated_task" }, outcome: "updated", providerTurnId: "turn" },
+          ],
+          ["queued-notice", { source: { kind: "monitor" }, providerTurnId: null }],
         ] as const) {
           yield* sql`
             INSERT INTO orchestration_v2_projection_turn_items (
               turn_item_id, thread_id, run_id, type, status, ordinal, payload_json, updated_at
             ) VALUES (
               ${`item:${id}`}, ${`w:${id}`}, ${`run:w:${id}`}, 'notification', 'pending', 1,
-              ${JSON.stringify({ source })}, ${OLD}
+              ${JSON.stringify(notice)}, ${OLD}
             )
           `;
         }
-        assert.isFalse(yield* isThreadInRecovery(sql, "w:other", now));
+        assert.isFalse(yield* isThreadInRecovery(sql, "w:queued-notice", now));
         // Delegated completion delivery on w:deliv
         yield* sql`
           UPDATE orchestration_v2_projection_runs
@@ -576,7 +579,7 @@ describe("fork/workerThreadPrune", () => {
           "restart-continuations": [ThreadId.make("w:restart")],
           "subagent-results": [ThreadId.make("w:sub-res")],
           "delegated-completions": [ThreadId.make("w:deliv")],
-          "unread-steers": ["w:steer", "w:command", "w:background_command", "w:system"].map((id) =>
+          "unread-steers": ["w:steer", "w:command", "w:monitor", "w:question"].map((id) =>
             ThreadId.make(id),
           ),
         } as const;
@@ -729,7 +732,7 @@ describe("fork/workerThreadPrune", () => {
           {
             label: "thread recovery",
             expectedIndex: null,
-            match: (t) => t.includes("$.source.launchedThreadId"),
+            match: (t) => t.includes("$.inputIntent"),
           },
           {
             label: "usage limit recovery",

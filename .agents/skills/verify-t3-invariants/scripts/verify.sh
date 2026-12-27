@@ -21,6 +21,7 @@ COVERED_PATHS=(
   "packages/message-line/rattle"
   "packages/message-line/src/index.ts"
   "packages/message-line/src/lineWasm.generated.ts"
+  "packages/message-line/src/steerWasm.generated.ts"
   "apps/server/src/orchestration-v2/ProviderSessionManager.ts"
   "apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts"
   "apps/server/src/orchestration-v2/IdleCompaction.ts"

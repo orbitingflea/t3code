@@ -1595,4 +1595,32 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect("[#2310] keeps a question notice that a stopped turn never read", () => {
+    const t1 = Thread.ref("unread-question-notice");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(
+        Thread.queue(t1, "question notice", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: {
+            source: { kind: "delegated_task", taskIds: [] },
+            outcome: "updated",
+            summary: "Delegated task has a question",
+          },
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "question notice" }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "question notice"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed"]),
+    );
+  });
 });

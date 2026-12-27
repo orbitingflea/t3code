@@ -69,11 +69,10 @@ export const isThreadInRecovery = Effect.fnUntraced(function* (
         AND run.status IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.unreadSteerRunStatuses)}
         AND CASE WHEN json_valid(item.payload_json)
           THEN (item.type = 'user_message' AND json_extract(item.payload_json, '$.inputIntent') IN ${sql.in(PROJECTION_RECOVERY_PREDICATES.unreadSteerInputIntents)})
-            OR (item.type = 'notification' AND (
-              json_extract(item.payload_json, '$.source.kind') IN ('command', 'background_command')
-              OR (json_extract(item.payload_json, '$.source.kind') = 'system'
-                AND json_extract(item.payload_json, '$.source.launchedThreadId') IS NOT NULL)
-            ))
+            OR (item.type = 'notification'
+              AND json_extract(item.payload_json, '$.providerTurnId') IS NOT NULL
+              AND NOT (json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
+                AND json_extract(item.payload_json, '$.outcome') <> 'updated'))
           ELSE 0 END
       UNION ALL
       SELECT 1 FROM orchestration_v2_projection_turn_items

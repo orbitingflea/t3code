@@ -219,6 +219,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
+import { awaitsReceipt, nextTurnMessages, workerReturns } from "@t3tools/message-line";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
@@ -336,6 +337,7 @@ import {
   releaseToLine,
   returnToFront,
   type ThreadLine,
+  waitingParts,
 } from "./MessageLine.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
@@ -4892,7 +4894,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId,
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
-        ...(message.followsThreadSelection === true || isRequeuedNotice(message)
+        ...(message.followsThreadSelection === true || message.notification !== undefined
           ? {}
           : {
               modelSelection:
@@ -8626,8 +8628,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         };
         const awaitingReceipt =
           messageInput.providerTurnId !== null &&
-          session.reportsSteerAcceptance &&
-          (message.notification === undefined || isRequeuedNotice(message));
+          awaitsReceipt(session.reportsSteerAcceptance === true);
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -8788,10 +8789,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
-            // The mailbox of the parent run offers an interrupted completion again.
-            ...(session.reportsSteerAcceptance === true || input.delegatedCompletion !== undefined
-              ? {}
-              : { withoutReceipt: true as const }),
+            ...(workerReturns({
+              delegatedResult: input.delegatedCompletion !== undefined,
+              reports: session.reportsSteerAcceptance === true,
+            })
+              ? { withoutReceipt: true as const }
+              : {}),
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,
@@ -9361,24 +9364,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
     line: ThreadLine,
     messageIds: ReadonlyArray<MessageId>,
-    needsTurn: (message: {
-      readonly text: string;
-      readonly context?: OrchestrationV2ConversationMessage["context"];
-    }) => Effect.Effect<boolean>,
+    needsTurn: (
+      message: OrchestrationV2ConversationMessage,
+      run: OrchestrationV2Run,
+    ) => Effect.Effect<boolean>,
   ) {
-    const messageOf = (id: string | undefined) =>
-      projection.messages.find((message) => message.id === id);
-    const others = yield* Effect.filter(
-      line.live.now.map((id) => MessageId.make(id)),
-      (id) => {
-        const message = messageOf(id);
-        if (message === undefined) return Effect.succeed(false);
-        const first =
-          messageOf(queuedRunsOfMessage(projection, message)[0]?.userMessageId) ?? message;
-        return isSlashCommand(first) ? Effect.succeed(true) : needsTurn(first);
-      },
+    const waiting = waitingParts(projection, line);
+    const firstParts = new Set(waiting.map((part) => part.message));
+    const messages = new Map(projection.messages.map((message) => [message.id, message]));
+    const ownTurn = new Set<string>();
+    for (const run of projection.runs) {
+      const message = messages.get(run.userMessageId);
+      if (run.status !== "queued" || message === undefined || !firstParts.has(message.id)) continue;
+      if (isSlashCommand(message) || (yield* needsTurn(message, run))) ownTurn.add(message.id);
+    }
+    return moveToNextTurn(
+      line,
+      nextTurnMessages(messageIds, waiting, ownTurn).map((id) => MessageId.make(id)),
     );
-    return moveToNextTurn(line, [...new Set([...messageIds, ...others])]);
   });
 
   /** The Stop that reached this run, or null. */
@@ -20872,25 +20875,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           selectedMessage === undefined
             ? []
             : queuedRunsOfMessage(projection, selectedMessage).map((run) => run.userMessageId);
-        const needsTurn = (message: {
-          readonly text: string;
-          readonly context?: OrchestrationV2ConversationMessage["context"];
-        }) =>
-          providerNeedsOwnTurn(
-            nextInstanceId,
-            selectedRun?.providerThreadId ?? thread.activeProviderThreadId,
+        const needsTurn = (
+          message: OrchestrationV2ConversationMessage,
+          run: OrchestrationV2Run,
+        ) => {
+          const { instanceId } = queuedRunModelSelection(projection, run);
+          return providerNeedsOwnTurn(
+            instanceId,
+            // A message that follows the thread onto another provider runs in the thread there.
+            (run.providerInstanceId === instanceId ? run.providerThreadId : null) ??
+              thread.activeProviderThreadId,
             projectComposerContextForProvider({
               text: message.text,
               records: message.context?.records ?? [],
             }),
           );
+        };
         const selectedNeedsOwnTurn =
           selectedRun !== undefined &&
           selectedMessage !== undefined &&
           (isSlashCommand(selectedMessage) ||
             selectedRun.freshContext === true ||
             selectedRun.outputSchema !== undefined ||
-            (yield* needsTurn(selectedMessage)));
+            (yield* needsTurn(selectedMessage, selectedRun)));
         const next = nextInLine(released.live, "start");
         const startsNext = next.type === "started" && next.id === selectedIds[0];
         const updates = queueUpdates(

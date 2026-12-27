@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget, ◌++◌, ◌≡◌
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.next.crate.given use has-given, next_turn-given
+from Rattle.next.specs use has as is_in, joining, next_turn as chosen
+
+abbrev pub has {𝓁} : has-given {𝓁, _}
+has = record {
+  loop-other = λ now. is_in now.ticket now.other-iterator ≡ is_in now.ticket now.tickets.now;
+}
+
+abbrev pub next_turn {𝓁} : next_turn-given {𝓁, _}
+next_turn = record {
+  loop-ticket = λ now. now.moved ++ now.ticket-iterator ≡ now.selected.now;
+  loop-part = λ now.
+    now.moved ++ joining now.selected.now now.own_turn.now now.part-iterator
+      ≡ chosen now.selected.now now.waiting.now now.own_turn.now;
+}

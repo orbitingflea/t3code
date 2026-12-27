@@ -549,64 +549,45 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       },
     });
     const outboxOnly = yield* createThread("outbox-only");
-    const unread = yield* createThread("unread-launch");
-    const finishedRun = yield* createRun(unread, "completed");
-    yield* projections.apply({
-      id: EventId.make("event:recovery:unread-launch"),
-      type: "turn-item.updated",
-      threadId: unread,
-      runId: finishedRun,
-      occurredAt: now,
-      payload: {
-        id: TurnItemId.make("item:recovery:unread-launch"),
-        threadId: unread,
-        runId: finishedRun,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 2,
-        type: "notification",
-        source: { kind: "system", launchedThreadId: queued },
-        outcome: "completed",
-        summary: "Launched thread completed",
-        status: "pending",
-        title: null,
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-      },
-    });
-    const unreadCommand = yield* createThread("unread-command");
-    const finishedCommandRun = yield* createRun(unreadCommand, "completed");
-    yield* projections.apply({
-      id: EventId.make("event:recovery:unread-command"),
-      type: "turn-item.updated",
-      threadId: unreadCommand,
-      runId: finishedCommandRun,
-      occurredAt: now,
-      payload: {
-        id: TurnItemId.make("item:recovery:unread-command"),
-        threadId: unreadCommand,
-        runId: finishedCommandRun,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 2,
-        type: "notification",
-        source: { kind: "command" },
-        outcome: "completed",
-        summary: 'Command "unit-tests" finished (exit 0)',
-        status: "pending",
-        title: null,
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-      },
-    });
+    const unreadNotices: Array<ThreadId> = [];
+    for (const [name, source, outcome, held] of [
+      ["command", { kind: "command" }, "completed", true],
+      ["launch", { kind: "system", launchedThreadId: queued }, "completed", true],
+      ["monitor", { kind: "monitor" }, "updated", true],
+      ["question", { kind: "delegated_task", taskIds: [] }, "updated", true],
+      ["still-queued", { kind: "monitor" }, "updated", false],
+    ] as const) {
+      const threadId = yield* createThread(`unread-${name}`);
+      const runId = yield* createRun(threadId, "completed");
+      if (held) unreadNotices.push(threadId);
+      yield* projections.apply({
+        id: EventId.make(`event:recovery:unread-${name}`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:recovery:unread-${name}`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: held ? ProviderTurnId.make(`provider-turn:recovery:${name}`) : null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          type: "notification",
+          source,
+          outcome,
+          summary: "Notice",
+          status: "pending",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      });
+    }
     yield* outbox.enqueue([
       {
         id: "effect:recovery:outbox-only",
@@ -663,7 +644,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       ],
       ["queued-runs", [queued], "runs_recovery_idx"],
       ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
-      ["unread-steers", [unreadCommand, unread], "turn_items_active_run_idx"],
+      ["unread-steers", unreadNotices, "turn_items_active_run_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
       [
         "subagent-results",

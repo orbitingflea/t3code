@@ -554,4 +554,41 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  it.effect("[#2309] checks each held steer against the provider that will run it", () => {
+    const takesAtStart = (prefix: string) => ({
+      needsOwnTurn: ({ text }: { readonly text: string }) =>
+        Effect.succeed(text.startsWith(prefix)),
+    });
+    const story = Story.make({
+      name: "held-skills-providers",
+      providers: {
+        codex: { driver: "codex", ...takesAtStart("$codex") },
+        claude: { driver: "claudeAgent", ...takesAtStart("$claude") },
+      },
+    });
+    const claudeModel = {
+      instanceId: ProviderInstanceId.make("claude"),
+      model: "claude-sonnet-4-6",
+    };
+    const t1 = Thread.ref("held-skills-providers");
+    const { codex, claude } = story.providers;
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+      Story.when(Thread.steer(t1, "parked")),
+      Story.when(Thread.steer(t1, "draft one")),
+      Story.when(Thread.steer(t1, "draft two")),
+      Story.when(Thread.stop(t1)),
+      Story.when(Thread.editQueued(t1, 1, { text: "$claude one", modelSelection: claudeModel })),
+      Story.when(Thread.editQueued(t1, 2, { text: "$codex two" })),
+      Story.when(Thread.startQueued(t1, 1)),
+      Story.turnStarts(t1, /parked$/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /\$claude one$/, { provider: claude }),
+    );
+  });
 });

@@ -1,4 +1,4 @@
-"""The order in which a thread's messages reach its agent."""
+"""The order in which a thread's messages reach its agent, and who sends an unread one again."""
 
 bazel_dep(name = "rattle")
 git_override(

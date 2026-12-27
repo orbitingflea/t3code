@@ -1,0 +1,60 @@
+-- What the rules mean for a message that was given to a turn, after any receipts.
+from RattleGenerated.Prelude use
+    Bool, List, ThisTarget, [], cond, false, not, true, ℕ, ◌&&◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.steer.specs use awaits_receipt, run_end_returns, worker_returns
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- What the agent says about the message: it holds the message, read it, or dropped it.
+pub data Receipt : Type 0 where
+  held : Receipt
+  was_read : Receipt
+  dropped : Receipt
+
+abbrev pub read_in : List Receipt → Bool
+read_in [] = false
+read_in (held ∷ rest) = read_in rest
+read_in (was_read ∷ _) = true
+read_in (dropped ∷ rest) = read_in rest
+
+-- A message stays unread until a receipt says that it was read.
+abbrev pub unread_after : Bool → List Receipt → Bool
+unread_after unread [] = unread
+unread_after unread (held ∷ rest) = unread_after unread rest
+unread_after _ (was_read ∷ rest) = unread_after false rest
+unread_after unread (dropped ∷ rest) = unread_after unread rest
+
+only-read : (unread : Bool) (receipts : List Receipt) → unread_after unread receipts ≡ (unread && not (read_in receipts))
+only-read unread [] = grind
+only-read unread (held ∷ rest) = only-read unread rest
+only-read unread (was_read ∷ rest) = grind (only-read false rest)
+only-read unread (dropped ∷ rest) = only-read unread rest
+
+abbrev pub one_if : Bool → ℕ
+one_if b = cond b 1 0
+
+-- How many places send the message again. The mailbox does so for a delegated result.
+abbrev pub returned : Bool → Bool → List Receipt → ℕ
+returned mailed reports receipts =
+  one_if mailed
+    + one_if (run_end_returns mailed (unread_after (awaits_receipt reports) receipts))
+    + one_if (worker_returns mailed reports)
+
+-- 1. The message never comes back twice, whatever the agent says.
+pub at_most_once : (mailed reports : Bool) (receipts : List Receipt) → returned mailed reports receipts ≤ 1
+at_most_once mailed reports receipts = grind (only-read (awaits_receipt reports) receipts)
+
+-- 2. A message that the agent did not read is not lost.
+pub not_lost : (mailed reports : Bool) (receipts : List Receipt) → read_in receipts ≡ false
+    → returned mailed reports receipts ≡ 1
+not_lost mailed reports receipts unread = grind (only-read (awaits_receipt reports) receipts, unread)
+
+-- 3. A message that the agent read does not come back, if a session that sends receipts says that it
+-- does. The mailbox learns of its results in its own way.
+pub read_stays_read : (reports : Bool) (receipts : List Receipt)
+    → (reports ≡ false → read_in receipts ≡ false)
+    → read_in receipts ≡ true
+    → returned false reports receipts ≡ 0
+read_stays_read reports receipts honest read = grind (only-read (awaits_receipt reports) receipts, honest, read)

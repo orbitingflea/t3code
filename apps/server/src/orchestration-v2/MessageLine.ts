@@ -6,7 +6,13 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { type Line, type LineEvent, type LineReply, step } from "@t3tools/message-line";
+import {
+  type Line,
+  type LineEvent,
+  type LineReply,
+  step,
+  type WaitingPart,
+} from "@t3tools/message-line";
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import type * as DateTime from "effect/DateTime";
 
@@ -55,15 +61,38 @@ export function queuedRunsOfMessage(
   rows: QueueRows,
   message: Pick<OrchestrationV2ConversationMessage, "id" | "context">,
 ): ReadonlyArray<OrchestrationV2Run> {
-  const utteranceId = extractLiveVoiceContext(message.context)?.utteranceId;
-  return queuedRunsInDeliveryOrder(rows).filter(
-    (run) =>
-      run.userMessageId === message.id ||
-      (utteranceId !== undefined &&
-        extractLiveVoiceContext(
-          rows.messages.find((candidate) => candidate.id === run.userMessageId)?.context,
-        )?.utteranceId === utteranceId),
-  );
+  const utteranceId = utteranceIdOf(message);
+  const parts = new Set([message.id]);
+  if (utteranceId !== undefined) {
+    for (const candidate of rows.messages) {
+      if (utteranceIdOf(candidate) === utteranceId) parts.add(candidate.id);
+    }
+  }
+  return queuedRunsInDeliveryOrder(rows).filter((run) => parts.has(run.userMessageId));
+}
+
+const utteranceIdOf = (
+  message: Pick<OrchestrationV2ConversationMessage, "context"> | undefined,
+): string | undefined => extractLiveVoiceContext(message?.context)?.utteranceId;
+
+/** The messages that go in as soon as they can, each named with the first part of its message. */
+export function waitingParts(
+  rows: QueueRows,
+  { live }: ThreadLine,
+): ReadonlyArray<WaitingPart & { readonly message: MessageId }> {
+  const messages = new Map(rows.messages.map((message) => [message.id, message]));
+  const firstParts = new Map<string, MessageId>();
+  const wholes = new Map<string, MessageId>();
+  for (const { userMessageId: id } of queuedRunsInDeliveryOrder(rows)) {
+    const utteranceId = utteranceIdOf(messages.get(id));
+    const first = utteranceId === undefined ? id : (firstParts.get(utteranceId) ?? id);
+    if (utteranceId !== undefined) firstParts.set(utteranceId, first);
+    wholes.set(id, first);
+  }
+  return live.now.flatMap((id) => {
+    const message = wholes.get(id);
+    return message === undefined ? [] : [{ id, message }];
+  });
 }
 
 export function readLine(

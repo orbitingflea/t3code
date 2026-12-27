@@ -1,0 +1,88 @@
+-- Which messages wait for the next turn, for any list of messages.
+from Rattle.next.specs use has, joining, joins, needs, next_turn
+from Rattle.next.types use Part
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌||◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- 1. Nothing but the selected messages and those that need a turn of their own moves, and
+-- all of these do.
+abbrev pub needed : List Bool → ℕ → List Part → Bool
+needed _ _ [] = false
+needed own t (p ∷ rest) = (eqb p.ticket t && needs own p) || needed own t rest
+
+has-append : (t : ℕ) (a b : List ℕ) → has t (a ++ b) ≡ (has t a || has t b)
+has-append t [] b = grind
+has-append t (x ∷ a) b = grind (has-append t a b)
+
+has-joining : (selected : List ℕ) (own : List Bool) (t : ℕ) (rest : List Part)
+    → (has t selected || has t (joining selected own rest)) ≡ (has t selected || needed own t rest)
+has-joining selected own t [] = grind
+has-joining selected own t (p ∷ rest) = grind (has-joining selected own t rest)
+
+pub exactly : (selected : List ℕ) (all : List Part) (own : List Bool) (t : ℕ)
+    → has t (next_turn selected all own) ≡ (has t selected || needed own t all)
+exactly selected all own t = has-append t selected (joining selected own all) ∙ has-joining selected own t all
+
+-- 2. The parts of a spoken message that were not selected go together, or stay together.
+pub together : (selected : List ℕ) (own : List Bool) (a b : Part) → a.message ≡ b.message
+    → has a.ticket selected ≡ false
+    → has b.ticket selected ≡ false
+    → joins selected own a ≡ joins selected own b
+together selected own a b same a-not b-not = grind
+
+-- 3. The selected messages come first, and the others follow in the order they had.
+pub data Within : List ℕ → List ℕ → Type 0 where
+  end : Within [] []
+  keep : (t : ℕ) {some all : List ℕ} → Within some all → Within (t ∷ some) (t ∷ all)
+  leave : (t : ℕ) {some all : List ℕ} → Within some all → Within some (t ∷ all)
+
+abbrev pub tickets : List Part → List ℕ
+tickets [] = []
+tickets (p ∷ rest) = p.ticket ∷ tickets rest
+
+in-order : (selected : List ℕ) (own : List Bool) (rest : List Part) → Within (joining selected own rest) (tickets rest)
+in-order _ _ [] = end
+in-order selected own (p ∷ rest) = pick (joins selected own p) (in-order selected own rest)
+  where
+    pick : (goes : Bool) {some others : List ℕ} → Within some others → Within (cond goes (p.ticket ∷ some) some) (p.ticket ∷ others)
+    pick true within = keep p.ticket within
+    pick false within = leave p.ticket within
+
+pub keeps-order : (selected : List ℕ) (all : List Part) (own : List Bool)
+    → (others : List ℕ) × (next_turn selected all own ≡ selected ++ others) × Within others (tickets all)
+keeps-order selected all own = (joining selected own all, refl, in-order selected own all)
+
+-- 4. No message moves twice.
+abbrev pub count : ℕ → List ℕ → ℕ
+count _ [] = 0
+count t (x ∷ rest) = cond (eqb x t) 1 0 + count t rest
+
+count-append : (t : ℕ) (a b : List ℕ) → count t (a ++ b) ≡ count t a + count t b
+count-append t [] b = omega
+count-append t (x ∷ a) b = omega (count-append t a b)
+
+none-of : (t : ℕ) (items : List ℕ) → has t items ≡ false → count t items ≡ 0
+none-of t [] _ = refl
+none-of t (x ∷ rest) absent = grind (none-of t rest)
+
+fewer : (t : ℕ) (selected : List ℕ) (own : List Bool) (rest : List Part)
+    → count t (joining selected own rest) ≤ count t (tickets rest)
+fewer t selected own [] = omega
+fewer t selected own (p ∷ rest) = grind (fewer t selected own rest)
+
+not-again : (t : ℕ) (selected : List ℕ) (own : List Bool) (rest : List Part) → has t selected ≡ true
+    → count t (joining selected own rest) ≡ 0
+not-again t selected own [] _ = refl
+not-again t selected own (p ∷ rest) chosen = grind (not-again t selected own rest chosen)
+
+pub once : (selected : List ℕ) (all : List Part) (own : List Bool) (t : ℕ) → count t selected ≤ 1 → count t (tickets all) ≤ 1
+    → count t (next_turn selected all own) ≤ 1
+once selected all own t one-selected one-waiting = split (has t selected) refl
+  where
+    split : (b : Bool) → has t selected ≡ b → count t (next_turn selected all own) ≤ 1
+    split true chosen =
+      omega (count-append t selected (joining selected own all), not-again t selected own all chosen, one-selected)
+    split false absent =
+      omega (count-append t selected (joining selected own all), none-of t selected absent, fewer t selected own all,
+        one-waiting)

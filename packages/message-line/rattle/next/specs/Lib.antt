@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌
+from Rattle.next.types use Part
+from native.List use get_elem?
+
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has t (x ∷ rest) = cond (eqb x t) true (has t rest)
+
+abbrev pub known : Option Bool → Bool
+known None = false
+known (Some own) = own
+
+-- Whether the message that this is a part of needs a turn of its own.
+abbrev pub needs : List Bool → Part → Bool
+needs own p = known (get_elem? own p.message)
+
+abbrev pub joins : List ℕ → List Bool → Part → Bool
+joins selected own p = not (has p.ticket selected) && needs own p
+
+abbrev pub joining : List ℕ → List Bool → List Part → List ℕ
+joining _ _ [] = []
+joining selected own (p ∷ rest) =
+  cond (joins selected own p) (p.ticket ∷ joining selected own rest) (joining selected own rest)
+
+abbrev pub next_turn : List ℕ → List Part → List Bool → List ℕ
+next_turn selected waiting own = selected ++ joining selected own waiting

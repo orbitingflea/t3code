@@ -6783,6 +6783,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           ),
       ),
+      reportsSteerAcceptance: true,
       steerTurn: Effect.fn("OpenCode2Adapter.steerTurn")(
         function* (steerInput) {
           const sessionId = yield* sessionIdOf(steerInput.providerThread);

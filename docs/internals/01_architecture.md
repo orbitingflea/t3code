@@ -94,13 +94,18 @@ The proof assumes these facts from outside our code:
 
 - A provider's answer to a steer is true: accepted, declined or read means just that.
 - An agent reads what it was given in the order it was given.
+- A session that sends steer receipts says so with `reportsSteerAcceptance`. A session that sends
+  them without saying so can get a message twice that it already read.
 - The Rattle to WebAssembly translator and the JavaScript engine are right.
 
 These are our own duties, which the proof does not cover: reading and writing the line faithfully,
 handling one command at a time per thread, and committing the new line together with its effects.
 
-Delegated completions leave the line once a turn accepts them. If that turn ends without reading
-one, the mailbox offers it again as a new message.
+A turn can stop before the agent read a message that was given to it. Exactly one place then sends
+the message again, and [`rattle/steer`](../../packages/message-line/rattle/steer/src/lib.rt) proves
+it: the mailbox for a delegated completion, which leaves the line once a turn accepts it; the end of
+the run for a session that sends steer receipts; and the effect worker for every other session, where
+a message counts as read once the agent takes it.
 
 ## Transcript order
 

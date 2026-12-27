@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { runEndReturns } from "@t3tools/message-line";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -82,21 +83,20 @@ export function isRequeuedNotice(
   return isLaunchCompletion(message) || isCommandCompletion(message);
 }
 
-function isRequeuedNoticeItem(item: OrchestrationV2TurnItem) {
-  return (
-    item.type === "notification" &&
-    ((item.source.kind === "system" && item.source.launchedThreadId !== undefined) ||
-      item.source.kind === "command")
-  );
-}
-
+/**
+ * Whether the end of the run sends this again. A notification item has no input intent: one that a
+ * turn holds names its provider turn, and one that waits in the queue does not.
+ */
 export function isUnreadSteer(item: OrchestrationV2TurnItem) {
+  if (item.status !== "pending") return false;
   if (item.type === "notification") {
-    return isRequeuedNoticeItem(item) && item.status === "pending";
+    return (
+      item.providerTurnId !== null &&
+      runEndReturns({ delegatedResult: isDelegatedResultItem(item), unread: true })
+    );
   }
   return (
     item.type === "user_message" &&
-    item.status === "pending" &&
     (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
   );
 }

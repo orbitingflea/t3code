@@ -1,6 +1,15 @@
 import { expect, it } from "@effect/vitest";
 
-import { type Line, type LineEvent, type LineReply, step } from "./index.ts";
+import {
+  awaitsReceipt,
+  type Line,
+  type LineEvent,
+  type LineReply,
+  nextTurnMessages,
+  runEndReturns,
+  step,
+  workerReturns,
+} from "./index.ts";
 
 type Place = "handed" | "flight" | "now" | "later";
 type Row = readonly [id: string, place: Place];
@@ -122,4 +131,53 @@ it("answers every event on every line of up to four messages as the rules say", 
 it("refuses a message that is in the line twice", () => {
   const line: Line = { handed: ["a"], flight: null, now: ["a"], later: [] };
   expect(() => step(line, { type: "steer" })).toThrow("twice");
+});
+
+it("moves the selected messages and every other whole message that needs its own turn", () => {
+  const ids = ["a", "b", "c"];
+  const subsets = ids.reduce<Array<Array<string>>>(
+    (sets, id) => sets.flatMap((set) => [set, [...set, id]]),
+    [[]],
+  );
+  // Each waiting part names the first part of its message, which can be missing from the waiting ones.
+  const firsts = [
+    ["a", "b", "c"],
+    ["a", "a", "c"],
+    ["paused", "b", "b"],
+    ["paused", "paused", "paused"],
+  ];
+  for (const first of firsts) {
+    const waiting = ids.map((id, index) => ({ id, message: first[index]! }));
+    for (const selected of [...subsets, ["b", "elsewhere"]]) {
+      for (const own of [...subsets, ["paused"]].map((set) => new Set(set))) {
+        const others = waiting.filter(
+          (part) => own.has(part.message) && !selected.includes(part.id),
+        );
+        expect(nextTurnMessages(selected, waiting, own)).toEqual([
+          ...selected,
+          ...others.map((part) => part.id),
+        ]);
+      }
+    }
+  }
+});
+
+it("lets one place send an unread message again", () => {
+  for (const delegatedResult of [false, true]) {
+    for (const reports of [false, true]) {
+      const unread = awaitsReceipt(reports);
+      expect({
+        unread,
+        mailbox: delegatedResult,
+        runEnd: runEndReturns({ delegatedResult, unread }),
+        worker: workerReturns({ delegatedResult, reports }),
+      }).toEqual({
+        unread: reports,
+        mailbox: delegatedResult,
+        runEnd: !delegatedResult && reports,
+        worker: !delegatedResult && !reports,
+      });
+      expect(runEndReturns({ delegatedResult, unread: false })).toBe(false);
+    }
+  }
 });

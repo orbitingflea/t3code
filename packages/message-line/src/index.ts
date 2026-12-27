@@ -1,6 +1,7 @@
 import * as NodeBuffer from "node:buffer";
 
 import { lineWasm } from "./lineWasm.generated.ts";
+import { steerWasm } from "./steerWasm.generated.ts";
 
 /**
  * The one line in which a thread's messages wait for its agent. The whole order is `handed`, then
@@ -144,3 +145,77 @@ export function step(
   }
   throw new Error(`The message line answered with ${answer.join(" ")}`);
 }
+
+/** One of the messages that go in as soon as they can. */
+export interface WaitingPart {
+  readonly id: string;
+  /** Names the whole message. A spoken message can come in several parts. */
+  readonly message: string;
+}
+
+/**
+ * The messages that wait for the next turn once `selected` do, in their order there. `waiting` is
+ * in the line's order, and `ownTurn` has the whole messages that the agent takes only at the start
+ * of a turn. The rule and its proofs are in `../rattle/next`.
+ */
+export function nextTurnMessages(
+  selected: ReadonlyArray<string>,
+  waiting: ReadonlyArray<WaitingPart>,
+  ownTurn: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  const ids = waiting.map(({ id }) => id);
+  const places = new Map(ids.map((id, place) => [id, place]));
+  const tickets = selected.map((id) => places.get(id) ?? ids.push(id) - 1);
+  const messages = [...new Set(waiting.map(({ message }) => message))];
+  const numbers = new Map(messages.map((message, number) => [message, number]));
+  const list = (part: ReadonlyArray<number>) => part.join(",") || NONE;
+  const words = [
+    "next-turn",
+    list(tickets),
+    list(waiting.map(({ message }) => numbers.get(message)!)),
+    list(messages.map((message) => Number(ownTurn.has(message)))),
+  ];
+  const answer = run(`${words.join(" ")}\n`).trimEnd();
+  if (answer === NONE) return [];
+  return answer.split(",").map((ticket) => {
+    const id = ids[Number(ticket)];
+    if (id === undefined) throw new Error(`The message line answered with ${answer}`);
+    return id;
+  });
+}
+
+interface SteerRules {
+  readonly awaits_receipt: (reports: number) => number;
+  readonly run_end_returns: (mailed: number, unread: number) => number;
+  readonly worker_returns: (mailed: number, reports: number) => number;
+}
+
+let steerRules: SteerRules | undefined;
+
+const loadSteerRules = () =>
+  new WebAssembly.Instance(new WebAssembly.Module(NodeBuffer.Buffer.from(steerWasm, "base64")))
+    .exports as unknown as SteerRules;
+
+const steer = () => (steerRules ??= loadSteerRules());
+
+/**
+ * Whether a message given to a turn is unread until a receipt says otherwise. `reports` is whether
+ * the agent's session sends receipts. Exactly one place sends an unread message again when its turn
+ * stops: these rules and their proofs are in `../rattle/steer`.
+ */
+export const awaitsReceipt = (reports: boolean): boolean =>
+  steer().awaits_receipt(Number(reports)) !== 0;
+
+/** Whether the end of the run sends a message again. The mailbox does so for a delegated result. */
+export const runEndReturns = (message: {
+  readonly delegatedResult: boolean;
+  readonly unread: boolean;
+}): boolean =>
+  steer().run_end_returns(Number(message.delegatedResult), Number(message.unread)) !== 0;
+
+/** Whether the worker sends a message again when the turn stopped before the agent answered. */
+export const workerReturns = (message: {
+  readonly delegatedResult: boolean;
+  readonly reports: boolean;
+}): boolean =>
+  steer().worker_returns(Number(message.delegatedResult), Number(message.reports)) !== 0;
