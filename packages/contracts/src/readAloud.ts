@@ -69,6 +69,9 @@ export const ReadAloudSettings = Schema.Struct({
   skipCodeBlocks: Schema.Boolean,
   backgroundPlayback: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   disabledByUser: Schema.optionalKey(Schema.Boolean),
+  inheritedProvider: Schema.optionalKey(
+    Schema.Union([SpeechSynthesisProvider, Schema.Literal("system")]),
+  ),
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;
 /** The speeds clients offer, within the settings' range. */

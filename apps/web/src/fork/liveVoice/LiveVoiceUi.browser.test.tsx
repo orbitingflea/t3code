@@ -1687,11 +1687,25 @@ describe("Live voice UI", () => {
       await screen.getByRole("option", { name: "Coral" }).click();
       await vi.waitFor(() => {
         expect(getClientSettings().readAloud).toMatchObject({
-          provider: "openai-realtime",
-          environmentId,
-          model: "gpt-realtime-2.1-mini",
+          provider: "off",
+          environmentId: null,
+          model: "",
           voice: "coral",
+          inheritedProvider: "openai-realtime",
         });
+      });
+      // Picking a voice on one server keeps another server on its own default (no cross-environment routing).
+      const otherEnv = EnvironmentId.make("env-other-device-only");
+      expect(
+        resolveSpokenCallSpeechSettings({
+          settings: getClientSettings().readAloud,
+          boundEnvironmentId: otherEnv,
+          serverDefault: { provider: "system" },
+        }),
+      ).toMatchObject({
+        provider: "system",
+        environmentId: null,
+        voice: "",
       });
     } finally {
       fetchSpy.mockRestore();

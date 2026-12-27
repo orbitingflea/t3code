@@ -116,21 +116,22 @@ export function resolveReadAloudSettings(input: {
     return settings;
   }
   const { config, environmentId } = serverDefault;
+  const matchesInherited = settings.inheritedProvider === config.provider;
   if (config.provider === "system") {
     return {
       ...settings,
       provider: "system",
       environmentId: null,
       model: "",
-      voice: config.voice ?? "",
+      voice: matchesInherited ? settings.voice : (config.voice ?? ""),
     };
   }
   return {
     ...settings,
     provider: config.provider,
     environmentId,
-    model: config.model ?? "",
-    voice: config.voice ?? "",
+    model: matchesInherited && settings.model.length > 0 ? settings.model : (config.model ?? ""),
+    voice: matchesInherited ? settings.voice : (config.voice ?? ""),
   };
 }
 
@@ -160,16 +161,14 @@ export function resolveSpokenCallSpeechSettings(input: {
   }
 
   if (serverDefault != null) {
+    const matchesInherited = settings.inheritedProvider === serverDefault.provider;
     if (serverDefault.provider === "system") {
       return {
         ...settings,
         provider: "system",
         environmentId: null,
         model: "",
-        voice:
-          settings.environmentId === null && settings.voice.length > 0
-            ? settings.voice
-            : (serverDefault.voice ?? ""),
+        voice: matchesInherited ? settings.voice : (serverDefault.voice ?? ""),
         speed,
       };
     }
@@ -177,42 +176,51 @@ export function resolveSpokenCallSpeechSettings(input: {
       ...settings,
       provider: serverDefault.provider,
       environmentId: boundEnvironmentId,
-      model: serverDefault.model ?? "",
-      voice: settings.voice.length > 0 ? settings.voice : (serverDefault.voice ?? ""),
+      model:
+        matchesInherited && settings.model.length > 0
+          ? settings.model
+          : (serverDefault.model ?? ""),
+      voice: matchesInherited ? settings.voice : (serverDefault.voice ?? ""),
       speed,
     };
   }
+
+  const reusableLocalVoice =
+    settings.environmentId === null &&
+    (settings.inheritedProvider === undefined || settings.inheritedProvider === "system")
+      ? settings.voice
+      : "";
 
   return {
     ...settings,
     provider: "system",
     environmentId: null,
     model: "",
-    voice: settings.environmentId === null ? settings.voice : "",
+    voice: reusableLocalVoice,
     speed,
     localSystemVoiceOnly: true,
   };
 }
 
-function withoutDisabledByUser(settings: ReadAloudSettings): ReadAloudSettings {
-  if (!("disabledByUser" in settings)) return settings;
-  const { disabledByUser: _disabled, ...rest } = settings;
+function withoutInheritedState(settings: ReadAloudSettings): ReadAloudSettings {
+  if (!("disabledByUser" in settings) && !("inheritedProvider" in settings)) return settings;
+  const { disabledByUser: _disabled, inheritedProvider: _inherited, ...rest } = settings;
   return rest;
 }
 
 /**
  * Merges a user edit onto stored `ReadAloudSettings`, recording explicit "off" opt-outs and
- * materializing inherited server-default providers when the user customizes model or voice.
+ * scoping voice/model edits made over a server default to that provider without pinning a global
+ * provider or environment across other servers.
  */
 export function mergeReadAloudSettingsUpdate(
   stored: ReadAloudSettings,
   effective: SpokenCallSpeechSettings,
   patch: Partial<ReadAloudSettings>,
-  options?: { readonly keepEnvironmentUnbound?: boolean },
 ): ReadAloudSettings {
   if (patch.provider === "off") {
     return {
-      ...withoutDisabledByUser({ ...stored, ...patch }),
+      ...withoutInheritedState({ ...stored, ...patch }),
       provider: "off",
       environmentId: null,
       model: "",
@@ -221,26 +229,34 @@ export function mergeReadAloudSettingsUpdate(
     };
   }
   if (patch.provider !== undefined) {
-    return withoutDisabledByUser({ ...stored, ...patch });
+    return withoutInheritedState({ ...stored, ...patch });
   }
   if (
     stored.provider === "off" &&
-    stored.disabledByUser !== true &&
     (patch.model !== undefined || patch.voice !== undefined) &&
-    effective.provider !== "off" &&
-    !effective.localSystemVoiceOnly
+    effective.provider !== "off"
   ) {
-    return withoutDisabledByUser({
+    if (effective.localSystemVoiceOnly) {
+      return {
+        ...stored,
+        ...patch,
+        provider: "off",
+        environmentId: null,
+        model: "",
+        inheritedProvider: "system",
+      };
+    }
+    const sameInherited = stored.inheritedProvider === effective.provider;
+    return {
       ...stored,
-      provider: effective.provider,
-      environmentId:
-        options?.keepEnvironmentUnbound || effective.provider === "system"
-          ? null
-          : effective.environmentId,
-      model: effective.model,
-      voice: effective.voice,
       ...patch,
-    });
+      provider: "off",
+      environmentId: null,
+      model: patch.model !== undefined ? patch.model : sameInherited ? stored.model : "",
+      voice:
+        patch.voice !== undefined ? patch.voice : sameInherited ? stored.voice : effective.voice,
+      inheritedProvider: effective.provider,
+    };
   }
   return { ...stored, ...patch };
 }

@@ -244,7 +244,7 @@ describe("spokenCallSpeech", () => {
       }).voice,
     ).toBe("coral");
 
-    // Server-configured system voice allows selecting another voice or Default.
+    // Server-configured system voice allows selecting another voice or Default without pinning provider.
     const systemDefault = { provider: "system" as const, voice: LOCAL_EN.voiceURI };
     const systemCall = resolveSpokenCallSpeechSettings({
       settings: DEFAULT_READ_ALOUD_SETTINGS,
@@ -257,45 +257,98 @@ describe("spokenCallSpeech", () => {
       voice: LOCAL_FR.voiceURI,
     });
     expect(systemOverride).toMatchObject({
-      provider: "system",
+      provider: "off",
       environmentId: null,
       voice: LOCAL_FR.voiceURI,
+      inheritedProvider: "system",
     });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: systemOverride,
+        boundEnvironmentId: env1,
+        serverDefault: systemDefault,
+      }).voice,
+    ).toBe(LOCAL_FR.voiceURI);
     const systemResetDefault = mergeReadAloudSettingsUpdate(
       DEFAULT_READ_ALOUD_SETTINGS,
       systemCall,
       { voice: "" },
     );
     expect(systemResetDefault).toMatchObject({
-      provider: "system",
+      provider: "off",
       environmentId: null,
       voice: "",
+      inheritedProvider: "system",
     });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: systemResetDefault,
+        boundEnvironmentId: env1,
+        serverDefault: systemDefault,
+      }).voice,
+    ).toBe("");
 
-    // Changing voice while inheriting server default materializes the provider and model.
+    // Changing voice while inheriting env2's cloud default never pins env2 or leaks env1's replies.
     const customVoice = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, resolved, {
       voice: "coral",
     });
     expect(customVoice).toMatchObject({
+      provider: "off",
+      environmentId: null,
+      model: "",
+      voice: "coral",
+      inheritedProvider: "openai-realtime",
+    });
+    expect("disabledByUser" in customVoice).toBe(false);
+    // Env2 keeps the chosen Coral voice for OpenAI Realtime.
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: customVoice,
+        boundEnvironmentId: env2,
+        serverDefault: env2Default,
+      }),
+    ).toMatchObject({
       provider: "openai-realtime",
       environmentId: env2,
       model: "gpt-realtime-2.1-mini",
       voice: "coral",
     });
-    expect("disabledByUser" in customVoice).toBe(false);
-
-    // Nitro keeps environmentId null when materializing a voice over server default.
-    const nitroVoice = mergeReadAloudSettingsUpdate(
-      DEFAULT_READ_ALOUD_SETTINGS,
-      resolved,
-      { voice: "sage" },
-      { keepEnvironmentUnbound: true },
-    );
-    expect(nitroVoice).toMatchObject({
-      provider: "openai-realtime",
+    // Env1 (no default or on-device default) stays strictly on-device and ignores Coral.
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: customVoice,
+        boundEnvironmentId: env1,
+        serverDefault: null,
+      }),
+    ).toMatchObject({
+      provider: "system",
       environmentId: null,
-      model: "gpt-realtime-2.1-mini",
-      voice: "sage",
+      voice: "",
+      localSystemVoiceOnly: true,
+    });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: customVoice,
+        boundEnvironmentId: env1,
+        serverDefault: { provider: "system" },
+      }),
+    ).toMatchObject({
+      provider: "system",
+      environmentId: null,
+      voice: "",
+    });
+    // Another cloud provider on env3 does not inherit openai-realtime's model or voice.
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: customVoice,
+        boundEnvironmentId: env3,
+        serverDefault: { provider: "google-chirp" },
+      }),
+    ).toMatchObject({
+      provider: "google-chirp",
+      environmentId: env3,
+      model: "",
+      voice: "",
     });
 
     // Changing speed keeps inheriting the server default without pinning provider.

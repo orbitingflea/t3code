@@ -127,9 +127,7 @@ export function useReplySpeechOptions(
   const saveSpeech = (patch: Partial<ReadAloudSettings>) => {
     const stored = readPreferences().readAloud;
     return saveVoiceCallPreferences({
-      readAloud: mergeReadAloudSettingsUpdate(stored, resolveEffective(stored), patch, {
-        keepEnvironmentUnbound: true,
-      }),
+      readAloud: mergeReadAloudSettingsUpdate(stored, resolveEffective(stored), patch),
     });
   };
 
