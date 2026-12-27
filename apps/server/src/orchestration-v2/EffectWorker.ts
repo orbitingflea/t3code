@@ -424,7 +424,7 @@ export const layerExecutor: Layer.Layer<
                       return yield* error;
                     }
                     // The end of the interrupted run returns its unread steers to the queue.
-                    if (error.turnInterrupted) return;
+                    if (error.turnInterrupted && !error.steerUnconfirmed) return;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
@@ -437,6 +437,8 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
+                    // The mailbox of the parent run offers an interrupted completion again.
+                    if (error.turnInterrupted && message.delegatedCompletion !== undefined) return;
                     // The end of the turn already requeued this steer as its own run.
                     if (run.userMessageId === message.id) return;
                     // A turn can complete while Stop is in flight. Keep the source run so the
@@ -451,7 +453,8 @@ export const layerExecutor: Layer.Layer<
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
-                        ...(error.steerDeclined && effect.request.modelSelection !== undefined
+                        ...((error.steerDeclined || error.turnInterrupted) &&
+                        effect.request.modelSelection !== undefined
                           ? { modelSelection: effect.request.modelSelection }
                           : message.delegatedCompletion === undefined
                             ? {}

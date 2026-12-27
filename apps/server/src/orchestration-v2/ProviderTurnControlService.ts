@@ -43,6 +43,8 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     turnCompleted: Schema.optional(Schema.Boolean),
     turnInterrupted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
+    /** The provider did not take this steer, and no receipt will show the run's end that it is unread. */
+    steerUnconfirmed: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
@@ -176,6 +178,7 @@ export const layer: Layer.Layer<
             providerTurnId: input.providerTurnId,
             turnCompleted: providerTurn.status === "completed",
             turnInterrupted: providerTurn.status === "interrupted",
+            steerUnconfirmed: true,
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -467,6 +470,7 @@ export const layer: Layer.Layer<
           }
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
+          const session = loaded.session.value;
           const { message: storedMessage, run } = loaded.context;
           const deliveryMessage = resolvedSteerMessage ?? storedMessage;
           if (deliveryMessage === undefined || run === undefined) {
@@ -477,12 +481,12 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
+          const message = withMessageReferences(deliveryMessage, session, false);
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
           );
-          yield* loaded.session.value
+          yield* session
             .steerTurn({
               threadId: input.threadId,
               runId: run.id,
@@ -552,6 +556,7 @@ export const layer: Layer.Layer<
                       status,
                       ownership ? current.run?.id : undefined,
                     ),
+                    steerUnconfirmed: session.reportsSteerAcceptance !== true,
                     cause,
                   });
                 }),

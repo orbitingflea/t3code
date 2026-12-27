@@ -69,8 +69,8 @@ export function queuedRunsOfMessage(
 export function readLine(
   rows: Pick<OrchestrationV2ThreadProjection, "runs">,
   options: {
-    /** The message of the thread's unsettled steer. */
-    readonly flight?: MessageId | undefined;
+    /** Messages sent to the running turn but not delivered; the first one still out is in flight. */
+    readonly undelivered?: ReadonlyArray<MessageId>;
     readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly turnItemMessageIds?: ReadonlyMap<TurnItemId, MessageId>;
     readonly isPaused: (run: OrchestrationV2Run) => boolean;
@@ -79,8 +79,7 @@ export function readLine(
   const queued = queuedRunsInDeliveryOrder(rows);
   const waiting = new Set(queued.map((run) => run.userMessageId));
   // A declined steer is queued again before its delivery settles.
-  const flight =
-    options.flight === undefined || waiting.has(options.flight) ? null : options.flight;
+  const flight = options.undelivered?.find((id) => !waiting.has(id)) ?? null;
   const handed = (options.turnItems ?? [])
     .filter(isUnreadSteer)
     .toSorted((left, right) => left.ordinal - right.ordinal)
@@ -141,21 +140,22 @@ export function promoteInLine(line: ThreadLine, messageIds: ReadonlyArray<Messag
 /** Puts messages that need a turn of their own first among those. */
 export function moveToNextTurn(line: ThreadLine, messageIds: ReadonlyArray<MessageId>): ThreadLine {
   const { live, paused } = releaseToLine(line, (id) => messageIds.includes(id as MessageId));
-  const moving = messageIds.filter((id) => live.later.includes(id));
-  const before = live.later.find((id) => !moving.includes(id as MessageId)) ?? null;
-  return {
-    paused,
-    live: applyToLine(live, ...moving.map((id) => ({ type: "move", id, before }) as const)),
-  };
+  return { paused, live: firstInNextTurn(live, ...messageIds) };
 }
 
-/** Puts a message that needs a turn of its own first among those, whatever it was before. */
-export function firstInNextTurn(line: Line, messageId: MessageId): Line {
-  const others = applyToLine(line, { type: "remove", id: messageId });
+/** Puts messages that need a turn of their own first among those, whatever they were before. */
+export function firstInNextTurn(line: Line, ...messageIds: ReadonlyArray<MessageId>): Line {
+  const others = applyToLine(line, ...messageIds.map((id) => ({ type: "remove", id }) as const));
+  const before = others.later[0] ?? null;
   return applyToLine(
     others,
-    { type: "send-later", id: messageId },
-    { type: "move", id: messageId, before: others.later[0] ?? null },
+    ...messageIds.flatMap(
+      (id) =>
+        [
+          { type: "send-later", id },
+          { type: "move", id, before },
+        ] as const,
+    ),
   );
 }
 

@@ -5580,6 +5580,13 @@ it.effect("keeps an ended run's unread steer ahead of a racing send and preserve
         },
       ],
     });
+    // An older server accepted the dropped notice's follow-up without ending the notice.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`command:unread-steer:${childRun.id}:${noticeMsgId}`),
+      threadId: delegatedChildId,
+      title: "Child",
+    });
     const followUpMsgId = MessageId.make("msg:m1-child-followup");
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -5669,7 +5676,7 @@ it.effect(
       const unitLine = readLine(
         { runs: [] },
         {
-          flight: noticeMessageId,
+          undelivered: [noticeMessageId],
           turnItems: [noticeItem],
           turnItemMessageIds: new Map([[noticeItemId, noticeMessageId]]),
           isPaused: () => false,
@@ -5807,6 +5814,37 @@ it.effect(
       assert.isTrue(queuedLater?.deliverNow);
       const laterSteers = yield* outbox.lastSteers(threadId, [laterSteerId]);
       assert.isUndefined(laterSteers.get(laterSteerId));
+
+      // A declined steer waits in the queue again before its delivery settles.
+      yield* outbox.enqueue([
+        {
+          id: "effect:m2-declined-steer",
+          commandId: CommandId.make("command:m2-declined-steer"),
+          threadId,
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: ProviderSessionId.make(
+              "provider-session:provider-instance:codex:shared",
+            ),
+            providerThreadId: run1.providerThreadId!,
+            providerTurnId,
+            messageId: laterSteerId,
+            modelSelection,
+          },
+        },
+      ]);
+      yield* orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote:m2-declined-steer"),
+        threadId,
+        queuedRunId: queuedLater!.id,
+        targetRunId: run1.id,
+      });
+      const promoted = yield* projections.getThreadRecords(threadId, ["runs"]);
+      assert.equal(
+        promoted.runs.find((run) => run.userMessageId === laterSteerId)?.status,
+        "queued",
+      );
     }).pipe(Effect.provide(layerTest)),
 );
 
