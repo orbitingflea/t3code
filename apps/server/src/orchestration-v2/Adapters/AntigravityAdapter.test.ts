@@ -2426,145 +2426,146 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
     it.effect.each([
       {
-        label: "orders a mid-reasoning steer after the first final reply in persisted projections",
+        label: "reads it before the second reply",
         read: true,
       },
       {
-        label:
-          "stores an unread steer after earlier reasoning saved after its placeholder and before later output",
+        label: "ends without a read after earlier reasoning is saved late",
         read: false,
       },
-    ])("$label", ({ read }) =>
-      Effect.gen(function* () {
-        const agy = yield* openSteerHarness(() => Effect.succeed(false));
-        const steerId = MessageId.make("message-antigravity-mid-reasoning-steer");
-        const turn = yield* agy.thread.startTurn("prompt 1");
-        yield* agy.send(u.thought("Reasoning about prompt 1."));
-        yield* agy.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "reasoning",
-        );
-        const beforeSteerCount = agy.harness.events().length;
-        const providerTurnId = (yield* turn.awaitStarted()).id;
+    ])(
+      "persists a mid-reasoning steer between the right transcript items when the agent $label",
+      ({ read }) =>
+        Effect.gen(function* () {
+          const agy = yield* openSteerHarness(() => Effect.succeed(false));
+          const steerId = MessageId.make("message-antigravity-mid-reasoning-steer");
+          const turn = yield* agy.thread.startTurn("prompt 1");
+          yield* agy.send(u.thought("Reasoning about prompt 1."));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "reasoning",
+          );
+          const beforeSteerCount = agy.harness.events().length;
+          const providerTurnId = (yield* turn.awaitStarted()).id;
 
-        yield* TestClock.adjust("1 millis");
-        yield* turn.steer("Also check the second case", {
-          messageId: steerId,
-          placedAt: yield* DateTime.now,
-        });
-        const firstAnswer = "I'll fix this in the next release. For now, restart the server.";
-        const secondAnswer =
-          "The second case also looks good after checking the handler, projection store, and ordering invariants across both replies in detail.";
-        yield* agy.send(u.msg(firstAnswer));
-        yield* agy.send(AGY_USAGE);
-        if (read) {
-          yield* agy.send(u.thought("Checking the second case."));
-          yield* agy.send(u.msg(secondAnswer));
-          yield* agy.send(AGY_USAGE);
-        }
-        yield* agy.releaseSteer;
-        yield* turn.awaitTerminal();
-
-        const allEvents = agy.harness.events();
-        const beforeSteer = allEvents.slice(0, beforeSteerCount);
-        const afterSteer = allEvents.slice(beforeSteerCount);
-        assert.deepEqual(steerEvents(afterSteer), [
-          [steerId, "pending", false],
-          [steerId, "completed", read],
-        ]);
-
-        const now = yield* DateTime.now;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const providerSessionId = agy.harness.session.providerSession.id;
-        yield* eventSink.write({
-          events: [
-            {
-              id: yield* idAllocator.allocate.event({ threadId: agy.threadId }),
-              type: "thread.created",
-              threadId: agy.threadId,
-              occurredAt: now,
-              payload: {
-                ...agy.thread.appThread,
-                projectId: ProjectId.make("project-antigravity-wake"),
-                worktreePath: null,
-                branchPullRequest: null,
-                activeOrderKey: null,
-              },
-            },
-          ],
-        });
-        const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
-          ingestor.ingestNormalized({
-            providerSessionId,
-            providerInstanceId: agy.instanceId,
-            threadId: agy.threadId,
-            event,
+          yield* TestClock.adjust("1 millis");
+          yield* turn.steer("Also check the second case", {
+            messageId: steerId,
+            placedAt: yield* DateTime.now,
           });
-        if (read) for (const event of beforeSteer) yield* ingest(event);
-        const steerItem: OrchestrationV2TurnItem = {
-          id: idAllocator.derive.userTurnItem({ messageId: steerId }),
-          threadId: agy.threadId,
-          runId: turn.runId,
-          nodeId: null,
-          providerThreadId: turn.providerThread.id,
-          providerTurnId,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 0,
-          status: read ? "completed" : "pending",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "user_message",
-          createdBy: "user",
-          creationSource: "web",
-          messageId: steerId,
-          inputIntent: "steer",
-          text: "Also check the second case",
-          attachments: [],
-        };
-        yield* ingest({
-          type: "turn_item.updated",
-          driver: ProviderDriverKind.make("antigravity"),
-          turnItem: steerItem,
-        });
-        if (!read) for (const event of beforeSteer) yield* ingest(event);
-        for (const event of afterSteer) yield* ingest(event);
+          const firstAnswer = "I'll fix this in the next release. For now, restart the server.";
+          const secondAnswer =
+            "The second case also looks good after checking the handler, projection store, and ordering invariants across both replies in detail.";
+          yield* agy.send(u.msg(firstAnswer));
+          yield* agy.send(AGY_USAGE);
+          if (read) {
+            yield* agy.send(u.thought("Checking the second case."));
+            yield* agy.send(u.msg(secondAnswer));
+            yield* agy.send(AGY_USAGE);
+          }
+          yield* agy.releaseSteer;
+          yield* turn.awaitTerminal();
 
-        const items = [
-          ...(yield* projectionStore.getThreadSnapshot(agy.threadId)).projection.turnItems,
-        ].sort((a, b) => a.ordinal - b.ordinal);
-        const firstReplyItem = items.find(
-          (i) => i.type === "assistant_message" && i.text === firstAnswer,
-        );
-        const persistedSteer = items.find(
-          (i) => i.type === "user_message" && i.messageId === steerId,
-        );
-        const secondReplyItem = items.find(
-          (i) => i.type === "assistant_message" && i.text === secondAnswer,
-        );
-        assert.isDefined(firstReplyItem);
-        assert.isDefined(persistedSteer);
-        assert.equal(persistedSteer?.status, "completed");
-        if (!read) {
-          const reasoning = items.find((i) => i.type === "reasoning");
-          assert.isDefined(reasoning);
-          assert.isBelow(reasoning!.ordinal, persistedSteer!.ordinal);
-          assert.isBelow(persistedSteer!.ordinal, firstReplyItem!.ordinal);
-          return;
-        }
-        assert.isDefined(secondReplyItem);
-        assert.equal(
-          firstReplyItem?.type === "assistant_message" && firstReplyItem.phase,
-          "final_answer",
-        );
-        assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
-        assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
-      }).pipe(Effect.provide(layerIngest)),
+          const allEvents = agy.harness.events();
+          const beforeSteer = allEvents.slice(0, beforeSteerCount);
+          const afterSteer = allEvents.slice(beforeSteerCount);
+          assert.deepEqual(steerEvents(afterSteer), [
+            [steerId, "pending", true],
+            [steerId, "completed", read],
+          ]);
+
+          const now = yield* DateTime.now;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const providerSessionId = agy.harness.session.providerSession.id;
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: agy.threadId }),
+                type: "thread.created",
+                threadId: agy.threadId,
+                occurredAt: now,
+                payload: {
+                  ...agy.thread.appThread,
+                  projectId: ProjectId.make("project-antigravity-wake"),
+                  worktreePath: null,
+                  branchPullRequest: null,
+                  activeOrderKey: null,
+                },
+              },
+            ],
+          });
+          const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
+            ingestor.ingestNormalized({
+              providerSessionId,
+              providerInstanceId: agy.instanceId,
+              threadId: agy.threadId,
+              event,
+            });
+          if (read) for (const event of beforeSteer) yield* ingest(event);
+          const steerItem: OrchestrationV2TurnItem = {
+            id: idAllocator.derive.userTurnItem({ messageId: steerId }),
+            threadId: agy.threadId,
+            runId: turn.runId,
+            nodeId: null,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: read ? "completed" : "pending",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
+            messageId: steerId,
+            inputIntent: "steer",
+            text: "Also check the second case",
+            attachments: [],
+          };
+          yield* ingest({
+            type: "turn_item.updated",
+            driver: ProviderDriverKind.make("antigravity"),
+            turnItem: steerItem,
+          });
+          if (!read) for (const event of beforeSteer) yield* ingest(event);
+          for (const event of afterSteer) yield* ingest(event);
+
+          const items = [
+            ...(yield* projectionStore.getThreadSnapshot(agy.threadId)).projection.turnItems,
+          ].sort((a, b) => a.ordinal - b.ordinal);
+          const firstReplyItem = items.find(
+            (i) => i.type === "assistant_message" && i.text === firstAnswer,
+          );
+          const persistedSteer = items.find(
+            (i) => i.type === "user_message" && i.messageId === steerId,
+          );
+          const secondReplyItem = items.find(
+            (i) => i.type === "assistant_message" && i.text === secondAnswer,
+          );
+          assert.isDefined(firstReplyItem);
+          assert.isDefined(persistedSteer);
+          assert.equal(persistedSteer?.status, "completed");
+          if (!read) {
+            const reasoning = items.find((i) => i.type === "reasoning");
+            assert.isDefined(reasoning);
+            assert.isBelow(reasoning!.ordinal, persistedSteer!.ordinal);
+            assert.isBelow(persistedSteer!.ordinal, firstReplyItem!.ordinal);
+            return;
+          }
+          assert.isDefined(secondReplyItem);
+          assert.equal(
+            firstReplyItem?.type === "assistant_message" && firstReplyItem.phase,
+            "final_answer",
+          );
+          assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
+          assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
+        }).pipe(Effect.provide(layerIngest)),
     );
 
     it.effect(
@@ -2755,7 +2756,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-          [[secondSteerId, "pending", false]],
+          [[secondSteerId, "pending", true]],
         );
         const secondSteerAnswer = "It listens on port 8080.";
         yield* agy.send(u.msg(secondSteerAnswer));
@@ -2782,7 +2783,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
           [
-            [secondSteerId, "pending", false],
+            [secondSteerId, "pending", true],
             [secondSteerId, "completed", true],
           ],
         );
@@ -2815,7 +2816,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
-          [[steerId, "pending", false]],
+          [[steerId, "pending", true]],
         );
       }).pipe(Effect.provide(layerSession)),
     );
@@ -3002,7 +3003,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.deepEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
           [
-            [steerId, "pending", false],
+            [steerId, "pending", true],
             [steerId, "completed", true],
           ],
         );
@@ -3119,7 +3120,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* refused ? Fiber.join(steer) : Deferred.await(queued);
         yield* finishes("call_a");
-        const pending = [steerId, "pending", false] as const;
+        const pending = [steerId, "pending", true] as const;
         const read = [steerId, "completed", true] as const;
         if (refused) {
           yield* writes("Without it.");
@@ -3131,7 +3132,8 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           yield* Fiber.join(steer);
           yield* writes("Without it.");
         }
-        const before = refused ? [pending, read, pending] : [pending];
+        const reverted = [steerId, "pending", false] as const;
+        const before = refused ? [pending, read, reverted, pending] : [pending];
         assert.deepEqual(steerEvents(agy.harness.events()), before);
 
         yield* agy.send(AGY_USAGE);
@@ -3187,9 +3189,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.deepEqual(
           steerEvents(agy.harness.events()),
           stop
-            ? [[steerId, "pending", false]]
+            ? [[steerId, "pending", true]]
             : [
-                [steerId, "pending", false],
+                [steerId, "pending", true],
                 [steerId, "completed", placedEarly],
               ],
         );
@@ -3227,7 +3229,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* TestClock.adjust("10 seconds");
         assert.equal((yield* Fiber.join(terminal)).status, "completed");
         assert.deepEqual(steerEvents(agy.harness.events()), [
-          [steerId, "pending", false],
+          [steerId, "pending", true],
           [steerId, "completed", true],
         ]);
       }).pipe(Effect.provide(layerSession)),

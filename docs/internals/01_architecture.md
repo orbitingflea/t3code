@@ -116,14 +116,17 @@ Some agents report when they read a message. Antigravity does not, so
 steps that the agent reports. Like the message line, it is written in Rattle, proved, and compiled
 to WebAssembly, and it changes the same way. It alone decides which messages are read and whether
 unread ones move when the prompt ends. A message always moves last when it is read, so its stored
-place matters only until then. The
-[proofs](../../packages/transcript-order/rattle/transcript/proofs) cover every sequence of reports,
-also untrue ones, and every stored place, for these rules: everything is shown once and in order, no
-message waits longer than to the end of the next step, a new message has to wait exactly when output
-that came right after it would not have read it, unread messages stay at the end of a prompt unless
-one of them is late or an earlier one moved, and then all of them go last, and messages keep their
-send order.
-That the screen equals the agent's own transcript needs true reports as well.
+place matters only until then.
+
+The [proofs](../../packages/transcript-order/rattle/transcript/proofs) cover how long messages wait,
+which step can read them, and whether unread messages move at prompt end. A recount after a
+withdrawal preserves the phase. Between steps the first remaining message can wake the agent,
+even if a different message was due before the withdrawal.
+
+The proof of full display order assumes that each new message stands below all earlier messages
+that still wait. A late placeholder above another unread message falls outside that guarantee.
+The proof for the part of the transcript above the unread messages allows any placeholder position.
+Matching the agent's own transcript also needs accurate reports.
 
 The proof assumes these facts from outside our code:
 
@@ -135,14 +138,12 @@ The proof assumes these facts from outside our code:
   message that crosses a report on the way can stand one step too early.
 - The Rattle to WebAssembly translator and the JavaScript engine are right.
 
-These are our own duties, which the proof does not cover: `createAntigravityPromptSteerBoundary`
-names each update correctly, the ACP runtime says when a prompt goes on the wire, which can be long
-after the steer was queued, the ACP adapter calls a steer late when the turn grew after it got its
-place, and completes just the steers that the order says are read, the wrapper around the core
-replays the steers that still wait when others are taken back, the ingestor keeps places except for
-steers that must move, and clients show unread steers last. The adapter compares
-times, not stored places, so output that is stored just after a steer but came before it does not
-count.
+The proof relies on T3 to interpret updates, report each dispatch, replay the surviving tickets
+in send order after a withdrawal, and show unread messages last. The ACP adapter puts a pending
+update in the provider event stream at dispatch, after earlier reports and before later output.
+The ingestor moves the placeholder to the end at that point, even if it was already pending.
+This preserves the dispatch position when storage falls behind. A return to pending after a
+refusal is not a dispatch. A retry establishes a new position when it goes out.
 
 ## Voice delivery
 

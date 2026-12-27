@@ -1,0 +1,52 @@
+-- Reissue surviving tickets in send order after settling the old tickets. A recount
+-- must not turn the end of a step into evidence that another step has begun.
+from Rattle.transcript.specs use busy, due, overtaken, retain, settled, wrote
+from Rattle.transcript.types use Between, Turn
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.Path use refl
+
+pub record Survivor : Type 0 where
+  pub ticket : ℕ
+  pub misplaced : Bool
+
+abbrev pub replay : Turn → ℕ → List Survivor → Turn
+replay t _ [] = t
+replay t old (x ∷ xs) = replay (retain t x.ticket old x.misplaced) old xs
+
+pub phase-stays : (t : Turn) (old : ℕ) (xs : List Survivor) → (replay t old xs).phase ≡ t.phase
+phase-stays t old [] = refl
+phase-stays t old (x ∷ xs) = phase-stays (retain t x.ticket old x.misplaced) old xs
+
+pub reads-stay : (t : Turn) (old : ℕ) (xs : List Survivor) → (replay t old xs).read ≡ t.read
+reads-stay t old [] = refl
+reads-stay t old (x ∷ xs) = reads-stay (retain t x.ticket old x.misplaced) old xs
+
+-- The next output reads a survivor exactly if it was already due or could begin
+-- the next step itself. In particular a running step never gains new inputs.
+pub reads-survivor : (t : Turn) (ticket old : ℕ) (misplaced : Bool) → t.due ≤ t.sent
+    → ltb t.sent (wrote (retain t ticket old misplaced)).read ≡
+      cond (ltb ticket old) true (cond (busy t) false true)
+reads-survivor t ticket old misplaced small = grind_qf
+
+-- No later survivor undoes a read owed to an earlier one.
+due-stays : (t : Turn) (old : ℕ) (xs : List Survivor) → t.due ≤ t.sent → due t ≤ due (replay t old xs)
+due-stays t old [] small = omega
+due-stays t old (x ∷ xs) small =
+  let next = retain t x.ticket old x.misplaced in
+  let grows : due t ≤ due next = grind_qf in
+  let bounded : next.due ≤ next.sent = grind_qf in
+  omega (grows, due-stays next old xs bounded)
+
+-- Even after any prior recount, the first remaining ticket between steps is
+-- read before the next output. It need not have been due before the withdrawal.
+pub wakes : (t : Turn) (x : Survivor) (xs : List Survivor) → t.phase ≡ Between
+    → t.sent < (wrote (replay (settled t false) t.due (x ∷ xs))).read
+wakes t x xs between =
+  let next = retain (settled t false) x.ticket t.due x.misplaced in
+  let first : t.sent < due next = grind_qf in
+  let bounded : next.due ≤ next.sent = grind_qf in
+  omega (first, due-stays next t.due xs bounded)
+
+pub keeps-place : (t : Turn) (ticket old : ℕ) (misplaced : Bool) → t.read ≤ t.sent
+    → overtaken (retain t ticket old misplaced) ≡ cond misplaced true (overtaken t)
+keeps-place t ticket old misplaced small = grind_qf

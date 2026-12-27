@@ -27,6 +27,11 @@ sent t late = record t {
   sent = t.sent + 1; due = cond (busy t) t.due (t.sent + 1); moved = cond late (t.sent + 1) t.moved
 }
 
+abbrev pub retain : Turn → ℕ → ℕ → Bool → Turn
+retain t ticket old_due misplaced =
+  let next = sent t misplaced in
+  record next { due = cond (ltb ticket old_due) next.sent next.due }
+
 abbrev pub called : Turn → Turn
 called t = record t { phase = Tools }
 

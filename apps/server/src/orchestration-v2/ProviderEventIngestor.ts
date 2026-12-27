@@ -942,7 +942,9 @@ export const layer: Layer.Layer<
               if (
                 droppedUnread
                   ? item.steerDropped === true
-                  : item.status === status && item.steerDropped !== true
+                  : item.status === status &&
+                    item.steerDropped !== true &&
+                    !(input.event.status === "pending" && input.event.atPromptStart)
               ) {
                 return [];
               }
@@ -1113,7 +1115,7 @@ export const layer: Layer.Layer<
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&
-                  input.event.status === "completed" &&
+                  input.event.status !== "cancelled" &&
                   input.event.atPromptStart &&
                   update?.type === "turn-item.updated" &&
                   (update.payload.type === "user_message" || update.payload.type === "notification")

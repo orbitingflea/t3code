@@ -59,6 +59,18 @@ pub fn sent(turn: Turn, late: bool) -> (Turn, bool)
     (Turn { sent: next, due, read: turn.read, moved, phase: turn.phase }, waits)
 }
 
+/// Reissue a surviving ticket after `settled(turn, false)`. Keep the step's original
+/// inputs. Otherwise, the first survivor between steps can itself wake the agent.
+pub fn retain(turn: Turn, ticket: u64, old_due: u64, misplaced: bool) -> Turn
+    ensures { turn.sent < specs.MaxU64 → result ≡ specs.retain turn ticket old_due misplaced }
+{
+    let next = sent(turn, misplaced).0;
+    if ticket < old_due {
+        return Turn { sent: next.sent, due: next.sent, read: next.read, moved: next.moved, phase: next.phase };
+    }
+    next
+}
+
 /// A step announced a tool call.
 pub fn called(turn: Turn) -> Turn
     ensures { result ≡ specs.called turn }
