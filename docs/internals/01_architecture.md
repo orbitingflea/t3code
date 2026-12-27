@@ -107,18 +107,21 @@ one, the mailbox offers it again as a new message.
 The screen shows an agent's messages in the order the agent has them: what it had read before it
 wrote something stands above that, and messages that it has not read stand last. Hiding items keeps
 that order. A message whose read time nobody can tell stays where it came: below what was on the
-screen when it was sent, above everything written later. If an earlier message has moved below it,
-it moves last too, so messages always keep their send order.
+screen when it was sent, above everything written later. It moves last instead if something may
+stand between its place and the moment when it went to the agent, if an earlier message has moved
+below it, or if another unread message must move, so messages always keep their send order.
 
 Some agents report when they read a message. Antigravity does not, so
 [`packages/transcript-order`](../../packages/transcript-order/src/index.ts) works it out from the
 steps that the agent reports. Like the message line, it is written in Rattle, proved, and compiled
 to WebAssembly, and it changes the same way. It alone decides which messages are read and whether
-they move. The [proofs](../../packages/transcript-order/rattle/transcript/proofs) cover every
-sequence of reports, also untrue ones, for these rules: what stands in its place never moves,
-everything is shown once and in order, no message waits longer than to the end of the next step, a
-new message has to wait exactly when output that came right after it would not have read it, a
-message that had to be sent again moves when it is read, and the end of a prompt keeps messages in
+unread ones move when the prompt ends. A message always moves last when it is read, so its stored
+place matters only until then. The
+[proofs](../../packages/transcript-order/rattle/transcript/proofs) cover every sequence of reports,
+also untrue ones, and every stored place, for these rules: everything is shown once and in order, no
+message waits longer than to the end of the next step, a new message has to wait exactly when output
+that came right after it would not have read it, unread messages stay at the end of a prompt unless
+one of them is late or an earlier one moved, and then all of them go last, and messages keep their
 send order.
 That the screen equals the agent's own transcript needs true reports as well.
 
@@ -128,15 +131,18 @@ The proof assumes these facts from outside our code:
 - The reports say when a step ends and which tools it called. The next step begins when those tools
   are done, or at once if messages wait. A step that starts for another reason is not reported, so a
   message sent early in it can stand above that step's reply.
-- A message is sent at the moment when the adapter queues it. If it reaches the agent only after the
-  next step has begun, it can stand above a reply that was written without it. If its place was
-  stored earlier, for example while a voice transcript was made, an earlier message can move below
-  it in between.
+- What the agent does reaches us before we send the next message. Reports carry no times, so a
+  message that crosses a report on the way can stand one step too early.
 - The Rattle to WebAssembly translator and the JavaScript engine are right.
 
 These are our own duties, which the proof does not cover: `createAntigravityPromptSteerBoundary`
-names each update correctly, the ACP adapter completes just the steers that the order says are read,
-the ingestor keeps places except for steers that must move, and clients show unread steers last.
+names each update correctly, the ACP runtime says when a prompt goes on the wire, which can be long
+after the steer was queued, the ACP adapter calls a steer late when the turn grew after it got its
+place, and completes just the steers that the order says are read, the wrapper around the core
+replays the steers that still wait when others are taken back, the ingestor keeps places except for
+steers that must move, and clients show unread steers last. The adapter compares
+times, not stored places, so output that is stored just after a steer but came before it does not
+count.
 
 ## Voice delivery
 

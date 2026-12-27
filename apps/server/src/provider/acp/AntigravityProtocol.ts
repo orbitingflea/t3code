@@ -1555,10 +1555,14 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
     order,
     onSteerQueued: ({ previousPromptSettled, hasAssistantReply }) => {
       order.start(!previousPromptSettled);
-      const replied = order.phase() === "between" && (hasAssistantReply || answeredSteer);
-      if (order.sent()) return "defer";
+      const idle = order.phase() === "between" && !order.unread();
+      return idle && (hasAssistantReply || answeredSteer) ? "finalize_prior_reply" : "none";
+    },
+    onSteerSent: ({ late }) => {
+      const idle = order.phase() === "between";
+      if (order.sent(late)) return "none";
       answeringSteer = true;
-      return replied ? "finalize_prior_reply" : "none";
+      return idle ? "finalize_prior_reply" : "none";
     },
     onSessionUpdate: ({ notification, ingestsOutput, isKnownToolCall, promptSettled }) => {
       const update = notification.update;

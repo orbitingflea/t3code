@@ -1,5 +1,5 @@
-//! What the agent has read of the messages that a running turn took in, and which of them must
-//! move on the screen when it reads them.
+//! What the agent has read of the messages that a running turn sent it, and whether the others must
+//! move on the screen when the turn ends.
 //!
 //! An agent reads messages only when a model step begins, and reports no reads. `specs/Lib.antt`
 //! says what each report means, and `proofs/Story.antt` that the screen then shows the agent's own
@@ -18,7 +18,7 @@ pub enum Phase {
     Step,
 }
 
-/// Messages are named by tickets, which count them in send order.
+/// Messages are named by tickets, which count them in the order in which they went to the agent.
 #[derive(Clone, Copy, Drop)]
 pub struct Turn {
     /// The next ticket.
@@ -27,9 +27,7 @@ pub struct Turn {
     pub due: u64,
     /// The agent has read the tickets below this one.
     pub read: u64,
-    /// Something may stand below the messages with tickets below this one.
-    pub buried: u64,
-    /// A message may have moved below unread ones with tickets below this one.
+    /// A message with a ticket below this one may not stand where it was sent.
     pub moved: u64,
     pub phase: Phase,
 }
@@ -38,12 +36,13 @@ pub fn start(running: bool) -> Turn
     ensures { result ≡ specs.start running }
 {
     let phase = if running { Phase::Step } else { Phase::Between };
-    Turn { sent: 0, due: 0, read: 0, buried: 0, moved: 0, phase }
+    Turn { sent: 0, due: 0, read: 0, moved: 0, phase }
 }
 
-/// A message was sent. Also says whether it has to wait for the running step to end.
-pub fn sent(turn: Turn) -> (Turn, bool)
-    ensures turn { turn.sent < specs.MaxU64 → result.0 ≡ specs.sent turn }
+/// A message goes to the agent now. `late` says that something may stand below it already, because
+/// it got its place before. Also says whether it has to wait for the running step to end.
+pub fn sent(turn: Turn, late: bool) -> (Turn, bool)
+    ensures turn { turn.sent < specs.MaxU64 → result.0 ≡ specs.sent turn late }
     ensures waits { result.1 ≡ specs.busy turn }
 {
     let waits = match turn.phase {
@@ -56,72 +55,49 @@ pub fn sent(turn: Turn) -> (Turn, bool)
     }
     let next = turn.sent + 1;
     let due = if waits { turn.due } else { next };
-    (Turn { sent: next, due, read: turn.read, buried: turn.buried, moved: turn.moved, phase: turn.phase }, waits)
-}
-
-/// A message that counts as read did not reach the agent and was sent again. It gets a new ticket,
-/// and moves when the agent reads it, wherever it stands.
-pub fn resent(turn: Turn) -> (Turn, bool)
-    ensures turn { turn.sent < specs.MaxU64 → result.0 ≡ specs.resent turn }
-    ensures waits { result.1 ≡ specs.busy turn }
-{
-    let (next, waits) = sent(turn);
-    let turn_after = Turn {
-        sent: next.sent,
-        due: next.due,
-        read: next.read,
-        buried: next.sent,
-        moved: next.sent,
-        phase: next.phase,
-    };
-    (turn_after, waits)
+    let moved = if late { next } else { turn.moved };
+    (Turn { sent: next, due, read: turn.read, moved, phase: turn.phase }, waits)
 }
 
 /// A step announced a tool call.
 pub fn called(turn: Turn) -> Turn
     ensures { result ≡ specs.called turn }
 {
-    Turn { sent: turn.sent, due: turn.due, read: turn.read, buried: turn.sent, moved: turn.moved, phase: Phase::Tools }
+    Turn { sent: turn.sent, due: turn.due, read: turn.read, moved: turn.moved, phase: Phase::Tools }
 }
 
 /// The tools are done, or the agent goes on for another reason.
 pub fn began(turn: Turn) -> Turn
     ensures { result ≡ specs.began turn }
 {
-    Turn { sent: turn.sent, due: due(turn), read: turn.read, buried: turn.buried, moved: turn.moved, phase: Phase::Step }
+    Turn { sent: turn.sent, due: due(turn), read: turn.read, moved: turn.moved, phase: Phase::Step }
 }
 
-/// The running step wrote something. The messages from `turn.read` to `result.0.read` go before
-/// it, and the second result says whether they must move there.
-pub fn wrote(turn: Turn) -> (Turn, bool)
-    ensures turn { result.0 ≡ specs.wrote turn }
-    ensures moves { result.1 ≡ specs.moves turn }
+/// The running step wrote something. The messages from `turn.read` to `result.read` leave their
+/// places and go last, before it.
+pub fn wrote(turn: Turn) -> Turn
+    ensures { result ≡ specs.wrote turn }
 {
     let due = due(turn);
-    let turn_after =
-        Turn { sent: turn.sent, due, read: due, buried: turn.sent, moved: moved(turn), phase: Phase::Step };
-    (turn_after, turn.read < turn.buried)
+    Turn { sent: turn.sent, due, read: due, moved: moved(turn), phase: Phase::Step }
 }
 
 /// The running step ended. Reads messages as `wrote` does.
-pub fn ended(turn: Turn) -> (Turn, bool)
-    ensures turn { result.0 ≡ specs.ended turn }
-    ensures moves { result.1 ≡ specs.moves turn }
+pub fn ended(turn: Turn) -> Turn
+    ensures { result ≡ specs.ended turn }
 {
-    let turn_after = Turn {
+    Turn {
         sent: turn.sent,
         due: turn.sent,
         read: due(turn),
-        buried: turn.sent,
         moved: moved(turn),
         phase: Phase::Between,
-    };
-    (turn_after, turn.read < turn.buried)
+    }
 }
 
 /// Nobody can tell any more when the agent reads what it has not read, because the prompt is over
-/// or those messages were taken back. They stay where they came, unless the second result says that
-/// they must move last, because an earlier message has moved below them.
+/// or those messages were taken back. They stay where they were sent, unless the second result says
+/// that they must go last, because one of them may stand somewhere else.
 pub fn settled(turn: Turn, over: bool) -> (Turn, bool)
     ensures turn { result.0 ≡ specs.settled turn over }
     ensures moves { result.1 ≡ specs.overtaken turn }
@@ -130,7 +106,6 @@ pub fn settled(turn: Turn, over: bool) -> (Turn, bool)
         sent: turn.sent,
         due: turn.sent,
         read: turn.sent,
-        buried: turn.buried,
         moved: turn.moved,
         phase: if over { Phase::Between } else { turn.phase },
     };
@@ -147,9 +122,9 @@ fn due(turn: Turn) -> u64
     }
 }
 
-/// `turn.moved` after the running step read messages.
+/// `turn.moved` after the running step read messages. Those now stand below the unread ones.
 fn moved(turn: Turn) -> u64
     ensures { result ≡ specs.moved turn }
 {
-    if turn.read < turn.buried && turn.read < due(turn) { turn.sent } else { turn.moved }
+    if turn.read < due(turn) { turn.sent } else { turn.moved }
 }

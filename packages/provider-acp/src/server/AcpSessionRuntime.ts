@@ -270,12 +270,14 @@ export class AcpSessionRuntime extends Context.Service<
     ) => Effect.Effect<EffectAcpSchema.DisableProviderResponse, EffectAcpErrors.AcpError>;
     readonly logout: Effect.Effect<EffectAcpSchema.LogoutResponse, EffectAcpErrors.AcpError>;
     /**
+     * options.dispatching runs just before the prompt goes on the wire, and must not wait.
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
+        readonly dispatching?: Effect.Effect<void>;
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
       },
@@ -472,44 +474,33 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       }),
     );
 
+  const runStartedRequest = <A>(
+    method: string,
+    payload: unknown,
+    effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
+  ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
+    (options.onStderr ? Effect.raceFirst(effect, Deferred.await(stderrFailure)) : effect).pipe(
+      // Termination closes the runtime scope, and the RPC client interrupts pending requests
+      // when that close beats its delivery of the termination error.
+      Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
+        Ref.get(terminationErrorRef).pipe(
+          Effect.flatMap(
+            Option.match({ onNone: () => Effect.failCause(cause), onSome: Effect.fail }),
+          ),
+        ),
+      ),
+      Effect.catch((error) => enrichProcessExitWithStderr(error).pipe(Effect.flatMap(Effect.fail))),
+      Effect.tap((result) => logRequest({ method, payload, status: "succeeded", result })),
+      Effect.onError((cause) => logRequest({ method, payload, status: "failed", cause })),
+    );
+
   const runLoggedRequest = <A>(
     method: string,
     payload: unknown,
     effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
   ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
     logRequest({ method, payload, status: "started" }).pipe(
-      Effect.flatMap(() =>
-        (options.onStderr ? Effect.raceFirst(effect, Deferred.await(stderrFailure)) : effect).pipe(
-          // Termination closes the runtime scope, and the RPC client interrupts pending requests
-          // when that close beats its delivery of the termination error.
-          Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
-            Ref.get(terminationErrorRef).pipe(
-              Effect.flatMap(
-                Option.match({ onNone: () => Effect.failCause(cause), onSome: Effect.fail }),
-              ),
-            ),
-          ),
-          Effect.catch((error) =>
-            enrichProcessExitWithStderr(error).pipe(Effect.flatMap(Effect.fail)),
-          ),
-          Effect.tap((result) =>
-            logRequest({
-              method,
-              payload,
-              status: "succeeded",
-              result,
-            }),
-          ),
-          Effect.onError((cause) =>
-            logRequest({
-              method,
-              payload,
-              status: "failed",
-              cause,
-            }),
-          ),
-        ),
-      ),
+      Effect.andThen(runStartedRequest(method, payload, effect)),
     );
 
   const spawnCommand =
@@ -1544,13 +1535,19 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       promptSerializationSemaphore
         .withPermit(
           Effect.acquireUseRelease(
-            promptDispatchSemaphore.withPermit(
-              Effect.gen(function* () {
-                const started = yield* getStartedState;
-                const requestPayload = {
-                  sessionId: started.sessionId,
-                  ...payload,
-                } satisfies EffectAcpSchema.PromptRequest;
+            Effect.gen(function* () {
+              const started = yield* getStartedState;
+              const requestPayload = {
+                sessionId: started.sessionId,
+                ...payload,
+              } satisfies EffectAcpSchema.PromptRequest;
+              // Updates still arrive while the log is written, so it comes before `dispatching`.
+              yield* logRequest({
+                method: "session/prompt",
+                payload: requestPayload,
+                status: "started",
+              }).pipe(Effect.interruptible);
+              return yield* Effect.gen(function* () {
                 const completed = yield* Deferred.make<void>();
                 const queued = yield* Deferred.make<void>();
                 let active: AcpActivePrompt | undefined;
@@ -1561,7 +1558,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     Effect.andThen(Deferred.succeed(completed, undefined)),
                   );
                 });
-                const fiber = yield* runLoggedRequest(
+                yield* Effect.interruptible(promptOptions?.dispatching ?? Effect.void);
+                const fiber = yield* runStartedRequest(
                   "session/prompt",
                   requestPayload,
                   acp.agent
@@ -1589,8 +1587,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                   yield* Deferred.succeed(promptOptions.dispatched, undefined);
                 }
                 return active;
-              }).pipe(notificationSemaphore.withPermit),
-            ),
+              }).pipe(notificationSemaphore.withPermit);
+            }).pipe(promptDispatchSemaphore.withPermit),
             (activePrompt) => {
               const settled = joinPrompt(activePrompt.fiber).pipe(
                 Effect.map((response) => ({ _tag: "Settled" as const, response })),

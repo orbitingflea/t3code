@@ -1,15 +1,17 @@
--- Where a message stands if nobody can tell when the agent read it. It then stays where it came,
--- below everything that was on the screen and above everything that was written later. Both sides
--- keep their order: the person had seen what is above, and the agent may have read it before it
--- wrote what is below.
+-- Where a message stands if nobody can tell when the agent read it. One that got its place when it
+-- was sent then stays there, below everything that was written before and above everything that was
+-- written later. Both sides keep their order: the agent had written what is above without it, and
+-- may have read it before it wrote what is below. One that got its place before it was sent may stand
+-- above something that was written without it, so it goes last.
 from Prim.Native.Nat use suc, zero
-from Rattle.transcript.crate.proofs.Facts use Item, keep, keep-append, message, messages, not, out
+from Rattle.transcript.crate.proofs.Facts use
+    Item, keep, keep-append, message, messages, not, out, put, put-dropped
 from Rattle.transcript.crate.proofs.Screens use
-    Report, Screen, Sound, after, among, begins, calls, ends, reading, run, says, sunk, writes, written
+    Report, Screen, Sound, after, among, begins, calls, ends, run, said, says, sunk, writes, written
 from Rattle.transcript.crate.proofs.Story use all-written, is-out, no-outs, read-stays, stays-sound, written-outs
-from Rattle.transcript.specs use moves
+from Rattle.transcript.specs use overtaken
 from Rattle.transcript.types use Turn
-from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, sym, ◌∙◌
 
@@ -59,24 +61,50 @@ sink-stands {t} {log} st a b unread =
         ∙ append-nil _ ∙ outs-stay a b st.back ∙ st.below;
   }
 
-read-stands : {t : ℕ} {log above below : List Item} → Stands (message t) log above below → (u v : Turn) → v.read ≤ t
-    → Stands (message t) (reading u v log) above below
-read-stands {t} {log} {above} {below} st u v unread = by_way (moves u)
-  where
-    by_way : (way : Bool) → Stands (message t) (cond way (sunk u.read v.read log) log) above below
-    by_way true = sink-stands st u.read v.read unread
-    by_way false = st
-
 more-below : {x : Item} {log above below next : List Item} → below ≡ next → Stands x log above below → Stands x log above next
 more-below same st = record { front = st.front; back = st.back; is = st.is; above = st.above; below = st.below ∙ same }
 
+cons-stands : {x : Item} {log above below : List Item} → Stands x log above below → (y : Item)
+    → Stands x (y ∷ log) (keep is-out [ y ] ++ above) below
+cons-stands st (out i) = record {
+  front = out i ∷ st.front; back = st.back; is = ap (λ l. out i ∷ l) st.is; above = ap (λ l. out i ∷ l) st.above; below = st.below
+}
+cons-stands st (message t) = record {
+  front = message t ∷ st.front; back = st.back; is = ap (λ l. message t ∷ l) st.is; above = st.above; below = st.below
+}
+
+put-between : (x : Item) (n t : ℕ) (front back : List Item)
+    → Stands x (put n (message t) (front ++ [ x ] ++ back)) (keep is-out front) (keep is-out back)
+put-between x zero t front back = record {
+  front = message t ∷ front; back = back; is = refl; above = refl; below = refl
+}
+put-between x (suc n) t [] back = record {
+  front = []; back = put n (message t) back; is = refl; above = refl; below = put-dropped is-out n (message t) back refl
+}
+put-between x (suc n) t (out i ∷ front) back = cons-stands (put-between x n t front back) (out i)
+put-between x (suc n) t (message u ∷ front) back = cons-stands (put-between x n t front back) (message u)
+
+said-stands : {x : Item} {log above below : List Item} → Stands x log above below → (late : Bool) (n t : ℕ)
+    → Stands x (said late n (message t) log) above below
+said-stands {x} st true n t =
+  let now = put-between x n t st.front st.back in
+  record {
+    front = now.front;
+    back = now.back;
+    is = ap (put n (message t)) st.is ∙ now.is;
+    above = now.above ∙ st.above;
+    below = now.below ∙ st.below;
+  }
+said-stands st false n t = more-below (append-nil _) (append-stands st [ message t ])
+
 one-report : {t : ℕ} {above below : List Item} (s : Screen) (report : Report) → Stands (message t) s.log above below
     → (after s report).turn.read ≤ t → Stands (message t) (after s report).log above (below ++ written report)
-one-report s says st _ = append-stands st [ message s.turn.sent ]
+one-report s (says late n) st _ =
+  more-below (sym (append-nil _)) (said-stands st late n s.turn.sent)
 one-report s (calls i) st _ = append-stands st [ out i ]
 one-report s begins st _ = more-below (sym (append-nil _)) st
-one-report s (writes i) st unread = append-stands (read-stands st s.turn (after s (writes i)).turn unread) [ out i ]
-one-report s ends st unread = more-below (sym (append-nil _)) (read-stands st s.turn (after s ends).turn unread)
+one-report s (writes i) st unread = append-stands (sink-stands st s.turn.read (after s (writes i)).turn.read unread) [ out i ]
+one-report s ends st unread = more-below (sym (append-nil _)) (sink-stands st s.turn.read (after s ends).turn.read unread)
 
 many-reports : {t : ℕ} {above below : List Item} (s : Screen) → Sound s → (reports : List Report)
     → Stands (message t) s.log above below → (run s reports).turn.read ≤ t
@@ -88,10 +116,33 @@ many-reports {t} {above} {below} s sound (report ∷ reports) st unread =
   more-below (append_assoc below (written report) (all-written reports))
     (many-reports (after s report) next reports (one-report s report st so-far) unread)
 
--- 6. An unread message stands below just what was written before it was sent.
-pub stays-where-it-came : (s : Screen) → Sound s → (reports : List Report)
-    → (run (after s says) reports).turn.read ≤ s.turn.sent
-    → Stands (message s.turn.sent) (run (after s says) reports).log (keep is-out s.log) (all-written reports)
-stays-where-it-came s sound reports unread =
-  many-reports (after s says) (stays-sound s sound says) reports
+-- 6. An unread message that got its place when it was sent stands below just what was written before.
+pub stays-where-it-came : (s : Screen) → Sound s → (n : ℕ) (reports : List Report)
+    → (run (after s (says false n)) reports).turn.read ≤ s.turn.sent
+    → Stands (message s.turn.sent) (run (after s (says false n)) reports).log (keep is-out s.log) (all-written reports)
+stays-where-it-came s sound n reports unread =
+  many-reports (after s (says false n)) (stays-sound s sound (says false n)) reports
     (record { front = s.log; back = []; is = sym (append-nil _); above = refl; below = refl }) unread
+
+record Marked (n : ℕ) (t : Turn) : Type 0 where
+  pub known : n < t.sent
+  pub over : n < t.moved
+
+stays-marked : (n : ℕ) (s : Screen) → Marked n s.turn → (report : Report) → Marked n (after s report).turn
+stays-marked n s m (says late _) = record { known = omega m.known; over = grind (m.known, m.over) }
+stays-marked n s m (calls _) = record { known = m.known; over = m.over }
+stays-marked n s m begins = record { known = m.known; over = m.over }
+stays-marked n s m (writes i) = record { known = m.known; over = grind (m.known, m.over) }
+stays-marked n s m ends = record { known = m.known; over = grind (m.known, m.over) }
+
+many-marked : (n : ℕ) (s : Screen) → Marked n s.turn → (reports : List Report) → Marked n (run s reports).turn
+many-marked n s m [] = m
+many-marked n s m (report ∷ reports) = many-marked n (after s report) (stays-marked n s m report) reports
+
+-- 11. Whatever happens after a late message, it goes last when it is settled.
+pub late-goes-last : (s : Screen) (n : ℕ) (reports : List Report)
+    → let last = run (after s (says true n)) reports in
+      last.turn.read ≤ s.turn.sent → overtaken last.turn ≡ true
+late-goes-last s n reports unread =
+  let m = many-marked s.turn.sent (after s (says true n)) (record { known = omega; over = omega }) reports in
+  grind (m.over, unread)

@@ -33,7 +33,7 @@ export interface FakeAcpRuntimeOptions {
   readonly models?: EffectAcpSchema.SessionModelState;
   readonly modelConfigId?: string;
   readonly acceptsHttpMcpServers?: boolean;
-  /** When true, custom `onPrompt` handlers must resolve `promptOptions.dispatched` themselves. */
+  /** When true, custom `onPrompt` handlers must run `dispatching` and resolve `dispatched`. */
   readonly manualDispatch?: boolean;
   readonly onInitialize?: () => Effect.Effect<
     EffectAcpSchema.InitializeResponse,
@@ -66,6 +66,7 @@ export interface FakeAcpRuntimeOptions {
     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
     promptOptions:
       | {
+          readonly dispatching?: Effect.Effect<void>;
           readonly dispatched?: Deferred.Deferred<void>;
           readonly released?: Deferred.Deferred<void>;
         }
@@ -562,13 +563,17 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
     prompt: Effect.fn("AcpTesting.prompt")(function* (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       promptOptions?: {
+        readonly dispatching?: Effect.Effect<void>;
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
       },
     ) {
       prompts.push(payload);
-      if (options.manualDispatch !== true && promptOptions?.dispatched !== undefined) {
-        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+      if (options.manualDispatch !== true) {
+        yield* promptOptions?.dispatching ?? Effect.void;
+        if (promptOptions?.dispatched !== undefined) {
+          yield* Deferred.succeed(promptOptions.dispatched, undefined);
+        }
       }
       const promptCancelled = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
       activePromptCancelled = promptCancelled;

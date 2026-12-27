@@ -241,6 +241,7 @@ export interface TurnHandle {
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+      readonly placedAt?: DateTime.Utc;
     },
   ) => Effect.Effect<MessageId, ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError>;
   readonly awaitRequest: (
@@ -872,6 +873,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     ...(steerOptions.appContext === undefined
                       ? {}
                       : { appContext: steerOptions.appContext }),
+                    ...(steerOptions.placedAt === undefined
+                      ? {}
+                      : { placedAt: steerOptions.placedAt }),
                   })
                   .pipe(Effect.as(messageId));
               }),
