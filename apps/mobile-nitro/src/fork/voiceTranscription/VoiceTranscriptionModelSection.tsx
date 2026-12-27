@@ -28,7 +28,7 @@ function EnvironmentVoiceTranscriptionModelSection(props: {
   return (
     <GroupedSection
       title={props.title}
-      footer="Sends recordings and recent conversation context to the chosen model for voice messages (including non-audio fallback) and server dictation. Default uses the first enabled Antigravity account."
+      footer="Sends recordings and recent conversation context to the chosen model for voice messages (including non-audio fallback) and server dictation. Default uses the first available audio-capable Antigravity account for the project."
     >
       {rows.map((row) => (
         <ChoiceRow
