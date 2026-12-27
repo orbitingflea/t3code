@@ -19,7 +19,6 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "../composerContextReferences.t
 
 import { createLiveVoiceContextRecord } from "./liveVoicePrompt.ts";
 import {
-  applyVoiceTranscriptOutcome,
   buildInitialVoiceTranscripts,
   buildVoiceTranscriptionChoiceRows,
   canRecordRawAudioForModel,
@@ -34,7 +33,6 @@ import {
   resolveServerModelDictationStatus,
   resolveVoiceTranscriptionPickerState,
   resolveVoiceTranscriptionTarget,
-  retryVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
   scopeServerModelDictationContext,
   splitVoiceMessageSegments,
@@ -149,7 +147,7 @@ describe("voiceTranscription shared helpers", () => {
     ).toBe("");
   });
 
-  it("applies outcomes, locks completed entries, retries failed entries, and preserves state on edits", () => {
+  it("marks failed clips in the text and preserves state on edits", () => {
     const clip1 = voiceAttachment("att-1", "Voice.wav");
     const clip2 = voiceAttachment("att-2", "Voice 2.wav");
     const ctx = voiceContext([
@@ -157,58 +155,32 @@ describe("voiceTranscription shared helpers", () => {
       { contextId: "file_2", attachment: clip2 },
     ]);
     const text = "Hi [Voice](t3-context://v1/file/file_1) + [Voice](t3-context://v1/file/file_2)";
-
-    const initial = buildInitialVoiceTranscripts({
-      attachments: [clip1, clip2],
-      nowIso: "2026-12-20T01:00:00.000Z",
-    });
-    const completed1 = applyVoiceTranscriptOutcome({
-      voiceTranscripts: initial,
-      attachmentId: "att-1",
-      outcome: { status: "completed", transcript: "Done" },
-      nowIso: "2026-12-20T01:00:02.000Z",
-    })!;
-    expect(
-      applyVoiceTranscriptOutcome({
-        voiceTranscripts: completed1,
-        attachmentId: "att-1",
-        outcome: { status: "completed", transcript: "Changed" },
-        nowIso: "2026-12-20T01:00:03.000Z",
-      }),
-    ).toBeNull();
-
-    const failed2 = applyVoiceTranscriptOutcome({
-      voiceTranscripts: completed1,
-      attachmentId: "att-2",
-      outcome: { status: "failed", error: "provider unavailable" },
-      nowIso: "2026-12-20T01:00:04.000Z",
-    })!;
+    const completed = {
+      status: "completed",
+      transcript: "Done",
+      updatedAt: "2026-12-20T01:00:02.000Z",
+    } as const;
+    const updatedAt = "2026-12-20T01:00:04.000Z";
     expect(
       renderVoiceMessageText({
         text,
         attachments: [clip1, clip2],
         context: ctx,
-        voiceTranscripts: failed2,
+        voiceTranscripts: {
+          "att-1": completed,
+          "att-2": { status: "failed", error: "provider unavailable", updatedAt },
+        },
         mode: "display",
       }),
     ).toBe(`Hi Done + ${VOICE_TRANSCRIPTION_FAILED_MARKER}`);
 
-    const retried = retryVoiceTranscripts({
-      voiceTranscripts: failed2,
-      nowIso: "2026-12-20T01:00:05.000Z",
-    })!;
-    expect(retried["att-1"]?.status).toBe("completed");
-    expect(retried["att-2"]).toEqual({
-      status: "pending",
-      updatedAt: "2026-12-20T01:00:05.000Z",
-    });
-
+    const existing = { "att-1": completed, "att-2": { status: "pending", updatedAt } } as const;
     const edited = buildInitialVoiceTranscripts({
       attachments: [clip1, clip2],
       nowIso: "2026-12-20T01:00:06.000Z",
-      existing: retried,
+      existing,
     });
-    expect(edited).toEqual(retried);
+    expect(edited).toEqual(existing);
     expect(
       renderVoiceMessageText({
         text,

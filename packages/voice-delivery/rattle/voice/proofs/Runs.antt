@@ -1,0 +1,88 @@
+-- Which earlier runs a new one sends again: the ones whose messages nothing has sent since.
+from Rattle.voice.specs use goes_on, in_handoff, in_session, owed
+from Rattle.voice.types use
+    Answered, Dropped, Neither, Other, Outcome, Part, Run, Sends, Unanswered, Unsent
+from RattleGenerated.Prelude use Bool, List, [], cond, false, not, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌||◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌
+
+-- Runs are listed from the newest to the oldest.
+abbrev pub sends : Part → Bool
+sends p = elim p [ Unsent ↦ false | Sends ↦ true | Neither ↦ false ]
+
+abbrev pub is-unsent : Part → Bool
+is-unsent p = elim p [ Unsent ↦ true | Sends ↦ false | Neither ↦ false ]
+
+abbrev pub on-after : Bool → List Part → Bool
+on-after on [] = on
+on-after on (p ∷ older) = on-after (goes_on on p) older
+
+abbrev pub search : Bool → List Part → List Bool
+search _ [] = []
+search on (p ∷ older) = owed on p ∷ search (goes_on on p) older
+
+abbrev pub any-sends : List Part → Bool
+any-sends [] = false
+any-sends (p ∷ older) = sends p || any-sends older
+
+still-on : (on : Bool) (newer : List Part) → on-after on newer ≡ (on && not (any-sends newer))
+still-on on [] = grind
+still-on on (p ∷ newer) = still-on (goes_on on p) newer ∙ one on p (any-sends newer)
+  where
+    one : (on : Bool) (p : Part) (rest : Bool) → (goes_on on p && not rest) ≡ (on && not (sends p || rest))
+    one on p rest = grind
+
+-- 1. A new run sends an earlier message again if and only if that was never sent, and no run
+-- between the two has sent what was unsent.
+pub owed-exactly : (newer : List Part) (p : Part) → owed (on-after true newer) p ≡ (is-unsent p && not (any-sends newer))
+owed-exactly newer p = ap (λ on. owed on p) (still-on true newer) ∙ one (any-sends newer) p
+  where
+    one : (rest : Bool) (p : Part) → owed (true && not rest) p ≡ (is-unsent p && not rest)
+    one rest p = grind
+
+-- The search asks that question about each run.
+pub search-asks : (on : Bool) (newer older : List Part) (p : Part)
+    → search on (newer ++ (p ∷ older)) ≡ search on newer ++ (owed (on-after on newer) p ∷ search (goes_on (on-after on newer) p) older)
+search-asks on [] older p = refl
+search-asks on (q ∷ newer) older p = ap (λ l. owed on q ∷ l) (search-asks (goes_on on q) newer older p)
+
+-- 2. Runs that say nothing change nothing, wherever they stand and however many they are.
+pub others-change-nothing : (on : Bool) (newer older : List Part)
+    → search on (newer ++ (Neither ∷ older)) ≡ search on newer ++ (false ∷ search (on-after on newer) older)
+others-change-nothing on newer older = search-asks on newer older Neither
+
+pub elsewhere : (r : Run) → r.here ≡ false → in_session r ≡ Neither
+elsewhere r away = grind
+
+pub uncovered : (r : Run) → r.covered ≡ false → in_handoff r ≡ Neither
+uncovered r away = grind
+
+pub command-sends-nothing : (r : Run) → r.command ≡ true → (in_session r ≢ Sends) × (in_handoff r ≢ Sends)
+command-sends-nothing r command = grind
+
+pub waiting-run : (r : Run) → r.outcome ≡ Other → r.took ≡ false → (in_session r ≡ Neither) × (in_handoff r ≡ Neither)
+waiting-run r other untouched = grind
+
+-- 3. A run whose prompt did not arrive stays owed, and one that answered an ordinary message ends
+-- all that was owed before it.
+pub missed-is-unsent : (r : Run) → r.here ≡ true → (r.outcome ≡ Unanswered) ⊎ (r.outcome ≡ Dropped) → r.took_last ≡ false
+    → in_session r ≡ Unsent
+missed-is-unsent r here failed none = grind
+
+pub handed-over-is-unsent : (r : Run) → r.covered ≡ true → r.here ≡ false → r.outcome ≡ Unanswered → in_handoff r ≡ Unsent
+handed-over-is-unsent r covered away failed = grind
+
+pub answer-sends : (r : Run) → r.outcome ≡ Answered → r.command ≡ false
+    → ((r.here ≡ true → r.took ≡ true → in_session r ≡ Sends) × (r.covered ≡ true → in_handoff r ≡ Sends))
+answer-sends r done ordinary = grind
+
+abbrev pub all-false : List Part → List Bool
+all-false [] = []
+all-false (_ ∷ older) = false ∷ all-false older
+
+pub nothing-older : (parts : List Part) → search false parts ≡ all-false parts
+nothing-older [] = refl
+nothing-older (p ∷ older) = grind (nothing-older older)
+
+-- 4. No message is sent by both ways.
+pub one-way : (r : Run) → in_session r ≡ Unsent → in_handoff r ≢ Unsent
+one-way r here = grind

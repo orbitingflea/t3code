@@ -1,0 +1,184 @@
+//! When a voice recording is transcribed, and which recordings a turn has to have before it starts.
+//!
+//! A recording is transcribed in attempts, and reports about old attempts can come late.
+//! `proofs/Clips.antt` says what a recording ends with after any reports, and `proofs/Runs.antt`
+//! which earlier runs a new one sends again.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy, Drop)]
+pub enum Status {
+    /// The message has no transcript entry for the recording.
+    Missing,
+    Pending,
+    Completed,
+    Failed,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct Clip {
+    pub status: Status,
+    /// When the status was set. While `Pending`, it names the attempt.
+    pub at: u64,
+}
+
+/// An attempt succeeded. The words of an old attempt are as good as those of a new one.
+pub fn transcribed(clip: Clip, now: u64) -> Clip
+    ensures { result ≡ specs.transcribed clip now }
+{
+    match clip.status {
+        Status::Missing => clip,
+        Status::Completed => clip,
+        _ => Clip { status: Status::Completed, at: later(clip.at, now) },
+    }
+}
+
+/// `attempt` failed, or nobody waits for it any more.
+pub fn failed(clip: Clip, attempt: u64, now: u64) -> Clip
+    ensures { result ≡ specs.failed clip attempt now }
+{
+    match clip.status {
+        Status::Pending => {
+            if clip.at == attempt { Clip { status: Status::Failed, at: later(clip.at, now) } } else { clip }
+        }
+        _ => clip,
+    }
+}
+
+/// Starts a new attempt, unless there is nothing left to transcribe.
+pub fn retried(clip: Clip, now: u64) -> Clip
+    ensures { clip.at < specs.MaxU64 → result ≡ specs.retried clip now }
+{
+    if clip.at == u64::MAX {
+        return clip;
+    }
+    match clip.status {
+        Status::Missing => clip,
+        Status::Completed => clip,
+        _ => Clip { status: Status::Pending, at: later(clip.at + 1, now) },
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Verdict {
+    Ready,
+    Fails,
+    Waits,
+}
+
+/// What a start does about a recording that it needs. It has waited for the attempts
+/// before `from` in vain.
+pub fn verdict(clip: Clip, from: u64) -> Verdict
+    ensures { result ≡ specs.verdict clip from }
+{
+    match clip.status {
+        Status::Completed => Verdict::Ready,
+        Status::Pending => if clip.at < from { Verdict::Fails } else { Verdict::Waits },
+        _ => Verdict::Fails,
+    }
+}
+
+/// What a start does about two recordings.
+pub fn both(a: Verdict, b: Verdict) -> Verdict
+    ensures { result ≡ specs.both a b }
+{
+    match a {
+        Verdict::Ready => b,
+        Verdict::Waits => Verdict::Waits,
+        Verdict::Fails => match b {
+            Verdict::Waits => Verdict::Waits,
+            _ => Verdict::Fails,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Outcome {
+    Answered,
+    /// Failed or interrupted.
+    Unanswered,
+    /// Cancelled, after the provider dropped the prompt of the last attempt.
+    Dropped,
+    /// Anything else, such as a queued run.
+    Other,
+}
+
+/// An earlier run of the thread, as a new run sees it.
+#[derive(Clone, Copy, Drop)]
+pub struct Run {
+    pub outcome: Outcome,
+    /// Its message is a slash command, which carries no earlier messages.
+    pub command: bool,
+    /// It ran in the provider session of the new run.
+    pub here: bool,
+    /// A handoff that the new run delivers covers it.
+    pub covered: bool,
+    /// That session accepted one of its prompts.
+    pub took: bool,
+    /// Its last prompt was accepted.
+    pub took_last: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Part {
+    /// Its message was never sent.
+    Unsent,
+    /// It sent everything that was unsent before it.
+    Sends,
+    Neither,
+}
+
+/// What a run means for the messages that its own session missed.
+pub fn in_session(run: Run) -> Part
+    ensures { result ≡ specs.in_session run }
+{
+    if !run.here {
+        return Part::Neither;
+    }
+    let ended = match run.outcome {
+        Outcome::Unanswered => true,
+        Outcome::Dropped => true,
+        _ => false,
+    };
+    if ended && !run.took_last {
+        Part::Unsent
+    } else if run.took && !run.command {
+        Part::Sends
+    } else {
+        Part::Neither
+    }
+}
+
+/// What a run means for the messages that a handoff brings from other sessions.
+pub fn in_handoff(run: Run) -> Part
+    ensures { result ≡ specs.in_handoff run }
+{
+    if !run.covered {
+        return Part::Neither;
+    }
+    match run.outcome {
+        Outcome::Answered => if run.command { Part::Neither } else { Part::Sends },
+        Outcome::Unanswered => if run.here { Part::Neither } else { Part::Unsent },
+        _ => Part::Neither,
+    }
+}
+
+/// One step of the search from the newest run to the oldest. Returns whether it goes on, and
+/// whether the new run sends this one's message again.
+pub fn look(on: bool, part: Part) -> (bool, bool)
+    ensures goes_on { result.0 ≡ specs.goes_on on part }
+    ensures owed { result.1 ≡ specs.owed on part }
+{
+    match part {
+        Part::Unsent => (on, on),
+        Part::Sends => (false, false),
+        Part::Neither => (on, false),
+    }
+}
+
+fn later(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.later a b }
+{
+    if a < b { b } else { a }
+}

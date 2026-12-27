@@ -51,6 +51,8 @@ export const ThreadVoiceTranscriptApplyCommand = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
   attachmentId: TrimmedNonEmptyString,
+  /** The pending entry's `updatedAt` when its transcription began. */
+  attempt: IsoDateTime,
   outcome: VoiceMessageTranscriptApplyOutcome,
 });
 export type ThreadVoiceTranscriptApplyCommand = typeof ThreadVoiceTranscriptApplyCommand.Type;

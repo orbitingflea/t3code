@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use Bool, cond, eqb, false, ltb, not, true, ℕ, ◌&&◌, ◌+◌
+from Rattle.voice.types use
+    Answered, Clip, Completed, Dropped, Failed, Fails, Missing, Neither, Other, Outcome, Part, Pending, Ready, Run,
+    Sends, Status, Unanswered, Unsent, Verdict, Waits
+
+abbrev pub MaxU64 : ℕ
+MaxU64 = 18446744073709551615
+
+abbrev pub later : ℕ → ℕ → ℕ
+later a b = cond (ltb a b) b a
+
+abbrev pub settled : Status → Bool
+settled s = elim s [ Missing ↦ true | Pending ↦ false | Completed ↦ true | Failed ↦ false ]
+
+abbrev pub transcribed : Clip → ℕ → Clip
+transcribed c now = cond (settled c.status) c (record { status = Completed; at = later c.at now })
+
+abbrev pub running : Clip → ℕ → Bool
+running c attempt = elim c.status [ Missing ↦ false | Pending ↦ eqb c.at attempt | Completed ↦ false | Failed ↦ false ]
+
+abbrev pub failed : Clip → ℕ → ℕ → Clip
+failed c attempt now = cond (running c attempt) (record { status = Failed; at = later c.at now }) c
+
+abbrev pub retried : Clip → ℕ → Clip
+retried c now = cond (settled c.status) c (record { status = Pending; at = later (c.at + 1) now })
+
+abbrev pub verdict : Clip → ℕ → Verdict
+verdict c from = elim c.status
+  [ Missing ↦ Fails | Pending ↦ cond (ltb c.at from) Fails Waits | Completed ↦ Ready | Failed ↦ Fails ]
+
+abbrev pub both : Verdict → Verdict → Verdict
+both a b = elim a [ Ready ↦ b | Fails ↦ elim b [ Ready ↦ Fails | Fails ↦ Fails | Waits ↦ Waits ] | Waits ↦ Waits ]
+
+-- Whether a run of this session ended without its last message being sent.
+abbrev pub missed : Run → Bool
+missed r = elim r.outcome [ Answered ↦ false | Unanswered ↦ not r.took_last | Dropped ↦ not r.took_last | Other ↦ false ]
+
+abbrev pub in_session : Run → Part
+in_session r = cond r.here (cond (missed r) Unsent (cond (r.took && not r.command) Sends Neither)) Neither
+
+abbrev pub in_handoff : Run → Part
+in_handoff r = cond r.covered
+  (elim r.outcome
+    [ Answered ↦ cond r.command Neither Sends | Unanswered ↦ cond r.here Neither Unsent | Dropped ↦ Neither | Other ↦ Neither ])
+  Neither
+
+abbrev pub goes_on : Bool → Part → Bool
+goes_on on p = elim p [ Unsent ↦ on | Sends ↦ false | Neither ↦ on ]
+
+abbrev pub owed : Bool → Part → Bool
+owed on p = elim p [ Unsent ↦ on | Sends ↦ false | Neither ↦ false ]

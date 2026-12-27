@@ -61,12 +61,12 @@ import {
 import { trackDelivery } from "../fork/recoveryHandoff.ts";
 import * as Recovery from "../fork/recoverySession.ts";
 import {
+  type ExpiredVoiceAttempts,
   prepareEarlierVoiceItemsForDelivery,
-  prepareEarlierVoiceWaitBeforeLoad,
-  prepareVoiceMessageForDelivery,
+  prepareVoiceMessageForStart,
   stripChatVoiceAttachments,
-  waitForPendingVoiceTranscriptsBeforeLease,
 } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
+import { findUnsentRuns } from "../fork/voiceTranscription/unsentRuns.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -1049,7 +1049,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
-      waitedForEarlierVoice = false,
+      expiredVoice: ExpiredVoiceAttempts,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1315,28 +1315,56 @@ export const layer: Layer.Layer<
         ),
         Effect.orElseSucceed(() => true),
       );
-      const voiceResolution = yield* prepareVoiceMessageForDelivery({
-        threadId: input.threadId,
-        message: rawProviderMessage,
-        modelSelections: [run.modelSelection],
-        providerRegistry,
-        eventSink,
-        projectionStore,
-        isActive: isStartingAttemptActive,
-      });
-      if (voiceResolution._tag === "cancelled") {
-        return;
-      }
-      if (voiceResolution._tag === "failed") {
-        yield* settleStartFailure({
-          signal: "voice-transcription-failed",
-          title: "Voice transcription failed",
-          error: new Error(voiceResolution.error),
-          code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
-          message: voiceResolution.error,
+      const handoffRuns = yield* Effect.cached(
+        projection.omittedCompletedRuns
+          ? projectionStore
+              .getThreadRecords(threadId, ["runs"])
+              .pipe(Effect.map((records) => records.runs))
+          : Effect.succeed(projection.runs),
+      );
+      const unsentRunIds = (delivered: ReadonlyArray<OrchestrationV2ContextHandoff>) =>
+        (delivered.length === 0 ? Effect.succeed(projection.runs) : handoffRuns).pipe(
+          Effect.map((runs) =>
+            findUnsentRuns({
+              threadId,
+              run,
+              runs,
+              attempts: projection.attempts,
+              providerTurns: projection.providerTurns,
+              handoffs: delivered,
+              isSlashCommand: (messageId) => slashCommandMessageIds.has(messageId),
+            }),
+          ),
+        );
+      const resolveVoice = Effect.fn("ProviderTurnStartService.resolveVoice")(function* (
+        sendsEarlierRuns: boolean,
+      ) {
+        const earlier = sendsEarlierRuns ? yield* unsentRunIds(handoffs) : undefined;
+        const resolution = yield* prepareVoiceMessageForStart({
+          threadId,
+          message: rawProviderMessage,
+          earlierRunIds: earlier ? [...earlier.session, ...earlier.handoff] : [],
+          modelSelections: [run.modelSelection],
+          providerRegistry,
+          eventSink,
+          projectionStore,
+          isActive: isStartingAttemptActive,
+          expired: expiredVoice,
         });
-        return;
-      }
+        if (resolution._tag === "failed") {
+          yield* settleStartFailure({
+            signal: "voice-transcription-failed",
+            title: "Voice transcription failed",
+            error: new Error(resolution.error),
+            code: VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
+            message: resolution.error,
+          });
+        }
+        return resolution;
+      });
+      const voiceResolution = yield* resolveVoice(!isSlashCommandMessage(rawProviderMessage));
+      if (voiceResolution._tag === "waiting") return { waitForVoice: voiceResolution.wait };
+      if (voiceResolution._tag !== "ready") return;
       const providerMessage = voiceResolution.message;
       const targetSupportsNativeAudio = voiceResolution.nativeAudio;
       if (
@@ -1829,19 +1857,13 @@ export const layer: Layer.Layer<
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const deliversEarlierHistory = !slashCommand || session.injectHistory !== undefined;
-      if (!waitedForEarlierVoice && !targetSupportsNativeAudio && deliversEarlierHistory) {
-        const waitForVoice = yield* prepareEarlierVoiceWaitBeforeLoad({
-          threadId: input.threadId,
-          beforeOrdinal: run.ordinal,
-          runs: projection.runs,
-          eventSink,
-          projectionStore,
-          isActive: isStartingAttemptActive,
-        });
-        if (waitForVoice !== undefined) {
+      if (slashCommand && deliversEarlierHistory && !targetSupportsNativeAudio) {
+        const earlierVoice = yield* resolveVoice(true);
+        if (earlierVoice._tag === "waiting") {
           yield* baseline;
-          return { waitForVoice };
+          return { waitForVoice: earlierVoice.wait };
         }
+        if (earlierVoice._tag !== "ready") return;
       }
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
@@ -2427,7 +2449,7 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          const { missedRunIds, isCovered, missedRuns, acceptedAttempts } = context;
+          const { missedRunIds, isCovered, missedRuns } = context;
           const missedHistory =
             missedRunIds.size === 0
               ? []
@@ -2465,34 +2487,17 @@ export const layer: Layer.Layer<
           // History delivery (inline or injected) is text only, so missed images ride on prompts
           // until a later run's is accepted. Slash command starts carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
-          const runsById = new Map(projection.runs.map((source) => [source.id, source]));
-          const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
-          let lastPromptOrdinal = 0;
-          for (const attempt of acceptedAttempts) {
-            if (missedRunIds.has(attempt.runId)) continue;
-            const source = runsById.get(attempt.runId);
-            if (source === undefined) continue;
-            const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
-            lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
-          }
+          const { session: unsent } = yield* unsentRunIds([]);
           const userItems = missedHistory.filter(
             (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
               "type" in item &&
               item.type === "user_message" &&
               item.runId !== null &&
-              (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal,
+              unsent.has(item.runId),
           );
           const attachments = userItems.flatMap((item) => item.attachments);
           return { handoffs, attachments, userItems };
         },
-      );
-      const handoffRuns = yield* Effect.cached(
-        projection.omittedCompletedRuns
-          ? projectionStore
-              .getThreadRecords(threadId, ["runs"])
-              .pipe(Effect.map((records) => records.runs))
-          : Effect.succeed(projection.runs),
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
@@ -3239,49 +3244,12 @@ export const layer: Layer.Layer<
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
       const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
         handoffContext;
-      let retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
-      const deliveryRuns =
-        !deliversEarlierHistory || effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
-      const unansweredRunIds = new Set(
-        effectiveHandoffs.flatMap((handoff) => {
-          if (
-            handoff.threadId !== projection.thread.id ||
-            handoff.toProviderThreadId !== providerThread.id
-          )
-            return [];
-          // Merge-back ranges number another thread's runs, so only this thread's provider
-          // threads count. The destination's own answers still end what is owed.
-          const covered = deliveryRuns.filter(
-            (source) =>
-              source.ordinal >= handoff.coveredRunOrdinals.from &&
-              source.ordinal <= handoff.coveredRunOrdinals.to &&
-              source.ordinal < run.ordinal &&
-              source.providerThreadId !== null &&
-              (source.providerThreadId === providerThread.id ||
-                handoff.fromProviderThreadIds.includes(source.providerThreadId)),
-          );
-          const lastAnswered = Math.max(
-            0,
-            ...covered
-              .filter(
-                (source) =>
-                  source.status === "completed" &&
-                  !slashCommandMessageIds.has(source.userMessageId),
-              )
-              .map((source) => source.ordinal),
-          );
-          return covered
-            .filter(
-              (source) =>
-                source.providerThreadId !== providerThread.id &&
-                (source.status === "failed" || source.status === "interrupted") &&
-                source.ordinal > lastAnswered,
-            )
-            .map((source) => source.id);
-        }),
+      const { handoff: unansweredRunIds } = yield* unsentRunIds(
+        deliversEarlierHistory ? effectiveHandoffs : [],
       );
       const handedOffUserItems =
         unansweredRunIds.size === 0
@@ -3304,6 +3272,7 @@ export const layer: Layer.Layer<
           eventSink,
           projectionStore,
           isActive: isStartingAttemptActive,
+          expired: expiredVoice,
         });
         if (earlierVoice._tag === "cancelled") {
           return;
@@ -3319,9 +3288,6 @@ export const layer: Layer.Layer<
           return;
         }
         effectiveHandoffs = earlierVoice.handoffs;
-        if (earlierVoice.retryUpdated) {
-          retryHandoff = yield* prepareRetryHandoff(handoffContext);
-        }
       }
       const handedOffAttachments = handedOffUserItems.flatMap((item) => item.attachments);
       const pendingAttachments = (retry: typeof retryHandoff) =>
@@ -4121,15 +4087,8 @@ export const layer: Layer.Layer<
             }
           }
           const admissionValid = admission?.valid;
-          yield* waitForPendingVoiceTranscriptsBeforeLease({
-            threadId: input.threadId,
-            runId: input.runId,
-            providerRegistry,
-            eventSink,
-            projectionStore,
-          });
           let policyPaths: ReadonlyArray<string> = [];
-          let waitedForEarlierVoice = false;
+          const expiredVoice: ExpiredVoiceAttempts = new Map();
           const withLease = Effect.gen(function* () {
             const project =
               thread.worktreePath === null
@@ -4146,7 +4105,7 @@ export const layer: Layer.Layer<
               captureStartingRun,
               admissionValid,
               shared?.paths,
-              waitedForEarlierVoice,
+              expiredVoice,
             );
             const startSettled = startAttempt.pipe(
               Effect.filterOrElse(
@@ -4189,7 +4148,6 @@ export const layer: Layer.Layer<
               // resolve grants again under the new leases in case a folder was removed.
               policyPaths = providerTurn.retryCheckout.policyPaths;
             } else if ("waitForVoice" in providerTurn && providerTurn.waitForVoice !== undefined) {
-              waitedForEarlierVoice = true;
               yield* providerTurn.waitForVoice;
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
