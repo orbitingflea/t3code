@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -531,7 +532,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        ...(options.spawn.env ? { env: options.spawn.env } : {}),
+        ...(options.spawn.env || scopedLaunch.env
+          ? { env: { ...options.spawn.env, ...scopedLaunch.env } }
+          : {}),
         extendEnv: spawnExtendsEnv(options.spawn),
         shell: scopedSpawnCommand.shell,
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
@@ -648,6 +651,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         // load replays history, so quarantine only the loading session.
         const loadingThisSession =
           Option.isSome(gate) && notification.sessionId === gate.value.sessionId;
+        if (loadingThisSession) {
+          const lastActivityAtNanos = yield* Clock.monotonicTimeNanos;
+          yield* Ref.update(sessionLoadGateRef, (current) =>
+            Option.isSome(current) && current.value.sessionId === notification.sessionId
+              ? Option.some({ ...current.value, lastActivityAtNanos })
+              : current,
+          );
+        }
         if (sessionUpdateIsReplay(notification)) {
           return;
         }
@@ -830,6 +841,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   ): Effect.Effect<EffectAcpSchema.LoadSessionResponse, EffectAcpErrors.AcpError> =>
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
+<<<<<<< origin/main
         yield* Ref.set(sessionLoadGateRef, Option.some({ sessionId: loadPayload.sessionId }));
         const response = yield* runLoggedRequest(
           "session/load",
@@ -846,6 +858,50 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     cause: undefined,
                   }),
                 ),
+=======
+        yield* Ref.set(
+          sessionLoadGateRef,
+          Option.some({
+            sessionId: loadPayload.sessionId,
+            lastActivityAtNanos: yield* Clock.monotonicTimeNanos,
+          }),
+        );
+        yield* logRequest({ method: "session/load", payload: loadPayload, status: "started" });
+        // A long history can take longer than the deadline to replay, so the deadline counts from
+        // the last replayed update, not from the request.
+        const replayWentIdle = Effect.gen(function* () {
+          while (true) {
+            const gate = yield* Ref.get(sessionLoadGateRef);
+            if (Option.isNone(gate)) return yield* Effect.never;
+            const idleUntil =
+              gate.value.lastActivityAtNanos + Duration.toNanosUnsafe(startupRequestTimeout);
+            const now = yield* Clock.monotonicTimeNanos;
+            if (now >= idleUntil) return;
+            yield* Effect.sleep(Duration.nanos(idleUntil - now));
+          }
+        });
+        const response = yield* Effect.raceFirst(
+          acp.agent.loadSession(loadPayload),
+          replayWentIdle.pipe(
+            Effect.andThen(
+              Effect.fail(
+                new EffectAcpErrors.AcpTransportError({
+                  operation: "call-rpc",
+                  method: "session/load",
+                  detail: "session/load timed out waiting for RPC response or replay idle gap",
+                  cause: undefined,
+                }),
+              ),
+            ),
+          ),
+        ).pipe(
+          Effect.tap((result) =>
+            logRequest({
+              method: "session/load",
+              payload: loadPayload,
+              status: "succeeded",
+              result,
+>>>>>>> upstream/main
             }),
           ),
         );

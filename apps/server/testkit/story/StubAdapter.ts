@@ -34,15 +34,22 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
+<<<<<<< origin/main
   readonly nativeThreadId?: (
     input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
   ) => string | undefined;
   readonly injectHistory?: ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"];
   readonly offerPromptBeforeSuspend?: boolean;
+=======
+  readonly scriptNativeTurnKept?: boolean;
+>>>>>>> upstream/main
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly rollbackKeepsBackgroundWork?: true;
+  /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
+  readonly commands?: ReadonlyArray<string>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   readonly idleTimeoutMs?: number;
@@ -74,6 +81,11 @@ export interface StubTurn {
   >;
   /** The turn this one replaced on the thread, so a story can replay its late events. */
   readonly previous: StubTurn | undefined;
+<<<<<<< origin/main
+=======
+  readonly carriedSteerMessageIds: ReadonlyArray<MessageId>;
+  readonly contextDeferred?: true;
+>>>>>>> upstream/main
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
@@ -153,6 +165,7 @@ export const make = (input: {
           | ProviderAdapter.ProviderAdapterTurnInput
           | ProviderAdapter.ProviderAdapterResumeTurnInput,
         startedAt: DateTime.Utc,
+        contextDeferred = false,
       ) => {
         const replaced = turns.get(turn.threadId);
         turns.set(turn.threadId, {
@@ -169,6 +182,12 @@ export const make = (input: {
           runOrdinal: turn.runOrdinal,
           startedAt,
           session: events,
+<<<<<<< origin/main
+=======
+          carriedSteerMessageIds:
+            "message" in turn ? (turn.message.carriedSteerMessageIds ?? []) : [],
+          ...(contextDeferred ? { contextDeferred: true } : {}),
+>>>>>>> upstream/main
           previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
         });
       };
@@ -230,6 +249,14 @@ export const make = (input: {
           }
           return providerThread;
         }),
+        ...(input.config.scriptNativeTurnKept
+          ? {
+              nativeTurnKept: ({ providerThread, nativeTurnId }) =>
+                calls
+                  .suspend("nativeTurnKept", { ...threadOf(providerThread), nativeTurnId })
+                  .pipe(Effect.map((kept) => kept ?? true)),
+            }
+          : {}),
         ...(input.config.supportsResumeTurn
           ? {
               resumeTurn: Effect.fn("Story.StubAdapter.resumeTurn")(function* (
@@ -243,16 +270,27 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
+<<<<<<< origin/main
           if (input.config.offerPromptBeforeSuspend) {
             yield* turn.onPromptOffer ?? Effect.void;
           }
+=======
+          const name = /^\/(\S+)/u.exec(turn.bareCommand?.text ?? "")?.[1];
+          const command =
+            name !== undefined && input.config.commands?.includes(name)
+              ? turn.bareCommand
+              : undefined;
+>>>>>>> upstream/main
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
             runId: turn.runId,
             messageId: turn.message.messageId,
-            text: turn.message.text,
-            attachments: turn.message.attachments.map((attachment) => attachment.name),
+            text: command?.text ?? turn.message.text,
+            attachments:
+              command === undefined
+                ? turn.message.attachments.map((attachment) => attachment.name)
+                : [],
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
@@ -261,10 +299,15 @@ export const make = (input: {
             ),
             raw: turn,
           });
+<<<<<<< origin/main
           if (!input.config.offerPromptBeforeSuspend) {
             yield* turn.onPromptOffer ?? Effect.void;
           }
           rememberTurn(turn, startedAt);
+=======
+          yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
+          rememberTurn(turn, startedAt, command !== undefined);
+>>>>>>> upstream/main
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
           const startedAt = yield* DateTime.now;
@@ -340,7 +383,12 @@ export const make = (input: {
               Effect.map(
                 (snapshot) =>
                   snapshot ?? {
-                    providerThread: rollback.providerThread,
+                    providerThread: {
+                      ...rollback.providerThread,
+                      ...(input.config.rollbackKeepsBackgroundWork === true
+                        ? { rollbackKeptBackgroundWork: true as const }
+                        : {}),
+                    },
                     messages: [],
                     runtimeRequests: [],
                   },

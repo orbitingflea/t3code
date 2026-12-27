@@ -45,6 +45,7 @@ const fencedHtmlAfterTwoBlocks = [
 const punctuatedHeadings = [
   "Step 1: Install",
   "Edit `markdown-stream.ts` and **wordsHast**",
+<<<<<<< origin/main
   "Fix parse_config and MAX_RETRY_COUNT",
   "Check apps/web/src/http.ts:42",
   "Update [ChatMarkdown.tsx](apps/web/src/components/ChatMarkdown.tsx:42)",
@@ -52,6 +53,9 @@ const punctuatedHeadings = [
   "Fix _italic_ and __init__.py",
   "Fix `Array<string>` and x < y",
   "[WIP] Fix A & B ($HOME)!",
+=======
+  "Move `src/a.ts:42` to `@scope/name`",
+>>>>>>> upstream/main
 ];
 
 describe("splitMarkdownBlocks", () => {
@@ -76,6 +80,7 @@ describe("splitMarkdownBlocks", () => {
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    "## Edit `file`\n\nUse <a\n    >word\n\nmore \\<a> here</a>",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
     '## Foo\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
@@ -127,9 +132,9 @@ describe("splitMarkdownBlocks", () => {
   });
 
   it.each(punctuatedHeadings)("keeps splitting headings with prose punctuation: %s", (heading) => {
-    expect(splitMarkdownBlocks(`## ${heading}\n\nNext paragraph.`)).toEqual([
+    expect(splitMarkdownBlocks(`## ${heading}\n\nStop when a < b.`)).toEqual([
       `## ${heading}\n\n`,
-      "Next paragraph.",
+      "Stop when a < b.",
     ]);
   });
 

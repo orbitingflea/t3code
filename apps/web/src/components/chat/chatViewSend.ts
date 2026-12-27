@@ -46,6 +46,7 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { restoreDraftAttachments } from "./restoreDraftAttachments";
 import {
   asKnownContextRecord,
   fileContextReference,
@@ -445,6 +446,7 @@ export function restoreComposerDraft(
     current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
+<<<<<<< origin/main
   const provider = current?.activeProvider ? null : previous?.activeProvider;
   const model = provider ? previous?.modelSelectionByProvider[provider] : null;
   if (model)
@@ -456,6 +458,9 @@ export function restoreComposerDraft(
   if (!current?.interactionMode) store.setInteractionMode(draftTarget, previous?.interactionMode);
   store.addImages(draftTarget, images);
   store.addFiles(draftTarget, snapshot.files);
+=======
+  restoreDraftAttachments(draftTarget, images, snapshot.files);
+>>>>>>> upstream/main
   store.setTerminalContexts(
     draftTarget,
     withRestored(current?.terminalContexts, snapshot.terminalContexts, (context) => context.id),
