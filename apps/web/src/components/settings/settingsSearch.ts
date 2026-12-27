@@ -759,6 +759,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-call-pause-microphone",
+    title: FORK_SETTING_TITLES.voiceCallPauseMicrophone,
+    to: "/settings/voice",
+    searchTerms: ["voice call live mic mute echo spoken replies interrupt speaking"],
+  },
+  {
     id: "voice-microphone",
     title: msg("Microphone"),
     to: "/settings/voice",
