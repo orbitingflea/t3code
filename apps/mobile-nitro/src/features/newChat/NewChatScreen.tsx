@@ -9,6 +9,7 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
@@ -16,7 +17,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { StackActions, type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -333,6 +334,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     text: string,
     attachments: ReadonlyArray<DraftAttachment>,
     mentions: OrchestrationMessageContext | undefined,
+    messageId?: MessageId,
   ) => {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
@@ -347,6 +349,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         text,
         attachments,
         mentions,
+        messageId,
         currentBranch,
         isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
         tracksGitRepositories: context.tracksGitRepositories,
@@ -360,15 +363,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         return result.failure;
       }
       if (result.queued || environmentId === null) {
-        navigation.goBack();
+        if (navigation.isFocused()) navigation.goBack();
       } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
-        dismissKeyboard();
-        navigation.replace("Thread", {
-          environmentId,
-          threadId: draft.threadId,
-          title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
-          subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+        if (navigation.isFocused()) dismissKeyboard();
+        // Live voice can send from under another screen; `target` replaces this one, not the top.
+        navigation.dispatch({
+          ...StackActions.replace("Thread", {
+            environmentId,
+            threadId: draft.threadId,
+            title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
+            subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+          }),
+          target: navigation.getState().key,
         });
       }
       resetNewChat(effective);

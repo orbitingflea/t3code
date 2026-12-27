@@ -4,13 +4,13 @@ import {
   type ComposerVoiceMode,
   resolveComposerVoiceMode,
 } from "@t3tools/client-runtime/fork/composer-voice-mode";
-import type { LiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { liveVoiceConnectionAtom } from "../../state/voice.ts";
 import type { MenuItem } from "../../ui/MenuButton.tsx";
+import type { ComposerVoiceTarget } from "./liveVoiceDelivery.ts";
 import { liveVoiceSession } from "./liveVoiceSession.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
 
@@ -22,9 +22,7 @@ const MODE_ICON = {
 
 /** The composer's one voice button: which of dictation, live voice and voice call it starts. */
 export function useComposerVoiceButton(input: {
-  readonly target: LiveVoiceTarget;
-  /** False where a conversation has no thread to talk to yet. */
-  readonly liveAllowed: boolean;
+  readonly target: ComposerVoiceTarget;
   /** A conversation runs in this thread. */
   readonly liveHere: boolean;
   readonly audioSupport: ComposerAudioSupport;
@@ -53,7 +51,7 @@ export function useComposerVoiceButton(input: {
     dictationShown: dictation.shown,
     dictationCanStart: dictation.canStart,
     dictationActive: dictation.active,
-    liveVoiceAllowed: input.liveAllowed,
+    liveVoiceAllowed: true,
     liveVoiceAvailable: liveAvailable,
     activeLiveMode: null,
   });

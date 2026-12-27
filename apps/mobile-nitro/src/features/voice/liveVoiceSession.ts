@@ -1,9 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createLiveVoiceEnvironmentDeps } from "@t3tools/client-runtime/fork/live-voice-environment";
-import {
-  LiveVoiceSessionController,
-  type LiveVoiceTarget,
-} from "@t3tools/client-runtime/fork/live-voice-session";
+import { LiveVoiceSessionController } from "@t3tools/client-runtime/fork/live-voice-session";
 import { createSpokenCallBridge } from "@t3tools/client-runtime/fork/spoken-call-bridge";
 import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
@@ -16,6 +13,7 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { newChatStarted } from "../../state/newChat.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -26,7 +24,11 @@ import {
   createSpeechDetector,
   prepareReplyPlayback,
 } from "./liveVoiceAudio.ts";
-import { saveUtteranceToDraft, sendVoiceTurn } from "./liveVoiceDelivery.ts";
+import {
+  type ComposerVoiceTarget,
+  saveUtteranceToDraft,
+  sendVoiceTurn,
+} from "./liveVoiceDelivery.ts";
 import { claimLiveMicrophone } from "./microphone.ts";
 import { globalVoiceSession } from "./voiceSession.ts";
 
@@ -58,7 +60,7 @@ const connectSpokenCall = createSpokenCallBridge({
   randomUUID,
 });
 
-const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
+const controller = new LiveVoiceSessionController<ComposerVoiceTarget>({
   ...createLiveVoiceEnvironmentDeps({
     connection: readLiveVoiceConnection,
     run: (effect, signal) => runSpeech(effect, signal),
@@ -135,7 +137,13 @@ let runningMoves = 0;
 
 function holdLiveThread() {
   const { phase, target, pendingSends } = controller.getSnapshot();
-  const live = phase === "idle" || phase === "error" ? null : target;
+  const live =
+    phase === "idle" ||
+    phase === "error" ||
+    // Asking the server for a thread it does not have yet retries without end.
+    (target?.startThread !== undefined && !newChatStarted(target))
+      ? null
+      : target;
   const liveKey = live === null ? null : scopedThreadKey(live);
   if (live !== null && liveKey !== null && !heldThreads.has(liveKey)) {
     heldThreads.set(liveKey, appAtomRegistry.mount(environmentThreadDetails.threadAtom(live)));
@@ -160,7 +168,7 @@ controller.subscribe(() => {
 });
 
 /** Moves live voice to the thread the user turned to; a voice call stays with its own. */
-async function retarget(target: LiveVoiceTarget) {
+async function retarget(target: ComposerVoiceTarget) {
   runningMoves += 1;
   try {
     await controller.retarget(target);
@@ -173,12 +181,12 @@ async function retarget(target: LiveVoiceTarget) {
 export const liveVoiceSession = {
   subscribe: controller.subscribe,
   getSnapshot: controller.getSnapshot,
-  start: (target: LiveVoiceTarget, mode: LiveVoiceReplyMode) => {
+  start: (target: ComposerVoiceTarget, mode: LiveVoiceReplyMode) => {
     interrupted = false;
     autoMuted = false;
     void controller.start(target, { mode });
   },
-  retarget: (target: LiveVoiceTarget) => void retarget(target),
+  retarget: (target: ComposerVoiceTarget) => void retarget(target),
   hangUp: () => void controller.hangUp(),
   toggleMute: () => {
     autoMuted = false;
