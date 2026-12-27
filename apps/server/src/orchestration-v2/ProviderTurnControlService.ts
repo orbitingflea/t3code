@@ -172,13 +172,15 @@ export const layer: Layer.Layer<
         context.run.activeAttemptId === providerTurn.runAttemptId;
       if (providerTurn.status !== "running" && !continuingRun) {
         if (input.operation === "steer") {
+          const session = yield* sessions.get(input.providerSessionId);
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
             turnCompleted: providerTurn.status === "completed",
             turnInterrupted: providerTurn.status === "interrupted",
-            steerUnconfirmed: true,
+            steerUnconfirmed:
+              Option.isNone(session) || session.value.reportsSteerAcceptance !== true,
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }

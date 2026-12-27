@@ -1376,6 +1376,23 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect("does not send a steer again that was read before its delivery failed", () => {
+    const t1 = Thread.ref("read-steer-delivery-failed");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "already read")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "already read" }),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.fail(Provider.steerTurn, Provider.steerError("connection lost")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.advance("1 minute"),
+      Story.runs(t1, ["interrupted"]),
+    );
+  });
+
   it.effect("[#2126] archiving drops an unread steer like the rest of the queue", () => {
     const t1 = Thread.ref("archived-unread-steer");
     return receipts(

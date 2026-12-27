@@ -15310,7 +15310,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
-      yield* writePlaces(moveToNextTurn(line, messageIds));
+      // Skills edited while held wait among the steers. They leave together to keep their order.
+      const moving =
+        firstPart !== undefined && line.live.now.includes(firstPart)
+          ? yield* Effect.filter(
+              line.live.now.map((id) => MessageId.make(id)),
+              (id) => {
+                if (messageIds.includes(id)) return Effect.succeed(true);
+                const message = projection.messages.find((candidate) => candidate.id === id);
+                if (message === undefined) return Effect.succeed(false);
+                return isSlashCommand(message)
+                  ? Effect.succeed(true)
+                  : needsOwnTurn(target, message.text);
+              },
+            )
+          : messageIds;
+      yield* writePlaces(moveToNextTurn(line, moving));
       if (!stops) return;
       return yield* stopRunForQueuedCommand({
         command,
