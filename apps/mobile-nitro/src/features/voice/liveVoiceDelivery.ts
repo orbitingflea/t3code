@@ -31,6 +31,7 @@ import {
   releaseSavedModelPick,
   threadEnvironment,
 } from "../../state/threads.ts";
+import { liveVoiceConnectionAtom } from "../../state/voice.ts";
 
 export interface ComposerVoiceTarget extends LiveVoiceTarget {
   /** Creates a new chat's thread from its first message; resolves why it could not, or null. */
@@ -43,11 +44,17 @@ export interface ComposerVoiceTarget extends LiveVoiceTarget {
     | undefined;
 }
 
-/** Whether a thread that was just created has yet to load here. */
+/** Whether a thread that was just created is still on its way here. */
 const threadOpeningAtom = Atom.family((key: string) => {
   const ref = parseScopedThreadKey(key)!;
   return Atom.make((get) => {
-    if (get(environmentThreadDetails.threadAtom(ref)) !== null) return false;
+    if (
+      get(environmentThreadDetails.threadAtom(ref)) !== null ||
+      get(environmentThreadDetails.errorAtom(ref)) !== null ||
+      get(liveVoiceConnectionAtom(ref.environmentId)) === null
+    ) {
+      return false;
+    }
     const pending = get(threadPendingMessageAtom(key));
     return pending === null
       ? get(environmentThreadShells.threadShellAtom(ref)) !== null
@@ -92,15 +99,18 @@ type VoiceTurn = Parameters<LiveVoiceSessionDeps<ComposerVoiceTarget>["dispatchV
 /** Sends one spoken message with the composer's picks; the first one in a new chat creates it. */
 export async function sendVoiceTurn(turn: VoiceTurn): Promise<void> {
   const { target, messageId, wav, ...content } = turn;
-  // A typed first message may be creating the thread right now.
-  await newChatSent(target.threadId);
   if (target.startThread && wav !== null && !newChatStarted(target)) {
     const recording = await saveRecording(wav);
-    const { context } = liveVoiceTurnContent({ hasAudio: true, ...content });
-    const failure = await target.startThread(recording, context, messageId);
-    if (failure === null) return;
+    // A typed first message may be creating the thread right now.
+    await newChatSent(target.threadId);
+    let failure: string | null = null;
+    if (!newChatStarted(target)) {
+      const { context } = liveVoiceTurnContent({ hasAudio: true, ...content });
+      failure = await target.startThread(recording, context, messageId);
+      if (failure === null) return;
+    }
     discardAttachmentFiles([recording]);
-    throw new Error(failure);
+    if (failure !== null) throw new Error(failure);
   }
   const release = appAtomRegistry.mount(environmentThreadDetails.threadAtom(target));
   try {

@@ -1,10 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createLiveVoiceEnvironmentDeps } from "@t3tools/client-runtime/fork/live-voice-environment";
-import { LiveVoiceSessionController } from "@t3tools/client-runtime/fork/live-voice-session";
+import {
+  isLiveVoiceActiveIn,
+  LiveVoiceSessionController,
+} from "@t3tools/client-runtime/fork/live-voice-session";
 import { createSpokenCallBridge } from "@t3tools/client-runtime/fork/spoken-call-bridge";
 import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { msg } from "gt-i18n";
 import { useSyncExternalStore } from "react";
@@ -13,7 +17,7 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { newChatStarted } from "../../state/newChat.ts";
+import { newChatSent, newChatStarted } from "../../state/newChat.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -187,6 +191,17 @@ export const liveVoiceSession = {
     void controller.start(target, { mode });
   },
   retarget: (target: ComposerVoiceTarget) => void retarget(target),
+  /** Hangs up when a new chat closes before its first message: no thread is left to talk to. */
+  leaveNewChat: (ref: ScopedThreadRef) =>
+    void newChatSent(ref.threadId).then(() => {
+      if (
+        runningMoves === 0 &&
+        !newChatStarted(ref) &&
+        isLiveVoiceActiveIn(controller.getSnapshot(), ref.environmentId, ref.threadId)
+      ) {
+        void controller.hangUp();
+      }
+    }),
   hangUp: () => void controller.hangUp(),
   toggleMute: () => {
     autoMuted = false;

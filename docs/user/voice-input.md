@@ -36,6 +36,7 @@ A few things to know:
 - Live voice follows you. Open another thread and T3 Code sends what you have said so far to the old thread, then listens in the new one. It stays with the old thread when the new one cannot take speech, such as a draft on web or desktop that will create a new worktree. Settings, other apps, and a locked phone do not interrupt it.
 - A voice call stays with its thread when you open another one. Starting a call in another thread ends the first one.
 - Away from the thread you are talking to, use the bar at the top on web and desktop to mute, hang up, or go back to it. On mobile, a small control at the edge of the screen hangs up.
+- On mobile, closing a new chat before you say anything ends live voice or the call.
 - On web and desktop, in a draft that will create a new worktree, send a first message before you start a call.
 
 ## Choose where audio goes

@@ -48,5 +48,10 @@ export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boole
       liveVoiceSession.retarget({ environmentId, threadId, ownerKey, label, startThread });
     }
   }, [follows, environmentId, threadId, ownerKey, label, startThread]);
+  const isNewChat = startThread !== undefined;
+  useEffect(() => {
+    if (!isNewChat) return;
+    return () => liveVoiceSession.leaveNewChat({ environmentId, threadId });
+  }, [isNewChat, environmentId, threadId]);
   return isLiveVoiceActiveIn(useLiveVoiceSession(), environmentId, threadId);
 }
