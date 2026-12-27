@@ -23,7 +23,7 @@ Dictation applies when **Raw audio** is off, in other editors, and when neither 
 Talk with the thread's agent without touching the composer. Speak normally: each time you finish a thought, T3 Code sends it for you, even while the agent is working. **Live voice** answers with text in the thread; a **Voice call** also answers aloud. Calls need a model that supports audio or a server transcription provider.
 
 - **Web and desktop**: Open the voice mode menu next to the composer microphone (click the arrow beside it or right-click it), choose a mode, and press the button to start. T3 Code remembers your last choice.
-- **Mobile (Nitro app)**: Hold the composer's microphone button to choose a mode, then tap it to start. T3 Code remembers your last choice. Live voice and voice calls start only in a thread that already has a message. Pick the voice and speed of spoken replies in **Settings → Voice → Voice call**.
+- **Mobile (Nitro app)**: Hold the composer's microphone button to choose a mode, then tap it to start. T3 Code remembers your last choice. Live voice and voice calls start only in a thread that already has a message. **Settings → Voice → Voice call** sets how spoken replies sound.
 - **Screen**: In the Nitro app the screen stays on while you record or talk. Turn it off or switch to another app and T3 Code keeps listening.
 
 A few things to know:
@@ -35,6 +35,8 @@ A few things to know:
 - To hang up, press the red phone button next to **Mute** in the bar above the composer. While you talk and the agent is working, the square **Stop** button is gray and hangs up first. It then turns red, and a second press stops the agent.
 - Live voice follows you. Open another thread and T3 Code sends what you have said so far to the old thread, then listens in the new one. It stays with the old thread when the new one cannot take speech, such as a draft that will create a new worktree. Settings, other apps, and a locked phone do not interrupt it.
 - A voice call stays with its thread when you open another one. Starting a call in another thread ends the first one.
+- To change how replies sound during a voice call, press the sliders button on the call bar and pick a speech engine, voice, or speed. A change made during a reply is heard within a sentence or two, and stays for later calls.
+- If a call hears its own replies, turn on **Settings → Voice → Voice call → Pause microphone during replies**. You then cannot interrupt a reply by talking.
 - Away from the thread you are talking to, use the bar at the top on web and desktop to mute, hang up, or go back to it. On mobile, a small control at the edge of the screen hangs up.
 - In a draft that will create a new worktree, send a first message before you start a call.
 

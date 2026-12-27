@@ -1,4 +1,5 @@
 import { matchesLiveVoiceTarget } from "@t3tools/client-runtime/fork/live-voice-session";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -7,10 +8,12 @@ import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { liveVoiceSession, useLiveVoiceSession } from "./liveVoiceSession.ts";
 import { liveVoiceStatusLabel } from "./liveVoiceStatus.ts";
+import { useReplySpeechOptions } from "./replySpeechOptions.ts";
 
 const ACTION = 44;
 const ICON = 16;
@@ -37,6 +40,31 @@ function BarAction(props: {
         <Icon name={props.icon} size={ICON} color={danger ? theme.danger : theme.foreground} />
       </View>
     </Pressable>
+  );
+}
+
+function ReplySpeechMenu(props: { readonly environmentId: EnvironmentId }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const options = useReplySpeechOptions(props.environmentId);
+  return (
+    <View
+      layout={{ width: ACTION, height: ACTION, justifyContent: "center", alignItems: "center" }}
+    >
+      <Icon name="slider.horizontal.3" size={ICON} color={theme.foreground} />
+      <MenuOverlay
+        accessibilityTitle={m(msg("Reply voice"))}
+        items={options.map((option) => ({
+          id: option.id,
+          title: option.title,
+          subtitle: option.value,
+          group: "",
+          on: false,
+          disabled: option.disabled,
+        }))}
+        onSelect={(id) => void options.find((option) => option.id === id)?.choose()}
+      />
+    </View>
   );
 }
 
@@ -110,6 +138,9 @@ export function LiveVoiceBar(props: { readonly threadRef: ScopedThreadRef }) {
           title={m(msg("Stop speaking"))}
           onPress={liveVoiceSession.stopReply}
         />
+      )}
+      {failed || snapshot.mode !== "spoken" ? null : (
+        <ReplySpeechMenu environmentId={props.threadRef.environmentId} />
       )}
       {failed || phase === "preparing" ? null : (
         <BarAction

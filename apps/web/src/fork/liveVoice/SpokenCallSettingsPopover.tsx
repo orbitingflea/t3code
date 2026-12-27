@@ -28,7 +28,6 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
-import { Switch } from "../../components/ui/switch";
 import {
   getClientSettings,
   updateClientSettings,
@@ -58,6 +57,43 @@ const SPOKEN_CALL_PROVIDERS: ReadonlyArray<ActiveSpeechProvider> = [
 
 const DEFAULT_VOICE_VALUE = "__default__";
 
+function CallSettingRow(props: {
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly value: string;
+  readonly valueLabel: string;
+  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  readonly disabled?: boolean;
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <Select
+      value={props.value}
+      disabled={props.disabled}
+      onValueChange={(value) => {
+        if (value) props.onChange(value);
+      }}
+    >
+      <SelectTrigger
+        variant="ghost"
+        size="sm"
+        className="w-full pointer-coarse:min-h-11"
+        aria-label={props.ariaLabel}
+      >
+        <span className="shrink-0 text-foreground">{props.label}</span>
+        <SelectValue className="text-right">{props.valueLabel}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        {props.options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
 export function SpokenCallSettingsPopover(props: {
   readonly environmentId: EnvironmentId;
   readonly controller: WebLiveVoiceSession;
@@ -72,9 +108,6 @@ export function SpokenCallSettingsPopover(props: {
   const clearPendingSwitch = () =>
     setPendingSwitch((previous) => ({ provider: null, id: previous.id }));
   const readAloud = useClientSettings((value) => value.readAloud);
-  const voiceCallPauseMicWhileSpeaking = useClientSettings(
-    (value) => value.voiceCallPauseMicWhileSpeaking,
-  );
   const effective = resolveSpokenCallSpeechSettings({
     settings: readAloud,
     boundEnvironmentId: props.environmentId,
@@ -171,7 +204,6 @@ export function SpokenCallSettingsPopover(props: {
     effectiveVoice.length > 0
       ? (voices.find((entry) => entry.id === effectiveVoice)?.name ?? effectiveVoice)
       : "Default";
-  const pauseMicForced = activeProvider === "system";
   const environmentLabel = prepared?.label ?? "this environment";
   const pendingProvider = pendingSwitch.provider;
   const applyProvider = (
@@ -227,46 +259,33 @@ export function SpokenCallSettingsPopover(props: {
         <SlidersHorizontalIcon />
       </SharedTooltipTrigger>
       <PopoverPopup side={props.side} align="end" width="sm" padding="compact">
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-muted-foreground">Speech engine</span>
-            <Select
-              value={pendingProvider ?? activeProvider}
-              onValueChange={(value) => {
-                if (!value) return;
-                const provider = value as ActiveSpeechProvider;
-                if (provider === activeProvider) {
-                  clearPendingSwitch();
-                  return;
-                }
-                if (provider === "system") {
-                  clearPendingSwitch();
-                  updateReadAloud({
-                    provider: "system",
-                    environmentId: null,
-                    model: "",
-                    voice: "",
-                  });
-                  return;
-                }
-                setPendingSwitch((previous) => ({ provider, id: previous.id + 1 }));
-              }}
-            >
-              <SelectTrigger size="sm" aria-label="Voice call speech engine">
-                <SelectValue>{READ_ALOUD_LABELS[pendingProvider ?? activeProvider]}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {SPOKEN_CALL_PROVIDERS.map((provider) => (
-                  <SelectItem key={provider} value={provider}>
-                    {READ_ALOUD_LABELS[provider]}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
+        <div className="flex flex-col">
+          <CallSettingRow
+            label="Engine"
+            ariaLabel="Voice call speech engine"
+            value={pendingProvider ?? activeProvider}
+            valueLabel={READ_ALOUD_LABELS[pendingProvider ?? activeProvider]}
+            options={SPOKEN_CALL_PROVIDERS.map((provider) => ({
+              value: provider,
+              label: READ_ALOUD_LABELS[provider],
+            }))}
+            onChange={(value) => {
+              const provider = value as ActiveSpeechProvider;
+              if (provider === activeProvider) {
+                clearPendingSwitch();
+                return;
+              }
+              if (provider === "system") {
+                clearPendingSwitch();
+                updateReadAloud({ provider: "system", environmentId: null, model: "", voice: "" });
+                return;
+              }
+              setPendingSwitch((previous) => ({ provider, id: previous.id + 1 }));
+            }}
+          />
 
           {pendingProvider && pendingReadiness ? (
-            <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
+            <div className="mt-1 flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
               {pendingReadiness.status === "checking" ? (
                 <p role="status" className="text-xs text-muted-foreground">
                   Checking {READ_ALOUD_LABELS[pendingProvider]} on {environmentLabel}…
@@ -305,106 +324,36 @@ export function SpokenCallSettingsPopover(props: {
             </div>
           ) : (
             <>
-              {activeProvider !== "system" &&
-              catalog.supportsModelSelection &&
-              selectableModels.length > 0 ? (
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">Model</span>
-                  <Select
-                    value={activeModel}
-                    onValueChange={(value) => {
-                      if (!value || value === activeModel) return;
-                      updateReadAloud({ model: value, voice: "" });
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label="Voice call speech model">
-                      <SelectValue>{modelEntry?.name ?? activeModel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {selectableModels.map((model) => (
-                        <SelectItem key={model.id} value={model.id}>
-                          {model.name}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              ) : null}
-
-              {voices.length > 0 ? (
-                <div className="flex flex-col gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">Voice</span>
-                  <Select
-                    key={voices.map((voice) => voice.id).join("\0")}
-                    value={selectedVoiceValue}
-                    onValueChange={(value) => {
-                      if (!value || value === selectedVoiceValue) return;
-                      updateReadAloud({
-                        voice: value === DEFAULT_VOICE_VALUE ? "" : value,
-                        ...(activeProvider === "system" ? { environmentId: null, model: "" } : {}),
-                      });
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label="Voice call voice">
-                      <SelectValue>{selectedVoiceLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      <SelectItem value={DEFAULT_VOICE_VALUE}>Default</SelectItem>
-                      {voices.map((voice) => (
-                        <SelectItem key={voice.id} value={voice.id}>
-                          {voice.name}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              ) : null}
-
-              <div className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-muted-foreground">Speed</span>
-                <Select
-                  value={String(effective.speed)}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    updateReadAloud({ speed: Number(value) });
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label="Voice call speech speed">
-                    <SelectValue>{effective.speed}×</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {READ_ALOUD_SPEEDS.map((speed) => (
-                      <SelectItem key={speed} value={String(speed)}>
-                        {speed}×
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
-
-              <label className="flex items-center justify-between gap-3 border-t border-border pt-2.5 text-xs font-medium text-foreground">
-                <span className="flex flex-col">
-                  <span>Pause mic while speaking</span>
-                  {pauseMicForced ? (
-                    <span className="font-normal text-muted-foreground">
-                      Always on for system voice
-                    </span>
-                  ) : null}
-                </span>
-                <Switch
-                  size="sm"
-                  checked={pauseMicForced || voiceCallPauseMicWhileSpeaking}
-                  disabled={pauseMicForced}
-                  aria-label="Pause mic while speaking"
-                  onCheckedChange={(checked) => {
-                    void updateClientSettings({
-                      voiceCallPauseMicWhileSpeaking: checked,
-                    }).finally(() => {
-                      props.controller.notifySpeechSettingsChanged();
-                    });
-                  }}
-                />
-              </label>
+              <CallSettingRow
+                key={voices.map((voice) => voice.id).join("\0")}
+                label="Voice"
+                ariaLabel="Voice call voice"
+                value={selectedVoiceValue}
+                valueLabel={selectedVoiceLabel}
+                disabled={voices.length === 0}
+                options={[
+                  { value: DEFAULT_VOICE_VALUE, label: "Default" },
+                  ...voices.map((voice) => ({ value: voice.id, label: voice.name })),
+                ]}
+                onChange={(value) => {
+                  if (value === selectedVoiceValue) return;
+                  updateReadAloud({
+                    voice: value === DEFAULT_VOICE_VALUE ? "" : value,
+                    ...(activeProvider === "system" ? { environmentId: null, model: "" } : {}),
+                  });
+                }}
+              />
+              <CallSettingRow
+                label="Speed"
+                ariaLabel="Voice call speech speed"
+                value={String(effective.speed)}
+                valueLabel={`${effective.speed}×`}
+                options={READ_ALOUD_SPEEDS.map((speed) => ({
+                  value: String(speed),
+                  label: `${speed}×`,
+                }))}
+                onChange={(value) => updateReadAloud({ speed: Number(value) })}
+              />
             </>
           )}
         </div>

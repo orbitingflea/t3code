@@ -991,10 +991,6 @@ describe("Live voice UI", () => {
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
       const engineSelect = screen.getByRole("combobox", { name: "Voice call speech engine" });
       await expect.element(engineSelect).toBeVisible();
-      const systemPauseMicSwitch = screen.getByRole("switch", { name: "Pause mic while speaking" });
-      await expect.element(systemPauseMicSwitch).toBeChecked();
-      await expect.element(systemPauseMicSwitch).toBeDisabled();
-      expect(getClientSettings().voiceCallPauseMicWhileSpeaking).toBe(false);
 
       await engineSelect.click();
       await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
@@ -1023,11 +1019,8 @@ describe("Live voice UI", () => {
         model: "supertonic",
       });
       await expect
-        .element(screen.getByRole("combobox", { name: "Voice call speech model" }))
-        .toBeVisible();
-      await expect
         .element(screen.getByRole("combobox", { name: "Voice call voice" }))
-        .toBeVisible();
+        .toBeEnabled();
 
       hostAuth = true;
       await engineSelect.click();
@@ -1036,11 +1029,10 @@ describe("Live voice UI", () => {
       await expect
         .element(screen.getByRole("button", { name: "Use OpenAI Realtime" }))
         .toBeVisible();
-      expect(screen.getByRole("combobox", { name: "Voice call speech model" }).query()).toBeNull();
       expect(screen.getByRole("combobox", { name: "Voice call voice" }).query()).toBeNull();
       await screen.getByRole("button", { name: "Cancel" }).click();
       await expect
-        .element(screen.getByRole("combobox", { name: "Voice call speech model" }))
+        .element(screen.getByRole("combobox", { name: "Voice call voice" }))
         .toBeVisible();
 
       await engineSelect.click();
@@ -1060,16 +1052,6 @@ describe("Live voice UI", () => {
         expect(settingsChanges).toBe(3);
       });
       expect(getClientSettings().readAloud.speed).toBe(1.5);
-
-      const pauseMicSwitch = screen.getByRole("switch", { name: "Pause mic while speaking" });
-      await expect.element(pauseMicSwitch).toBeVisible();
-      await expect.element(pauseMicSwitch).not.toBeDisabled();
-      await expect.element(pauseMicSwitch).not.toBeChecked();
-      await pauseMicSwitch.click();
-      await vi.waitFor(() => {
-        expect(settingsChanges).toBe(4);
-      });
-      expect(getClientSettings().voiceCallPauseMicWhileSpeaking).toBe(true);
 
       // Escape while the settings popover is open must dismiss the popover instead of interrupting speech.
       callbacks.playbackState?.({
@@ -1105,10 +1087,6 @@ describe("Live voice UI", () => {
       expect(interrupts).toBe(2);
       await expect.element(screen.getByText("Listening")).toBeVisible();
 
-      await updateClientSettings({
-        ...getClientSettings(),
-        voiceCallPauseMicWhileSpeaking: false,
-      });
       callbacks.playbackState?.({
         status: "speaking",
         usesSystemVoice: false,
@@ -1488,7 +1466,7 @@ describe("Live voice UI", () => {
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
       const voiceTrigger = screen.getByRole("combobox", { name: "Voice call voice" });
       await expect.element(voiceTrigger).toBeVisible();
-      await expect.element(voiceTrigger).toHaveTextContent("Default");
+      await expect.element(voiceTrigger).toHaveTextContent("VoiceDefault");
       await voiceTrigger.click();
 
       await expect.element(screen.getByRole("option", { name: "Samantha" })).toBeVisible();
@@ -1575,7 +1553,7 @@ describe("Live voice UI", () => {
         },
       });
       await expect.element(voiceTrigger).toBeVisible();
-      await expect.element(voiceTrigger).toHaveTextContent("Google US English");
+      await expect.element(voiceTrigger).toHaveTextContent("VoiceGoogle US English");
       await voiceTrigger.click();
       await expect.element(screen.getByRole("option", { name: "Google US English" })).toBeVisible();
       await screen.getByRole("option", { name: "Default" }).click();
