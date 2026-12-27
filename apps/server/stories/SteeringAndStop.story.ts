@@ -1325,4 +1325,91 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.runs(t1, ["completed", "completed"]),
     );
   });
+
+  it.effect.each(["stop", "restart"] as const)(
+    "[#1469] keeps a steer the provider never took when a %s interrupts its delivery",
+    (interruption) => {
+      const t1 = Thread.ref(`undelivered-steer-${interruption}`);
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "on its way")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "on its way" }),
+        Story.when(interruption === "stop" ? Thread.stop(t1) : Thread.restart(t1, "replacement")),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.fail(Provider.steerTurn, Provider.steerError("the turn was interrupted")),
+        ...(interruption === "stop"
+          ? [
+              Story.runs(t1, ["interrupted", "queued:held"]),
+              Story.when(Thread.resumeQueue(t1)),
+              Story.turnStarts(t1, "on its way"),
+            ]
+          : [
+              Story.turnStarts(t1, "on its way"),
+              Story.call(Provider.steerTurn, { threadId: t1, text: "replacement" }),
+              Story.succeed(Provider.steerTurn),
+            ]),
+      );
+    },
+  );
+
+  const receipts = Story.make({
+    name: "receipt-races",
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+
+  it.effect("[#2238] a retry receipt lets a steer go that already waits behind it", () => {
+    const t1 = Thread.ref("retry-receipt-advances");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "retried")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "retried" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "cancelled" })),
+      Story.when(Thread.steer(t1, "later")),
+      Story.runs(t1, ["running", "queued"]),
+
+      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
+      Story.succeed(Provider.steerTurn),
+    );
+  });
+
+  it.effect("does not send a read steer again when its delivery fails and its session ends", () => {
+    const t1 = Thread.ref("read-steer-delivery-failed");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "already read")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "already read" }),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.fail(Provider.steerTurn, Provider.steerError("connection lost")),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
+      Story.advance("1 minute"),
+      Story.runs(t1, ["interrupted"]),
+    );
+  });
+
+  it.effect("[#2126] archiving drops an unread steer like the rest of the queue", () => {
+    const t1 = Thread.ref("archived-unread-steer");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "unread")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "unread" }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.archive(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.unarchive(t1)),
+      Story.when(Thread.send(t1, "next")),
+      Story.turnStarts(t1, "next"),
+    );
+  });
 });

@@ -78,6 +78,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     messageId: MessageId,
+    /** The provider sends no receipts, so the end of the run cannot tell that this steer is unread. */
+    withoutReceipt: Schema.optional(Schema.Literal(true)),
     modelSelection: Schema.optional(ModelSelection),
   }),
   Schema.Struct({

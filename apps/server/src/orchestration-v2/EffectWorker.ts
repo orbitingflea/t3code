@@ -424,7 +424,7 @@ export const layerExecutor: Layer.Layer<
                       return yield* error;
                     }
                     // The end of the interrupted run returns its unread steers to the queue.
-                    if (error.turnInterrupted) return;
+                    if (error.turnInterrupted && effect.request.withoutReceipt !== true) return;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
@@ -451,7 +451,8 @@ export const layerExecutor: Layer.Layer<
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
-                        ...(error.steerDeclined && effect.request.modelSelection !== undefined
+                        ...((error.steerDeclined || error.turnInterrupted) &&
+                        effect.request.modelSelection !== undefined
                           ? { modelSelection: effect.request.modelSelection }
                           : message.delegatedCompletion === undefined
                             ? {}
