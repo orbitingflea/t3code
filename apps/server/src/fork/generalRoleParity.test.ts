@@ -633,6 +633,7 @@ const runParity = (input: {
           ),
         ),
         Layer.provideMerge(layerOrchestration),
+        Layer.provide(SqlitePersistence.layerMemory),
         Layer.provide(
           Layer.mergeAll(
             layerAdapters,
@@ -832,6 +833,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
   ServerSettings.layerTest(),
+  SqlitePersistence.layerMemory,
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadIssueService)({}),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),

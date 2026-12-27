@@ -772,11 +772,8 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
-<<<<<<< origin/main
   readonly unreadableThread?: Ref.Ref<boolean>;
-=======
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
->>>>>>> upstream/main
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -918,13 +915,10 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
-<<<<<<< origin/main
           ...(input.unreadableThread === undefined
             ? []
             : [layerUnreadableThreadProjectionStore(input.unreadableThread)]),
-=======
           ...(input.fileSystemLayer === undefined ? [] : [input.fileSystemLayer]),
->>>>>>> upstream/main
         ),
       ),
     ),

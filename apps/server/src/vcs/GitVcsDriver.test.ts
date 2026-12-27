@@ -125,8 +125,6 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-<<<<<<< origin/main
-=======
 it.effect("reclaims index refresh files a crashed server left behind", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -218,7 +216,6 @@ it.effect("repository detection waits as long as any other Git command for a slo
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
->>>>>>> upstream/main
 // Forking the server for every git call stalls its event loop in proportion to its RSS.
 it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "runs git from the process launcher instead of forking the server",

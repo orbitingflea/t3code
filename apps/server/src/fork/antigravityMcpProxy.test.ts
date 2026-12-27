@@ -70,6 +70,7 @@ import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
@@ -214,6 +215,7 @@ it.effect(
               }),
               Layer.mock(ServerSecretStore)({}),
               ServerSettings.layerTest(),
+              SqlitePersistence.layerMemory,
               Layer.mock(SessionStore.SessionStore)({
                 cookieName: "t3-session",
                 legacyCookieName: undefined,

@@ -2,11 +2,7 @@ import * as DateTime from "effect/DateTime";
 import { type M, msg, mSource, part, plural } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
-<<<<<<< origin/main
-=======
   selectSupersededTurnFoldUpdateIds,
-  turnItemFoldReplyEntry,
->>>>>>> upstream/main
   type TurnFoldReplyEntry,
   turnItemFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
@@ -22,11 +18,8 @@ import {
 import {
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
-<<<<<<< origin/main
   isLiveSubagentTurnItem,
-=======
   isMonitorWake,
->>>>>>> upstream/main
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import * as Equal from "effect/Equal";

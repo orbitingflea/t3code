@@ -1847,7 +1847,6 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   await expect.element(search).not.toBeInTheDocument();
 });
 
-<<<<<<< origin/main
 // regression: #372
 it("suppresses Taskboard Cite while answering a pending question in literal mode", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -1973,7 +1972,8 @@ it("suppresses Taskboard Cite while answering a pending question in literal mode
     .element(page.getByRole("button", { name: "Cite selection in composer" }))
     .toBeVisible();
   window.getSelection()?.removeAllRanges();
-=======
+});
+
 it("the Cite shortcut quotes HTML preview text when the last input in the chat was a click", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("cite-preview", 1);
@@ -2086,5 +2086,4 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   }
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
->>>>>>> upstream/main
 });

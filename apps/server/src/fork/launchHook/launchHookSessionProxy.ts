@@ -1917,6 +1917,19 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             currentRuntime()?.owesBackgroundWake?.(resolveProviderThread(providerThread)) ??
             Effect.succeed(false),
         ),
+      backgroundTaskProbeAfterStop: (providerThread) =>
+        Effect.suspend(
+          () =>
+            currentRuntime()?.backgroundTaskProbeAfterStop?.(
+              resolveProviderThread(providerThread),
+            ) ?? Effect.succeed(() => false),
+        ),
+      preparedCompactionBlocked: (providerThread) =>
+        Effect.suspend(
+          () =>
+            currentRuntime()?.preparedCompactionBlocked?.(resolveProviderThread(providerThread)) ??
+            Effect.succeed(false),
+        ),
       isThreadArchived: (providerThread) =>
         currentRuntime()?.isThreadArchived?.(resolveProviderThread(providerThread)) ?? false,
       onTurnItemDelivered: (item) => currentRuntime()?.onTurnItemDelivered?.(item),

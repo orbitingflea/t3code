@@ -4,11 +4,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildRemoteOpenUrl, EditorId } from "@t3tools/contracts/editor";
 import { T, useGT, useMessages } from "gt-react";
-<<<<<<< origin/main
-import { type ComponentProps, memo, use, useRef } from "react";
-=======
-import { memo, use, useRef, useState } from "react";
->>>>>>> upstream/main
+import { type ComponentProps, memo, use, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";

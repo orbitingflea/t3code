@@ -617,11 +617,7 @@ export function useSettingsControlLock({
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
   const environmentWide = isProjectScope && serverScoped && scopedKeys.length === 0;
-<<<<<<< origin/main
-  const deviceReadOnly = isProjectScope && !context.deviceOnly && devicePreference;
-=======
   const deviceReadOnly = isProjectScope && devicePreference && !context.deviceOnly;
->>>>>>> upstream/main
   const unavailable =
     serverScoped &&
     (!canWriteSettings ||

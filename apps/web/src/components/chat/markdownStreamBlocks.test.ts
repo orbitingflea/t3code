@@ -45,7 +45,6 @@ const fencedHtmlAfterTwoBlocks = [
 const punctuatedHeadings = [
   "Step 1: Install",
   "Edit `markdown-stream.ts` and **wordsHast**",
-<<<<<<< origin/main
   "Fix parse_config and MAX_RETRY_COUNT",
   "Check apps/web/src/http.ts:42",
   "Update [ChatMarkdown.tsx](apps/web/src/components/ChatMarkdown.tsx:42)",
@@ -53,9 +52,7 @@ const punctuatedHeadings = [
   "Fix _italic_ and __init__.py",
   "Fix `Array<string>` and x < y",
   "[WIP] Fix A & B ($HOME)!",
-=======
   "Move `src/a.ts:42` to `@scope/name`",
->>>>>>> upstream/main
 ];
 
 describe("splitMarkdownBlocks", () => {

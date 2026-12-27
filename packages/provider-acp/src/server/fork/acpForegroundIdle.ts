@@ -1702,6 +1702,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
           reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
           closingAssistantSegments: [],
+          nativeGoalEnded: false,
           contextUsage: latestContextUsage,
           nativeMetadata: initialNativeMetadata,
           tools: new Map(),
@@ -1712,6 +1713,8 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           stoppedToolCallIds: new Set(),
           toolUpdatesSkipped: new Map(),
           toolStartedAt: new Map(),
+          liveCommandRows: new Map(),
+          heldOutput: new Map(),
           subagents: new Map(),
           subagentsBySessionId: new Map(),
           pendingSubagentNotifications: new Map(),
@@ -1728,6 +1731,7 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           promptDispatched,
           foregroundIdle,
           promptSequence: 0,
+          openingInstructions: undefined,
           outcomeResumed: false,
           promptSentAt: null,
           promptStarted,
@@ -1745,6 +1749,8 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           turnOutcomeCheck: undefined,
           steerBoundary: undefined,
           pendingPromptSteers: [],
+          transcriptGrewAt: 0,
+          steerReceipts: [],
         } as unknown as Turn;
         publishStartedTurn(created, {
           ...turnInput.providerThread,

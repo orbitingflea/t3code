@@ -7,12 +7,8 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import type { OpenRouterSignInStatus } from "@t3tools/contracts/speech";
 import { useGT } from "gt-react";
-<<<<<<< origin/main
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-=======
-import { useEffect, useId, useState } from "react";
 import { subscribeDocumentReturn } from "../../lib/documentActivity";
->>>>>>> upstream/main
 import { ensureLocalApi } from "../../localApi";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { OpenRouterIcon } from "../Icons";
@@ -106,18 +102,12 @@ export function OpenRouterSignIn({
     if (waitingFor === null) return;
     // Asks about this sign-in, not whether a key exists, so replacing a saved key works too.
     const check = () => {
-<<<<<<< origin/main
       if (active.current !== null || document.visibilityState !== "visible") return;
       const current: ActiveRequest = { kind: "waiting", controller: new AbortController() };
       active.current = current;
       void runEnvironmentSpeech(getOpenRouterSignInStatus(prepared, waitingFor), {
         signal: current.controller.signal,
       }).then(
-=======
-      if (checking) return;
-      checking = true;
-      void runEnvironmentSpeech(getOpenRouterSignInStatus(prepared, waitingFor)).then(
->>>>>>> upstream/main
         ({ status }) => {
           if (active.current !== current) return;
           active.current = null;
@@ -129,22 +119,15 @@ export function OpenRouterSignIn({
         },
       );
     };
-<<<<<<< origin/main
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
+    const unsubscribe = subscribeDocumentReturn(check);
     return () => {
       if (active.current?.kind === "waiting") {
         active.current.controller.abort();
         active.current = null;
       }
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
+      unsubscribe();
     };
   }, [waitingFor, prepared]);
-=======
-    return subscribeDocumentReturn(check);
-  }, [waitingFor, prepared, onSignedIn, gt]);
->>>>>>> upstream/main
 
   const finish = async (state: string) => {
     const trimmed = code.trim();

@@ -99,19 +99,6 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         if (seen.has(message.itemId)) return false;
         seen.add(message.itemId);
         return true;
-<<<<<<< origin/main
-      })
-      // Quoting breaks the command match, so classify first. A record stored without the flag may
-      // have lost its attachments, so it keeps its place as an instruction.
-      .map((message) => ({
-        ...message,
-        ...(isCompactionCommandMessage(message)
-          ? { compactionCommand: message.compactionCommand === true }
-          : {}),
-        text: disarmSlashCommands(message.text),
-      }));
-    const oldContext = disarmSlashCommands(
-=======
       });
     // Quoting breaks the command match, so classify first. A record stored without the flag may
     // have lost its attachments, so it keeps its place as an instruction.
@@ -120,21 +107,20 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       ...(isCompactionCommandMessage(message)
         ? { compactionCommand: message.compactionCommand === true }
         : {}),
-      text: quoteSlashCommands(message.text),
+      text: disarmSlashCommands(message.text),
     }));
     const attached = (index: number) => {
       const { attachedComments, attachedExcerpts } = stored[index]!;
       return {
         ...(attachedComments === undefined
           ? {}
-          : { attachedComments: quoteSlashCommands(attachedComments) }),
+          : { attachedComments: disarmSlashCommands(attachedComments) }),
         ...(attachedExcerpts === undefined
           ? {}
-          : { attachedExcerpts: quoteSlashCommands(attachedExcerpts) }),
+          : { attachedExcerpts: disarmSlashCommands(attachedExcerpts) }),
       };
     };
-    const oldContext = quoteSlashCommands(
->>>>>>> upstream/main
+    const oldContext = disarmSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)
         .map((handoff) => handoff.summaryText)

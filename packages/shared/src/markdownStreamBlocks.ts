@@ -87,7 +87,6 @@ const HTML_ID_LINE_END = /(?:^|[\t\f\r "'/>])id[\t\f\r ]*$/i;
 const HTML_EQUALS_LINE_START = /^(?:[ \t]*>)*[\t\f\r ]*=/;
 const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
 
-<<<<<<< origin/main
 const HEADING_SPECIAL_SYNTAX = /[`_[\]<&\\!$:]/;
 const ASCII_PUNCTUATION = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
 const HTML_ENTITY_START = /^&(?:#(?:\d{1,7}|[xX][\da-fA-F]{1,6})|[A-Za-z][A-Za-z0-9]{1,31});/;
@@ -415,9 +414,8 @@ function headingPlainText(text: string, allowLinks = true): string | undefined {
   }
   return stripped + out.slice(cursor);
 }
-=======
+
 type EarlierAnchor = "bare" | "attributed" | null;
->>>>>>> upstream/main
 
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
@@ -547,24 +545,12 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-<<<<<<< origin/main
     const plain = headingPlainText(headingText);
     if (plain === undefined) return true;
-    const key = githubHeadingSlug(plain);
-    if (!key) return false;
-=======
-    // Code is literal text, and the slug drops backticks and stars, so neither changes it. Only
-    // the padding a code span loses would.
-    let hasPaddedCode = false;
-    const prose = stripCodeSpans(headingText, (span) => {
-      hasPaddedCode ||= /^`+\s|\s`+$/.test(span);
-    });
-    if (hasPaddedCode || /[_~[\]<&\\!$]|:(?!\s|$)/.test(prose)) return true;
-    const slug = githubHeadingSlug(headingText);
+    const slug = githubHeadingSlug(plain);
     if (!slug) return false;
     // Markup next to a capital sigma decides which lowercase form it gets.
     const key = slug.replaceAll("ς", "σ");
->>>>>>> upstream/main
     if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
       return true;
     }
@@ -762,11 +748,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     return null;
   }
   mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
-<<<<<<< origin/main
-  // Raw HTML can supply its own ids, which renumber the slugs headings were given.
-=======
   // Raw HTML can supply its own ids, which renumber the slugs the headings were given.
->>>>>>> upstream/main
   if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;
   const tail = blockStart === 0 ? source : source.slice(blockStart);
 

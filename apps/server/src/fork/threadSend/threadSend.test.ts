@@ -481,7 +481,7 @@ const makeIntegrationLayer = () => {
     ),
     Layer.provide(McpSessionRegistryTestkit.layer),
     Layer.provide(McpProviderSessions.layer),
-    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(
       CheckpointStore.layer.pipe(
         Layer.provide(

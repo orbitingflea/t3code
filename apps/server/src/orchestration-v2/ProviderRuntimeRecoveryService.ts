@@ -38,17 +38,12 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
-<<<<<<< origin/main
-import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./MessageLine.ts";
-=======
 import {
   isBufferedProviderNotification,
   isDelegatedResultItem,
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
->>>>>>> upstream/main
+import { queuedRunsInDeliveryOrder } from "./MessageLine.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,

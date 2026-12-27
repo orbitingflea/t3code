@@ -17,15 +17,12 @@ import type {
   ToolActivitySource,
   ToolActivitySurface,
 } from "@t3tools/contracts/providerRuntime";
-<<<<<<< origin/main
 import {
   isHiddenSilentSteerTurnItem,
   isHiddenSilentUserMessage,
 } from "@t3tools/contracts/fork/threadSendOptions";
 import type { SpokenCallMessageResult } from "@t3tools/contracts/fork/spokenCall";
-=======
 import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
->>>>>>> upstream/main
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";

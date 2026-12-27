@@ -841,24 +841,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   ): Effect.Effect<EffectAcpSchema.LoadSessionResponse, EffectAcpErrors.AcpError> =>
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
-<<<<<<< origin/main
-        yield* Ref.set(sessionLoadGateRef, Option.some({ sessionId: loadPayload.sessionId }));
-        const response = yield* runLoggedRequest(
-          "session/load",
-          loadPayload,
-          acp.agent.loadSession(loadPayload).pipe(
-            Effect.timeoutOrElse({
-              duration: startupRequestTimeout,
-              orElse: () =>
-                Effect.fail(
-                  new EffectAcpErrors.AcpTransportError({
-                    operation: "call-rpc",
-                    method: "session/load",
-                    detail: "session/load timed out waiting for RPC response or replay idle gap",
-                    cause: undefined,
-                  }),
-                ),
-=======
         yield* Ref.set(
           sessionLoadGateRef,
           Option.some({
@@ -866,7 +848,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             lastActivityAtNanos: yield* Clock.monotonicTimeNanos,
           }),
         );
-        yield* logRequest({ method: "session/load", payload: loadPayload, status: "started" });
         // A long history can take longer than the deadline to replay, so the deadline counts from
         // the last replayed update, not from the request.
         const replayWentIdle = Effect.gen(function* () {
@@ -880,29 +861,23 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             yield* Effect.sleep(Duration.nanos(idleUntil - now));
           }
         });
-        const response = yield* Effect.raceFirst(
-          acp.agent.loadSession(loadPayload),
-          replayWentIdle.pipe(
-            Effect.andThen(
-              Effect.fail(
-                new EffectAcpErrors.AcpTransportError({
-                  operation: "call-rpc",
-                  method: "session/load",
-                  detail: "session/load timed out waiting for RPC response or replay idle gap",
-                  cause: undefined,
-                }),
+        const response = yield* runLoggedRequest(
+          "session/load",
+          loadPayload,
+          Effect.raceFirst(
+            acp.agent.loadSession(loadPayload),
+            replayWentIdle.pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new EffectAcpErrors.AcpTransportError({
+                    operation: "call-rpc",
+                    method: "session/load",
+                    detail: "session/load timed out waiting for RPC response or replay idle gap",
+                    cause: undefined,
+                  }),
+                ),
               ),
             ),
-          ),
-        ).pipe(
-          Effect.tap((result) =>
-            logRequest({
-              method: "session/load",
-              payload: loadPayload,
-              status: "succeeded",
-              result,
->>>>>>> upstream/main
-            }),
           ),
         );
         const gate = yield* Ref.get(sessionLoadGateRef);

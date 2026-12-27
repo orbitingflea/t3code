@@ -1797,8 +1797,6 @@ it.live("removes clean submodules recursively, including deinitialized repositor
   ),
 );
 
-<<<<<<< origin/main
-=======
 it.live("keeps nested submodule files protected by the current keep rule", () =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -1851,7 +1849,6 @@ it.live("keeps nested submodule files protected by the current keep rule", () =>
   ),
 );
 
->>>>>>> upstream/main
 it.live("keeps unpushed submodule history after checkout and deinitialization", () =>
   runCleanupTest(
     Effect.gen(function* () {

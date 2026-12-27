@@ -186,11 +186,7 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-<<<<<<< origin/main
-  return `<t3_code_instructions>\n${t3AcpInstructions(input.state, input.provider)}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
-=======
-  return `${T3_REQUEST_OPEN}${input.prompt}${T3_REQUEST_CLOSE}${signed(t3AcpInstructions(input.state))}${T3_INSTRUCTIONS_CLOSE}`;
->>>>>>> upstream/main
+  return `${T3_REQUEST_OPEN}${input.prompt}${T3_REQUEST_CLOSE}${signed(t3AcpInstructions(input.state, input.provider))}${T3_INSTRUCTIONS_CLOSE}`;
 }
 
 const T3_PROMPT_START = /^<(?:user_request|t3_code(?:_orchestration)?_instructions)>/;

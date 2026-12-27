@@ -1349,7 +1349,7 @@ export const layer: Layer.Layer<
               attempts: projection.attempts,
               providerTurns: projection.providerTurns,
               handoffs: delivered,
-              isSlashCommand: (messageId) => slashCommandMessageIds.has(messageId),
+              isSlashCommand: (messageId) => commandMessageIds.has(messageId),
             }),
           ),
         );
@@ -2513,7 +2513,6 @@ export const layer: Layer.Layer<
           // History delivery (inline or injected) is text only, so missed images ride on prompts
           // until a later run's is accepted. Slash command starts carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
-<<<<<<< origin/main
           const { session: unsent } = yield* unsentRunIds([]);
           const userItems = missedHistory.filter(
             (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
@@ -2521,24 +2520,6 @@ export const layer: Layer.Layer<
               item.type === "user_message" &&
               item.runId !== null &&
               unsent.has(item.runId),
-=======
-          const runsById = new Map(projection.runs.map((source) => [source.id, source]));
-          let lastPromptOrdinal = 0;
-          for (const attempt of acceptedAttempts) {
-            if (missedRunIds.has(attempt.runId)) continue;
-            const source = runsById.get(attempt.runId);
-            if (source === undefined) continue;
-            if (commandMessageIds.has(source.userMessageId)) continue;
-            lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
-          }
-          const attachments = missedHistory.flatMap((item) =>
-            "type" in item &&
-            item.type === "user_message" &&
-            item.runId !== null &&
-            (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
-              ? item.attachments
-              : [],
->>>>>>> upstream/main
           );
           const attachments = userItems.flatMap((item) => item.attachments);
           return { handoffs, attachments, userItems };
@@ -3293,48 +3274,8 @@ export const layer: Layer.Layer<
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
-<<<<<<< origin/main
       const { handoff: unansweredRunIds } = yield* unsentRunIds(
         deliversEarlierHistory ? effectiveHandoffs : [],
-=======
-      const deliveryRuns = effectiveHandoffs.length === 0 ? [] : yield* handoffRuns;
-      const unansweredRunIds = new Set(
-        effectiveHandoffs.flatMap((handoff) => {
-          if (
-            handoff.threadId !== projection.thread.id ||
-            handoff.toProviderThreadId !== providerThread.id
-          )
-            return [];
-          // Merge-back ranges number another thread's runs, so only this thread's provider
-          // threads count. The destination's own answers still end what is owed.
-          const covered = deliveryRuns.filter(
-            (source) =>
-              source.ordinal >= handoff.coveredRunOrdinals.from &&
-              source.ordinal <= handoff.coveredRunOrdinals.to &&
-              source.ordinal < run.ordinal &&
-              source.providerThreadId !== null &&
-              (source.providerThreadId === providerThread.id ||
-                handoff.fromProviderThreadIds.includes(source.providerThreadId)),
-          );
-          const lastAnswered = Math.max(
-            0,
-            ...covered
-              .filter(
-                (source) =>
-                  source.status === "completed" && !commandMessageIds.has(source.userMessageId),
-              )
-              .map((source) => source.ordinal),
-          );
-          return covered
-            .filter(
-              (source) =>
-                source.providerThreadId !== providerThread.id &&
-                (source.status === "failed" || source.status === "interrupted") &&
-                source.ordinal > lastAnswered,
-            )
-            .map((source) => source.id);
-        }),
->>>>>>> upstream/main
       );
       const handedOffUserItems =
         unansweredRunIds.size === 0
@@ -4066,30 +4007,7 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-<<<<<<< origin/main
-      return runExecution.startRootRun({
-=======
-      // Read last, so a steer edited or cancelled during startup is not sent as it was.
-      const alone = { steers: [], promptText: userText, attachments: promptAttachments };
-      const prompt =
-        attempt.reason === "initial" &&
-        !manualResume &&
-        run.outputSchema === undefined &&
-        run.restartContinuationOfRunId === undefined
-          ? yield* joinWaitingSteers({
-              run,
-              providerMessage,
-              promptText: userText,
-              attachments: promptAttachments,
-              session,
-            }).pipe(
-              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
-              // The run is already running; left queued, they are steered in once its turn starts.
-              Effect.orElseSucceed(() => alone),
-            )
-          : alone;
       const launch = runExecution.startRootRun({
->>>>>>> upstream/main
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
@@ -4254,9 +4172,6 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-<<<<<<< origin/main
-            // Settling a turn a restart cut off, or moving to a compacted session, changes what a
-            // start reads, so it starts again; each can happen once.
             const startAttempt = start(
               input,
               captureStartingRun,
@@ -4264,19 +4179,6 @@ export const layer: Layer.Layer<
               shared?.paths,
               expiredVoice,
             );
-            const startSettled = startAttempt.pipe(
-              Effect.filterOrElse(
-                (started) => started !== CUT_TURN_SETTLED,
-                () => startAttempt,
-              ),
-              Effect.filterOrElse(
-                (started) => started !== CUT_TURN_SETTLED,
-                () => startAttempt,
-              ),
-              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-            );
-=======
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
             // stopped turn, follows an earlier turn's reported end or uses up a prepared
             // compaction, so the thread's turns bound it.
@@ -4287,7 +4189,6 @@ export const layer: Layer.Layer<
               }
               return started;
             });
->>>>>>> upstream/main
             if (cwd === undefined) return yield* startSettled;
             const resolvedCwd = path.resolve(cwd);
             return yield* withTurnStartReservation(

@@ -914,9 +914,6 @@ const countHeadReads = Effect.gen(function* () {
   return { driver, headReads };
 });
 
-<<<<<<< origin/main
-it.effect("asks Git for the current branch when HEAD is not an ordinary loose branch", () =>
-=======
 it.effect("reads ordinary current branches for ref lists and reviews without starting Git", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -955,7 +952,6 @@ it.effect("reads ordinary current branches for ref lists and reviews without sta
 );
 
 it.effect("asks Git for the current branch only when HEAD does not name it directly", () =>
->>>>>>> upstream/main
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -1017,8 +1013,6 @@ it.effect("asks Git for the current branch only when HEAD does not name it direc
   ).pipe(Effect.provide(layerTest)),
 );
 
-<<<<<<< origin/main
-=======
 it.effect("follows a project alias repointed to another worktree of the same repository", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1325,7 +1319,6 @@ it.effect("resolves a branch's base once while its refs and branch config are un
   ).pipe(Effect.provide(layerTest)),
 );
 
->>>>>>> upstream/main
 describe("pullCurrentBranch", () => {
   const cloneBehindRemote = Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
@@ -1676,8 +1669,6 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-<<<<<<< origin/main
-=======
   it.effect("says why a pull is blocked", () =>
     Effect.gen(function* () {
       const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
@@ -1740,7 +1731,6 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
->>>>>>> upstream/main
   it.effect("pulls a branch whose configured upstream's tracking ref is missing", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
@@ -4687,8 +4677,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-<<<<<<< origin/main
-=======
     it.effect("reads status and the numstat from the refreshed index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -4981,7 +4969,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
->>>>>>> upstream/main
     it.effect("keeps the real index's shared index when it saves an index refresh", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

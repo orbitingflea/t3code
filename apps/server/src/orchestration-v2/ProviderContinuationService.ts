@@ -1,15 +1,9 @@
 import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-<<<<<<< origin/main
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   isOrchestrationV2TerminalRunStatus,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-=======
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
->>>>>>> upstream/main
 } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -34,15 +34,12 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
-<<<<<<< origin/main
   readonly nativeThreadId?: (
     input: ProviderAdapter.ProviderAdapterEnsureThreadInput,
   ) => string | undefined;
   readonly injectHistory?: ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"];
   readonly offerPromptBeforeSuspend?: boolean;
-=======
   readonly scriptNativeTurnKept?: boolean;
->>>>>>> upstream/main
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
@@ -81,11 +78,7 @@ export interface StubTurn {
   >;
   /** The turn this one replaced on the thread, so a story can replay its late events. */
   readonly previous: StubTurn | undefined;
-<<<<<<< origin/main
-=======
-  readonly carriedSteerMessageIds: ReadonlyArray<MessageId>;
   readonly contextDeferred?: true;
->>>>>>> upstream/main
 }
 
 const capabilitiesOf = (config: StoryProviderConfig): OrchestrationV2ProviderCapabilities => ({
@@ -182,12 +175,7 @@ export const make = (input: {
           runOrdinal: turn.runOrdinal,
           startedAt,
           session: events,
-<<<<<<< origin/main
-=======
-          carriedSteerMessageIds:
-            "message" in turn ? (turn.message.carriedSteerMessageIds ?? []) : [],
           ...(contextDeferred ? { contextDeferred: true } : {}),
->>>>>>> upstream/main
           previous: replaced === undefined ? undefined : { ...replaced, previous: undefined },
         });
       };
@@ -270,17 +258,14 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
-<<<<<<< origin/main
-          if (input.config.offerPromptBeforeSuspend) {
-            yield* turn.onPromptOffer ?? Effect.void;
-          }
-=======
           const name = /^\/(\S+)/u.exec(turn.bareCommand?.text ?? "")?.[1];
           const command =
             name !== undefined && input.config.commands?.includes(name)
               ? turn.bareCommand
               : undefined;
->>>>>>> upstream/main
+          if (input.config.offerPromptBeforeSuspend) {
+            yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
+          }
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
@@ -299,15 +284,10 @@ export const make = (input: {
             ),
             raw: turn,
           });
-<<<<<<< origin/main
           if (!input.config.offerPromptBeforeSuspend) {
-            yield* turn.onPromptOffer ?? Effect.void;
+            yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
           }
-          rememberTurn(turn, startedAt);
-=======
-          yield* command?.onSend ?? turn.onPromptOffer ?? Effect.void;
           rememberTurn(turn, startedAt, command !== undefined);
->>>>>>> upstream/main
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
           const startedAt = yield* DateTime.now;

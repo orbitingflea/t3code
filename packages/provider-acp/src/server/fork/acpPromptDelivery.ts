@@ -458,6 +458,7 @@ export interface AcpPromptDeliveryPublishOptions {
 export interface AcpPromptDeliveryControllerInput<
   Turn extends AcpPromptDeliveryTurnView<Runtime>,
   Runtime,
+  LastPrompted = Turn,
 > {
   readonly driver: ProviderDriverKind;
   readonly isOptedIn: boolean;
@@ -469,7 +470,7 @@ export interface AcpPromptDeliveryControllerInput<
       ) => Effect.Effect<AcpPromptHistorySnapshot>)
     | undefined;
   readonly activeTurn: Ref.Ref<Turn | null>;
-  readonly lastPromptedTurn: Ref.Ref<Turn | null>;
+  readonly lastPromptedTurn: Ref.Ref<Turn | LastPrompted | null>;
   readonly stoppedRunQuarantine: Ref.Ref<boolean>;
   readonly runtimeRestartRequired: Ref.Ref<boolean>;
   readonly contextUsageBySessionId: Ref.Ref<Map<string, ThreadTokenUsageSnapshot>>;
@@ -493,7 +494,8 @@ export interface AcpPromptDeliveryControllerInput<
 export function createAcpPromptDeliveryController<
   Turn extends AcpPromptDeliveryTurnView<Runtime>,
   Runtime,
->(input: AcpPromptDeliveryControllerInput<Turn, Runtime>) {
+  LastPrompted = Turn,
+>(input: AcpPromptDeliveryControllerInput<Turn, Runtime, LastPrompted>) {
   const { isOptedIn } = input;
   const promptDeliveryBySessionId = new Map<string, OrchestrationV2AcpPromptDelivery | null>();
   const deliveryBaselineByTurn = new WeakMap<Turn, AcpPromptDeliveryBaseline>();

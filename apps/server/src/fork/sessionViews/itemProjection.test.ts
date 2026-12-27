@@ -31,6 +31,7 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   classifyTurnItemKind,
@@ -241,6 +242,7 @@ it.effect(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-item-projection-" }).pipe(
               Layer.provide(NodeServices.layer),
             ),
+            SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer)),
             NodeCrypto.layer,
           ),
         ),

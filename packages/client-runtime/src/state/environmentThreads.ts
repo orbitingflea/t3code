@@ -2088,21 +2088,8 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
-<<<<<<< origin/main
       // Acquire before `resumes` so LIFO cleanup releases `resumes` first, then evicts overflow.
       yield* Effect.acquireRelease(
-=======
-      const resume = yield* RcMap.get(resumes, key);
-      // A restored backup can bring a deleted thread back under lower sequences, so a new reader
-      // inherits neither the deletion nor the page it kept from being saved.
-      if (resume.deletedAt !== undefined) {
-        resume.deletedAt = undefined;
-        resume.snapshot = undefined;
-        resume.owner = undefined;
-      }
-      activeStateKeys.add(key);
-      yield* Effect.addFinalizer(() =>
->>>>>>> upstream/main
         Effect.sync(() => {
           idleResumeKeys.delete(key);
           activeStateCounts.set(key, (activeStateCounts.get(key) ?? 0) + 1);
@@ -2124,6 +2111,13 @@ const make = Effect.gen(function* () {
           }),
       );
       const resume = yield* RcMap.get(resumes, key);
+      // A restored backup can bring a deleted thread back under lower sequences, so a new reader
+      // inherits neither the deletion nor the page it kept from being saved.
+      if (resume.deletedAt !== undefined) {
+        resume.deletedAt = undefined;
+        resume.snapshot = undefined;
+        resume.owner = undefined;
+      }
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE

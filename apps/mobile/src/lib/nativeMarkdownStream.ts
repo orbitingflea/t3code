@@ -1,13 +1,9 @@
-<<<<<<< origin/main
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { escapeLinkLabelBrackets } from "@t3tools/shared/markdownMath";
 import {
   mayShareUnfinishedHtmlTag,
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
-=======
-import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
-import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
->>>>>>> upstream/main
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 import {
   type FileLinkChecks,

@@ -1233,7 +1233,6 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
-<<<<<<< origin/main
   it.effect("delivers speech split during a compaction before a later message, in order", () => {
     const t1 = Thread.ref("compaction-speech");
     const speak = (text: string, utteranceId: string, chunkRole: "preliminary" | "final") =>
@@ -1465,7 +1464,10 @@ describe("Regressions: Steering & Stop Safety", () => {
               Story.call(Provider.steerTurn, { threadId: t1, text: "replacement" }),
               Story.succeed(Provider.steerTurn),
             ]),
-=======
+      );
+    },
+  );
+
   it.effect(
     "[#66535] a completion reported while a stopped turn's history is checked is kept",
     () => {
@@ -1492,12 +1494,10 @@ describe("Regressions: Steering & Stop Safety", () => {
         completed,
         Story.turnStarts(thread, /second/),
         Story.emit(Provider.turnCompleted(thread)),
->>>>>>> upstream/main
       );
     },
   );
 
-<<<<<<< origin/main
   const receipts = Story.make({
     name: "receipt-races",
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
@@ -1556,7 +1556,7 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.turnStarts(t1, "next"),
     );
   });
-=======
+
   it.effect(
     "[#66630] stopped prompts found lost one start at a time do not strand the next",
     () => {
@@ -1595,5 +1595,4 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
->>>>>>> upstream/main
 });

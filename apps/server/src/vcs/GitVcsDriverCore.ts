@@ -78,17 +78,13 @@ import {
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
-<<<<<<< origin/main
 import { makeWorktreeCheckoutSites } from "../fork/reflinkWorktrees/worktreeCheckoutSites.ts";
-import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
-=======
-import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
+import { runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
   linkedAdminDir,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
->>>>>>> upstream/main
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -11145,26 +11141,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const git = (cwd: string, ...args: string[]) =>
             runGit("GitVcsDriver.createWorktree.useEarly", cwd, args);
           const { commitSha } = yield* resolveCommit({ cwd: input.cwd, revision: ref });
-<<<<<<< origin/main
-          // Only one move can succeed, so neither a second send nor its deletion can share it.
-          const used = Deferred.await(early.ready).pipe(
-            Effect.andThen(
-              git(input.cwd, "worktree", "move", "--", early.path, worktreePath).pipe(
-                Effect.andThen(git(worktreePath, "symbolic-ref", "HEAD", ref)),
-                Effect.andThen(Deferred.succeed(early.used, undefined)),
-                Effect.andThen(onWorktreeClaimed?.(worktreePath) ?? Effect.void),
-                Effect.andThen(
-                  Effect.sync(() => {
-                    claimed = true;
-                  }),
-                ),
-                Effect.uninterruptible,
-              ),
-            ),
-          );
-          if (commitSha === early.commitSha && (yield* Effect.isSuccess(used))) {
-            yield* schedulePostCreateBackground(worktreePath);
-=======
           const taken = Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               // Only one move can succeed, so neither a second send nor its deletion can share it.
@@ -11193,8 +11169,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               return true;
             }),
           );
-          if (commitSha === early.commitSha && (yield* taken))
->>>>>>> upstream/main
+          if (commitSha === early.commitSha && (yield* taken)) {
+            yield* schedulePostCreateBackground(worktreePath);
             return { worktreePath, cloned: null };
           }
         }
@@ -11467,11 +11443,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const detached = { cwd, refName: commitSha, path: folder };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
-<<<<<<< origin/main
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd), true).pipe(
-        Effect.asVoid,
-=======
-      yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
         Effect.andThen(
           Effect.gen(function* () {
@@ -11482,7 +11454,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             return marker;
           }).pipe(Effect.orElseSucceed(() => undefined)),
         ),
->>>>>>> upstream/main
         Deferred.into(early.ready),
         // Killed midway, Git can leave a folder it refuses to remove.
         Effect.uninterruptible,

@@ -1397,7 +1397,7 @@ const make = Effect.gen(function* () {
   ) =>
     getProjectThreadRecords(
       input,
-      ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+      ["runs", "messages", "subagents", "providerThreads", "backgroundJobs", "runtimeRequests"],
       {
         messageRoles: ["user"],
         monitorNotificationsOnly: true,
@@ -1598,19 +1598,7 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
-<<<<<<< origin/main
-      const all = yield* getProjectThreadRecords(
-        input,
-        ["runs", "messages", "subagents", "providerThreads", "backgroundJobs", "runtimeRequests"],
-        {
-          messageRoles: ["user"],
-          monitorNotificationsOnly: true,
-          runtimeRequestStatuses: ["pending"],
-        },
-      );
-=======
       const all = yield* readDelegatedWork(input);
->>>>>>> upstream/main
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
       // counts when it continues a counted run or wakes for one. Notifications without a source

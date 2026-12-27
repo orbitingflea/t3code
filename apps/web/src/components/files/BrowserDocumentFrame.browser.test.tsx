@@ -110,13 +110,7 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeInTheDocument();
 
-<<<<<<< origin/main
-    await revenue.click();
-    await revenue.dblClick();
-    await expect.element(cite).toBeVisible();
-=======
     await selectRevenue();
->>>>>>> upstream/main
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
@@ -132,13 +126,7 @@ describe("HtmlRenderDocument", () => {
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
 
-<<<<<<< origin/main
-    await revenue.click();
-    await revenue.dblClick();
-    await expect.element(cite).toBeVisible();
-=======
     await selectRevenue();
->>>>>>> upstream/main
     await userEvent.keyboard("{Control>}{Shift>}{u>}");
     await expect.element(menu).toHaveFocus();
     await userEvent.keyboard("{/Shift}{/Control}");

@@ -1315,8 +1315,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-<<<<<<< origin/main
-=======
   it.effect("status still reports work to ship for a commit added after a squash merge", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -1353,7 +1351,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     expect(GitManager.pullRequestRepositoryKey(url)).toBe(expected);
   });
 
->>>>>>> upstream/main
   it.effect("distinguishes Enterprise forks with the same head branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

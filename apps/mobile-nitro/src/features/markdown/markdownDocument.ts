@@ -1,14 +1,10 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
-<<<<<<< origin/main
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import {
   escapeLinkLabelBrackets,
   markdownMathRanges,
   mayContainMath,
 } from "@t3tools/shared/markdownMath";
-=======
-import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
-import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
->>>>>>> upstream/main
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -1096,21 +1092,15 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) => {
-<<<<<<< origin/main
-    const result = multilineFileLinks(
-      nativeAutolinks ? wrapNativeAutolinks(block) : block,
-      fileLink,
-    );
-    return nativeAutolinks
-      ? { markdown: escapeLinkLabelBrackets(result.markdown), closed: result.closed }
-      : result;
-=======
     const { markdown, closed } = multilineFileLinks(
       nativeAutolinks ? wrapNativeAutolinks(block) : block,
       fileLink,
     );
-    return { markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths), closed };
->>>>>>> upstream/main
+    const withLinks = markdownWithProseFileLinks(markdown, windowsDrivePaths);
+    return {
+      markdown: nativeAutolinks ? escapeLinkLabelBrackets(withLinks) : withLinks,
+      closed,
+    };
   };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
@@ -1136,16 +1126,11 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-<<<<<<< origin/main
-      const preparedWhole = markdownWithMultilineFileLinks(
-        markdownWithoutFileLinks(text, nativeAutolinks),
-=======
-      return markdownWithProseFileLinks(
+      const preparedWhole = markdownWithProseFileLinks(
         markdownWithMultilineFileLinks(
           markdownWithoutFileLinks(text, nativeAutolinks),
           windowsDrivePaths,
         ),
->>>>>>> upstream/main
         windowsDrivePaths,
       );
       return nativeAutolinks ? escapeLinkLabelBrackets(preparedWhole) : preparedWhole;

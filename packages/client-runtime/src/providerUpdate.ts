@@ -25,9 +25,6 @@ export interface ProviderVersionAdvisory {
   readonly checkFailed?: true;
 }
 
-<<<<<<< origin/main
-function getProviderVersionAdvisoryPresentation(
-=======
 /** The last lookup failed, and there is no usable update known from before to offer instead. */
 export const providerUpdateCheckFailed = (
   advisory: ServerProviderVersionAdvisory | undefined,
@@ -38,8 +35,7 @@ export const providerUpdateCheckFailed = (
     compatibility?.latestVersionStatus === "broken" ||
     compatibility?.latestVersionStatus === "unsupported");
 
-export function getProviderVersionAdvisoryPresentation(
->>>>>>> upstream/main
+function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
   compatibility?: ServerProviderCompatibilityAdvisory | undefined,
   showCompatibility = true,

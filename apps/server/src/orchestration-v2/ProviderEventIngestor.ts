@@ -43,11 +43,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-<<<<<<< origin/main
-import { isUnreadSteer } from "./NotificationMailbox.ts";
-=======
-import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
->>>>>>> upstream/main
+import { isDelegatedResultItem, isUnreadSteer } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
@@ -938,7 +934,6 @@ export const layer: Layer.Layer<
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-<<<<<<< origin/main
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
@@ -947,13 +942,7 @@ export const layer: Layer.Layer<
               if (
                 droppedUnread
                   ? item.steerDropped === true
-                  : item.status === input.event.status && item.steerDropped !== true
-=======
-                item.status === status ||
-                (item.status !== "pending" && item.status !== "completed") ||
-                // A launch notice the provider dropped unread stays pending so it is requeued.
-                (status === "cancelled" && isLaunchNoticeItem(item))
->>>>>>> upstream/main
+                  : item.status === status && item.steerDropped !== true
               ) {
                 return [];
               }
@@ -963,23 +952,14 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-<<<<<<< origin/main
                   payload: droppedUnread
                     ? { ...baseItem, steerDropped: true as const, updatedAt: occurredAt }
                     : {
                         ...baseItem,
-                        status: input.event.status,
-                        completedAt: input.event.status === "pending" ? null : occurredAt,
+                        status,
+                        completedAt: status === "pending" ? null : occurredAt,
                         updatedAt: occurredAt,
                       },
-=======
-                  payload: {
-                    ...item,
-                    status,
-                    completedAt: status === "pending" ? null : occurredAt,
-                    updatedAt: occurredAt,
-                  },
->>>>>>> upstream/main
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,

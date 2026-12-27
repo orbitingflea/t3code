@@ -1707,39 +1707,31 @@ function prepareTimelineItem(input: {
 function timelineItem(
   source: ReturnType<typeof prepareTimelineItem>,
   maxChars = source.input.maxChars,
+  omitArgs = source.input.omitArgs,
 ): OrchestratorMcpThreadTimelineItem {
   const { input, text, offset, description, command } = source;
+  const { item } = input.row;
+  const view = input.view ?? "messages";
+  const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
   const end = textPageEnd(text, offset, maxChars);
   const textTruncated = text !== null && text.length > end;
-  const operation =
-    input.row.item.type === "file_change" ? fileChangeOperation(input.row.item) : undefined;
+  const operation = item.type === "file_change" ? fileChangeOperation(item) : undefined;
   const messageId =
-    input.row.item.type === "user_message" || input.row.item.type === "assistant_message"
-      ? input.row.item.messageId
-      : null;
+    item.type === "user_message" || item.type === "assistant_message" ? item.messageId : null;
   const message =
     messageId === null
       ? undefined
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
-<<<<<<< origin/main
   const meta = sessionViewItemMetadata(item, message, view, {
     textOffset: offset,
-    maxChars: input.maxChars,
+    maxChars,
   });
   const { args, ...restMeta } = meta;
   const finalized =
-    isTerminalTaskStatus(input.row.item.status) && !hasPendingVoiceTranscripts(voiceTranscripts);
-  const activity = input.row.item;
-  const description =
-    offset === 0 && activity.type === "command_execution" && activity.description !== undefined
-      ? withoutWebhookUrlToken(activity.description)
-      : undefined;
-  const descriptionEnd = textPageEnd(description ?? null, 0, input.maxChars);
-=======
+    isTerminalTaskStatus(item.status) && !hasPendingVoiceTranscripts(voiceTranscripts);
   const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
->>>>>>> upstream/main
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1763,19 +1755,15 @@ function timelineItem(
       ? { commandDescriptionTruncated: true }
       : {}),
     text: text === null ? null : text.slice(offset, end),
-<<<<<<< origin/main
-    ...(view !== "trace" && item.type === "command_execution" && text !== null
-      ? commandPage(item, text, offset, end)
+    ...(view !== "trace" && command !== undefined && text !== null
+      ? commandPage(command, text, offset, end)
       : {}),
-=======
-    ...(command !== undefined && text !== null ? commandPage(command, text, offset, end) : {}),
->>>>>>> upstream/main
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),
     ...restMeta,
     finalized,
     ...(hasVoiceTranscripts(voiceTranscripts) ? { fromVoice: true } : {}),
-    ...(input.omitArgs === true || args === undefined ? {} : { args }),
+    ...(omitArgs === true || args === undefined ? {} : { args }),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }
@@ -1803,20 +1791,11 @@ function timelineItemWithin(
   maxBytes: number,
   itemBytes: (item: OrchestratorMcpThreadTimelineItem) => number,
 ): OrchestratorMcpThreadTimelineItem {
-<<<<<<< origin/main
-  const compactInput = { ...input, omitArgs: true };
-  const withoutArgs = timelineItem(compactInput);
+  const { input } = source;
+  const withoutArgs = timelineItem(source, input.maxChars, true);
   if (itemBytes(withoutArgs) <= maxBytes) return withoutArgs;
   const longestText = (title: string | null) => {
-    const withText = (maxChars: number) => ({
-      ...timelineItem({ ...compactInput, maxChars }),
-      title,
-    });
-=======
-  const { input } = source;
-  const longestText = (title: string | null) => {
-    const withText = (maxChars: number) => ({ ...timelineItem(source, maxChars), title });
->>>>>>> upstream/main
+    const withText = (maxChars: number) => ({ ...timelineItem(source, maxChars, true), title });
     const chars = longestFitting(2, input.maxChars - 1, (n) => itemBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
@@ -1847,7 +1826,7 @@ function timelineItemsWithinBudget(
   maxResultBytes = THREAD_RESULT_MAX_BYTES,
 ): { readonly items: Array<OrchestratorMcpThreadTimelineItem>; readonly start: number } {
   if (!Number.isFinite(maxResultBytes)) {
-    return { items: inputs.map(timelineItem), start: 0 };
+    return { items: inputs.map((input) => timelineItem(prepareTimelineItem(input))), start: 0 };
   }
   // An oversized envelope (say, a huge thread title) must not starve items to one char per read.
   const emptyBytes = jsonBytes(pageFor({ ...envelope, items: [] }));
@@ -1908,11 +1887,8 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
-<<<<<<< origin/main
   const fyiForwarder = yield* makeFyiForwarder;
-=======
   const sql = yield* SqlClient.SqlClient;
->>>>>>> upstream/main
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(

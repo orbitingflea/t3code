@@ -12450,8 +12450,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (input.status === "completed" && input.result !== undefined) {
             yield* announceFastMode(input.context, input.result);
           }
-<<<<<<< origin/main
-=======
 
           let permissionDenied = false;
           if (input.status === "completed") {
@@ -12464,7 +12462,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
 
->>>>>>> upstream/main
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
@@ -18597,17 +18594,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               currentTurn.steerUuids.add(steerUuid);
               currentTurn.pendingSteers.set(steerUuid, {
                 messageId,
-<<<<<<< origin/main
-                direct:
-                  turnInput.message.scheduledTaskId === undefined &&
-                  turnInput.message.createdBy === "user" &&
-                  (turnInput.message.creationSource === "web" ||
-                    turnInput.message.creationSource === "mobile"),
-=======
-                text: turnInput.message.text,
-                requeuedIfUnread,
                 direct,
->>>>>>> upstream/main
                 liveQuery: existing,
                 pdfReservation,
                 appContextOffered,

@@ -281,16 +281,11 @@ function mergeAcpAppContext(
   return merged;
 }
 
-<<<<<<< origin/main
 const inTicketOrder = (steers: ReadonlyArray<PendingPromptSteer>) =>
   steers.toSorted((a, b) => Number((a.ticket ?? 0n) - (b.ticket ?? 0n)));
 
-function sendPromptWhenIdle<A>(
-  turn: { readonly interrupted: boolean; readonly finalized: boolean },
-=======
 const sendPromptWhenIdle = Effect.fnUntraced(function* <A>(
   turn: Pick<ActiveAcpTurn, "interrupted" | "finalized" | "lastProgressAt">,
->>>>>>> upstream/main
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
   retryLimitPaused: Effect.Effect<boolean>,
   superseded: () => boolean,
@@ -4038,37 +4033,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
-<<<<<<< origin/main
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
-          Effect.suspend(() =>
-            Queue.offer(
-              events,
-              event.type === "provider_thread.updated"
-                ? {
-                    ...event,
-                    providerThread: withDeliveredInstructions(event.providerThread),
-                    // The settled run must keep reading until the goal's clear arrives.
-                    ...(event.providerThread.goal != null ? { pendingBackgroundWork: true } : {}),
-                  }
-                : event,
-            ),
-          ).pipe(Effect.asVoid);
-        const promptDelivery = createAcpPromptDeliveryController({
-          driver,
-          isOptedIn,
-          readPromptHistoryEpoch: flavor.readPromptHistoryEpoch,
-          activeTurn,
-          lastPromptedTurn,
-          stoppedRunQuarantine,
-          runtimeRestartRequired,
-          contextUsageBySessionId,
-          nativeMetadataBySessionId,
-          providerThreadByNativeSessionId,
-          compactionMarkers,
-          events,
-          getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
-          withDeliveredInstructions,
-=======
         const failedTurnKeepsCommand = (
           detached: ReadonlyMap<string, ActiveAcpTurn>,
           nativeThreadId: string | undefined,
@@ -4122,7 +4086,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             new Map(current).set(owner.nativeThreadId, providerThread),
           );
           yield* emitProviderEvent({ type: "provider_thread.updated", driver, providerThread });
->>>>>>> upstream/main
+        });
+        const promptDelivery = createAcpPromptDeliveryController({
+          driver,
+          isOptedIn,
+          readPromptHistoryEpoch: flavor.readPromptHistoryEpoch,
+          activeTurn,
+          lastPromptedTurn,
+          stoppedRunQuarantine,
+          runtimeRestartRequired,
+          contextUsageBySessionId,
+          nativeMetadataBySessionId,
+          providerThreadByNativeSessionId,
+          compactionMarkers,
+          events,
+          getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
+          withDeliveredInstructions,
         });
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,

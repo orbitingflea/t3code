@@ -716,7 +716,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       );
       const realEventSink = yield* EventSink.EventSinkV2;
       const realThreads = yield* ThreadManagement.ThreadManagementService;
-<<<<<<< origin/main
       const realThreadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const beforeCommitLock = yield* Ref.make<Effect.Effect<void>>(Effect.void);
       const layerThreadCommands = Layer.succeed(
@@ -730,7 +729,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             ),
         }),
       );
-=======
       const failures = new Map<string, VcsError>();
       const layerFailingStore = Layer.effect(
         CheckpointStore.CheckpointStore,
@@ -742,7 +740,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           },
         })),
       ).pipe(Layer.provide(layerCheckpointStore));
->>>>>>> upstream/main
       const layerCheckpointService = Layer.fresh(CheckpointService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -897,9 +894,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const turn = (ordinal: number, edits: Effect.Effect<void>) =>
           Effect.gen(function* () {
             yield* seedRun(ordinal);
-<<<<<<< origin/main
-            yield* captureBaseline(ordinal - 1);
-=======
             // As when a run starts: a start that cannot be saved does not stop the turn.
             yield* checkpoints
               .captureBaseline({
@@ -908,7 +902,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 thread: { projectId, worktreePath: null },
               })
               .pipe(Effect.ignore);
->>>>>>> upstream/main
             yield* edits;
             yield* captureRun(ordinal);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
@@ -943,14 +936,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           write,
           turn,
           capture: captureRun,
-<<<<<<< origin/main
           seedRun: (ordinal, status) => seedRun(ordinal, status).pipe(Effect.orDie),
           captureBaseline,
           rootScope,
           setBeforeCommitLock: (effect) => Ref.set(beforeCommitLock, effect),
-=======
           failures,
->>>>>>> upstream/main
           commits,
           threadId: repositoryThreadId,
           ids: yield* IdAllocator.IdAllocatorV2,

@@ -34,20 +34,19 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
-<<<<<<< origin/main
       if (data === "pause") {
         this.recording = false;
         this.length = 0;
         this.levelSamples = 0;
         this.levelEnergy = 0;
         this.level = 0;
+        this.silentFrames = Infinity;
         this.resampler.reset();
-=======
+      }
       if (data === "check-sound") {
         const heard = this.silentFrames < sampleRate / 2;
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
         this.port.postMessage(heard ? "sound" : "silence");
->>>>>>> upstream/main
       }
       if (data === "stop") {
         this.recording = false;

@@ -732,10 +732,6 @@ const layerBase: Layer.Layer<
       };
     });
 
-<<<<<<< origin/main
-    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
-      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
-=======
     const isStoredProviderTurnEnded = Effect.fnUntraced(function* (id: ProviderTurnId) {
       const rows = yield* sql<{ readonly status: string }>`
         SELECT status
@@ -747,9 +743,8 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
->>>>>>> upstream/main
+    const normalizeEvents = Effect.fn("EventSink.normalizeEvents")(function* (
+      inputEvents: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
     ) {
