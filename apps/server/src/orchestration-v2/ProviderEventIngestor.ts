@@ -942,7 +942,9 @@ export const layer: Layer.Layer<
               if (
                 droppedUnread
                   ? item.steerDropped === true
-                  : item.status === status && item.steerDropped !== true
+                  : item.status === status &&
+                    item.steerDropped !== true &&
+                    !(input.event.status === "pending" && input.event.atPromptStart)
               ) {
                 return [];
               }
@@ -1060,6 +1062,46 @@ export const layer: Layer.Layer<
           ),
       );
 
+    // An interrupted turn requeues unread steers in stored order. A dispatch can arrive
+    // after the next placeholder, so carry later pending steers with it in one transaction.
+    const placeDispatchedSteer = Effect.fn("ProviderEventIngestor.placeDispatchedSteer")(function* (
+      input: ProviderEventIngestInput,
+      update: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>,
+    ) {
+      const item = update.payload;
+      const next = yield* projections.getNextTurnItemOrdinal(item.threadId);
+      const later =
+        next > item.ordinal + 1
+          ? (yield* projections.getThreadRecords(item.threadId, ["turnItems"], {
+              turnItemTypes: ["user_message", "notification"],
+              turnItemStatuses: ["pending"],
+              turnItemRunIds: [item.runId],
+            })).turnItems
+              .filter((other) => other.ordinal > item.ordinal && isUnreadSteer(other))
+              .sort((a, b) => a.ordinal - b.ordinal)
+          : [];
+      const move = next > item.ordinal + 1 + later.length;
+      const stored = yield* eventSink.write({
+        ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+        ...(move ? { moveTurnItemToEnd: item.id } : {}),
+        events: [update],
+      });
+      if (!move || later.length === 0 || stored.length === 0) return stored;
+      const result = [...stored];
+      for (const other of later) {
+        const event = yield* makeDomainEvent(input, {
+          type: "turn-item.updated",
+          payload: other,
+          threadId: other.threadId,
+          nodeId: other.nodeId,
+          runId: other.runId,
+          occurredAt: update.occurredAt,
+        });
+        result.push(...(yield* eventSink.write({ events: [event], moveTurnItemToEnd: other.id })));
+      }
+      return result;
+    });
+
     return ProviderEventIngestorV2.of({
       normalize,
       ingestNormalized:
@@ -1100,6 +1142,16 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              if (
+                input.event.type === "steer.updated" &&
+                input.event.status === "pending" &&
+                input.event.atPromptStart &&
+                update?.type === "turn-item.updated"
+              ) {
+                return yield* eventSink
+                  .withProviderBatch(placeDispatchedSteer(input, update))
+                  .pipe(Effect.mapError(mapWriteError));
+              }
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),

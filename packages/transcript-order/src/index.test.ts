@@ -114,6 +114,7 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
         step();
         if (doing !== "thinking") return undefined;
         showReads(order.ended());
+        recount(inTicketOrder(screen.filter(waiting)));
         doing = act === "end" ? "resting" : "owing";
         if (doing === "resting" && unseen.length > 0) step();
         break;

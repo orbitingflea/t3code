@@ -54,6 +54,9 @@ type Marked = readonly [...turn: Turn, mark: number];
 interface Core {
   readonly start: (running: number) => Turn;
   readonly sent: (...turn: [...turn: Turn, late: number]) => Marked;
+  readonly retain: (
+    ...args: [...turn: Turn, ticket: bigint, oldDue: bigint, misplaced: number]
+  ) => Turn;
   readonly called: (...turn: Turn) => Turn;
   readonly began: (...turn: Turn) => Turn;
   readonly wrote: (...turn: Turn) => Turn;
@@ -71,7 +74,7 @@ function loadCore(): Core {
 }
 
 export function createTranscriptOrder(): TranscriptOrder {
-  const { start, sent, called, began, wrote, ended, settled } = (core ??= loadCore());
+  const { start, sent, retain, called, began, wrote, ended, settled } = (core ??= loadCore());
   let turn: Turn | undefined;
   const now = () => (turn ??= start(1));
   const mark = ([sentTickets, due, read, moved, phase, marked]: Marked) => {
@@ -90,17 +93,11 @@ export function createTranscriptOrder(): TranscriptOrder {
     sent: (late) => mark(sent(...now(), late ? 1 : 0)),
     last: () => now()[0] - 1n,
     recount: (waiting) => {
-      const [, due, , , phase] = now();
-      const begun = waiting.filter(({ ticket }) => ticket < due).length;
-      const usesTools = PHASES[phase] === "tools";
+      const [, oldDue] = now();
       mark(settled(...now(), 0));
-      // What is sent while tools run is what the next step begins with.
-      if (begun > 0) turn = called(...now());
-      return waiting.map(({ misplaced }, index) => {
-        mark(sent(...now(), misplaced ? 1 : 0));
-        const ticket = now()[0] - 1n;
-        if (index + 1 === begun && !usesTools) turn = began(...now());
-        return ticket;
+      return waiting.map(({ ticket, misplaced }) => {
+        turn = retain(...now(), ticket, oldDue, misplaced ? 1 : 0);
+        return turn[0] - 1n;
       });
     },
     called: () => {
