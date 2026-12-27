@@ -1,0 +1,31 @@
+//! Who sends a message again that a stopped turn never read.
+//!
+//! A turn can stop before the agent read a message that was given to it. Three places can then
+//! send that message again: the mailbox of delegated results, the end of the run, and the worker
+//! that hands messages over. `proofs/Lib.antt` says that exactly one of them does.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Whether a message given to a turn is unread until a receipt says otherwise. `reports` is
+/// whether the agent's session sends such receipts.
+pub fn awaits_receipt(reports: bool) -> bool
+    ensures { result ≡ specs.awaits_receipt reports }
+{
+    reports
+}
+
+/// Whether the end of the run sends it again. `unread` is whether it still awaits its receipt.
+/// `mailed` is whether the mailbox does, as it offers a delegated result until its parent took it.
+pub fn run_end_returns(mailed: bool, unread: bool) -> bool
+    ensures { result ≡ specs.run_end_returns mailed unread }
+{
+    !mailed && unread
+}
+
+/// Whether the worker sends it again when the turn stopped before the agent answered.
+pub fn worker_returns(mailed: bool, reports: bool) -> bool
+    ensures { result ≡ specs.worker_returns mailed reports }
+{
+    !mailed && !reports
+}

@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use Bool, not, ◌&&◌
+
+abbrev pub awaits_receipt : Bool → Bool
+awaits_receipt reports = reports
+
+abbrev pub run_end_returns : Bool → Bool → Bool
+run_end_returns mailed unread = not mailed && unread
+
+abbrev pub worker_returns : Bool → Bool → Bool
+worker_returns mailed reports = not mailed && not reports

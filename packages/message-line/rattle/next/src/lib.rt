@@ -1,0 +1,54 @@
+//! Which messages leave the ones that go in as soon as they can, to wait for the next turn.
+//!
+//! An agent declines some messages while a turn runs, such as commands and skills. When one of
+//! them is moved to the next turn, the others move with it, since one left behind would later
+//! pass it. `proofs/Lib.antt` says what this guarantees for every line.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// A message that goes in as soon as it can. A spoken message can come in several such parts.
+#[derive(Clone, Copy, Drop)]
+pub struct Part {
+    pub ticket: u64,
+    /// The number of the whole message. All its parts have the same one.
+    pub message: usize,
+}
+
+/// The messages for the next turn, in their order there: `selected`, then those that join them.
+/// `waiting` is in the line's order, and `own_turn` tells for each whole message whether the agent
+/// takes it only at the start of a turn.
+pub fn next_turn(selected: &[u64], waiting: &[Part], own_turn: &[bool]) -> Vec<u64>
+    ensures { result ≡ specs.next_turn selected.now waiting.now own_turn.now }
+{
+    let mut moved = Vec::new();
+    for &ticket in selected {
+        moved.push(ticket);
+    }
+    for &part in waiting {
+        if joins(selected, own_turn, part) {
+            moved.push(part.ticket);
+        }
+    }
+    moved
+}
+
+fn joins(selected: &[u64], own_turn: &[bool], part: Part) -> bool
+    ensures { result ≡ specs.joins selected.now own_turn.now part }
+{
+    if has(selected, part.ticket) || part.message >= own_turn.len() {
+        return false;
+    }
+    own_turn[part.message]
+}
+
+fn has(tickets: &[u64], ticket: u64) -> bool
+    ensures { result ≡ specs.has ticket tickets.now }
+{
+    for &other in tickets {
+        if other == ticket {
+            return true;
+        }
+    }
+    false
+}

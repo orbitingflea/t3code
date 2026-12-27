@@ -3,10 +3,17 @@
 //! In:  `NEXT HANDED FLIGHT NOW LATER EVENT [TICKET [BEFORE]]`
 //! Out: `NEXT HANDED FLIGHT NOW LATER REPLY [TICKET | TICKETS]`
 //!
-//! A list is its tickets with commas between them, and `-` stands for none.
+//! Or, for the messages that wait for the next turn:
+//!
+//! In:  `next-turn SELECTED MESSAGES OWN`: the parts 0, 1, .. belong to these `MESSAGES`, and
+//!      `OWN` has a 1 for a message that needs a turn of its own, and a 0 for any other
+//! Out: `TICKETS`
+//!
+//! A list is its numbers with commas between them, and `-` stands for none.
 #![dialect(Rust)]
 
 use line::{Event, Line, Reply, step};
+use next::{Part, next_turn};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 
@@ -79,8 +86,20 @@ fn show_reply(reply: &Reply) -> String {
     }
 }
 
+fn moves(selected: &str, messages: &str, own: &str) -> Result<Vec<u64>, String> {
+    let mut waiting = Vec::new();
+    for (ticket, message) in list(messages)?.into_iter().enumerate() {
+        waiting.push(Part { ticket: ticket as u64, message: message as usize });
+    }
+    let own: Vec<bool> = list(own)?.into_iter().map(|answer| answer == 1).collect();
+    Ok(next_turn(&list(selected)?, &waiting, &own))
+}
+
 fn answer(text: &str) -> Result<String, String> {
     let words: Vec<&str> = text.split(' ').collect();
+    if let ["next-turn", selected, messages, own] = words.as_slice() {
+        return Ok(format!("{}\n", show(&moves(selected, messages, own)?)));
+    }
     let [next, handed, flight, now, later, rest @ ..] = words.as_slice() else {
         return Err(String::from("too few words"));
     };

@@ -5525,7 +5525,7 @@ it.effect("keeps an ended run's unread steer ahead of a racing send and preserve
             runId: childRun.id,
             nodeId: childRun.rootNodeId!,
             providerThreadId: childRun.providerThreadId,
-            providerTurnId: null,
+            providerTurnId: ProviderTurnId.make("pturn:m1-child"),
             nativeItemRef: null,
             parentItemId: null,
             ordinal: 1,

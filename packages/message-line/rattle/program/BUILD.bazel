@@ -4,6 +4,7 @@ rattle_binary(
     name = "program",
     deps = [
         "//line",
+        "//next",
         "@rattle//library/std",
     ],
 )
