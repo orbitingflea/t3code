@@ -254,7 +254,7 @@ describe("AcpSessionRuntime", () => {
   it.effect("retires a native runtime when its prompt caller is interrupted", () =>
     Effect.gen(function* () {
       const dispatched = yield* Deferred.make<void>();
-      const dispatching = yield* Deferred.make<void>();
+      const steps: Array<string> = [];
       const runtime = yield* AcpSessionRuntime.make({
         ...mockRuntimeOptions,
         spawn: {
@@ -262,6 +262,10 @@ describe("AcpSessionRuntime", () => {
           env: { T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL: "1" },
         },
         cancelBehavior: "wait-for-prompt",
+        requestLogger: ({ method, status }) =>
+          method === "session/prompt" && status === "started"
+            ? Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => steps.push("logged"))))
+            : Effect.void,
       });
       yield* runtime.start();
       const prompt = yield* runtime
@@ -269,11 +273,11 @@ describe("AcpSessionRuntime", () => {
           {
             prompt: [{ type: "text", text: "first" }],
           },
-          { dispatching: Deferred.succeed(dispatching, undefined), dispatched },
+          { dispatching: Effect.sync(() => steps.push("dispatching")), dispatched },
         )
         .pipe(Effect.forkChild);
       yield* Deferred.await(dispatched);
-      expect(yield* Deferred.isDone(dispatching)).toBe(true);
+      expect(steps).toEqual(["logged", "dispatching"]);
       yield* Fiber.interrupt(prompt);
       const events = yield* runtime.getEvents().pipe(
         Stream.filter((event) => event._tag === "ConnectionTerminated"),
