@@ -31,7 +31,7 @@ function EnvironmentVoiceTranscriptionModelSection(props: {
   return (
     <SettingsSection
       title={props.title}
-      footer="Server model used to transcribe voice messages, including automatic fallback for non-audio models."
+      footer="Sends recordings (and recent conversation context when available) to the chosen model for voice messages, non-audio fallback, and server dictation. Default uses an available audio-capable Antigravity account."
     >
       {rows.map((row, index) => (
         <ListChoiceRow
