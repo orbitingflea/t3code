@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 import { Volume2Icon } from "lucide-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
-import { useClientSettings } from "../../hooks/useSettings";
+import { useEffectiveReadAloudSettings } from "../../fork/speechSynthesis/useEffectiveReadAloud";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
 import { Button } from "../ui/button";
@@ -27,7 +27,7 @@ type ReadAloudButtonProps = {
 };
 
 export function ReadAloudButton(props: ReadAloudButtonProps) {
-  const settings = useClientSettings((value) => value.readAloud);
+  const settings = useEffectiveReadAloudSettings(props.environmentId);
   if (settings.provider === "off") return null;
   return <EnabledReadAloudButton {...props} settings={settings} />;
 }

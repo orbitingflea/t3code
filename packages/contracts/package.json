@@ -39,6 +39,7 @@
     "./fork/anytaskDashboard": "./src/fork/anytaskDashboard.ts",
     "./fork/cloudSpeechSynthesis": "./src/fork/cloudSpeechSynthesis.ts",
     "./fork/compactIdleChoice": "./src/fork/compactIdleChoice.ts",
+    "./fork/defaultSpeechSynthesis": "./src/fork/defaultSpeechSynthesis.ts",
     "./fork/fileLinkPathDepth": "./src/fork/fileLinkPathDepth.ts",
     "./fork/hostMonitor": "./src/fork/hostMonitor.ts",
     "./fork/idleCompactionLevels": "./src/fork/idleCompactionLevels.ts",

@@ -4,8 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   filterLocalSystemVoices,
+  mergeReadAloudSettingsUpdate,
+  resolveReadAloudSettings,
   resolveSpokenCallSpeechSettings,
   selectLocalSystemVoice,
+  selectServerDefaultSpeechSynthesis,
   type SystemSpeechVoice,
 } from "./spokenCallSpeech.ts";
 
@@ -122,5 +125,119 @@ describe("spokenCallSpeech", () => {
     expect(explicitSystem.provider).toBe("system");
     expect(explicitSystem.voice).toBe(REMOTE_DEFAULT.voiceURI);
     expect(explicitSystem.localSystemVoiceOnly).toBeUndefined();
+  });
+
+  it("uses server defaultSpeechSynthesis when Read Aloud is Off and honors explicit local overrides", () => {
+    const envId = EnvironmentId.make("env-1");
+    const serverDefault = {
+      provider: "openai-realtime" as const,
+      model: "gpt-realtime-2.1-mini",
+    };
+
+    const inherited = resolveSpokenCallSpeechSettings({
+      settings: DEFAULT_READ_ALOUD_SETTINGS,
+      boundEnvironmentId: envId,
+      serverDefault,
+    });
+    expect(inherited.provider).toBe("openai-realtime");
+    expect(inherited.environmentId).toBe(envId);
+    expect(inherited.model).toBe("gpt-realtime-2.1-mini");
+    expect(inherited.voice).toBe("");
+    expect(inherited.speed).toBe(1.35);
+    expect(inherited.localSystemVoiceOnly).toBeUndefined();
+
+    // Explicit local system choice overrides the server default.
+    const explicitSystem = resolveSpokenCallSpeechSettings({
+      settings: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system", speed: 1.5 },
+      boundEnvironmentId: envId,
+      serverDefault,
+    });
+    expect(explicitSystem.provider).toBe("system");
+    expect(explicitSystem.environmentId).toBeNull();
+    expect(explicitSystem.speed).toBe(1.5);
+
+    // Turning regular Read Aloud off still lets spoken calls use the server default.
+    const disabledReadAloud = resolveSpokenCallSpeechSettings({
+      settings: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "off", disabledByUser: true },
+      boundEnvironmentId: envId,
+      serverDefault,
+    });
+    expect(disabledReadAloud.provider).toBe("openai-realtime");
+    expect(disabledReadAloud.model).toBe("gpt-realtime-2.1-mini");
+  });
+
+  it("selects and resolves server default for regular Read Aloud while respecting explicit user opt-out", () => {
+    const env1 = EnvironmentId.make("env-1");
+    const env2 = EnvironmentId.make("env-2");
+    const picked = selectServerDefaultSpeechSynthesis({
+      environments: [
+        { environmentId: env1, defaultSpeechSynthesis: null },
+        {
+          environmentId: env2,
+          defaultSpeechSynthesis: {
+            provider: "openai-realtime",
+            model: "gpt-realtime-2.1-mini",
+          },
+        },
+      ],
+      preferredEnvironmentId: env1,
+    });
+    expect(picked).toEqual({
+      environmentId: env2,
+      config: { provider: "openai-realtime", model: "gpt-realtime-2.1-mini" },
+    });
+
+    const resolved = resolveReadAloudSettings({
+      settings: DEFAULT_READ_ALOUD_SETTINGS,
+      serverDefault: picked,
+    });
+    expect(resolved).toMatchObject({
+      provider: "openai-realtime",
+      environmentId: env2,
+      model: "gpt-realtime-2.1-mini",
+      voice: "",
+    });
+
+    // Explicit Off opt-out is respected for Read Aloud.
+    const optedOut = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, resolved, {
+      provider: "off",
+    });
+    expect(optedOut.disabledByUser).toBe(true);
+    expect(resolveReadAloudSettings({ settings: optedOut, serverDefault: picked }).provider).toBe(
+      "off",
+    );
+
+    // Changing voice while inheriting server default materializes the provider and model.
+    const customVoice = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, resolved, {
+      voice: "coral",
+    });
+    expect(customVoice).toMatchObject({
+      provider: "openai-realtime",
+      environmentId: env2,
+      model: "gpt-realtime-2.1-mini",
+      voice: "coral",
+    });
+    expect("disabledByUser" in customVoice).toBe(false);
+
+    // Nitro keeps environmentId null when materializing a voice over server default.
+    const nitroVoice = mergeReadAloudSettingsUpdate(
+      DEFAULT_READ_ALOUD_SETTINGS,
+      resolved,
+      { voice: "sage" },
+      { keepEnvironmentUnbound: true },
+    );
+    expect(nitroVoice).toMatchObject({
+      provider: "openai-realtime",
+      environmentId: null,
+      model: "gpt-realtime-2.1-mini",
+      voice: "sage",
+    });
+
+    // Changing speed keeps inheriting the server default without pinning provider.
+    const customSpeed = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, resolved, {
+      speed: 1.5,
+    });
+    expect(customSpeed.provider).toBe("off");
+    expect(customSpeed.speed).toBe(1.5);
   });
 });

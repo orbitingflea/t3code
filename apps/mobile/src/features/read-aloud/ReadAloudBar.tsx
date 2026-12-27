@@ -1,5 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { READ_ALOUD_SPEEDS } from "@t3tools/contracts/readAloud";
+import { DEFAULT_READ_ALOUD_SETTINGS, READ_ALOUD_SPEEDS } from "@t3tools/contracts/readAloud";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
@@ -88,7 +88,11 @@ function ReadAloudBarControls(props: {
   const reportError = () => alertReadAloudError(id, gt`Could not read aloud`);
   const changeSpeed = (speed: number) => {
     if (speed === settings.speed) return;
-    void savePreferences({ readAloud: { ...settings, speed } });
+    void savePreferences({
+      transform: (current) => ({
+        readAloud: { ...(current.readAloud ?? DEFAULT_READ_ALOUD_SETTINGS), speed },
+      }),
+    });
     void readAloudController.setSpeed(speed)?.then(reportError);
   };
   const speedFormat = new Intl.NumberFormat(useFormattingLocale());

@@ -7,6 +7,7 @@ import {
   DEFAULT_READ_ALOUD_SPEED,
   FORK_CLOUD_SPEECH_SYNTHESIS_PROVIDERS,
   FORK_READ_ALOUD_LABELS,
+  missingSpeechSynthesisKeyMessage,
 } from "./fork/cloudSpeechSynthesis.ts";
 /** Hosted read-aloud APIs. Legacy OpenAI `/v1/audio/speech` stays excluded; OpenAI uses Realtime. */
 export const CloudSpeechSynthesisProvider = Schema.Literals([
@@ -67,6 +68,7 @@ export const ReadAloudSettings = Schema.Struct({
   language: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(16)),
   skipCodeBlocks: Schema.Boolean,
   backgroundPlayback: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  disabledByUser: Schema.optionalKey(Schema.Boolean),
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;
 /** The speeds clients offer, within the settings' range. */
@@ -248,9 +250,7 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
     const name = READ_ALOUD_LABELS[this.provider];
     switch (this.reason) {
       case "missing-key":
-        return this.provider === "google-chirp"
-          ? "Configure Google Cloud credentials on the selected environment."
-          : `Add your ${name} API key in Settings → Voice.`;
+        return missingSpeechSynthesisKeyMessage(this.provider, name);
       case "unreadable-key":
         return `Unlock the API key vault on the selected environment. No text was sent to ${name}.`;
       case "key-changed":

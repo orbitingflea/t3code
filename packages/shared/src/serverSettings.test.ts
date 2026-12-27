@@ -773,6 +773,28 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(patchedVoice, { voiceTranscriptionModelSelection: null })
         .voiceTranscriptionModelSelection,
     ).toBeNull();
+
+    const patchedSpeech = applyServerSettingsPatch(base, {
+      defaultSpeechSynthesis: {
+        provider: "openai-realtime",
+        model: "gpt-realtime-2.1-mini",
+        voice: "marin",
+      },
+    });
+    expect(patchedSpeech.defaultSpeechSynthesis).toEqual({
+      provider: "openai-realtime",
+      model: "gpt-realtime-2.1-mini",
+      voice: "marin",
+    });
+    expect(
+      applyServerSettingsPatch(patchedSpeech, {
+        defaultSpeechSynthesis: { provider: "google-chirp" },
+      }).defaultSpeechSynthesis,
+    ).toEqual({ provider: "google-chirp" });
+    expect(
+      applyServerSettingsPatch(patchedSpeech, { defaultSpeechSynthesis: null })
+        .defaultSpeechSynthesis,
+    ).toBeNull();
   });
 });
 

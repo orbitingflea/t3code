@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_READ_ALOUD_SPEED } from "@t3tools/contracts/fork/cloudSpeechSynthesis";
+import type { ServerDefaultSpeechSynthesis } from "@t3tools/contracts/fork/defaultSpeechSynthesis";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 
 export interface SystemSpeechVoice {
@@ -12,6 +13,11 @@ export interface SystemSpeechVoice {
 
 export interface SpokenCallSpeechSettings extends ReadAloudSettings {
   readonly localSystemVoiceOnly?: boolean | undefined;
+}
+
+export interface ServerDefaultSpeechSynthesisSource {
+  readonly environmentId: EnvironmentId;
+  readonly config: ServerDefaultSpeechSynthesis;
 }
 
 function normalizeLangTag(lang: string | undefined): string {
@@ -68,15 +74,75 @@ export function selectLocalSystemVoice<T extends SystemSpeechVoice>(input: {
   return pickPreferredVoice(localVoices);
 }
 
+/** Picks the server-configured speech default, preferring `preferredEnvironmentId` when set. */
+export function selectServerDefaultSpeechSynthesis(input: {
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly defaultSpeechSynthesis: ServerDefaultSpeechSynthesis | null | undefined;
+  }>;
+  readonly preferredEnvironmentId?: EnvironmentId | null | undefined;
+}): ServerDefaultSpeechSynthesisSource | null {
+  if (input.preferredEnvironmentId) {
+    const preferred = input.environments.find(
+      (entry) =>
+        entry.environmentId === input.preferredEnvironmentId &&
+        entry.defaultSpeechSynthesis != null,
+    );
+    if (preferred?.defaultSpeechSynthesis) {
+      return {
+        environmentId: preferred.environmentId,
+        config: preferred.defaultSpeechSynthesis,
+      };
+    }
+  }
+  const first = input.environments.find((entry) => entry.defaultSpeechSynthesis != null);
+  return first?.defaultSpeechSynthesis
+    ? { environmentId: first.environmentId, config: first.defaultSpeechSynthesis }
+    : null;
+}
+
 /**
- * Resolves speech settings for a spoken call without silently enabling paid cloud providers.
- * When Read Aloud is Off, falls back only to local on-device system voices.
+ * Resolves Read Aloud settings by inheriting the server's `defaultSpeechSynthesis` while the
+ * client has neither chosen a provider nor explicitly turned Read Aloud off.
+ */
+export function resolveReadAloudSettings(input: {
+  readonly settings: ReadAloudSettings;
+  readonly serverDefault?: ServerDefaultSpeechSynthesisSource | null | undefined;
+}): ReadAloudSettings {
+  const { settings, serverDefault } = input;
+  if (settings.provider !== "off" || settings.disabledByUser === true || !serverDefault) {
+    return settings;
+  }
+  const { config, environmentId } = serverDefault;
+  if (config.provider === "system") {
+    return {
+      ...settings,
+      provider: "system",
+      environmentId: null,
+      model: "",
+      voice: config.voice ?? "",
+    };
+  }
+  return {
+    ...settings,
+    provider: config.provider,
+    environmentId,
+    model: config.model ?? "",
+    voice: config.voice ?? "",
+  };
+}
+
+/**
+ * Resolves speech settings for a spoken call without hardcoding a paid vendor.
+ * When Read Aloud is Off, honors the bound environment's `defaultSpeechSynthesis` if configured,
+ * and falls back to local on-device system voices only when no server default is configured.
  */
 export function resolveSpokenCallSpeechSettings(input: {
   readonly settings: ReadAloudSettings;
   readonly boundEnvironmentId: EnvironmentId;
+  readonly serverDefault?: ServerDefaultSpeechSynthesis | null | undefined;
 }): SpokenCallSpeechSettings {
-  const { settings, boundEnvironmentId } = input;
+  const { settings, boundEnvironmentId, serverDefault } = input;
   const speed =
     Number.isFinite(settings.speed) && settings.speed >= 0.7 && settings.speed <= 1.5
       ? settings.speed
@@ -91,6 +157,28 @@ export function resolveSpokenCallSpeechSettings(input: {
     };
   }
 
+  if (serverDefault != null) {
+    if (serverDefault.provider === "system") {
+      return {
+        ...settings,
+        provider: "system",
+        environmentId: null,
+        model: "",
+        voice: serverDefault.voice ?? (settings.environmentId === null ? settings.voice : ""),
+        speed,
+        localSystemVoiceOnly: true,
+      };
+    }
+    return {
+      ...settings,
+      provider: serverDefault.provider,
+      environmentId: boundEnvironmentId,
+      model: serverDefault.model ?? "",
+      voice: serverDefault.voice ?? "",
+      speed,
+    };
+  }
+
   return {
     ...settings,
     provider: "system",
@@ -100,4 +188,54 @@ export function resolveSpokenCallSpeechSettings(input: {
     speed,
     localSystemVoiceOnly: true,
   };
+}
+
+function withoutDisabledByUser(settings: ReadAloudSettings): ReadAloudSettings {
+  if (!("disabledByUser" in settings)) return settings;
+  const { disabledByUser: _disabled, ...rest } = settings;
+  return rest;
+}
+
+/**
+ * Merges a user edit onto stored `ReadAloudSettings`, recording explicit "off" opt-outs and
+ * materializing inherited server-default providers when the user customizes model or voice.
+ */
+export function mergeReadAloudSettingsUpdate(
+  stored: ReadAloudSettings,
+  effective: SpokenCallSpeechSettings,
+  patch: Partial<ReadAloudSettings>,
+  options?: { readonly keepEnvironmentUnbound?: boolean },
+): ReadAloudSettings {
+  if (patch.provider === "off") {
+    return {
+      ...withoutDisabledByUser({ ...stored, ...patch }),
+      provider: "off",
+      environmentId: null,
+      model: "",
+      voice: "",
+      disabledByUser: true,
+    };
+  }
+  if (patch.provider !== undefined) {
+    return withoutDisabledByUser({ ...stored, ...patch });
+  }
+  if (
+    stored.provider === "off" &&
+    (patch.model !== undefined || patch.voice !== undefined) &&
+    effective.provider !== "off" &&
+    !effective.localSystemVoiceOnly
+  ) {
+    return withoutDisabledByUser({
+      ...stored,
+      provider: effective.provider,
+      environmentId:
+        options?.keepEnvironmentUnbound || effective.provider === "system"
+          ? null
+          : effective.environmentId,
+      model: effective.model,
+      voice: effective.voice,
+      ...patch,
+    });
+  }
+  return { ...stored, ...patch };
 }

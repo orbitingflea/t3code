@@ -43,6 +43,10 @@ import {
   CompactWhenIdleSettings,
   CompactWhenIdleSettingsPatch,
 } from "./fork/idleCompactionLevels.ts";
+import {
+  DefaultSpeechSynthesisSettings,
+  DefaultSpeechSynthesisSettingsPatch,
+} from "./fork/defaultSpeechSynthesis.ts";
 import { RightPanelMenuOverrides } from "./fork/rightPanelMenu.ts";
 import { StoredFileLinkPathDepth } from "./fork/fileLinkPathDepth.ts";
 import {
@@ -1635,6 +1639,7 @@ export const ServerSettings = Schema.Struct({
   voiceTranscriptionModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  ...DefaultSpeechSynthesisSettings,
   projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2447,6 +2452,7 @@ export const ServerSettingsPatch = Schema.Struct({
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   voiceTranscriptionModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  ...DefaultSpeechSynthesisSettingsPatch,
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),

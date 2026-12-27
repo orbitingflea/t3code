@@ -46,6 +46,7 @@ import {
   startComposerTurn,
   threadEnvironment,
 } from "../../state/threads";
+import { readServerDefaultSpeechSynthesis } from "../speechSynthesis/useEffectiveReadAloud";
 import { claimVoiceMicrophone } from "../voiceMicrophone";
 import { createBrowserSpokenCallPlaybackDeps } from "./browserSpokenCallPlayback";
 import type { LiveVoiceTarget } from "./liveVoiceSession";
@@ -173,6 +174,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
     resolveSpokenCallSpeechSettings({
       settings: getClientSettings().readAloud,
       boundEnvironmentId: environmentId,
+      serverDefault: readServerDefaultSpeechSynthesis(environmentId),
     });
 
   return {

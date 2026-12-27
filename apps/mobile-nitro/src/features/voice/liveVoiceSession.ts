@@ -18,6 +18,7 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { getNativeVoice, readLiveVoiceConnection, runSpeech } from "../../state/voice.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -86,6 +87,9 @@ const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
         resolveSpokenCallSpeechSettings({
           settings: readPreferences().readAloud,
           boundEnvironmentId: environmentId,
+          serverDefault:
+            appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))
+              ?.defaultSpeechSynthesis ?? null,
         }),
       preparePlayback: prepareReplyPlayback,
       onStateChange,
