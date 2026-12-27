@@ -7,6 +7,7 @@ on:
       - scripts/rattle/**
       - packages/message-line/**
       - packages/transcript-order/**
+      - packages/voice-delivery/**
   push:
     branches:
       - main
@@ -15,6 +16,7 @@ on:
       - scripts/rattle/**
       - packages/message-line/**
       - packages/transcript-order/**
+      - packages/voice-delivery/**
 
 permissions:
   contents: read
@@ -34,6 +36,8 @@ jobs:
             module: lineWasm
           - package: transcript-order
             module: transcriptWasm
+          - package: voice-delivery
+            module: voiceWasm
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -84,7 +88,7 @@ jobs:
           run-install: false
 
       - name: Install
-        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line... --filter=@t3tools/transcript-order...
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line... --filter=@t3tools/transcript-order... --filter=@t3tools/voice-delivery...
 
       - name: Test
-        run: vp run --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" test
+        run: vp run --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" --filter "@t3tools/voice-delivery" test

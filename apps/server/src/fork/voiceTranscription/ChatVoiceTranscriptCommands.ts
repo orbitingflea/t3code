@@ -14,17 +14,16 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTranscription";
 import {
-  applyVoiceTranscriptOutcome,
   hasChatVoiceAttachments,
   hasVoiceTranscripts,
-  retryVoiceTranscripts,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { loadRecentUnansweredRuns, precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
+import { applyVoiceTranscriptOutcome, retryVoiceTranscripts } from "./voiceTranscripts.ts";
+import { loadContinuationVoiceMessages } from "./VoiceTurnDelivery.ts";
 
 type VoiceTranscriptCommand = Extract<
   OrchestrationV2InternalCommand,
@@ -46,7 +45,7 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
     readonly messageIds: ReadonlyArray<MessageId>;
     readonly update: (
       voiceTranscripts: VoiceMessageTranscripts | undefined,
-      nowIso: string,
+      now: number,
     ) => VoiceMessageTranscripts | null;
     readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
     readonly emit: EmitEvent<EEmit>;
@@ -60,7 +59,7 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
 
     for (const message of messages) {
       if (message.role !== "user" || !hasVoiceTranscripts(message.voiceTranscripts)) continue;
-      const updated = input.update(message.voiceTranscripts, DateTime.formatIso(now));
+      const updated = input.update(message.voiceTranscripts, DateTime.toEpochMillis(now));
       if (updated === null) continue;
 
       yield* emit({
@@ -227,24 +226,25 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
       ...rest,
       threadId: command.threadId,
       messageIds: [command.messageId],
-      update: (voiceTranscripts, nowIso) =>
+      update: (voiceTranscripts, now) =>
         command.type === "thread.voice-transcript.apply"
           ? applyVoiceTranscriptOutcome({
               voiceTranscripts,
               attachmentId: command.attachmentId,
+              attempt: command.attempt,
               outcome: command.outcome,
-              nowIso,
+              now,
             })
           : retryVoiceTranscripts({
               voiceTranscripts,
               attachmentId: command.attachmentId,
-              nowIso,
+              now,
             }),
     });
   },
 );
 
-/** Transcribes again whatever failed in the resumed message or the earlier parts it waits for. */
+/** Transcribes again whatever is unfinished in the messages that the resumed run needs. */
 export const retryVoiceFailedManualContinuation = Effect.fn(
   "ChatVoiceTranscriptCommands.retryVoiceFailedManualContinuation",
 )(function* <EEmit, EProj>(input: {
@@ -256,31 +256,15 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
   readonly onProjectionError: (cause: unknown) => EProj;
 }) {
   const { manualContinuationOfRunId, projection, ...rest } = input;
-  const source = unsentManualContinuationSource({ manualContinuationOfRunId }, projection);
-  if (source === undefined) return;
-  const earlierRuns = yield* loadRecentUnansweredRuns({
+  const messages = yield* loadContinuationVoiceMessages({
     threadId: input.threadId,
-    beforeOrdinal: source.ordinal,
-    runs: projection.runs,
+    runId: manualContinuationOfRunId,
+    source: unsentManualContinuationSource({ manualContinuationOfRunId }, projection),
     projectionStore: input.projectionStore,
   }).pipe(Effect.mapError(input.onProjectionError));
-  const runIds = [source.id, ...earlierRuns.map((run) => run.id)];
-  const { messages } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["messages"], {
-      messageRunIds: runIds,
-      messageRoles: ["user"],
-    })
-    .pipe(Effect.mapError(input.onProjectionError));
-  const messageIds = Array.from(
-    new Set([
-      ...messages.flatMap(precedingVoiceMessageIds),
-      ...messages.map((message) => message.id),
-      source.userMessageId,
-    ]),
-  );
   yield* updateVoiceTranscripts({
     ...rest,
-    messageIds,
-    update: (voiceTranscripts, nowIso) => retryVoiceTranscripts({ voiceTranscripts, nowIso }),
+    messageIds: messages.map((message) => message.id),
+    update: (voiceTranscripts, now) => retryVoiceTranscripts({ voiceTranscripts, now }),
   });
 });

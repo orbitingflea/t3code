@@ -13,16 +13,16 @@ import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/se
 import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasChatVoiceAttachments,
-  hasPendingVoiceTranscripts,
   isChatVoiceAttachment,
   modelSupportsNativeAudioInput,
   rewriteVoiceMessageForNonAudioModel,
 } from "@t3tools/shared/fork/voiceTranscription";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { startVerdict } from "@t3tools/voice-delivery";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
 import { isSlashCommandMessage } from "../../orchestration-v2/ContextHandoffDelivery.ts";
@@ -31,9 +31,12 @@ import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import { findUnsentRuns } from "./unsentRuns.ts";
+import { applyVoiceTranscriptOutcome, voiceClip } from "./voiceTranscripts.ts";
 
 const MIN_VOICE_TRANSCRIPTION_WAIT_MS = 15 * 60_000;
 const PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS = 7 * 60_000;
+const VOICE_STORE_RETRY = { times: 3, schedule: Schedule.spaced("1 second") };
 const VOICE_TRANSCRIPTION_TIMEOUT_ERROR = "Voice transcription timed out.";
 
 type VoiceTurnMessageResolution =
@@ -45,11 +48,15 @@ type VoiceTurnMessageResolution =
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
 
+type VoiceStartResolution =
+  | VoiceTurnMessageResolution
+  /** The start must let go of the workspace, run `wait` and start over. */
+  | { readonly _tag: "waiting"; readonly wait: Effect.Effect<void> };
+
 type EarlierVoiceItemsResolution =
   | {
       readonly _tag: "ready";
       readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
-      readonly retryUpdated: boolean;
     }
   | { readonly _tag: "failed"; readonly error: string }
   | { readonly _tag: "cancelled" };
@@ -75,10 +82,23 @@ interface VoiceTranscriptWait {
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly isActive?: Effect.Effect<boolean> | undefined;
+  /** By recording, the last transcription attempt that a wait gave up on. */
+  readonly expired?: ExpiredVoiceAttempts | undefined;
 }
 
+export type ExpiredVoiceAttempts = Map<string, number>;
+
+interface VoiceAttempt {
+  readonly messageId: MessageId;
+  readonly attachmentId: string;
+  readonly updatedAt: string;
+}
+
+/** An edited or resent message can hold the same attachment as another one. */
+const recordingKey = (messageId: MessageId, attachmentId: string) => `${messageId}:${attachmentId}`;
+
 /** The messages holding the earlier parts of the utterance that this message continues. */
-export function precedingVoiceMessageIds(
+function precedingVoiceMessageIds(
   message: Pick<VoiceMessage, "context">,
 ): ReadonlyArray<MessageId> {
   return extractLiveVoiceContext(message.context)?.precedingMessageIds ?? [];
@@ -87,12 +107,24 @@ export function precedingVoiceMessageIds(
 const needsVoiceTranscripts = (message: Pick<VoiceMessage, "attachments" | "context">): boolean =>
   hasChatVoiceAttachments(message.attachments) || precedingVoiceMessageIds(message).length > 0;
 
+const voiceClips = (
+  message: OrchestrationV2ConversationMessage | undefined,
+  expired: ExpiredVoiceAttempts | undefined,
+) =>
+  message === undefined
+    ? [{ clip: voiceClip(undefined), from: 0 }]
+    : message.attachments.filter(isChatVoiceAttachment).map(({ id }) => ({
+        clip: voiceClip(message.voiceTranscripts?.[id]),
+        from: (expired?.get(recordingKey(message.id, id)) ?? -1) + 1,
+      }));
+
 function voiceTranscriptError(message: OrchestrationV2ConversationMessage): string | null {
   for (const attachment of message.attachments) {
     if (!isChatVoiceAttachment(attachment)) continue;
     const entry = message.voiceTranscripts?.[attachment.id];
     if (entry === undefined) return "Voice transcription is unavailable for this message.";
     if (entry.status === "failed") return entry.error?.trim() || "Voice transcription failed.";
+    if (entry.status === "pending") return VOICE_TRANSCRIPTION_TIMEOUT_ERROR;
   }
   return null;
 }
@@ -103,76 +135,85 @@ export function stripChatVoiceAttachments(
   return attachments.filter((attachment) => !isChatVoiceAttachment(attachment));
 }
 
-const isUnansweredEarlierRun = (source: OrchestrationV2Run): boolean =>
-  source.status === "failed" ||
-  source.status === "interrupted" ||
-  (source.status === "cancelled" && !cancelledBeforeStart(source));
+/** A run that ended without an answer, so its messages may still have to be sent. */
+const UNANSWERED_RUN_STATUSES = ["failed", "interrupted", "cancelled"] as const;
 
-export const loadRecentUnansweredRuns = Effect.fn("VoiceTurnDelivery.loadRecentUnansweredRuns")(
-  function* (input: {
-    readonly threadId: ThreadId;
-    readonly beforeOrdinal: number;
-    readonly runs: ReadonlyArray<OrchestrationV2Run>;
-    readonly projectionStore: Pick<
-      ProjectionStore.ProjectionStoreV2["Service"],
-      "getThreadRecords"
-    >;
-  }) {
-    const earlier = input.runs
-      .filter((source) => source.ordinal < input.beforeOrdinal)
-      .toSorted((left, right) => right.ordinal - left.ordinal);
-    const result: Array<OrchestrationV2Run> = [];
-    let expectedOrdinal = input.beforeOrdinal - 1;
-    let index = 0;
-    while (index < earlier.length) {
-      const current = earlier[index]!;
-      if (current.ordinal < expectedOrdinal) {
-        break;
-      }
-      if (current.status === "completed") {
-        const batch: Array<OrchestrationV2Run> = [];
-        while (
-          index < earlier.length &&
-          earlier[index]!.status === "completed" &&
-          earlier[index]!.ordinal === expectedOrdinal &&
-          batch.length < 8
-        ) {
-          batch.push(earlier[index]!);
-          expectedOrdinal -= 1;
-          index += 1;
-        }
-        if (
-          index >= earlier.length ||
-          earlier[index]!.ordinal < expectedOrdinal ||
-          !earlier.slice(index).some(isUnansweredEarlierRun)
-        ) {
-          break;
-        }
-        const { messages } = yield* input.projectionStore.getThreadRecords(
-          input.threadId,
-          ["messages"],
-          { messageIds: batch.map((source) => source.userMessageId) },
-        );
-        const messagesById = new Map(messages.map((message) => [message.id, message]));
-        if (
-          batch.some((source) => {
-            const message = messagesById.get(source.userMessageId);
-            return message === undefined || !isSlashCommandMessage(message);
-          })
-        ) {
-          break;
-        }
-        continue;
-      }
-      if (isUnansweredEarlierRun(current)) {
-        result.push(current);
-      }
-      expectedOrdinal = current.ordinal - 1;
-      index += 1;
-    }
-    return result.reverse();
-  },
-);
+/**
+ * The messages whose words a continuation of this run needs: its own, those it sends again, and
+ * the earlier parts of their utterances. Empty when no recording is among them.
+ */
+export const loadContinuationVoiceMessages = Effect.fn(
+  "VoiceTurnDelivery.loadContinuationVoiceMessages",
+)(function* (input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  /** The run whose message the continuation sends as its own. */
+  readonly source: OrchestrationV2Run | undefined;
+  readonly projectionStore: Pick<ProjectionStore.ProjectionStoreV2["Service"], "getThreadRecords">;
+}) {
+  const { threadId, projectionStore } = input;
+  const { runs: unanswered } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+    runStatuses: UNANSWERED_RUN_STATUSES,
+  });
+  const { messages: candidates } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+    messageRunIds: unanswered.map((run) => run.id),
+    messageRoles: ["user"],
+  });
+  const voiceMessages = candidates.filter(needsVoiceTranscripts);
+  if (voiceMessages.length === 0) return [];
+
+  const records = yield* projectionStore.getThreadRecords(threadId, [
+    "runs",
+    "attempts",
+    "providerTurns",
+    "contextHandoffs",
+  ]);
+  const voiceRunIds = new Set(voiceMessages.map((message) => message.runId));
+  const from = Math.min(
+    ...records.runs.filter((run) => voiceRunIds.has(run.id)).map((run) => run.ordinal),
+  );
+  const runs = records.runs.filter((run) => run.ordinal >= from);
+  const { messages: prompts } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+    messageIds: runs.map((run) => run.userMessageId),
+  });
+  const commandIds = new Set(prompts.filter(isSlashCommandMessage).map((message) => message.id));
+  const unsent = findUnsentRuns({
+    threadId,
+    run: {
+      ordinal: Number.POSITIVE_INFINITY,
+      providerThreadId:
+        records.runs.find((run) => run.id === input.runId)?.providerThreadId ?? null,
+    },
+    runs,
+    attempts: records.attempts,
+    providerTurns: records.providerTurns,
+    handoffs: records.contextHandoffs.filter(
+      (handoff) =>
+        handoff.status === "ready" &&
+        handoff.delivery?.status !== "injected" &&
+        handoff.delivery?.status !== "inline",
+    ),
+    isSlashCommand: (messageId) => commandIds.has(messageId),
+  });
+  const needed = voiceMessages.filter(
+    ({ runId }) =>
+      runId !== null &&
+      (runId === input.source?.id || unsent.session.has(runId) || unsent.handoff.has(runId)),
+  );
+  const precedingIds = needed.flatMap(precedingVoiceMessageIds);
+  if (precedingIds.length === 0) return needed;
+  const { messages: preceding } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+    messageIds: precedingIds,
+  });
+  return Array.from(
+    new Map([...preceding, ...needed].map((message) => [message.id, message])).values(),
+  );
+});
+
+export const areVoiceMessagesTranscribed = (
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+): boolean =>
+  startVerdict(messages.flatMap((message) => voiceClips(message, undefined))) === "ready";
 
 const resolveTargetModelSupportsNativeAudio = Effect.fn(
   "VoiceTurnDelivery.resolveTargetModelSupportsNativeAudio",
@@ -208,7 +249,7 @@ const readUtteranceMessages = Effect.fn("VoiceTurnDelivery.readUtteranceMessages
       return voice !== null && voice.utteranceId === utteranceId;
     }),
   );
-  return { messages, own, precedingMessages };
+  return { own, precedingMessages };
 });
 
 const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscripts")(function* (
@@ -223,7 +264,7 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   if (utterance === null) {
     return { _tag: "failed" as const, error: "Voice message is no longer available." };
   }
-  const { messages, own, precedingMessages } = utterance;
+  const { own, precedingMessages } = utterance;
   const runIds = precedingMessages.flatMap((message) =>
     message == null || message.runId === null ? [] : [message.runId],
   );
@@ -238,7 +279,23 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
     };
   }
   // A part still in transcription resumes a failed turn once it completes, so all must settle first.
-  if (messages.some((message) => hasPendingVoiceTranscripts(message.voiceTranscripts))) return null;
+  const parts = [...precedingMessages, own];
+  const verdict = startVerdict(parts.flatMap((message) => voiceClips(message, input.expired)));
+  if (verdict === "waits") {
+    return {
+      _tag: "waiting" as const,
+      attempts: parts.flatMap((message) =>
+        message === undefined
+          ? []
+          : message.attachments.filter(isChatVoiceAttachment).flatMap(({ id }): VoiceAttempt[] => {
+              const entry = message.voiceTranscripts?.[id];
+              return entry?.status === "pending"
+                ? [{ messageId: message.id, attachmentId: id, updatedAt: entry.updatedAt }]
+                : [];
+            }),
+      ),
+    };
+  }
   for (const preceding of precedingMessages) {
     const error =
       preceding === undefined ? "It is no longer available." : voiceTranscriptError(preceding);
@@ -263,92 +320,96 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   };
 });
 
+/** Fails only the attempts that the wait gave up, so a retry in the meantime goes on. */
 const failTimedOutVoiceTranscripts = Effect.fn("VoiceTurnDelivery.failTimedOutVoiceTranscripts")(
   function* (
     input: VoiceTranscriptWait,
     messageId: MessageId,
-    precedingMessageIds: ReadonlyArray<MessageId>,
+    attempts: ReadonlyArray<VoiceAttempt>,
   ) {
-    const utterance = yield* readUtteranceMessages(input, messageId, precedingMessageIds).pipe(
-      Effect.orElseSucceed(() => null),
-    );
-    if (utterance === null) return;
-    for (const initial of [utterance.own, ...utterance.precedingMessages]) {
-      let message: OrchestrationV2ConversationMessage | undefined = initial;
-      for (let attempt = 0; attempt < 2 && message !== undefined; attempt += 1) {
-        const voiceTranscripts = message.voiceTranscripts;
-        if (
-          message.role !== "user" ||
-          voiceTranscripts === undefined ||
-          !hasPendingVoiceTranscripts(voiceTranscripts)
-        ) {
-          break;
-        }
-        const now = yield* DateTime.now;
-        const nowIso = DateTime.formatIso(now);
-        const nextTranscripts = Object.fromEntries(
-          Object.entries(voiceTranscripts).map(([id, entry]) => [
-            id,
-            entry.status === "pending"
-              ? {
-                  status: "failed" as const,
-                  error: VOICE_TRANSCRIPTION_TIMEOUT_ERROR,
-                  updatedAt: nowIso,
-                }
-              : entry,
-          ]),
-        );
-        const snapshot = message;
-        const committed = yield* input.eventSink
-          .write({
-            onlyIf: input.projectionStore.getMessagesById(input.threadId, [snapshot.id]).pipe(
-              Effect.map((latest) => {
-                const current = latest.get(snapshot.id);
-                return (
-                  current !== undefined &&
-                  DateTime.toEpochMillis(current.updatedAt) ===
-                    DateTime.toEpochMillis(snapshot.updatedAt) &&
-                  current.text === snapshot.text &&
-                  Object.entries(voiceTranscripts).every(([id, entry]) => {
-                    const live = current.voiceTranscripts?.[id];
-                    return live?.status === entry.status && live.updatedAt === entry.updatedAt;
-                  })
-                );
+    const readMessage = input.projectionStore
+      .getMessagesById(input.threadId, [messageId])
+      .pipe(Effect.map((messages) => messages.get(messageId)));
+    const store = Effect.gen(function* () {
+      const snapshot = yield* readMessage;
+      if (snapshot === undefined) return;
+      const now = yield* DateTime.now;
+      const voiceTranscripts = attempts.reduce(
+        (transcripts, { attachmentId, updatedAt }) =>
+          applyVoiceTranscriptOutcome({
+            voiceTranscripts: transcripts,
+            attachmentId,
+            attempt: updatedAt,
+            outcome: { status: "failed", error: VOICE_TRANSCRIPTION_TIMEOUT_ERROR },
+            now: DateTime.toEpochMillis(now),
+          }) ?? transcripts,
+        snapshot.voiceTranscripts,
+      );
+      if (voiceTranscripts === snapshot.voiceTranscripts) return;
+      const committed = yield* input.eventSink.write({
+        onlyIf: readMessage.pipe(
+          Effect.map(
+            (current) =>
+              current !== undefined &&
+              DateTime.toEpochMillis(current.updatedAt) ===
+                DateTime.toEpochMillis(snapshot.updatedAt) &&
+              current.text === snapshot.text &&
+              Object.entries(snapshot.voiceTranscripts ?? {}).every(([id, entry]) => {
+                const live = current.voiceTranscripts?.[id];
+                return live?.status === entry.status && live.updatedAt === entry.updatedAt;
               }),
-              Effect.orElseSucceed(() => false),
+          ),
+          Effect.orElseSucceed(() => false),
+        ),
+        events: [
+          {
+            id: EventId.make(
+              `voice-transcript-timeout:${messageId}:${DateTime.toEpochMillis(now)}`,
             ),
-            events: [
-              {
-                id: EventId.make(
-                  `voice-transcript-timeout:${snapshot.id}:${DateTime.toEpochMillis(now)}:${attempt}`,
-                ),
-                type: "message.updated",
-                threadId: input.threadId,
-                ...(snapshot.runId === null ? {} : { runId: snapshot.runId }),
-                ...(snapshot.nodeId === null ? {} : { nodeId: snapshot.nodeId }),
-                occurredAt: now,
-                payload: { ...snapshot, voiceTranscripts: nextTranscripts },
-              },
-            ],
-          })
-          .pipe(Effect.orElseSucceed(() => []));
-        if (committed.length > 0) break;
-        message = (yield* input.projectionStore
-          .getMessagesById(input.threadId, [snapshot.id])
-          .pipe(
-            Effect.orElseSucceed(() => new Map<MessageId, OrchestrationV2ConversationMessage>()),
-          )).get(snapshot.id);
-      }
-    }
+            type: "message.updated",
+            threadId: input.threadId,
+            ...(snapshot.runId === null ? {} : { runId: snapshot.runId }),
+            ...(snapshot.nodeId === null ? {} : { nodeId: snapshot.nodeId }),
+            occurredAt: now,
+            payload: { ...snapshot, voiceTranscripts },
+          },
+        ],
+      });
+      if (committed.length === 0) return yield* Effect.fail("The message kept changing.");
+    });
+    yield* store.pipe(
+      Effect.retry(VOICE_STORE_RETRY),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to store a voice transcription timeout", {
+          threadId: input.threadId,
+          messageId,
+          cause,
+        }),
+      ),
+    );
   },
 );
 
+const settleVoiceTranscripts = (
+  input: VoiceTranscriptWait,
+  messageId: MessageId,
+  message: Pick<VoiceMessage, "context">,
+) =>
+  inspectVoiceTranscripts(input, messageId, precedingVoiceMessageIds(message)).pipe(
+    Effect.orElseSucceed(() => ({
+      _tag: "failed" as const,
+      error: "Voice message is no longer available.",
+    })),
+  );
+
 /** Settles once this message and every earlier part of its utterance are transcribed. */
 const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts")(function* (
-  input: VoiceTranscriptWait,
+  wait: VoiceTranscriptWait,
   messageId: MessageId,
   message: VoiceMessage,
 ): Effect.fn.Return<VoiceTranscriptSettlement> {
+  const expired: ExpiredVoiceAttempts = wait.expired ?? new Map();
+  const input = { ...wait, expired };
   const precedingMessageIds = precedingVoiceMessageIds(message);
   const recordingCount =
     message.attachments.filter(isChatVoiceAttachment).length + precedingMessageIds.length;
@@ -358,50 +419,50 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
       recordingCount * PER_RECORDING_VOICE_TRANSCRIPTION_WAIT_MS,
     ),
   );
-  const inspect = inspectVoiceTranscripts(input, messageId, precedingMessageIds).pipe(
-    Effect.orElseSucceed(() => ({
-      _tag: "failed" as const,
-      error: "Voice message is no longer available.",
-    })),
-  );
+  const inspect = settleVoiceTranscripts(input, messageId, message);
   const messageIds = new Set([...precedingMessageIds, messageId]);
 
-  const afterSequence = yield* input.eventSink
-    .latestSequence({ threadId: input.threadId })
-    .pipe(Effect.orElseSucceed(() => 0));
-  const current = yield* inspect;
-  if (current !== null) return current;
+  while (true) {
+    const afterSequence = yield* input.eventSink
+      .latestSequence({ threadId: input.threadId })
+      .pipe(Effect.orElseSucceed(() => 0));
+    const current = yield* inspect;
+    if (current._tag !== "waiting") return current;
 
-  const settled = yield* input.eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
-    Stream.filter(
-      ({ event }) =>
-        event.type === "run.updated" ||
-        event.type === "provider-turn.updated" ||
-        (event.type === "message.updated" && messageIds.has(event.payload.id)),
-    ),
-    Stream.mapEffect(() => inspect),
-    Stream.filter((result) => result !== null),
-    Stream.runHead,
-    Effect.orElseSucceed(() => Option.none()),
-    Effect.timeoutOption(timeout),
-  );
-  if (Option.isNone(settled)) {
+    const settled = yield* input.eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "run.updated" ||
+          event.type === "provider-turn.updated" ||
+          (event.type === "message.updated" && messageIds.has(event.payload.id)),
+      ),
+      Stream.mapEffect(() => inspect),
+      Stream.filter((result) => result._tag !== "waiting"),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+      // A broken stream starts again from `afterSequence`, so it misses nothing.
+      Effect.tapError(() => Effect.sleep("1 second")),
+      Effect.eventually,
+      Effect.timeoutOption(timeout),
+    );
+    if (Option.isSome(settled)) return settled.value;
     if (input.isActive !== undefined && !(yield* input.isActive)) {
       return { _tag: "cancelled" as const };
     }
-    yield* failTimedOutVoiceTranscripts(input, messageId, precedingMessageIds);
-    const afterTimeout = yield* inspect;
-    return (
-      afterTimeout ?? {
-        _tag: "failed" as const,
-        error: VOICE_TRANSCRIPTION_TIMEOUT_ERROR,
-      }
+    for (const { messageId: id, attachmentId, updatedAt } of current.attempts) {
+      expired.set(recordingKey(id, attachmentId), voiceClip({ status: "pending", updatedAt }).at);
+    }
+    yield* Effect.forEach(
+      messageIds,
+      (id) =>
+        failTimedOutVoiceTranscripts(
+          input,
+          id,
+          current.attempts.filter((attempt) => attempt.messageId === id),
+        ),
+      { discard: true },
     );
   }
-  return Option.getOrElse(settled.value, () => ({
-    _tag: "failed" as const,
-    error: "Voice transcription was interrupted.",
-  }));
 });
 
 const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessage")(function* <
@@ -437,155 +498,10 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
   };
 });
 
-/**
- * Waits for pending voice transcripts before acquiring the exclusive workspace startup lease
- * so unrelated turns, terminals, and Git commands in the same checkout stay unblocked.
- */
-export const waitForPendingVoiceTranscriptsBeforeLease = Effect.fn(
-  "VoiceTurnDelivery.waitForPendingVoiceTranscriptsBeforeLease",
-)(function* (input: {
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-  readonly providerRegistry: Option.Option<
-    Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">
-  >;
-  readonly eventSink: EventSink.EventSinkV2["Service"];
-  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-}): Effect.fn.Return<void> {
-  const { runs } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["runs"], { runIds: [input.runId] })
-    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-  const run = runs[0];
-  if (run === undefined || run.status !== "starting") return;
-  const nativeAudio = yield* resolveTargetModelSupportsNativeAudio({
-    modelSelections: [run.modelSelection],
-    providerRegistry: input.providerRegistry,
-  });
-  if (nativeAudio) return;
-
-  const messageIds = new Set<MessageId>([run.userMessageId]);
-  let rawMessageId = run.userMessageId;
-  if (run.manualContinuationOfRunId !== undefined) {
-    const continuation = yield* input.projectionStore
-      .getThreadRecords(input.threadId, ["runs", "attempts", "providerTurns"])
-      .pipe(Effect.orElseSucceed(() => ({ runs: [], attempts: [], providerTurns: [] })));
-    const source = unsentManualContinuationSource(run, continuation);
-    if (source !== undefined) {
-      messageIds.add(source.userMessageId);
-      rawMessageId = source.userMessageId;
-    }
-  }
-  const { messages: ownMessages } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["messages"], { messageIds: [...messageIds] })
-    .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
-  const rawMessage = ownMessages.find((message) => message.id === rawMessageId);
-  let earlierMessages: ReadonlyArray<OrchestrationV2ConversationMessage> = [];
-  if (rawMessage === undefined || !isSlashCommandMessage(rawMessage)) {
-    const { runs: recentRuns } = yield* input.projectionStore
-      .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 8 })
-      .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
-    const earlierRuns = yield* loadRecentUnansweredRuns({
-      threadId: input.threadId,
-      beforeOrdinal: run.ordinal,
-      runs: recentRuns,
-      projectionStore: input.projectionStore,
-    }).pipe(Effect.orElseSucceed(() => []));
-    if (earlierRuns.length > 0) {
-      const { messages } = yield* input.projectionStore
-        .getThreadRecords(input.threadId, ["messages"], {
-          messageRunIds: earlierRuns.map((source) => source.id),
-          messageRoles: ["user"],
-        })
-        .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
-      earlierMessages = messages;
-    }
-  }
-  const seenMessageIds = new Set<MessageId>();
-  const messages = [...ownMessages, ...earlierMessages].filter((message) => {
-    if (seenMessageIds.has(message.id)) return false;
-    seenMessageIds.add(message.id);
-    return true;
-  });
-
-  const isActive = input.projectionStore.getRun(input.threadId, run.id).pipe(
-    Effect.map(
-      (current) =>
-        current?.activeAttemptId === run.activeAttemptId && current.status === "starting",
-    ),
-    Effect.orElseSucceed(() => true),
-  );
-
-  const wait: VoiceTranscriptWait = {
-    threadId: input.threadId,
-    eventSink: input.eventSink,
-    projectionStore: input.projectionStore,
-    isActive,
-  };
-
-  for (const message of messages) {
-    if (!needsVoiceTranscripts(message)) continue;
-    const outcome = yield* awaitVoiceTranscripts(wait, message.id, message);
-    if (outcome._tag === "cancelled") return;
-    if (outcome._tag === "failed" && message.id === run.userMessageId) return;
-  }
-});
-
-/**
- * Returns an effect that waits for pending earlier voice transcripts when any remain pending
- * after the pre-lease check, so the caller can release the workspace lease before waiting.
- */
-export const prepareEarlierVoiceWaitBeforeLoad = Effect.fn(
-  "VoiceTurnDelivery.prepareEarlierVoiceWaitBeforeLoad",
-)(function* (input: {
-  readonly threadId: ThreadId;
-  readonly beforeOrdinal: number;
-  readonly runs: ReadonlyArray<OrchestrationV2Run>;
-  readonly eventSink: EventSink.EventSinkV2["Service"];
-  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
-  readonly isActive: Effect.Effect<boolean>;
-}): Effect.fn.Return<Effect.Effect<void> | undefined> {
-  const earlierRuns = yield* loadRecentUnansweredRuns({
-    threadId: input.threadId,
-    beforeOrdinal: input.beforeOrdinal,
-    runs: input.runs,
-    projectionStore: input.projectionStore,
-  }).pipe(Effect.orElseSucceed(() => []));
-  if (earlierRuns.length === 0) return undefined;
-  const { messages } = yield* input.projectionStore
-    .getThreadRecords(input.threadId, ["messages"], {
-      messageRunIds: earlierRuns.map((source) => source.id),
-      messageRoles: ["user"],
-    })
-    .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
-  const voiceMessages = messages.filter(needsVoiceTranscripts);
-  if (voiceMessages.length === 0) return undefined;
-  const precedingIds = Array.from(new Set(voiceMessages.flatMap(precedingVoiceMessageIds)));
-  const precedingMessages =
-    precedingIds.length === 0
-      ? []
-      : (yield* input.projectionStore
-          .getThreadRecords(input.threadId, ["messages"], { messageIds: precedingIds })
-          .pipe(Effect.orElseSucceed(() => ({ messages: [] })))).messages;
-  if (
-    ![...voiceMessages, ...precedingMessages].some((message) =>
-      hasPendingVoiceTranscripts(message.voiceTranscripts),
-    )
-  ) {
-    return undefined;
-  }
-  const wait: VoiceTranscriptWait = {
-    threadId: input.threadId,
-    eventSink: input.eventSink,
-    projectionStore: input.projectionStore,
-    isActive: input.isActive,
-  };
-  return Effect.gen(function* () {
-    for (const message of voiceMessages) {
-      const outcome = yield* awaitVoiceTranscripts(wait, message.id, message);
-      if (outcome._tag === "cancelled") return;
-    }
-  });
-});
+const earlierVoiceError = (error: string): string =>
+  error.startsWith("An earlier ")
+    ? error
+    : `An earlier unanswered voice message could not be transcribed: ${error}`;
 
 /**
  * Ensures earlier unanswered voice items carried by a retry or provider switch have completed
@@ -614,11 +530,9 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
     voiceItems.push(item);
   }
   if (voiceItems.length === 0) {
-    return { _tag: "ready", handoffs: input.handoffs, retryUpdated: false };
+    return { _tag: "ready", handoffs: input.handoffs };
   }
-  const retryItemIds = new Set(input.retryUserItems.map((item) => item.id));
   const refreshedTextByItemId = new Map<OrchestrationV2TurnItem["id"], string>();
-  let retryUpdated = false;
   for (const item of voiceItems) {
     const settled = yield* awaitVoiceTranscripts(input, item.messageId, item);
     if (settled._tag === "cancelled") {
@@ -627,13 +541,8 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
     if (settled._tag === "failed") {
       return {
         _tag: "failed",
-        error: settled.error.startsWith("An earlier ")
-          ? settled.error
-          : `An earlier unanswered voice message could not be transcribed: ${settled.error}`,
+        error: earlierVoiceError(settled.error),
       };
-    }
-    if (retryItemIds.has(item.id) && hasPendingVoiceTranscripts(item.voiceTranscripts)) {
-      retryUpdated = true;
     }
     const rendered = historicalMessage(
       limitCommandOutput(
@@ -664,7 +573,7 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
     });
     return changed ? { ...handoff, history: { ...handoff.history, messages } } : handoff;
   });
-  return { _tag: "ready", handoffs, retryUpdated };
+  return { _tag: "ready", handoffs };
 });
 
 /**
@@ -686,4 +595,63 @@ export const prepareVoiceMessageForDelivery = Effect.fn(
   if (nativeAudio) return { _tag: "ready", message: input.message, nativeAudio };
   const resolved = yield* transcribeVoiceMessage(input, input.message.id, input.message);
   return resolved._tag === "ready" ? { ...resolved, nativeAudio } : resolved;
+});
+
+/**
+ * Prepares the message of a start that also sends the messages of these earlier runs again. A
+ * start holds the workspace, so recordings still in transcription are waited for outside it.
+ */
+export const prepareVoiceMessageForStart = Effect.fn(
+  "VoiceTurnDelivery.prepareVoiceMessageForStart",
+)(function* (
+  input: Parameters<typeof prepareVoiceMessageForDelivery>[0] & {
+    readonly earlierRunIds: ReadonlyArray<RunId>;
+  },
+) {
+  if (yield* resolveTargetModelSupportsNativeAudio(input)) {
+    const ready: VoiceStartResolution = {
+      _tag: "ready",
+      message: input.message,
+      nativeAudio: true,
+    };
+    return ready;
+  }
+  const earlier =
+    input.earlierRunIds.length === 0
+      ? []
+      : (yield* input.projectionStore.getThreadRecords(input.threadId, ["messages"], {
+          messageRunIds: input.earlierRunIds,
+          messageRoles: ["user"],
+        })).messages;
+  const messages = [
+    input.message,
+    ...earlier.filter((message) => message.id !== input.message.id),
+  ].filter(needsVoiceTranscripts);
+  const settlements = yield* Effect.forEach(messages, (message) =>
+    settleVoiceTranscripts(input, message.id, message).pipe(
+      Effect.map((settlement) => ({ message, settlement })),
+    ),
+  );
+  if (settlements.some(({ settlement }) => settlement._tag === "waiting")) {
+    const waiting: VoiceStartResolution = {
+      _tag: "waiting",
+      wait: Effect.forEach(
+        messages,
+        (message) => awaitVoiceTranscripts(input, message.id, message),
+        { discard: true },
+      ),
+    };
+    return waiting;
+  }
+  for (const { message, settlement } of settlements) {
+    if (settlement._tag !== "failed") continue;
+    const failed: VoiceStartResolution = {
+      _tag: "failed",
+      error:
+        message.id === input.message.id ? settlement.error : earlierVoiceError(settlement.error),
+    };
+    return failed;
+  }
+  const own: VoiceStartResolution = yield* prepareVoiceMessageForDelivery(input);
+  return own;
 });

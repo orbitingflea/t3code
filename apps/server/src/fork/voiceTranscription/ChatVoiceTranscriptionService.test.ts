@@ -1494,11 +1494,11 @@ it.effect(
               },
             ],
           });
-          return { messageId, att };
+          return { messageId, att, attempt: nowIso };
         });
 
         {
-          const { messageId, att } = yield* seedPendingSteerVoice("transcript-second");
+          const { messageId, att, attempt } = yield* seedPendingSteerVoice("transcript-second");
           const planned: Array<OrchestrationV2DomainEvent> = [];
           let eventCounter = 0;
           yield* ChatVoiceTranscriptCommands.dispatchChatVoiceTranscriptCommand({
@@ -1508,6 +1508,7 @@ it.effect(
               threadId,
               messageId,
               attachmentId: att.id,
+              attempt,
               outcome: { status: "completed", transcript: "Delivered steer transcript" },
             },
             projectionStore: projections,
@@ -1570,7 +1571,7 @@ it.effect(
         }
 
         {
-          const { messageId, att } = yield* seedPendingSteerVoice("steer-second");
+          const { messageId, att, attempt } = yield* seedPendingSteerVoice("steer-second");
           const steerEvents = yield* ingestor.normalize({
             providerSessionId,
             providerInstanceId: instanceId,
@@ -1595,6 +1596,7 @@ it.effect(
             threadId,
             messageId,
             attachmentId: att.id,
+            attempt,
             outcome: { status: "completed", transcript: "Completed before steer commit" },
           });
 
@@ -1935,6 +1937,72 @@ const waitForRunStatus = (
     }
     return Option.getOrThrow(yield* Fiber.join(stream));
   });
+
+/** Another thread's turn in the same checkout ends only while no turn holds that workspace. */
+const runSiblingTurn = Effect.fn("voiceTranscriptionTest.runSiblingTurn")(function* (
+  projectId: ProjectId,
+  name: string,
+  turns: Queue.Queue<ProviderAdapter.ProviderAdapterTurnInput>,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const threadId = ThreadId.make(`thread-sibling-${name}`);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`cmd:sibling-create-${name}`),
+    threadId,
+    projectId,
+    title: "Sibling",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const run = yield* dispatchPrompt(threadId, `sibling-${name}`, name);
+  yield* worker.drain();
+  yield* waitForRunStatus(threadId, run.id, ({ status }) => status === "completed");
+  yield* worker.drain();
+  assert.strictEqual((yield* Queue.take(turns)).message.text, name);
+});
+
+const dispatchPrompt = Effect.fn("voiceTranscriptionTest.dispatchPrompt")(function* (
+  threadId: ThreadId,
+  name: string,
+  prompt: string | ChatFileAttachment,
+  options: Partial<
+    Pick<
+      Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+      "freshContext" | "manualContinuationOfRunId"
+    >
+  > = {},
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const messageId = MessageId.make(`msg-${name}`);
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`cmd:${name}`),
+    threadId,
+    messageId,
+    ...(typeof prompt === "string"
+      ? { text: prompt, attachments: [] }
+      : {
+          text: "[Voice](t3-context://v1/file/file_voice)",
+          attachments: [prompt],
+          context: makeVoiceContext([{ contextId: "file_voice", attachment: prompt }]),
+        }),
+    dispatchMode: { type: "start_immediately" },
+    modelSelection,
+    createdBy: "user",
+    creationSource: "web",
+    ...options,
+  });
+  const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+  return runs.find((run) => run.userMessageId === messageId)!;
+});
 
 it.effect(
   "waits for pending earlier voice transcripts and refreshes handoff history on provider switch to a non-audio model",
@@ -2441,10 +2509,12 @@ it.effect(
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
 
         const seedAndTimeOut = Effect.fn("voiceTimeoutTest.seedAndTimeOut")(function* (
           suffix: string,
+          storesTimeout = true,
         ) {
           const projectId = ProjectId.make(`project-voice-timeout-${suffix}`);
           const threadId = ThreadId.make(`thread-voice-timeout-${suffix}`);
@@ -2468,12 +2538,13 @@ it.effect(
           const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
           const run = runs[0]!;
           const drainFiber = yield* worker.drain().pipe(Effect.forkChild);
-          yield* Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, {
-            discard: true,
-          });
+          yield* runSiblingTurn(projectId, suffix, nonAudioTurns);
           yield* TestClock.adjust("14 minutes");
           assert.isUndefined(drainFiber.pollUnsafe());
           yield* TestClock.adjust("1 minute");
+          for (let second = 0; second < 60 && drainFiber.pollUnsafe() === undefined; second += 1) {
+            yield* TestClock.adjust("1 second");
+          }
           yield* Fiber.join(drainFiber);
           const failedRun = yield* waitForRunStatus(
             threadId,
@@ -2483,6 +2554,11 @@ it.effect(
           assert.strictEqual(failedRun.status, "failed");
           const records = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
           const msg = records.messages.find((candidate) => candidate.id === messageId)!;
+          const timedOut = { threadId, messageId, clip, failedRun };
+          if (!storesTimeout) {
+            assert.strictEqual(msg.voiceTranscripts?.[clip.id]?.status, "pending");
+            return timedOut;
+          }
           assert.strictEqual(msg.voiceTranscripts?.[clip.id]?.status, "failed");
           assert.strictEqual(
             msg.voiceTranscripts?.[clip.id]?.error,
@@ -2495,8 +2571,42 @@ it.effect(
             item?.type === "user_message" ? item.voiceTranscripts?.[clip.id]?.status : undefined,
             "failed",
           );
-          return { threadId, messageId, clip, failedRun };
+          return timedOut;
         });
+
+        yield* sql`
+          CREATE TEMP TRIGGER fail_voice_timeouts BEFORE INSERT ON orchestration_events
+          WHEN NEW.event_id LIKE 'voice-transcript-timeout:%'
+          BEGIN SELECT RAISE(ABORT, 'disk is full'); END
+        `;
+        const unstored = yield* seedAndTimeOut("unstored", false);
+        yield* sql`DROP TRIGGER fail_voice_timeouts`;
+        const readUnstoredClip = projections
+          .getMessagesById(unstored.threadId, [unstored.messageId])
+          .pipe(
+            Effect.map(
+              (messages) => messages.get(unstored.messageId)!.voiceTranscripts![unstored.clip.id]!,
+            ),
+          );
+        const timedOutAttempt = yield* readUnstoredClip;
+        yield* orchestrator.dispatch({
+          type: "thread.voice-transcript.retry",
+          commandId: CommandId.make("cmd:timeout-unstored-retry"),
+          threadId: unstored.threadId,
+          messageId: unstored.messageId,
+        });
+        const retriedAttempt = yield* readUnstoredClip;
+        assert.notStrictEqual(retriedAttempt.updatedAt, timedOutAttempt.updatedAt);
+        yield* orchestrator.dispatch({
+          type: "thread.voice-transcript.apply",
+          commandId: CommandId.make("cmd:timeout-unstored-late-failure"),
+          threadId: unstored.threadId,
+          messageId: unstored.messageId,
+          attachmentId: unstored.clip.id,
+          attempt: timedOutAttempt.updatedAt,
+          outcome: { status: "failed", error: "provider unavailable" },
+        });
+        assert.deepStrictEqual(yield* readUnstoredClip, retriedAttempt);
 
         const resumeCase = yield* seedAndTimeOut("resume");
         const retryCase = yield* seedAndTimeOut("retry");
@@ -2794,32 +2904,34 @@ it.effect(
           .runs[0]!;
         yield* failVoiceRun(retryThreadId, retryFirstRun, "slash-retry-1");
 
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("cmd:slash-retry-2"),
-          threadId: retryThreadId,
-          messageId: MessageId.make("msg-slash-retry-2"),
-          text: "/status",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          modelSelection,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const retryStatusRun = (yield* projections.getThreadRecords(retryThreadId, [
-          "runs",
-        ])).runs.find((run) => run.ordinal === 2)!;
-        yield* worker.drain();
-        const settledRetryStatus = yield* waitForRunStatus(
-          retryThreadId,
-          retryStatusRun.id,
-          (run) => run.status === "completed" || run.status === "failed",
-        );
-        assert.strictEqual(settledRetryStatus.status, "completed");
-        yield* worker.drain();
-        const retryStatusTurn = yield* Queue.take(nonAudioTurns);
-        assert.strictEqual(retryStatusTurn.message.text, "/status");
-        assert.deepStrictEqual(retryStatusTurn.message.attachments, []);
+        for (const ordinal of [2, 3]) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`cmd:slash-retry-${ordinal}`),
+            threadId: retryThreadId,
+            messageId: MessageId.make(`msg-slash-retry-${ordinal}`),
+            text: "/status",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const retryStatusRun = (yield* projections.getThreadRecords(retryThreadId, [
+            "runs",
+          ])).runs.find((run) => run.ordinal === ordinal)!;
+          yield* worker.drain();
+          const settledRetryStatus = yield* waitForRunStatus(
+            retryThreadId,
+            retryStatusRun.id,
+            (run) => run.status === "completed" || run.status === "failed",
+          );
+          assert.strictEqual(settledRetryStatus.status, "completed");
+          yield* worker.drain();
+          const retryStatusTurn = yield* Queue.take(nonAudioTurns);
+          assert.strictEqual(retryStatusTurn.message.text, "/status");
+          assert.deepStrictEqual(retryStatusTurn.message.attachments, []);
+        }
 
         yield* Deferred.succeed(releaseRetryPending, undefined);
         yield* advanceFailedTranscriptionAttempts(retryAttempts);
@@ -2831,9 +2943,9 @@ it.effect(
 
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("cmd:slash-retry-3"),
+          commandId: CommandId.make("cmd:slash-retry-4"),
           threadId: retryThreadId,
-          messageId: MessageId.make("msg-slash-retry-3"),
+          messageId: MessageId.make("msg-slash-retry-4"),
           text: "also run lint",
           attachments: [],
           dispatchMode: { type: "start_immediately" },
@@ -2843,7 +2955,7 @@ it.effect(
         });
         const retryPromptRun = (yield* projections.getThreadRecords(retryThreadId, [
           "runs",
-        ])).runs.find((run) => run.ordinal === 3)!;
+        ])).runs.find((run) => run.ordinal === 4)!;
         yield* worker.drain();
         const settledRetryPrompt = yield* waitForRunStatus(
           retryThreadId,
@@ -2855,9 +2967,9 @@ it.effect(
 
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("cmd:slash-retry-4"),
+          commandId: CommandId.make("cmd:slash-retry-5"),
           threadId: retryThreadId,
-          messageId: MessageId.make("msg-slash-retry-4"),
+          messageId: MessageId.make("msg-slash-retry-5"),
           text: "",
           attachments: [],
           manualContinuationOfRunId: retryPromptRun.id,
@@ -2873,7 +2985,7 @@ it.effect(
         );
         const retryResumeRun = (yield* projections.getThreadRecords(retryThreadId, [
           "runs",
-        ])).runs.find((run) => run.ordinal === 4)!;
+        ])).runs.find((run) => run.ordinal === 5)!;
         yield* worker.drain();
         yield* waitForRunStatus(
           retryThreadId,
@@ -3115,4 +3227,189 @@ it.effect(
         assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("releases the workspace for each recording retried while its turn waits", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-retry-in-wait-" });
+    const projectId = ProjectId.make("project-voice-retry-in-wait");
+    const threadId = ThreadId.make("thread-voice-retry-in-wait");
+    const failedClips = [
+      makeVoiceAttachment("thread-voice-retry-in-wait-clip-1"),
+      makeVoiceAttachment("thread-voice-retry-in-wait-clip-2"),
+    ];
+    const pendingClip = makeVoiceAttachment("thread-voice-retry-in-wait-clip-3");
+    const failures = yield* Queue.unbounded<number>();
+    const words = ["Third request", "Second request", "First request"];
+    const transcriptions = yield* Effect.forEach(words, () =>
+      Effect.all({ started: Deferred.make<void>(), done: Deferred.make<void>() }),
+    );
+    let calls = 0;
+    const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+    const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+    const layer = makeEndToEndVoiceLayer({
+      name: "voice-retry-in-wait",
+      baseDir,
+      audioTurns,
+      nonAudioTurns,
+      transcribeVoice: () =>
+        Effect.gen(function* () {
+          calls += 1;
+          const call = calls - failedClips.length * (VOICE_TRANSCRIPTION_MAX_RETRIES + 1) - 1;
+          if (call < 0) {
+            yield* Queue.offer(failures, calls);
+            return yield* new ProviderDriverError({
+              driver: ProviderDriverKind.make("antigravity"),
+              instanceId: antigravityInstanceId,
+              detail: "quota exceeded",
+            });
+          }
+          yield* Deferred.succeed(transcriptions[call]!.started, undefined);
+          yield* Deferred.await(transcriptions[call]!.done);
+          return words[call]!;
+        }),
+      onAudioStartTurn: () => Effect.void,
+      onNonAudioStartTurn: (turn, driver, events) =>
+        emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+    });
+
+    yield* Effect.gen(function* () {
+      yield* seedProjectAndThread(projectId, threadId, baseDir);
+      yield* Effect.forEach([...failedClips, pendingClip], writeVoiceAttachmentFile, {
+        discard: true,
+      });
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+
+      const failed: Array<OrchestrationV2Run> = [];
+      for (const [index, clip] of failedClips.entries()) {
+        const run = yield* dispatchPrompt(threadId, `retry-in-wait-failed-${index}`, clip);
+        yield* advanceFailedTranscriptionAttempts(failures);
+        yield* waitForVoiceMessage(
+          threadId,
+          run.userMessageId,
+          (msg) => msg.voiceTranscripts?.[clip.id]?.status === "failed",
+        );
+        yield* worker.drain();
+        yield* waitForRunStatus(threadId, run.id, ({ status }) => status === "failed");
+        failed.push(run);
+      }
+      const pending = yield* dispatchPrompt(threadId, "retry-in-wait-pending", pendingClip);
+      yield* failVoiceRun(threadId, pending, "retry-in-wait-pending");
+
+      const waiting = yield* dispatchPrompt(threadId, "retry-in-wait", "continue");
+      const drain = yield* worker.drain().pipe(Effect.forkChild);
+      for (const [index, { started, done }] of transcriptions.entries()) {
+        yield* Deferred.await(started);
+        yield* runSiblingTurn(projectId, `retry-in-wait-${index}`, nonAudioTurns);
+        const next = failed.pop();
+        if (next !== undefined) {
+          yield* chatVoice.retryMessage({ threadId, messageId: next.userMessageId });
+        }
+        yield* Deferred.succeed(done, undefined);
+      }
+      yield* Fiber.join(drain);
+      yield* waitForRunStatus(threadId, waiting.id, (run) => run.status === "completed");
+      const delivered = yield* Queue.take(nonAudioTurns);
+      for (const text of words) assert.include(delivered.message.text, text);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves the recordings of an earlier conversation out of a fresh one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-fresh-" });
+    const threadId = ThreadId.make("thread-voice-fresh");
+    const oldClips = [
+      makeVoiceAttachment("thread-voice-fresh-old-1"),
+      makeVoiceAttachment("thread-voice-fresh-old-2"),
+    ] as const;
+    const newClip = makeVoiceAttachment("thread-voice-fresh-new");
+    const failures = yield* Queue.unbounded<number>();
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let words: string | null = null;
+    const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+    const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+    const layer = makeEndToEndVoiceLayer({
+      name: "voice-fresh",
+      baseDir,
+      audioTurns,
+      nonAudioTurns,
+      transcribeVoice: () =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+          if (words !== null) return words;
+          yield* Queue.offer(failures, 1);
+          return yield* new ProviderDriverError({
+            driver: ProviderDriverKind.make("antigravity"),
+            instanceId: antigravityInstanceId,
+            detail: "quota exceeded",
+          });
+        }),
+      onAudioStartTurn: () => Effect.void,
+      onNonAudioStartTurn: (turn, driver, events) =>
+        emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+    });
+
+    yield* Effect.gen(function* () {
+      yield* seedProjectAndThread(ProjectId.make("project-voice-fresh"), threadId, baseDir);
+      yield* Effect.forEach([...oldClips, newClip], writeVoiceAttachmentFile, { discard: true });
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+
+      const old: Array<OrchestrationV2Run> = [];
+      for (const [index, clip] of oldClips.entries()) {
+        const run = yield* dispatchPrompt(threadId, `fresh-old-${index}`, clip);
+        yield* failVoiceRun(threadId, run, `fresh-old-${index}`);
+        old.push(run);
+      }
+      yield* Deferred.await(started);
+
+      const unblocked = yield* dispatchPrompt(threadId, "fresh-text", "new topic", {
+        freshContext: true,
+      });
+      yield* worker.drain();
+      yield* waitForRunStatus(threadId, unblocked.id, (run) => run.status === "completed");
+      yield* worker.drain();
+
+      const blocked = yield* dispatchPrompt(threadId, "fresh-voice", newClip, {
+        freshContext: true,
+      });
+      yield* Deferred.succeed(release, undefined);
+      for (const _clip of [...oldClips, newClip]) {
+        yield* advanceFailedTranscriptionAttempts(failures);
+      }
+      yield* worker.drain();
+      yield* waitForRunStatus(threadId, blocked.id, (run) => run.status === "failed");
+
+      words = "Fresh words";
+      yield* chatVoice.retryMessage({ threadId, messageId: old[0]!.userMessageId });
+      yield* waitForVoiceMessage(
+        threadId,
+        old[0]!.userMessageId,
+        (msg) => msg.voiceTranscripts?.[oldClips[0].id]?.status === "completed",
+      );
+      const resumed = yield* dispatchPrompt(threadId, "fresh-resume", "", {
+        manualContinuationOfRunId: blocked.id,
+      });
+      yield* worker.drain();
+      yield* waitForRunStatus(threadId, resumed.id, (run) => run.status === "completed");
+
+      const { runs, messages } = yield* projections.getThreadRecords(threadId, [
+        "runs",
+        "messages",
+      ]);
+      assert.deepStrictEqual(
+        runs.map((run) => run.id),
+        [...old, unblocked, blocked, resumed].map((run) => run.id),
+      );
+      const skipped = messages.find((message) => message.id === old[1]!.userMessageId);
+      assert.strictEqual(skipped?.voiceTranscripts?.[oldClips[1].id]?.status, "failed");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

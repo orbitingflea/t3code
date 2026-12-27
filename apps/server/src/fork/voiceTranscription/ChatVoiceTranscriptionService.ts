@@ -14,11 +14,10 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
-  hasChatVoiceAttachments,
   hasPendingVoiceTranscripts,
-  isChatVoiceAttachment,
   parseTreeChatVoiceNodeId,
 } from "@t3tools/shared/fork/voiceTranscription";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -43,7 +42,7 @@ import * as TreeChatService from "../treeChat/TreeChatService.ts";
 import { readChatVoiceContext, readTreeVoiceContext } from "./voiceContext.ts";
 import { buildVoiceTranscriptionPrompt } from "./voiceTranscriptionPrompt.ts";
 import { makeVoiceTranscriber } from "./voiceTranscriptionRunner.ts";
-import { loadRecentUnansweredRuns, precedingVoiceMessageIds } from "./VoiceTurnDelivery.ts";
+import { areVoiceMessagesTranscribed, loadContinuationVoiceMessages } from "./VoiceTurnDelivery.ts";
 import {
   ServerModelDictationInvalidAudioError,
   transcribeServerModelDictation,
@@ -108,6 +107,7 @@ const make = Effect.gen(function* () {
         | {
             readonly message: OrchestrationV2ConversationMessage;
             readonly attachmentId: string;
+            readonly attempt: string;
           }
         | undefined;
       for (const message of ordered) {
@@ -123,13 +123,14 @@ const make = Effect.gen(function* () {
           ([, entry]) => entry.status === "pending",
         );
         if (pendingEntry !== undefined) {
-          nextJob = { message, attachmentId: pendingEntry[0] };
+          const [attachmentId, entry] = pendingEntry;
+          nextJob = { message, attachmentId, attempt: entry.updatedAt };
           break;
         }
       }
       if (nextJob === undefined) return false;
 
-      const { message, attachmentId } = nextJob;
+      const { message, attachmentId, attempt } = nextJob;
       const attachment = message.attachments.find(
         (candidate) => candidate.type === "file" && candidate.id === attachmentId,
       );
@@ -170,6 +171,7 @@ const make = Effect.gen(function* () {
             threadId,
             messageId: message.id,
             attachmentId,
+            attempt,
             outcome,
           }),
         ),
@@ -186,7 +188,7 @@ const make = Effect.gen(function* () {
       );
 
       if (applied && outcome.status === "completed" && message.runId !== null) {
-        yield* maybeResumeVoiceFailedRun(threadId, message.id, message.runId);
+        yield* maybeResumeVoiceFailedRun(threadId, message.id);
       }
 
       return applied;
@@ -195,16 +197,13 @@ const make = Effect.gen(function* () {
 
   const maybeResumeVoiceFailedRun = Effect.fn(
     "ChatVoiceTranscriptionService.maybeResumeVoiceFailedRun",
-  )(function* (
-    threadId: ThreadId,
-    messageId: MessageId,
-    messageRunId: NonNullable<OrchestrationV2ConversationMessage["runId"]>,
-  ) {
+  )(function* (threadId: ThreadId, messageId: MessageId) {
     const latest = yield* projections
-      .getThreadRecords(threadId, ["messages", "runs", "turnItems", "runtimeRequests"], {
-        messageIds: [messageId],
-        turnItemTypes: ["error"],
-      })
+      .getThreadRecords(
+        threadId,
+        ["runs", "attempts", "providerTurns", "turnItems", "runtimeRequests"],
+        { turnItemTypes: ["error"] },
+      )
       .pipe(Effect.option);
     const now = yield* DateTime.now;
     if (
@@ -216,13 +215,6 @@ const make = Effect.gen(function* () {
       (latest.value.thread.snoozedUntil != null &&
         DateTime.toEpochMillis(latest.value.thread.snoozedUntil) > DateTime.toEpochMillis(now)) ||
       latest.value.runtimeRequests.some((request) => request.status === "pending")
-    ) {
-      return;
-    }
-    const updatedMessage = latest.value.messages.find((candidate) => candidate.id === messageId);
-    if (
-      updatedMessage?.voiceTranscripts === undefined ||
-      Object.values(updatedMessage.voiceTranscripts).some((entry) => entry.status !== "completed")
     ) {
       return;
     }
@@ -238,56 +230,20 @@ const make = Effect.gen(function* () {
     }
     const failure = latestRootProviderFailure(latestRun, latest.value.turnItems);
     if (failure?.code !== VOICE_TRANSCRIPTION_FAILED_ERROR_CODE) return;
-    const resumedRuns = [latestRun];
-    for (
-      let parentId = latestRun.manualContinuationOfRunId;
-      parentId !== undefined;
-      parentId = resumedRuns.at(-1)?.manualContinuationOfRunId
+    const needed = yield* loadContinuationVoiceMessages({
+      threadId,
+      runId: latestRun.id,
+      source: unsentManualContinuationSource(
+        { manualContinuationOfRunId: latestRun.id },
+        latest.value,
+      ),
+      projectionStore: projections,
+    }).pipe(Effect.orElseSucceed(() => []));
+    if (
+      !needed.some((message) => message.id === messageId) ||
+      !areVoiceMessagesTranscribed(needed)
     ) {
-      const parent = latest.value.runs.find((run) => run.id === parentId);
-      if (parent === undefined) break;
-      resumedRuns.push(parent);
-    }
-    if (!resumedRuns.some((run) => run.id === messageRunId)) {
-      const resumed = yield* projections
-        .getThreadRecords(threadId, ["messages"], {
-          messageIds: resumedRuns.map((run) => run.userMessageId),
-        })
-        .pipe(Effect.option);
-      let waitedForMessage =
-        Option.isSome(resumed) &&
-        resumed.value.messages.some((message) =>
-          precedingVoiceMessageIds(message).includes(messageId),
-        );
-      if (!waitedForMessage) {
-        const earlierRuns = yield* loadRecentUnansweredRuns({
-          threadId,
-          beforeOrdinal: latestRun.ordinal,
-          runs: latest.value.runs,
-          projectionStore: projections,
-        }).pipe(Effect.orElseSucceed(() => []));
-        if (earlierRuns.some((run) => run.id === messageRunId)) {
-          const earlierMessages = yield* projections
-            .getThreadRecords(threadId, ["messages"], {
-              messageRunIds: earlierRuns.map((run) => run.id),
-              messageRoles: ["user"],
-            })
-            .pipe(Effect.option);
-          waitedForMessage =
-            Option.isSome(earlierMessages) &&
-            earlierMessages.value.messages.every(
-              (message) =>
-                !hasChatVoiceAttachments(message.attachments) ||
-                message.attachments
-                  .filter(isChatVoiceAttachment)
-                  .every(
-                    (attachment) =>
-                      message.voiceTranscripts?.[attachment.id]?.status === "completed",
-                  ),
-            );
-        }
-      }
-      if (!waitedForMessage) return;
+      return;
     }
     yield* threads
       .dispatch({

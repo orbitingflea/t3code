@@ -11,7 +11,6 @@ import {
   ServerModelDictationMetadata,
   VOICE_TRANSCRIPTION_FAILED_MARKER,
   VOICE_TRANSCRIPTION_PENDING_MARKER,
-  type VoiceMessageTranscriptApplyOutcome,
   type VoiceMessageTranscriptEntry,
   type VoiceMessageTranscripts,
 } from "@t3tools/contracts/fork/voiceTranscription";
@@ -508,46 +507,6 @@ export function buildInitialVoiceTranscripts(input: {
     };
   }
   return entries;
-}
-
-export function applyVoiceTranscriptOutcome(input: {
-  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
-  readonly attachmentId: string;
-  readonly outcome: VoiceMessageTranscriptApplyOutcome;
-  readonly nowIso: string;
-}): VoiceMessageTranscripts | null {
-  const { voiceTranscripts, attachmentId, outcome, nowIso } = input;
-  const existing = voiceTranscripts?.[attachmentId];
-  if (existing === undefined || existing.status === "completed") return null;
-
-  return {
-    ...voiceTranscripts,
-    [attachmentId]:
-      outcome.status === "completed"
-        ? { status: "completed", transcript: outcome.transcript, updatedAt: nowIso }
-        : { status: "failed", error: outcome.error, updatedAt: nowIso },
-  };
-}
-
-export function retryVoiceTranscripts(input: {
-  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
-  readonly attachmentId?: string | undefined;
-  readonly nowIso: string;
-}): VoiceMessageTranscripts | null {
-  const { voiceTranscripts, attachmentId, nowIso } = input;
-  if (voiceTranscripts === undefined) return null;
-
-  let changed = false;
-  const next: Record<string, VoiceMessageTranscriptEntry> = {};
-  for (const [id, entry] of Object.entries(voiceTranscripts)) {
-    if (entry.status === "failed" && (attachmentId === undefined || id === attachmentId)) {
-      changed = true;
-      next[id] = { status: "pending", updatedAt: nowIso };
-    } else {
-      next[id] = entry;
-    }
-  }
-  return changed ? next : null;
 }
 
 export type VoiceMessageSegment =

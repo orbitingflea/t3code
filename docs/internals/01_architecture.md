@@ -138,6 +138,24 @@ These are our own duties, which the proof does not cover: `createAntigravityProm
 names each update correctly, the ACP adapter completes just the steers that the order says are read,
 the ingestor keeps places except for steers that must move, and clients show unread steers last.
 
+## Voice delivery
+
+A model that cannot hear gets a recording as text, so a turn waits for the transcripts of its own
+message and of every earlier message that it sends again. Several places need the same answer: the
+start of a turn, its handoffs, and the resume after a retry. When each had its own scan, a turn
+could wait for a recording that it never sent, or send one that it had not waited for.
+[`packages/voice-delivery`](../../packages/voice-delivery/src/index.ts) is the only place that
+decides which earlier runs are sent again, whether their recordings let a turn start, and how a
+transcription outcome changes a recording. It is written in Rattle, proved, and compiled to
+WebAssembly, and it changes the same way as the message line.
+
+These are our own duties, which the proof does not cover:
+
+- An outcome names the attempt that it belongs to, so a late failure cannot end a newer attempt.
+- A start never waits for a transcript while it holds the workspace. It lets go, waits, and starts
+  over with a fresh look at every recording.
+- Reading runs, attempts, provider turns and handoffs into the facts that the rules use.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can
