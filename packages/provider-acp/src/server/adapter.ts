@@ -4737,8 +4737,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         /** The order still waits for tickets that never reached the agent or were taken back. */
         const dropStrayTickets = (context: ActiveAcpTurn) => {
-          if (context.pendingPromptSteers.every(({ ticket }) => ticket === null)) {
-            context.steerBoundary?.order.settled(false);
+          const waiting = inTicketOrder(context.pendingPromptSteers).flatMap((steer) =>
+            steer.ticket === null ? [] : [{ steer, ticket: steer.ticket }],
+          );
+          const tickets = context.steerBoundary?.order.recount(waiting.map(({ ticket }) => ticket));
+          for (const [index, { steer }] of waiting.entries()) {
+            steer.ticket = tickets?.[index] ?? null;
           }
         };
 

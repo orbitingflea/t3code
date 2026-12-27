@@ -12,6 +12,7 @@ const ACTS = [
   "tools-done",
   "send-again",
   "take-back",
+  "take-back-first",
 ] as const;
 type Act = (typeof ACTS)[number];
 type Doing = "resting" | "thinking" | "owing" | "using";
@@ -26,12 +27,16 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
   let unseen: Array<string> = [];
   let screen: Array<{ readonly name: string; readonly ticket?: bigint }> = [];
   let shownRead = new Set<string>();
-  let misplaced = false;
+  /** Waiting messages that may not stand where they were sent. */
+  let misplaced = new Set<string>();
+  /** Only messages began the running step, and it has not written yet. */
+  let woken = false;
   const waiting = ({ ticket }: (typeof screen)[number]) =>
     ticket !== undefined && !order.isRead(ticket);
 
   const step = () => {
     if (doing !== "resting" && doing !== "using") return;
+    woken = doing === "resting";
     doing = "thinking";
     transcript.push(...unseen);
     unseen = [];
@@ -46,7 +51,7 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
     const item = { name, ticket: order.last() };
     if (late) screen.unshift(item);
     else screen.push(item);
-    misplaced ||= late;
+    if (late) misplaced = new Set(screen.filter(waiting).map((other) => other.name));
   };
   const showReads = (reads: boolean) => {
     const read = screen.filter(
@@ -54,7 +59,7 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
     );
     expect(read.length > 0).toBe(reads);
     moveLast(read);
-    misplaced = screen.some(waiting) && (misplaced || reads);
+    if (reads) misplaced = new Set(screen.filter(waiting).map((other) => other.name));
     shownRead = new Set([...shownRead, ...read.map(({ name }) => name)]);
   };
 
@@ -121,10 +126,27 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
         sent = sent.filter((item) => !unseen.includes(item));
         screen = screen.filter((item) => !waiting(item));
         unseen = [];
-        misplaced = false;
-        order.settled(false);
+        expect(order.recount([])).toEqual([]);
         expect(order.unread()).toBe(false);
         break;
+      case "take-back-first": {
+        const [lost, ...rest] = inTicketOrder(screen.filter(waiting));
+        if (lost === undefined || rest.length === 0) return undefined;
+        const without = (names: Array<string>) => names.filter((item) => item !== lost.name);
+        const answered = transcript.includes(lost.name);
+        [transcript, unseen, sent] = [without(transcript), without(unseen), without(sent)];
+        if (answered && woken && !rest.some((item) => transcript.includes(item.name))) {
+          transcript.push(...unseen.splice(0, 1));
+        }
+        const tickets = order.recount(rest.map((item) => item.ticket!));
+        const renamed = new Map(rest.map((item, at) => [item.name, tickets[at]!]));
+        screen = screen.flatMap((item) => {
+          if (item === lost) return [];
+          const ticket = renamed.get(item.name) ?? item.ticket;
+          return [ticket === undefined ? item : { ...item, ticket }];
+        });
+        break;
+      }
     }
   }
   const unread = screen.filter(waiting);
@@ -132,7 +154,9 @@ function play(acts: ReadonlyArray<Act>, running: boolean) {
 
   const messages = () => screen.flatMap(({ name, ticket }) => (ticket === undefined ? [] : [name]));
   const moves = order.settled(true);
-  expect(moves, acts.join(" ")).toBe(misplaced);
+  const mustMove = unread.some(({ name }) => misplaced.has(name));
+  // Those that wait with one that was taken back may move without need.
+  if (!moves || !acts.includes("take-back-first")) expect(moves, acts.join(" ")).toBe(mustMove);
   if (moves) moveLast(unread);
   expect(messages()).toEqual(sent);
   expect(order.unread() || order.sent(false)).toBe(false);

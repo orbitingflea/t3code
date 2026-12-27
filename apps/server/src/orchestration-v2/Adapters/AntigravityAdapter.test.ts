@@ -2831,7 +2831,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                   yield* Deferred.await(releaseSecondSteer);
                   yield* send(u.msg("Handled second steer."));
                   yield* send(AGY_USAGE);
-                  if (answered === "during the later steer") yield* send(u.msg("Next step."));
                   if (answered.startsWith("after"))
                     yield* Deferred.succeed(answerFirstSteer, undefined);
                   return { stopReason: "end_turn" as const };
@@ -2874,8 +2873,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           assert.equal(lastStatus(firstSteerId), "pending");
           assert.equal(lastStatus(secondSteerId), "completed");
           if (!answered.startsWith("after")) {
-            // The second steer waits one step only if the first one was still there when it came.
-            const reader = answered === "before the later steer" ? "Handled" : "Next step.";
             const events = agy.harness.events();
             const read = events.findIndex(
               (e) =>
@@ -2887,7 +2884,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
               (e) =>
                 e.type === "turn_item.updated" &&
                 e.turnItem.type === "assistant_message" &&
-                e.turnItem.text.startsWith(reader),
+                e.turnItem.text.startsWith("Handled"),
             );
             assert.isBelow(read, reply);
           }
