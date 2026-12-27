@@ -18,11 +18,14 @@ export interface TranscriptOrder {
   /** The ticket of the message that was sent last. */
   readonly last: () => bigint;
   /**
-   * Some messages never reached the agent or were taken back. Takes the tickets, in order, of those
-   * that still wait, and returns their new ones. If the running step began with none of them, they
-   * count as sent just now, so the first can be the one that began it.
+   * Some messages never reached the agent or were taken back. Takes those that still wait, in ticket
+   * order, and returns their new tickets. `misplaced` says that something may stand below the
+   * message that came after it. The running step keeps those it began with. If it began with none of
+   * them, they count as sent just now, so the first can be the one that began it.
    */
-  readonly recount: (waiting: ReadonlyArray<bigint>) => ReadonlyArray<bigint>;
+  readonly recount: (
+    waiting: ReadonlyArray<{ readonly ticket: bigint; readonly misplaced: boolean }>,
+  ) => ReadonlyArray<bigint>;
   /** The last step announced a tool call. */
   readonly called: () => void;
   /** The tools are done, or the agent goes on for another reason. */
@@ -87,12 +90,17 @@ export function createTranscriptOrder(): TranscriptOrder {
     sent: (late) => mark(sent(...now(), late ? 1 : 0)),
     last: () => now()[0] - 1n,
     recount: (waiting) => {
-      const [, due, , moved] = now();
-      if (waiting.some((ticket) => ticket < due)) return waiting;
+      const [, due, , , phase] = now();
+      const begun = waiting.filter(({ ticket }) => ticket < due).length;
+      const usesTools = PHASES[phase] === "tools";
       mark(settled(...now(), 0));
-      return waiting.map((ticket) => {
-        mark(sent(...now(), ticket < moved ? 1 : 0));
-        return now()[0] - 1n;
+      // What is sent while tools run is what the next step begins with.
+      if (begun > 0) turn = called(...now());
+      return waiting.map(({ misplaced }, index) => {
+        mark(sent(...now(), misplaced ? 1 : 0));
+        const ticket = now()[0] - 1n;
+        if (index + 1 === begun && !usesTools) turn = began(...now());
+        return ticket;
       });
     },
     called: () => {

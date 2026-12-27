@@ -138,9 +138,9 @@ The proof assumes these facts from outside our code:
 These are our own duties, which the proof does not cover: `createAntigravityPromptSteerBoundary`
 names each update correctly, the ACP runtime says when a prompt goes on the wire, which can be long
 after the steer was queued, the ACP adapter calls a steer late when the turn grew after it got its
-place, and completes just the steers that the order says are read, the wrapper around the core counts
-waiting steers as sent again when the only ones that began a step are taken back, the ingestor keeps
-places except for steers that must move, and clients show unread steers last. The adapter compares
+place, and completes just the steers that the order says are read, the wrapper around the core
+replays the steers that still wait when others are taken back, the ingestor keeps places except for
+steers that must move, and clients show unread steers last. The adapter compares
 times, not stored places, so output that is stored just after a steer but came before it does not
 count.
 

@@ -2858,6 +2858,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             (e) => e.messageId === firstSteerId && e.status === "pending",
           );
           if (answered === "before the later steer") yield* settleFirstSteer;
+          yield* TestClock.adjust("1 millis");
           yield* turn.steer("Second background command", { messageId: secondSteerId });
           yield* agy.harness.awaitEventOf(
             "steer.updated",
@@ -2872,7 +2873,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             steerEvents(agy.harness.events()).findLast(([id]) => id === steerId)?.[1];
           assert.equal(lastStatus(firstSteerId), "pending");
           assert.equal(lastStatus(secondSteerId), "completed");
-          if (!answered.startsWith("after")) {
+          if (answered === "after the later steer's answer") {
+            assert.deepEqual(
+              steerEvents(agy.harness.events()).findLast(([id]) => id === secondSteerId),
+              [secondSteerId, "completed", false],
+            );
+          } else if (!answered.startsWith("after")) {
             const events = agy.harness.events();
             const read = events.findIndex(
               (e) =>
@@ -3012,6 +3018,8 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             e.turnItem.nativeItemRef?.nativeId?.includes("call_b") === true &&
             e.turnItem.status === "completed",
         );
+        // Sent in the same millisecond as output, it would move as a late one.
+        yield* TestClock.adjust("1 millis");
         yield* turn.steer("After the calls", { messageId: thirdId });
         yield* agy.send(u.msg("Answering both."));
         yield* agy.harness.awaitEventOf(

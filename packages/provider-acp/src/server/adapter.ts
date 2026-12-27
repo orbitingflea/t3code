@@ -2124,6 +2124,10 @@ interface PendingPromptSteer {
   readonly placedAt: number;
   /** Names it in the boundary's `order`; null while no attempt is on the wire. */
   ticket: bigint | null;
+  /** Something may have stood below its place already when it was sent. */
+  late: boolean;
+  /** Read steers that moved below this one while it waited. */
+  passedBy: Array<PendingPromptSteer>;
   preSteerReply: ActiveTextSegment | null;
   pendingEmitted: boolean;
   released: boolean;
@@ -4733,25 +4737,45 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             promoteDeferredPromptSteers(context, [steer]);
           }
           steer.ticket = boundary.order.last();
+          steer.late = late;
+          steer.passedBy = [];
         };
 
         /** The order still waits for tickets that never reached the agent or were taken back. */
         const dropStrayTickets = (context: ActiveAcpTurn) => {
           const waiting = inTicketOrder(context.pendingPromptSteers).flatMap((steer) =>
-            steer.ticket === null ? [] : [{ steer, ticket: steer.ticket }],
+            steer.ticket === null
+              ? []
+              : [
+                  {
+                    steer,
+                    ticket: steer.ticket,
+                    misplaced: steer.late || steer.passedBy.some(({ released }) => released),
+                  },
+                ],
           );
-          const tickets = context.steerBoundary?.order.recount(waiting.map(({ ticket }) => ticket));
+          const tickets = context.steerBoundary?.order.recount(waiting);
           for (const [index, { steer }] of waiting.entries()) {
             steer.ticket = tickets?.[index] ?? null;
           }
         };
 
-        const takeBackPromptSteer = (context: ActiveAcpTurn, steer: PendingPromptSteer) => {
+        /** The agent did not read this steer. Returns whether it was shown as read. */
+        const withdrawTicket = (context: ActiveAcpTurn, steer: PendingPromptSteer) => {
+          const shownRead = steer.released;
           steer.ticket = null;
-          const idx = context.pendingPromptSteers.indexOf(steer);
-          if (idx === -1) return;
-          context.pendingPromptSteers.splice(idx, 1);
+          if (shownRead) {
+            steer.released = false;
+            steer.pendingEmitted = false;
+          }
           dropStrayTickets(context);
+          return shownRead;
+        };
+
+        const takeBackPromptSteer = (context: ActiveAcpTurn, steer: PendingPromptSteer) => {
+          const idx = context.pendingPromptSteers.indexOf(steer);
+          if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+          withdrawTicket(context, steer);
         };
 
         const releaseReadPromptSteers = Effect.fnUntraced(function* (
@@ -4763,6 +4787,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const ready = inTicketOrder(context.pendingPromptSteers.filter(isRead));
           const remaining = context.pendingPromptSteers.filter((steer) => !isRead(steer));
           context.pendingPromptSteers.splice(0, context.pendingPromptSteers.length, ...remaining);
+          for (const steer of ready) steer.released = true;
+          for (const steer of remaining) steer.passedBy.push(...ready);
           dropStrayTickets(context);
           if (ready.length === 0) return;
           const preSteerReplies = new Set(
@@ -4781,7 +4807,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.transcriptGrewAt = yield* Clock.currentTimeMillis;
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
-            steer.released = true;
             steer.preSteerReply = null;
             yield* emitSteerStatus(context, steer.messageId, "completed", true);
           }
@@ -13367,6 +13392,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           ? context.promptSentAt
                           : DateTime.toEpochMillis(turnInput.placedAt),
                       ticket: null,
+                      late: false,
+                      passedBy: [],
                       preSteerReply: null,
                       pendingEmitted: false,
                       released: false,
@@ -13420,7 +13447,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     return yield* runtime
                       .prompt(payload, {
-                        dispatching: Effect.sync(() => promptSteerSent(context, trackedSteer)),
+                        // Behind the reports that arrived before it and still wait for the permit.
+                        dispatching: runtimeCallbackPermit.withPermit(
+                          Effect.sync(() => promptSteerSent(context, trackedSteer)),
+                        ),
                         dispatched: attempt,
                         released: releasedForSteer,
                       })
@@ -13444,10 +13474,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             if (context.finalized) return;
                             takeBackPromptSteer(context, trackedSteer);
                             if (yield* Deferred.isDone(trackedSteer.dispatched)) {
-                              if (trackedSteer.released) {
-                                trackedSteer.released = false;
-                                trackedSteer.pendingEmitted = false;
-                              }
                               yield* emitPendingSteer(context, trackedSteer);
                             }
                           }),
@@ -13479,19 +13505,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                 ? runRuntimeCallbackAtGeneration(
                                     generation,
                                     Effect.gen(function* () {
-                                      trackedSteer.ticket = null;
-                                      dropStrayTickets(context);
+                                      const shownRead = withdrawTicket(context, trackedSteer);
                                       // Output from an earlier reply may have released this steer
                                       // while its rejected RPC was in flight: revert it to pending
                                       // so a retry or failed settlement still accounts for it.
-                                      if (
-                                        context.finalized ||
-                                        superseded() ||
-                                        !trackedSteer.released
-                                      )
-                                        return;
-                                      trackedSteer.released = false;
-                                      trackedSteer.pendingEmitted = false;
+                                      if (context.finalized || superseded() || !shownRead) return;
                                       if (!context.pendingPromptSteers.includes(trackedSteer)) {
                                         context.pendingPromptSteers.push(trackedSteer);
                                       }

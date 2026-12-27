@@ -1546,7 +1546,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 method: "session/prompt",
                 payload: requestPayload,
                 status: "started",
-              });
+              }).pipe(Effect.interruptible);
               return yield* Effect.gen(function* () {
                 const completed = yield* Deferred.make<void>();
                 const queued = yield* Deferred.make<void>();
@@ -1558,7 +1558,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     Effect.andThen(Deferred.succeed(completed, undefined)),
                   );
                 });
-                yield* promptOptions?.dispatching ?? Effect.void;
+                yield* Effect.interruptible(promptOptions?.dispatching ?? Effect.void);
                 const fiber = yield* runStartedRequest(
                   "session/prompt",
                   requestPayload,
