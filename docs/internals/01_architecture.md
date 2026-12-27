@@ -108,8 +108,8 @@ The screen shows an agent's messages in the order the agent has them: what it ha
 wrote something stands above that, and messages that it has not read stand last. Hiding items keeps
 that order. A message whose read time nobody can tell stays where it came: below what was on the
 screen when it was sent, above everything written later. It moves last instead if something may
-stand between its place and the moment when it went to the agent, or if an earlier message has moved
-below it, so messages always keep their send order.
+stand between its place and the moment when it went to the agent, if an earlier message has moved
+below it, or if another unread message must move, so messages always keep their send order.
 
 Some agents report when they read a message. Antigravity does not, so
 [`packages/transcript-order`](../../packages/transcript-order/src/index.ts) works it out from the
@@ -120,8 +120,9 @@ place matters only until then. The
 [proofs](../../packages/transcript-order/rattle/transcript/proofs) cover every sequence of reports,
 also untrue ones, and every stored place, for these rules: everything is shown once and in order, no
 message waits longer than to the end of the next step, a new message has to wait exactly when output
-that came right after it would not have read it, a message that is not late stays at the end of a
-prompt unless an earlier one moved, a late one goes last, and messages keep their send order.
+that came right after it would not have read it, unread messages stay at the end of a prompt unless
+one of them is late or an earlier one moved, and then all of them go last, and messages keep their
+send order.
 That the screen equals the agent's own transcript needs true reports as well.
 
 The proof assumes these facts from outside our code:

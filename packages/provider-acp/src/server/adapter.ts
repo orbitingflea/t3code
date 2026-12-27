@@ -4697,6 +4697,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
         ) {
           const moves = context.steerBoundary?.order.settled(true) ?? false;
+          if (moves) context.transcriptGrewAt = yield* Clock.currentTimeMillis;
           for (const steer of inTicketOrder(context.pendingPromptSteers.splice(0))) {
             const everDispatched = yield* Deferred.isDone(steer.dispatched);
             if (settledStatus === "completed" && steer.ticket !== null && !steer.receipt.unread) {
@@ -4725,8 +4726,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const promptSteerSent = (context: ActiveAcpTurn, steer: PendingPromptSteer) => {
           const boundary = context.steerBoundary;
           if (boundary === undefined) return;
-          const late = steer.placedAt < context.transcriptGrewAt;
-          context.transcriptGrewAt = Math.max(context.transcriptGrewAt, steer.placedAt);
+          const late = steer.placedAt <= context.transcriptGrewAt;
+          // One less, so that a steer that is sent again is not late because of itself.
+          context.transcriptGrewAt = Math.max(context.transcriptGrewAt, steer.placedAt - 1);
           if (boundary.onSteerSent({ late }) === "finalize_prior_reply") {
             promoteDeferredPromptSteers(context, [steer]);
           }

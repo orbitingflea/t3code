@@ -3132,16 +3132,16 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const agy = yield* openSteerHarness(stop ? undefined : () => Effect.succeed(false));
         const steerId = MessageId.make(`message-antigravity-${stop ? "stop" : "settle"}-steer`);
         const turn = yield* agy.thread.startTurn("prompt 1");
-        const placedAt = yield* DateTime.now;
-        if (placedEarly) yield* TestClock.adjust("1 second");
+        const beforeOutput = yield* DateTime.now;
         yield* agy.send(u.thought("Thinking."));
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
           (e) => e.turnItem.type === "reasoning",
         );
+        yield* TestClock.adjust("1 millis");
         yield* turn.steer(stop ? "Stop before reading this" : "Keep it brief", {
           messageId: steerId,
-          placedAt,
+          placedAt: placedEarly ? beforeOutput : yield* DateTime.now,
         });
         if (stop) {
           const stopFiber = yield* turn
