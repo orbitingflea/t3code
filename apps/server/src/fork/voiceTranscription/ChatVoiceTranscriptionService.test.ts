@@ -1938,6 +1938,36 @@ const waitForRunStatus = (
     return Option.getOrThrow(yield* Fiber.join(stream));
   });
 
+/** Another thread's turn in the same checkout ends only while no turn holds that workspace. */
+const runSiblingTurn = Effect.fn("voiceTranscriptionTest.runSiblingTurn")(function* (
+  projectId: ProjectId,
+  name: string,
+  turns: Queue.Queue<ProviderAdapter.ProviderAdapterTurnInput>,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const threadId = ThreadId.make(`thread-sibling-${name}`);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`cmd:sibling-create-${name}`),
+    threadId,
+    projectId,
+    title: "Sibling",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const run = yield* dispatchPrompt(threadId, `sibling-${name}`, name);
+  yield* worker.drain();
+  yield* waitForRunStatus(threadId, run.id, ({ status }) => status === "completed");
+  yield* worker.drain();
+  assert.strictEqual((yield* Queue.take(turns)).message.text, name);
+});
+
 const dispatchPrompt = Effect.fn("voiceTranscriptionTest.dispatchPrompt")(function* (
   threadId: ThreadId,
   name: string,
@@ -2508,13 +2538,14 @@ it.effect(
           const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
           const run = runs[0]!;
           const drainFiber = yield* worker.drain().pipe(Effect.forkChild);
-          let seconds = 0;
-          while (drainFiber.pollUnsafe() === undefined) {
+          yield* runSiblingTurn(projectId, suffix, nonAudioTurns);
+          yield* TestClock.adjust("14 minutes");
+          assert.isUndefined(drainFiber.pollUnsafe());
+          yield* TestClock.adjust("1 minute");
+          for (let second = 0; second < 60 && drainFiber.pollUnsafe() === undefined; second += 1) {
             yield* TestClock.adjust("1 second");
-            seconds += 1;
           }
-          assert.isAtLeast(seconds, 15 * 60);
-          assert.isBelow(seconds, 2 * 15 * 60);
+          yield* Fiber.join(drainFiber);
           const failedRun = yield* waitForRunStatus(
             threadId,
             run.id,
@@ -3204,7 +3235,6 @@ it.effect("releases the workspace for each recording retried while its turn wait
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-retry-in-wait-" });
     const projectId = ProjectId.make("project-voice-retry-in-wait");
     const threadId = ThreadId.make("thread-voice-retry-in-wait");
-    const siblingThreadId = ThreadId.make("thread-voice-retry-in-wait-sibling");
     const failedClips = [
       makeVoiceAttachment("thread-voice-retry-in-wait-clip-1"),
       makeVoiceAttachment("thread-voice-retry-in-wait-clip-2"),
@@ -3249,23 +3279,8 @@ it.effect("releases the workspace for each recording retried while its turn wait
       yield* Effect.forEach([...failedClips, pendingClip], writeVoiceAttachmentFile, {
         discard: true,
       });
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("cmd:retry-in-wait-sibling"),
-        threadId: siblingThreadId,
-        projectId,
-        title: "Sibling",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
 
       const failed: Array<OrchestrationV2Run> = [];
       for (const [index, clip] of failedClips.entries()) {
@@ -3287,12 +3302,7 @@ it.effect("releases the workspace for each recording retried while its turn wait
       const drain = yield* worker.drain().pipe(Effect.forkChild);
       for (const [index, { started, done }] of transcriptions.entries()) {
         yield* Deferred.await(started);
-        const name = `sibling-${index}`;
-        const sibling = yield* dispatchPrompt(siblingThreadId, `retry-in-wait-${name}`, name);
-        yield* worker.drain();
-        yield* waitForRunStatus(siblingThreadId, sibling.id, (run) => run.status === "completed");
-        yield* worker.drain();
-        assert.strictEqual((yield* Queue.take(nonAudioTurns)).message.text, name);
+        yield* runSiblingTurn(projectId, `retry-in-wait-${index}`, nonAudioTurns);
         const next = failed.pop();
         if (next !== undefined) {
           yield* chatVoice.retryMessage({ threadId, messageId: next.userMessageId });

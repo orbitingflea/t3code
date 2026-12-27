@@ -82,7 +82,7 @@ interface VoiceTranscriptWait {
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly isActive?: Effect.Effect<boolean> | undefined;
-  /** By attachment, the last transcription attempt that a wait gave up on. */
+  /** By recording, the last transcription attempt that a wait gave up on. */
   readonly expired?: ExpiredVoiceAttempts | undefined;
 }
 
@@ -93,6 +93,9 @@ interface VoiceAttempt {
   readonly attachmentId: string;
   readonly updatedAt: string;
 }
+
+/** An edited or resent message can hold the same attachment as another one. */
+const recordingKey = (messageId: MessageId, attachmentId: string) => `${messageId}:${attachmentId}`;
 
 /** The messages holding the earlier parts of the utterance that this message continues. */
 function precedingVoiceMessageIds(
@@ -112,7 +115,7 @@ const voiceClips = (
     ? [{ clip: voiceClip(undefined), from: 0 }]
     : message.attachments.filter(isChatVoiceAttachment).map(({ id }) => ({
         clip: voiceClip(message.voiceTranscripts?.[id]),
-        from: (expired?.get(id) ?? -1) + 1,
+        from: (expired?.get(recordingKey(message.id, id)) ?? -1) + 1,
       }));
 
 function voiceTranscriptError(message: OrchestrationV2ConversationMessage): string | null {
@@ -246,7 +249,7 @@ const readUtteranceMessages = Effect.fn("VoiceTurnDelivery.readUtteranceMessages
       return voice !== null && voice.utteranceId === utteranceId;
     }),
   );
-  return { messages, own, precedingMessages };
+  return { own, precedingMessages };
 });
 
 const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscripts")(function* (
@@ -261,7 +264,7 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
   if (utterance === null) {
     return { _tag: "failed" as const, error: "Voice message is no longer available." };
   }
-  const { messages, own, precedingMessages } = utterance;
+  const { own, precedingMessages } = utterance;
   const runIds = precedingMessages.flatMap((message) =>
     message == null || message.runId === null ? [] : [message.runId],
   );
@@ -276,19 +279,20 @@ const inspectVoiceTranscripts = Effect.fn("VoiceTurnDelivery.inspectVoiceTranscr
     };
   }
   // A part still in transcription resumes a failed turn once it completes, so all must settle first.
-  const verdict = startVerdict(
-    [...precedingMessages, own].flatMap((message) => voiceClips(message, input.expired)),
-  );
+  const parts = [...precedingMessages, own];
+  const verdict = startVerdict(parts.flatMap((message) => voiceClips(message, input.expired)));
   if (verdict === "waits") {
     return {
       _tag: "waiting" as const,
-      attempts: messages.flatMap((message) =>
-        message.attachments.filter(isChatVoiceAttachment).flatMap(({ id }): VoiceAttempt[] => {
-          const entry = message.voiceTranscripts?.[id];
-          return entry?.status === "pending"
-            ? [{ messageId: message.id, attachmentId: id, updatedAt: entry.updatedAt }]
-            : [];
-        }),
+      attempts: parts.flatMap((message) =>
+        message === undefined
+          ? []
+          : message.attachments.filter(isChatVoiceAttachment).flatMap(({ id }): VoiceAttempt[] => {
+              const entry = message.voiceTranscripts?.[id];
+              return entry?.status === "pending"
+                ? [{ messageId: message.id, attachmentId: id, updatedAt: entry.updatedAt }]
+                : [];
+            }),
       ),
     };
   }
@@ -328,7 +332,7 @@ const failTimedOutVoiceTranscripts = Effect.fn("VoiceTurnDelivery.failTimedOutVo
       .pipe(Effect.map((messages) => messages.get(messageId)));
     const store = Effect.gen(function* () {
       const snapshot = yield* readMessage;
-      if (snapshot === undefined) return true;
+      if (snapshot === undefined) return;
       const now = yield* DateTime.now;
       const voiceTranscripts = attempts.reduce(
         (transcripts, { attachmentId, updatedAt }) =>
@@ -341,7 +345,7 @@ const failTimedOutVoiceTranscripts = Effect.fn("VoiceTurnDelivery.failTimedOutVo
           }) ?? transcripts,
         snapshot.voiceTranscripts,
       );
-      if (voiceTranscripts === snapshot.voiceTranscripts) return true;
+      if (voiceTranscripts === snapshot.voiceTranscripts) return;
       const committed = yield* input.eventSink.write({
         onlyIf: readMessage.pipe(
           Effect.map(
@@ -371,11 +375,10 @@ const failTimedOutVoiceTranscripts = Effect.fn("VoiceTurnDelivery.failTimedOutVo
           },
         ],
       });
-      return committed.length > 0;
+      if (committed.length === 0) return yield* Effect.fail("The message kept changing.");
     });
     yield* store.pipe(
       Effect.retry(VOICE_STORE_RETRY),
-      Effect.repeat({ while: (stored) => !stored, times: 3 }),
       Effect.catch((cause) =>
         Effect.logWarning("Failed to store a voice transcription timeout", {
           threadId: input.threadId,
@@ -438,18 +441,14 @@ const awaitVoiceTranscripts = Effect.fn("VoiceTurnDelivery.awaitVoiceTranscripts
       Stream.runHead,
       Effect.orElseSucceed(() => Option.none()),
       Effect.timeoutOption(timeout),
+      Effect.map(Option.flatten),
     );
-    if (Option.isSome(settled)) {
-      return Option.getOrElse(settled.value, () => ({
-        _tag: "failed" as const,
-        error: "Voice transcription was interrupted.",
-      }));
-    }
+    if (Option.isSome(settled)) return settled.value;
     if (input.isActive !== undefined && !(yield* input.isActive)) {
       return { _tag: "cancelled" as const };
     }
-    for (const { attachmentId, updatedAt } of current.attempts) {
-      expired.set(attachmentId, voiceClip({ status: "pending", updatedAt }).at);
+    for (const { messageId: id, attachmentId, updatedAt } of current.attempts) {
+      expired.set(recordingKey(id, attachmentId), voiceClip({ status: "pending", updatedAt }).at);
     }
     yield* Effect.forEach(
       messageIds,

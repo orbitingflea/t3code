@@ -73,6 +73,7 @@ const workspaceFiles = [
   "packages/effect-acp/package.json",
   "packages/message-line/package.json",
   "packages/transcript-order/package.json",
+  "packages/voice-delivery/package.json",
   "packages/effect-codex-app-server/package.json",
   "scripts/package.json",
 ] as const;
