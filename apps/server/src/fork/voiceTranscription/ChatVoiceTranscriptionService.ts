@@ -237,6 +237,7 @@ const make = Effect.gen(function* () {
         { manualContinuationOfRunId: latestRun.id },
         latest.value,
       ),
+      transcribed: messageId,
       projectionStore: projections,
     }).pipe(Effect.orElseSucceed(() => []));
     if (

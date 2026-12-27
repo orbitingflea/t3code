@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use Bool, cond, eqb, false, ltb, not, true, ℕ, ◌&&◌, ◌+◌
 from Rattle.voice.types use
-    Answered, Clip, Completed, Dropped, Failed, Fails, Missing, Neither, Other, Outcome, Part, Pending, Ready, Run,
+    Answered, Cancelled, Clip, Completed, Dropped, Failed, Fails, Missing, Neither, Other, Outcome, Part, Pending, Ready, Run,
     Sends, Status, Unanswered, Unsent, Verdict, Waits
 
 abbrev pub MaxU64 : ℕ
@@ -24,12 +24,21 @@ failed c attempt now = cond (running c attempt) (record { status = Failed; at = 
 abbrev pub retried : Clip → ℕ → Clip
 retried c now = cond (settled c.status) c (record { status = Pending; at = later (c.at + 1) now })
 
+abbrev pub resumed : Clip → ℕ → ℕ → Clip
+resumed c asked now = elim c.status
+  [ Missing ↦ c | Pending ↦ c | Completed ↦ c
+  | Failed ↦ cond (ltb c.at asked) (record { status = Pending; at = later asked now }) c ]
+
 abbrev pub verdict : Clip → ℕ → Verdict
 verdict c from = elim c.status
   [ Missing ↦ Fails | Pending ↦ cond (ltb c.at from) Fails Waits | Completed ↦ Ready | Failed ↦ Fails ]
 
 abbrev pub both : Verdict → Verdict → Verdict
-both a b = elim a [ Ready ↦ b | Fails ↦ elim b [ Ready ↦ Fails | Fails ↦ Fails | Waits ↦ Waits ] | Waits ↦ Waits ]
+both a b = elim a
+  [ Ready ↦ b
+  | Fails ↦ elim b [ Ready ↦ Fails | Fails ↦ Fails | Waits ↦ Waits | Cancelled ↦ Cancelled ]
+  | Waits ↦ elim b [ Ready ↦ Waits | Fails ↦ Waits | Waits ↦ Waits | Cancelled ↦ Cancelled ]
+  | Cancelled ↦ Cancelled ]
 
 -- Whether a run of this session ended without its last message being sent.
 abbrev pub missed : Run → Bool

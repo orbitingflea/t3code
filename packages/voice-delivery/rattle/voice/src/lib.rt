@@ -60,11 +60,26 @@ pub fn retried(clip: Clip, now: u64) -> Clip
     }
 }
 
+/// A run that needs the recording was resumed at `asked`. Starts a new attempt if the last one had
+/// failed by then. A later failure is news to whoever resumed the run, so it stays.
+pub fn resumed(clip: Clip, asked: u64, now: u64) -> Clip
+    ensures { result ≡ specs.resumed clip asked now }
+{
+    match clip.status {
+        Status::Failed => {
+            if clip.at < asked { Clip { status: Status::Pending, at: later(asked, now) } } else { clip }
+        }
+        _ => clip,
+    }
+}
+
 #[derive(Clone, Copy, Drop)]
 pub enum Verdict {
     Ready,
     Fails,
     Waits,
+    /// The turn has ended, so nothing more may happen for it.
+    Cancelled,
 }
 
 /// What a start does about a recording that it needs. It has waited for the attempts
@@ -79,16 +94,20 @@ pub fn verdict(clip: Clip, from: u64) -> Verdict
     }
 }
 
-/// What a start does about two recordings.
+/// What a start does about two recordings, or two messages.
 pub fn both(a: Verdict, b: Verdict) -> Verdict
     ensures { result ≡ specs.both a b }
 {
     match a {
         Verdict::Ready => b,
-        Verdict::Waits => Verdict::Waits,
+        Verdict::Cancelled => Verdict::Cancelled,
+        Verdict::Waits => match b {
+            Verdict::Cancelled => Verdict::Cancelled,
+            _ => Verdict::Waits,
+        },
         Verdict::Fails => match b {
-            Verdict::Waits => Verdict::Waits,
-            _ => Verdict::Fails,
+            Verdict::Ready => Verdict::Fails,
+            _ => b,
         },
     }
 }
