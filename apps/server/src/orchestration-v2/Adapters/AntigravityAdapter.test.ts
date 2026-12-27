@@ -2533,8 +2533,31 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             driver: ProviderDriverKind.make("antigravity"),
             turnItem: steerItem,
           });
-          if (!read) for (const event of beforeSteer) yield* ingest(event);
-          for (const event of afterSteer) yield* ingest(event);
+          const later = MessageId.make("message-antigravity-still-waiting");
+          if (!read) {
+            for (const event of beforeSteer) yield* ingest(event);
+            yield* ingest({
+              type: "turn_item.updated",
+              driver: ProviderDriverKind.make("antigravity"),
+              turnItem: {
+                ...steerItem,
+                id: idAllocator.derive.userTurnItem({ messageId: later }),
+                messageId: later,
+              },
+            });
+          }
+          for (const event of afterSteer) {
+            yield* ingest(event);
+            if (!read && event.type === "steer.updated" && event.status === "pending") {
+              const snapshot = yield* projectionStore.getThreadSnapshot(agy.threadId);
+              const pending = snapshot.projection.turnItems
+                .toSorted((a, b) => a.ordinal - b.ordinal)
+                .flatMap((i) =>
+                  i.type === "user_message" && i.status === "pending" ? [i.messageId] : [],
+                );
+              assert.deepEqual(pending, [steerId, later]);
+            }
+          }
 
           const items = [
             ...(yield* projectionStore.getThreadSnapshot(agy.threadId)).projection.turnItems,

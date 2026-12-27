@@ -141,9 +141,10 @@ The proof assumes these facts from outside our code:
 The proof relies on T3 to interpret updates, report each dispatch, replay the surviving tickets
 in send order after a withdrawal, and show unread messages last. The ACP adapter puts a pending
 update in the provider event stream at dispatch, after earlier reports and before later output.
-The ingestor moves the placeholder to the end at that point, even if it was already pending.
-This preserves the dispatch position when storage falls behind. A return to pending after a
-refusal is not a dispatch. A retry establishes a new position when it goes out.
+The ingestor places the steer after earlier output, even if its placeholder was already pending.
+It moves any later pending steers with it in the same transaction. An interruption can requeue
+those steers in stored order before the next dispatch arrives. A refusal returns a steer to
+pending. A retry establishes a new position when it goes out.
 
 ## Voice delivery
 
