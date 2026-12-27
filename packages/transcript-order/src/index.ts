@@ -10,53 +10,45 @@ import { transcriptWasm } from "./transcriptWasm.generated.ts";
 export interface TranscriptOrder {
   /** Tells whether a step runs before the first report. Without it, one does. */
   readonly start: (running: boolean) => void;
-  /** A message was sent. Returns whether a step runs that began without it. */
-  readonly sent: () => boolean;
   /**
-   * A message that counts as read did not reach the agent and was sent again. Returns its new
-   * ticket.
+   * A message goes to the agent now. `late` says that something may stand below it already, because
+   * it got its place before. Returns whether a step runs that began without it.
    */
-  readonly resent: () => bigint;
+  readonly sent: (late: boolean) => boolean;
   /** The ticket of the message that was sent last. */
   readonly last: () => bigint;
   /** The last step announced a tool call. */
   readonly called: () => void;
   /** The tools are done, or the agent goes on for another reason. */
   readonly began: () => void;
-  /** The running step wrote something. Returns whether that made messages read. */
+  /**
+   * The running step wrote something. Returns whether that made messages read. Those leave their
+   * places and go below everything else, in ticket order.
+   */
   readonly wrote: () => boolean;
-  /** The running step ended. Returns whether that made messages read. */
+  /** The running step ended. Reads messages as `wrote` does. */
   readonly ended: () => boolean;
   readonly isRead: (ticket: bigint) => boolean;
   readonly unread: () => boolean;
-  /** Whether the messages that the last report made read must move below everything else. */
-  readonly moves: () => boolean;
   /**
    * Messages that are not read by now count as read, because the prompt is over or they were taken
-   * back. Returns whether they must move below everything else, because an earlier one did.
+   * back. Returns whether they must go below everything else, in ticket order, because one of them
+   * may not stand where it was sent.
    */
   readonly settled: (promptOver: boolean) => boolean;
   readonly phase: () => "between" | "tools" | "step";
 }
 
-type Turn = readonly [
-  sent: bigint,
-  due: bigint,
-  read: bigint,
-  buried: bigint,
-  moved: bigint,
-  phase: number,
-];
+type Turn = readonly [sent: bigint, due: bigint, read: bigint, moved: bigint, phase: number];
 type Marked = readonly [...turn: Turn, mark: number];
 
 interface Core {
   readonly start: (running: number) => Turn;
-  readonly sent: (...turn: Turn) => Marked;
-  readonly resent: (...turn: Turn) => Marked;
+  readonly sent: (...turn: [...turn: Turn, late: number]) => Marked;
   readonly called: (...turn: Turn) => Turn;
   readonly began: (...turn: Turn) => Turn;
-  readonly wrote: (...turn: Turn) => Marked;
-  readonly ended: (...turn: Turn) => Marked;
+  readonly wrote: (...turn: Turn) => Turn;
+  readonly ended: (...turn: Turn) => Turn;
   readonly settled: (...turn: [...turn: Turn, over: number]) => Marked;
 }
 
@@ -70,30 +62,24 @@ function loadCore(): Core {
 }
 
 export function createTranscriptOrder(): TranscriptOrder {
-  const { start, sent, resent, called, began, wrote, ended, settled } = (core ??= loadCore());
+  const { start, sent, called, began, wrote, ended, settled } = (core ??= loadCore());
   let turn: Turn | undefined;
-  let moves = false;
   const now = () => (turn ??= start(1));
-  const last = () => now()[0] - 1n;
-  const mark = ([sentTickets, due, read, buried, moved, phase, marked]: Marked) => {
-    turn = [sentTickets, due, read, buried, moved, phase];
+  const mark = ([sentTickets, due, read, moved, phase, marked]: Marked) => {
+    turn = [sentTickets, due, read, moved, phase];
     return marked !== 0;
   };
   const reads = (report: Core["wrote"]) => {
     const [, , before] = now();
-    moves = mark(report(...now()));
-    return before < now()[2];
+    turn = report(...now());
+    return before < turn[2];
   };
   return {
     start: (running) => {
       turn ??= start(running ? 1 : 0);
     },
-    sent: () => mark(sent(...now())),
-    resent: () => {
-      mark(resent(...now()));
-      return last();
-    },
-    last,
+    sent: (late) => mark(sent(...now(), late ? 1 : 0)),
+    last: () => now()[0] - 1n,
     called: () => {
       turn = called(...now());
     },
@@ -104,8 +90,7 @@ export function createTranscriptOrder(): TranscriptOrder {
     ended: () => reads(ended),
     isRead: (ticket) => ticket < now()[2],
     unread: () => now()[2] < now()[0],
-    moves: () => moves,
     settled: (promptOver) => mark(settled(...now(), promptOver ? 1 : 0)),
-    phase: () => PHASES[now()[5]]!,
+    phase: () => PHASES[now()[4]]!,
   };
 }

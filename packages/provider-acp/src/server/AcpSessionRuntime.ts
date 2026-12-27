@@ -270,12 +270,14 @@ export class AcpSessionRuntime extends Context.Service<
     ) => Effect.Effect<EffectAcpSchema.DisableProviderResponse, EffectAcpErrors.AcpError>;
     readonly logout: Effect.Effect<EffectAcpSchema.LogoutResponse, EffectAcpErrors.AcpError>;
     /**
+     * options.dispatching runs just before the prompt goes on the wire, and must not wait.
      * options.dispatched settles when cancel can target this prompt. options.released lets the
      * next prompt go out while this one's response is still held; it still resolves this call.
      */
     readonly prompt: (
       payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
       options?: {
+        readonly dispatching?: Effect.Effect<void>;
         readonly dispatched?: Deferred.Deferred<void>;
         readonly released?: Deferred.Deferred<void>;
       },
@@ -1561,6 +1563,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                     Effect.andThen(Deferred.succeed(completed, undefined)),
                   );
                 });
+                yield* promptOptions?.dispatching ?? Effect.void;
                 const fiber = yield* runLoggedRequest(
                   "session/prompt",
                   requestPayload,

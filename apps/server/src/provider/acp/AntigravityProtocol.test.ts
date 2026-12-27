@@ -1235,6 +1235,12 @@ describe("Antigravity forwarded child tool updates", () => {
         promptSettled: false,
       });
 
+    const steeredDuring = () => {
+      const phase = boundary.order.phase();
+      boundary.onSteerSent({ late: false });
+      return phase;
+    };
+
     send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking..." } });
     send({ sessionUpdate: "usage_update", used: 100, size: 1000 });
     send({
@@ -1266,12 +1272,7 @@ describe("Antigravity forwarded child tool updates", () => {
       isKnownToolCall: true,
     });
     boundary.onReplyResumed?.(permRequest);
-    expect(
-      boundary.onSteerQueued({
-        previousPromptSettled: false,
-        hasAssistantReply: false,
-      }),
-    ).toBe("none");
+    expect(steeredDuring()).toBe("tools");
 
     expect(
       boundary.onSessionUpdate({
@@ -1312,12 +1313,7 @@ describe("Antigravity forwarded child tool updates", () => {
       kind: "execute",
       status: "completed",
     });
-    expect(
-      boundary.onSteerQueued({
-        previousPromptSettled: false,
-        hasAssistantReply: false,
-      }),
-    ).toBe("defer");
+    expect(steeredDuring()).toBe("step");
 
     expect(
       boundary.onSessionUpdate({
@@ -1347,17 +1343,10 @@ describe("Antigravity forwarded child tool updates", () => {
         promptSettled: false,
       }),
     ).toBe("none");
-    expect(
-      boundary.onSteerQueued({
-        previousPromptSettled: false,
-        hasAssistantReply: false,
-      }),
-    ).toBe("defer");
+    expect(steeredDuring()).toBe("step");
     boundary.onUserInputRequest?.();
     boundary.onReplyResumed?.();
-    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
-      "defer",
-    );
+    expect(steeredDuring()).toBe("step");
     boundary.onPermissionRequest?.({
       request: {
         sessionId,
@@ -1371,16 +1360,12 @@ describe("Antigravity forwarded child tool updates", () => {
       entries: [{ content: "Next tool", priority: "medium", status: "in_progress" }],
     };
     send(plan);
-    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
-      "none",
-    );
+    expect(steeredDuring()).toBe("tools");
     send(
       { sessionUpdate: "tool_call_update", toolCallId: "call_after_plan", status: "completed" },
       true,
     );
-    expect(boundary.onSteerQueued({ previousPromptSettled: false, hasAssistantReply: false })).toBe(
-      "defer",
-    );
+    expect(steeredDuring()).toBe("step");
     // The same step may still call update_steps, so the next step has read the steer.
     send(plan);
     send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Read it." } });

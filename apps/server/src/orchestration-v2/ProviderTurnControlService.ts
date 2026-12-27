@@ -492,6 +492,7 @@ export const layer: Layer.Layer<
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(appContext.length === 0 ? {} : { appContext }),
+              placedAt: message.createdAt,
               message: {
                 messageId: message.id,
                 text: (() => {

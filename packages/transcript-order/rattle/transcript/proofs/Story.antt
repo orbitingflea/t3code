@@ -2,12 +2,14 @@
 -- about when a step begins.
 from Prim.Native.Nat use suc, zero
 from Rattle.transcript.crate.proofs.Facts use
-    Item, all-placed, keep, keep-append, message, messages, messages-split, not, one-more, out, placed, waiting
+    Item, all-placed, is_read, keep, keep-append, message, messages, messages-split, not, one-more, out, placed, put-dropped,
+    waiting
 from Rattle.transcript.crate.proofs.Screens use
-    Report, Screen, Sound, after, all-there, begins, calls, display, ends, reading, reads, run, says, writes, written
-from Rattle.transcript.specs use busy, due, moves, sent, start
+    Lined, Report, Screen, Sound, after, begins, calls, display, ends, reading, run, said, says, sinks, sinks-rest, sunk,
+    waiting-half, waiting-twice, writes, written
+from Rattle.transcript.specs use busy, due, sent, start
 from Rattle.transcript.types use Between, Phase, Step, Tools, Turn
-from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, [], cond, false, ltb, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from std.List use append-nil, append_assoc
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
@@ -33,16 +35,21 @@ none-new a l =
   let nothing : [] ≡ messages a (a - a) = ap (messages a) (sym none) in
   sym (append-nil l) ∙ ap (λ m. l ++ m) (nothing ∙ sym (append-nil (messages a (a - a))))
 
+-- A new message waits, wherever it stands.
+said-dropped : (p : Item → Bool) (late : Bool) (n : ℕ) (x : Item) (log : List Item) → p x ≡ false
+    → keep p (said late n x log) ≡ keep p log
+said-dropped p true n x log gone = put-dropped p n x log gone
+said-dropped p false n x log gone =
+  keep-append p log [ x ] ∙ ap (λ way. keep p log ++ cond way [ x ] []) gone ∙ append-nil (keep p log)
+
 -- Each report adds to the end of what stands in its place: first what it makes read, then what
--- it writes.
+-- it writes. That holds wherever the messages got their places.
 pub adds : (s : Screen) → Sound s → (report : Report)
     → placed (after s report).turn.read (after s report).log
       ≡ placed s.turn.read s.log ++ (newly s report ++ written report)
-adds s sound says =
+adds s sound (says late n) =
   let old : ltb s.turn.sent s.turn.read ≡ false = grind (sound.known, sound.sent) in
-  keep-append _ s.log [ message s.turn.sent ]
-    ∙ ap (λ way. placed s.turn.read s.log ++ cond way [ message s.turn.sent ] []) old
-    ∙ append-nil (placed s.turn.read s.log)
+  said-dropped (is_read s.turn.read) late n (message s.turn.sent) s.log old
     ∙ none-new s.turn.read (placed s.turn.read s.log)
 adds s sound (calls i) =
   let none : s.turn.read - s.turn.read ≡ 0 = omega in
@@ -50,91 +57,88 @@ adds s sound (calls i) =
     ∙ ap (λ n. placed s.turn.read s.log ++ (messages s.turn.read n ++ [ out i ])) (sym none)
 adds s sound begins = none-new s.turn.read (placed s.turn.read s.log)
 adds s sound (writes i) =
-  let read = (reads s.turn.read (due s.turn) s.turn.sent s.turn.buried s.log (due-known sound) (due-sent sound) sound.waits sound.free).0 in
   keep-append _ (reading s.turn (after s (writes i)).turn s.log) [ out i ]
-    ∙ ap (λ l. l ++ [ out i ]) read
+    ∙ ap (λ l. l ++ [ out i ]) (sinks s.turn.read (due s.turn) s.log (due-known sound))
     ∙ append_assoc (placed s.turn.read s.log) (newly s (writes i)) [ out i ]
 adds s sound ends =
-  let read = (reads s.turn.read (due s.turn) s.turn.sent s.turn.buried s.log (due-known sound) (due-sent sound) sound.waits sound.free).0 in
-  read ∙ ap (λ l. placed s.turn.read s.log ++ l) (sym (append-nil (newly s ends)))
+  sinks s.turn.read (due s.turn) s.log (due-known sound)
+    ∙ ap (λ l. placed s.turn.read s.log ++ l) (sym (append-nil (newly s ends)))
 
-waits-after : (s : Screen) → Sound s → (report : Report)
-    → let next = after s report in
-      waiting next.turn.read next.log ≡ messages next.turn.read (next.turn.sent - next.turn.read)
-waits-after s sound says =
-  let old : ltb s.turn.sent s.turn.read ≡ false = grind (sound.known, sound.sent) in
-  keep-append _ s.log [ message s.turn.sent ]
-    ∙ ap (λ way. waiting s.turn.read s.log ++ cond (cond way false true) [ message s.turn.sent ] []) old
-    ∙ ap (λ l. l ++ [ message s.turn.sent ]) sound.waits
-    ∙ one-more s.turn.read s.turn.sent (omega (sound.known, sound.sent))
-waits-after s sound (calls i) = keep-append _ s.log [ out i ] ∙ append-nil (waiting s.turn.read s.log) ∙ sound.waits
-waits-after s sound begins = sound.waits
-waits-after s sound (writes i) =
-  let read = (reads s.turn.read (due s.turn) s.turn.sent s.turn.buried s.log (due-known sound) (due-sent sound) sound.waits sound.free).1 in
-  keep-append _ (reading s.turn (after s (writes i)).turn s.log) [ out i ] ∙ append-nil _ ∙ read
-waits-after s sound ends =
-  (reads s.turn.read (due s.turn) s.turn.sent s.turn.buried s.log (due-known sound) (due-sent sound) sound.waits sound.free).1
-
--- With nothing unread, every message stands in its place.
-settled : (read sent : ℕ) (log : List Item) → sent ≤ read → waiting read log ≡ messages read (sent - read)
-    → log ≡ placed read log ++ messages read (sent - read)
-settled read sent log all waits =
-  let none : sent - read ≡ 0 = omega in
-  all-there read log (waits ∙ ap (messages read) none)
-    ∙ sym (append-nil (placed read log))
-    ∙ ap (λ n. placed read log ++ messages read n) (sym none)
+-- A message that was sent is not sent again.
+pub reads-issued : (a b c : ℕ) (log : List Item) → a ≤ b → b ≤ c → waiting c log ≡ [] → waiting c (sunk a b log) ≡ []
+reads-issued a b c log low high issued =
+  sym (waiting-twice b c (sunk a b log) high) ∙ ap (waiting c) (sinks-rest a b log low)
+    ∙ waiting-twice b c (waiting a log) high ∙ waiting-twice a c log (omega (low, high)) ∙ issued
 
 pub stays-sound : (s : Screen) → Sound s → (report : Report) → Sound (after s report)
-stays-sound s sound says = record {
+stays-sound s sound (says late n) = record {
   known = sent-known s.turn sound.known (omega (sound.known, sound.sent));
   sent = sent-sent s.turn sound.sent;
-  under = omega sound.under;
-  waits = waits-after s sound says;
-  free = λ shallow.
-    ap (λ l. l ++ [ message s.turn.sent ]) (sound.free shallow)
-      ∙ append_assoc (placed s.turn.read s.log) (messages s.turn.read (s.turn.sent - s.turn.read)) [ message s.turn.sent ]
-      ∙ ap (λ l. placed s.turn.read s.log ++ l) (one-more s.turn.read s.turn.sent (omega (sound.known, sound.sent)))
-      ∙ ap (λ l. l ++ messages s.turn.read (s.turn.sent + 1 - s.turn.read)) (sym placed-says);
+  issued =
+    let new : ltb s.turn.sent (s.turn.sent + 1) ≡ true = grind in
+    said-dropped (λ x. not (is_read (s.turn.sent + 1) x)) late n (message s.turn.sent) s.log (ap not new)
+      ∙ sym (waiting-twice s.turn.sent (s.turn.sent + 1) s.log omega)
+      ∙ ap (waiting (s.turn.sent + 1)) sound.issued;
 }
   where
-    placed-says : placed s.turn.read (s.log ++ [ message s.turn.sent ]) ≡ placed s.turn.read s.log
-    placed-says =
-      let old : ltb s.turn.sent s.turn.read ≡ false = grind (sound.known, sound.sent) in
-      keep-append _ s.log [ message s.turn.sent ]
-        ∙ ap (λ way. placed s.turn.read s.log ++ cond way [ message s.turn.sent ] []) old
-        ∙ append-nil (placed s.turn.read s.log)
-    sent-known : (t : Turn) → t.read ≤ t.due → t.read ≤ t.sent → t.read ≤ (after (record { turn = t; log = [] }) says).turn.due
+    sent-known : (t : Turn) → t.read ≤ t.due → t.read ≤ t.sent → t.read ≤ (sent t late).due
     sent-known t known sent = grind_qf
-    sent-sent : (t : Turn) → t.due ≤ t.sent → (after (record { turn = t; log = [] }) says).turn.due ≤ t.sent + 1
+    sent-sent : (t : Turn) → t.due ≤ t.sent → (sent t late).due ≤ t.sent + 1
     sent-sent t sent = grind_qf
 stays-sound s sound (calls i) = record {
   known = sound.known;
   sent = sound.sent;
-  under = omega;
-  waits = waits-after s sound (calls i);
-  free = λ all. settled s.turn.read s.turn.sent (s.log ++ [ out i ]) all (waits-after s sound (calls i));
+  issued = keep-append _ s.log [ out i ] ∙ append-nil (waiting s.turn.sent s.log) ∙ sound.issued;
 }
-stays-sound s sound begins = record {
-  known = due-known sound;
-  sent = due-sent sound;
-  under = sound.under;
-  waits = sound.waits;
-  free = sound.free;
-}
+stays-sound s sound begins = record { known = due-known sound; sent = due-sent sound; issued = sound.issued; }
 stays-sound s sound (writes i) = record {
   known = omega;
   sent = due-sent sound;
-  under = omega;
-  waits = waits-after s sound (writes i);
-  free = λ all. settled (due s.turn) s.turn.sent (after s (writes i)).log all (waits-after s sound (writes i));
+  issued =
+    keep-append _ (sunk s.turn.read (due s.turn) s.log) [ out i ] ∙ append-nil _
+      ∙ reads-issued s.turn.read (due s.turn) s.turn.sent s.log (due-known sound) (due-sent sound) sound.issued;
 }
 stays-sound s sound ends = record {
   known = due-sent sound;
   sent = omega;
-  under = omega;
-  waits = waits-after s sound ends;
-  free = λ all. settled (due s.turn) s.turn.sent (after s ends).log all (waits-after s sound ends);
+  issued = reads-issued s.turn.read (due s.turn) s.turn.sent s.log (due-known sound) (due-sent sound) sound.issued;
 }
+
+-- A new message does not stand above one that waits.
+abbrev pub InLine : Screen → Report → Type 0
+InLine s (says late n) =
+  waiting s.turn.read (said late n (message s.turn.sent) s.log) ≡ waiting s.turn.read s.log ++ [ message s.turn.sent ]
+InLine _ (calls _) = ⊤
+InLine _ begins = ⊤
+InLine _ (writes _) = ⊤
+InLine _ ends = ⊤
+
+pub last-in-line : (s : Screen) → Sound s → (n : ℕ) → InLine s (says false n)
+last-in-line s sound n =
+  let old : ltb s.turn.sent s.turn.read ≡ false = grind (sound.known, sound.sent) in
+  keep-append _ s.log [ message s.turn.sent ]
+    ∙ ap (λ way. waiting s.turn.read s.log ++ cond (not way) [ message s.turn.sent ] []) old
+
+reads-lined : (s : Screen) → Sound s → Lined s
+    → waiting (due s.turn) (sunk s.turn.read (due s.turn) s.log) ≡ messages (due s.turn) (s.turn.sent - due s.turn)
+reads-lined s sound lined =
+  sinks-rest s.turn.read (due s.turn) s.log (due-known sound)
+    ∙ ap (waiting (due s.turn)) lined
+    ∙ waiting-half s.turn.read (due s.turn) s.turn.sent (due-known sound) (due-sent sound)
+
+pub stays-lined : (s : Screen) → Sound s → Lined s → (report : Report) → InLine s report → Lined (after s report)
+stays-lined s sound lined (says late n) fits =
+  fits ∙ ap (λ l. l ++ [ message s.turn.sent ]) lined
+    ∙ one-more s.turn.read s.turn.sent (omega (sound.known, sound.sent))
+stays-lined s sound lined (calls i) _ = keep-append _ s.log [ out i ] ∙ append-nil (waiting s.turn.read s.log) ∙ lined
+stays-lined s sound lined begins _ = lined
+stays-lined s sound lined (writes i) _ =
+  keep-append _ (sunk s.turn.read (due s.turn) s.log) [ out i ] ∙ append-nil _ ∙ reads-lined s sound lined
+stays-lined s sound lined ends _ = reads-lined s sound lined
+
+abbrev pub AllInLine : Screen → List Report → Type 0
+AllInLine _ [] = ⊤
+AllInLine s (report ∷ reports) = InLine s report × AllInLine (after s report) reports
 
 pub always-sound : (s : Screen) → Sound s → (reports : List Report) → Sound (run s reports)
 always-sound s sound [] = sound
@@ -173,12 +177,14 @@ pub opening-sound : (running : Bool) (before : List ℕ) → Sound (opening runn
 opening-sound running before = record {
   known = omega;
   sent = omega;
-  under = omega;
-  waits = no-waiting 0 before;
-  free = λ _. sym (outs-placed 0 before) ∙ sym (append-nil (placed 0 (outs before)));
+  issued = no-waiting 0 before;
 }
 
--- 2. Every message and everything written is on the screen once, in the order of the reports.
+pub opening-lined : (running : Bool) (before : List ℕ) → Lined (opening running before)
+opening-lined running before = no-waiting 0 before
+
+-- 2. Every message and everything written is on the screen once, in the order of the reports. That
+-- holds if no message got a place above one that waited, and for the rest of the screen always.
 abbrev pub is-message : Item → Bool
 is-message (out _) = false
 is-message (message _) = true
@@ -200,21 +206,21 @@ all-written [] = []
 all-written (report ∷ reports) = written report ++ all-written reports
 
 pub written-outs : (report : Report) → keep is-out (written report) ≡ written report
-written-outs says = refl
+written-outs (says _ _) = refl
 written-outs (calls _) = refl
 written-outs begins = refl
 written-outs (writes _) = refl
 written-outs ends = refl
 
 written-silent : (report : Report) → keep is-message (written report) ≡ []
-written-silent says = refl
+written-silent (says _ _) = refl
 written-silent (calls _) = refl
 written-silent begins = refl
 written-silent (writes _) = refl
 written-silent ends = refl
 
-read-grows : (s : Screen) → Sound s → (report : Report) → s.turn.read ≤ (after s report).turn.read
-read-grows s sound says = omega
+pub read-grows : (s : Screen) → Sound s → (report : Report) → s.turn.read ≤ (after s report).turn.read
+read-grows s sound (says _ _) = omega
 read-grows s sound (calls _) = omega
 read-grows s sound begins = omega
 read-grows s sound (writes _) = due-known sound
@@ -240,15 +246,15 @@ order-stays s sound order report =
     ∙ sym (messages-split 0 s.turn.read ((after s report).turn.read - s.turn.read))
     ∙ ap (messages 0) count
 
-pub messages-in-order : (s : Screen) → Sound s
+pub messages-in-order : (s : Screen) → Sound s → Lined s
     → keep is-message (placed s.turn.read s.log) ≡ messages 0 s.turn.read
-    → (reports : List Report)
+    → (reports : List Report) → AllInLine s reports
     → keep is-message (display (run s reports)) ≡ messages 0 (run s reports).turn.sent
-messages-in-order s sound order [] =
+messages-in-order s sound lined order [] _ =
   let count : s.turn.sent ≡ s.turn.read + (s.turn.sent - s.turn.read) = omega (sound.known, sound.sent) in
   keep-append is-message (placed s.turn.read s.log) (waiting s.turn.read s.log)
     ∙ ap (λ l. l ++ keep is-message (waiting s.turn.read s.log)) order
-    ∙ ap (λ l. messages 0 s.turn.read ++ l) (ap (keep is-message) sound.waits ∙ only-messages s.turn.read (s.turn.sent - s.turn.read))
+    ∙ ap (λ l. messages 0 s.turn.read ++ l) (ap (keep is-message) lined ∙ only-messages s.turn.read (s.turn.sent - s.turn.read))
     ∙ sym (messages-split 0 s.turn.read (s.turn.sent - s.turn.read) ∙ same)
     ∙ ap (messages 0) (sym count)
   where
@@ -257,15 +263,20 @@ messages-in-order s sound order [] =
     same =
       let from : 0 + s.turn.read ≡ s.turn.read = omega in
       ap (λ a. messages 0 s.turn.read ++ messages a (s.turn.sent - s.turn.read)) from
-messages-in-order s sound order (report ∷ reports) =
-  messages-in-order (after s report) (stays-sound s sound report) (order-stays s sound order report) reports
+messages-in-order s sound lined order (report ∷ reports) fits =
+  messages-in-order (after s report) (stays-sound s sound report) (stays-lined s sound lined report fits.0)
+    (order-stays s sound order report) reports fits.1
+
+waiting-silent : (read : ℕ) (log : List Item) → keep is-out (waiting read log) ≡ []
+waiting-silent read [] = refl
+waiting-silent read (out _ ∷ log) = waiting-silent read log
+waiting-silent read (message t ∷ log) = grind (waiting-silent read log)
 
 pub writing-in-order : (s : Screen) → Sound s → (reports : List Report)
     → keep is-out (display (run s reports)) ≡ keep is-out (placed s.turn.read s.log) ++ all-written reports
 writing-in-order s sound [] =
   keep-append is-out (placed s.turn.read s.log) (waiting s.turn.read s.log)
-    ∙ ap (λ l. keep is-out (placed s.turn.read s.log) ++ l)
-      (ap (keep is-out) sound.waits ∙ no-outs s.turn.read (s.turn.sent - s.turn.read))
+    ∙ ap (λ l. keep is-out (placed s.turn.read s.log) ++ l) (waiting-silent s.turn.read s.log)
 writing-in-order s sound (report ∷ reports) =
   writing-in-order (after s report) (stays-sound s sound report) reports
     ∙ ap (λ l. l ++ all-written reports)
@@ -285,9 +296,9 @@ read-stays s sound (report ∷ reports) =
   omega (read-grows s sound report, read-stays (after s report) (stays-sound s sound report) reports)
 
 due-grows : (s : Screen) → Sound s → (report : Report) → due s.turn ≤ due (after s report).turn
-due-grows s sound says = by_phase s.turn sound.sent
+due-grows s sound (says late _) = by_phase s.turn sound.sent
   where
-    by_phase : (t : Turn) → t.due ≤ t.sent → due t ≤ due (after (record { turn = t; log = [] }) says).turn
+    by_phase : (t : Turn) → t.due ≤ t.sent → due t ≤ due (sent t late)
     by_phase t known = grind_qf
 due-grows s sound (calls _) = due-sent sound
 due-grows s sound begins = omega
@@ -304,9 +315,9 @@ pub no-long-wait : (s : Screen) → Sound s → (reports : List Report)
 no-long-wait s sound reports = due-stays (after s ends) (stays-sound s sound ends) reports
 
 -- 7. Whether a new message has to wait tells if the next thing that the agent writes has read it.
-pub waits-right : (s : Screen) → Sound s → (i : ℕ)
-    → ltb s.turn.sent (after (after s says) (writes i)).turn.read ≡ not (busy s.turn)
-waits-right s sound i = by_phase s.turn sound.sent
+pub waits-right : (s : Screen) → Sound s → (late : Bool) (n i : ℕ)
+    → ltb s.turn.sent (after (after s (says late n)) (writes i)).turn.read ≡ not (busy s.turn)
+waits-right s sound late n i = by_phase s.turn sound.sent
   where
-    by_phase : (t : Turn) → t.due ≤ t.sent → ltb t.sent (due (sent t)) ≡ not (busy t)
+    by_phase : (t : Turn) → t.due ≤ t.sent → ltb t.sent (due (sent t late)) ≡ not (busy t)
     by_phase t known = grind_qf

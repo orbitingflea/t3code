@@ -37,6 +37,17 @@ pub keep-append : (p : Item → Bool) (a b : List Item) → keep p (a ++ b) ≡ 
 keep-append p [] b = refl
 keep-append p (x ∷ a) b = grind (keep-append p a b)
 
+-- `x` below the first `n` items.
+abbrev pub put : ℕ → Item → List Item → List Item
+put zero x l = x ∷ l
+put (suc n) x [] = [ x ]
+put (suc n) x (y ∷ l) = y ∷ put n x l
+
+pub put-dropped : (p : Item → Bool) (n : ℕ) (x : Item) (l : List Item) → p x ≡ false → keep p (put n x l) ≡ keep p l
+put-dropped p zero x l gone = grind
+put-dropped p (suc n) x [] gone = grind
+put-dropped p (suc n) x (y ∷ l) gone = grind (put-dropped p n x l gone)
+
 pub messages-split : (a m n : ℕ) → messages a (m + n) ≡ messages a m ++ messages (a + m) n
 messages-split a zero n =
   let from : a ≡ a + 0 = omega in
