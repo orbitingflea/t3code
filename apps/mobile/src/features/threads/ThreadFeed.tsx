@@ -1609,6 +1609,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
           props.readAloudId
             ? {
                 id: props.readAloudId,
+                environmentId: props.environmentId,
                 markdown: props.markdown,
                 readable: props.readAloudReadable ?? false,
               }
@@ -1655,7 +1656,12 @@ function AssistantMarkdownBlocks(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly models: ReturnType<typeof useModelMentions>;
   readonly readAloud?:
-    | { readonly id: string; readonly markdown: string; readonly readable: boolean }
+    | {
+        readonly id: string;
+        readonly environmentId?: EnvironmentId;
+        readonly markdown: string;
+        readonly readable: boolean;
+      }
     | undefined;
 }) {
   const m = useMessages();
@@ -2324,6 +2330,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           <ReadAloudButton
             id={readAloudId}
             text={renderedText}
+            environmentId={props.environmentId}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
             windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}

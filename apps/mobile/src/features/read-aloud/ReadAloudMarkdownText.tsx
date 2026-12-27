@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { readAloudShownText } from "@t3tools/shared/read-aloud";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
@@ -49,13 +50,14 @@ export function ReadAloudMarkdownText(
   props: SelectableMarkdownTextProps & {
     readonly readAloud: {
       readonly id: string;
+      readonly environmentId?: EnvironmentId;
       readonly markdown: string;
       readonly readable: boolean;
     };
   },
 ) {
   const { readAloud, ...markdownProps } = props;
-  const settings = useReadAloudSettings();
+  const settings = useReadAloudSettings(readAloud.environmentId);
   const highlight = useReadAloudHighlight(readAloud.id);
   const reading = useSyncExternalStore(readAloudController.subscribe, () =>
     readAloudController.isReading(readAloud.id),

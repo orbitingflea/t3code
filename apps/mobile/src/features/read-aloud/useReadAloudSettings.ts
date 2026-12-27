@@ -10,7 +10,7 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 /** The saved read-aloud settings, inheriting a server default while untouched. */
-export function useReadAloudSettings(preferredEnvironmentId?: EnvironmentId | null) {
+export function useReadAloudSettings(boundEnvironmentId?: EnvironmentId | null) {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const { environments } = useEnvironments();
   const stored = AsyncResult.isSuccess(preferences)
@@ -20,8 +20,9 @@ export function useReadAloudSettings(preferredEnvironmentId?: EnvironmentId | nu
     environments: environments.map((environment) => ({
       environmentId: environment.environmentId,
       defaultSpeechSynthesis: environment.serverConfig?.settings.defaultSpeechSynthesis,
+      connected: environment.connection?.phase === "connected",
     })),
-    preferredEnvironmentId,
+    boundEnvironmentId,
   });
   return resolveReadAloudSettings({ settings: stored, serverDefault });
 }

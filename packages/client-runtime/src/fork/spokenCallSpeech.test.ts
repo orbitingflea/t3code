@@ -166,25 +166,41 @@ describe("spokenCallSpeech", () => {
     expect(disabledReadAloud.model).toBe("gpt-realtime-2.1-mini");
   });
 
-  it("selects and resolves server default for regular Read Aloud while respecting explicit user opt-out", () => {
+  it("selects and resolves server default for regular Read Aloud while respecting isolation, connectivity, and explicit opt-out", () => {
     const env1 = EnvironmentId.make("env-1");
     const env2 = EnvironmentId.make("env-2");
+    const env3 = EnvironmentId.make("env-3");
+    const env2Default = {
+      provider: "openai-realtime" as const,
+      model: "gpt-realtime-2.1-mini",
+    };
+
+    // A bound environment with no default never falls back to another environment.
+    expect(
+      selectServerDefaultSpeechSynthesis({
+        environments: [
+          { environmentId: env1, defaultSpeechSynthesis: null, connected: true },
+          { environmentId: env2, defaultSpeechSynthesis: env2Default, connected: true },
+        ],
+        boundEnvironmentId: env1,
+      }),
+    ).toBeNull();
+
+    // Without a bound environment, disconnected servers are skipped.
     const picked = selectServerDefaultSpeechSynthesis({
       environments: [
-        { environmentId: env1, defaultSpeechSynthesis: null },
         {
-          environmentId: env2,
-          defaultSpeechSynthesis: {
-            provider: "openai-realtime",
-            model: "gpt-realtime-2.1-mini",
-          },
+          environmentId: env3,
+          defaultSpeechSynthesis: { provider: "google-chirp" },
+          connected: false,
         },
+        { environmentId: env1, defaultSpeechSynthesis: null, connected: true },
+        { environmentId: env2, defaultSpeechSynthesis: env2Default, connected: true },
       ],
-      preferredEnvironmentId: env1,
     });
     expect(picked).toEqual({
       environmentId: env2,
-      config: { provider: "openai-realtime", model: "gpt-realtime-2.1-mini" },
+      config: env2Default,
     });
 
     const resolved = resolveReadAloudSettings({
@@ -198,7 +214,7 @@ describe("spokenCallSpeech", () => {
       voice: "",
     });
 
-    // Explicit Off opt-out is respected for Read Aloud.
+    // Explicit Off opt-out is respected for Read Aloud, and changing voice during a call does not re-enable Read Aloud.
     const optedOut = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, resolved, {
       provider: "off",
     });
@@ -206,6 +222,55 @@ describe("spokenCallSpeech", () => {
     expect(resolveReadAloudSettings({ settings: optedOut, serverDefault: picked }).provider).toBe(
       "off",
     );
+    const optedOutCall = resolveSpokenCallSpeechSettings({
+      settings: optedOut,
+      boundEnvironmentId: env2,
+      serverDefault: env2Default,
+    });
+    const optedOutVoiceEdit = mergeReadAloudSettingsUpdate(optedOut, optedOutCall, {
+      voice: "coral",
+    });
+    expect(optedOutVoiceEdit.provider).toBe("off");
+    expect(optedOutVoiceEdit.disabledByUser).toBe(true);
+    expect(optedOutVoiceEdit.voice).toBe("coral");
+    expect(
+      resolveReadAloudSettings({ settings: optedOutVoiceEdit, serverDefault: picked }).provider,
+    ).toBe("off");
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: optedOutVoiceEdit,
+        boundEnvironmentId: env2,
+        serverDefault: env2Default,
+      }).voice,
+    ).toBe("coral");
+
+    // Server-configured system voice allows selecting another voice or Default.
+    const systemDefault = { provider: "system" as const, voice: LOCAL_EN.voiceURI };
+    const systemCall = resolveSpokenCallSpeechSettings({
+      settings: DEFAULT_READ_ALOUD_SETTINGS,
+      boundEnvironmentId: env1,
+      serverDefault: systemDefault,
+    });
+    expect(systemCall.voice).toBe(LOCAL_EN.voiceURI);
+    expect(systemCall.localSystemVoiceOnly).toBeUndefined();
+    const systemOverride = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, systemCall, {
+      voice: LOCAL_FR.voiceURI,
+    });
+    expect(systemOverride).toMatchObject({
+      provider: "system",
+      environmentId: null,
+      voice: LOCAL_FR.voiceURI,
+    });
+    const systemResetDefault = mergeReadAloudSettingsUpdate(
+      DEFAULT_READ_ALOUD_SETTINGS,
+      systemCall,
+      { voice: "" },
+    );
+    expect(systemResetDefault).toMatchObject({
+      provider: "system",
+      environmentId: null,
+      voice: "",
+    });
 
     // Changing voice while inheriting server default materializes the provider and model.
     const customVoice = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, resolved, {

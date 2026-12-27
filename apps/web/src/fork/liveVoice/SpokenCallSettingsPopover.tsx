@@ -175,8 +175,9 @@ export function SpokenCallSettingsPopover(props: {
   const selectableModels = selectableSpeechModels(catalog);
   const activeModel = effective.model || catalog.defaultModel;
   const modelEntry = selectableModels.find((entry) => entry.id === activeModel);
-  const visibleSystemVoices =
-    readAloud.provider === "off" ? filterLocalSystemVoices(systemVoices) : systemVoices;
+  const visibleSystemVoices = effective.localSystemVoiceOnly
+    ? filterLocalSystemVoices(systemVoices)
+    : systemVoices;
   const voices =
     activeProvider === "system"
       ? visibleSystemVoices.map((voice) => ({ id: voice.voiceURI, name: voice.name }))
@@ -195,7 +196,7 @@ export function SpokenCallSettingsPopover(props: {
 
   const effectiveVoice =
     activeProvider === "system" &&
-    readAloud.provider === "off" &&
+    effective.localSystemVoiceOnly &&
     effective.voice.length > 0 &&
     !visibleSystemVoices.some((voice) => voice.voiceURI === effective.voice)
       ? ""

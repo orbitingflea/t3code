@@ -74,29 +74,31 @@ export function selectLocalSystemVoice<T extends SystemSpeechVoice>(input: {
   return pickPreferredVoice(localVoices);
 }
 
-/** Picks the server-configured speech default, preferring `preferredEnvironmentId` when set. */
+/**
+ * Picks the server-configured speech default. When `boundEnvironmentId` is provided, only that
+ * environment is consulted so replies are never routed to an unrelated server. Otherwise picks
+ * the first connected environment that configures a default.
+ */
 export function selectServerDefaultSpeechSynthesis(input: {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly defaultSpeechSynthesis: ServerDefaultSpeechSynthesis | null | undefined;
+    readonly connected?: boolean | undefined;
   }>;
-  readonly preferredEnvironmentId?: EnvironmentId | null | undefined;
+  readonly boundEnvironmentId?: EnvironmentId | null | undefined;
 }): ServerDefaultSpeechSynthesisSource | null {
-  if (input.preferredEnvironmentId) {
-    const preferred = input.environments.find(
-      (entry) =>
-        entry.environmentId === input.preferredEnvironmentId &&
-        entry.defaultSpeechSynthesis != null,
+  if (input.boundEnvironmentId != null) {
+    const bound = input.environments.find(
+      (entry) => entry.environmentId === input.boundEnvironmentId,
     );
-    if (preferred?.defaultSpeechSynthesis) {
-      return {
-        environmentId: preferred.environmentId,
-        config: preferred.defaultSpeechSynthesis,
-      };
-    }
+    return bound?.defaultSpeechSynthesis != null
+      ? { environmentId: bound.environmentId, config: bound.defaultSpeechSynthesis }
+      : null;
   }
-  const first = input.environments.find((entry) => entry.defaultSpeechSynthesis != null);
-  return first?.defaultSpeechSynthesis
+  const first = input.environments.find(
+    (entry) => entry.connected !== false && entry.defaultSpeechSynthesis != null,
+  );
+  return first?.defaultSpeechSynthesis != null
     ? { environmentId: first.environmentId, config: first.defaultSpeechSynthesis }
     : null;
 }
@@ -164,9 +166,11 @@ export function resolveSpokenCallSpeechSettings(input: {
         provider: "system",
         environmentId: null,
         model: "",
-        voice: serverDefault.voice ?? (settings.environmentId === null ? settings.voice : ""),
+        voice:
+          settings.environmentId === null && settings.voice.length > 0
+            ? settings.voice
+            : (serverDefault.voice ?? ""),
         speed,
-        localSystemVoiceOnly: true,
       };
     }
     return {
@@ -174,7 +178,7 @@ export function resolveSpokenCallSpeechSettings(input: {
       provider: serverDefault.provider,
       environmentId: boundEnvironmentId,
       model: serverDefault.model ?? "",
-      voice: serverDefault.voice ?? "",
+      voice: settings.voice.length > 0 ? settings.voice : (serverDefault.voice ?? ""),
       speed,
     };
   }
@@ -221,6 +225,7 @@ export function mergeReadAloudSettingsUpdate(
   }
   if (
     stored.provider === "off" &&
+    stored.disabledByUser !== true &&
     (patch.model !== undefined || patch.voice !== undefined) &&
     effective.provider !== "off" &&
     !effective.localSystemVoiceOnly

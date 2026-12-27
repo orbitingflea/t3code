@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { Pressable } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -28,6 +29,7 @@ export function alertReadAloudError(id: string, title: string) {
 type ReadAloudButtonProps = {
   id: string;
   text: string;
+  environmentId?: EnvironmentId;
   buttonSize: number;
   iconSize: number;
   /** The reply's host's `windowsDrivePaths` capability. */
@@ -35,7 +37,7 @@ type ReadAloudButtonProps = {
 };
 
 export function ReadAloudButton(props: ReadAloudButtonProps) {
-  const settings = useReadAloudSettings();
+  const settings = useReadAloudSettings(props.environmentId);
   if (settings.provider === "off") return null;
   return <EnabledReadAloudButton {...props} settings={settings} />;
 }

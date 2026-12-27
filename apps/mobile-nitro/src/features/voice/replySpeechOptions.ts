@@ -86,7 +86,7 @@ export function useReplySpeechOptions(
         defaultSpeechSynthesis: appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
           ?.settings.defaultSpeechSynthesis,
       })),
-      preferredEnvironmentId: callEnvironmentId,
+      boundEnvironmentId: callEnvironmentId,
     });
     return serverDefault
       ? resolveSpokenCallSpeechSettings({
@@ -101,7 +101,7 @@ export function useReplySpeechOptions(
       environmentId,
       defaultSpeechSynthesis: serverConfigs.get(environmentId)?.settings.defaultSpeechSynthesis,
     })),
-    preferredEnvironmentId: callEnvironmentId,
+    boundEnvironmentId: callEnvironmentId,
   });
   const effective = serverDefault
     ? resolveSpokenCallSpeechSettings({

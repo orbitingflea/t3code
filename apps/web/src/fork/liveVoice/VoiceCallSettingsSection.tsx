@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { useSearchableSetting } from "~/components/settings/settingsSearch";
 import { Switch } from "~/components/ui/switch";
@@ -9,7 +10,13 @@ import { liveVoiceSession } from "./liveVoiceSession";
 export function VoiceCallSettingsSection() {
   const setting = useSearchableSetting();
   const pauseMic = useClientSettings((settings) => settings.voiceCallPauseMicWhileSpeaking);
-  const spokenCallSpeech = useEffectiveSpokenCallSpeechSettings();
+  const activeCallEnvironmentId = useSyncExternalStore(liveVoiceSession.subscribe, () => {
+    const snapshot = liveVoiceSession.getSnapshot();
+    return snapshot.phase === "idle" || snapshot.phase === "error"
+      ? null
+      : (snapshot.target?.environmentId ?? null);
+  });
+  const spokenCallSpeech = useEffectiveSpokenCallSpeechSettings(activeCallEnvironmentId);
   const systemVoice = spokenCallSpeech.provider === "system";
 
   return (

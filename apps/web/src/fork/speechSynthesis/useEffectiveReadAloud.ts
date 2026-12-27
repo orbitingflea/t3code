@@ -32,7 +32,7 @@ export function useServerDefaultSpeechSynthesis(
 }
 
 export function useEffectiveReadAloudSettings(
-  preferredEnvironmentId?: EnvironmentId | null,
+  boundEnvironmentId?: EnvironmentId | null,
 ): ReadAloudSettings {
   const stored = useClientSettings((value) => value.readAloud);
   const { environments } = useEnvironments();
@@ -40,14 +40,15 @@ export function useEffectiveReadAloudSettings(
     environments: environments.map((environment) => ({
       environmentId: environment.environmentId,
       defaultSpeechSynthesis: environment.serverConfig?.settings.defaultSpeechSynthesis,
+      connected: environment.connection?.phase === "connected",
     })),
-    preferredEnvironmentId,
+    boundEnvironmentId,
   });
   return resolveReadAloudSettings({ settings: stored, serverDefault });
 }
 
 export function useEffectiveSpokenCallSpeechSettings(
-  preferredEnvironmentId?: EnvironmentId | null,
+  boundEnvironmentId?: EnvironmentId | null,
 ): SpokenCallSpeechSettings {
   const stored = useClientSettings((value) => value.readAloud);
   const { environments } = useEnvironments();
@@ -55,8 +56,9 @@ export function useEffectiveSpokenCallSpeechSettings(
     environments: environments.map((environment) => ({
       environmentId: environment.environmentId,
       defaultSpeechSynthesis: environment.serverConfig?.settings.defaultSpeechSynthesis,
+      connected: environment.connection?.phase === "connected",
     })),
-    preferredEnvironmentId,
+    boundEnvironmentId,
   });
   return serverDefault
     ? resolveSpokenCallSpeechSettings({
