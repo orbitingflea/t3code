@@ -1376,7 +1376,7 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect("does not send a steer again that was read before its delivery failed", () => {
+  it.effect("does not send a read steer again when its delivery fails and its session ends", () => {
     const t1 = Thread.ref("read-steer-delivery-failed");
     return receipts(
       Story.runningTurn(t1, "first"),
@@ -1388,6 +1388,7 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
+      Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
       Story.advance("1 minute"),
       Story.runs(t1, ["interrupted"]),
     );

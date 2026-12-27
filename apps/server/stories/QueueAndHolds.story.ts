@@ -418,33 +418,36 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
-  it.effect("runs held steers edited into skills in the order they were sent", () => {
-    const story = Story.make({
-      name: "held-skills-order",
-      providers: {
-        codex: {
-          driver: "codex",
-          needsOwnTurn: ({ text }) => Effect.succeed(text.startsWith("$skill")),
+  it.effect.each(["start", "resume"] as const)(
+    "runs held steers edited into skills in the order they were sent after %s",
+    (release) => {
+      const story = Story.make({
+        name: "held-skills-order",
+        providers: {
+          codex: {
+            driver: "codex",
+            needsOwnTurn: ({ text }) => Effect.succeed(text.startsWith("$skill")),
+          },
         },
-      },
-    });
-    const t1 = Thread.ref("held-skills-order");
-    return story(
-      Story.when(Thread.create(t1)),
-      Story.when(Thread.send(t1, "first")),
-      Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
-      Story.when(Thread.steer(t1, "parked")),
-      Story.when(Thread.steer(t1, "draft one")),
-      Story.when(Thread.steer(t1, "draft two")),
-      Story.when(Thread.stop(t1)),
-      Story.when(Thread.editQueued(t1, 1, { text: "$skill one" })),
-      Story.when(Thread.editQueued(t1, 2, { text: "$skill two" })),
-      Story.when(Thread.resumeQueue(t1)),
-      Story.turnStarts(t1, /parked$/),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, /\$skill one$/),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, /\$skill two$/),
-    );
-  });
+      });
+      const t1 = Thread.ref(`held-skills-order-${release}`);
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+        Story.when(Thread.steer(t1, "parked")),
+        Story.when(Thread.steer(t1, "draft one")),
+        Story.when(Thread.steer(t1, "draft two")),
+        Story.when(Thread.stop(t1)),
+        Story.when(Thread.editQueued(t1, 1, { text: "$skill one" })),
+        Story.when(Thread.editQueued(t1, 2, { text: "$skill two" })),
+        Story.when(release === "start" ? Thread.startQueued(t1, 1) : Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, /parked$/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /\$skill one$/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /\$skill two$/),
+      );
+    },
+  );
 });

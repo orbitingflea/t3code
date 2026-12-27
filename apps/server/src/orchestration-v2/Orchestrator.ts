@@ -8606,6 +8606,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
+            // The mailbox of the parent run offers an interrupted completion again.
+            ...(session.reportsSteerAcceptance === true || input.delegatedCompletion !== undefined
+              ? {}
+              : { withoutReceipt: true as const }),
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,
@@ -9153,6 +9157,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     target === undefined || !isLiveRun(target)
       ? Effect.succeed(false)
       : providerNeedsOwnTurn(target.providerInstanceId, target.providerThreadId, text);
+
+  /**
+   * Moves a message to the next turn with the steers that also need a turn of their own, since one
+   * left behind would later move ahead of it. The parts of a spoken message go as its first part.
+   */
+  const moveToOwnTurn = Effect.fnUntraced(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+    line: ThreadLine,
+    messageIds: ReadonlyArray<MessageId>,
+    needsTurn: (text: string) => Effect.Effect<boolean>,
+  ) {
+    const messageOf = (id: string | undefined) =>
+      projection.messages.find((message) => message.id === id);
+    const others = yield* Effect.filter(
+      line.live.now.map((id) => MessageId.make(id)),
+      (id) => {
+        const message = messageOf(id);
+        if (message === undefined) return Effect.succeed(false);
+        const first =
+          messageOf(queuedRunsOfMessage(projection, message)[0]?.userMessageId) ?? message;
+        return isSlashCommand(first) ? Effect.succeed(true) : needsTurn(first.text);
+      },
+    );
+    return moveToNextTurn(line, [...new Set([...messageIds, ...others])]);
+  });
 
   /** The Stop that reached this run, or null. */
   const interruptRequest = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
@@ -15310,22 +15339,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
-      // Skills edited while held wait among the steers. They leave together to keep their order.
-      const moving =
-        firstPart !== undefined && line.live.now.includes(firstPart)
-          ? yield* Effect.filter(
-              line.live.now.map((id) => MessageId.make(id)),
-              (id) => {
-                if (messageIds.includes(id)) return Effect.succeed(true);
-                const message = projection.messages.find((candidate) => candidate.id === id);
-                if (message === undefined) return Effect.succeed(false);
-                return isSlashCommand(message)
-                  ? Effect.succeed(true)
-                  : needsOwnTurn(target, message.text);
-              },
-            )
-          : messageIds;
-      yield* writePlaces(moveToNextTurn(line, moving));
+      yield* writePlaces(
+        yield* moveToOwnTurn(projection, line, messageIds, (text) => needsOwnTurn(target, text)),
+      );
       if (!stops) return;
       return yield* stopRunForQueuedCommand({
         command,
@@ -20414,23 +20430,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           selectedMessage === undefined
             ? []
             : queuedRunsOfMessage(projection, selectedMessage).map((run) => run.userMessageId);
+        const needsTurn = (text: string) =>
+          providerNeedsOwnTurn(
+            nextInstanceId,
+            selectedRun?.providerThreadId ?? thread.activeProviderThreadId,
+            text,
+          );
         const selectedNeedsOwnTurn =
           selectedRun !== undefined &&
           selectedMessage !== undefined &&
           (isSlashCommand(selectedMessage) ||
             selectedRun.freshContext === true ||
             selectedRun.outputSchema !== undefined ||
-            (yield* providerNeedsOwnTurn(
-              nextInstanceId,
-              selectedRun.providerThreadId ?? thread.activeProviderThreadId,
-              selectedMessage.text,
-            )));
+            (yield* needsTurn(selectedMessage.text)));
         const next = nextInLine(released.live, "start");
         const startsNext = next.type === "started" && next.id === selectedIds[0];
         const updates = queueUpdates(
           projection,
           selectedNeedsOwnTurn && !startsNext
-            ? moveToNextTurn(released, selectedIds)
+            ? yield* moveToOwnTurn(projection, released, selectedIds, needsTurn)
             : promoteInLine(released, selectedIds),
           now,
         );
