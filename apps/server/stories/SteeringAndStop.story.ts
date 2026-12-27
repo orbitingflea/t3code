@@ -1,8 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as DateTime from "effect/DateTime";
@@ -1621,6 +1627,84 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.turnStarts(t1, "question notice"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["interrupted", "completed"]),
+    );
+  });
+
+  it.effect("[#2310] returns two unread approval notices for one commit once each", () => {
+    const t1 = Thread.ref("unread-approval-notices");
+    const headSha = "abc1234";
+    const pullRequest = { host: "github.com", repository: "pingdotgg/t3code", number: 42 };
+    // The story clock starts at the epoch.
+    const watchStartedAt = IsoDateTime.make("1970-01-01T00:00:00.000Z");
+    const notice = (text: string) =>
+      Thread.queue(t1, text, {
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: {
+            kind: "monitor",
+            pullRequest: { ...pullRequest, watchStartedAt, headSha },
+            approvalBatch: { total: 1, lines: [`  - ${text}`] },
+          },
+          outcome: "updated",
+          summary: "#42: checks await approval",
+        },
+      });
+    const headRead: ReturnType<typeof Thread.watchPr> = {
+      ...Thread.watchPr(t1, 42),
+      label: "read the watched head",
+      build: Effect.fnUntraced(function* (ctx, threadId) {
+        const { thread } = yield* projectionOf(ctx.orchestrator, threadId);
+        const watch = thread.pullRequests![0]!.watch!;
+        return {
+          type: "thread.pull-request-watch.sync" as const,
+          commandId: ctx.nextCommandId("watch-sync"),
+          threadId,
+          ...pullRequest,
+          startedAt: watchStartedAt,
+          watch: { ...watch, headSha, checksPending: true },
+        };
+      }),
+    };
+    // Pull request news joins a running turn only while the thread works toward a goal.
+    const goal: ReturnType<typeof Provider.backgroundTasks> = {
+      ...Provider.backgroundTasks(t1, []),
+      label: "goal set",
+      build: Effect.fnUntraced(function* (turn, ctx) {
+        const built = yield* Provider.backgroundTasks(t1, []).build(turn, ctx);
+        return {
+          ...built,
+          events: built.events.map((event) =>
+            event.type === "provider_thread.updated"
+              ? {
+                  ...event,
+                  providerThread: {
+                    ...event.providerThread,
+                    goal: { objective: "ship it", status: "active" as const },
+                  },
+                }
+              : event,
+          ),
+        };
+      }),
+    };
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.emit(goal),
+      Story.when(Thread.watchPr(t1, 42)),
+      Story.when(headRead),
+      Story.when(notice("build")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "build" }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(notice("deploy")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "deploy" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "build"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "deploy"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed"]),
     );
   });
 });

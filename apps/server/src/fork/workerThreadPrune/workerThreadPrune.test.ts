@@ -477,6 +477,7 @@ describe("fork/workerThreadPrune", () => {
             ...worker("w:command"),
             ...worker("w:monitor"),
             ...worker("w:question"),
+            ...worker("w:result"),
             ...worker("w:queued-notice"),
             ...worker("w:deliv"),
             ...worker("w:sub-res", {
@@ -537,6 +538,10 @@ describe("fork/workerThreadPrune", () => {
             "question",
             { source: { kind: "delegated_task" }, outcome: "updated", providerTurnId: "turn" },
           ],
+          [
+            "result",
+            { source: { kind: "delegated_task" }, outcome: "completed", providerTurnId: "turn" },
+          ],
           ["queued-notice", { source: { kind: "monitor" }, providerTurnId: null }],
         ] as const) {
           yield* sql`
@@ -579,8 +584,8 @@ describe("fork/workerThreadPrune", () => {
           "restart-continuations": [ThreadId.make("w:restart")],
           "subagent-results": [ThreadId.make("w:sub-res")],
           "delegated-completions": [ThreadId.make("w:deliv")],
-          "unread-steers": ["w:steer", "w:command", "w:monitor", "w:question"].map((id) =>
-            ThreadId.make(id),
+          "unread-steers": ["w:steer", "w:command", "w:monitor", "w:question", "w:result"].map(
+            (id) => ThreadId.make(id),
           ),
         } as const;
         for (const [kind, expectedIds] of Object.entries(expectedByKind) as ReadonlyArray<

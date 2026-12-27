@@ -10748,7 +10748,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has a pending merge-back transfer; queued merge-back consumption is not implemented yet.`,
         });
       }
-      if (notification?.source.kind === "monitor" && notification.source.approvalBatch) {
+      // An unread steer returns as itself; merged into another message, its item would stay pending.
+      if (
+        command.steerFollowUpOfRunId === undefined &&
+        notification?.source.kind === "monitor" &&
+        notification.source.approvalBatch
+      ) {
         const combined = extendQueuedApproval(projection, notification.source);
         if (
           combined &&
@@ -20788,10 +20793,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const queued = runs.filter((run) => run.status === "queued");
-        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
-          messageIds: queued.map((run) => run.userMessageId),
-          messageRoles: ["user"],
-        });
+        const { messages, providerThreads } = yield* loadProjectionForCommand(
+          command,
+          ["messages", "providerThreads"],
+          {
+            messageIds: queued.map((run) => run.userMessageId),
+            messageRoles: ["user"],
+            providerThreadIds: queued.flatMap((run) => run.providerThreadId ?? []),
+          },
+        );
         const projection = { thread, runs, messages };
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun = queued.find((run) => run.id === selectedRunId);
@@ -20875,16 +20885,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           selectedMessage === undefined
             ? []
             : queuedRunsOfMessage(projection, selectedMessage).map((run) => run.userMessageId);
+        const threadProviders = new Map(
+          providerThreads.map((row) => [row.id, row.providerInstanceId]),
+        );
         const needsTurn = (
           message: OrchestrationV2ConversationMessage,
           run: OrchestrationV2Run,
         ) => {
-          const { instanceId } = queuedRunModelSelection(projection, run);
+          const { instanceId } = followsCurrentConversation(message)
+            ? thread.modelSelection
+            : run.modelSelection;
           return providerNeedsOwnTurn(
             instanceId,
-            // A message that follows the thread onto another provider runs in the thread there.
-            (run.providerInstanceId === instanceId ? run.providerThreadId : null) ??
-              thread.activeProviderThreadId,
+            // A message moved to another provider still names the thread it was queued on.
+            run.providerThreadId !== null &&
+              threadProviders.get(run.providerThreadId) === instanceId
+              ? run.providerThreadId
+              : thread.activeProviderThreadId,
             projectComposerContextForProvider({
               text: message.text,
               records: message.context?.records ?? [],

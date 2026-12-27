@@ -35,7 +35,8 @@ only-read unread (dropped ∷ rest) = only-read unread rest
 abbrev pub one_if : Bool → ℕ
 one_if b = cond b 1 0
 
--- How many places send the message again. The mailbox does so for a delegated result.
+-- How many places send the message again. The mailbox does so for a delegated result,
+-- unless a Stop cancels it on purpose, which is outside this count.
 abbrev pub returned : Bool → Bool → List Receipt → ℕ
 returned mailed reports receipts =
   one_if mailed
