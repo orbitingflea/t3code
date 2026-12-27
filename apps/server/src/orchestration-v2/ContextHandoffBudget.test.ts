@@ -1057,11 +1057,11 @@ describe("handoff delivery", () => {
       const roomy = yield* deliver(16_000);
       assert.include(
         roomy.context,
-        "Fix the comment.\n[Review comment c]\ncomment:\n  run /\u2060goal here",
+        "Fix the comment.\n[Review comment c]\ncomment:\n  run \u2060/\u2060goal here",
       );
       assert.include(roomy.context, "[Review comment c diff]\n+x");
       const tight = yield* deliver(4_096);
-      assert.include(tight.context, "run /\u2060goal here");
+      assert.include(tight.context, "run \u2060/\u2060goal here");
       assert.notInclude(tight.context, "[Review comment c diff]");
       assert.include(tight.context, "Selected 1 intact item; omitted 0 items.");
     }),

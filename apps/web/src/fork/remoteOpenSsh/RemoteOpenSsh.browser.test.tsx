@@ -700,8 +700,9 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     )!;
     await act(async () => trigger.click());
 
+    const cursorLabel = editorLabelForPlatform("cursor", navigator.platform);
     const cursorItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent?.includes("Cursor"),
+      (item) => item.textContent?.includes(cursorLabel),
     );
     expect(cursorItem).toBeDefined();
 
@@ -715,7 +716,7 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
       expect(document.body.textContent).toContain("GitHub @alice");
     });
 
-    const proceedBtn = findButtonByText("Already included, open Cursor");
+    const proceedBtn = findButtonByText(`Already included, open ${cursorLabel}`);
     expect(proceedBtn).toBeDefined();
     await act(async () => proceedBtn!.click());
 
@@ -900,13 +901,14 @@ describe("OpenInPicker SSH menu, onboarding, and safeguards", () => {
     expect(fileManagerItem!.getAttribute("aria-disabled")).not.toBe("true");
 
     // Clicking Cursor in local-exec toolbar dropdown updates preference without launching.
-    const cursorItem = items.find((item) => item.textContent?.includes("Cursor"));
+    const cursorLabel = editorLabelForPlatform("cursor", navigator.platform);
+    const cursorItem = items.find((item) => item.textContent?.includes(cursorLabel));
     expect(cursorItem).toBeDefined();
     await act(async () => cursorItem!.click());
 
     expect(state.openInEditorRun).not.toHaveBeenCalled();
     expect(state.openUrl).not.toHaveBeenCalled();
-    expect(document.querySelector('button[aria-label="Open in Cursor"]')).not.toBeNull();
+    expect(document.querySelector(`button[aria-label="Open in ${cursorLabel}"]`)).not.toBeNull();
   });
 
   it("opens the parent folder in VSCode Web when openInCwdIsFile is true", async () => {

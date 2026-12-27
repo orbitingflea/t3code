@@ -3229,7 +3229,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // The queued run whose start waits for a rewind.
-  const rewindStarts = new Map<ThreadId, { runId: RunId }>();
+  const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
   const threadLine = Effect.fn("Orchestrator.threadLine")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
@@ -3373,6 +3373,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
         /** What the user sent waits for a turn of its own, so it does not hurry the running one. */
         readonly userQueued?: boolean;
+        readonly selectedStart?: boolean;
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
@@ -3395,6 +3396,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
+      }
+      const deferred = rewindStarts.get(threadId);
+      if (
+        deferred?.selected &&
+        options?.selectedStart !== true &&
+        projection.runs.some((run) => run.id === deferred.runId && run.status === "queued")
+      ) {
+        return;
       }
       let storedQueuedRun = yield* nextQueuedRun(projection);
       while (
@@ -3669,7 +3678,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? yield* pendingRollback(projection.thread)
         : undefined;
       if (rollback !== undefined) {
-        const start = { runId: queuedRun.id };
+        const start = { runId: queuedRun.id, selected: options?.selectedStart === true };
         // Wait outside the lock the rewind needs. Even if the wait fails, starting rechecks the outbox.
         yield* threadReactions.run(
           threadId,
@@ -10629,10 +10638,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The server would deliver it later without this caller's limit.
     if (
       deliverNow &&
-      activeRun !== undefined &&
-      steerFollowUpSource === undefined &&
-      queuedRunStop === undefined &&
-      (yield* limitForbidsParkedSteer)
+      ((activeRun !== undefined &&
+        steerFollowUpSource === undefined &&
+        queuedRunStop === undefined &&
+        (yield* limitForbidsParkedSteer)) ||
+        (deferredRun !== undefined &&
+          command.deliveryIntent === undefined &&
+          dispatchMode.type === "start_immediately" &&
+          steerFollowUpSource === undefined))
     ) {
       deliverNow = false;
     }
@@ -21496,6 +21509,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (command.type === "message.dispatch" && sentByUserFromClient(command))
           ? {
               userStarted: true,
+              ...(command.type === "queued-run.start" ? { selectedStart: true } : {}),
               userQueued: committed.storedEvents.some(
                 ({ event }) =>
                   event.type === "run.created" &&

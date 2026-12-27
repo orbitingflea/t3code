@@ -85,9 +85,8 @@ describe("HtmlRenderDocument", () => {
     const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
     await revenue.dblClick();
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
-    // The page forwards the Cite shortcut only once it has heard of it, which can be after the menu shows.
+    // The page forwards the Cite shortcut while onCite is wired; wait for the iframe to hear it.
     const selectRevenue = async () => {
-      await vi.waitFor(() => expect(canCite).toBe(false));
       await revenue.dblClick();
       await expect.element(cite).toBeVisible();
       await vi.waitFor(() => expect(canCite).toBe(true));

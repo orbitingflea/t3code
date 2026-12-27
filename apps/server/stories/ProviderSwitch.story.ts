@@ -1361,9 +1361,14 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         }),
         ...reviewed(steered),
         ...switchToClaude(steered, "/git/hello WORLD", { steer: "Also check the new files" }),
-        ...turn(steered, claude, {
-          text: /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD\s+Also check the new files$/,
-        }),
+        Story.call(claude.startTurn, { threadId: steered, text: "/git/hello WORLD" }),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(steered)),
+        Story.call(claude.steerTurn, { threadId: steered, text: "Also check the new files" }),
+        Story.succeed(claude.steerTurn),
+        Story.emit(Provider.turnCompleted(steered)),
+        Story.when(Thread.send(steered, "Thanks")),
+        ...turn(steered, claude, { text: /Ship the cache fix first\.[\s\S]*Thanks$/ }),
 
         ...droppedRecording(dropped),
         Story.when(Thread.send(dropped, "continue")),

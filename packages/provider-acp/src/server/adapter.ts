@@ -4102,6 +4102,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           events,
           getForegroundIdleOverlay: () => foregroundIdleController?.overlayProviderThread,
           withDeliveredInstructions,
+          hasKeptFailedCommand: (nativeSessionId) =>
+            failedTurnKeepsCommand(Ref.getUnsafe(detachedUnawaitedTools), nativeSessionId),
         });
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,

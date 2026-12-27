@@ -2216,6 +2216,7 @@ const ShellProviderThread = OrchestrationV2ProviderThreadJsonSchema.mapFields((f
   ownerNodeId: fields.ownerNodeId,
   providerInstanceId: fields.providerInstanceId,
   pendingBackgroundTasks: fields.pendingBackgroundTasks,
+  rollbackKeptBackgroundWork: fields.rollbackKeptBackgroundWork,
   goal: fields.goal,
   createdAt: fields.createdAt,
 }));

@@ -489,6 +489,7 @@ export interface AcpPromptDeliveryControllerInput<
   readonly withDeliveredInstructions: (
     providerThread: OrchestrationV2ProviderThread,
   ) => OrchestrationV2ProviderThread;
+  readonly hasKeptFailedCommand?: (nativeSessionId: string | undefined) => boolean;
 }
 
 export function createAcpPromptDeliveryController<
@@ -549,12 +550,17 @@ export function createAcpPromptDeliveryController<
     const providerThread = overlayProviderThread(sessionId, baseProviderThread);
     setMapRefEntryUnsafe(input.providerThreadByNativeSessionId, sessionId, providerThread);
     const emittedProviderThread = input.withDeliveredInstructions(providerThread);
+    // The settled run must keep reading until the goal's clear, or the last row of a
+    // command its failed turn left running, arrives.
+    const keepsReading =
+      emittedProviderThread.goal != null ||
+      input.hasKeptFailedCommand?.(emittedProviderThread.nativeThreadRef?.nativeId ?? undefined) ===
+        true;
     Queue.offerUnsafe(input.events, {
       type: "provider_thread.updated",
       driver: input.driver,
       providerThread: emittedProviderThread,
-      // The settled run must keep reading until the goal's clear arrives.
-      ...(emittedProviderThread.goal != null ? { pendingBackgroundWork: true } : {}),
+      ...(keepsReading ? { pendingBackgroundWork: true } : {}),
       ...(options?.sessionScoped === true ? { sessionScoped: true } : {}),
     });
     return providerThread;
