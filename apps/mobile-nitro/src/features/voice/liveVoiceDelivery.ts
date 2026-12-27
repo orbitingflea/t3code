@@ -1,3 +1,4 @@
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { liveVoiceTurnContent } from "@t3tools/client-runtime/fork/live-voice-environment";
 import type {
   LiveVoiceSessionDeps,
@@ -5,24 +6,75 @@ import type {
 } from "@t3tools/client-runtime/fork/live-voice-session";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import * as Cause from "effect/Cause";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   addRecordingToDraft,
+  type DraftAttachment,
   saveRecording,
   trackDraftImport,
   uploadAttachmentsForSend,
 } from "../../state/composerAttachments.ts";
+import { newChatSent, newChatStarted } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
   environmentThreadDetails,
+  environmentThreadShells,
   releaseSavedModelPick,
   threadEnvironment,
 } from "../../state/threads.ts";
+import { liveVoiceConnectionAtom } from "../../state/voice.ts";
+
+export interface ComposerVoiceTarget extends LiveVoiceTarget {
+  /** Creates a new chat's thread from its first message; resolves why it could not, or null. */
+  readonly startThread?:
+    | ((
+        recording: DraftAttachment,
+        context: OrchestrationMessageContext,
+        messageId: MessageId,
+      ) => Promise<string | null>)
+    | undefined;
+}
+
+/** Whether a thread that was just created is still on its way here. */
+const threadOpeningAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get) => {
+    if (
+      get(environmentThreadDetails.threadAtom(ref)) !== null ||
+      get(environmentThreadDetails.errorAtom(ref)) !== null ||
+      get(environmentThreadDetails.statusAtom(ref)) === "deleted" ||
+      get(liveVoiceConnectionAtom(ref.environmentId)) === null
+    ) {
+      return false;
+    }
+    const pending = get(threadPendingMessageAtom(key));
+    return pending === null
+      ? get(environmentThreadShells.threadShellAtom(ref)) !== null
+      : pending.failure === undefined;
+  });
+});
+
+function threadOpened(target: LiveVoiceTarget): Promise<void> {
+  let stop = () => {};
+  return new Promise<void>((resolve) => {
+    stop = appAtomRegistry.subscribe(
+      threadOpeningAtom(scopedThreadKey(target)),
+      (opening) => {
+        if (!opening) resolve();
+      },
+      { immediate: true },
+    );
+  }).finally(() => stop());
+}
 
 function readThread(target: LiveVoiceTarget) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(target));
@@ -43,13 +95,35 @@ async function uploadRecording(target: LiveVoiceTarget, wav: Uint8Array<ArrayBuf
   }
 }
 
-/** Sends one spoken message with the composer's picks; a running turn hears it at once. */
-export const sendVoiceTurn: LiveVoiceSessionDeps["dispatchVoiceTurn"] = async ({
-  target,
-  messageId,
-  wav,
-  ...content
-}) => {
+type VoiceTurn = Parameters<LiveVoiceSessionDeps<ComposerVoiceTarget>["dispatchVoiceTurn"]>[0];
+
+/** Sends one spoken message with the composer's picks; the first one in a new chat creates it. */
+export async function sendVoiceTurn(turn: VoiceTurn): Promise<void> {
+  const { target, messageId, wav, ...content } = turn;
+  if (target.startThread && wav !== null && !newChatStarted(target)) {
+    const recording = await saveRecording(wav);
+    // A typed first message may be creating the thread right now.
+    await newChatSent(target.threadId);
+    let failure: string | null = null;
+    if (!newChatStarted(target)) {
+      const { context } = liveVoiceTurnContent({ hasAudio: true, ...content });
+      failure = await target.startThread(recording, context, messageId);
+      if (failure === null) return;
+    }
+    discardAttachmentFiles([recording]);
+    if (failure !== null) throw new Error(failure);
+  }
+  const release = appAtomRegistry.mount(environmentThreadDetails.threadAtom(target));
+  try {
+    await threadOpened(target);
+    await sendToThread(turn);
+  } finally {
+    release();
+  }
+}
+
+/** A running turn hears the message at once. */
+async function sendToThread({ target, messageId, wav, ...content }: VoiceTurn): Promise<void> {
   readThread(target);
   const attachments = wav === null ? [] : await uploadRecording(target, wav);
   const { runs, thread } = readThread(target).projection;
@@ -76,7 +150,7 @@ export const sendVoiceTurn: LiveVoiceSessionDeps["dispatchVoiceTurn"] = async ({
   });
   if (result._tag === "Failure") throw Cause.squash(result.cause);
   if (pick) releaseSavedModelPick(target, pick);
-};
+}
 
 /** Keeps an unsent utterance as a voice attachment in the thread's draft. */
 export const saveUtteranceToDraft: LiveVoiceSessionDeps["attachUtteranceToDraft"] = (target, wav) =>

@@ -142,6 +142,10 @@ const creationStartedAtom = Atom.family(({ environmentId, threadId }: ScopedThre
   ),
 );
 
+/** Whether the draft's first message was sent, so its thread exists or is being created. */
+export const newChatStarted = (ref: ScopedThreadRef) =>
+  appAtomRegistry.get(creationStartedAtom(ref));
+
 const unsentNewChatsReadyAtom = Atom.make(false).pipe(Atom.keepAlive);
 export const newChatReadyAtom = Atom.family((key: string) =>
   Atom.make(
@@ -443,6 +447,7 @@ export async function startNewChat(input: {
   readonly attachments: ReadonlyArray<DraftAttachment>;
   /** The records the text's mention chips name. */
   readonly mentions?: OrchestrationMessageContext | undefined;
+  readonly messageId?: MessageId | undefined;
   readonly currentBranch: string | null;
   /** null while the project's refs are unread, as when its environment is offline. */
   readonly isGitRepo: boolean | null;
@@ -497,7 +502,7 @@ export async function startNewChat(input: {
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
-    messageId: MessageId.make(randomUUID()),
+    messageId: input.messageId ?? MessageId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),

@@ -35,6 +35,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -202,6 +203,7 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import { useComposerVoiceButton } from "../voice/composerVoiceButton.ts";
 import { LiveVoiceBar } from "../voice/LiveVoiceBar.tsx";
+import type { ComposerVoiceTarget } from "../voice/liveVoiceDelivery.ts";
 import { useLiveVoiceFollow } from "../voice/liveVoiceFollow.ts";
 import { liveVoiceSession } from "../voice/liveVoiceSession.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
@@ -646,6 +648,7 @@ export const Composer = memo(function Composer(props: {
     attachments: ReadonlyArray<DraftAttachment>,
     /** The records the text's mention chips name. */
     context: OrchestrationMessageContext | undefined,
+    messageId?: MessageId,
   ) => Promise<string | null>;
   readonly placeholder?: string;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
@@ -1230,23 +1233,38 @@ export const Composer = memo(function Composer(props: {
     sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
-  const liveVoiceTarget = {
+  // Live voice keeps listening after this composer closes, so its first message uses the last `onSend`.
+  const latestNewChat = useRef({ environmentId, onSend: props.onSend });
+  useLayoutEffect(() => {
+    latestNewChat.current = { environmentId, onSend: props.onSend };
+  });
+  const isNewChat = props.onSend !== undefined;
+  const startThread = useMemo(
+    (): ComposerVoiceTarget["startThread"] =>
+      isNewChat
+        ? async (recording, context, messageId) => {
+            const latest = latestNewChat.current;
+            // The chat moved to another machine after this conversation started.
+            if (latest.environmentId !== environmentId || latest.onSend === undefined) {
+              return m(msg("This thread is not ready to send voice messages."));
+            }
+            return latest.onSend("", [recording], context, messageId);
+          }
+        : undefined,
+    [environmentId, isNewChat, m],
+  );
+  const liveVoiceTarget: ComposerVoiceTarget = {
     ...props.threadRef,
     ownerKey: composerKey,
     label: m(msg("Thread")),
+    startThread,
   };
-  const liveAllowed = props.run !== undefined && props.onSend === undefined;
   const liveHere = useLiveVoiceFollow(
     liveVoiceTarget,
-    liveAllowed &&
-      liveAudioSupport === "supported" &&
-      !workspaceBlocked &&
-      !operateDenied &&
-      !modelUnavailable,
+    liveAudioSupport === "supported" && !workspaceBlocked && !operateDenied && !modelUnavailable,
   );
   const voiceButton = useComposerVoiceButton({
     target: liveVoiceTarget,
-    liveAllowed,
     liveHere,
     audioSupport: liveAudioSupport,
     canSend: sendOpen && queuedEdit === null && !redirectsApproval && props.run?.userInput == null,

@@ -1,13 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createLiveVoiceEnvironmentDeps } from "@t3tools/client-runtime/fork/live-voice-environment";
 import {
+  isLiveVoiceActiveIn,
   LiveVoiceSessionController,
-  type LiveVoiceTarget,
 } from "@t3tools/client-runtime/fork/live-voice-session";
 import { createSpokenCallBridge } from "@t3tools/client-runtime/fork/spoken-call-bridge";
 import { SpokenCallPlaybackController } from "@t3tools/client-runtime/fork/spoken-call-playback";
 import { resolveSpokenCallSpeechSettings } from "@t3tools/client-runtime/fork/spoken-call-speech";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { LiveVoiceReplyMode } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { msg } from "gt-i18n";
 import { useSyncExternalStore } from "react";
@@ -16,6 +17,7 @@ import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { newChatSent, newChatStarted } from "../../state/newChat.ts";
 import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -26,7 +28,11 @@ import {
   createSpeechDetector,
   prepareReplyPlayback,
 } from "./liveVoiceAudio.ts";
-import { saveUtteranceToDraft, sendVoiceTurn } from "./liveVoiceDelivery.ts";
+import {
+  type ComposerVoiceTarget,
+  saveUtteranceToDraft,
+  sendVoiceTurn,
+} from "./liveVoiceDelivery.ts";
 import { claimLiveMicrophone } from "./microphone.ts";
 import { globalVoiceSession } from "./voiceSession.ts";
 
@@ -58,7 +64,7 @@ const connectSpokenCall = createSpokenCallBridge({
   randomUUID,
 });
 
-const controller = new LiveVoiceSessionController<LiveVoiceTarget>({
+const controller = new LiveVoiceSessionController<ComposerVoiceTarget>({
   ...createLiveVoiceEnvironmentDeps({
     connection: readLiveVoiceConnection,
     run: (effect, signal) => runSpeech(effect, signal),
@@ -135,7 +141,13 @@ let runningMoves = 0;
 
 function holdLiveThread() {
   const { phase, target, pendingSends } = controller.getSnapshot();
-  const live = phase === "idle" || phase === "error" ? null : target;
+  const live =
+    phase === "idle" ||
+    phase === "error" ||
+    // Asking the server for a thread it does not have yet retries without end.
+    (target?.startThread !== undefined && !newChatStarted(target))
+      ? null
+      : target;
   const liveKey = live === null ? null : scopedThreadKey(live);
   if (live !== null && liveKey !== null && !heldThreads.has(liveKey)) {
     heldThreads.set(liveKey, appAtomRegistry.mount(environmentThreadDetails.threadAtom(live)));
@@ -148,6 +160,28 @@ function holdLiveThread() {
   }
 }
 
+const openNewChats = new Set<ScopedThreadRef>();
+
+/** Hangs up once the new chat it talks to closed before its first message. */
+async function hangUpClosedNewChat() {
+  const isClosed = () => {
+    const snapshot = controller.getSnapshot();
+    const { target } = snapshot;
+    return (
+      target?.startThread !== undefined &&
+      isLiveVoiceActiveIn(snapshot, target.environmentId, target.threadId) &&
+      !newChatStarted(target) &&
+      ![...openNewChats].some((ref) =>
+        isLiveVoiceActiveIn(snapshot, ref.environmentId, ref.threadId),
+      )
+    );
+  };
+  const { target } = controller.getSnapshot();
+  if (target === null || !isClosed()) return;
+  await newChatSent(target.threadId);
+  if (isClosed()) await controller.hangUp();
+}
+
 controller.subscribe(() => {
   const { phase } = controller.getSnapshot();
   const running = phase !== "idle" && phase !== "error";
@@ -157,10 +191,12 @@ controller.subscribe(() => {
     stopActivity = null;
   }
   holdLiveThread();
+  // Live voice returns to the chat it left when the next machine cannot take it.
+  void hangUpClosedNewChat();
 });
 
 /** Moves live voice to the thread the user turned to; a voice call stays with its own. */
-async function retarget(target: LiveVoiceTarget) {
+async function retarget(target: ComposerVoiceTarget) {
   runningMoves += 1;
   try {
     await controller.retarget(target);
@@ -173,12 +209,20 @@ async function retarget(target: LiveVoiceTarget) {
 export const liveVoiceSession = {
   subscribe: controller.subscribe,
   getSnapshot: controller.getSnapshot,
-  start: (target: LiveVoiceTarget, mode: LiveVoiceReplyMode) => {
+  start: (target: ComposerVoiceTarget, mode: LiveVoiceReplyMode) => {
     interrupted = false;
     autoMuted = false;
     void controller.start(target, { mode });
   },
-  retarget: (target: LiveVoiceTarget) => void retarget(target),
+  retarget: (target: ComposerVoiceTarget) => void retarget(target),
+  /** Lets live voice talk to a new chat that has no thread yet, until the returned function runs. */
+  openNewChat: (ref: ScopedThreadRef) => {
+    openNewChats.add(ref);
+    return () => {
+      openNewChats.delete(ref);
+      void hangUpClosedNewChat();
+    };
+  },
   hangUp: () => void controller.hangUp(),
   toggleMute: () => {
     autoMuted = false;

@@ -1,12 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isLiveVoiceActiveIn,
-  type LiveVoiceTarget,
-} from "@t3tools/client-runtime/fork/live-voice-session";
+import { isLiveVoiceActiveIn } from "@t3tools/client-runtime/fork/live-voice-session";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
 import { liveVoiceConnectionAtom } from "../../state/voice.ts";
+import type { ComposerVoiceTarget } from "./liveVoiceDelivery.ts";
 import { liveVoiceSession, useLiveVoiceSession } from "./liveVoiceSession.ts";
 
 const focusedTargets = new Map<string, number>();
@@ -29,8 +27,8 @@ export function useLiveVoiceTargetFocused(ownerKey: string | null): boolean {
  * Moves live voice to this thread when the user turns to it, where `available` says the thread
  * can take speech. Returns whether a conversation runs here.
  */
-export function useLiveVoiceFollow(target: LiveVoiceTarget, available: boolean): boolean {
-  const { environmentId, threadId, ownerKey, label } = target;
+export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boolean): boolean {
+  const { environmentId, threadId, ownerKey, label, startThread } = target;
   const connected = useAtomValue(liveVoiceConnectionAtom(environmentId)) !== null;
   const isFocused = useIsFocused();
   useEffect(() => {
@@ -46,7 +44,13 @@ export function useLiveVoiceFollow(target: LiveVoiceTarget, available: boolean):
   }, [isFocused, ownerKey]);
   const follows = isFocused && available && connected;
   useEffect(() => {
-    if (follows) liveVoiceSession.retarget({ environmentId, threadId, ownerKey, label });
-  }, [follows, environmentId, threadId, ownerKey, label]);
+    if (follows) {
+      liveVoiceSession.retarget({ environmentId, threadId, ownerKey, label, startThread });
+    }
+  }, [follows, environmentId, threadId, ownerKey, label, startThread]);
+  const isNewChat = startThread !== undefined;
+  useEffect(() => {
+    if (isNewChat) return liveVoiceSession.openNewChat({ environmentId, threadId });
+  }, [isNewChat, environmentId, threadId]);
   return isLiveVoiceActiveIn(useLiveVoiceSession(), environmentId, threadId);
 }
