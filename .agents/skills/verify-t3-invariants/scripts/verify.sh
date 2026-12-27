@@ -6,7 +6,8 @@ SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
 
 MESSAGE_LINE_CRATE="$REPO_ROOT/packages/message-line/rattle"
-ROLLOVER_CRATE="$SKILL_DIR/rattle/rollover"
+ROLLOVER_PATH=".agents/skills/verify-t3-invariants/rattle/rollover"
+ROLLOVER_CRATE="$REPO_ROOT/$ROLLOVER_PATH"
 
 NO_CACHE=0
 RUN_RATTLE=1
@@ -20,7 +21,6 @@ COVERED_PATHS=(
   "packages/message-line/rattle"
   "packages/message-line/src/index.ts"
   "packages/message-line/src/lineWasm.generated.ts"
-  ".agents/skills/verify-t3-invariants/rattle/rollover"
   "apps/server/src/orchestration-v2/ProviderSessionManager.ts"
   "apps/server/src/fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecovery.ts"
   "apps/server/src/orchestration-v2/IdleCompaction.ts"
@@ -120,7 +120,7 @@ resolve_rattle_module_dir() {
   else
     echo "error: RATTLE_MODULE_DIR is not set and default checkout (\$HOME/rattle-tc/tc/rattle/rattle) was not found." >&2
     echo "Provide a Rattle module directory containing MODULE.bazel and the prebuilt compiler at build/rattle" >&2
-    echo "(via rattle-bazel-setup \"\$RATTLE_MODULE_DIR\", a prebuilt release binary, or ./bootstrap.sh)." >&2
+    echo "from the release pinned in scripts/rattle/release.sh." >&2
     return 1
   fi
   if [[ ! -f "$dir/MODULE.bazel" ]]; then
@@ -130,11 +130,30 @@ resolve_rattle_module_dir() {
   if [[ ! -x "$dir/build/rattle" ]]; then
     echo "error: RATTLE_MODULE_DIR is missing the prebuilt compiler binary: $dir/build/rattle" >&2
     echo "A source-only Rattle checkout fails with missing input '@@rattle+//:build/rattle'." >&2
-    echo "Populate build/rattle via 'rattle-bazel-setup \"$dir\"', a prebuilt release binary, or './bootstrap.sh'." >&2
+    echo "Install the compiler pinned in scripts/rattle/release.sh at $dir/build/rattle." >&2
     return 1
   fi
-  echo "$dir"
-  return 0
+  (CDPATH= cd -P -- "$dir" && pwd -P)
+}
+
+RATTLE_REVISION=3237c1496bb7566637d2bacf51c67d8c984d4e56
+RATTLE_INPUTS_SHA256=457b3973262f067a98eca7eb5e9ef71ac35359cba80f259e98c638c242d79127
+
+check_rattle_module() {
+  local dir="$1" revision digest
+  if [[ -e "$dir/../.git" || -e "$dir/.git" ]]; then
+    revision="$(git -C "$dir" rev-parse HEAD)"
+    if [[ "$revision" != "$RATTLE_REVISION" ]]; then
+      echo "error: Rattle checkout is $revision, expected $RATTLE_REVISION" >&2
+      return 1
+    fi
+  fi
+  digest="$(cd "$dir" && LC_ALL=C tar --sort=name --mtime=@0 --owner=0 --group=0 --mode=0644 \
+    --hard-dereference -chf - MODULE.bazel REPO.bazel BUILD.bazel bazel library logic antt build/rattle | sha256sum)"
+  if [[ "${digest%% *}" != "$RATTLE_INPUTS_SHA256" ]]; then
+    echo "error: Rattle proof inputs or compiler do not match $RATTLE_REVISION" >&2
+    return 1
+  fi
 }
 
 resolve_disk_cache() {
@@ -249,6 +268,13 @@ run_rattle_crate() {
     return 1
   fi
 
+  local pin
+  pin="$(sed -nE 's/^ *commit = "([0-9a-f]{40})",$/\1/p' "$src_dir/MODULE.bazel")"
+  if [[ "$pin" != "$RATTLE_REVISION" ]]; then
+    echo "error: expected Rattle pin $RATTLE_REVISION in $src_dir/MODULE.bazel" >&2
+    return 1
+  fi
+
   local work_dir="$src_dir"
   local tmp_root=""
   local out_base=""
@@ -320,12 +346,8 @@ PY
     "--symlink_prefix=/"
     "--lockfile_mode=off"
     "--execution_log_json_file=$exec_log"
+    "--override_module=rattle=$rattle_dir"
   )
-  if [[ -n "$rattle_dir" ]]; then
-    build_args+=("--override_module=rattle=$rattle_dir")
-  else
-    echo "note: RATTLE_MODULE_DIR not set and default local checkout absent; Bazel will use MODULE.bazel git_override (requires network)." >&2
-  fi
   if [[ -n "$disk_cache" ]]; then
     build_args+=("--disk_cache=$disk_cache")
   fi
@@ -362,19 +384,21 @@ PY
 }
 
 run_sync_check() {
-  local sync_sha
+  local sync_sha rollover_tree
   sync_sha="$(sed -nE 's/^sync_commit:[[:space:]]*([0-9a-f]+).*$/\1/p' "$SKILL_DIR/SKILL.md" | head -n 1)"
-  if [[ -z "$sync_sha" ]]; then
-    echo "error: could not parse sync_commit from $SKILL_DIR/SKILL.md" >&2
+  rollover_tree="$(sed -nE 's/^rollover_tree:[[:space:]]*([0-9a-f]+)$/\1/p' "$SKILL_DIR/SKILL.md")"
+  if [[ -z "$sync_sha" || -z "$rollover_tree" ]]; then
+    echo "error: could not parse sync_commit or rollover_tree from $SKILL_DIR/SKILL.md" >&2
     return 1
   fi
   echo "=== [Sync Check] Comparing $sync_sha..HEAD on covered files ==="
   (
     cd "$REPO_ROOT"
     git diff --stat "$sync_sha..HEAD" -- "${COVERED_PATHS[@]}"
+    git diff --stat "$rollover_tree" "HEAD:$ROLLOVER_PATH"
   )
   local dirty
-  dirty="$(cd "$REPO_ROOT" && git status --porcelain -- "${COVERED_PATHS[@]}")"
+  dirty="$(cd "$REPO_ROOT" && git status --porcelain -- "${COVERED_PATHS[@]}" "$ROLLOVER_PATH")"
   if [[ -n "$dirty" ]]; then
     echo "Uncommitted edits in covered files:"
     echo "$dirty"
@@ -425,6 +449,7 @@ fi
 if [[ "$RUN_RATTLE" -eq 1 ]]; then
   BAZEL_RESOLVED="$(resolve_bazel)"
   RATTLE_DIR_RESOLVED="$(resolve_rattle_module_dir)"
+  check_rattle_module "$RATTLE_DIR_RESOLVED"
   DISK_CACHE_RESOLVED="$(resolve_disk_cache)"
 
   if [[ -n "$CUSTOM_CRATE_DIR" ]]; then
