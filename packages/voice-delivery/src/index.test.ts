@@ -3,9 +3,11 @@ import { expect, it } from "@effect/vitest";
 import {
   type Clip,
   clipFailed,
+  clipResumed,
   clipRetried,
   clipTranscribed,
   type EarlierRun,
+  joinVerdicts,
   startVerdict,
   unsentRuns,
 } from "./index.ts";
@@ -17,7 +19,10 @@ function sequences<Item>(items: ReadonlyArray<Item>, length: number): Array<Read
 
 it("ends a recording as its newest attempt ended, on any clock", () => {
   const wrong: Array<string> = [];
-  for (const acts of sequences(["succeed", "fail", "fail-first", "give-up", "retry"], 5)) {
+  for (const acts of sequences(
+    ["succeed", "fail", "fail-first", "give-up", "retry", "resume"],
+    5,
+  )) {
     for (const tick of [-1, 0, 1]) {
       const first = 100;
       let clip: Clip = { status: "pending", at: first };
@@ -35,6 +40,13 @@ it("ends a recording as its newest attempt ended, on any clock", () => {
           if (state !== "completed") {
             state = "pending";
             if (clip.at <= attempt) wrong.push(`${acts.join()}: retry reused an attempt`);
+            attempt = clip.at;
+          }
+        } else if (act === "resume") {
+          clip = clipResumed(clip, now, now);
+          if (state === "failed" && before < now) {
+            state = "pending";
+            if (clip.at < now) wrong.push(`${acts.join()}: one resume may retry twice`);
             attempt = clip.at;
           }
         } else if (act === "give-up") {
@@ -75,6 +87,15 @@ it("starts only when every needed recording is ready", () => {
     );
   }
   expect(startVerdict([])).toBe("ready");
+});
+
+it("lets no waiting or failed recording start a cancelled turn", () => {
+  for (const verdicts of sequences(["ready", "fails", "waits", "cancelled"] as const, 3)) {
+    const expected = (["cancelled", "waits", "fails"] as const).find((verdict) =>
+      verdicts.includes(verdict),
+    );
+    expect(joinVerdicts(verdicts)).toBe(expected ?? "ready");
+  }
 });
 
 const untouched = { command: false, here: false, covered: false, took: false, tookLast: false };

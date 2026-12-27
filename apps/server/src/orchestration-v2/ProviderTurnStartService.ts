@@ -66,7 +66,7 @@ import {
   prepareVoiceMessageForStart,
   stripChatVoiceAttachments,
 } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
-import { findUnsentRuns } from "../fork/voiceTranscription/unsentRuns.ts";
+import { findHandedOverRuns, findMissedRuns } from "../fork/voiceTranscription/unsentRuns.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -1339,28 +1339,32 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((records) => records.runs))
           : Effect.succeed(projection.runs),
       );
-      const unsentRunIds = (delivered: ReadonlyArray<OrchestrationV2ContextHandoff>) =>
-        (delivered.length === 0 ? Effect.succeed(projection.runs) : handoffRuns).pipe(
-          Effect.map((runs) =>
-            findUnsentRuns({
-              threadId,
-              run,
-              runs,
-              attempts: projection.attempts,
-              providerTurns: projection.providerTurns,
-              handoffs: delivered,
-              isSlashCommand: (messageId) => commandMessageIds.has(messageId),
-            }),
-          ),
-        );
+      const unsentRunsInput = {
+        threadId,
+        run,
+        runs: projection.runs,
+        attempts: projection.attempts,
+        providerTurns: projection.providerTurns,
+        isSlashCommand: (messageId: MessageId) => commandMessageIds.has(messageId),
+      };
+      let missedRuns: ReadonlySet<RunId> | undefined;
+      const sessionMissedRunIds = () => (missedRuns ??= findMissedRuns(unsentRunsInput));
+      const handedOverRunIds = (delivered: ReadonlyArray<OrchestrationV2ContextHandoff>) =>
+        delivered.length === 0
+          ? Effect.succeed<ReadonlySet<RunId>>(new Set())
+          : Effect.map(handoffRuns, (runs) =>
+              findHandedOverRuns({ ...unsentRunsInput, runs, handoffs: delivered }),
+            );
       const resolveVoice = Effect.fn("ProviderTurnStartService.resolveVoice")(function* (
         sendsEarlierRuns: boolean,
       ) {
-        const earlier = sendsEarlierRuns ? yield* unsentRunIds(handoffs) : undefined;
         const resolution = yield* prepareVoiceMessageForStart({
           threadId,
           message: rawProviderMessage,
-          earlierRunIds: earlier ? [...earlier.session, ...earlier.handoff] : [],
+          earlierRunIds: sendsEarlierRuns
+            ? [...sessionMissedRunIds(), ...(yield* handedOverRunIds(handoffs))]
+            : [],
+          resumedAt: manualResume ? run.requestedAt : undefined,
           modelSelections: [run.modelSelection],
           providerRegistry,
           eventSink,
@@ -2513,7 +2517,7 @@ export const layer: Layer.Layer<
           // History delivery (inline or injected) is text only, so missed images ride on prompts
           // until a later run's is accepted. Slash command starts carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
-          const { session: unsent } = yield* unsentRunIds([]);
+          const unsent = sessionMissedRunIds();
           const userItems = missedHistory.filter(
             (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
               "type" in item &&
@@ -3274,7 +3278,7 @@ export const layer: Layer.Layer<
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
       // prompt.
-      const { handoff: unansweredRunIds } = yield* unsentRunIds(
+      const unansweredRunIds = yield* handedOverRunIds(
         deliversEarlierHistory ? effectiveHandoffs : [],
       );
       const handedOffUserItems =

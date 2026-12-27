@@ -1,6 +1,6 @@
 -- What a recording ends with after any reports, in any order and at any times.
-from Rattle.voice.specs use both, failed, retried, running, transcribed, verdict
-from Rattle.voice.types use Clip, Completed, Failed, Fails, Missing, Pending, Ready, Status, Verdict, Waits
+from Rattle.voice.specs use both, failed, resumed, retried, running, transcribed, verdict
+from Rattle.voice.types use Cancelled, Clip, Completed, Failed, Fails, Missing, Pending, Ready, Status, Verdict, Waits
 from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, ltb, true, ℕ, ◌&&◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌
 from std.Path use ap, refl, sym, ◌∙◌
 
@@ -9,11 +9,14 @@ pub data Report : Type 0 where
   -- This attempt failed, or a start gave it up.
   fails : ℕ → ℕ → Report
   retry : ℕ → Report
+  -- A run that needs the recording was resumed at the first time.
+  resume : ℕ → ℕ → Report
 
 abbrev pub after : Clip → Report → Clip
 after c (succeeds now) = transcribed c now
 after c (fails attempt now) = failed c attempt now
 after c (retry now) = retried c now
+after c (resume asked now) = resumed c asked now
 
 abbrev pub run : Clip → List Report → Clip
 run c [] = c
@@ -38,6 +41,10 @@ words-stay c done (retry now ∷ reports) = ap (λ c. run c reports) (one c done
   where
     one : (c : Clip) → c.status ≡ Completed → retried c now ≡ c
     one c done = grind
+words-stay c done (resume asked now ∷ reports) = ap (λ c. run c reports) (one c done) ∙ words-stay c done reports
+  where
+    one : (c : Clip) → c.status ≡ Completed → resumed c asked now ≡ c
+    one c done = grind
 
 -- 2. An attempt goes on until it succeeds, it fails itself or somebody retries. A failure of
 -- another attempt does not end it, however late it comes.
@@ -45,6 +52,7 @@ abbrev pub concerns-others : ℕ → Report → Bool
 concerns-others _ (succeeds _) = false
 concerns-others at (fails attempt _) = cond (eqb at attempt) false true
 concerns-others _ (retry _) = false
+concerns-others _ (resume _ _) = false
 
 pub undisturbed : (c : Clip) → (reports : List Report) → every (concerns-others c.at) reports ≡ true → run c reports ≡ c
 undisturbed c [] _ = refl
@@ -55,6 +63,7 @@ undisturbed c (fails attempt now ∷ reports) others =
     one : (c : Clip) → eqb c.at attempt ≡ false → failed c attempt now ≡ c
     one c other = grind
 undisturbed c (retry _ ∷ reports) others = grind
+undisturbed c (resume _ _ ∷ reports) others = grind
 
 -- 3. A retry of anything unfinished starts an attempt that no earlier report can name.
 abbrev pub unfinished : Clip → Type 0
@@ -71,6 +80,7 @@ never-back c (report ∷ reports) = omega (one c report, never-back (after c rep
     one c (succeeds now) = grind
     one c (fails attempt now) = grind
     one c (retry now) = grind
+    one c (resume asked now) = grind
 
 -- 4. Every attempt can end, and from every end but a transcript there is a way on.
 pub fails-ends : (c : Clip) (now : ℕ) → c.status ≡ Pending → (failed c c.at now).status ≡ Failed
@@ -95,6 +105,7 @@ abbrev pub no-retry : Report → Bool
 no-retry (succeeds _) = true
 no-retry (fails _ _) = true
 no-retry (retry _) = false
+no-retry (resume _ _) = false
 
 pub waits-only-for-retries : (c : Clip) (reports : List Report) (from : ℕ) → c.at < from
     → every no-retry reports ≡ true → verdict (run c reports) from ≢ Waits
@@ -106,20 +117,45 @@ waits-only-for-retries c reports from gave-up none = stays c reports (first c ga
     step c (succeeds now) _ calm = grind
     step c (fails attempt now) _ calm = grind
     step c (retry now) none calm = grind
+    step c (resume asked now) none calm = grind
     stays : (c : Clip) (reports : List Report) → verdict c from ≢ Waits → every no-retry reports ≡ true → verdict (run c reports) from ≢ Waits
     stays c [] calm _ = calm
     stays c (report ∷ reports) calm none = stays (after c report) reports (step c report (grind none) calm) (grind none)
 
--- 6. A start goes on only with every transcript, and fails only if nothing is left to wait for.
+-- 6. A resumed run gives every recording that had failed a new attempt, which no earlier report can
+-- name. It leaves the others alone.
+pub resume-starts : (c : Clip) (asked now : ℕ) → c.status ≡ Failed → c.at < asked
+    → ((resumed c asked now).status ≡ Pending) × (c.at < (resumed c asked now).at)
+resume-starts c asked now broken before = grind
+
+pub resume-keeps : (c : Clip) (asked now : ℕ) → c.status ≢ Failed → resumed c asked now ≡ c
+resume-keeps c asked now fine = grind
+
+--    It does so at most once, whatever happens to that attempt, so a start that repeats this ends.
+pub resume-once : (c : Clip) (asked now again : ℕ) (reports : List Report) → c.status ≡ Failed → c.at < asked
+    → resumed (run (resumed c asked now) reports) asked again ≡ run (resumed c asked now) reports
+resume-once c asked now again reports broken before =
+  settled (run (resumed c asked now) reports) (omega (first c broken before, never-back (resumed c asked now) reports))
+  where
+    first : (c : Clip) → c.status ≡ Failed → c.at < asked → asked ≤ (resumed c asked now).at
+    first c broken before = grind
+    settled : (c : Clip) → asked ≤ c.at → resumed c asked again ≡ c
+    settled c since = grind
+
+-- 7. A start goes on only with every transcript, and fails only if nothing is left to wait for. If
+-- its turn has ended, it does neither.
 abbrev pub decide : List Verdict → Verdict
 decide [] = Ready
 decide (v ∷ rest) = both v (decide rest)
 
 abbrev pub is-ready : Verdict → Bool
-is-ready v = elim v [ Ready ↦ true | Fails ↦ false | Waits ↦ false ]
+is-ready v = elim v [ Ready ↦ true | Fails ↦ false | Waits ↦ false | Cancelled ↦ false ]
 
 abbrev pub is-waiting : Verdict → Bool
-is-waiting v = elim v [ Ready ↦ false | Fails ↦ false | Waits ↦ true ]
+is-waiting v = elim v [ Ready ↦ false | Fails ↦ false | Waits ↦ true | Cancelled ↦ false ]
+
+abbrev pub is-cancelled : Verdict → Bool
+is-cancelled v = elim v [ Ready ↦ false | Fails ↦ false | Waits ↦ false | Cancelled ↦ true ]
 
 abbrev pub all : (Verdict → Bool) → List Verdict → Bool
 all _ [] = true
@@ -136,12 +172,20 @@ ready-with-all (v ∷ rest) = one v (decide rest) ∙ ap (λ b. is-ready v && b)
     one : (a b : Verdict) → is-ready (both a b) ≡ (is-ready a && is-ready b)
     one a b = grind
 
-pub waits-for-any : (vs : List Verdict) → is-waiting (decide vs) ≡ some is-waiting vs
-waits-for-any [] = refl
-waits-for-any (v ∷ rest) = one v (decide rest) ∙ ap (λ b. is-waiting v || b) (waits-for-any rest)
+pub cancelled-by-any : (vs : List Verdict) → is-cancelled (decide vs) ≡ some is-cancelled vs
+cancelled-by-any [] = refl
+cancelled-by-any (v ∷ rest) = one v (decide rest) ∙ ap (λ b. is-cancelled v || b) (cancelled-by-any rest)
   where
-    one : (a b : Verdict) → is-waiting (both a b) ≡ (is-waiting a || is-waiting b)
+    one : (a b : Verdict) → is-cancelled (both a b) ≡ (is-cancelled a || is-cancelled b)
     one a b = grind
+
+pub waits-for-any : (vs : List Verdict) → some is-cancelled vs ≡ false → is-waiting (decide vs) ≡ some is-waiting vs
+waits-for-any [] _ = refl
+waits-for-any (v ∷ rest) active =
+  one v (decide rest) (cancelled-by-any (v ∷ rest) ∙ active) ∙ ap (λ b. is-waiting v || b) (waits-for-any rest (grind active))
+  where
+    one : (a b : Verdict) → is-cancelled (both a b) ≡ false → is-waiting (both a b) ≡ (is-waiting a || is-waiting b)
+    one a b active = grind
 
 pub ready-is-transcribed : (c : Clip) (from : ℕ) → verdict c from ≡ Ready → c.status ≡ Completed
 ready-is-transcribed c from ready = grind

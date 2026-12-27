@@ -3,7 +3,13 @@ import type {
   VoiceMessageTranscriptEntry,
   VoiceMessageTranscripts,
 } from "@t3tools/contracts/fork/voiceTranscription";
-import { type Clip, clipFailed, clipRetried, clipTranscribed } from "@t3tools/voice-delivery";
+import {
+  type Clip,
+  clipFailed,
+  clipResumed,
+  clipRetried,
+  clipTranscribed,
+} from "@t3tools/voice-delivery";
 import * as DateTime from "effect/DateTime";
 
 const toIso = (epochMillis: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMillis));
@@ -31,20 +37,37 @@ export function applyVoiceTranscriptOutcome(input: {
   return { ...voiceTranscripts, [attachmentId]: { ...outcome, updatedAt: toIso(next.at) } };
 }
 
-export function retryVoiceTranscripts(input: {
-  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
-  readonly attachmentId?: string | undefined;
-  readonly now: number;
-}): VoiceMessageTranscripts | null {
-  const retried = Object.entries(input.voiceTranscripts ?? {}).flatMap(([id, entry]) => {
-    if (input.attachmentId !== undefined && id !== input.attachmentId) return [];
+const restartVoiceTranscripts = (
+  voiceTranscripts: VoiceMessageTranscripts | undefined,
+  restart: (clip: Clip, attachmentId: string) => Clip,
+): VoiceMessageTranscripts | null => {
+  const restarted = Object.entries(voiceTranscripts ?? {}).flatMap(([id, entry]) => {
     const clip = voiceClip(entry);
-    const next = clipRetried(clip, input.now);
+    const next = restart(clip, id);
     return next.at === clip.at
       ? []
       : [[id, { status: "pending" as const, updatedAt: toIso(next.at) }] as const];
   });
-  return retried.length === 0
-    ? null
-    : { ...input.voiceTranscripts, ...Object.fromEntries(retried) };
-}
+  return restarted.length === 0 ? null : { ...voiceTranscripts, ...Object.fromEntries(restarted) };
+};
+
+export const retryVoiceTranscripts = (input: {
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly attachmentId?: string | undefined;
+  readonly now: number;
+}): VoiceMessageTranscripts | null =>
+  restartVoiceTranscripts(input.voiceTranscripts, (clip, id) =>
+    input.attachmentId === undefined || id === input.attachmentId
+      ? clipRetried(clip, input.now)
+      : clip,
+  );
+
+/** Transcribes again what had failed before the run that needs it was resumed. */
+export const resumeVoiceTranscripts = (input: {
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly resumedAt: number;
+  readonly now: number;
+}): VoiceMessageTranscripts | null =>
+  restartVoiceTranscripts(input.voiceTranscripts, (clip) =>
+    clipResumed(clip, input.resumedAt, input.now),
+  );

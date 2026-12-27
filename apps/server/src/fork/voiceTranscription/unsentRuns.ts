@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { type EarlierRun, unsentRuns } from "@t3tools/voice-delivery";
 
-interface UnsentRunsInput extends Pick<
+interface EarlierRunsInput extends Pick<
   OrchestrationV2ThreadProjection,
   "runs" | "attempts" | "providerTurns"
 > {
@@ -16,23 +16,11 @@ interface UnsentRunsInput extends Pick<
     readonly ordinal: number;
     readonly providerThreadId: ProviderThreadId | null;
   };
-  /** The handoffs that the run delivers. */
-  readonly handoffs: ReadonlyArray<
-    Pick<
-      OrchestrationV2ContextHandoff,
-      "threadId" | "toProviderThreadId" | "fromProviderThreadIds" | "coveredRunOrdinals"
-    >
-  >;
   readonly isSlashCommand: (messageId: MessageId) => boolean;
 }
 
-/** The earlier runs whose messages this run sends again. */
-export function findUnsentRuns(input: UnsentRunsInput): {
-  /** Missed by the run's own provider thread. */
-  readonly session: ReadonlySet<RunId>;
-  /** Left unanswered by the provider threads that a handoff comes from. */
-  readonly handoff: ReadonlySet<RunId>;
-} {
+/** From the newest to the oldest. */
+function earlierRuns(input: EarlierRunsInput) {
   const { ordinal, providerThreadId } = input.run;
   const delivered = new Set<string>();
   const dropped = new Set<string>();
@@ -56,7 +44,7 @@ export function findUnsentRuns(input: UnsentRunsInput): {
       ? "dropped"
       : "other";
   };
-  const earlier = input.runs
+  return input.runs
     .filter((run) => run.ordinal < ordinal)
     .toSorted((left, right) => right.ordinal - left.ordinal)
     .map((run) => ({
@@ -68,31 +56,48 @@ export function findUnsentRuns(input: UnsentRunsInput): {
       took: took.has(run.id),
       tookLast: run.activeAttemptId !== null && delivered.has(run.activeAttemptId),
     }));
-  const ids = (runs: ReadonlyArray<(typeof earlier)[number]>) => runs.map(({ run }) => run.id);
-  return {
-    session: new Set(ids(unsentRuns(earlier, "session"))),
-    handoff: new Set(
-      input.handoffs.flatMap((handoff) => {
-        // Merge-back ranges number another thread's runs.
-        if (
-          handoff.threadId !== input.threadId ||
-          handoff.toProviderThreadId !== providerThreadId
-        ) {
-          return [];
-        }
-        const { from, to } = handoff.coveredRunOrdinals;
-        const covers = ({ run, here }: (typeof earlier)[number]) =>
-          run.ordinal >= from &&
-          run.ordinal <= to &&
-          run.providerThreadId !== null &&
-          (here || handoff.fromProviderThreadIds.includes(run.providerThreadId));
-        return ids(
-          unsentRuns(
-            earlier.map((source) => ({ ...source, covered: covers(source) })),
-            "handoff",
-          ),
-        );
-      }),
+}
+
+const runIds = (earlier: ReturnType<typeof earlierRuns>, way: "session" | "handoff") =>
+  unsentRuns(earlier, way).map(({ run }) => run.id);
+
+/** The earlier runs whose messages this run sends again because its provider thread missed them. */
+export const findMissedRuns = (input: EarlierRunsInput): ReadonlySet<RunId> =>
+  new Set(runIds(earlierRuns(input), "session"));
+
+/** The runs whose messages this one sends again because other provider threads left them unanswered. */
+export function findHandedOverRuns(
+  input: EarlierRunsInput & {
+    /** The handoffs that the run delivers. */
+    readonly handoffs: ReadonlyArray<
+      Pick<
+        OrchestrationV2ContextHandoff,
+        "threadId" | "toProviderThreadId" | "fromProviderThreadIds" | "coveredRunOrdinals"
+      >
+    >;
+  },
+): ReadonlySet<RunId> {
+  // Merge-back ranges number another thread's runs.
+  const handoffs = input.handoffs.filter(
+    (handoff) =>
+      handoff.threadId === input.threadId &&
+      handoff.toProviderThreadId === input.run.providerThreadId,
+  );
+  if (handoffs.length === 0) return new Set();
+  const earlier = earlierRuns(input);
+  return new Set(
+    handoffs.flatMap(({ coveredRunOrdinals: { from, to }, fromProviderThreadIds }) =>
+      runIds(
+        earlier.map((source) => ({
+          ...source,
+          covered:
+            source.run.ordinal >= from &&
+            source.run.ordinal <= to &&
+            source.run.providerThreadId !== null &&
+            (source.here || fromProviderThreadIds.includes(source.run.providerThreadId)),
+        })),
+        "handoff",
+      ),
     ),
-  };
+  );
 }
