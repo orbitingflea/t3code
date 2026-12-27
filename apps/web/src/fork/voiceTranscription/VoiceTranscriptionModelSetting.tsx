@@ -85,7 +85,7 @@ export function VoiceTranscriptionModelSetting() {
       serverScoped
       settingKeys={["voiceTranscriptionModelSelection"]}
       {...setting("voice-transcription-model")}
-      description="Server model used to transcribe voice messages and server-model dictation, including automatic fallback for models without native audio input. Defaults to Gemini Helium (Medium)."
+      description="Sends recordings and recent conversation context here for voice messages (including non-audio fallback) and server dictation. Default: Gemini Helium (Medium) on the first enabled Antigravity account."
       resetAction={
         connectedEnvironments.length > 0 && (saved !== null || mixed) ? (
           <SettingResetButton
