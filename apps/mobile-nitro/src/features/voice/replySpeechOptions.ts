@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { checkAnySpeechProviderReadiness } from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import {
+  activeSpokenCallEngine,
+  spokenCallEngines,
+  type SpokenCallEngine,
+} from "@t3tools/client-runtime/fork/spoken-call-engines";
+import {
   mergeReadAloudSettingsUpdate,
   resolveSpokenCallSpeechSettings,
   selectServerDefaultSpeechSynthesis,
@@ -9,11 +14,9 @@ import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CloudSpeechSynthesisProvider,
-  READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
-  type SpeechSynthesisProvider,
 } from "@t3tools/contracts/readAloud";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -38,17 +41,15 @@ import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { liveVoiceSession } from "./liveVoiceSession.ts";
 
 // Local models are left out: this app can neither download one nor pick an installed one.
-type Engine = "system" | CloudSpeechSynthesisProvider;
-type ActiveEngine = "system" | SpeechSynthesisProvider;
-
-const FIRST_ENGINES = ["system", "openai-realtime", "google-chirp"] as const;
-const ENGINES: ReadonlyArray<Engine> = [
-  ...FIRST_ENGINES,
+const ENGINES = spokenCallEngines([
+  "system",
+  "openai-realtime",
+  "google-chirp",
   ...CloudSpeechSynthesisProvider.literals.filter(
     (provider) => provider !== "openai-realtime" && provider !== "google-chirp",
   ),
-];
-const isCloudEngine = Schema.is(CloudSpeechSynthesisProvider);
+]);
+const isCloudProvider = Schema.is(CloudSpeechSynthesisProvider);
 
 export async function saveVoiceCallPreferences(patch: Partial<Preferences>) {
   try {
@@ -110,9 +111,9 @@ export function useReplySpeechOptions(
         serverDefault: serverDefault.config,
       })
     : readAloud;
-  const engine: ActiveEngine = effective.provider === "off" ? "system" : effective.provider;
+  const engine = activeSpokenCallEngine(effective);
   const voicesAtom = replyVoicesAtom({
-    provider: engine === "system" ? null : engine,
+    provider: engine.provider === "system" ? null : engine.provider,
     environmentId: callEnvironmentId ?? null,
   });
   const voiceCatalog = useAtomValue(voicesAtom);
@@ -121,8 +122,8 @@ export function useReplySpeechOptions(
     from?.models.find((candidate) => candidate.id === (effective.model || from.defaultModel));
   const voiceName = (voice: string, model = modelIn(catalog)) =>
     voice === "" ? m(msg("Default")) : (model?.voiceNames?.[voice] ?? voice);
-  const engineLabel = (value: ActiveEngine) =>
-    value === "system" ? m(msg("This device")) : READ_ALOUD_LABELS[value];
+  const engineLabel = (value: SpokenCallEngine) =>
+    value.provider === "system" ? m(msg("This device")) : value.label;
 
   const saveSpeech = (patch: Partial<ReadAloudSettings>) => {
     const stored = readPreferences().readAloud;
@@ -144,14 +145,18 @@ export function useReplySpeechOptions(
   const chooseEngine = async () => {
     const index = await chooseOption(
       m(msg("Reply voice")),
-      ENGINES.map((value) => ({ title: engineLabel(value), selected: value === engine })),
+      ENGINES.map((value) => ({ title: engineLabel(value), selected: value.id === engine.id })),
     );
     const next = ENGINES[index];
     if (next === undefined) return;
     engineAbortRef.current?.abort();
     engineAbortRef.current = null;
-    if (next === engine) return;
-    if (isCloudEngine(next)) {
+    if (next.id === engine.id) return;
+    if (next.provider === engine.provider) {
+      await saveSpeech({ model: next.model });
+      return;
+    }
+    if (isCloudProvider(next.provider)) {
       const abort = new AbortController();
       engineAbortRef.current = abort;
       const environmentIds =
@@ -163,16 +168,16 @@ export function useReplySpeechOptions(
         .filter((prepared) => prepared !== null);
       const readiness = await checkAnySpeechProviderReadiness({
         connections,
-        provider: next,
+        provider: next.provider,
         signal: abort.signal,
         run: runSpeech,
       });
       if (!mountedRef.current || abort.signal.aborted || engineAbortRef.current !== abort) return;
       if (readiness.status !== "ready") {
-        void showAlert(READ_ALOUD_LABELS[next], readiness.message);
+        void showAlert(next.label, readiness.message);
         return;
       }
-      const provider = READ_ALOUD_LABELS[next];
+      const provider = next.label;
       const confirmed = await confirmAlert({
         title: m(msg`Use ${{ provider }} for replies?`),
         message: m(
@@ -189,8 +194,17 @@ export function useReplySpeechOptions(
         return;
     }
     // Without an environment of its own, the setting follows the one each call is on.
-    await saveSpeech({ provider: next, environmentId: null, model: "", voice: "" });
+    await saveSpeech({
+      provider: next.provider,
+      environmentId: null,
+      model: next.model,
+      voice: "",
+    });
   };
+
+  const providerUnchanged = () =>
+    activeSpokenCallEngine(resolveEffective(readPreferences().readAloud)).provider ===
+    engine.provider;
 
   const chooseVoice = async () => {
     if (voiceCatalog.waiting) return;
@@ -205,12 +219,7 @@ export function useReplySpeechOptions(
         refresh: true,
         reportFailure: false,
       });
-      const currentProvider = resolveEffective(readPreferences().readAloud).provider;
-      if (
-        !mountedRef.current ||
-        (currentProvider === "off" ? "system" : currentProvider) !== engine
-      )
-        return;
+      if (!mountedRef.current || !providerUnchanged()) return;
       const fresh = AsyncResult.getOrElse(result, () => null);
       model = modelIn(fresh);
       if (!model?.voices.length) {
@@ -227,13 +236,7 @@ export function useReplySpeechOptions(
       })),
     );
     const voice = voices[index];
-    const currentProvider = resolveEffective(readPreferences().readAloud).provider;
-    if (
-      voice !== undefined &&
-      (currentProvider === "off" ? "system" : currentProvider) === engine
-    ) {
-      await saveSpeech({ voice });
-    }
+    if (voice !== undefined && providerUnchanged()) await saveSpeech({ voice });
   };
 
   const chooseSpeed = async () => {
@@ -256,7 +259,7 @@ export function useReplySpeechOptions(
       disabled: !loaded,
       choose: chooseEngine,
     },
-    ...(engine === "system"
+    ...(engine.provider === "system"
       ? []
       : [
           {

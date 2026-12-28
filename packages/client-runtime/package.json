@@ -322,6 +322,7 @@
     "./fork/spoken-call-bridge": "./src/fork/spokenCallBridge.ts",
     "./fork/spoken-call-playback": "./src/fork/spokenCallPlayback.ts",
     "./fork/spoken-call-speech": "./src/fork/spokenCallSpeech.ts",
+    "./fork/spoken-call-engines": "./src/fork/spokenCallEngines.ts",
     "./fork/speech-provider-readiness": "./src/fork/speechProviderReadiness.ts",
     "./fork/android-app-update": "./src/fork/androidAppUpdate.ts",
     "./fork/removed-recording": "./src/fork/removedRecording.ts",
