@@ -10,11 +10,8 @@ import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 export type AppLink =
   | { readonly kind: "chats" }
   | { readonly kind: "usage" }
-<<<<<<< origin/main
   | { readonly kind: "system" }
-=======
   | { readonly kind: "wrapped" }
->>>>>>> upstream/main
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
   | { readonly kind: "new-chat"; readonly promptSearch?: string }
@@ -260,13 +257,10 @@ export function parseAppLink(href: string): AppLink | null {
       const promptSearch = promptLinkSearchFromQuery(query);
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
     }
-<<<<<<< origin/main
     case "system":
       return segments.length === 1 ? { kind: "system" } : null;
-=======
     case "wrapped":
       return segments.length === 1 ? { kind: "wrapped" } : null;
->>>>>>> upstream/main
     case "workflows": {
       if (segments.length === 1) return { kind: "workflows" };
       const environmentId = decode(segments[1]);

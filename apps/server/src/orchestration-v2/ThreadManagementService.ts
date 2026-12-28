@@ -108,8 +108,7 @@ import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
-<<<<<<< origin/main
-import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { checkOutput, outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   loadThreadSendTarget,
@@ -124,9 +123,6 @@ import {
   ignorePrunedWorkerHistoryError,
   isPrunedWorkerReadOnly,
 } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
-=======
-import { checkOutput, outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
->>>>>>> upstream/main
 import { routineSpan } from "@t3tools/shared/observability";
 
 /** The run without lost work of runs the wait is not for, which is only recorded on it. */
@@ -1569,7 +1565,8 @@ const make = Effect.gen(function* () {
         restartContinuationsOnly: true,
       });
       for (const rerun of reruns.toReversed()) {
-        if (rerun.output === undefined || !isTerminalRunStatus(rerun.status)) continue;
+        if (rerun.output === undefined || !isOrchestrationV2TerminalRunStatus(rerun.status))
+          continue;
         let current = rerun;
         while (current.restartContinuationOfRunId !== undefined) {
           const source = (yield* readRunsById([current.restartContinuationOfRunId]))[0];
@@ -1655,13 +1652,8 @@ const make = Effect.gen(function* () {
         latest = (yield* rerunWithOutput(followed)) ?? latest;
         followed.add(latest.id);
       }
-<<<<<<< origin/main
       const terminal = isOrchestrationV2TerminalRunStatus(latest.status);
-      const pending =
-=======
-      const terminal = isTerminalRunStatus(latest.status);
       const continuationPending =
->>>>>>> upstream/main
         terminal && follows(latest) && (yield* orchestrator.restartContinuationPending(latest));
       const pending = questionPending || continuationPending;
       const run =
@@ -2790,30 +2782,6 @@ const make = Effect.gen(function* () {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
-<<<<<<< origin/main
-        const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
-        yield* (input.remoteDispatch ?? dispatch)(
-          task.result === null
-            ? {
-                type: "delegated_task.remote.complete",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-                status: "interrupted",
-                result:
-                  input.reason === undefined
-                    ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
-              }
-            : {
-                type: "delegated_task.remote.stop",
-                commandId,
-                parentThreadId: input.threadId,
-                taskId: task.id,
-              },
-        ).pipe(
-          ignorePrunedWorkerHistoryError,
-=======
         if (task.result !== null) {
           walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
           continue;
@@ -2829,7 +2797,7 @@ const make = Effect.gen(function* () {
               ? "Stopped with its parent."
               : `Stopped with its parent: ${input.reason}`,
         }).pipe(
->>>>>>> upstream/main
+          ignorePrunedWorkerHistoryError,
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {
               parentThreadId: input.threadId,
@@ -2925,6 +2893,7 @@ const make = Effect.gen(function* () {
         parentThreadId: threadId,
         taskId,
       }).pipe(
+        ignorePrunedWorkerHistoryError,
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a finished remote task", {
             parentThreadId: threadId,

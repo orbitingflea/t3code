@@ -439,13 +439,17 @@ export function makeAntigravityAcpAdapterFlavor(
   );
 
   const wrapSubagentTranscriptReader = (
-    profileDir: string,
+    resolveState: NonNullable<typeof resolveLiveState>,
     reader: typeof readAntigravitySubagentTranscript,
   ): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
-    Effect.fn("AntigravityAdapter.readSubagentTranscript")(function* ({ sessionId, ...input }) {
+    Effect.fn("AntigravityAdapter.readSubagentTranscript")(function* ({
+      sessionId,
+      runtime,
+      ...input
+    }) {
       const transcript = yield* reader({
         ...input,
-        profileDirectory: profileDir,
+        profileDirectory: yield* resolveState(runtime),
         rootSessionId: sessionId,
       });
       if (!transcript.model || !options.models) return transcript;
@@ -574,7 +578,6 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
-<<<<<<< origin/main
           watchPromptOutcome: (sessionId, turnStart, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               watchAntigravityPromptOutcome(state, sessionId, turnStart),
@@ -583,40 +586,6 @@ export function makeAntigravityAcpAdapterFlavor(
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               readAntigravityPromptHistoryEpoch(state, sessionId, mode),
             ),
-          subagentsOutlivingPrompt: ({
-            sessionId,
-            nativeTaskIds,
-            childSessionIds,
-            parkedChildrenOnly,
-            parkedTaskIds,
-            runtime,
-          }) =>
-            Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
-              readAntigravityChildrenAtWork({
-                profileDirectory,
-                rootSessionId: sessionId,
-                toolCallIds: nativeTaskIds,
-                ...(childSessionIds === undefined ? {} : { childSessionIds }),
-                ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
-                ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
-              }),
-            ),
-          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId, runtime }) =>
-            Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
-              readAntigravityDetachedChildrenAtWork({
-                profileDirectory,
-                rootSessionId: sessionId,
-              }),
-            ),
-          readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
-            function* ({ sessionId, runtime, ...input }) {
-              const transcript = yield* readAntigravitySubagentTranscript({
-                ...input,
-                profileDirectory: yield* resolveLiveState(runtime),
-=======
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({
               sessionId,
@@ -624,10 +593,10 @@ export function makeAntigravityAcpAdapterFlavor(
               childSessionIds,
               parkedChildrenOnly,
               parkedTaskIds,
+              runtime,
             }) {
               const { models, ...report } = yield* readAntigravityChildrenAtWork({
-                profileDirectory,
->>>>>>> upstream/main
+                profileDirectory: yield* resolveLiveState(runtime),
                 rootSessionId: sessionId,
                 toolCallIds: nativeTaskIds,
                 ...(childSessionIds === undefined ? {} : { childSessionIds }),
@@ -650,7 +619,23 @@ export function makeAntigravityAcpAdapterFlavor(
               };
             },
           ),
-<<<<<<< origin/main
+          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          outlivingSubagentsAtWork: ({ sessionId, runtime }) =>
+            Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
+              readAntigravityDetachedChildrenAtWork({
+                profileDirectory,
+                rootSessionId: sessionId,
+              }),
+            ),
+          readSubagentTranscript: wrapSubagentTranscriptReader(
+            resolveLiveState,
+            readAntigravitySubagentTranscript,
+          ),
+          makeSubagentTranscriptBatch: () =>
+            wrapSubagentTranscriptReader(
+              resolveLiveState,
+              makeAntigravitySubagentTranscriptBatch(),
+            ),
           hasPendingReply: (sessionId, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
               readAntigravityPendingReply({ profileDirectory, sessionId }),
@@ -670,33 +655,6 @@ export function makeAntigravityAcpAdapterFlavor(
           foregroundIdleEarlyRelease: makeAntigravityForegroundIdleEarlyRelease({
             resolveLiveState,
           }),
-=======
-          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
-          outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
-          readSubagentTranscript: wrapSubagentTranscriptReader(
-            profileDirectory,
-            readAntigravitySubagentTranscript,
-          ),
-          makeSubagentTranscriptBatch: () =>
-            wrapSubagentTranscriptReader(
-              profileDirectory,
-              makeAntigravitySubagentTranscriptBatch(),
-            ),
-          hasPendingReply: (sessionId: string) =>
-            readAntigravityPendingReply({
-              profileDirectory,
-              sessionId,
-            }),
-          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
-            readAntigravityPromptBackgroundActivity({
-              profileDirectory,
-              rootSessionId: sessionId,
-              agentStartedAt,
-            }),
-          executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
->>>>>>> upstream/main
         }),
   };
 }

@@ -437,7 +437,6 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-<<<<<<< origin/main
   it.effect.each([
     { label: "fresh-context", text: "fresh prompt", options: { freshContext: true } },
     {
@@ -646,7 +645,7 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
-=======
+
   it.effect("Send now releases a held message when it skips an agent's compaction", () => {
     const story = Story.make({ name: "send-now-held-over-compaction" });
     const t1 = Thread.ref("held-over-compaction");
@@ -781,5 +780,4 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
     );
   });
->>>>>>> upstream/main
 });

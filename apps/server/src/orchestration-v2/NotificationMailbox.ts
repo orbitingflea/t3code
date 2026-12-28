@@ -61,7 +61,7 @@ export function withMessageReferences<Message extends PromptMessage>(
   return text.length < message.text.length ? { ...message, text } : message;
 }
 
-function isLaunchCompletion(
+export function isLaunchCompletion(
   message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
 ) {
   return (

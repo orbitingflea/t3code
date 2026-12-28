@@ -304,7 +304,7 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
             </Text>
           ) : null;
         const editingBadge = isEditing ? (
-          <Text fontSize={11} color={theme.primary}>
+          <Text fontSize={11} color={theme.primaryText}>
             {m(
               msg({ context: "status badge on the queued message being edited" })`Editing`,
             ).toUpperCase()}
@@ -410,59 +410,8 @@ function ThreadQueue(props: { readonly target: QueueSheetTarget }) {
                   </View>
                   {editingBadge}
                 </View>
-<<<<<<< origin/main
               ) : (
                 <Pressable
-=======
-                {isEditing ? (
-                  <Text fontSize={11} color={theme.primaryText}>
-                    {m(
-                      msg({ context: "status badge on the queued message being edited" })`Editing`,
-                    ).toUpperCase()}
-                  </Text>
-                ) : null}
-                <MenuOverlay
-                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
-                  items={[
-                    ...(offersSend
-                      ? [
-                          {
-                            id: "steer",
-                            title: m(msg("Send now")),
-                            systemImage: "arrow.up",
-                            disabled: !canSend,
-                            group: "",
-                            on: false,
-                          },
-                        ]
-                      : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      systemImage: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      disabled: busy || beforeRunId === undefined,
-                      group: "",
-                      on: false,
-                    })),
-                    {
-                      id: "edit",
-                      title: m(msg({ context: "verb, menu action" })`Edit`),
-                      systemImage: "pencil",
-                      disabled: !canEdit,
-                      group: "",
-                      on: false,
-                    },
-                    {
-                      id: "remove",
-                      title: m(msg({ context: "verb, menu action" })`Remove`),
-                      destructive: true,
-                      disabled: busy,
-                      group: "",
-                      on: false,
-                    },
-                  ]}
-                  onSelect={(id) => void act(run.id, id as QueueAction)}
->>>>>>> upstream/main
                   onPress={() => void act(run.id, "edit")}
                   layout={{
                     flex: 1,

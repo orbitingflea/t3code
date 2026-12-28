@@ -4,17 +4,12 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
-<<<<<<< origin/main
-import { markdownWithWholeDisplayMath } from "./markdownDisplayMath.ts";
+import { markdownWithWholeDisplayMath, mayContainMath } from "./markdownDisplayMath.ts";
 import {
   decodeMarkdownString,
   literalFileLinkLabel,
   UNFINISHED_DRIVE_PATH,
 } from "./markdownLinks.ts";
-=======
-import { markdownWithWholeDisplayMath, mayContainMath } from "./markdownDisplayMath.ts";
-import { literalFileLinkLabel } from "./markdownLinks.ts";
->>>>>>> upstream/main
 
 const mathParser = unified()
   .use(remarkParse)

@@ -1,4 +1,5 @@
 import { OrchestrationMessageContext } from "./composerContext.ts";
+import { forkIdleCompactionLevel, type IdleCompactionLevel } from "./fork/idleCompactionLevels.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
 import * as DateTime from "effect/DateTime";
@@ -53,7 +54,6 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { OrchestrationV2AcpPromptDelivery } from "./fork/acpPromptDelivery.ts";
-import { forkIdleCompactionLevel, type IdleCompactionLevel } from "./fork/idleCompactionLevels.ts";
 import {
   ThreadVoiceTranscriptApplyCommand,
   ThreadVoiceTranscriptRetryCommand,
@@ -854,16 +854,22 @@ export function parseGoalCommand(message: {
 
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
-  message: CompactionMessageFields & { readonly id: string },
-): IdleCompactionLevel | undefined {
+  message: CompactionMessageFields,
+): OrchestrationV2IdleCompaction | undefined {
   if (!isCompactionCommandMessage(message)) return undefined;
-  const forkLevel = forkIdleCompactionLevel(message.id);
-  if (forkLevel !== undefined) return forkLevel;
   if (message.idleCompaction !== undefined) return message.idleCompaction;
   // Servers before `idleCompaction` marked their own as agent-created.
   return message.createdBy === "agent" && message.creationSource === "server"
     ? "beforeCacheExpires"
     : undefined;
+}
+
+/** Like `idleCompactionOf`, but also resolves fork-only levels encoded in the message id. */
+export function idleCompactionLevelOf(
+  message: CompactionMessageFields & { readonly id: string },
+): IdleCompactionLevel | undefined {
+  if (!isCompactionCommandMessage(message)) return undefined;
+  return forkIdleCompactionLevel(message.id) ?? idleCompactionOf(message);
 }
 
 export const OrchestrationV2RunStatus = Schema.Literals([

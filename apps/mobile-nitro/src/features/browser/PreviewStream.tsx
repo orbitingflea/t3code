@@ -35,7 +35,7 @@ import {
   previewStreamMessage,
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
-import { previewPromptText, samePreviewDialog } from "./previewPromptText.ts";
+import { previewPromptText } from "./previewPromptText.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
 // preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
@@ -342,18 +342,12 @@ function PreviewStreamDocumentView(
   const openDialog = useEffectEvent(answerDialog);
 
   useEffect(() => {
-<<<<<<< origin/main
-    const dialog = control?.controller === "you" && !compact ? control.dialog : null;
-    if (samePreviewDialog(shownDialog.current, dialog)) return;
-    shownDialog.current = dialog;
-=======
     // The alert stays up while disconnected.
     if (control === null) return;
     const dialog = control.controller === "you" && !compact ? control.dialog : null;
     const shown = dialog && (dialog.dialogId ?? dialog.message);
     if (shown === shownDialog.current) return;
     shownDialog.current = shown;
->>>>>>> upstream/main
     if (dialog === null) return;
     // Android drops the alert unanswered on rotation, so taking control again must ask again.
     void openDialog(dialog).finally(() => {

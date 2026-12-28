@@ -323,13 +323,9 @@ export function IssuesScreen() {
         (project === null || environment.environmentId === project.environmentId),
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
-<<<<<<< origin/main
   const listAtom = mergedIssueLists.atom(targets);
   const list = useAtomValue(listAtom);
-=======
-  const list = useAtomValue(mergedIssueLists.atom(targets));
   const returning = useAtomValue(appReturningAtom);
->>>>>>> upstream/main
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);
 

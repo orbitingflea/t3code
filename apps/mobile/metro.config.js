@@ -1,19 +1,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-<<<<<<< origin/main
-const { getDefaultConfig } = require("expo/metro-config");
-const { withUniwindConfig } = require("uniwind/metro");
-const extraThemes = require("./generated-uniwind-theme-names.json");
+const config = require("./metro.base.js");
 const forkCliReleaseRepository = require("./plugins/forkCliReleaseRepositoryBabel.cjs");
 
-/** @type {import("expo/metro-config").MetroConfig} */
-const config = getDefaultConfig(__dirname);
 config.cacheVersion = `${config.cacheVersion ?? "1"}:${forkCliReleaseRepository.resolveBuildCliReleaseRepository()}`;
-=======
-const config = require("./metro.base.js");
-
->>>>>>> upstream/main
 const workspaceRoot = path.resolve(__dirname, "../..");
 const generatedLicenseModuleRoot =
   config.resolver.extraNodeModules["@t3tools/mobile-third-party-licenses"];

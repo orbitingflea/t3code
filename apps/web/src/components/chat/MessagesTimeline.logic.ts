@@ -78,7 +78,7 @@ import {
 import type { IdleCompactionLevel } from "@t3tools/contracts/fork/idleCompactionLevels";
 import { isHiddenSilentUserMessage } from "@t3tools/contracts/fork/threadSendOptions";
 import {
-  idleCompactionOf,
+  idleCompactionLevelOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
@@ -2359,7 +2359,7 @@ export function deriveMessagesTimelineRows(
       entry.message.runId !== null &&
       isCompactionCommandMessage(entry.message)
     ) {
-      compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+      compactionRuns.set(entry.message.runId, idleCompactionLevelOf(entry.message));
     } else if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "run_interrupt_request" && item.runId !== null && item.stoppedBy) {

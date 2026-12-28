@@ -246,29 +246,13 @@ export function useComposerAttachmentIntake(input: {
     const attachmentLimitError = m(
       msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
     );
-<<<<<<< origin/main
-=======
     // Where each attachment sat in the selection, by id.
     const selectionIndexes = new Map<string, number>();
     const fileAttachment = (file: File): ComposerFileAttachment => {
-      const mimeType = composerFileAttachmentMimeType(file);
-      const attachmentFile =
-        file.type === mimeType
-          ? file
-          : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
-      const id = randomUUID();
-      selectionIndexes.set(id, files.indexOf(file));
-      return {
-        type: "file",
-        id,
-        name: attachmentFile.name.trim() ? attachmentFile.name : "file",
-        mimeType,
-        sizeBytes: attachmentFile.size,
-        file: attachmentFile,
-        ...(options?.source ? { source: options.source } : {}),
-      };
+      const attachment = createComposerFileAttachment(file, options?.source);
+      selectionIndexes.set(attachment.id, files.indexOf(file));
+      return attachment;
     };
->>>>>>> upstream/main
     for (const file of files) {
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
@@ -359,7 +343,7 @@ export function useComposerAttachmentIntake(input: {
           error = unstageableError;
           continue;
         }
-        acceptedFiles.push(createComposerFileAttachment(file, options?.source));
+        acceptedFiles.push(fileAttachment(file));
       }
       if (!matchingReattachMarker) {
         reservedCount += 1;
@@ -371,19 +355,17 @@ export function useComposerAttachmentIntake(input: {
     const selectionAddedIds: string[] = [];
     const storeFiles = (
       batch: ComposerFileAttachment[],
-      addOptions: { readonly allowDuplicates?: boolean; readonly addition: AttachmentAddition },
+      addOptions: {
+        readonly allowDuplicates?: boolean;
+        readonly appendReference?: boolean;
+        readonly addition: AttachmentAddition;
+      },
     ) => {
-<<<<<<< origin/main
       // A chip appended here would render during the insertion below and rewrite the whole editor.
-      const { addedIds, committedIds } = addComposerFilesToDraft(files, {
+      const { addedIds, committedIds } = addComposerFilesToDraft(batch, {
         ...addOptions,
-        appendReference: false,
+        appendReference: addOptions.appendReference ?? false,
       });
-      const storedIds = new Set(addedIds);
-      const storedFiles = files.filter((file) => storedIds.has(file.id));
-=======
-      const { addedIds, committedIds } = addComposerFilesToDraft(batch, addOptions);
->>>>>>> upstream/main
       stagedCount += committedIds.length;
       selectionAddedIds.push(...addedIds);
       const storedIds = new Set(addedIds);
@@ -413,13 +395,8 @@ export function useComposerAttachmentIntake(input: {
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-<<<<<<< origin/main
-            selection,
-            options?.insertion,
-=======
             beforeFirstChip(later) ?? selection,
-            undefined,
->>>>>>> upstream/main
+            options?.insertion,
             options?.focus,
           ) || insertedAny;
       }
@@ -448,6 +425,7 @@ export function useComposerAttachmentIntake(input: {
       return groups.flatMap((group) => {
         const storedFiles = storeFiles(group.files, {
           ...(lateOptions.allowDuplicates ? { allowDuplicates: true } : {}),
+          appendReference: !lateOptions.insertChips,
           addition: { ...addition, later: group.later },
         });
         if (lateOptions.insertChips) {
@@ -546,7 +524,7 @@ export function useComposerAttachmentIntake(input: {
             failure = attachmentLimitError;
           } else {
             reservedNow += 1;
-            uploads.push(createComposerFileAttachment(entry.file, options?.source));
+            uploads.push(fileAttachment(entry.file));
           }
         }
         if (uploads.length > 0 && fallbackResult.draftLeft) {

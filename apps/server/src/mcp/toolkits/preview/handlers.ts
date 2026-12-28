@@ -124,12 +124,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-<<<<<<< origin/main
-      input: {},
-      ...route,
-=======
       input: { urlOnly: true },
->>>>>>> upstream/main
+      ...route,
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),

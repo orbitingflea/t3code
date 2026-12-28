@@ -23,7 +23,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ServerSettings as ServerSettingsSchema,
 } from "@t3tools/contracts/settings";
-import { idleCompactionOf } from "@t3tools/contracts/orchestrationV2";
+import { idleCompactionLevelOf } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -284,7 +284,7 @@ const makeIdleCompactionDeps = (options: {
             const entry: DispatchedCompaction = {
               commandId: command.commandId,
               messageId: command.messageId,
-              level: idleCompactionOf({ ...command, id: command.messageId, role: "user" }),
+              level: idleCompactionLevelOf({ ...command, id: command.messageId, role: "user" }),
               wire: command.idleCompaction,
             };
             dispatched.push(entry);

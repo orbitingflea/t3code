@@ -32,6 +32,7 @@ import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { IssueService } from "../issue/IssueService.ts";
+import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -176,6 +177,7 @@ it.effect(
                 readPressure: Effect.succeed(CALM_HOST_PRESSURE),
               }),
               Layer.mock(IssueService)({}),
+              Layer.mock(LaunchNotices.LaunchNotices)({}),
               Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
               Layer.succeed(McpProviderSessions.McpProviderSessions, mcpSessions),
               Layer.mock(McpSignIn.McpSignIn)({}),

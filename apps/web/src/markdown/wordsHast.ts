@@ -2349,7 +2349,11 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   const html = rendered.render();
   if (!html.includes("<svg")) return [];
   // The composer asks on every key press, and most of the HTML is glyph paths.
-  if (!RAW_HTML.test(text) && !DOLLAR_LINK.test(html)) {
+  if (
+    !RAW_HTML.test(text) &&
+    !DOLLAR_LINK.test(html) &&
+    !(text.includes("\\[") && html.includes("<a "))
+  ) {
     return Array.from(html.matchAll(SVG_POSITION), (match) => ({
       start: rendered.offsetOf(Number(match[1])),
       end: rendered.offsetOf(Number(match[2])),

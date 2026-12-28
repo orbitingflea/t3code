@@ -657,12 +657,8 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         return `${session}:${seq}`;
       };
       const originals = new Set<string>();
-<<<<<<< origin/main
-      for (const table of MESSAGE_TABLES) {
-=======
       const droppedCopies = new Set<string>();
-      for (const table of ["message", "session_message"] as const) {
->>>>>>> upstream/main
+      for (const table of MESSAGE_TABLES) {
         if (!tables.has(table)) continue;
         const columns = yield* columnsOf(table);
         const timestamp = columns.has("time_created") ? "time_created" : "NULL";

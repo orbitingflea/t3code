@@ -51,6 +51,7 @@ import { FeedbackStore } from "../feedback/FeedbackStore.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { IssueService } from "../issue/IssueService.ts";
+import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -828,6 +829,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PullRequestSyncReactor)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+  Layer.mock(LaunchNotices.LaunchNotices)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-general-role-parity-" }),
   Layer.mock(ServerEnvironment)({}),

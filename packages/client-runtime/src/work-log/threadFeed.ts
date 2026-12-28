@@ -78,6 +78,7 @@ import {
   isHiddenSilentUserMessage,
 } from "@t3tools/contracts/fork/threadSendOptions";
 import {
+  idleCompactionLevelOf,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2ExecutionNode,
@@ -87,7 +88,6 @@ import {
   type OrchestrationV2RunStatus,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserMessageInputIntent,
-  idleCompactionOf,
   isCompactionCommandMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -505,7 +505,7 @@ export function threadFeedCompactionLabels(
   const labelsByEntryId = new Map<string, { title: string; compacting: string }>();
   const pendingResumeAgeByRunId = new Map<RunId, string>();
   for (const entry of feed) {
-    const reason = entry.type === "message" ? idleCompactionOf(entry.message) : undefined;
+    const reason = entry.type === "message" ? idleCompactionLevelOf(entry.message) : undefined;
     if (entry.type === "message" && entry.message.runId !== null && reason !== undefined) {
       labelsByRunId.set(entry.message.runId, {
         title: resolve(IDLE_COMPACTION_TITLES[reason]),

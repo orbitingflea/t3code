@@ -364,7 +364,6 @@ export class EventSinkV2 extends Context.Service<EventSinkV2, EventSinkV2Shape>(
   "t3/orchestration-v2/EventSink/EventSinkV2",
 ) {}
 
-<<<<<<< origin/main
 /**
  * Runs inside the write transaction after projections apply and returns an Effect to run after
  * commit under the ordered publish lane. The returned Effect must not block on slow I/O or acquire
@@ -382,7 +381,7 @@ class StoredEventsCommitHookTag extends Context.Service<
   StoredEventsCommitHookTag,
   StoredEventsCommitHook
 >()("t3/orchestration-v2/EventSink/StoredEventsCommitHookTag") {}
-=======
+
 // Decode only the defaults. Decoding a stored row can discard unknown fields
 // or turn a newer task kind into "background_task".
 const providerThreadDefaults = Schema.decodeSync(
@@ -406,7 +405,6 @@ const matchesProviderThreadWithDefaults = (stored: string, expected: string) => 
     return false;
   }
 };
->>>>>>> upstream/main
 
 const layerBase: Layer.Layer<
   EventSinkV2,

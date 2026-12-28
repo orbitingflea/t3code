@@ -2231,8 +2231,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-<<<<<<< origin/main
-=======
   it.effect("decodes reviewers, labels and workflow checks without another detail read", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(
@@ -2406,7 +2404,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
->>>>>>> upstream/main
   it.effect("intersects merge methods from all rules on the PR's base branch", () =>
     Effect.gen(function* () {
       const response = coreResponse({
@@ -2537,21 +2534,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ]);
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
-<<<<<<< origin/main
-        expect(variablesOf("CheckContexts").map((v) => v["after"])).toEqual([null, "c1"]);
-        expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([
-          100, 0,
-        ]);
-=======
         expect(variablesOf("query PullRequestCheckContexts").map((v) => v["after"])).toEqual([
           null,
           "c1",
         ]);
-        const reviewers = refused ? [100, 0] : [100];
-        expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual(
-          reviewers,
-        );
->>>>>>> upstream/main
+        expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([
+          100, 0,
+        ]);
         // The refusal is remembered.
         yield* read;
         expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([
@@ -2589,13 +2578,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect.each([
     { name: "contexts", state: "SUCCESS", status: "success", checksState: "passing" },
-<<<<<<< origin/main
-=======
     { name: "required", state: "SUCCESS", status: "neutral", checksState: null },
-    { name: "each-context", state: "FAILURE", status: "failure", checksState: "failing" },
-    { name: "with-reviewer", state: "PENDING", status: "pending", checksState: "pending" },
     { name: "http-403", state: "SUCCESS", status: "success", checksState: "passing" },
->>>>>>> upstream/main
     { name: "later-page", state: "FAILURE", status: "failure", checksState: "failing" },
   ])(
     "keeps the detail when check contexts are refused: $name",
@@ -2622,15 +2606,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
           const refuses = name === "later-page" ? variables?.["after"] === "c1" : readsChecks;
           return Effect.succeed(
             refuses
-<<<<<<< origin/main
-              ? output(encodeJson(refusal))
-              : output(encodeJson(readsChecks ? firstPage : aggregateOnly(state))),
-=======
               ? output(encodeJson(refusal), false, false, {}, name === "http-403" ? 403 : 200)
               : output(
                   encodeJson(readsChecks ? firstPage : aggregateOnly(state, name === "required")),
                 ),
->>>>>>> upstream/main
           );
         });
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;

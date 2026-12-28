@@ -439,15 +439,11 @@ it.effect.each(["interrupt", "timeout"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-<<<<<<< origin/main
-const checkpointLfsStorageCases = ["lfs objects\u00a0"];
-=======
 const checkpointLfsStorageCases = [
   { configuredStorage: undefined, prepared: false },
   { configuredStorage: "lfs objects\u00a0", prepared: false },
   { configuredStorage: undefined, prepared: true },
 ];
->>>>>>> upstream/main
 
 it.effect.each(checkpointLfsStorageCases)(
   "checkpoint staging moves Git LFS objects into configured storage $configuredStorage (prepared after a timeout: $prepared)",

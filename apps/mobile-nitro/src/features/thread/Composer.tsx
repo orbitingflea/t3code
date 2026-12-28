@@ -95,17 +95,8 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
-<<<<<<< origin/main
 import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
-import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-=======
-import {
-  buildModelOptions,
-  findModelOption,
-  isModelSelectionUnavailable,
-} from "../modelPicker/modelOptions.ts";
 import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
->>>>>>> upstream/main
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,

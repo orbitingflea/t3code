@@ -1,5 +1,5 @@
 import {
-  idleCompactionOf,
+  idleCompactionLevelOf,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -295,7 +295,7 @@ export function classifyTurnItemKind(
       if (
         ("idleCompaction" in item && item.idleCompaction != null) ||
         (messageId != null &&
-          idleCompactionOf({
+          idleCompactionLevelOf({
             id: messageId,
             role: "user",
             text: item.text ?? "",

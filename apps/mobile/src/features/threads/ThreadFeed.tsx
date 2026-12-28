@@ -51,7 +51,7 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  idleCompactionOf,
+  idleCompactionLevelOf,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -2829,7 +2829,7 @@ function renderFeedEntry(
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
       const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
-      const reason = idleCompactionOf(message);
+      const reason = idleCompactionLevelOf(message);
       return (
         <ThreadContextDivider
           label={

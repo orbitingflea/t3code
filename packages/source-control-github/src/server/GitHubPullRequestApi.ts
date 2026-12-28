@@ -1654,7 +1654,6 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-<<<<<<< origin/main
     const { token, fingerprint, source, account } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
@@ -1678,26 +1677,6 @@ export const make = Effect.gen(function* () {
           }),
         );
     const answeredByKey = source !== "app" || response.credentialSource === "app";
-=======
-    const { token, fingerprint, source } = yield* api.credential(host);
-    const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
-    const previous = yield* Cache.get(validators, key);
-    const response = yield* api
-      .rest({
-        host,
-        operation: input.operation,
-        path: input.path,
-        ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
-      })
-      .pipe(
-        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
-          host,
-          token,
-          credentialFingerprint: fingerprint,
-          ...(source === undefined ? {} : { source }),
-        }),
-      );
->>>>>>> upstream/main
     if (response.status === 304 && Option.isSome(previous)) {
       yield* answeredByKey
         ? Cache.set(validators, key, previous)

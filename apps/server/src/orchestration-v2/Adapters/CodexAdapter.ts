@@ -489,22 +489,11 @@ function isCodexGoalsUnsupportedError(error: unknown): boolean {
   );
 }
 
-<<<<<<< origin/main
-=======
-function isCodexThreadNotFoundError(error: unknown): boolean {
-  return (
-    isCodexAppServerRequestError(error) &&
-    error.code === -32600 &&
-    error.errorMessage.startsWith("thread not found:")
-  );
-}
-
 // Codex refuses a request this way before reading it, so whatever it asked for did not happen.
 function isCodexOverloadedError(error: unknown): boolean {
   return isCodexAppServerRequestError(error) && error.code === -32001;
 }
 
->>>>>>> upstream/main
 function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
   return seconds === null || seconds === undefined
     ? DateTime.nowUnsafe()

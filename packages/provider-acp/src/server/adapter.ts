@@ -11369,15 +11369,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
-<<<<<<< origin/main
+          const readTranscript = flavor.makeSubagentTranscriptBatch?.();
           if (
             flavor.subagentsIdleOnTurnCompletion === true &&
             options?.foregroundIdleRelease !== true
           ) {
-=======
-          const readTranscript = flavor.makeSubagentTranscriptBatch?.();
-          if (flavor.subagentsIdleOnTurnCompletion === true) {
->>>>>>> upstream/main
             for (const subagent of context.subagents.values()) {
               if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) continue;
               yield* emitSubagent(
@@ -14106,14 +14102,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }),
         );
 
-<<<<<<< origin/main
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (foregroundIdleController?.isWireOpenOrStopping() === true) return true;
-=======
         const pendingBackgroundWork = Effect.fnUntraced(function* (options?: {
           readonly forNewSession?: boolean;
         }) {
->>>>>>> upstream/main
+          if (foregroundIdleController?.isWireOpenOrStopping() === true) return true;
           const active = yield* Ref.get(activeTurn);
           const activeForegroundTurn = active !== null && !active.finalized;
           const rootSessionId = yield* Ref.get(activeSessionId);
@@ -14230,19 +14222,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (threadInput.forceNewNativeThread || (yield* Ref.get(activeSessionId)) === null)
                   ) {
                     const currentTurn = yield* Ref.get(activeTurn);
-<<<<<<< origin/main
-                    const pendingWork = yield* (
-                      sessionRuntime.hasPendingBackgroundWork ?? Effect.succeed(false)
-                    );
-                    if (
-                      currentTurn !== null ||
-                      pendingWork ||
-                      foregroundIdleController?.isWireOpenOrStopping() === true
-                    )
-=======
                     const pendingWork = yield* pendingBackgroundWork({ forNewSession: true });
                     if (currentTurn !== null || pendingWork)
->>>>>>> upstream/main
                       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                         driver,
                         detail:

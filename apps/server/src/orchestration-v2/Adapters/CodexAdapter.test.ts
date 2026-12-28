@@ -1,3 +1,4 @@
+import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -15,6 +16,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -45,16 +47,14 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-<<<<<<< origin/main
-=======
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
->>>>>>> upstream/main
 import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
@@ -1844,8 +1844,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-<<<<<<< origin/main
-=======
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
@@ -2283,7 +2281,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
->>>>>>> upstream/main
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const decisions: Array<[string, unknown]> = [];
@@ -4632,9 +4629,6 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       assert.equal(controller.requests().filter((r) => r.method === "thread/unarchive").length, 2);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
-<<<<<<< origin/main
-=======
-
   it.effect.each([
     {
       name: "to thread start keeps imported history",
@@ -4787,7 +4781,6 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
->>>>>>> upstream/main
 });
 
 describe("CodexAdapter native goals", () => {

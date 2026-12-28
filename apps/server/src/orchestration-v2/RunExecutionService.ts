@@ -2429,32 +2429,15 @@ export const layer: Layer.Layer<
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
             // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-<<<<<<< origin/main
-            // the attempt under it means Stop either saw the turn or already settled the run.
-            const [stored, owned] = yield* threadCommands.withLock(
-              input.run.threadId,
-              Effect.all([
-                ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
-              ]),
-=======
             // the attempt under it means Stop either saw the turn or already settled the run. A read
             // that keeps failing fails ingestion, but only once the turn is stored: the next start
             // finds the turn by its row and waits for it to stop.
-            const storeTurn = Effect.all([
-              ingestDelivered(event, deliveredEvent),
-              shouldStartProviderTurn().pipe(Effect.retry({ times: 2 }), Effect.exit),
-            ]);
             const [stored, ownership] = yield* threadCommands.withLock(
               input.run.threadId,
-              onPromptAccepted === undefined
-                ? storeTurn
-                : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ([, ownership]) =>
-                      Exit.isSuccess(ownership) && ownership.value ? onPromptAccepted : Effect.void,
-                    ),
-                  ),
->>>>>>> upstream/main
+              Effect.all([
+                ingestDelivered(event, deliveredEvent),
+                shouldStartProviderTurn().pipe(Effect.retry({ times: 2 }), Effect.exit),
+              ]),
             );
             storedEventCount = stored;
             if (!(yield* ownership)) {

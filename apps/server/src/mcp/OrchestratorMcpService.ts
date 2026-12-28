@@ -4916,7 +4916,6 @@ const make = Effect.gen(function* () {
         const child = yield* threadManagement
           .getThreadRecords(
             input.threadId,
-<<<<<<< origin/main
             [
               "runs",
               "messages",
@@ -4925,15 +4924,11 @@ const make = Effect.gen(function* () {
               "providerThreads",
               "backgroundJobs",
             ],
-            { messageRoles: ["user"], omitSettledSubagents: true },
-=======
-            ["runs", "messages", "contextTransfers", "subagents", "providerThreads"],
             {
               messageRoles: ["user"],
               omitSettledSubagents: true,
               providerThreadsWithPendingBackgroundTasksOnly: true,
             },
->>>>>>> upstream/main
           )
           .pipe(Effect.mapError(threadManagementFailure));
         const { taskResultRun } = delegatedTaskWork(child, ownedTask);

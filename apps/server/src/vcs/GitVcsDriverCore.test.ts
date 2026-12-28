@@ -15,11 +15,14 @@ import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as PlatformError from "effect/PlatformError";
@@ -50,12 +53,7 @@ import {
   makeGitVcsDriverCore,
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
-<<<<<<< origin/main
-import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
-=======
-import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
->>>>>>> upstream/main
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -2279,8 +2277,6 @@ it.effect.each([
     expected: "could not update a local reference",
     attempts: 2,
   },
-<<<<<<< origin/main
-=======
   {
     name: "dropped SSH connection",
     stderr: "Connection closed by 192.0.2.1 port 22",
@@ -2297,7 +2293,6 @@ it.effect.each([
     stderr: "fatal: unexpected remote failure",
     expected: "git fetch origin failed",
   },
->>>>>>> upstream/main
 ] as const)("reports $name during fetch without retaining remote output", (scenario) =>
   Effect.gen(function* () {
     const secret = "secret-fetch-token";
@@ -3783,8 +3778,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-<<<<<<< origin/main
-=======
     it.effect(
       "bounds working-tree fingerprint reads and charges actual bytes when files grow after stat",
       () =>
@@ -4833,7 +4826,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
->>>>>>> upstream/main
     it.effect("keeps the patch format clients parse when the repository changes it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -6577,8 +6569,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-<<<<<<< origin/main
-=======
     it.effect("Windows ref snapshots skip private checkpoints but keep HEAD and custom refs", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -6804,7 +6794,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
->>>>>>> upstream/main
     it.effect.each([{ fetch: "statusDetailsRemote" }] as const)(
       "does not start Git auto-maintenance from $fetch",
       ({ fetch }) =>

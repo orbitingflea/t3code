@@ -1898,9 +1898,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
-<<<<<<< origin/main
-    { initialBranch: "feature/initial-commit", expectedBranch: "feature/initial-commit-2" },
-=======
     {
       initialBranch: "main",
       commitMessage: "Initial commit",
@@ -1916,7 +1913,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       commitMessage: "Fix apps/web crash",
       expectedBranch: "feature/fix-apps-web-crash",
     },
->>>>>>> upstream/main
   ])(
     "creates $expectedBranch and commits $commitMessage from unborn $initialBranch",
     ({ initialBranch, commitMessage, expectedBranch }) =>

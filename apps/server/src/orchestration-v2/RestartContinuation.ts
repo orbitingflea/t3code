@@ -2,6 +2,12 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
+  forkIdleCompactionLevel,
+  WHILE_IDLE_COMPACTION_ID_PREFIX,
+} from "@t3tools/contracts/fork/idleCompactionLevels";
+import {
+  idleCompactionLevelOf,
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
@@ -213,18 +219,23 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return yield* skip("settings-unavailable");
     const threads = yield* ThreadManagementService.ThreadManagementService;
-    const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
+    const baseMessageId = `message:restart-continuation:${input.sourceRunId}`;
+    const candidateMessageIds = [
+      MessageId.make(baseMessageId),
+      MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}${baseMessageId}`),
+      MessageId.make(`${AUTO_WINDOW_COMPACTION_ID_PREFIX}${baseMessageId}`),
+    ];
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      { messageIds: candidateMessageIds, turnItemTypes: ["secret_request"] },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
         .continueThreadsAfterServerUpdate
     )
       return yield* skip("disabled");
-    if (projection.messages.some((message) => message.id === messageId))
+    if (projection.messages.some((message) => candidateMessageIds.includes(message.id)))
       return yield* skip("already-dispatched");
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return yield* skip("source-not-found");
@@ -283,7 +294,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     // With nothing waiting, this /compact only pays off while the cache it was sent to beat is warm.
     if (
       compact &&
-      idleCompactionOf(compact) === "beforeCacheExpires" &&
+      idleCompactionLevelOf(compact) === "beforeCacheExpires" &&
       !projection.runs.some(
         (run) => run.status === "queued" && input.unheldQueuedRunIds?.includes(run.id),
       ) &&
@@ -310,6 +321,13 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         : note.settled
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
+    const forkLevel = compact ? forkIdleCompactionLevel(compact.id) : undefined;
+    const messageId =
+      forkLevel === "whileIdle"
+        ? MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}${baseMessageId}`)
+        : forkLevel === "autoWindow"
+          ? MessageId.make(`${AUTO_WINDOW_COMPACTION_ID_PREFIX}${baseMessageId}`)
+          : MessageId.make(baseMessageId);
     yield* threads
       .dispatch({
         type: "message.dispatch",

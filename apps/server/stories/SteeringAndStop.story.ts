@@ -252,10 +252,13 @@ describe("Spec: Steering & Completion Races", () => {
       Story.when(Thread.promoteQueued(t1, 0)),
       Story.when(Thread.queue(t1, "three")),
       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "two"),
       Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
-      ...["one", "two", "three"].flatMap((text) => [
+      ...["one", "three"].flatMap((text) => [
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, text),
       ]),
@@ -277,14 +280,14 @@ describe("Spec: Steering & Completion Races", () => {
       Story.when(Thread.reorderQueued(t1, 1, 0)),
       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
-      ...["three", "one", "two", "four"].flatMap((text) => [
+      ...["two", "three", "one", "four"].flatMap((text) => [
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, text),
       ]),
     );
   });
 
-  it.effect("keeps a promoted command ahead of an earlier promotion that declines", () => {
+  it.effect("keeps an earlier declined promotion ahead of a later promoted command", () => {
     const t1 = Thread.ref("promote-declined-command-priority");
     return story(
       Story.runningTurn(t1, "first"),
@@ -294,11 +297,11 @@ describe("Spec: Steering & Completion Races", () => {
 
       Story.when(Thread.promoteQueued(t1, 0)),
       Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
-      // Promoting a command moves it to the front even while "one" is in flight.
+      // Promoting a command moves it to the front of next-turn messages while "one" stays ahead in now.
       Story.when(Thread.promoteQueued(t1, 1)),
       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
-      ...["/help", "one", "two"].flatMap((text) => [
+      ...["one", "/help", "two"].flatMap((text) => [
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, text),
       ]),
@@ -316,11 +319,11 @@ describe("Spec: Steering & Completion Races", () => {
         Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
         Story.when(Thread.queue(t1, "two")),
         Story.when(Thread.queue(t1, "three")),
-        // Moving "three" before "two" leaves "steer" between "one" and both later messages.
+        // Moving "three" before "two" leaves "steer" ahead of the queued messages.
         Story.when(Thread.reorderQueued(t1, 2, 1)),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),
 
-        ...["one", "steer", "three", "two"].flatMap((text) => [
+        ...["steer", "one", "three", "two"].flatMap((text) => [
           Story.emit(Provider.turnCompleted(t1)),
           Story.turnStarts(t1, text),
         ]),

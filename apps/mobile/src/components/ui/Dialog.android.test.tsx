@@ -78,7 +78,6 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
   expect(current.container.textContent).toContain("Saved");
 });
 
-<<<<<<< origin/main
 it("ignores duplicate and stale alert button clicks", () => {
   mountHost();
   const onFirst = vi.fn();
@@ -128,7 +127,8 @@ it("reports presented state and notifies idle only after the final dialog closes
   act(() => Dialog.alert("Fourth", undefined, [{ text: "OK" }]));
   act(() => renderedClicks.at(-1)!());
   expect(onIdle).toHaveBeenCalledTimes(1);
-=======
+});
+
 it("answers Back like the Cancel button, unless the dialog must stay", () => {
   const { container } = mountHost();
   const cancel = vi.fn();
@@ -143,5 +143,4 @@ it("answers Back like the Cancel button, unless the dialog must stay", () => {
   act(() => native.back());
   expect(container.textContent).toContain("Enter this code");
   expect(cancel).toHaveBeenCalledTimes(1);
->>>>>>> upstream/main
 });

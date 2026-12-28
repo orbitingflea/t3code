@@ -4,28 +4,23 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-<<<<<<< origin/main
-=======
 import {
   COMPACTION_SUGGESTION_MIN_TOKENS,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
->>>>>>> upstream/main
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
-<<<<<<< origin/main
 import {
   DEFAULT_IDLE_COMPACTION_POLICY,
   idleCompactionStart,
   idleCompactionWaitsForBackgroundWork,
   type IdleCompactionPolicy,
 } from "../fork/idleCompaction/idleCompactionLevels.ts";
-=======
 import { isActiveRun } from "./CommandPolicy.ts";
->>>>>>> upstream/main
 import { runOutcome } from "./RestartBackgroundNote.ts";
+const MIN_CONTEXT_TOKENS = COMPACTION_SUGGESTION_MIN_TOKENS;
 // Start this long before the cache expires: enough for the session to resume
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
@@ -162,19 +157,11 @@ export function idleCompactionWindow(
     latestRun.modelSelection.model !== thread.modelSelection.model
   )
     return null;
-<<<<<<< origin/main
-  const usages = providerTurns
-    .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  // Only the cache level is skipped. The idle level can still run.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
-  const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
+  const usage = latestTokenUsage(providerTurns, providerThread.id);
+  const endMs = promptCacheEndMs(usage) ?? Number.NaN;
   const start = idleCompactionStart(policy, {
     nowMs,
-    usedTokens: usages[0]?.usedTokens ?? 0,
+    usedTokens: usage?.usedTokens ?? 0,
     contextUsedTokens: providerThread.contextUsage?.usedTokens ?? 0,
     lastUserInputMs,
     beforeCacheExpiresMs: !Number.isFinite(endMs) || nowMs >= endMs ? null : endMs - LEAD_MS,
@@ -187,18 +174,6 @@ export function idleCompactionWindow(
         endMs,
         hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
       };
-=======
-  const usage = latestTokenUsage(providerTurns, providerThread.id);
-  if ((usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
-  const endMs = promptCacheEndMs(usage);
-  if (endMs === null || nowMs >= endMs) return null;
-  return {
-    runId: latestRun.id,
-    startMs: endMs - LEAD_MS,
-    endMs,
-    hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
-  };
->>>>>>> upstream/main
 }
 
 /**

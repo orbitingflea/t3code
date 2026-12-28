@@ -863,34 +863,6 @@ const readCodexRateLimits = (
     ),
   );
 
-<<<<<<< origin/main
-const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(function* (input: {
-  readonly probeTimeoutMs: number;
-  readonly binaryPath: string;
-  readonly homePath?: string;
-  readonly launchArgs?: string;
-  readonly cwd: string;
-  readonly environment?: NodeJS.ProcessEnv;
-  readonly skipNativeUsage?: boolean;
-  readonly startupWorkScope: Scope.Scope;
-}) {
-  const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const launchHookSession = yield* LaunchHookSessionContext;
-  // Returning the snapshot must not wait for Codex's own startup work, except under an ephemeral
-  // launch-hook lease which must stop the child process before releasing the lease. Codex belongs
-  // to the provider's scope, so closing the provider stops it even mid-probe, when the wait below
-  // can no longer start in the already-closing scope.
-  const processScope = yield* Scope.fork(input.startupWorkScope);
-  let pid: number | undefined;
-  yield* Effect.addFinalizer(() =>
-    pid === undefined || launchHookSession !== undefined
-      ? Scope.close(processScope, Exit.void)
-      : stopCodexAfterStartupWork(pid, processScope).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.forkIn(input.startupWorkScope),
-          Effect.asVoid,
-=======
 export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(
   function* (input: {
     readonly probeTimeoutMs: number;
@@ -904,13 +876,15 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
   }) {
     const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    // Returning the snapshot must not wait for Codex's own startup work. Codex belongs to the
-    // provider's scope, so closing the provider stops it even mid-probe, when the wait below
+    const launchHookSession = yield* LaunchHookSessionContext;
+    // Returning the snapshot must not wait for Codex's own startup work, except under an ephemeral
+    // launch-hook lease which must stop the child process before releasing the lease. Codex belongs
+    // to the provider's scope, so closing the provider stops it even mid-probe, when the wait below
     // can no longer start in the already-closing scope.
     const processScope = yield* Scope.fork(input.startupWorkScope);
     let pid: number | undefined;
     yield* Effect.addFinalizer(() =>
-      pid === undefined
+      pid === undefined || launchHookSession !== undefined
         ? Scope.close(processScope, Exit.void)
         : stopCodexAfterStartupWork(pid, processScope).pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -943,7 +917,7 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
         accountResponse.account?.type === "chatgpt"
           ? requestCodexChatGptModels({
               client,
-              codexHome: initialize.codexHome,
+              codexHome: launchHookSession?.hostConfigDir ?? initialize.codexHome,
               spawnedAtMs,
               deadlineMs,
             })
@@ -974,7 +948,6 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
               })),
             );
           }),
->>>>>>> upstream/main
         ),
         withCodexDiscoveryDeadline(
           client.request("configRequirements/read", undefined),
@@ -1010,85 +983,8 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
       skills: skillsResponse ?? [],
       supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
     } satisfies CodexAppServerProviderSnapshot;
-<<<<<<< origin/main
-  }
-
-  // Optional discovery must finish before the outer timeout can discard the account result.
-  const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const discovery = yield* Effect.all(
-    [
-      withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
-        ? requestCodexChatGptModels({
-            client,
-            codexHome: launchHookSession?.hostConfigDir ?? initialize.codexHome,
-            spawnedAtMs,
-            deadlineMs,
-          })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
-      // The shared catalog must exclude config from the server's launch project.
-      withCodexDiscoveryDeadline(
-        client.request("config/read", { includeLayers: false }),
-        deadlineMs,
-        CODEX_CONFIG_PROBE_TIMEOUT_MS,
-      ).pipe(
-        Effect.catch(() => Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined))),
-        Effect.flatMap((config) => {
-          // Only a confirmed native route may probe or publish the login's quota.
-          const nativeUsage =
-            !input.skipNativeUsage &&
-            config !== undefined &&
-            codexRoutesSpendNativeQuota(accountResponse, config.config);
-          const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> = nativeUsage
-            ? readCodexRateLimits(client, deadlineMs)
-            : Effect.undefined;
-          return readUsage.pipe(
-            Effect.map((rateLimits) => ({
-              config: config?.config,
-              nativeUsage,
-              rateLimits,
-            })),
-          );
-        }),
-      ),
-      withCodexDiscoveryDeadline(
-        client.request("configRequirements/read", undefined),
-        deadlineMs,
-        CODEX_CONFIG_PROBE_TIMEOUT_MS,
-      ).pipe(
-        Effect.catch(() =>
-          Effect.logDebug("Codex config requirements read failed.").pipe(Effect.as(undefined)),
-        ),
-      ),
-    ],
-    { concurrency: "unbounded" },
-  );
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }, requirements] = discovery;
-
-  const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
-  return {
-    account: accountResponse,
-    endpoint: config ? codexCustomEndpoint(config) : undefined,
-    // A config that could not be read cannot rule out a custom endpoint.
-    endpointUnknown: config === undefined,
-    nativeUsage,
-    ...(rateLimits ? { rateLimits } : {}),
-    version,
-    models,
-    serviceTier: config?.service_tier ?? undefined,
-    daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
-    // An unread config cannot rule out an API key with the programs turned off.
-    cyberAccessProgramsUnavailable:
-      accountResponse.account?.type === "apiKey" &&
-      (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
-    skills: skillsResponse ?? [],
-    supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
-  } satisfies CodexAppServerProviderSnapshot;
-});
-=======
   },
 );
->>>>>>> upstream/main
 
 // Old CLIs can exit before initialize reports the version needed for compatibility advice.
 export const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(

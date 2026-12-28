@@ -1072,7 +1072,7 @@ export class AntigravityChildWorkReadError extends Schema.TaggedError<Antigravit
 }
 
 type DetachedInvokeLookup = (
-  profileRoot: string,
+  profileRoot: AntigravityStateLocation,
   rootSessionId: string,
   nativeTaskId: string,
 ) => Promise<InvokeRecord | undefined>;
@@ -1696,12 +1696,8 @@ type DetachedLaunches = ReadonlyMap<
  * agy 1.5 records detached children under `subagents/` instead of a SQLite `INVOKE_SUBAGENT` step;
  * the child's own inbox carries the parent's launching `invoke_subagent` tool call id.
  */
-<<<<<<< origin/main
-async function findDetachedInvokeRecord(
-  profileRoot: AntigravityStateLocation,
-=======
 async function scanDetachedLaunches(
-  profileRoot: string,
+  profileRoot: AntigravityStateLocation,
   rootSessionId: string,
 ): Promise<DetachedLaunches | undefined> {
   const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
@@ -1725,8 +1721,7 @@ async function scanDetachedLaunches(
 }
 
 async function resolveDetachedInvokeRecord(
-  profileRoot: string,
->>>>>>> upstream/main
+  profileRoot: AntigravityStateLocation,
   rootSessionId: string,
   nativeTaskId: string,
   launches: DetachedLaunches,
@@ -1782,7 +1777,7 @@ async function resolveDetachedInvokeRecord(
 }
 
 async function findDetachedInvokeRecord(
-  profileRoot: string,
+  profileRoot: AntigravityStateLocation,
   rootSessionId: string,
   nativeTaskId: string,
 ): Promise<InvokeRecord | undefined> {
