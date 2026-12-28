@@ -151,3 +151,37 @@ export function subscribeDocumentReturn(listener: () => void): () => void {
     unsubscribe();
   };
 }
+
+const INTERACTION_EVENTS = [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchstart",
+] as const;
+const interactionListeners = new Set<() => void>();
+const noteInteraction = () => {
+  for (const listener of interactionListeners) listener();
+};
+
+/** Counts input in `view` as use of the app. A thread pop-out has its own window. */
+export function observeInteraction(view: Window): () => void {
+  for (const event of INTERACTION_EVENTS) {
+    view.addEventListener(event, noteInteraction, { passive: true });
+  }
+  return () => {
+    for (const event of INTERACTION_EVENTS) view.removeEventListener(event, noteInteraction);
+  };
+}
+
+let stopObservingMainWindow = () => {};
+
+/** Calls `listener` on each input in the main window or a pop-out. */
+export function subscribeInteraction(listener: () => void): () => void {
+  if (interactionListeners.size === 0) stopObservingMainWindow = observeInteraction(window);
+  interactionListeners.add(listener);
+  return () => {
+    interactionListeners.delete(listener);
+    if (interactionListeners.size === 0) stopObservingMainWindow();
+  };
+}

@@ -68,7 +68,7 @@ import {
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
-import { useThreadPopoutStore } from "./threadPopoutStore";
+import { useThreadPopoutStore, workingThreadPopout } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -343,6 +343,8 @@ export function startAppServices(): AppRouter {
   startThreadOverlayRetention(router);
   registerScreenUse({
     viewedEnvironmentId: () => {
+      const popout = workingThreadPopout();
+      if (popout !== undefined) return popout.threadRef.environmentId;
       const params: { readonly viaEnvironmentId?: string } =
         router.state.matches.at(-1)?.params ?? {};
       return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
@@ -350,6 +352,7 @@ export function startAppServices(): AppRouter {
     isUserAway: isUserIdle,
   });
   router.subscribe("onResolved", screenUseChanged);
+  useThreadPopoutStore.subscribe(screenUseChanged);
   watchInteraction(screenUseChanged);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({

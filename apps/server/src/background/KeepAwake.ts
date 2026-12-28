@@ -162,17 +162,26 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
 // A task that repeats at least this often checks on things; holding for it would never let go.
 const PATROL_MAX_INTERVAL_MS = 2 * 60 * 60_000;
 
-// Whether the run in column `runId` was started by such a task. A deleted task's run is ordinary work.
+// Whether such a task started the run in column `runId`, or the run that delegated it.
+// A deleted task's run is ordinary work.
 const isPatrolRun = (sql: SqlClient.SqlClient, runId: string) => sql`EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs AS patrol_run
+        WITH RECURSIVE origin(run_id) AS (
+          SELECT ${sql.literal(runId)}
+          UNION
+          SELECT delegated.run_id FROM origin
+          JOIN orchestration_v2_projection_runs AS child ON child.run_id = origin.run_id
+          JOIN orchestration_v2_projection_subagents AS delegated
+            ON delegated.child_thread_id = child.thread_id AND delegated.completed_at IS NULL
+        )
+        SELECT 1 FROM origin
+        JOIN orchestration_v2_projection_runs AS patrol_run ON patrol_run.run_id = origin.run_id
         JOIN orchestration_v2_projection_messages AS prompt
           ON prompt.message_id = CASE WHEN json_valid(patrol_run.payload_json)
             THEN json_extract(patrol_run.payload_json, '$.userMessageId') END
         JOIN scheduled_tasks AS patrol
           ON patrol.task_id = CASE WHEN json_valid(prompt.payload_json)
             THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
-        WHERE patrol_run.run_id = ${sql.literal(runId)}
-          AND CASE WHEN json_valid(patrol.schedule_json)
+        WHERE CASE WHEN json_valid(patrol.schedule_json)
             THEN json_extract(patrol.schedule_json, '$.type') = 'interval'
               AND json_extract(patrol.schedule_json, '$.everyMs') <= ${sql.literal(String(PATROL_MAX_INTERVAL_MS))}
             ELSE 0 END

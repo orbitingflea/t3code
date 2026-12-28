@@ -68,9 +68,13 @@ export function useThreadPopout(threadRef: ScopedThreadRef | null): ThreadPopout
  * are hosted once, in the main window's tree; they draw in this window so the user sees them.
  */
 export function useWorkingThreadPopout(): ThreadPopout | undefined {
-  return useThreadPopoutStore((state) =>
-    state.popouts.find((popout) => popout.key === state.workingKey),
-  );
+  return useThreadPopoutStore(workingThreadPopout);
+}
+
+export function workingThreadPopout(
+  state = useThreadPopoutStore.getState(),
+): ThreadPopout | undefined {
+  return state.popouts.find((popout) => popout.key === state.workingKey);
 }
 
 let watchingMainWindowFocus = false;

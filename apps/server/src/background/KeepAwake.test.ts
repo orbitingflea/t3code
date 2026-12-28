@@ -317,6 +317,16 @@ it.effect(
       ${JSON.stringify({ userMessageId: "message-1" })})`;
       yield* expectHeldBySchedule;
 
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+      subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin, status,
+      updated_at, payload_json
+    ) VALUES ('delegated', 'thread-1', 'run-1', 'parent', 'claudeAgent', 'thread-2', 'app_owned',
+      'running', ${at}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+    ) VALUES ('run-2', 'thread-2', 1, 'claudeAgent', 'running', ${at}, '{}')`;
+      yield* expectHeldBySchedule;
+
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
       provider_thread_id, thread_id, provider, status, updated_at, payload_json

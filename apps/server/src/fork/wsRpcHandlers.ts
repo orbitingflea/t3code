@@ -14,6 +14,7 @@ import {
   QUOTA_FORECAST_WS_METHODS,
 } from "@t3tools/contracts/fork/quotaForecast";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AnytaskBoard from "./anytask/AnytaskBoard.ts";
@@ -30,6 +31,14 @@ export const makeForkWsRpcHandlers = Effect.gen(function* () {
   const isAppOnScreen = Effect.map(backgroundPolicy.snapshot, ({ leases }) =>
     leases.some((lease) => lease.visible),
   );
+  // One reader per board, however many clients follow it.
+  const shareLatest = Stream.share({ capacity: 1, strategy: "sliding", replay: 1 });
+  const boards = yield* shareLatest(
+    AnytaskBoard.boardChanges(anytaskBoard.getBoard, isAppOnScreen, "5 seconds"),
+  );
+  const threadRollups = yield* shareLatest(
+    AnytaskBoard.boardChanges(anytaskBoard.getThreadRollup(), isAppOnScreen, "15 seconds"),
+  );
   const hostMonitor = yield* HostMonitor.orUnavailable;
   const quotaForecast = yield* QuotaForecast.orUnavailable;
   return {
@@ -38,9 +47,7 @@ export const makeForkWsRpcHandlers = Effect.gen(function* () {
         ? anytaskBoard.getThreadRollup(input.knownRollupVersion)
         : anytaskBoard.getBoard,
     [ANYTASK_WS_METHODS.subscribeBoard]: (input: AnytaskSubscribeBoardInput) =>
-      input.rollupOnly
-        ? AnytaskBoard.boardChanges(anytaskBoard.getThreadRollup(), isAppOnScreen, "15 seconds")
-        : AnytaskBoard.boardChanges(anytaskBoard.getBoard, isAppOnScreen, "5 seconds"),
+      input.rollupOnly ? threadRollups : boards,
     [ANYTASK_WS_METHODS.readTask]: (input: AnytaskReadTaskInput) => anytaskBoard.readTask(input.id),
     [HOST_MONITOR_WS_METHODS.getSnapshot]: (input: GetHostMonitorSnapshotInput) =>
       hostMonitor.getSnapshot(input),

@@ -19,7 +19,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { isPageInView, subscribePageInView } from "./documentActivity";
+import { isPageInView, subscribeInteraction, subscribePageInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -254,6 +254,7 @@ export const layer = Layer.effectDiscard(
     let nextAttemptSeq = 0;
     let disposed = false;
     let stopWatchingView = () => {};
+    let stopWatchingInteraction = () => {};
 
     const cancelPendingLookup = (environmentId: EnvironmentId) => {
       const pending = lookupInFlightByEnvironment.get(environmentId);
@@ -335,7 +336,6 @@ export const layer = Layer.effectDiscard(
         requestReport();
       }
     };
-    const passiveListenerOptions = { passive: true } as const;
 
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
@@ -608,10 +608,7 @@ export const layer = Layer.effectDiscard(
         window.addEventListener("focus", requestReport);
         window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
-        window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-        window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        stopWatchingInteraction = subscribeInteraction(recordInteraction);
       }),
       () =>
         Effect.sync(() => {
@@ -625,10 +622,7 @@ export const layer = Layer.effectDiscard(
           window.removeEventListener("focus", requestReport);
           window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
-          window.removeEventListener("pointermove", recordInteraction);
-          window.removeEventListener("keydown", recordInteraction);
-          window.removeEventListener("wheel", recordInteraction);
-          window.removeEventListener("touchstart", recordInteraction);
+          stopWatchingInteraction();
         }),
     );
 

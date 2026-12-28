@@ -6,8 +6,10 @@ import {
   rollupAnytaskThreadStatuses,
 } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -74,6 +76,14 @@ function nextThreadRollup(
   return threadRollupEqual(previous, next) ? previous : next;
 }
 
+const UNSUPPORTED_BOARD: AnytaskSnapshot = {
+  status: "unavailable",
+  tasks: [],
+  totalDoneCount: 0,
+  threadRollup: null,
+  message: "Update this server to see its tasks here.",
+};
+
 /** Task boards the server pushes on change, so watching one sends the environment no requests. */
 export function createAnytaskBoardAtoms<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
@@ -81,9 +91,19 @@ export function createAnytaskBoardAtoms<R, ER>(
 ) {
   const boardAtom = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:anytask-board",
-    // A server without this method answers with a defect; wait for its next session instead.
+    // A server without this method answers with a defect. The subscription starts again with the
+    // server's next session, which an update replaces.
     subscribe: (subscribeInput: AnytaskSubscribeBoardInput) =>
-      subscribe(ANYTASK_WS_METHODS.subscribeBoard, subscribeInput, { onDefect: () => Effect.void }),
+      Stream.unwrap(
+        Effect.map(Deferred.make<AnytaskSnapshot>(), (unsupported) =>
+          Stream.merge(
+            subscribe(ANYTASK_WS_METHODS.subscribeBoard, subscribeInput, {
+              onDefect: () => Deferred.succeed(unsupported, UNSUPPORTED_BOARD),
+            }),
+            Stream.fromEffect(Deferred.await(unsupported)),
+          ),
+        ),
+      ),
   });
   const anytaskBoardAtom = (environmentId: EnvironmentId) => boardAtom({ environmentId, input });
 
