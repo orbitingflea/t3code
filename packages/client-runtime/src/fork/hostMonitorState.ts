@@ -6,7 +6,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/index.ts";
 import { request } from "../rpc/client.ts";
-import { createEnvironmentRpcQueryAtomFamily } from "../state/runtime.ts";
+import { createEnvironmentRpcQueryAtomFamily, refreshAfter } from "../state/runtime.ts";
 import { resolveSnapshotReceivedAt, type HostMonitorView } from "./hostMonitorView.ts";
 
 const HOST_MONITOR_POLL_INTERVAL_MS = 2_000;
@@ -52,9 +52,7 @@ export function createHostMonitorViewAtoms<R, ER>(
             : null;
       // Polls again after each answer settles, so a slow host never stacks requests.
       if (!result.waiting && success?.value.kind !== "unavailable") {
-        // oxlint-disable-next-line effecttsgo/global-timers -- Atom subscriptions run outside an Effect runtime.
-        const handle = setTimeout(() => get.refresh(base), HOST_MONITOR_POLL_INTERVAL_MS);
-        get.addFinalizer(() => clearTimeout(handle));
+        refreshAfter(get, HOST_MONITOR_POLL_INTERVAL_MS, () => get.refresh(base));
       }
       const stale = result._tag === "Failure";
       switch (success?.value.kind) {

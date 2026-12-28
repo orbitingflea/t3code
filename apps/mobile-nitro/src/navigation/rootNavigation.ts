@@ -6,6 +6,7 @@ import {
   TurnItemId,
   type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
+import { registerScreenUse, screenUseChanged } from "@t3tools/client-runtime/rpc";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -59,6 +60,12 @@ export const activeNavigationRouteAtom = Atom.make<ActiveNavigationRoute>({
   name: null,
   threadRef: null,
 }).pipe(Atom.keepAlive, Atom.withLabel("nitro:active-navigation-route"));
+
+registerScreenUse({
+  viewedEnvironmentId: () =>
+    appAtomRegistry.get(activeNavigationRouteAtom).threadRef?.environmentId,
+});
+appAtomRegistry.subscribe(activeNavigationRouteAtom, screenUseChanged);
 
 const selectedSplitDetailsAtom = Atom.make<
   Readonly<Partial<Record<keyof TabRoutes, SelectedSplitDetail>>>

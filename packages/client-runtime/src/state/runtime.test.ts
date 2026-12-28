@@ -39,6 +39,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
+import { registerScreenUse, screenUseChanged } from "../rpc/screenUse.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
@@ -96,6 +97,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   {
     refreshTrigger,
     refreshIntervalMs,
+    refreshOnlyInView,
     idleTtlMs,
     persistence,
     initialState,
@@ -105,6 +107,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly refreshIntervalMs?: number;
+    readonly refreshOnlyInView?: boolean;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
@@ -161,6 +164,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     execute: () => execute,
     ...(refreshTrigger === undefined ? {} : { refreshTrigger: () => refreshTrigger }),
     ...(refreshIntervalMs === undefined ? {} : { refreshIntervalMs }),
+    ...(refreshOnlyInView === undefined ? {} : { refreshOnlyInView }),
     ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
     ...(isFinal === undefined ? {} : { isFinal }),
     ...(onAnswer === undefined ? {} : { onAnswer }),
@@ -2320,6 +2324,46 @@ describe("environment query lifecycle", () => {
       expect(executions).toBe(2);
 
       expect(yield* read).toBe(3);
+    }),
+  );
+
+  it.effect("holds interval refreshes while nobody uses the app or another host is in view", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let away = false;
+      let viewed = QUERY_ENVIRONMENT.environmentId;
+      registerScreenUse({ viewedEnvironmentId: () => viewed, isUserAway: () => away });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+          registerScreenUse({ viewedEnvironmentId: () => undefined });
+        }),
+      );
+      let executions = 0;
+      const harness = yield* makeEnvironmentQueryHarness(
+        Effect.sync(() => (executions += 1)),
+        { refreshIntervalMs: 1_000, refreshOnlyInView: true },
+      );
+      const registry = yield* mountEnvironmentQuery(harness.atom);
+      const read = readEnvironmentQuery(registry, harness.atom);
+      expect(yield* read).toBe(1);
+
+      away = true;
+      vi.advanceTimersByTime(60_000);
+      expect(yield* read).toBe(1);
+      away = false;
+      screenUseChanged();
+      expect(yield* read).toBe(2);
+
+      viewed = EnvironmentId.make("another-host");
+      vi.advanceTimersByTime(60_000);
+      expect(yield* read).toBe(2);
+      viewed = QUERY_ENVIRONMENT.environmentId;
+      screenUseChanged();
+      expect(yield* read).toBe(3);
+
+      vi.advanceTimersByTime(1_000);
+      expect(yield* read).toBe(4);
     }),
   );
 

@@ -18,6 +18,7 @@ import {
   type EnvironmentRpcSubscriptionObservation,
   request,
 } from "./client.ts";
+import { isEnvironmentViewed } from "./screenUse.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
 // Capped tightly so a stalled lookup cannot push renewals past the 120s lease.
@@ -459,7 +460,7 @@ export function makeBackgroundActivity<R>(options: {
               clientKind: options.clientKind,
               visible: foreground,
               focused: foreground,
-              recentlyInteracted: foreground,
+              recentlyInteracted: foreground && isEnvironmentViewed(environmentId),
               appState: normalizeAppState(currentAppState),
               scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
               ttlMs: LEASE_TTL_MS,

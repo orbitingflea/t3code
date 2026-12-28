@@ -46,16 +46,17 @@ function shouldRefreshOnInterval(input: {
 const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
+export const isUserIdle = () => Date.now() - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
 const interactionWatchers = new Set<() => void>();
 const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
 const noteInteraction = () => {
-  const now = Date.now();
-  const wasIdle = now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
-  lastInteractedAt = now;
+  const wasIdle = isUserIdle();
+  lastInteractedAt = Date.now();
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
-function watchInteraction(resume: () => void): () => void {
+/** Calls `resume` when the user is back after being idle. */
+export function watchInteraction(resume: () => void): () => void {
   if (interactionWatchers.size === 0) {
     lastInteractedAt = Date.now();
     for (const event of INTERACTION_EVENTS) {

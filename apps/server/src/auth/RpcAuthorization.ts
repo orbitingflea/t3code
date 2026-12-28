@@ -285,6 +285,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.deviceAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeDeviceState]: AuthOrchestrationReadScope,
   [ANYTASK_WS_METHODS.getBoard]: AuthFilesystemReadScope,
+  [ANYTASK_WS_METHODS.subscribeBoard]: AuthFilesystemReadScope,
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
   [SPOKEN_CALL_WS_METHODS.subscribe]: AuthOrchestrationOperateScope,
   [TREE_CHAT_WS_METHODS.getTree]: AuthOrchestrationReadScope,

@@ -1941,8 +1941,8 @@ it("suppresses Taskboard Cite while answering a pending question in literal mode
   };
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread]);
-  using _board = answerRpc(ANYTASK_WS_METHODS.getBoard, () =>
-    Effect.succeed({
+  using _board = answerRpc(ANYTASK_WS_METHODS.subscribeBoard, () =>
+    Stream.make({
       status: "ready" as const,
       tasks: [
         {
@@ -1965,7 +1965,7 @@ it("suppresses Taskboard Cite while answering a pending question in literal mode
     }),
   );
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  // Earlier tests in this file may leave a pending getBoard query on ENVIRONMENT_ID.
+  // Earlier tests in this file may leave a pending board subscription on ENVIRONMENT_ID.
   appAtomRegistry.refresh(anytaskBoardAtom(ENVIRONMENT_ID));
   act(() => useRightPanelStore.getState().open(threadRef, "taskboard"));
 

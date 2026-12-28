@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { registerScreenUse } from "@t3tools/client-runtime/rpc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -302,6 +303,46 @@ describe("layer", () => {
       setHidden(false);
       yield* TestClock.adjust("1 second");
       expect(reports.at(-1)).toMatchObject({ visible: true, appState: "active" });
+    }),
+  );
+
+  it.effect("reports interaction only to the environment of the thread on screen", () =>
+    Effect.gen(function* () {
+      const viewed = EnvironmentId.make("environment-viewed");
+      const other = EnvironmentId.make("environment-other");
+      const entries = yield* SubscriptionRef.make(
+        new Map([
+          [viewed, { enabled: true }],
+          [other, { enabled: true }],
+        ]),
+      );
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: () => Effect.void,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      registerScreenUse({ viewedEnvironmentId: () => viewed });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+      );
+
+      yield* Layer.build(
+        layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
+      );
+      yield* TestClock.adjust("1 second");
+      const interactions = () =>
+        reports.map((report) => [report.environmentId, report.recentlyInteracted]);
+      expect(interactions()).toEqual([
+        [viewed, true],
+        [other, false],
+      ]);
+
+      reports.length = 0;
+      registerScreenUse({ viewedEnvironmentId: () => other });
+      yield* TestClock.adjust("75 seconds");
+      expect(interactions()).toEqual([
+        [viewed, false],
+        [other, true],
+      ]);
     }),
   );
 

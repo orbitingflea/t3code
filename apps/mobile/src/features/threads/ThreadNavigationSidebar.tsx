@@ -124,7 +124,6 @@ import { RecentSearchList } from "../home/RecentSearchList";
 import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
-import { ThreadListAnytaskRollupSync } from "../../fork/taskboard/ThreadListTaskStatus";
 
 type SidebarListItem =
   | ThreadListRowItem
@@ -159,10 +158,8 @@ interface ThreadNavigationSidebarProps {
 }
 
 export function ThreadNavigationSidebar(props: ThreadNavigationSidebarProps) {
-  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   return (
     <ThreadPrDemandProvider visible={props.visible}>
-      <ThreadListAnytaskRollupSync visible={tabActive && props.visible} />
       <WorkspaceSidebarColumn width={props.width}>
         <ThreadNavigationSidebarPane {...props} />
       </WorkspaceSidebarColumn>

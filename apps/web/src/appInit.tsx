@@ -1,3 +1,4 @@
+import { registerScreenUse, screenUseChanged } from "@t3tools/client-runtime/rpc";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -16,6 +17,7 @@ import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
+import { isUserIdle, watchInteraction } from "./hooks/useLiveRefresh";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
 import { startFollowingWorkspaceDefaults } from "./lib/followWorkspaceDefaults";
 import { startTelemetry } from "./lib/telemetryFleet";
@@ -252,23 +254,21 @@ function startBrowserChromeThemeSync(router: AppRouter): void {
   router.subscribe("onResolved", resync);
 }
 
+/** The thread on screen, including a draft that has not been sent. */
+function readThreadOnScreen(router: AppRouter): ScopedThreadRef | null {
+  const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
+  if (target?.kind !== "draft") return target?.threadRef ?? null;
+  const draft = useComposerDraftStore.getState().getDraftSession(target.draftId);
+  return draft ? scopeThreadRef(draft.environmentId, draft.threadId) : null;
+}
+
 /**
  * Chat overlays belong to the thread they were opened in, so they drop when its view goes: the
  * route leaves the thread, or its pop-out closes.
  */
 function startThreadOverlayRetention(router: AppRouter): void {
   const retain = () => {
-    const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
-    const draftSession =
-      target?.kind === "draft"
-        ? useComposerDraftStore.getState().getDraftSession(target.draftId)
-        : null;
-    const threadRef =
-      target?.kind === "server"
-        ? target.threadRef
-        : draftSession
-          ? scopeThreadRef(draftSession.environmentId, draftSession.threadId)
-          : null;
+    const threadRef = readThreadOnScreen(router);
     retainThreadOverlaysForThread(threadRef ? scopedThreadKey(threadRef) : null);
   };
   router.subscribe("onResolved", retain);
@@ -341,6 +341,16 @@ export function startAppServices(): AppRouter {
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
+  registerScreenUse({
+    viewedEnvironmentId: () => {
+      const params: { readonly viaEnvironmentId?: string } =
+        router.state.matches.at(-1)?.params ?? {};
+      return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
+    },
+    isUserAway: isUserIdle,
+  });
+  router.subscribe("onResolved", screenUseChanged);
+  watchInteraction(screenUseChanged);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,

@@ -18,6 +18,7 @@ import {
   clientRpcRequiredScopes,
 } from "@t3tools/contracts/clientRpcPermissions";
 import { SPOKEN_CALL_WS_METHODS } from "@t3tools/contracts/fork/spokenCall";
+import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
 import { TREE_CHAT_WS_METHODS } from "@t3tools/contracts/fork/treeChat";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -97,7 +98,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.terminalAttach
   | typeof WS_METHODS.terminalObserve
   | typeof SPOKEN_CALL_WS_METHODS.subscribe
-  | typeof TREE_CHAT_WS_METHODS.subscribe;
+  | typeof TREE_CHAT_WS_METHODS.subscribe
+  | typeof ANYTASK_WS_METHODS.subscribeBoard;
 
 export type EnvironmentStreamCommandRpcTag =
   | typeof WS_METHODS.chatGptHandoffSubscribe

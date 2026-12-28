@@ -107,7 +107,7 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
       const hostA = Rpc.box("activity-state-a");
 
       return Story.make({ name: "background-activity-app-states", hosts: [hostA] })(
-        Activity.mount({ clientKind: "mobile", clientId: "mobile-state" }),
+        Activity.mount({ clientKind: "mobile", clientId: "mobile-state", viewing: hostA }),
         Story.Client.registerBearer(hostA, { bearerToken: "tok-state" }),
         Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
         Story.advance("1 second"),

@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, refreshAfter } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext } from "react";
@@ -34,8 +34,7 @@ const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
         .filter((expiresAt) => expiresAt >= evaluatedAt),
     );
     if (Number.isFinite(nextExpiry)) {
-      const timer = setTimeout(() => get.refreshSelf(), nextExpiry - evaluatedAt + 1);
-      get.addFinalizer(() => clearTimeout(timer));
+      refreshAfter(get, nextExpiry - evaluatedAt + 1, () => get.refreshSelf());
     }
     return { evaluatedAt, resources };
   }),

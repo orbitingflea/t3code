@@ -3,6 +3,7 @@ import {
   EnvironmentRpcSubscriptionObserver,
   request,
   type EnvironmentRpcSubscriptionObservation,
+  isEnvironmentViewed,
 } from "@t3tools/client-runtime/rpc";
 import type { BackgroundScope, ClientActivityReportInput } from "@t3tools/contracts/background";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -146,7 +147,9 @@ function createActivityReport(
     clientKind: resolveClientKind(),
     visible: isPageInView(window),
     focused: document.hasFocus(),
-    recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
+    recentlyInteracted:
+      isEnvironmentViewed(environmentId) &&
+      wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
     appState: isPageInView(window) ? "active" : "background",
     scopes,
     ttlMs: LEASE_TTL_MS,

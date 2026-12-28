@@ -1,47 +1,16 @@
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
   formatAnytaskThreadStatusPrefix,
-  IDLE_ANYTASK_POLL_MOUNT_ATOM,
   resolveDisplayAnytaskState,
 } from "@t3tools/client-runtime/fork/anytask-thread-status";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { memo, useSyncExternalStore } from "react";
+import { memo } from "react";
 
-import { useSidebarVisibility } from "../../components/ui/sidebar";
-import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
-import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { anytaskBoardAtom, anytaskThreadRollupAtom } from "./anytaskState";
-
-const readDocumentVisible = () => getDocumentActivity().visible;
-
-const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPoller({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
-  const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  useAtomMount(canReadFilesystem ? anytaskBoardAtom(environmentId) : IDLE_ANYTASK_POLL_MOUNT_ATOM);
-  return null;
-});
-
-/** Polls anytask board snapshots for connected, authorized environments while the sidebar is visible. */
-export const SidebarAnytaskRollupSync = memo(function SidebarAnytaskRollupSync() {
-  const sidebarVisible = useSidebarVisibility();
-  const documentVisible = useSyncExternalStore(subscribeDocumentActivity, readDocumentVisible);
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
-  if (!sidebarVisible || !documentVisible) return null;
-  return (
-    <>
-      {connectedEnvironmentIds.map((environmentId) => (
-        <EnvironmentAnytaskBoardPoller key={environmentId} environmentId={environmentId} />
-      ))}
-    </>
-  );
-});
+import { anytaskThreadRollupAtom } from "./anytaskState";
 
 /** Displays a bound thread's rolled-up anytask status emoji before its sidebar title. */
 export const SidebarThreadTaskStatusPrefix = memo(function SidebarThreadTaskStatusPrefix({

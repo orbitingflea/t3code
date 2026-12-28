@@ -606,15 +606,25 @@ describe("TaskboardPanel", () => {
     expect(screen.container.textContent).toContain("Completed tasks omitted");
   });
 
-  it("disables Refresh while a board request is pending", async () => {
+  it("disables Refresh until the first board arrives, though the subscription stays pending", async () => {
     resetMockState();
     mockState.boardPending = true;
+    mockState.boardSnapshot = null;
     await using screen = await render(<TaskboardPanel threadRef={threadRef} />);
     const refreshButton = screen
       .getByRole("button", { name: "Refresh tasks" })
       .element() as HTMLButtonElement;
     expect(refreshButton.disabled).toBe(true);
-    expect(mockState.boardRefreshCalls).toBe(0);
+
+    mockState.boardSnapshot = {
+      status: "ready",
+      tasks: [],
+      totalDoneCount: 0,
+      threadRollup: {},
+      message: null,
+    };
+    await screen.rerender(<TaskboardPanel threadRef={threadRef} />);
+    expect(refreshButton.disabled).toBe(false);
   });
 
   it("pauses board queries while HiddenThreadContext is true", async () => {

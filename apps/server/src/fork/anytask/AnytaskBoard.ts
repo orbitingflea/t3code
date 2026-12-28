@@ -45,6 +45,33 @@ const ACTIVE_STATE_PRIORITY: Record<AnytaskSummary["state"], number> = {
   done: 3,
 };
 
+const UNAVAILABLE_REFRESH_INTERVAL = Duration.seconds(30);
+
+/** The board now, then each changed read; it is not read again while `isAppOnScreen` is false. */
+export const boardChanges = (
+  read: Effect.Effect<AnytaskSnapshot>,
+  isAppOnScreen: Effect.Effect<boolean>,
+  refreshInterval: Duration.Input,
+): Stream.Stream<AnytaskSnapshot> =>
+  Stream.unfold(undefined as Duration.Input | undefined, (delay) =>
+    (delay === undefined
+      ? read
+      : Effect.sleep(delay).pipe(
+          Effect.andThen(isAppOnScreen),
+          Effect.repeat({ until: (onScreen) => onScreen }),
+          Effect.andThen(read),
+        )
+    ).pipe(
+      Effect.map(
+        (board) =>
+          [
+            board,
+            board.status === "unavailable" ? UNAVAILABLE_REFRESH_INTERVAL : refreshInterval,
+          ] as const,
+      ),
+    ),
+  ).pipe(Stream.changes);
+
 const RawAnytaskTask = Schema.Struct({
   id: AnytaskTaskId,
   title: Schema.String,
