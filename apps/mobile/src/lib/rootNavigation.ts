@@ -3,7 +3,7 @@ import {
   type NavigationAction,
   type NavigationContainerRef,
 } from "@react-navigation/native";
-import { registerScreenUse, screenUseChanged } from "@t3tools/client-runtime/rpc";
+import { registerScreenUse } from "@t3tools/client-runtime/rpc";
 
 /**
  * The app's single navigation container. Work that outlives a screen (a draft
@@ -18,7 +18,6 @@ registerScreenUse({
     return params !== undefined && "environmentId" in params ? params.environmentId : undefined;
   },
 });
-rootNavigationRef.addListener("state", screenUseChanged);
 
 /**
  * Ref callback for the container. Android activity replacement mounts the new
