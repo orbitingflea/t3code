@@ -17,6 +17,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { pickHomeProject } from "../homeDraft";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -30,7 +31,7 @@ import {
 } from "../state/environments";
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
 
-const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
+const STARTUP_TIMEOUT_MS = 5_000;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -42,6 +43,25 @@ function ChatIndexRouteView() {
   }
 
   return <IndexDraftLanding />;
+}
+
+/** The default machine often connects after the local one, and the first draft should open on it. */
+function useDefaultEnvironmentStarting() {
+  const { environments, isReady } = useEnvironments();
+  const settingsHydrated = useClientSettingsHydrated();
+  const defaultEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
+  const hasSnapshot = useEnvironmentShellHasSnapshot(defaultEnvironmentId);
+  if (!settingsHydrated) return true;
+  if (defaultEnvironmentId === null) return false;
+  if (!isReady) return true;
+  const environment = environments.find((entry) => entry.environmentId === defaultEnvironmentId);
+  if (!environment?.entry.enabled) return false;
+  const { phase } = environment.connection;
+  return (
+    phase === "available" ||
+    phase === "connecting" ||
+    (phase === "connected" && (!hasSnapshot || environment.serverConfig === null))
+  );
 }
 
 function IndexDraftLanding() {
@@ -60,7 +80,7 @@ function IndexDraftLanding() {
 
   // A linked machine's cache can beat primary discovery. Bound the wait in case
   // discovery fails before the primary even has a connection state.
-  const [deadline] = useState(() => deadlineAfter(PRIMARY_STARTUP_TIMEOUT_MS));
+  const [deadline] = useState(() => deadlineAfter(STARTUP_TIMEOUT_MS));
   const phase = primary?.connection.phase ?? "available";
   const starting = phase === "available" || phase === "connecting";
   const waitingForPrimary =
@@ -68,7 +88,8 @@ function IndexDraftLanding() {
     !primaryHasSnapshot &&
     (starting || phase === "connected") &&
     expectsPrimaryEnvironment();
-  const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
+  const waiting = useDefaultEnvironmentStarting() || waitingForPrimary;
+  const timedOut = useDeadlinePassed(waiting ? deadline : null);
 
   const homeProject = pickHomeProject({
     projects,
@@ -76,7 +97,7 @@ function IndexDraftLanding() {
     connectedEnvironmentIds: connected,
     primary,
   });
-  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
+  const mostRecentProject = waiting && !timedOut ? null : homeProject;
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
