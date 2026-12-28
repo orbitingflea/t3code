@@ -28,6 +28,7 @@ import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet
 import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { screenUseChanged } from "@t3tools/client-runtime/rpc";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { environmentCatalog } from "./connection/catalog";
 import { AccountSheetHost } from "./features/layout/account-presentation";
@@ -245,6 +246,7 @@ function linkToAppPath(href: string): void {
 const Navigation = createStaticNavigation(RootStack);
 
 function handleNavigationStateChange(state: NavigationState | undefined): void {
+  screenUseChanged();
   recordWorkspaceSelections(state);
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);

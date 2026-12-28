@@ -275,6 +275,77 @@ it.effect("only preparing, starting, and running runs keep the machine awake", (
 );
 
 it.effect(
+  "work of a task that repeats every two hours or less does not keep the machine awake",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-09-01T00:00:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, payload_json
+    ) VALUES ('thread-1', 'project-1', 'patrol', 'claudeAgent', 'full-access',
+      'default', ${at}, ${at}, '{}')`;
+      const setSchedule = (schedule: object) =>
+        sql`INSERT OR REPLACE INTO scheduled_tasks (
+        task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json,
+        model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
+        created_at, updated_at, last_run_status, run_count
+      ) VALUES ('task-1', 'Patrol', 'Check', 1, ${JSON.stringify(schedule)}, 'project-1', '{}',
+        '{}', 'full-access', 'default', 'user', 'web', ${at}, ${at}, 'never', 0)`;
+      const hour = 60 * 60_000;
+      const schedules = [
+        [{ type: "interval", everyMs: 2 * hour }, false],
+        [{ type: "interval", everyMs: 2 * hour + 1 }, true],
+        [{ type: "fixed_time", timeOfDay: "09:00" }, true],
+      ] as const;
+      const expectHeldBySchedule = Effect.gen(function* () {
+        for (const [schedule, held] of schedules) {
+          yield* setSchedule(schedule);
+          expect(yield* KeepAwake.hasActiveWork).toBe(held);
+          // A provider update would still cut a patrol off.
+          expect(yield* KeepAwake.hasProviderWork).toBe(true);
+        }
+      });
+
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
+    ) VALUES ('message-1', 'thread-1', 'run-1', 'user', 0, ${at}, ${at},
+      ${JSON.stringify({ scheduledTaskId: "task-1" })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+    ) VALUES ('run-1', 'thread-1', 1, 'claudeAgent', 'running', ${at},
+      ${JSON.stringify({ userMessageId: "message-1" })})`;
+      yield* expectHeldBySchedule;
+
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+      subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin, status,
+      updated_at, payload_json
+    ) VALUES ('delegated', 'thread-1', 'run-1', 'parent', 'claudeAgent', 'thread-2', 'app_owned',
+      'running', ${at}, '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+    ) VALUES ('run-2', 'thread-2', 1, 'claudeAgent', 'running', ${at}, '{}')`;
+      yield* expectHeldBySchedule;
+
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
+      provider_thread_id, thread_id, provider, status, updated_at, payload_json
+    ) VALUES ('provider-1', 'thread-1', 'claudeAgent', 'idle', ${at}, ${JSON.stringify({
+      pendingBackgroundTasks: [{ kind: "background_task", taskId: "bg-1", runId: "run-1" }],
+    })})`;
+      yield* expectHeldBySchedule;
+
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_threads`;
+      yield* sql`INSERT INTO orchestration_v2_projection_subagents (
+      subagent_id, thread_id, run_id, parent_node_id, provider, origin, status, updated_at,
+      payload_json
+    ) VALUES ('agent', 'thread-1', 'run-1', 'parent', 'claudeAgent', 'provider_native',
+      'running', ${at}, '{}')`;
+      yield* expectHeldBySchedule;
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
   "the work stream survives a large unrelated event and follows a background agent to its end",
   () =>
     Effect.gen(function* () {

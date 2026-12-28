@@ -1423,6 +1423,7 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       execute: (input) => routedRequest(WS_METHODS.pullRequestsSummary, input),
       staleTimeMs: 60_000,
       refreshIntervalMs: 60_000,
+      refreshOnlyInView: true,
       idleTtlMs: LINKED_PULL_REQUEST_IDLE_TTL_MS,
       refreshTrigger: refRefreshTrigger,
       isFinal: (summary) => summary.state === "merged",

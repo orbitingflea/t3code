@@ -307,6 +307,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.deviceAction]: "device",
   [WS_METHODS.subscribeDeviceState]: "device",
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
+  [ANYTASK_WS_METHODS.subscribeBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
   ...SPOKEN_CALL_RPC_AGGREGATES,
   ...TREE_CHAT_RPC_AGGREGATES,

@@ -51,6 +51,7 @@ import {
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { runWhenInUse } from "../rpc/screenUse.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 export const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -115,6 +116,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
+  /** For lists of every environment: no interval refresh while another one is on screen. */
+  readonly refreshOnlyInView?: boolean;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
   readonly refreshTrigger?: (
     target: {
@@ -634,18 +637,32 @@ const refreshOnSignalWhileRead =
     );
   };
 
+/** Calls `refresh` after a delay, or once the user is back when nobody uses the app by then. */
+export function refreshAfter(
+  get: Atom.AtomContext,
+  delayMs: number,
+  refresh: () => void,
+  environmentId?: EnvironmentIdType,
+): void {
+  let cancel = () => {};
+  // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
+  const handle = setTimeout(() => {
+    cancel = runWhenInUse(refresh, environmentId);
+  }, delayMs);
+  get.addFinalizer(() => {
+    clearTimeout(handle);
+    cancel();
+  });
+}
+
 const refreshEveryUntilFinal =
-  <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
+  <V>(intervalMs: number, isFinal: (value: V) => boolean, environmentId?: EnvironmentIdType) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
     Atom.transform(
       self,
       (get) => {
         const value = get(self);
-        if (!isFinal(value)) {
-          // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          const handle = setTimeout(() => get.refresh(self), intervalMs);
-          get.addFinalizer(() => clearTimeout(handle));
-        }
+        if (!isFinal(value)) refreshAfter(get, intervalMs, () => get.refresh(self), environmentId);
         return value;
       },
       { initialValueTarget: self },
@@ -967,7 +984,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       const intervalQuery =
         options.refreshIntervalMs === undefined
           ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+          : cache.pipe(
+              refreshEveryUntilFinal(
+                options.refreshIntervalMs,
+                isFinal,
+                options.refreshOnlyInView === true ? target.environmentId : undefined,
+              ),
+            );
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined
@@ -1111,6 +1134,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     readonly staleTimeMs?: number;
     readonly idleTtlMs?: number;
     readonly refreshIntervalMs?: number;
+    readonly refreshOnlyInView?: boolean;
     readonly refreshTrigger?: (target: {
       readonly environmentId: EnvironmentIdType;
       readonly input: EnvironmentRpcInput<TTag>;
@@ -1127,6 +1151,9 @@ export function createEnvironmentRpcQueryAtomFamily<
     ...(options.refreshIntervalMs === undefined
       ? {}
       : { refreshIntervalMs: options.refreshIntervalMs }),
+    ...(options.refreshOnlyInView === undefined
+      ? {}
+      : { refreshOnlyInView: options.refreshOnlyInView }),
     ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
     ...(options.isFinal === undefined ? {} : { isFinal: options.isFinal }),
     ...(options.onAnswer === undefined ? {} : { onAnswer: options.onAnswer }),

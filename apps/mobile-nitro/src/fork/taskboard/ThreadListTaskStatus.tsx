@@ -1,11 +1,8 @@
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
-  ANYTASK_MOBILE_POLL_INTERVAL_MS,
-  ANYTASK_ROLLUP_ONLY_INPUT,
   createAnytaskBoardAtoms,
   type DisplayAnytaskState,
   EMPTY_ANYTASK_THREAD_ROLLUP_ATOM,
-  IDLE_ANYTASK_POLL_MOUNT_ATOM,
   resolveDisplayAnytaskState,
 } from "@t3tools/client-runtime/fork/anytask-thread-status";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
@@ -15,9 +12,7 @@ import { Image, View } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
-import { useAppForeground } from "../../lib/screenState.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
 import blockedIcon from "./blocked.svg";
 import doneIcon from "./done.svg";
 import inProgressIcon from "./in-progress.svg";
@@ -41,40 +36,8 @@ const TASK_STATUS_BADGE_IMAGE_LAYOUT = {
 
 const TASK_STATUS_BADGE_DIM_STYLE = { opacity: 0.55 } as const;
 
-const { anytaskBoardAtom, anytaskThreadRollupAtom } = createAnytaskBoardAtoms(
-  connectionAtomRuntime,
-  {
-    input: ANYTASK_ROLLUP_ONLY_INPUT,
-    pollIntervalMs: ANYTASK_MOBILE_POLL_INTERVAL_MS,
-  },
-);
-
-const EnvironmentAnytaskBoardPoller = memo(function EnvironmentAnytaskBoardPoller({
-  environmentId,
-}: {
-  readonly environmentId: EnvironmentId;
-}) {
-  const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  useAtomMount(canReadFilesystem ? anytaskBoardAtom(environmentId) : IDLE_ANYTASK_POLL_MOUNT_ATOM);
-  return null;
-});
-
-/** Polls lightweight anytask thread rollups for connected, authorized environments while visible in foreground. */
-export const ThreadListAnytaskRollupSync = memo(function ThreadListAnytaskRollupSync({
-  visible,
-}: {
-  readonly visible: boolean;
-}) {
-  const appForeground = useAppForeground();
-  const connectedEnvironmentIds = useAtomValue(connectedEnvironmentIdsAtom);
-  if (!visible || !appForeground) return null;
-  return (
-    <>
-      {connectedEnvironmentIds.map((environmentId) => (
-        <EnvironmentAnytaskBoardPoller key={environmentId} environmentId={environmentId} />
-      ))}
-    </>
-  );
+const { anytaskThreadRollupAtom } = createAnytaskBoardAtoms(connectionAtomRuntime, {
+  rollupOnly: true,
 });
 
 /** Returns a bound thread's rolled-up displayable anytask status, or null when absent or unauthorized. */

@@ -3,6 +3,7 @@ import {
   type NavigationAction,
   type NavigationContainerRef,
 } from "@react-navigation/native";
+import { registerScreenUse } from "@t3tools/client-runtime/rpc";
 
 /**
  * The app's single navigation container. Work that outlives a screen (a draft
@@ -10,6 +11,13 @@ import {
  * onboarding) navigates through it instead of mounting hooks in the navigator.
  */
 export const rootNavigationRef = createNavigationContainerRef<ReactNavigation.RootParamList>();
+
+registerScreenUse({
+  viewedEnvironmentId: () => {
+    const params = rootNavigationRef.getCurrentRoute()?.params;
+    return params !== undefined && "environmentId" in params ? params.environmentId : undefined;
+  },
+});
 
 /**
  * Ref callback for the container. Android activity replacement mounts the new

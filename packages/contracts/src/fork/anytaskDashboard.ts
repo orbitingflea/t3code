@@ -95,6 +95,7 @@ export type AnytaskTaskReadResult = typeof AnytaskTaskReadResult.Type;
 
 export const ANYTASK_WS_METHODS = {
   getBoard: "fork.anytask.getBoard",
+  subscribeBoard: "fork.anytask.subscribeBoard",
   readTask: "fork.anytask.readTask",
 } as const;
 
@@ -106,6 +107,12 @@ export const AnytaskGetBoardInput = Schema.Struct({
 });
 export type AnytaskGetBoardInput = typeof AnytaskGetBoardInput.Type;
 
+export const AnytaskSubscribeBoardInput = Schema.Struct({
+  /** Omit full task summaries when the caller only needs per-thread status rollups. */
+  rollupOnly: Schema.optionalKey(Schema.Boolean),
+});
+export type AnytaskSubscribeBoardInput = typeof AnytaskSubscribeBoardInput.Type;
+
 export const AnytaskReadTaskInput = Schema.Struct({
   id: AnytaskTaskId,
 });
@@ -115,6 +122,14 @@ export const WsAnytaskGetBoardRpc = Rpc.make(ANYTASK_WS_METHODS.getBoard, {
   payload: AnytaskGetBoardInput,
   success: AnytaskSnapshot,
   error: EnvironmentAuthorizationError,
+});
+
+/** The board now and after each change. `getBoard` stays for clients that poll. */
+export const WsAnytaskSubscribeBoardRpc = Rpc.make(ANYTASK_WS_METHODS.subscribeBoard, {
+  payload: AnytaskSubscribeBoardInput,
+  success: AnytaskSnapshot,
+  error: EnvironmentAuthorizationError,
+  stream: true,
 });
 
 export const WsAnytaskReadTaskRpc = Rpc.make(ANYTASK_WS_METHODS.readTask, {

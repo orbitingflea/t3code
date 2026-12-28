@@ -2,6 +2,7 @@ import {
   ANYTASK_WS_METHODS,
   type AnytaskGetBoardInput,
   type AnytaskReadTaskInput,
+  type AnytaskSubscribeBoardInput,
 } from "@t3tools/contracts/fork/anytaskDashboard";
 import {
   type GetHostMonitorSnapshotInput,
@@ -13,7 +14,9 @@ import {
   QUOTA_FORECAST_WS_METHODS,
 } from "@t3tools/contracts/fork/quotaForecast";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AnytaskBoard from "./anytask/AnytaskBoard.ts";
 import * as HostMonitor from "./hostMonitor/HostMonitorService.ts";
 import * as QuotaForecast from "./quotaPool/QuotaForecastService.ts";
@@ -24,6 +27,18 @@ import * as ChatVoiceTranscription from "./voiceTranscription/ChatVoiceTranscrip
 /** Built once per server, so every connection shares the same fork services. */
 export const makeForkWsRpcHandlers = Effect.gen(function* () {
   const anytaskBoard = yield* AnytaskBoard.orUnavailable;
+  const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const isAppOnScreen = Effect.map(backgroundPolicy.snapshot, ({ leases }) =>
+    leases.some((lease) => lease.visible),
+  );
+  // One reader per board, however many clients follow it.
+  const shareLatest = Stream.share({ capacity: 1, strategy: "sliding", replay: 1 });
+  const boards = yield* shareLatest(
+    AnytaskBoard.boardChanges(anytaskBoard.getBoard, isAppOnScreen, "5 seconds"),
+  );
+  const threadRollups = yield* shareLatest(
+    AnytaskBoard.boardChanges(anytaskBoard.getThreadRollup(), isAppOnScreen, "15 seconds"),
+  );
   const hostMonitor = yield* HostMonitor.orUnavailable;
   const quotaForecast = yield* QuotaForecast.orUnavailable;
   return {
@@ -31,6 +46,8 @@ export const makeForkWsRpcHandlers = Effect.gen(function* () {
       input.rollupOnly
         ? anytaskBoard.getThreadRollup(input.knownRollupVersion)
         : anytaskBoard.getBoard,
+    [ANYTASK_WS_METHODS.subscribeBoard]: (input: AnytaskSubscribeBoardInput) =>
+      input.rollupOnly ? threadRollups : boards,
     [ANYTASK_WS_METHODS.readTask]: (input: AnytaskReadTaskInput) => anytaskBoard.readTask(input.id),
     [HOST_MONITOR_WS_METHODS.getSnapshot]: (input: GetHostMonitorSnapshotInput) =>
       hostMonitor.getSnapshot(input),

@@ -79,6 +79,10 @@ active connections stay manageable without extending the credential's lifetime.
   version), a device that is offline itself, and environments the user opened stay as they are.
 - Automatic update downloads do the opposite with an absent value: they run only on `true`,
   because a wrong guess spends a traveler's data.
+- A machine can sit behind a proxy that stops it when it is unused, and such a proxy counts each
+  request as use. So a request that repeats without the user must go through
+  [`runWhenInUse`](../../packages/client-runtime/src/rpc/screenUse.ts), and data that lists show for
+  every environment should be a subscription the server pushes to.
 
 ## Subscriptions, caching, and mutations
 

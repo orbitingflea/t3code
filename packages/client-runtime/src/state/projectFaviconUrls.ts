@@ -5,13 +5,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { ProjectFaviconTarget } from "../projectFaviconCache.ts";
+import { runWhenInUse } from "../rpc/screenUse.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -41,8 +41,15 @@ const makeProjectFaviconUrlChanges = (
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const minter = yield* AssetUrlMinter.AssetUrlMinter;
       const resource = projectFaviconResource(target.cwd, target.faviconPath);
+      const inUse = Effect.callback<void>((resume) => {
+        const cancel = runWhenInUse(() => resume(Effect.void), target.environmentId);
+        return Effect.sync(cancel);
+      });
       const mint = Stream.fromEffect(Effect.option(minter.mint({ resource }))).pipe(
-        Stream.repeat(Schedule.spaced(REFRESH_INTERVAL)),
+        Stream.concat(
+          Stream.fromEffectDrain(Effect.andThen(Effect.sleep(REFRESH_INTERVAL), inUse)),
+        ),
+        Stream.forever,
       );
       const minted = SubscriptionRef.changes(supervisor.session).pipe(
         Stream.map(Option.getOrNull),

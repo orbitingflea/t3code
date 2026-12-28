@@ -39,6 +39,7 @@ import {
 import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
+import { registerScreenUse } from "../../src/rpc/screenUse.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
 import { makeEnvironmentServerConfigState } from "../../src/state/environmentServers.ts";
 import {
@@ -936,6 +937,7 @@ export const Rpc = {
     mount(options: {
       readonly clientKind?: "mobile" | "web" | "desktop-renderer" | "unknown";
       readonly clientId: "counting" | string;
+      readonly viewing?: HostRef;
     }): StoryStep {
       return doStep("mount background activity reporter", (state) =>
         Effect.gen(function* () {
@@ -943,6 +945,7 @@ export const Rpc = {
           for (const host of state.hosts.values()) {
             yield* installActivityHandler(state, host);
           }
+          registerScreenUse({ viewedEnvironmentId: () => options.viewing?.environmentId });
           const activity = makeBackgroundActivity({
             clientKind: options.clientKind ?? "mobile",
             clientId:

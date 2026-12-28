@@ -39,9 +39,9 @@ import { SidebarProvider } from "~/components/ui/sidebar";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { environmentSession } from "~/state/session";
-import { act, render, stubGlobal } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { anytaskThreadRollupAtom } from "./anytaskState";
-import { SidebarAnytaskRollupSync, SidebarThreadTaskStatusPrefix } from "./SidebarThreadTaskStatus";
+import { SidebarThreadTaskStatusPrefix } from "./SidebarThreadTaskStatus";
 
 const PROJECT_ID = ProjectId.make("project-task-status-test");
 const CODEX = ProviderInstanceId.make("codex");
@@ -223,7 +223,7 @@ function installInProcessAppServer(options: {
   let boardResponse: AnytaskSnapshot | Record<string, unknown> = options.initialBoard;
   const dispatched: Array<OrchestrationV2Command> = [];
   const sockets = new Set<FakeRpcWebSocket>();
-  let getBoardCalls = 0;
+  let sendBoard = () => {};
 
   class FakeRpcWebSocket {
     static readonly CONNECTING = 0;
@@ -350,13 +350,9 @@ function installInProcessAppServer(options: {
         });
         return;
       }
-      if (tag === ANYTASK_WS_METHODS.getBoard) {
-        getBoardCalls += 1;
-        this.deliver({
-          _tag: "Exit",
-          requestId: id,
-          exit: { _tag: "Success", value: boardResponse },
-        });
+      if (tag === ANYTASK_WS_METHODS.subscribeBoard) {
+        sendBoard = () => this.deliver({ _tag: "Chunk", requestId: id, values: [boardResponse] });
+        sendBoard();
         return;
       }
       if (tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand) {
@@ -438,9 +434,9 @@ function installInProcessAppServer(options: {
   return {
     envId,
     dispatched,
-    getBoardCalls: () => getBoardCalls,
     setBoardResponse: (next: AnytaskSnapshot | Record<string, unknown>) => {
       boardResponse = next;
+      sendBoard();
     },
     dispose: () => {
       for (const socket of sockets) socket.close(1000, "test-end");
@@ -477,12 +473,6 @@ describe("SidebarThreadTaskStatus", () => {
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     });
     stack.defer(() => __setClientSettingsForTests(prevSettings));
-
-    let visibilityState: DocumentVisibilityState = "visible";
-    const visSpy = vi
-      .spyOn(document, "visibilityState", "get")
-      .mockImplementation(() => visibilityState);
-    stack.defer(() => visSpy.mockRestore());
 
     const threads = [
       makeThreadShell("thread-blocked", "Fix deploy pipeline"),
@@ -552,17 +542,7 @@ describe("SidebarThreadTaskStatus", () => {
       );
     });
 
-    // Hiding the document stops polling while retaining the last ready emojis; restoring visibility
-    // revalidates and handles a legacy server payload omitting threadRollup.
-    visibilityState = "hidden";
-    await act(async () => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    const callsBeforeResume = harness.getBoardCalls();
-    expect(taskStatusBadge(rowElement(harness.envId, "thread-blocked"))?.textContent).toBe(
-      "\u{1f514} ",
-    );
-
+    // The next pushed board replaces the emojis, also from a legacy server without threadRollup.
     harness.setBoardResponse({
       status: "ready",
       tasks: [
@@ -582,13 +562,8 @@ describe("SidebarThreadTaskStatus", () => {
       totalDoneCount: 0,
       message: null,
     });
-    visibilityState = "visible";
-    await act(async () => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
     await vi.waitFor(
       () => {
-        expect(harness.getBoardCalls()).toBeGreaterThan(callsBeforeResume);
         expect(taskStatusBadge(rowElement(harness.envId, "thread-unbound"))?.textContent).toBe(
           "\u23e9 ",
         );
@@ -598,7 +573,7 @@ describe("SidebarThreadTaskStatus", () => {
     );
   });
 
-  it("hides prefixes and skips polling when filesystem:read is not granted", async () => {
+  it("hides prefixes when filesystem:read is not granted", async () => {
     const envId = EnvironmentId.make("env-no-fs-read");
     const threadId = ThreadId.make("thread-gated");
     const restrictedSession: AuthSessionState = {
@@ -622,7 +597,6 @@ describe("SidebarThreadTaskStatus", () => {
     await using screen = await render(
       <RegistryProvider initialValues={initialValues}>
         <SidebarProvider defaultOpen>
-          <SidebarAnytaskRollupSync />
           <div data-testid="prefix-wrap">
             <SidebarThreadTaskStatusPrefix environmentId={envId} threadId={threadId} />
             Gated thread

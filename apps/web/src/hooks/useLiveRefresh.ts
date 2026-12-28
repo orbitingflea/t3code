@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
-import { isPageInView, subscribePageInView } from "../lib/documentActivity";
+import { isPageInView, subscribeInteraction, subscribePageInView } from "../lib/documentActivity";
 
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
@@ -46,29 +46,25 @@ function shouldRefreshOnInterval(input: {
 const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
+export const isUserIdle = () => Date.now() - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
 const interactionWatchers = new Set<() => void>();
-const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+let stopNotingInteraction = () => {};
 const noteInteraction = () => {
-  const now = Date.now();
-  const wasIdle = now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
-  lastInteractedAt = now;
+  const wasIdle = isUserIdle();
+  lastInteractedAt = Date.now();
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
-function watchInteraction(resume: () => void): () => void {
+/** Calls `resume` when the user is back after being idle. */
+export function watchInteraction(resume: () => void): () => void {
   if (interactionWatchers.size === 0) {
     lastInteractedAt = Date.now();
-    for (const event of INTERACTION_EVENTS) {
-      document.addEventListener(event, noteInteraction, { passive: true });
-    }
+    stopNotingInteraction = subscribeInteraction(noteInteraction);
   }
   interactionWatchers.add(resume);
   return () => {
     interactionWatchers.delete(resume);
-    if (interactionWatchers.size > 0) return;
-    for (const event of INTERACTION_EVENTS) {
-      document.removeEventListener(event, noteInteraction);
-    }
+    if (interactionWatchers.size === 0) stopNotingInteraction();
   };
 }
 

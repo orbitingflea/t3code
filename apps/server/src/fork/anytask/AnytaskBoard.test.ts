@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ANYTASK_WS_METHODS } from "@t3tools/contracts/fork/anytaskDashboard";
+import { ANYTASK_WS_METHODS, type AnytaskSnapshot } from "@t3tools/contracts/fork/anytaskDashboard";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -12,11 +12,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { requiredScopeForRpcMethod } from "../../auth/RpcAuthorization.ts";
 import {
   AnytaskBoard,
+  boardChanges,
   type AnytaskCliResult,
   type AnytaskCliRunner,
   buildCliEnv,
@@ -102,8 +104,49 @@ function makeFakeRunner(initial: {
 describe("AnytaskBoard", () => {
   it("gates all anytask RPC methods on filesystem:read", () => {
     expect(requiredScopeForRpcMethod(ANYTASK_WS_METHODS.getBoard)).toBe(AuthFilesystemReadScope);
+    expect(requiredScopeForRpcMethod(ANYTASK_WS_METHODS.subscribeBoard)).toBe(
+      AuthFilesystemReadScope,
+    );
     expect(requiredScopeForRpcMethod(ANYTASK_WS_METHODS.readTask)).toBe(AuthFilesystemReadScope);
   });
+
+  it.effect("sends only changed boards and stops reading while no client shows the app", () =>
+    Effect.gen(function* () {
+      const board = (title: string): AnytaskSnapshot => ({
+        status: "ready",
+        tasks: [],
+        totalDoneCount: 0,
+        threadRollup: {},
+        message: title,
+      });
+      let current = board("first");
+      let onScreen = true;
+      let reads = 0;
+      const sent: Array<string | null> = [];
+      yield* boardChanges(
+        Effect.sync(() => {
+          reads += 1;
+          return current;
+        }),
+        Effect.sync(() => onScreen),
+        "5 seconds",
+      ).pipe(
+        Stream.runForEach((snapshot) => Effect.sync(() => sent.push(snapshot.message))),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      expect({ reads, sent }).toEqual({ reads: 3, sent: ["first"] });
+
+      onScreen = false;
+      current = board("second");
+      yield* TestClock.adjust("1 hour");
+      expect({ reads, sent }).toEqual({ reads: 3, sent: ["first"] });
+
+      onScreen = true;
+      yield* TestClock.adjust("5 seconds");
+      expect({ reads, sent }).toEqual({ reads: 4, sent: ["first", "second"] });
+    }),
+  );
 
   it.live("forces UTF-8 Python stdio and appends ~/.local/bin when no explicit binary is set", () =>
     Effect.gen(function* () {

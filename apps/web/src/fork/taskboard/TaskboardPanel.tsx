@@ -112,6 +112,8 @@ export function TaskboardPanel(props: {
   const boardQuery = useEnvironmentQuery(
     canReadFilesystem && panelVisible ? anytaskBoardAtom(threadRef.environmentId) : null,
   );
+  // A live subscription always reads as pending, so only the wait for its first board counts.
+  const boardLoading = boardQuery.isPending && boardQuery.data === null;
   const environmentId = threadRef.environmentId;
   const expandedTaskKey = useTaskboardUiStore(
     (state) => state.expandedTaskKeyByEnv[environmentId] ?? null,
@@ -170,7 +172,7 @@ export function TaskboardPanel(props: {
   }, [rawSnapshot, seenOpenTaskId]);
 
   const handleRefresh = () => {
-    if (!canReadFilesystem || !panelVisible || boardQuery.isPending) return;
+    if (!canReadFilesystem || !panelVisible || boardLoading) return;
     boardQuery.refresh();
   };
 
@@ -260,7 +262,7 @@ export function TaskboardPanel(props: {
             size="icon-xs"
             variant="ghost"
             aria-label="Refresh tasks"
-            disabled={!canReadFilesystem || boardQuery.isPending}
+            disabled={!canReadFilesystem || boardLoading}
             onClick={handleRefresh}
           >
             <RefreshCwIcon className="size-3.5" />
@@ -275,7 +277,7 @@ export function TaskboardPanel(props: {
             <Button
               size="xs"
               variant="outline"
-              disabled={!canReadFilesystem || boardQuery.isPending}
+              disabled={!canReadFilesystem || boardLoading}
               onClick={handleRefresh}
             >
               Retry
@@ -294,7 +296,7 @@ export function TaskboardPanel(props: {
           data-assistant-citation-viewport="true"
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          {snapshot === null && (!canReadFilesystem || boardQuery.isPending) ? (
+          {snapshot === null && (!canReadFilesystem || boardLoading) ? (
             <div className="flex h-full items-center justify-center">
               <Spinner />
             </div>
@@ -303,7 +305,7 @@ export function TaskboardPanel(props: {
               title="Could not load tasks"
               description={boardQuery.error}
               actionLabel="Retry"
-              disabled={boardQuery.isPending}
+              disabled={boardLoading}
               onAction={handleRefresh}
             />
           ) : snapshot?.status === "unavailable" ? (
@@ -315,7 +317,7 @@ export function TaskboardPanel(props: {
                 "Install anytask and ensure it is on PATH to view tasks on this host."
               }
               actionLabel="Check again"
-              disabled={boardQuery.isPending}
+              disabled={boardLoading}
               onAction={handleRefresh}
             />
           ) : snapshot?.status === "error" && tasks.length === 0 ? (
@@ -323,7 +325,7 @@ export function TaskboardPanel(props: {
               title="Could not read tasks"
               description={snapshot.message ?? "anytask returned an error."}
               actionLabel="Retry"
-              disabled={boardQuery.isPending}
+              disabled={boardLoading}
               onAction={handleRefresh}
             />
           ) : visibleTaskCount === 0 ? (

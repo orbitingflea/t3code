@@ -159,8 +159,39 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
+// A task that repeats at least this often checks on things; holding for it would never let go.
+const PATROL_MAX_INTERVAL_MS = 2 * 60 * 60_000;
+
+// Whether such a task started the run in column `runId`, or the run that delegated it.
+// A deleted task's run is ordinary work.
+const isPatrolRun = (sql: SqlClient.SqlClient, runId: string) => sql`EXISTS (
+        WITH RECURSIVE origin(run_id) AS (
+          SELECT ${sql.literal(runId)}
+          UNION
+          SELECT delegated.run_id FROM origin
+          JOIN orchestration_v2_projection_runs AS child ON child.run_id = origin.run_id
+          JOIN orchestration_v2_projection_subagents AS delegated
+            ON delegated.child_thread_id = child.thread_id AND delegated.completed_at IS NULL
+        )
+        SELECT 1 FROM origin
+        JOIN orchestration_v2_projection_runs AS patrol_run ON patrol_run.run_id = origin.run_id
+        JOIN orchestration_v2_projection_messages AS prompt
+          ON prompt.message_id = CASE WHEN json_valid(patrol_run.payload_json)
+            THEN json_extract(patrol_run.payload_json, '$.userMessageId') END
+        JOIN scheduled_tasks AS patrol
+          ON patrol.task_id = CASE WHEN json_valid(prompt.payload_json)
+            THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END
+        WHERE CASE WHEN json_valid(patrol.schedule_json)
+            THEN json_extract(patrol.schedule_json, '$.type') = 'interval'
+              AND json_extract(patrol.schedule_json, '$.everyMs') <= ${sql.literal(String(PATROL_MAX_INTERVAL_MS))}
+            ELSE 0 END
+      )`;
+
 // Background work `backgroundWorkHoldsCompletion` holds a thread for, or a running native subagent.
-const backgroundWork = (sql: SqlClient.SqlClient) => sql`
+const backgroundWork = (
+  sql: SqlClient.SqlClient,
+  { includePatrols }: { readonly includePatrols: boolean },
+) => sql`
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
@@ -178,8 +209,9 @@ const backgroundWork = (sql: SqlClient.SqlClient) => sql`
               THEN provider_thread.payload_json ELSE '{}' END,
               '$.pendingBackgroundTasks'
             ) AS task
-            WHERE json_extract(task.value, '$.awaited') = 1
-              OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
+            WHERE (json_extract(task.value, '$.awaited') = 1
+              OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task'))
+              ${includePatrols ? sql`` : sql`AND NOT ${isPatrolRun(sql, "json_extract(task.value, '$.runId')")}`}
           )
       )
       -- Claude's background agents outlive their run without appearing in pendingBackgroundTasks.
@@ -189,25 +221,27 @@ const backgroundWork = (sql: SqlClient.SqlClient) => sql`
         JOIN orchestration_v2_projection_threads AS owner ON owner.thread_id = agent.thread_id
         WHERE agent.origin = 'provider_native' AND agent.status = 'running'
           AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
+          ${includePatrols ? sql`` : sql`AND NOT ${isPatrolRun(sql, "agent.run_id")}`}
       )
 `;
 
-// An active run, background work, or a pull request watch with checks running (or unanswered
-// after a push). One waiting on a person must not hold: it can stay open for days. Payload filters
-// match their partial indexes; json_each throws on a payload that is not JSON, which would stop run
-// detection too.
+// An active run, background work, or a pull request watch with checks running (or unanswered after
+// a push). Work waiting on a person or started by a patrol must not hold: either could keep the
+// machine up for good. Payload filters match their partial indexes; json_each throws on a payload
+// that is not JSON, which would stop run detection too.
 export const hasActiveWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly active: number }>`
     SELECT (
       EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
+        SELECT 1 FROM orchestration_v2_projection_runs AS run
           INDEXED BY orchestration_v2_projection_runs_recovery_idx
         -- SQLite needs the index's own WHERE term to pick a partial index; the narrower IN does not count.
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
           AND status IN ('preparing', 'starting', 'running')
+          AND NOT ${isPatrolRun(sql, "run.run_id")}
       )
-      OR ${backgroundWork(sql)}
+      OR ${backgroundWork(sql, { includePatrols: false })}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
           INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
@@ -245,7 +279,7 @@ export const hasProviderWork = Effect.gen(function* () {
           AND NOT (status = 'queued' AND json_valid(payload_json)
             AND json_extract(payload_json, '$.queueHeld') IS 1)
       )
-      OR ${backgroundWork(sql)}
+      OR ${backgroundWork(sql, { includePatrols: true })}
     ) AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
