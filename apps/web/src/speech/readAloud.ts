@@ -13,14 +13,35 @@ import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 
-function systemPlayback(
+// Chromium starts loading the voices when they are first asked for, and returns none until then.
+// A computer without voices never reports any, so the wait is bounded.
+async function loadSystemVoices() {
+  if (speechSynthesis.getVoices().length > 0) return;
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      speechSynthesis.removeEventListener("voiceschanged", check);
+      resolve();
+    };
+    const check = () => {
+      if (speechSynthesis.getVoices().length > 0) finish();
+    };
+    const timer = setTimeout(finish, 2_000);
+    speechSynthesis.addEventListener("voiceschanged", check);
+  });
+}
+
+async function systemPlayback(
   text: string,
   voice: string,
   speed: number,
   language: string,
-): SpeechPlayback {
+  signal: AbortSignal,
+): Promise<SpeechPlayback> {
   if (!("speechSynthesis" in window))
     throw new Error("System voices are not available in this browser.");
+  if (voice) await loadSystemVoices();
+  signal.throwIfAborted();
   const systemVoice = speechSynthesis.getVoices().find((entry) => entry.voiceURI === voice) ?? null;
   // Chrome drops the events of an utterance nothing refers to.
   const utterances: SpeechSynthesisUtterance[] = [];
@@ -93,6 +114,7 @@ function primeAudio() {
   void audio.play().catch(() => {});
 }
 
+<<<<<<< origin/main
 export type StartedWebReadAloud = Awaited<ReturnType<typeof environmentReadAloud.start>>;
 
 export const startWebReadAloudStream = environmentReadAloud.start;
@@ -102,6 +124,82 @@ export function createWebReadAloudAudioPlayback(
   settings: ReadAloudSettings,
   options?: {
     readonly attachAudio?: (audio: HTMLAudioElement) => (() => void) | null;
+=======
+export const readAloudController = createReadAloudController(
+  async (text, settings, signal, from) => {
+    if (settings.provider === "system")
+      return systemPlayback(text, settings.voice, settings.speed, settings.language, signal);
+    const speech = await environmentReadAloud.start(text, settings, signal, from);
+    signal.throwIfAborted();
+    const audio = (speechAudio ??= new Audio());
+    // CORS mode, like the environment's API requests, so the waveform can read what plays.
+    audio.crossOrigin = "anonymous";
+    audio.src = speech.url;
+    audio.defaultPlaybackRate = audio.playbackRate = speech.rate(settings.speed);
+    // Where in the speech the element's audio starts, once a seek opened it again.
+    let opensAt = 0;
+    let done: () => void = () => {};
+    const finished = new Promise<void>((resolve, reject) => {
+      done = resolve;
+      audio.onended = done;
+      audio.onerror = () => reject(new Error("Could not play the generated speech."));
+    });
+    let timed: ReturnType<typeof speech.timedWords> | null = null;
+    // Safari cannot capture the audio element's output, so the meter follows the loudness the
+    // environment measured instead.
+    const measured = !canCapturePlayback(audio);
+    const timedWords = () => {
+      if (timed) return timed;
+      const created = speech.timedWords(
+        () => ({
+          seconds: opensAt + audio.currentTime,
+          rate: audio.playbackRate,
+          playing: !audio.paused,
+        }),
+        measured,
+      );
+      for (const type of CLOCK_EVENTS) audio.addEventListener(type, created.refresh);
+      return (timed = created);
+    };
+    return {
+      play: () => audio.play(),
+      pause: () => audio.pause(),
+      stop: () => {
+        if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
+        timed?.stop();
+        done();
+        if (audio.onended !== done) return;
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      },
+      finished,
+      words: (listener) => timedWords().subscribe(listener),
+      seek: (at) => {
+        const seconds = timed?.secondsAt(at);
+        if (seconds === undefined) return false;
+        if (seekable(audio, seconds - opensAt)) audio.currentTime = seconds - opensAt;
+        else {
+          // A live stream ignores seeks beyond what the browser can seek; the environment opens
+          // the audio there instead.
+          const playing = !audio.paused;
+          opensAt = seconds;
+          audio.src = speech.urlAt(seconds);
+          if (playing) void audio.play().catch(() => {});
+        }
+        timed?.refresh();
+        return true;
+      },
+      setSpeed: (speed) => {
+        audio.defaultPlaybackRate = audio.playbackRate = speech.rate(speed);
+        timed?.refresh();
+      },
+      levels: (listener) =>
+        measured ? timedWords().followLevels(listener) : playbackLevels(audio, listener),
+    };
+>>>>>>> upstream/main
   },
 ): SpeechPlayback {
   const audio = options?.attachAudio ? new Audio() : (speechAudio ??= new Audio());

@@ -123,6 +123,15 @@ function useMobileSidebarSheetMounted() {
   return context !== null && context.isMobile && context.mobileSheetMounted;
 }
 
+/** Closes the mobile sidebar sheet when `open` turns true, so it cannot hide what just opened. */
+function useCloseMobileSidebarOnOpen(open: boolean) {
+  const setOpenMobile = React.use(SidebarMobileContext)?.setOpenMobile;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shortcuts, menus and agents all open panels through stores, so no single handler sees every open
+  React.useEffect(() => {
+    if (open) setOpenMobile?.(false);
+  }, [open, setOpenMobile]);
+}
+
 // The `max-md` breakpoint, also read when a shortcut fires.
 const SIDEBAR_MOBILE_QUERY = "(max-width: 767px)";
 
@@ -364,6 +373,7 @@ function Sidebar({
           {/* Children stay mounted while closed so their window shortcuts, like thread jumps, keep working. */}
           <SheetPopup
             keepMounted
+            layer="navigation"
             {...(panelAnimationsActive ? {} : { transitionDurationMs: 0 })}
             className={cn("bg-sidebar surface-grain p-0 text-sidebar-foreground", className)}
             data-mobile="true"
@@ -1038,6 +1048,7 @@ export {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useCloseMobileSidebarOnOpen,
   useMobileSidebarSheetMounted,
   useSidebar,
   useSidebarMobile,

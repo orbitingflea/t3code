@@ -672,12 +672,45 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
+<<<<<<< origin/main
+=======
+    // Repeating an update without an alert silently redraws the same card, so it is not worth
+    // claiming: these are most jobs, and a row for each outgrew what the prune could delete.
+    const needsClaim = input.kind === "live_activity_end" || alert !== null;
+    const claim = needsClaim
+      ? yield* attempts.claimSourceJob({
+          userId: input.target.user_id,
+          environmentId: null,
+          threadId: null,
+          deviceId: input.target.device_id,
+          kind: input.kind,
+          sourceJobId: input.sourceJobId,
+          token: input.token,
+        })
+      : "claimed";
+    const completeJob = (
+      outcome: Omit<Parameters<typeof attempts.completeSourceJob>[0], "sourceJobId">,
+    ) =>
+      needsClaim
+        ? attempts.completeSourceJob({ sourceJobId: input.sourceJobId, ...outcome })
+        : Effect.void;
+    if (claim === "completed") {
+      return duplicateJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
+    if (claim === "in_flight") {
+      return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
+    }
+>>>>>>> upstream/main
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
       kind: input.kind,
       token: input.token,
     });
     if (!currentTarget) {
+<<<<<<< origin/main
+=======
+      yield* completeJob({ apnsReason: "Stale APNs delivery job skipped." });
+>>>>>>> upstream/main
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     if (alert) {
@@ -721,6 +754,10 @@ const make = Effect.gen(function* () {
         aggregate,
       }))
     ) {
+<<<<<<< origin/main
+=======
+      yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
+>>>>>>> upstream/main
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A contentless end must not retire a card that newer work now owns. An
@@ -731,6 +768,10 @@ const make = Effect.gen(function* () {
       parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
+<<<<<<< origin/main
+=======
+      yield* completeJob({ apnsReason: "Stale APNs end job skipped." });
+>>>>>>> upstream/main
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // Claim after read-only checks so transient DB read failures do not leave an uncompleted lease.
@@ -783,10 +824,7 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
+    yield* completeJob(deliveryAttemptOutcome(result));
     return {
       deviceId: input.target.device_id,
       kind: input.kind,

@@ -1,7 +1,12 @@
 import type { Nodes } from "mdast";
 import { describe, expect, it } from "vite-plus/test";
 
+<<<<<<< origin/main
 import { escapeLinkLabelBrackets, mathKind, mayContainMath } from "./markdownMath.ts";
+=======
+import { mayContainMath } from "./markdownDisplayMath.ts";
+import { mathKind } from "./markdownMath.ts";
+>>>>>>> upstream/main
 import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;

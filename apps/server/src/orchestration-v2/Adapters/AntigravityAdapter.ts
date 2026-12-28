@@ -54,6 +54,7 @@ import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  makeAntigravitySubagentTranscriptBatch,
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
@@ -437,6 +438,27 @@ export function makeAntigravityAcpAdapterFlavor(
     ),
   );
 
+  const wrapSubagentTranscriptReader = (
+    profileDir: string,
+    reader: typeof readAntigravitySubagentTranscript,
+  ): NonNullable<AcpAdapterFlavor["readSubagentTranscript"]> =>
+    Effect.fn("AntigravityAdapter.readSubagentTranscript")(function* ({ sessionId, ...input }) {
+      const transcript = yield* reader({
+        ...input,
+        profileDirectory: profileDir,
+        rootSessionId: sessionId,
+      });
+      if (!transcript.model || !options.models) return transcript;
+      return {
+        ...transcript,
+        modelSelection: subagentModelSelection(
+          options.instanceId,
+          yield* options.models,
+          transcript.model,
+        ),
+      };
+    });
+
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
@@ -552,6 +574,7 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
+<<<<<<< origin/main
           watchPromptOutcome: (sessionId, turnStart, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (state) =>
               watchAntigravityPromptOutcome(state, sessionId, turnStart),
@@ -591,19 +614,43 @@ export function makeAntigravityAcpAdapterFlavor(
               const transcript = yield* readAntigravitySubagentTranscript({
                 ...input,
                 profileDirectory: yield* resolveLiveState(runtime),
+=======
+          watchPromptOutcome: (sessionId, turnStart) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
+            function* ({
+              sessionId,
+              nativeTaskIds,
+              childSessionIds,
+              parkedChildrenOnly,
+              parkedTaskIds,
+            }) {
+              const { models, ...report } = yield* readAntigravityChildrenAtWork({
+                profileDirectory,
+>>>>>>> upstream/main
                 rootSessionId: sessionId,
+                toolCallIds: nativeTaskIds,
+                ...(childSessionIds === undefined ? {} : { childSessionIds }),
+                ...(parkedChildrenOnly === undefined ? {} : { parkedChildrenOnly }),
+                ...(parkedTaskIds === undefined ? {} : { parkedTaskIds }),
               });
-              if (!transcript.model || !options.models) return transcript;
+              if (models === undefined) return report;
+              const catalog = options.models === undefined ? [] : yield* options.models;
               return {
-                ...transcript,
-                modelSelection: subagentModelSelection(
-                  options.instanceId,
-                  yield* options.models,
-                  transcript.model,
+                ...report,
+                models: new Map(
+                  [...models].map(([taskId, model]) => [
+                    taskId,
+                    {
+                      model,
+                      modelSelection: subagentModelSelection(options.instanceId, catalog, model),
+                    },
+                  ]),
                 ),
               };
             },
           ),
+<<<<<<< origin/main
           hasPendingReply: (sessionId, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
               readAntigravityPendingReply({ profileDirectory, sessionId }),
@@ -623,6 +670,33 @@ export function makeAntigravityAcpAdapterFlavor(
           foregroundIdleEarlyRelease: makeAntigravityForegroundIdleEarlyRelease({
             resolveLiveState,
           }),
+=======
+          toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          outlivingSubagentsAtWork: ({ sessionId }) =>
+            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+          readSubagentTranscript: wrapSubagentTranscriptReader(
+            profileDirectory,
+            readAntigravitySubagentTranscript,
+          ),
+          makeSubagentTranscriptBatch: () =>
+            wrapSubagentTranscriptReader(
+              profileDirectory,
+              makeAntigravitySubagentTranscriptBatch(),
+            ),
+          hasPendingReply: (sessionId: string) =>
+            readAntigravityPendingReply({
+              profileDirectory,
+              sessionId,
+            }),
+          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
+            readAntigravityPromptBackgroundActivity({
+              profileDirectory,
+              rootSessionId: sessionId,
+              agentStartedAt,
+            }),
+          executedModel: (sessionId: string) =>
+            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+>>>>>>> upstream/main
         }),
   };
 }

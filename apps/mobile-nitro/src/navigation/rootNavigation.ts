@@ -418,6 +418,19 @@ export function openAppLink(link: AppLink): void {
     case "chats":
       container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
+    case "wrapped":
+      if (hasTab("UsageTab")) {
+        openTabDetail("UsageTab", "Wrapped");
+      } else {
+        // Usage hidden or in overflow has no tab route. It opens under Settings, as `usage` does.
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowUsage" },
+          [{ name: "Wrapped" }],
+          (route) => route.name === "Wrapped",
+        );
+      }
+      return;
     case "usage":
       openTabOrOverflow("UsageTab", "OverflowUsage");
       return;

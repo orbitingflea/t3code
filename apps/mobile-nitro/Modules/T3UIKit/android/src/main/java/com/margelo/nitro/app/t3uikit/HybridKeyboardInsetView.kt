@@ -208,6 +208,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
+<<<<<<< origin/main
   // The composer is the last child. Measured from its top edge, so the gap it rests above counts too.
   private fun composerCoveragePx(): Int {
     for (i in childCount - 1 downTo 0) {
@@ -218,6 +219,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     return 0
   }
 
+=======
+>>>>>>> upstream/main
   private fun applyInsetsToChildren() {
     syncBoundList()
     imeBottomPx = keyboardLiftPx()
@@ -242,6 +245,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
 
+<<<<<<< origin/main
     val listCoveredPx = composerCoveragePx() + imeBottomPx
     boundList?.setExtraBottomPaddingPx(listCoveredPx)
     positionScrollToEndButton(listCoveredPx)
@@ -251,6 +255,20 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     if (width <= 0 || height <= 0) return
     val left = width - scrollToEndSizePx - scrollToEndMarginPx
     val bottomClearance = listCoveredPx + (12 * density).roundToInt()
+=======
+    // The list runs under the composer to the bottom edge, so its padding starts at the composer's
+    // top edge. The composer's height alone leaves out the navigation inset it rests above.
+    val listBottom = max(coveredPx, imeBottomPx)
+    boundList?.setExtraBottomPaddingPx(listBottom)
+
+    positionScrollToEndButton(listBottom)
+  }
+
+  private fun positionScrollToEndButton(listBottom: Int) {
+    if (width <= 0 || height <= 0) return
+    val left = width - scrollToEndSizePx - scrollToEndMarginPx
+    val bottomClearance = listBottom + (12 * density).roundToInt()
+>>>>>>> upstream/main
     val top = (height - bottomClearance - scrollToEndSizePx).coerceAtLeast(0)
     scrollToEndButton.measure(
       MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),

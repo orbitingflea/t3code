@@ -3550,6 +3550,17 @@ describe("worktrees kept for local changes", () => {
 
   it.live.each([
     ["a terminal opens during the walk", "has uncommitted changes", ["node_modules", "target"]],
+<<<<<<< origin/main
+=======
+    ["every ignored file counts as local", "has uncommitted changes", ["target"]],
+    ["the user locks it during the walk", "has uncommitted changes", ["node_modules", "target"]],
+    ["a merge starts during the walk", "repository or branch changed", ["node_modules", "target"]],
+    [
+      "another branch is checked out during the walk",
+      "repository or branch changed",
+      ["node_modules", "target"],
+    ],
+>>>>>>> upstream/main
     ["a repository appears in it during the walk", "could not delete", ["node_modules", "target"]],
   ] as const)("when %s, keeps what that protects", ([protection, reason, protectedFolders]) =>
     runCleanupTest(
@@ -3559,7 +3570,22 @@ describe("worktrees kept for local changes", () => {
         const { service, fs, worktree } = fixture;
         if (protection === "a terminal opens during the walk")
           onWalk = fixture.openTerminal({ cwd: worktree, worktreePath: null });
+<<<<<<< origin/main
         else
+=======
+        else if (protection === "every ignored file counts as local")
+          fixture.setPolicy("any-local-files");
+        else if (protection === "the user locks it during the walk")
+          onWalk = command(repo, ["worktree", "lock", worktree]).pipe(Effect.ignore);
+        else if (protection === "a merge starts during the walk") {
+          yield* command(repo, ["commit", "--allow-empty", "-m", "main moved"]);
+          onWalk = command(worktree, ["merge", "--no-ff", "--no-commit", "main"]).pipe(
+            Effect.ignore,
+          );
+        } else if (protection === "another branch is checked out during the walk")
+          onWalk = command(worktree, ["switch", "-c", "other"]).pipe(Effect.ignore);
+        else if (protection === "a repository appears in it during the walk")
+>>>>>>> upstream/main
           onWalk = fs
             .writeFileString(`${worktree}/node_modules/.git`, "gitdir: elsewhere\n")
             .pipe(Effect.ignore);

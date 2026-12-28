@@ -51,6 +51,13 @@ const pullRequestRule = (...allowedMergeMethods: string[]) => ({
   type: "PULL_REQUEST",
   parameters: { __typename: "PullRequestParameters", allowedMergeMethods },
 });
+const requiredChecksRule = (...names: string[]) => ({
+  type: "REQUIRED_STATUS_CHECKS",
+  parameters: {
+    __typename: "RequiredStatusChecksParameters",
+    requiredStatusChecks: names.map((context) => ({ context })),
+  },
+});
 const branchRules = (nodes: ReadonlyArray<unknown>) => ({
   nodes,
   pageInfo: { hasNextPage: false, endCursor: null },
@@ -520,6 +527,7 @@ const checkContextsPage = (
         pullRequest: {
           state: "OPEN",
           headRefOid,
+          baseRefName: "main",
           headRefName: "feat/page",
           headRepositoryOwner: null,
           isCrossRepository: false,
@@ -832,6 +840,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         baseRefName: "main",
         headRefName: `feat/${number}`,
+        headRefOid: "abc123",
         state: "OPEN",
         isDraft: false,
         mergeable: "MERGEABLE",
@@ -852,7 +861,29 @@ layer("GitHubPullRequestApi.layer", (it) => {
         updatedAt: "2026-08-24T12:34:56.000Z",
         mergedAt: null,
         closedAt: null,
-        commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+        baseRef: {
+          rules: null,
+          refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["build"] },
+        },
+        potentialMergeCommit: {
+          statusCheckRollup:
+            number === 7
+              ? {
+                  state: "SUCCESS",
+                  contexts: {
+                    nodes: [{ __typename: "StatusContext", context: "build" }],
+                    pageInfo: lastPage,
+                  },
+                }
+              : null,
+        },
+        statusCheckRollup: {
+          state: "SUCCESS",
+          contexts: {
+            nodes: [{ __typename: "StatusContext", context: "lint" }],
+            pageInfo: lastPage,
+          },
+        },
         stack: number === 7 ? { number: 3, size: 2, baseRefName: "main" } : null,
         stackEntry: number === 7 ? { position: 1 } : null,
       });
@@ -907,6 +938,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
       );
       assert.strictEqual(eight?.headBranch, "feat/8");
+      assert.strictEqual(eight?.checksState, "pending");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
@@ -922,6 +954,43 @@ layer("GitHubPullRequestApi.layer", (it) => {
         _1_number: 8,
       });
     }),
+  );
+
+  it.effect.each([
+    { state: "SUCCESS", expected: null },
+    { state: "FAILURE", expected: "failing" },
+    { state: "PENDING", expected: "pending" },
+  ])(
+    "does not assume required checks passed when GitHub only shares $state",
+    ({ state, expected }) =>
+      Effect.gen(function* () {
+        const pr = coreResponse({
+          latestReviews: { nodes: [] },
+          latestOpinionatedReviews: { nodes: [] },
+          stackEntry: null,
+          potentialMergeCommit: null,
+          baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule("build")]) },
+          statusCheckRollup: { state },
+        }).data.repository.pullRequest;
+        const refusal = {
+          data: { _0_repository: { pullRequest: null } },
+          errors: [
+            {
+              type: "FORBIDDEN",
+              message: "Resource not accessible by integration",
+              path: ["_0_repository", "pullRequest", "statusCheckRollup", "contexts"],
+            },
+          ],
+        };
+        const aggregate = { data: { _0_repository: { pullRequest: pr } } };
+        mockedExecute
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(refusal))))
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        expect((yield* Fiber.join(read)).checksState).toBe(expected);
+      }),
   );
 
   it.effect("keeps other merge verdicts when a node is inaccessible", () =>
@@ -970,6 +1039,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       author: null,
                       baseRefName: "main",
                       headRefName: "feat/eight",
+                      headRefOid: "abc123",
                       state: "OPEN",
                       isDraft: false,
                       mergeable: "MERGEABLE",
@@ -982,7 +1052,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       updatedAt: "2026-08-24T12:34:56.000Z",
                       mergedAt: null,
                       closedAt: null,
-                      commits: { nodes: [] },
+                      statusCheckRollup: null,
+                      potentialMergeCommit: null,
+                      baseRef: null,
                       stack: null,
                       stackEntry: null,
                     },
@@ -2159,6 +2231,182 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+<<<<<<< origin/main
+=======
+  it.effect("decodes reviewers, labels and workflow checks without another detail read", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                baseRef: null,
+                reviewRequests: {
+                  nodes: [
+                    { requestedReviewer: { __typename: "User", login: "reviewer", name: null } },
+                    {
+                      requestedReviewer: {
+                        __typename: "Team",
+                        slug: "maintainers",
+                        combinedSlug: "octo/maintainers",
+                        teamName: "Maintainers",
+                        teamAvatarUrl: "https://avatars.githubusercontent.com/t/1",
+                      },
+                    },
+                  ],
+                },
+                labels: {
+                  nodes: [{ name: "bug", color: "ff0000", description: "Something is broken" }],
+                },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        statusCheckRollup: {
+                          state: "SUCCESS",
+                          contexts: {
+                            nodes: [
+                              checkRun({
+                                name: "build",
+                                status: "COMPLETED",
+                                conclusion: "SUCCESS",
+                                checkSuite: {
+                                  workflowRun: {
+                                    event: "push",
+                                    runNumber: 1,
+                                    workflow: { id: "W_linux", name: "linux" },
+                                  },
+                                },
+                              }),
+                              checkRun({
+                                name: "build",
+                                status: "COMPLETED",
+                                conclusion: "FAILURE",
+                                checkSuite: {
+                                  workflowRun: {
+                                    event: "push",
+                                    runNumber: 1,
+                                    workflow: { id: "W_windows", name: "windows" },
+                                  },
+                                },
+                              }),
+                            ],
+                            pageInfo: { hasNextPage: false, endCursor: null },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+      expect(mockedExecute).toHaveBeenCalledTimes(3);
+      expect(detail.comparison).toBeNull();
+      expect(detail.reviewRequestLogins).toEqual(["reviewer"]);
+      expect(detail.hasTeamReviewRequest).toBe(true);
+      expect(detail.reviewRequestTeams).toEqual([
+        {
+          login: "octo/maintainers",
+          name: "Maintainers",
+          avatarUrl: "https://avatars.githubusercontent.com/t/1",
+        },
+      ]);
+      expect(detail.labels).toEqual([
+        { name: "bug", color: "ff0000", description: "Something is broken" },
+      ]);
+      expect(detail.checks).toHaveLength(2);
+      expect(detail.checksState).toBe("failing");
+    }),
+  );
+
+  it.effect("keeps missing required matrix jobs pending across detail and checks refreshes", () =>
+    Effect.gen(function* () {
+      const shards = ["Test Server 1", "Test Server 2", "Test Server 3"];
+      const nodes = [
+        checkRun({ name: "Test", conclusion: "SUCCESS", isRequired: true }),
+        checkRun({ name: "Test Server ${{ matrix.shard }}", conclusion: "SKIPPED" }),
+      ];
+      const answer = coreResponse({
+        baseRef: {
+          compare: null,
+          refUpdateRule: {
+            requiresLinearHistory: false,
+            requiredStatusCheckContexts: ["Test", "Test Server 1", "Test Server 2"],
+          },
+          rules: branchRules([requiredChecksRule("Test Server 2", "Test Server 3")]),
+        },
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  state: "SUCCESS",
+                  contexts: { nodes, pageInfo: lastPage },
+                },
+              },
+            },
+          ],
+        },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.checksState).toBe("pending");
+      expect(detail.checks.filter((check) => check.status === "pending")).toEqual(
+        shards.map((name) => expect.objectContaining({ name, required: true, url: null })),
+      );
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual(detail.checks);
+
+      nodes.push(
+        ...shards.map((name) => checkRun({ name, conclusion: "SUCCESS", isRequired: true })),
+      );
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const reported = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(reported?.checks.filter((check) => check.status === "pending")).toEqual([]);
+      expect(reported?.checks).toHaveLength(nodes.length);
+    }),
+  );
+
+  it.effect("uses the test merge commit's checks without changing the PR head", () =>
+    Effect.gen(function* () {
+      const rollup = (name: string) => ({
+        state: "SUCCESS",
+        contexts: { nodes: [checkRun({ name, conclusion: "SUCCESS" })], pageInfo: lastPage },
+      });
+      const answer = coreResponse({
+        baseRef: {
+          compare: null,
+          refUpdateRule: null,
+          rules: branchRules([requiredChecksRule("build", "lint")]),
+        },
+        commits: { nodes: [{ commit: { statusCheckRollup: rollup("lint") } }] },
+        potentialMergeCommit: { oid: "merge", statusCheckRollup: rollup("build") },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.headSha).toBe("abc123");
+      expect(detail.checks).toMatchObject([
+        { name: "build", status: "success" },
+        { name: "lint", status: "pending", required: true },
+      ]);
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual(detail.checks);
+    }),
+  );
+
+>>>>>>> upstream/main
   it.effect("intersects merge methods from all rules on the PR's base branch", () =>
     Effect.gen(function* () {
       const response = coreResponse({
@@ -2174,7 +2422,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
       response.data.repository.squashMergeAllowed = true;
       route(...detailRoutes(response), [
         "PullRequestBaseMergeRules",
-        branchMergeRules(branchRules([pullRequestRule("SQUASH", "REBASE")])),
+        branchMergeRules(
+          branchRules([pullRequestRule("SQUASH", "REBASE"), requiredChecksRule("build")]),
+        ),
       ]);
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
       const detail = yield* cli.getPullRequestDetail(pullRequestInput);
@@ -2182,6 +2432,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ref: `refs/heads/${detail.baseBranch}`,
         after: "next",
       });
+      expect(detail.checks).toMatchObject([{ name: "build", status: "pending", required: true }]);
       expect(detail.viewerAccess.mergeCapabilities).toEqual({
         merge: false,
         squash: true,
@@ -2191,11 +2442,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
   );
 
   // Agents pin approvals and merges to this head, so its checks must be of the same commit.
-  it.effect("reads one document when a push lands between the parallel ones", () =>
+  it.effect("reads one document when a push or retarget lands between the parallel ones", () =>
     Effect.gen(function* () {
-      const at = (headRefOid: string, name: string) =>
+      const at = (headRefOid: string, name: string, baseRefName = "main") =>
         coreResponse({
           headRefOid,
+          baseRefName,
           commits: {
             nodes: [
               {
@@ -2213,17 +2465,19 @@ layer("GitHubPullRequestApi.layer", (it) => {
           },
         });
       const [overview, mergeState] = detailRoutes(at("pushed", "new"));
-      route(
-        overview!,
-        mergeState!,
-        ["query PullRequestCheckContexts", at("replaced", "old")],
-        ["query PullRequestCore", at("pushed", "new")],
-      );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-      expect(detail.headSha).toBe("pushed");
-      expect(detail.checks.map((check) => check.name)).toEqual(["new"]);
-      expect(detail.workflowRuns).toBeUndefined();
+      for (const stale of [at("replaced", "old"), at("pushed", "old", "release")]) {
+        route(
+          overview!,
+          mergeState!,
+          ["query PullRequestCheckContexts", stale],
+          ["query PullRequestCore", at("pushed", "new")],
+        );
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.headSha).toBe("pushed");
+        expect(detail.checks.map((check) => check.name)).toEqual(["new"]);
+        expect(detail.workflowRuns).toBeUndefined();
+      }
     }),
   );
 
@@ -2232,6 +2486,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
     () =>
       Effect.gen(function* () {
         const answer = coreResponse({
+          baseRef: {
+            compare: null,
+            rules: null,
+            refUpdateRule: {
+              requiresLinearHistory: false,
+              requiredStatusCheckContexts: ["last", "missing"],
+            },
+          },
           commits: {
             nodes: [
               {
@@ -2268,13 +2530,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(detail.reviewRequestLogins).toEqual([]);
         expect(detail.reviewRequestTeams).toEqual([]);
         expect(detail.hasTeamReviewRequest).toBe(false);
-        expect(detail.checks.map((check) => check.name).sort()).toEqual(["first", "last"]);
+        expect(detail.checks.map((check) => check.name).sort()).toEqual([
+          "first",
+          "last",
+          "missing",
+        ]);
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
+<<<<<<< origin/main
         expect(variablesOf("CheckContexts").map((v) => v["after"])).toEqual([null, "c1"]);
         expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([
           100, 0,
         ]);
+=======
+        expect(variablesOf("query PullRequestCheckContexts").map((v) => v["after"])).toEqual([
+          null,
+          "c1",
+        ]);
+        const reviewers = refused ? [100, 0] : [100];
+        expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual(
+          reviewers,
+        );
+>>>>>>> upstream/main
         // The refusal is remembered.
         yield* read;
         expect(variablesOf("PullRequestOverview").map((v) => v["requestedReviewers"])).toEqual([
@@ -2298,8 +2575,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ...suffix,
     ],
   });
-  const aggregateOnly = (state: string) =>
+  const aggregateOnly = (state: string, required = false) =>
     coreResponse({
+      baseRef: {
+        compare: null,
+        refUpdateRule: null,
+        rules: required ? branchRules([requiredChecksRule("build")]) : null,
+      },
       body: "Keep the description",
       labels: { nodes: [{ name: "bug", color: "ff0000", description: null }] },
       commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
@@ -2307,6 +2589,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect.each([
     { name: "contexts", state: "SUCCESS", status: "success", checksState: "passing" },
+<<<<<<< origin/main
+=======
+    { name: "required", state: "SUCCESS", status: "neutral", checksState: null },
+    { name: "each-context", state: "FAILURE", status: "failure", checksState: "failing" },
+    { name: "with-reviewer", state: "PENDING", status: "pending", checksState: "pending" },
+    { name: "http-403", state: "SUCCESS", status: "success", checksState: "passing" },
+>>>>>>> upstream/main
     { name: "later-page", state: "FAILURE", status: "failure", checksState: "failing" },
   ])(
     "keeps the detail when check contexts are refused: $name",
@@ -2333,8 +2622,15 @@ layer("GitHubPullRequestApi.layer", (it) => {
           const refuses = name === "later-page" ? variables?.["after"] === "c1" : readsChecks;
           return Effect.succeed(
             refuses
+<<<<<<< origin/main
               ? output(encodeJson(refusal))
               : output(encodeJson(readsChecks ? firstPage : aggregateOnly(state))),
+=======
+              ? output(encodeJson(refusal), false, false, {}, name === "http-403" ? 403 : 200)
+              : output(
+                  encodeJson(readsChecks ? firstPage : aggregateOnly(state, name === "required")),
+                ),
+>>>>>>> upstream/main
           );
         });
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -2352,6 +2648,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             {
               name: "Overall check status",
               status,
+              ...(name === "required" ? { placeholder: true } : {}),
               url: "https://github.com/acme/web/pull/7/checks",
             },
           ],
