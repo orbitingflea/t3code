@@ -1,5 +1,11 @@
 import { selectableSpeechModels } from "@t3tools/client-runtime/fork/speech-provider-readiness";
 import {
+  activeSpokenCallEngine,
+  spokenCallEngines,
+  type SpokenCallEngine,
+  type SpokenCallSpeechProvider,
+} from "@t3tools/client-runtime/fork/spoken-call-engines";
+import {
   filterLocalSystemVoices,
   mergeReadAloudSettingsUpdate,
   resolveSpokenCallSpeechSettings,
@@ -40,22 +46,20 @@ import { useSpeechProviderReadiness } from "../speechSynthesis/speechProviderRea
 import { useServerDefaultSpeechSynthesis } from "../speechSynthesis/useEffectiveReadAloud";
 import type { WebLiveVoiceSession } from "./liveVoiceSession";
 
-type ActiveSpeechProvider = Exclude<ReadAloudSettings["provider"], "off">;
-
-const PREFERRED_PROVIDER_ORDER: ReadonlyArray<ActiveSpeechProvider> = [
+const PREFERRED_PROVIDER_ORDER: ReadonlyArray<SpokenCallSpeechProvider> = [
   "openai-realtime",
   "google-chirp",
   "local",
   "system",
 ];
 
-const SPOKEN_CALL_PROVIDERS: ReadonlyArray<ActiveSpeechProvider> = [
+const SPOKEN_CALL_ENGINES = spokenCallEngines<SpokenCallSpeechProvider>([
   ...PREFERRED_PROVIDER_ORDER,
   ...(Object.keys(READ_ALOUD_LABELS) as ReadonlyArray<ReadAloudSettings["provider"]>).filter(
-    (provider): provider is ActiveSpeechProvider =>
+    (provider): provider is SpokenCallSpeechProvider =>
       provider !== "off" && !PREFERRED_PROVIDER_ORDER.includes(provider),
   ),
-];
+]);
 
 const DEFAULT_VOICE_VALUE = "__default__";
 
@@ -104,11 +108,11 @@ export function SpokenCallSettingsPopover(props: {
 }) {
   const [open, setOpen] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<{
-    readonly provider: SpeechSynthesisProvider | null;
+    readonly engine: SpokenCallEngine<SpeechSynthesisProvider> | null;
     readonly id: number;
-  }>({ provider: null, id: 0 });
+  }>({ engine: null, id: 0 });
   const clearPendingSwitch = () =>
-    setPendingSwitch((previous) => ({ provider: null, id: previous.id }));
+    setPendingSwitch((previous) => ({ engine: null, id: previous.id }));
   const readAloud = useClientSettings((value) => value.readAloud);
   const serverDefault = useServerDefaultSpeechSynthesis(props.environmentId);
   const effective = resolveSpokenCallSpeechSettings({
@@ -117,8 +121,8 @@ export function SpokenCallSettingsPopover(props: {
     serverDefault,
   });
 
-  const activeProvider: ActiveSpeechProvider =
-    effective.provider === "off" ? "system" : effective.provider;
+  const activeEngine = activeSpokenCallEngine(effective);
+  const activeProvider = activeEngine.provider;
   const speechEnvironmentId = effective.environmentId ?? props.environmentId;
   const targetEnvironmentId = activeProvider === "system" ? null : speechEnvironmentId;
   const preparedOption = usePreparedConnection(speechEnvironmentId);
@@ -207,7 +211,7 @@ export function SpokenCallSettingsPopover(props: {
       ? (voices.find((entry) => entry.id === effectiveVoice)?.name ?? effectiveVoice)
       : "Default";
   const environmentLabel = prepared?.label ?? "this environment";
-  const pendingProvider = pendingSwitch.provider;
+  const pendingEngine = pendingSwitch.engine;
   const applyProvider = (
     provider: SpeechSynthesisProvider,
     result: { readonly model: string; readonly catalog?: SpeechSynthesisCatalog },
@@ -226,7 +230,7 @@ export function SpokenCallSettingsPopover(props: {
   const { readiness: pendingReadiness, retry: retryPendingReadiness } = useSpeechProviderReadiness({
     prepared: open ? prepared : null,
     canUse: open && canUse,
-    provider: open ? pendingProvider : null,
+    provider: open ? (pendingEngine?.provider ?? null) : null,
     environmentLabel,
     requestId: pendingSwitch.id,
     onResolved: (provider, result) => {
@@ -260,21 +264,21 @@ export function SpokenCallSettingsPopover(props: {
       >
         <SlidersHorizontalIcon />
       </SharedTooltipTrigger>
-      <PopoverPopup side={props.side} align="end" width="sm" padding="compact">
+      <PopoverPopup side={props.side} align="end" width="md" padding="compact">
         <div className="flex flex-col">
           <CallSettingRow
             label="Engine"
             ariaLabel="Voice call speech engine"
-            value={pendingProvider ?? activeProvider}
-            valueLabel={READ_ALOUD_LABELS[pendingProvider ?? activeProvider]}
-            options={SPOKEN_CALL_PROVIDERS.map((provider) => ({
-              value: provider,
-              label: READ_ALOUD_LABELS[provider],
-            }))}
+            value={(pendingEngine ?? activeEngine).id}
+            valueLabel={(pendingEngine ?? activeEngine).label}
+            options={SPOKEN_CALL_ENGINES.map(({ id, label }) => ({ value: id, label }))}
             onChange={(value) => {
-              const provider = value as ActiveSpeechProvider;
+              const engine = SPOKEN_CALL_ENGINES.find((entry) => entry.id === value);
+              if (!engine) return;
+              const { provider, model } = engine;
               if (provider === activeProvider) {
                 clearPendingSwitch();
+                if (engine.id !== activeEngine.id) updateReadAloud({ model });
                 return;
               }
               if (provider === "system") {
@@ -282,19 +286,22 @@ export function SpokenCallSettingsPopover(props: {
                 updateReadAloud({ provider: "system", environmentId: null, model: "", voice: "" });
                 return;
               }
-              setPendingSwitch((previous) => ({ provider, id: previous.id + 1 }));
+              setPendingSwitch((previous) => ({
+                engine: { ...engine, provider },
+                id: previous.id + 1,
+              }));
             }}
           />
 
-          {pendingProvider && pendingReadiness ? (
+          {pendingEngine && pendingReadiness ? (
             <div className="mt-1 flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
               {pendingReadiness.status === "checking" ? (
                 <p role="status" className="text-xs text-muted-foreground">
-                  Checking {READ_ALOUD_LABELS[pendingProvider]} on {environmentLabel}…
+                  Checking {pendingEngine.label} on {environmentLabel}…
                 </p>
               ) : pendingReadiness.status === "ready" ? (
                 <p className="text-xs text-muted-foreground">
-                  Send replies to {READ_ALOUD_LABELS[pendingProvider]} via {environmentLabel}?
+                  Send replies to {pendingEngine.label} via {environmentLabel}?
                 </p>
               ) : (
                 <p role="alert" className="text-xs text-destructive">
@@ -312,14 +319,21 @@ export function SpokenCallSettingsPopover(props: {
                     Retry
                   </Button>
                 ) : null}
-                {pendingProvider !== "local" && connected && pendingReadiness.status === "ready" ? (
+                {pendingEngine.provider !== "local" &&
+                connected &&
+                pendingReadiness.status === "ready" ? (
                   <Button
                     type="button"
                     size="xs"
                     variant="default"
-                    onClick={() => applyProvider(pendingProvider, pendingReadiness)}
+                    onClick={() =>
+                      applyProvider(pendingEngine.provider, {
+                        ...pendingReadiness,
+                        model: pendingEngine.model,
+                      })
+                    }
                   >
-                    Use {READ_ALOUD_LABELS[pendingProvider]}
+                    Use {pendingEngine.label}
                   </Button>
                 ) : null}
               </div>

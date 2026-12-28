@@ -993,7 +993,7 @@ describe("Live voice UI", () => {
       await expect.element(engineSelect).toBeVisible();
 
       await engineSelect.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
       await expect
         .element(screen.getByText(/No OpenAI credentials or API key are configured/))
         .toBeVisible();
@@ -1024,7 +1024,7 @@ describe("Live voice UI", () => {
 
       hostAuth = true;
       await engineSelect.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
       expect(getClientSettings().readAloud.provider).toBe("local");
       await expect
         .element(screen.getByRole("button", { name: "Use OpenAI Realtime" }))
@@ -1036,12 +1036,15 @@ describe("Live voice UI", () => {
         .toBeVisible();
 
       await engineSelect.click();
-      await screen.getByRole("option", { name: "OpenAI Realtime" }).click();
+      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
       await screen.getByRole("button", { name: "Use OpenAI Realtime" }).click();
       await vi.waitFor(() => {
         expect(settingsChanges).toBe(2);
       });
-      expect(getClientSettings().readAloud.provider).toBe("openai-realtime");
+      expect(getClientSettings().readAloud).toMatchObject({
+        provider: "openai-realtime",
+        model: "gpt-realtime-2.1",
+      });
 
       await expect
         .element(screen.getByRole("combobox", { name: "Voice call speech speed" }))
@@ -1677,9 +1680,8 @@ describe("Live voice UI", () => {
       );
 
       await screen.getByRole("button", { name: "Voice call audio settings" }).click();
-      await expect
-        .element(screen.getByRole("combobox", { name: "Voice call speech engine" }))
-        .toHaveTextContent("EngineOpenAI Realtime");
+      const engineTrigger = screen.getByRole("combobox", { name: "Voice call speech engine" });
+      await expect.element(engineTrigger).toHaveTextContent("EngineOpenAI Realtime Mini");
 
       const voiceTrigger = screen.getByRole("combobox", { name: "Voice call voice" });
       await expect.element(voiceTrigger).toHaveTextContent("VoiceDefault");
@@ -1694,7 +1696,19 @@ describe("Live voice UI", () => {
           inheritedProvider: "openai-realtime",
         });
       });
-      // Picking a voice on one server keeps another server on its own default (no cross-environment routing).
+      await engineTrigger.click();
+      await screen.getByRole("option", { name: "OpenAI Realtime", exact: true }).click();
+      await vi.waitFor(() => {
+        expect(getClientSettings().readAloud).toMatchObject({
+          provider: "off",
+          environmentId: null,
+          model: "gpt-realtime-2.1",
+          voice: "coral",
+          inheritedProvider: "openai-realtime",
+        });
+      });
+      await expect.element(engineTrigger).toHaveTextContent("EngineOpenAI Realtime");
+      // Picking a voice or OpenAI model on one server keeps another server on its own default (no cross-environment routing).
       const otherEnv = EnvironmentId.make("env-other-device-only");
       expect(
         resolveSpokenCallSpeechSettings({
