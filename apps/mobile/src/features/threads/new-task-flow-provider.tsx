@@ -145,6 +145,7 @@ export function branchBadgeLabel(
 type NewTaskFlowContextValue = {
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
+  readonly pickedEnvironmentId: EnvironmentId | null;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
@@ -669,6 +670,7 @@ export function NewTaskFlowProvider(
   );
   const latestSwitchRef = useRef<object | null>(null);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
+    updateFlow({ pickedEnvironmentId: environmentId });
     if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
@@ -983,6 +985,7 @@ export function NewTaskFlowProvider(
   const value = {
     activeNewTask,
     projectScopes,
+    pickedEnvironmentId: flowState.pickedEnvironmentId,
     selectedEnvironmentId,
     selectedProjectKey,
     selectedModelKey,

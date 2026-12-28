@@ -74,6 +74,7 @@ import { composerSettingsAtom, environmentProjects, environmentThreadShells } fr
  * with, so the composer's model picker edits them as it does for a thread.
  */
 export type NewChatDraft = {
+  readonly explicitEnvironmentId?: EnvironmentId;
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
@@ -241,6 +242,23 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
   );
 }
 
+/** Takes an unsent new chat's text, files and review comments along to another machine. */
+export function moveNewChatContent(
+  threadId: ThreadId,
+  from: EnvironmentId | null,
+  to: EnvironmentId,
+): void {
+  if (from === null || from === to) return;
+  const fromKey = `${from}:${threadId}`;
+  const toKey = `${to}:${threadId}`;
+  Atom.batch(() => {
+    forgetNewChatTarget(fromKey);
+    moveComposerDraft(fromKey, toKey);
+    moveDraftAttachments(fromKey, toKey, to);
+    moveReviewComments({ environmentId: from, threadId }, { environmentId: to, threadId });
+  });
+}
+
 /** Moves a removed checkout's unsent new chats, files included, to another checkout of its project. */
 export async function moveUnsentNewChats(
   from: ScopedProjectRef,
@@ -264,7 +282,7 @@ export async function moveUnsentNewChats(
   const models = buildModelOptions(config, null, to.projectId);
   const unsent = readUnsent();
   Atom.batch(() => {
-    for (const { key, newChat, picks } of unsent) {
+    for (const { newChat, picks } of unsent) {
       const moved = {
         ...newChat,
         ...to,
@@ -282,13 +300,9 @@ export async function moveUnsentNewChats(
             ? { modelSelection }
             : {}),
         };
-        const movedKey = `${to.environmentId}:${newChat.threadId}`;
-        moveComposerDraft(key, movedKey);
-        moveDraftAttachments(key, movedKey, to.environmentId);
-        moveReviewComments(newChat, moved);
+        moveNewChatContent(newChat.threadId, from.environmentId, to.environmentId);
         appAtomRegistry.set(composerSettingsAtom(moved), settings);
         setNewChatTarget(moved, { ...settings, attachments });
-        forgetNewChatTarget(key);
       }
       if (appAtomRegistry.get(newChatDraftAtom)?.threadId === newChat.threadId) {
         appAtomRegistry.set(newChatDraftAtom, moved);

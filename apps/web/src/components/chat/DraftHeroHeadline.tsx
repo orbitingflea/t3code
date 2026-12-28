@@ -141,7 +141,14 @@ export function DraftHeroHeadline({
   const resolvedProjectTitle = activeProject
     ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : activeProjectTitle;
-  const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
+  const explicitEnvironmentId = useComposerDraftStore((store) => {
+    const draft = draftId ? store.getDraftSession(draftId) : null;
+    return draft?.environmentSelection === "manual" ? draft.environmentId : null;
+  });
+  const scratchTargetEnvironmentId = scratchEnvironmentId(
+    activeProjectRef?.environmentId ?? null,
+    explicitEnvironmentId,
+  );
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
   const isScratchDraft =
     activeProject !== null &&
@@ -166,7 +173,12 @@ export function DraftHeroHeadline({
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
-      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
+      return openProjectDraft(projectRef, {
+        ...(group ? { group } : {}),
+        ...(explicitEnvironmentId === project.environmentId
+          ? { environmentSelection: "manual" as const }
+          : {}),
+      });
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -197,7 +209,9 @@ export function DraftHeroHeadline({
       environmentMachineById={environmentMachineById}
       keybindings={keybindings}
       scratchWorkspaceRootFor={scratchWorkspaceRootFor}
-      onSelectProject={selectProject}
+      onSelectProject={(project) =>
+        selectProject(readNewThreadProject(project, explicitEnvironmentId))
+      }
       onOpenAddProject={openAddProject}
     />
   ) : (
@@ -383,7 +397,7 @@ function DraftHeroProjectPicker({
     if (!entry || key === activeProjectKey) {
       return;
     }
-    onSelectProject(readNewThreadProject(entry.targetProject));
+    onSelectProject(entry.targetProject);
   };
 
   const listExtraData = {

@@ -123,7 +123,7 @@ import {
   pendingTasksAtom,
   selectNewChatProject,
 } from "../../state/newChat.ts";
-import { readNewThreadProject } from "../../state/newThreadProject.ts";
+import { openNewThreadProject } from "../../state/newThreadProject.ts";
 import {
   showMoreOlderSettled,
   useOlderSettledShelf,
@@ -1383,12 +1383,15 @@ function ChatsContent() {
       return next;
     });
   }, []);
-  const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
-    const project = readNewThreadProject(picked);
-    beginNewChat();
-    selectNewChatProject(project.environmentId, project.id);
-    openNewChatWithDraft();
-  }, []);
+  const startNewThreadInProject = useCallback(
+    async (picked: HomeProjectScope["representative"]) => {
+      const project = await openNewThreadProject(picked);
+      beginNewChat();
+      selectNewChatProject(project.environmentId, project.id);
+      openNewChatWithDraft();
+    },
+    [],
+  );
   const olderSettledState = olderSettledShelf.loading
     ? "loading"
     : olderSettledFailed

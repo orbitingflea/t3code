@@ -305,7 +305,7 @@ import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTar
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
-import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { openNewThreadProjectRef } from "../lib/newThreadProject";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -1449,9 +1449,8 @@ export default function ChatView(props: ChatViewProps) {
       ? draftFallback.selection
       : activeProjectSettings.settings.defaultModelSelection;
   const handleNewThreadInActiveProject = () => {
-    startNewThreadForProject(
-      activeProjectRef && readNewThreadProjectRef(activeProjectRef),
-      handleNewThread,
+    startNewThreadForProject(activeProjectRef, (ref) =>
+      openNewThreadProjectRef(ref).then(handleNewThread),
     );
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);
@@ -1629,6 +1628,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleEnvironments && !machineLocked && draftId !== null && !draftThread?.promotedTo;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
+    defaultEnvironmentId: settings.defaultEnvironmentId,
     loadBalancingEnabled: settings.loadBalancingEnabled,
     loadBalancingWeights: settings.loadBalancingWeights,
   }));
@@ -1643,10 +1643,18 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
   });
+  const draftConnectionPhase = activeEnvironment?.connection.phase;
+  const staysOnDefaultEnvironment =
+    draftThread?.environmentSelection !== "auto" &&
+    draftThread?.environmentId === loadBalancingSettings.defaultEnvironmentId &&
+    (draftConnectionPhase === "connected" ||
+      draftConnectionPhase === "available" ||
+      draftConnectionPhase === "connecting");
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
     canAutoBalanceDraft &&
     draftThread?.environmentSelection !== "manual" &&
+    !staysOnDefaultEnvironment &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
     !draftThread?.worktreePath,

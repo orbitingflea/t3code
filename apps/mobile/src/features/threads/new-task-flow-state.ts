@@ -28,6 +28,8 @@ export function newTaskFlowKey(route: {
 
 export interface NewTaskFlowState {
   readonly environmentId: EnvironmentId | null;
+  /** The machine picked by hand, which outranks the default machine. */
+  readonly pickedEnvironmentId: EnvironmentId | null;
   readonly projectKey: string | null;
   readonly draftKey: string | null;
   readonly submitting: boolean;
@@ -36,6 +38,7 @@ export interface NewTaskFlowState {
 
 export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
   environmentId: null,
+  pickedEnvironmentId: null,
   projectKey: null,
   draftKey: null,
   submitting: false,

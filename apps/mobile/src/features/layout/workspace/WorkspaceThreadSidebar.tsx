@@ -17,7 +17,7 @@ import { openSettings } from "../../settings/settings-navigation";
 import { ThreadNavigationSidebar } from "../../threads/ThreadNavigationSidebar";
 import { useOpenThreadPullRequests } from "../../threads/use-open-thread-pull-requests";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
-import { readNewThreadProject } from "../../../state/new-thread-project";
+import { openNewThreadProject } from "../../../state/new-thread-project";
 
 type Route = { readonly name: string; readonly params?: object };
 
@@ -76,8 +76,8 @@ export function WorkspaceThreadSidebar() {
           },
         })
       }
-      onNewThreadInProject={(folderProject: EnvironmentProject) => {
-        const project = readNewThreadProject(folderProject);
+      onNewThreadInProject={async (folderProject: EnvironmentProject) => {
+        const project = await openNewThreadProject(folderProject);
         selectThreadRoute({
           draft: {
             requestId: uuidv4(),

@@ -150,7 +150,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { openNewThreadProjectRef } from "../lib/newThreadProject";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1434,7 +1434,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }),
     });
     const target = entry?.targetProject ?? group;
-    void handleNewThread(readNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id)));
+    void openNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id)).then(
+      handleNewThread,
+    );
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -1965,8 +1967,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
       if (nextRef) navigateToThread(nextRef);
       else if (shell) {
-        void handleNewThread(
-          readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
+        void openNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)).then(
+          handleNewThread,
         );
       } else void router.navigate({ to: "/" });
     };
@@ -3797,7 +3799,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
-      void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
+      void openNewThreadProjectRef(scopedProjectRef).then(handleNewThread);
       return;
     }
     if (event?.shiftKey || canReuseCurrentProject) {
@@ -3807,7 +3809,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeDraftThread: newThreadContext.activeDraftThread,
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
-        handleNewThread: (ref) => handleNewThread(readNewThreadProjectRef(ref)),
+        handleNewThread: (ref) => openNewThreadProjectRef(ref).then(handleNewThread),
       }).then((started) => {
         if (!started) openCommandPalette({ open: "new-thread-in" });
       });

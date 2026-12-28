@@ -69,7 +69,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
-import { readNewThreadProject } from "../../state/newThreadProject.ts";
+import { openNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -565,8 +565,8 @@ function OpenCommandPaletteContent() {
         kind: "action",
         title: m(msg`New thread in ${{ project: activeProject.title }}`),
         searchTerms: ["new task", "chat", "create"],
-        run: () => {
-          const project = readNewThreadProject(activeProject);
+        run: async () => {
+          const project = await openNewThreadProject(activeProject);
           beginNewChat();
           selectNewChatProject(project.environmentId, project.id);
           openNewChatWithDraft();

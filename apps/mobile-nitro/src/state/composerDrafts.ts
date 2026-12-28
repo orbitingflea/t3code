@@ -42,6 +42,7 @@ const DRAFTS_FILE = "composer-drafts.json";
 const SAVE_DELAY_MS = 300;
 
 const NewChat = Schema.Struct({
+  explicitEnvironmentId: Schema.optionalKey(EnvironmentId),
   threadId: ThreadId,
   environmentId: EnvironmentId,
   projectId: ProjectId,

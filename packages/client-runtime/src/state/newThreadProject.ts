@@ -1,8 +1,9 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentProject } from "./models.ts";
 import {
@@ -11,12 +12,20 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
+import { isScratchProject } from "./projects.ts";
 import { isProviderSnapshotPickerReady } from "./providerInstanceDisplay.ts";
+import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 
 type ProviderSettings = Pick<
   ServerConfig["settings"],
   "providerInstances" | "projectSettingsOverrides"
 >;
+
+interface StartConfig {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings?: ProviderSettings | undefined;
+  readonly managedPolicy?: ServerConfig["managedPolicy"] | undefined;
+}
 
 /**
  * A provider whose first check has not finished. Placeholders report it as not installed, or, for
@@ -31,14 +40,8 @@ const isAwaitingFirstCheck = ({ installed, status, version }: ServerProvider) =>
  */
 export function projectHasReadyProvider(
   connected: boolean,
-  config:
-    | {
-        readonly providers: ReadonlyArray<ServerProvider>;
-        readonly settings?: ProviderSettings | undefined;
-        readonly managedPolicy?: ServerConfig["managedPolicy"] | undefined;
-      }
-    | undefined,
-  projectId: ProjectId,
+  config: StartConfig | undefined,
+  projectId: ProjectId | null,
 ): boolean | null {
   if (!connected || config === undefined) return null;
   const { managedPolicy, providers, settings } = config;
@@ -57,14 +60,26 @@ export function projectHasReadyProvider(
 }
 
 /**
- * The checkout a new thread opens on when nobody picked a machine: `project`, unless its machine
- * has no ready provider and another of the group's `members` is on one that does.
+ * Prefer a ready checkout on the configured machine for implicit starts only.
+ * Otherwise keep the original checkout until its providers are known to be unavailable.
  */
 export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   project: TProject,
   members: ReadonlyArray<TProject>,
   hasReadyProvider: (project: TProject) => boolean | null,
+  defaultEnvironmentId?: EnvironmentId | null,
 ): TProject {
+  if (defaultEnvironmentId != null && defaultEnvironmentId !== project.environmentId) {
+    const preferred = selectGroupDefaultProject(
+      members.filter(
+        (member) =>
+          member.environmentId === defaultEnvironmentId &&
+          isPickableProjectMember(member) &&
+          hasReadyProvider(member) === true,
+      ),
+    );
+    if (preferred) return preferred;
+  }
   if (hasReadyProvider(project) !== false) return project;
   return (
     selectGroupDefaultProject(
@@ -78,21 +93,78 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   );
 }
 
+/** A projectless start needs a writable machine with a project or a scratch workspace. */
+export function selectNewChatEnvironment(
+  connected: readonly EnvironmentId[],
+  preferred: EnvironmentId | null,
+  canStart: (id: EnvironmentId) => boolean,
+): EnvironmentId | null {
+  if (preferred !== null && connected.includes(preferred)) {
+    if (canStart(preferred)) return preferred;
+    return connected.find(canStart) ?? connected[0] ?? null;
+  }
+  return connected[0] ?? null;
+}
+
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
 export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
+  readonly explicitEnvironmentId?: EnvironmentId | null;
+  readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly project: TProject;
   readonly projects: ReadonlyArray<TProject>;
   readonly settings: ProjectGroupingSettings;
   readonly hasReadyProvider: (project: TProject) => boolean | null;
 }): TProject {
   const { hasReadyProvider, project, projects, settings } = input;
-  if (hasReadyProvider(project) !== false) return project;
-  const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
+  if (input.explicitEnvironmentId === project.environmentId) return project;
+  if (input.defaultEnvironmentId == null && hasReadyProvider(project) !== false) return project;
+  // A scratch project has a counterpart on the default machine, though the two never share a group.
+  const grouping = { groupScratchProjects: input.defaultEnvironmentId != null };
+  const groupKey = deriveLogicalProjectKeyFromSettings(project, settings, grouping);
   return selectProjectWithProvider(
     project,
     projects.filter(
-      (candidate) => deriveLogicalProjectKeyFromSettings(candidate, settings) === groupKey,
+      (candidate) =>
+        deriveLogicalProjectKeyFromSettings(candidate, settings, grouping) === groupKey,
     ),
     hasReadyProvider,
+    input.defaultEnvironmentId,
   );
+}
+
+/**
+ * The checkout an implicit start opens, given the `resolved` one. A machine has no scratch project
+ * until its first thread without a project, so this opens the one the default machine still lacks.
+ */
+export async function ensureNewThreadProject<E>(input: {
+  readonly resolved: EnvironmentProject;
+  readonly defaultEnvironmentId: EnvironmentId | null;
+  readonly configs: ReadonlyMap<
+    EnvironmentId,
+    StartConfig & Pick<ServerConfig, "scratchWorkspaceRoot">
+  >;
+  readonly canStartThreads: (environmentId: EnvironmentId) => boolean;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly openScratch: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: {} },
+    EnvironmentProject,
+    E
+  >;
+}): Promise<EnvironmentProject> {
+  const { configs, defaultEnvironmentId: environmentId, resolved } = input;
+  if (environmentId === null || environmentId === resolved.environmentId) return resolved;
+  const resolvedRoot = configs.get(resolved.environmentId)?.scratchWorkspaceRoot;
+  if (!isScratchProject(resolved, resolvedRoot)) return resolved;
+  const config = configs.get(environmentId);
+  if (
+    config?.scratchWorkspaceRoot == null ||
+    projectHasReadyProvider(input.canStartThreads(environmentId), config, null) !== true
+  ) {
+    return resolved;
+  }
+  const opened = await runAtomCommand(input.registry, input.openScratch, {
+    environmentId,
+    input: {},
+  });
+  return opened._tag === "Success" ? opened.value : resolved;
 }

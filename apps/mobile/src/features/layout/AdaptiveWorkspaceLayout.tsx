@@ -66,7 +66,7 @@ import {
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
-import { readNewThreadProject } from "../../state/new-thread-project";
+import { openNewThreadProject } from "../../state/new-thread-project";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -618,7 +618,7 @@ function AdaptiveWorkspaceLayoutContent(
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
-  const handleStartNewTask = () => {
+  const handleStartNewTask = async () => {
     const state = rootStackState(navigation);
     const currentRoute = workspaceRoutesOf(
       state?.routes.slice(0, state.index + 1) ?? [],
@@ -655,7 +655,7 @@ function AdaptiveWorkspaceLayoutContent(
         .filter((environment) => environment.connectionState === "connected")
         .map((environment) => environment.environmentId),
     );
-    const destination = newTaskDestination({
+    const destination = await newTaskDestination({
       projects,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
@@ -669,7 +669,7 @@ function AdaptiveWorkspaceLayoutContent(
           )
         : undefined,
       lastProject: saved?.lastThreadProject,
-      onReadyMachine: readNewThreadProject,
+      onReadyMachine: openNewThreadProject,
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {
@@ -680,7 +680,7 @@ function AdaptiveWorkspaceLayoutContent(
   };
 
   useHardwareKeyboardCommand("newTask", () => {
-    handleStartNewTask();
+    void handleStartNewTask();
     return true;
   });
 

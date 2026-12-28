@@ -50,7 +50,7 @@ import {
 } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
-import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { openNewThreadProjectRef } from "../lib/newThreadProject";
 import { readLocalApi } from "../localApi";
 import {
   readDelegatedUnderParent,
@@ -537,8 +537,8 @@ export function useThreadActions() {
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
       const navigationResult = await settlePromise(() =>
-        handleNewThread(
-          readNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)),
+        openNewThreadProjectRef(scopeProjectRef(thread.environmentId, thread.projectId)).then(
+          handleNewThread,
         ),
       );
       if (navigationResult._tag === "Failure") {

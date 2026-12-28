@@ -79,11 +79,11 @@ export function linkedThreadDraftAction(
 }
 
 export function promptLinkScratchEnvironmentId<Id extends string>(
-  environmentIdsMostRecentFirst: ReadonlyArray<Id>,
+  preferredEnvironmentIds: ReadonlyArray<Id>,
   scratchEnvironmentIds: ReadonlyArray<Id>,
 ): Id | null {
   return (
-    environmentIdsMostRecentFirst.find((id) => scratchEnvironmentIds.includes(id)) ??
+    preferredEnvironmentIds.find((id) => scratchEnvironmentIds.includes(id)) ??
     scratchEnvironmentIds[0] ??
     null
   );
