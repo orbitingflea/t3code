@@ -161,7 +161,8 @@ export function DesktopWebLinkCoordinator() {
       primaryEnvironment?.environmentId ?? null,
       activeEnvironmentId,
     );
-    if (environmentId === null) {
+    const servesUrl = !url.startsWith("file:") || environmentId === activeEnvironmentId;
+    if (environmentId === null || !servesUrl) {
       reportFailure(url);
       return null;
     }

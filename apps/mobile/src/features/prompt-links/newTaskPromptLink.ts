@@ -39,6 +39,7 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { defaultEnvironmentIdAtom } from "../../state/preferences";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -299,8 +300,12 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 async function openScratchDraft(request: LinkedDraftRequest) {
   const m = await getMessages();
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const defaultEnvironmentId = appAtomRegistry.get(defaultEnvironmentIdAtom);
   const environmentId = promptLinkScratchEnvironmentId(
-    latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
+    [
+      ...(defaultEnvironmentId === null ? [] : [defaultEnvironmentId]),
+      ...latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
+    ],
     appAtomRegistry
       .get(workspaceConnections.environmentsAtom)
       .filter(

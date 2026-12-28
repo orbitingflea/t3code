@@ -3,6 +3,8 @@ import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { projectHasReadyProvider } from "@t3tools/client-runtime/state/new-thread-project";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -26,6 +28,7 @@ import {
 } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
+  useEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
@@ -46,21 +49,29 @@ function ChatIndexRouteView() {
 }
 
 /** The default machine often connects after the local one, and the first draft should open on it. */
-function useDefaultEnvironmentStarting() {
+function useDefaultEnvironmentStarting(projectId: ProjectId | null) {
   const { environments, isReady } = useEnvironments();
   const settingsHydrated = useClientSettingsHydrated();
   const defaultEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
   const hasSnapshot = useEnvironmentShellHasSnapshot(defaultEnvironmentId);
+  const providersByEnvironment = useEnvironmentProviders();
   if (!settingsHydrated) return true;
   if (defaultEnvironmentId === null) return false;
   if (!isReady) return true;
   const environment = environments.find((entry) => entry.environmentId === defaultEnvironmentId);
   if (!environment?.entry.enabled) return false;
   const { phase } = environment.connection;
+  const providers = providersByEnvironment.get(environment.environmentId);
   return (
     phase === "available" ||
     phase === "connecting" ||
-    (phase === "connected" && (!hasSnapshot || environment.serverConfig === null))
+    (phase === "connected" &&
+      (!hasSnapshot ||
+        projectHasReadyProvider(
+          true,
+          providers && { ...environment.serverConfig, providers },
+          projectId,
+        ) === null))
   );
 }
 
@@ -88,8 +99,6 @@ function IndexDraftLanding() {
     !primaryHasSnapshot &&
     (starting || phase === "connected") &&
     expectsPrimaryEnvironment();
-  const waiting = useDefaultEnvironmentStarting() || waitingForPrimary;
-  const timedOut = useDeadlinePassed(waiting ? deadline : null);
 
   const homeProject = pickHomeProject({
     projects,
@@ -97,6 +106,8 @@ function IndexDraftLanding() {
     connectedEnvironmentIds: connected,
     primary,
   });
+  const waiting = useDefaultEnvironmentStarting(homeProject?.id ?? null) || waitingForPrimary;
+  const timedOut = useDeadlinePassed(waiting ? deadline : null);
   const mostRecentProject = waiting && !timedOut ? null : homeProject;
   const attempt = startState.retryRequest;
 

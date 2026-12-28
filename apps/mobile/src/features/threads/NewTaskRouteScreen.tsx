@@ -179,7 +179,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, boundEnvironmentId, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { projectScopes, pickedEnvironmentId, selectedEnvironmentId, setProject } =
+    useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -249,7 +250,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           environments: connectedEnvironments,
           writable,
           serverConfigs,
-          defaultEnvironmentId: boundEnvironmentId ?? defaultEnvironmentId,
+          defaultEnvironmentId: pickedEnvironmentId ?? defaultEnvironmentId,
           selectedEnvironmentId,
         })
       : null;
@@ -318,7 +319,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project, boundEnvironmentId));
+    void selectProject(readNewThreadProject(project, pickedEnvironmentId));
   }
 
   async function startScratch(): Promise<void> {

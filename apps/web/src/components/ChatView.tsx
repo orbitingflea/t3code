@@ -1644,12 +1644,18 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return (draft?.images.length ?? 0) > 0 || (draft?.files.length ?? 0) > 0;
   });
+  const draftConnectionPhase = activeEnvironment?.connection.phase;
+  const staysOnDefaultEnvironment =
+    draftThread?.environmentSelection !== "auto" &&
+    draftThread?.environmentId === loadBalancingSettings.defaultEnvironmentId &&
+    (draftConnectionPhase === "connected" ||
+      draftConnectionPhase === "available" ||
+      draftConnectionPhase === "connecting");
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
     canAutoBalanceDraft &&
     draftThread?.environmentSelection !== "manual" &&
-    (draftThread?.environmentSelection === "auto" ||
-      draftThread?.environmentId !== loadBalancingSettings.defaultEnvironmentId) &&
+    !staysOnDefaultEnvironment &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
     !draftThread?.worktreePath,

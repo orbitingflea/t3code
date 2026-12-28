@@ -90,6 +90,17 @@ export const newChatEnvironmentAtom = Atom.make((get) => {
   });
 });
 
+/** The default machine, while it can start a thread without a project. */
+export const defaultScratchEnvironmentAtom = Atom.make((get) => {
+  const id = get(preferencesAtom).defaultEnvironmentId;
+  return id !== null &&
+    get(connectedEnvironmentIdsAtom).includes(id) &&
+    get(environmentOperateScopesAtom).get(id)?.canOperate === true &&
+    get(environmentServerConfigsAtom).get(id)?.scratchWorkspaceRoot != null
+    ? id
+    : null;
+});
+
 /** Resolve the seed against the same initial environment as the project picker. */
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);

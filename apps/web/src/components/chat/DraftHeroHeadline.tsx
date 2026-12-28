@@ -173,7 +173,12 @@ export function DraftHeroHeadline({
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
-      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
+      return openProjectDraft(projectRef, {
+        ...(group ? { group } : {}),
+        ...(explicitEnvironmentId === project.environmentId
+          ? { environmentSelection: "manual" as const }
+          : {}),
+      });
     }
   };
   const startScratch = async (): Promise<boolean> => {

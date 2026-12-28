@@ -38,6 +38,7 @@ import {
   updateNewChat,
 } from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
+import { readPreferences } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -257,8 +258,12 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 
 async function openScratchDraft(request: LinkedDraftRequest) {
   const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+  const defaultEnvironmentId = readPreferences().defaultEnvironmentId;
   const environmentId = promptLinkScratchEnvironmentId(
-    latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
+    [
+      ...(defaultEnvironmentId === null ? [] : [defaultEnvironmentId]),
+      ...latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
+    ],
     environments
       .filter(
         (environment) =>

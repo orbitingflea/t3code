@@ -37,6 +37,7 @@ import {
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { readPagePanelRef } from "../state/pagePanel";
+import { readEnvironmentProviders } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { readEnvironmentScope } from "../state/session";
@@ -60,6 +61,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
         ([environmentId, presentation]) => ({ ...presentation, environmentId }),
       ),
+    providers: readEnvironmentProviders,
     canOperate: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
     defaultEnvironmentId: () => getClientSettings().defaultEnvironmentId,
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),

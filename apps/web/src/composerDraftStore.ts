@@ -1886,8 +1886,12 @@ function createDraftThreadState(
     options?.startFromOrigin === undefined
       ? (existingThread?.startFromOrigin ?? false)
       : options.startFromOrigin;
+  // Load balancing also writes "auto", which must not outrank the default machine on a new start.
   const environmentSelection =
-    options?.environmentSelection ?? existingThread?.environmentSelection;
+    options?.environmentSelection ??
+    (existingThread?.environmentSelection === "auto" && nextBranch === null
+      ? undefined
+      : existingThread?.environmentSelection);
   const checkoutPullRequest = resolveCheckoutPullRequest(
     existingThread,
     options?.checkoutPullRequest,

@@ -26,8 +26,16 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
-import { readNewThreadProject } from "../../state/newThreadProject.ts";
+import {
+  moveNewChatContent,
+  type NewChatDraft,
+  newChatDraftAtom,
+  updateNewChat,
+} from "../../state/newChat.ts";
+import {
+  defaultScratchEnvironmentAtom,
+  readNewThreadProject,
+} from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -185,6 +193,12 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );
 
+  const defaultScratchEnvironmentId = useAtomValue(defaultScratchEnvironmentAtom);
+  const opensOnDefault =
+    defaultScratchEnvironmentId !== null && props.draft.explicitEnvironmentId === undefined;
+  const scratchEnvironmentId = opensOnDefault ? defaultScratchEnvironmentId : environmentId;
+  const scratchReady = opensOnDefault || context.scratchReady;
+
   const addProject = () => {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
@@ -194,6 +208,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
+    moveNewChatContent(props.draft.threadId, environmentId, project.environmentId);
     updateNewChat({
       environmentId: project.environmentId,
       projectId: project.id,
@@ -204,8 +219,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   };
   const startScratch = async () => {
     if (
-      environmentId === null ||
-      !context.scratchReady ||
+      scratchEnvironmentId === null ||
+      !scratchReady ||
       !navigation.isFocused() ||
       pendingScratchRef.current !== null ||
       appAtomRegistry.get(newChatDraftAtom) !== props.draft
@@ -217,7 +232,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
-      { environmentId, input: {} },
+      { environmentId: scratchEnvironmentId, input: {} },
       { reportFailure: false, signal: request.signal },
     );
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
@@ -233,6 +248,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
+    moveNewChatContent(props.draft.threadId, environmentId, result.value.environmentId);
     updateNewChat({
       environmentId: result.value.environmentId,
       projectId: result.value.id,
@@ -258,13 +274,13 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
             })}
       />
       <ScrollPage gap={12} paddingTop={8} paddingBottom={36} paddingHorizontal={20}>
-        {context.scratchOffered && listed.length > 0 ? (
+        {(opensOnDefault || context.scratchOffered) && listed.length > 0 ? (
           <GroupedSection key="scratch">
             <PickerRow
               leading={<Icon name="text.bubble" size={18} color={theme.iconMuted} />}
               title={m(msg("No project"))}
               subtitle={m(msg("Start a task without a project"))}
-              disabled={!context.scratchReady}
+              disabled={!scratchReady}
               onPress={() => void startScratch()}
             />
           </GroupedSection>

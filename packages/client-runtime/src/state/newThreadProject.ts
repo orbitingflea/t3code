@@ -38,7 +38,7 @@ export function projectHasReadyProvider(
         readonly managedPolicy?: ServerConfig["managedPolicy"] | undefined;
       }
     | undefined,
-  projectId: ProjectId,
+  projectId: ProjectId | null,
 ): boolean | null {
   if (!connected || config === undefined) return null;
   const { managedPolicy, providers, settings } = config;
