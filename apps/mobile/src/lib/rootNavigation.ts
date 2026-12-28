@@ -14,9 +14,8 @@ export const rootNavigationRef = createNavigationContainerRef<ReactNavigation.Ro
 
 registerScreenUse({
   viewedEnvironmentId: () => {
-    const params: { readonly environmentId?: unknown } =
-      rootNavigationRef.getCurrentRoute()?.params ?? {};
-    return params.environmentId;
+    const params = rootNavigationRef.getCurrentRoute()?.params;
+    return params !== undefined && "environmentId" in params ? params.environmentId : undefined;
   },
 });
 rootNavigationRef.addListener("state", screenUseChanged);
