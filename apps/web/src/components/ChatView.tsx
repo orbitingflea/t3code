@@ -305,7 +305,7 @@ import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTar
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
-import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { openNewThreadProjectRef } from "../lib/newThreadProject";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -1449,9 +1449,8 @@ export default function ChatView(props: ChatViewProps) {
       ? draftFallback.selection
       : activeProjectSettings.settings.defaultModelSelection;
   const handleNewThreadInActiveProject = () => {
-    startNewThreadForProject(
-      activeProjectRef && readNewThreadProjectRef(activeProjectRef),
-      handleNewThread,
+    startNewThreadForProject(activeProjectRef, (ref) =>
+      openNewThreadProjectRef(ref).then(handleNewThread),
     );
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);

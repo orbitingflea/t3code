@@ -247,15 +247,15 @@ export function newTaskListEnvironmentId(
   );
 }
 
-export function newTaskDestination(options: {
+export async function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
-  /** Moves the pick off a machine that cannot run a thread. */
-  readonly onReadyMachine: (project: EnvironmentProject) => EnvironmentProject;
+  /** Moves the pick to the default machine, or off one that cannot run a thread. */
+  readonly onReadyMachine: (project: EnvironmentProject) => Promise<EnvironmentProject>;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -270,7 +270,7 @@ export function newTaskDestination(options: {
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
         (last?.archivedAt == null ? last : undefined));
-  const project = picked && options.onReadyMachine(picked);
+  const project = picked && (await options.onReadyMachine(picked));
   return project
     ? {
         draft: {

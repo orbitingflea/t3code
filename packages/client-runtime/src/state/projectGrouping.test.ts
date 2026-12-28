@@ -2,12 +2,15 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
+  ensureNewThreadProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
   selectNewChatEnvironment,
@@ -368,6 +371,64 @@ describe("buildProjectGroups", () => {
     expect(opensOn(checked)).toBe("remote");
     expect(opensOn({ ...checked, models: [model] })).toBe("remote");
     expect(opensOn({ ...checked, models: [model], modelsRetained: true })).toBe("local");
+  });
+
+  it("opens the scratch project the default machine lacks, only when an implicit start needs it", async () => {
+    const remoteId = EnvironmentId.make("remote");
+    const local = makeProject("local", "/home/scratch", { isScratch: true });
+    const created = makeProject("created", "/srv/scratch", {
+      environmentId: remoteId,
+      isScratch: true,
+    });
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-04-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const opened: EnvironmentId[] = [];
+    const start = (
+      resolved: EnvironmentProject,
+      {
+        connected = true,
+        fails = false,
+        defaultEnvironmentId = remoteId as EnvironmentId | null,
+      } = {},
+    ) =>
+      ensureNewThreadProject({
+        resolved,
+        defaultEnvironmentId,
+        configs: new Map([
+          [remoteId, { scratchWorkspaceRoot: "/srv/scratch", providers: [provider] }],
+        ]),
+        canStartThreads: () => connected,
+        registry: AtomRegistry.make(),
+        openScratch: {
+          label: "open-scratch",
+          run: (_registry, input) =>
+            Effect.suspend(() => {
+              opened.push(input.environmentId);
+              return fails ? Effect.fail("offline") : Effect.succeed(created);
+            }),
+        },
+      });
+
+    expect(await start(local)).toBe(created);
+    expect(await start(local, { fails: true })).toBe(local);
+    expect(opened).toEqual([remoteId, remoteId]);
+    expect(await start(local, { connected: false })).toBe(local);
+    expect(await start(local, { defaultEnvironmentId: null })).toBe(local);
+    expect(await start(created)).toBe(created);
+    const checkout = makeProject("checkout", "/work/demo");
+    expect(await start(checkout)).toBe(checkout);
+    expect(opened).toHaveLength(2);
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

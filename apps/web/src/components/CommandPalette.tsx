@@ -170,7 +170,7 @@ import {
   startNewThreadFromContext,
   threadHasStarted,
 } from "../lib/chatThreadActions";
-import { readNewThreadProjectRef } from "../lib/newThreadProject";
+import { openNewThreadProjectRef } from "../lib/newThreadProject";
 import {
   appendBrowsePathSegment,
   findProjectByPath,
@@ -1572,7 +1572,7 @@ function OpenCommandPaletteDialog(props: {
             activeDraftThread,
             activeThread: activeThread ?? undefined,
             defaultProjectRef,
-            handleNewThread: (ref) => handleNewThread(readNewThreadProjectRef(ref)),
+            handleNewThread: (ref) => openNewThreadProjectRef(ref).then(handleNewThread),
           });
         },
       });

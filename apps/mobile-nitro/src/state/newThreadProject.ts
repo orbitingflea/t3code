@@ -1,5 +1,6 @@
 import * as Atom from "effect/reactivity/Atom";
 import {
+  ensureNewThreadProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
   selectNewChatEnvironment,
@@ -13,6 +14,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { environmentCatalog } from "./environments.ts";
 import { preferencesAtom, readPreferences } from "./preferences.ts";
+import { projectEnvironment } from "./projects.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   connectedEnvironmentIdsAtom,
@@ -21,14 +23,16 @@ import {
 } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
+const canStartThreads = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(connectedEnvironmentIdsAtom).includes(environmentId) &&
+  appAtomRegistry.get(environmentOperateScopesAtom).get(environmentId)?.canOperate === true;
+
 /** Choose the checkout for a new thread, preserving a machine picked in the composer. */
 export function readNewThreadProject(
   project: EnvironmentProject,
   explicitEnvironmentId?: EnvironmentProject["environmentId"] | null,
 ): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
-  const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
-  const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
   const preferences = readPreferences();
   return resolveNewThreadProject({
     explicitEnvironmentId: explicitEnvironmentId ?? null,
@@ -40,14 +44,20 @@ export function readNewThreadProject(
       sidebarProjectGroupingOverrides: {},
     },
     hasReadyProvider: ({ environmentId, id }) =>
-      projectHasReadyProvider(
-        connectedIds.includes(environmentId) &&
-          operateScopes.get(environmentId)?.canOperate === true,
-        configs.get(environmentId),
-        id,
-      ),
+      projectHasReadyProvider(canStartThreads(environmentId), configs.get(environmentId), id),
   });
 }
+
+/** The checkout for a thread started without picking a machine. */
+export const openNewThreadProject = (project: EnvironmentProject): Promise<EnvironmentProject> =>
+  ensureNewThreadProject({
+    resolved: readNewThreadProject(project),
+    defaultEnvironmentId: readPreferences().defaultEnvironmentId,
+    configs: appAtomRegistry.get(environmentServerConfigsAtom),
+    canStartThreads,
+    registry: appAtomRegistry,
+    openScratch: projectEnvironment.openScratch,
+  });
 
 /**
  * The project a draft without one opens on, from its environment's `projects`: the one with the

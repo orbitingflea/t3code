@@ -1,19 +1,26 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  ensureNewThreadProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readProjects } from "../state/entities";
 import { environmentSummaries } from "../state/presentation";
+import { projectEnvironment } from "../state/projects";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
+
+const canStartThreads = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom).includes(environmentId) &&
+  readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
 /** Choose the checkout for a new thread, preserving a machine picked in the composer. */
 export function readNewThreadProject(
@@ -21,7 +28,6 @@ export function readNewThreadProject(
   explicitEnvironmentId?: EnvironmentProject["environmentId"] | null,
 ): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
-  const connectedIds = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
   const preferences = getClientSettings();
   return resolveNewThreadProject({
     explicitEnvironmentId: explicitEnvironmentId ?? null,
@@ -30,18 +36,23 @@ export function readNewThreadProject(
     projects: readProjects(),
     settings: selectProjectGroupingSettings(preferences),
     hasReadyProvider: ({ environmentId, id }) =>
-      projectHasReadyProvider(
-        connectedIds.includes(environmentId) &&
-          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-        configs.get(environmentId),
-        id,
-      ),
+      projectHasReadyProvider(canStartThreads(environmentId), configs.get(environmentId), id),
   });
 }
 
-export function readNewThreadProjectRef(projectRef: ScopedProjectRef): ScopedProjectRef {
+/** The checkout for a thread started without picking a machine. */
+export async function openNewThreadProjectRef(
+  projectRef: ScopedProjectRef,
+): Promise<ScopedProjectRef> {
   const project = readProject(projectRef);
   if (project === null) return projectRef;
-  const target = readNewThreadProject(project);
+  const target = await ensureNewThreadProject({
+    resolved: readNewThreadProject(project),
+    defaultEnvironmentId: getClientSettings().defaultEnvironmentId,
+    configs: appAtomRegistry.get(environmentServerConfigsAtom),
+    canStartThreads,
+    registry: appAtomRegistry,
+    openScratch: projectEnvironment.openScratch,
+  });
   return target === project ? projectRef : scopeProjectRef(target.environmentId, target.id);
 }

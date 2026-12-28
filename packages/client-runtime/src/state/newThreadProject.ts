@@ -3,6 +3,7 @@ import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentProject } from "./models.ts";
 import {
@@ -11,12 +12,20 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
+import { isScratchProject } from "./projects.ts";
 import { isProviderSnapshotPickerReady } from "./providerInstanceDisplay.ts";
+import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 
 type ProviderSettings = Pick<
   ServerConfig["settings"],
   "providerInstances" | "projectSettingsOverrides"
 >;
+
+interface StartConfig {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings?: ProviderSettings | undefined;
+  readonly managedPolicy?: ServerConfig["managedPolicy"] | undefined;
+}
 
 /**
  * A provider whose first check has not finished. Placeholders report it as not installed, or, for
@@ -31,13 +40,7 @@ const isAwaitingFirstCheck = ({ installed, status, version }: ServerProvider) =>
  */
 export function projectHasReadyProvider(
   connected: boolean,
-  config:
-    | {
-        readonly providers: ReadonlyArray<ServerProvider>;
-        readonly settings?: ProviderSettings | undefined;
-        readonly managedPolicy?: ServerConfig["managedPolicy"] | undefined;
-      }
-    | undefined,
+  config: StartConfig | undefined,
   projectId: ProjectId | null,
 ): boolean | null {
   if (!connected || config === undefined) return null;
@@ -127,4 +130,41 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
     hasReadyProvider,
     input.defaultEnvironmentId,
   );
+}
+
+/**
+ * The checkout an implicit start opens, given the `resolved` one. A machine has no scratch project
+ * until its first thread without a project, so this opens the one the default machine still lacks.
+ */
+export async function ensureNewThreadProject<E>(input: {
+  readonly resolved: EnvironmentProject;
+  readonly defaultEnvironmentId: EnvironmentId | null;
+  readonly configs: ReadonlyMap<
+    EnvironmentId,
+    StartConfig & Pick<ServerConfig, "scratchWorkspaceRoot">
+  >;
+  readonly canStartThreads: (environmentId: EnvironmentId) => boolean;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly openScratch: AtomCommand<
+    { readonly environmentId: EnvironmentId; readonly input: {} },
+    EnvironmentProject,
+    E
+  >;
+}): Promise<EnvironmentProject> {
+  const { configs, defaultEnvironmentId: environmentId, resolved } = input;
+  if (environmentId === null || environmentId === resolved.environmentId) return resolved;
+  const resolvedRoot = configs.get(resolved.environmentId)?.scratchWorkspaceRoot;
+  if (!isScratchProject(resolved, resolvedRoot)) return resolved;
+  const config = configs.get(environmentId);
+  if (
+    config?.scratchWorkspaceRoot == null ||
+    projectHasReadyProvider(input.canStartThreads(environmentId), config, null) !== true
+  ) {
+    return resolved;
+  }
+  const opened = await runAtomCommand(input.registry, input.openScratch, {
+    environmentId,
+    input: {},
+  });
+  return opened._tag === "Success" ? opened.value : resolved;
 }
