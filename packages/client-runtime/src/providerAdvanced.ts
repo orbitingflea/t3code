@@ -190,7 +190,7 @@ export function idleCompactionTargets(
   );
 }
 
-/** "Never" only where every environment can store it. */
+/** "Never" and "Compact when idle" only where every environment can store modes. */
 export function idleCompactionOptions(
   environments: ReadonlyArray<ProvidersEnvironment>,
 ): ReadonlyArray<CompactIdleChoice> {
@@ -198,7 +198,7 @@ export function idleCompactionOptions(
     environments.flatMap(({ config }) => (config === null ? [] : [config])),
   );
   return COMPACT_IDLE_CHOICES.flatMap(({ value }) =>
-    value === "off" && !neverAvailable ? [] : [value],
+    (value === "off" || value === "whenIdle") && !neverAvailable ? [] : [value],
   );
 }
 
@@ -207,7 +207,9 @@ export const idleCompactionChoicePatch = (
   choice: CompactIdleChoice,
 ): ServerSettingsPatch => {
   const { idleCompaction, compactWhenIdle } = compactIdleChoicePatch(choice);
-  return { ...idleCompactionPatch(settings, idleCompaction), compactWhenIdle };
+  return readsIdleCompactionModes(settings)
+    ? { ...idleCompactionPatch(settings, idleCompaction), compactWhenIdle }
+    : idleCompactionPatch(settings, idleCompaction);
 };
 
 /** The mode in few enough words for a phone's row; that one is in beta is said under the list. */

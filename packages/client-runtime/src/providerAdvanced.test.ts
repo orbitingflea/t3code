@@ -66,7 +66,8 @@ describe("idleCompaction mobile choices", () => {
       ["compactWhenIdle"],
     );
     const [target] = idleCompactionTargets([locked]);
-    expect(target?.blocked).not.toBeNull();
+    expect(target).toBeDefined();
+    expect(target!.blocked).not.toBeNull();
   });
 
   it("builds modern and legacy patches that toggle compactWhenIdle", () => {
@@ -88,24 +89,20 @@ describe("idleCompaction mobile choices", () => {
       compactWhenIdle: false,
     });
 
-    const legacy = {
+    const legacy: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
-      idleCompaction: undefined,
       compactIdleThreads: true,
-      compactWhenIdle: true,
-    } as unknown as ServerSettings;
+      compactWhenIdle: false,
+    };
     expect(idleCompactionOptions([makeEnvironment("legacy", legacy)])).toEqual([
       "onReturn",
       "beforeCacheExpires",
-      "whenIdle",
     ]);
-    expect(idleCompactionChoicePatch(legacy, "whenIdle")).toEqual({
+    expect(idleCompactionChoicePatch(legacy, "beforeCacheExpires")).toEqual({
       compactIdleThreads: true,
-      compactWhenIdle: true,
     });
     expect(idleCompactionChoicePatch(legacy, "onReturn")).toEqual({
       compactIdleThreads: false,
-      compactWhenIdle: false,
     });
   });
 });
