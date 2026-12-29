@@ -215,25 +215,58 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
-  it.effect("a failed run's unanswered steer does not block the next send", () => {
-    const t1 = Thread.ref("failed-with-unanswered-steer");
-    return story(
-      Story.runningTurn(t1, "first"),
-      Story.when(Thread.steer(t1, "follow-up")),
-      Story.call(Provider.steerTurn, { threadId: t1 }),
-      Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
-      Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" })),
-      Story.runs(t1, ["failed", "queued:held"]),
+  for (const reportsSteerAcceptance of [true, false]) {
+    const session = Story.make({
+      name: "unanswered-steer",
+      providers: { codex: { driver: "codex", reportsSteerAcceptance } },
+    });
+    const suffix = reportsSteerAcceptance ? "with receipts" : "without receipts";
 
-      Story.when(Thread.send(t1, "retry")),
-      Story.turnStarts(t1, "follow-up"),
-      Story.call(Provider.steerTurn, { threadId: t1, text: "retry" }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "completed", "cancelled"]),
-    );
-  });
+    for (const [ending, emitted, held] of [
+      ["completed", Provider.turnCompleted, false],
+      ["interrupted", Provider.turnInterrupted, true],
+      ["failed", (t: typeof caller) => Provider.turnFailed(t, { message: "disconnected" }), true],
+    ] as const) {
+      it.effect(
+        `sends a steer that its ${ending} turn never answered before later ones ${suffix}`,
+        () => {
+          const t1 = Thread.ref("unanswered-steer");
+          return session(
+            Story.runningTurn(t1, "first"),
+            Story.when(Thread.steer(t1, "follow-up")),
+            Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up" }),
+            Story.emit(emitted(t1)),
+
+            Story.when(Thread.send(t1, "next")),
+            Story.advance("10 seconds"),
+            Story.turnStarts(t1, "follow-up"),
+            ...(held
+              ? [
+                  Story.call(Provider.steerTurn, { threadId: t1, text: "next" }),
+                  Story.succeed(Provider.steerTurn),
+                ]
+              : [Story.emit(Provider.turnCompleted(t1)), Story.turnStarts(t1, "next")]),
+          );
+        },
+      );
+    }
+
+    it.effect(`holds a steer that a stopped turn never answered ${suffix}`, () => {
+      const t1 = Thread.ref("stopped-unanswered-steer");
+      return session(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "follow-up")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.advance("10 seconds"),
+        Story.runs(t1, ["interrupted", "queued:held"]),
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, "follow-up"),
+        Story.runs(t1, ["interrupted", "running"]),
+      );
+    });
+  }
 
   it.effect("keeps the queue held when a steer fails after Stop and provider completion", () => {
     const t1 = Thread.ref("stop-before-steer-failure");
@@ -699,11 +732,14 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.runs(t1, ["running", "queued:held", "queued:held"]),
         Story.advance("1 millis"),
         Story.resumeQueuedRuns(),
-        Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
+        Story.runs(t1, ["interrupted", "queued:held", "queued:held", "queued:held"]),
 
-        // The provider never acknowledges the steer. A new send must still reach it.
+        // The provider never answered the steer, so it goes out again before a new send.
+        Story.advance("10 seconds"),
         Story.when(Thread.send(t1, "resume")),
-        Story.turnStarts(t1, "resume"),
+        Story.turnStarts(t1, "progress?"),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "resume" }),
+        Story.succeed(Provider.steerTurn),
       );
     },
   );
@@ -986,6 +1022,10 @@ describe("Regressions: Steering & Stop Safety", () => {
   const story = Story.make({
     name: "steering-stop-regressions",
     providers: { codex: { prefersMessageReferences: true } },
+  });
+  const receipts = Story.make({
+    name: "steering-stop-receipts",
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
   });
 
   it.effect(
@@ -1339,10 +1379,6 @@ describe("Regressions: Steering & Stop Safety", () => {
   });
 
   it.effect("a message sent after Stop waits for the steer that was still on its way", () => {
-    const receipts = Story.make({
-      name: "send-after-stop",
-      providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
-    });
     const t1 = Thread.ref("send-after-stop");
     return receipts(
       Story.runningTurn(t1, "first"),
@@ -1439,10 +1475,6 @@ describe("Regressions: Steering & Stop Safety", () => {
   });
 
   it.effect("a declined first part keeps the later parts of its message out of the turn", () => {
-    const receipts = Story.make({
-      name: "declined-first-part",
-      providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
-    });
     const t1 = Thread.ref("declined-first-part");
     return receipts(
       Story.runningTurn(t1, "first"),
@@ -1550,7 +1582,7 @@ describe("Regressions: Steering & Stop Safety", () => {
     "a dropped steer keeps later steers out of the running turn until it is retried",
     () => {
       const t1 = Thread.ref("dropped-steer-blocks-later");
-      return story(
+      return receipts(
         Story.runningTurn(t1, "first"),
         Story.when(Thread.queue(t1, "promoted")),
         Story.when(Thread.steer(t1, "dropped")),
@@ -1567,12 +1599,9 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.turnStarts(t1, "dropped"),
         Story.call(Provider.steerTurn, { threadId: t1, text: "promoted" }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
         Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["completed", "cancelled", "cancelled", "completed"]),
+        Story.runs(t1, ["completed", "cancelled", "cancelled", "running"]),
         Story.projection(t1, (p) => {
           const dropped = p.turnItems.find(
             (item) => item.type === "user_message" && item.text === "dropped",
@@ -1588,7 +1617,7 @@ describe("Regressions: Steering & Stop Safety", () => {
 
   it.effect("a retry receipt clears a prior dropped-steer hold so later steers proceed", () => {
     const t1 = Thread.ref("dropped-steer-retry-unblocks");
-    return story(
+    return receipts(
       Story.runningTurn(t1, "first"),
       Story.when(Thread.steer(t1, "retried")),
       Story.call(Provider.steerTurn, { threadId: t1, text: "retried" }),
@@ -1665,11 +1694,6 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
-
-  const receipts = Story.make({
-    name: "receipt-races",
-    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
-  });
 
   it.effect("[#2238] a retry receipt lets a steer go that already waits behind it", () => {
     const t1 = Thread.ref("retry-receipt-advances");
