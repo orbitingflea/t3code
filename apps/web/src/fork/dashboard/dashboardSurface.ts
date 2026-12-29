@@ -1,11 +1,11 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { GitBranch, ListTodo, Presentation } from "lucide-react";
+import { ListTodo, Presentation } from "lucide-react";
 import { createElement } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { treeChatOfferedFor, useTreeChatOfferedFor } from "../treeChat/treeChatCapabilityRead";
-import { TreeChatTabIcon } from "../treeChat/TreeChatTabIcon";
+import { TreeChatIcon, TreeChatTabIcon } from "../treeChat/TreeChatTabIcon";
 import {
   boardOfferedFor,
   isBoardHost,
@@ -18,7 +18,7 @@ import {
 export const FORK_SURFACES = {
   taskboard: { label: "Taskboard", icon: ListTodo, shortcut: "A" },
   whiteboard: { label: "Whiteboard", icon: Presentation, shortcut: "W" },
-  "tree-chat": { label: "Tree", icon: GitBranch, shortcut: "G" },
+  "tree-chat": { label: "Tree Chat", icon: TreeChatIcon, shortcut: "G" },
 } as const satisfies Record<"taskboard" | "whiteboard" | "tree-chat", unknown>;
 
 type ForkSurfaceKind = keyof typeof FORK_SURFACES;
@@ -50,7 +50,7 @@ export function threadHasModeSurface(threadRef: ScopedThreadRef, kind: string): 
   return true;
 }
 
-/** The fork's "+" items: Taskboard, Whiteboard on a board host, and Tree when enabled. */
+/** The fork's "+" items: Taskboard, Whiteboard on a board host, and Tree Chat when enabled. */
 export function useModeSurfaceActions(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<ModeSurfaceAction> {
