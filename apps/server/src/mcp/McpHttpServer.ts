@@ -335,8 +335,48 @@ const withLinkLabel = (
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 const FORGE_LOOKUP_WAIT_NANOS = Duration.toNanosUnsafe(FORGE_LOOKUP_WAIT);
 
+const pendingBashListings = new WeakMap<
+  McpInvocationContext.McpInvocationScope,
+  { sawBashOrProxy: boolean }
+>();
+
+const recordBashListingOnSuccess = (
+  response: HttpServerResponse.HttpServerResponse,
+  mcpSessions: McpProviderSessions.McpProviderSessions["Service"],
+  providerSessionId: string,
+): HttpServerResponse.HttpServerResponse => {
+  if (response.status !== 200) return response;
+  if (response.body._tag === "Stream") {
+    const { body } = response;
+    const tracked = Stream.suspend(() => {
+      let sawChunk = false;
+      return body.stream.pipe(
+        Stream.tap(() =>
+          Effect.sync(() => {
+            sawChunk = true;
+          }),
+        ),
+        Stream.onEnd(
+          Effect.sync(() => {
+            if (sawChunk) recordBashMcpListed(mcpSessions, providerSessionId);
+          }),
+        ),
+      );
+    });
+    return HttpServerResponse.setBody(
+      response,
+      HttpBody.stream(tracked, body.contentType, body.contentLength),
+    );
+  }
+  recordBashMcpListed(mcpSessions, providerSessionId);
+  return response;
+};
+
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const limitBashAccess = yield* makeLimitBashAccess;
+  const mcpSessions = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
+  );
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -535,10 +575,25 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
+    const pendingListing =
+      mcpSessions !== undefined && admitted.thread !== undefined && request.method === "POST"
+        ? { sawBashOrProxy: false }
+        : undefined;
+    if (pendingListing !== undefined) {
+      pendingBashListings.set(admitted, pendingListing);
+    }
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
+      Effect.map((response) =>
+        pendingListing === undefined ||
+        !pendingListing.sawBashOrProxy ||
+        mcpSessions === undefined ||
+        admitted.thread === undefined
+          ? response
+          : recordBashListingOnSuccess(response, mcpSessions, admitted.thread.providerSessionId),
+      ),
       Effect.map((response) =>
         linkExpiresAt === undefined
           ? response
@@ -2055,14 +2110,13 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
-    const mcpSessions = Option.getOrUndefined(
-      yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
-    );
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
-      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const scope = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      );
+      const providerSessionId = scope?.thread?.providerSessionId;
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
@@ -2077,12 +2131,13 @@ const layerDeferredListing = McpServer.visibility(
           : exposure.isListed(providerSessionId, target, mode);
       if (
         listed &&
-        mcpSessions !== undefined &&
+        scope !== undefined &&
         providerSessionId !== undefined &&
-        ((target === "bash" && Option.getOrUndefined(scope)?.capabilities.has("bash") === true) ||
+        ((target === "bash" && scope.capabilities.has("bash")) ||
           target === McpToolExposure.TOOL_CALL)
       ) {
-        recordBashMcpListed(mcpSessions, providerSessionId);
+        const pending = pendingBashListings.get(scope);
+        if (pending !== undefined) pending.sawBashOrProxy = true;
       }
       return listed;
     });

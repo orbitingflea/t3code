@@ -59,11 +59,13 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
+import { makeAntigravityBash } from "../../fork/backgroundJobs/AntigravityBash.ts";
 import { recordBashMcpListed } from "../../fork/backgroundJobs/BashAccess.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
@@ -1365,47 +1367,112 @@ describe("AntigravityAdapter workspace changes", () => {
   );
 });
 
+const setBashMcpSession = (
+  sessions: McpProviderSessions.McpProviderSessions["Service"],
+  threadId: ThreadId,
+  providerInstanceId: ProviderInstanceId,
+  providerSessionId: string,
+) =>
+  sessions.set({
+    environmentId: EnvironmentId.make(`env-${providerSessionId}`),
+    threadId,
+    providerSessionId,
+    providerInstanceId,
+    endpoint: "http://127.0.0.1:3773/mcp",
+    authorizationHeader: "Bearer test",
+    browserToolsAvailable: false,
+    capabilities: new Set(["bash"]),
+  });
+
+const makeTrackedAgyFake = (
+  runtimeInput: AntigravityAdapterRuntimeInput,
+  overrides: FakeAcpRuntimeOptions,
+  controllers: Array<FakeAcpRuntimeController>,
+  closed: Array<boolean>,
+) =>
+  Effect.gen(function* () {
+    const index = closed.length;
+    closed.push(false);
+    const fake = yield* makeFakeAcpRuntime({
+      sessionId: SESSION_ID,
+      initializeResult: agyInit(),
+      configOptions: agyConfigOptions(),
+      modes: agyModes(),
+      models: agyModels(),
+      onPrompt: () => Effect.succeed(END_TURN),
+      ...overrides,
+    });
+    controllers.push(fake.controller);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        closed[index] = true;
+      }).pipe(Effect.andThen(fake.controller.close())),
+    );
+    return fake.attach(runtimeInput);
+  });
+
 it.effect("switches the host Bash hook with turn permissions and removes its marker on close", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const marker = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const sessions = yield* McpProviderSessions.McpProviderSessions;
-        const instanceId = ProviderInstanceId.make("antigravity-bash");
-        const threadId = ThreadId.make("thread-antigravity-bash");
-        yield* sessions.set({
-          environmentId: EnvironmentId.make("env-bash"),
-          threadId,
-          providerSessionId: "session-bash",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:3773/mcp",
-          authorizationHeader: "Bearer test",
-          browserToolsAvailable: false,
-          capabilities: new Set(["bash"]),
-        });
-        const agy = yield* openAgyHarness({
-          instanceId,
-          threadId,
-          enableContinuation: false,
-          runtime: {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instanceId = ProviderInstanceId.make("antigravity-bash");
+    const threadId = ThreadId.make("thread-antigravity-bash");
+    yield* setBashMcpSession(sessions, threadId, instanceId, "session-bash");
+    const controllers: Array<FakeAcpRuntimeController> = [];
+    const adapter = yield* makeAntigravityAdapter({
+      instanceId,
+      selfInvocation: yield* resolveSelfInvocation(),
+      withProcess: (_stop, task) => task,
+      defaultModel: Effect.undefined,
+      makeRuntime: (runtimeInput) =>
+        makeTrackedAgyFake(
+          runtimeInput,
+          {
             onStart: () =>
               Effect.sync(() => {
                 recordBashMcpListed(sessions, "session-bash");
                 return agyStartResult();
               }),
           },
-        });
-        yield* agy.thread.turn("command");
-        const marker = agy.controller().attachedInput().processEnvironment?.T3CODE_BASH_MARKER;
-        assert.isDefined(marker);
-        assert.isTrue(yield* fs.exists(marker));
-        yield* agy.thread.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
-        assert.isFalse(yield* fs.exists(marker));
-        yield* agy.thread.turn("command");
-        assert.isTrue(yield* fs.exists(marker));
-        return marker;
-      }),
-    );
+          controllers,
+          [],
+        ),
+    });
+    const openOpts = {
+      threadId,
+      modelSelection: { instanceId, model: "gemini-test-low" },
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+    };
+    const scopeA = yield* Scope.make();
+    const scopeB = yield* Scope.make();
+    let marker: string | undefined;
+    try {
+      yield* AdapterHarness.open(adapter, {
+        ...openOpts,
+        providerSessionId: ProviderSessionId.make("provider-session-bash-a"),
+      }).pipe(Effect.provideService(Scope.Scope, scopeA));
+      const harnessB = yield* AdapterHarness.open(adapter, {
+        ...openOpts,
+        providerSessionId: ProviderSessionId.make("provider-session-bash-b"),
+      }).pipe(Effect.provideService(Scope.Scope, scopeB));
+      const threadB = yield* harnessB.ensureThread();
+
+      // Closing the superseded session must keep the thread enabled for its replacement.
+      yield* Scope.close(scopeA, Exit.void);
+      yield* threadB.turn("command");
+      marker = controllers.at(-1)!.attachedInput().processEnvironment?.T3CODE_BASH_MARKER;
+      assert.isDefined(marker);
+      assert.isTrue(yield* fs.exists(marker));
+      yield* threadB.turn("plan", { runtimePolicy: { interactionMode: "plan" } });
+      assert.isFalse(yield* fs.exists(marker));
+      yield* threadB.turn("command");
+      assert.isTrue(yield* fs.exists(marker));
+    } finally {
+      yield* Scope.close(scopeA, Exit.void).pipe(Effect.ignore);
+      yield* Scope.close(scopeB, Exit.void).pipe(Effect.ignore);
+    }
+    assert.isDefined(marker);
     assert.isFalse(yield* fs.exists(marker));
   }).pipe(Effect.provide(layerSession)),
 );
@@ -1420,16 +1487,7 @@ it.effect(
           const sessions = yield* McpProviderSessions.McpProviderSessions;
           const instanceId = ProviderInstanceId.make("antigravity-bash-unavailable");
           const threadId = ThreadId.make("thread-antigravity-bash-unavailable");
-          yield* sessions.set({
-            environmentId: EnvironmentId.make("env-bash-unavailable"),
-            threadId,
-            providerSessionId: "session-bash-unavailable",
-            providerInstanceId: instanceId,
-            endpoint: "http://127.0.0.1:3773/mcp",
-            authorizationHeader: "Bearer test",
-            browserToolsAvailable: false,
-            capabilities: new Set(["bash"]),
-          });
+          yield* setBashMcpSession(sessions, threadId, instanceId, "session-bash-unavailable");
           // Spawn 0: T3 MCP fails to connect (or is filtered out by profile mcp_config.json).
           // Spawn 1: T3 MCP connects and lists tools.
           // Spawn 2 (after termination): T3 MCP fails to connect again; stale state must not pass.
@@ -1497,6 +1555,264 @@ it.effect(
           assert.isFalse(yield* fs.exists(thirdMarker));
         }),
       );
+    }).pipe(Effect.provide(layerSession)),
+);
+
+it.effect(
+  "clears detached background work when discarding a refused runtime on switch to full access",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const instanceId = ProviderInstanceId.make("antigravity-bash-refuse-detached");
+      const threadId = ThreadId.make("thread-antigravity-bash-refuse-detached");
+      yield* setBashMcpSession(sessions, threadId, instanceId, "session-bash-refuse-detached");
+      const closed: Array<boolean> = [];
+      const adapter = yield* makeAntigravityAdapter({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        continuationRequests: { offer: () => Effect.void },
+        makeRuntime: (runtimeInput) =>
+          makeTrackedAgyFake(
+            runtimeInput,
+            {
+              onPrompt: (_payload, _promptOptions, ctrl) =>
+                Effect.gen(function* () {
+                  for (const update of [
+                    u.tc("call_detached_cmd", "run_command", "execute", "in_progress", {
+                      CommandLine: "sleep 30",
+                      WaitMsBeforeAsync: 10000,
+                    }),
+                    u.msg("Running command."),
+                    AGY_USAGE,
+                  ]) {
+                    yield* ctrl.emitSessionUpdate(
+                      normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                    );
+                  }
+                  return END_TURN;
+                }),
+            },
+            [],
+            closed,
+          ),
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* AdapterHarness.open(adapter, {
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-refuse-detached"),
+            modelSelection: { instanceId, model: "gemini-test-low" },
+            runtimeMode: "auto",
+            interactionMode: "default",
+          });
+          const thread = yield* harness.ensureThread();
+
+          const turn1 = yield* thread.startTurn("start detached command", {
+            runtimePolicy: { runtimeMode: "auto", interactionMode: "default" },
+          });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "assistant_message" && event.turnItem.status === "completed",
+          );
+          yield* TestClock.adjust("31 minutes");
+          assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+          assert.isTrue(yield* harness.session.hasRunningDetachedCommand!);
+
+          const refusal = yield* thread
+            .startTurn("switch to full access", {
+              runtimePolicy: { runtimeMode: "full-access", interactionMode: "default" },
+            })
+            .pipe(Effect.flip);
+          assert.equal(
+            makeProviderFailure({ cause: refusal }).message,
+            "T3 Bash is unavailable. No command started.",
+          );
+          assert.isTrue(closed[0]);
+          assert.isFalse(yield* harness.session.hasRunningDetachedCommand!);
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.nativeItemRef?.nativeId === "call_detached_cmd" &&
+              event.turnItem.status === "failed",
+          );
+        }),
+      );
+    }).pipe(Effect.provide(layerSession)),
+);
+
+it.effect(
+  "keeps runtime scope owned by the session and marks restart when refused startup is interrupted waiting for the callback permit",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const instanceId = ProviderInstanceId.make("antigravity-bash-interrupt-discard");
+      const threadId = ThreadId.make("thread-antigravity-bash-interrupt-discard");
+
+      const fullAccess = {
+        runtimePolicy: { runtimeMode: "full-access" as const, interactionMode: "default" as const },
+      };
+      for (const outcome of ["close", "restart"] as const) {
+        const controllers: Array<FakeAcpRuntimeController> = [];
+        const closed: Array<boolean> = [];
+        const permitHeld = yield* Deferred.make<void>();
+        const releasePermit = yield* Deferred.make<void>();
+        let blockCallback = false;
+        let currentMcpSessionId = `session-interrupt-discard-${outcome}-initial`;
+        yield* setBashMcpSession(sessions, threadId, instanceId, currentMcpSessionId);
+        const bash = yield* makeAntigravityBash;
+        const connect = () =>
+          Effect.sync(() => {
+            recordBashMcpListed(sessions, currentMcpSessionId);
+            return agyStartResult();
+          });
+        let emittedDetached = false;
+        let staleUpdatesAfterRestart = 0;
+        let afterRestart = false;
+        const baseAdapter = yield* makeAcpAdapter({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            ...makeAntigravityAcpAdapterFlavor({
+              instanceId,
+              selfInvocation,
+              withProcess: (_stop, task) => task,
+              defaultModel: Effect.undefined,
+              bash,
+              random: yield* SecureRandom.SecureRandom,
+              fileSystem: yield* FileSystem.FileSystem,
+              path: yield* Path.Path,
+              host: yield* ProviderHost.ProviderHost,
+              makeRuntime: (runtimeInput) =>
+                makeTrackedAgyFake(
+                  runtimeInput,
+                  {
+                    onStart: connect,
+                    onResumeSession: connect,
+                    onPrompt: (_payload, _promptOptions, ctrl) =>
+                      Effect.gen(function* () {
+                        if (outcome === "restart" && !emittedDetached) {
+                          emittedDetached = true;
+                          for (const update of [
+                            u.tc(
+                              "call_interrupt_detached",
+                              "run_command",
+                              "execute",
+                              "in_progress",
+                              {
+                                CommandLine: "sleep 30",
+                                WaitMsBeforeAsync: 10000,
+                              },
+                            ),
+                            u.msg("Running command."),
+                            AGY_USAGE,
+                          ]) {
+                            yield* ctrl.emitSessionUpdate(
+                              normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update })
+                                .update,
+                            );
+                          }
+                        }
+                        return END_TURN;
+                      }),
+                  },
+                  controllers,
+                  closed,
+                ),
+            }),
+            onAvailableCommandsUpdate: () =>
+              Effect.suspend(() => {
+                if (afterRestart) staleUpdatesAfterRestart += 1;
+                if (!blockCallback) return Effect.void;
+                blockCallback = false;
+                return Deferred.succeed(permitHeld, undefined).pipe(
+                  Effect.andThen(Deferred.await(releasePermit)),
+                );
+              }),
+          },
+        });
+        const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
+          ...baseAdapter,
+          openSession: (input) => bash.open(input, baseAdapter.openSession),
+        };
+        const sessionScope = yield* Scope.make();
+        try {
+          const harness = yield* AdapterHarness.open(adapter, {
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-interrupt-${outcome}`),
+            modelSelection: { instanceId, model: "gemini-test-low" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+          const thread = yield* harness.ensureThread();
+
+          const primeTurn = yield* thread.startTurn("prime", fullAccess);
+          if (outcome === "restart") {
+            yield* harness.awaitEventOf(
+              "turn_item.updated",
+              (event) =>
+                event.turnItem.type === "assistant_message" &&
+                event.turnItem.status === "completed",
+            );
+            yield* TestClock.adjust("31 minutes");
+          }
+          assert.equal((yield* primeTurn.awaitTerminal()).status, "completed");
+          if (outcome === "restart") {
+            assert.isTrue(yield* harness.session.hasRunningDetachedCommand!);
+          }
+          currentMcpSessionId = `session-interrupt-discard-${outcome}-rotated`;
+          yield* setBashMcpSession(sessions, threadId, instanceId, currentMcpSessionId);
+
+          blockCallback = true;
+          const callbackFiber = yield* controllers[0]!
+            .emitSessionUpdate({
+              sessionUpdate: "available_commands_update",
+              availableCommands: [],
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(permitHeld);
+
+          const turnFiber = yield* thread
+            .startTurn("blocked refusal", fullAccess)
+            .pipe(Effect.forkChild);
+          yield* harness.awaitEventOf(
+            "provider_session.updated",
+            (event) => event.providerSession.startupPhase === "launch",
+          );
+          yield* Fiber.interrupt(turnFiber);
+          yield* Deferred.succeed(releasePermit, undefined);
+          yield* Fiber.join(callbackFiber);
+
+          if (outcome === "close") {
+            assert.isFalse(closed[0]);
+            yield* Scope.close(sessionScope, Exit.void);
+            assert.isTrue(closed[0]);
+          } else {
+            yield* thread.turn("recovered after interrupt", fullAccess);
+            assert.equal(closed.length, 2);
+            assert.isTrue(closed[0]);
+            assert.isFalse(yield* harness.session.hasRunningDetachedCommand!);
+            yield* harness.awaitEventOf(
+              "turn_item.updated",
+              (event) =>
+                event.turnItem.nativeItemRef?.nativeId === "call_interrupt_detached" &&
+                event.turnItem.status === "failed",
+            );
+            afterRestart = true;
+            yield* controllers[0]!.emitSessionUpdate({
+              sessionUpdate: "available_commands_update",
+              availableCommands: [],
+            });
+            assert.equal(staleUpdatesAfterRestart, 0);
+          }
+        } finally {
+          yield* Scope.close(sessionScope, Exit.void).pipe(Effect.ignore);
+        }
+      }
     }).pipe(Effect.provide(layerSession)),
 );
 

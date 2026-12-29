@@ -23,10 +23,8 @@ export const refuseTurnStartAfter = (
   restartRuntime: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.catch((error: ProviderAdapter.ProviderAdapterProtocolError) =>
-    abandonWakes.pipe(
-      Effect.andThen(
-        Predicate.isTagged(error.cause, "T3BashUnavailableError") ? restartRuntime : Effect.void,
-      ),
+    (Predicate.isTagged(error.cause, "T3BashUnavailableError") ? restartRuntime : Effect.void).pipe(
+      Effect.andThen(abandonWakes),
       Effect.andThen(
         Effect.fail(new AcpTurnStartRefusalError({ detail: error.detail, cause: error })),
       ),

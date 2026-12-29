@@ -4277,7 +4277,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
         });
-        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
+        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* (setIdle = false) {
           pendingWirePrompts.clear();
           yield* endReleasedTools("failed");
           agentRequests.clear();
@@ -4306,14 +4306,35 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
           yield* terminalizeCarryoverSubagents(previousCarryover, "failed");
-          yield* clearStoppedBackgroundThreads();
+          yield* clearStoppedBackgroundThreads(setIdle);
+        });
+        const clearTerminatedRuntimeWork = Effect.fnUntraced(function* (setIdle = false) {
+          idlePinTracker.reset();
+          if (followsAgentWorkState) {
+            agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
+            for (const child of nativeChildren.values()) {
+              if (child.status !== "running") continue;
+              child.status = "failed";
+              child.result = null;
+            }
+            for (const child of nativeChildren.values()) {
+              if (
+                child.subagent === undefined ||
+                acpSubagentStatusIsTerminal(child.subagent.task.status)
+              ) {
+                continue;
+              }
+              child.result = null;
+              yield* publishNativeChildStatus(child, "failed");
+            }
+          }
+          yield* clearTerminatedBackgroundWork(setIdle);
         });
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
             Effect.gen(function* () {
               yield* requireRuntimeRestart;
-              idlePinTracker.reset();
               if (!followsAgentWorkState) {
                 // An open prompt fails with its transport. A turn held open after the prompt
                 // settled (running tool, pending request, or open reply) has no prompt to fail it.
@@ -4330,7 +4351,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // complete this turn before it is failed, so stale that timer first.
                   held.backgroundFinalizeGeneration += 1;
                 }
-                yield* clearTerminatedBackgroundWork();
+                yield* clearTerminatedRuntimeWork();
                 if (!failHeldTurn) return;
                 for (const tool of held.tools.values()) {
                   const status = toolStatus(tool.status);
@@ -4346,22 +4367,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 return;
               }
-              agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
-              for (const child of nativeChildren.values()) {
-                if (child.status !== "running") continue;
-                child.status = "failed";
-                child.result = null;
-              }
-              for (const child of nativeChildren.values()) {
-                if (
-                  child.subagent === undefined ||
-                  acpSubagentStatusIsTerminal(child.subagent.task.status)
-                )
-                  continue;
-                child.result = null;
-                yield* publishNativeChildStatus(child, "failed");
-              }
-              yield* clearTerminatedBackgroundWork();
+              yield* clearTerminatedRuntimeWork();
               const context = yield* Ref.get(activeTurn);
               if (context !== null) {
                 if (!context.finalized && !context.interrupted) {
@@ -4472,6 +4478,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           };
         };
         let runtimeScope: Scope.Closeable | undefined;
+        let pendingRefusedRuntimeTeardown = false;
         let runtimeStartedAt = 0;
         /** Outlives the turn: a continuation run has no prompt of its own. */
         const turnPromptSentAt = new Map<string, number>();
@@ -10536,6 +10543,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               candidate.sessionId,
               yield* readSessionTerminalEnvironment(threadId),
             );
+            pendingRefusedRuntimeTeardown = false;
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
@@ -12519,11 +12527,41 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           };
         });
 
+        const teardownRefusedRuntime = Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            pendingRefusedRuntimeTeardown = true;
+            yield* requireRuntimeRestart;
+            yield* restore(runtimeCallbackPermit.take(1));
+            const scope = yield* Effect.gen(function* () {
+              const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
+              yield* advanceRuntimeCallbackGeneration;
+              yield* quarantineNativeTransportAtGeneration(previousGeneration);
+              const currentScope = runtimeScope;
+              runtimeScope = undefined;
+              pendingRefusedRuntimeTeardown = false;
+              yield* Ref.set(activeSessionId, null);
+              yield* Ref.set(activeSessionSetup, null);
+              yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
+              return currentScope;
+            }).pipe(Effect.ensuring(runtimeCallbackPermit.release(1)));
+            if (scope !== undefined) {
+              yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+            }
+            if (clientTerminals !== undefined) {
+              yield* clientTerminals.disposeAll;
+            }
+            yield* clearTerminatedRuntimeWork(true);
+          }),
+        );
+
         const restartRuntimeAfterTeardownIfRequired = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
         ) {
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
           if (!restartRequired) return false;
+          if (pendingRefusedRuntimeTeardown) {
+            yield* teardownRefusedRuntime;
+          }
           yield* reportStartupPhase("launch");
           yield* restartAcpRuntime(threadId).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),
@@ -13187,22 +13225,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* recordPickerModel(yield* runtime.getConfigOptions);
             yield* validateModelSelection(turnInput.modelSelection);
             const readySessionId = (yield* Ref.get(activeSessionId)) ?? requestedSessionId;
-            const discardRefusedRuntime = Effect.gen(function* () {
-              const scope = runtimeScope;
-              runtimeScope = undefined;
-              const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
-              yield* advanceRuntimeCallbackGeneration;
-              yield* runtimeCallbackPermit.withPermit(
-                quarantineNativeTransportAtGeneration(previousGeneration),
-              );
-              if (scope !== undefined) {
-                yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
-              }
-              yield* Ref.set(activeSessionId, null);
-              yield* Ref.set(activeSessionSetup, null);
-              yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
-              yield* requireRuntimeRestart;
-            });
             yield* (
               flavor.onTurnRuntimeReady?.({
                 sessionId: readySessionId,
@@ -13212,7 +13234,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ).pipe(
               refuseTurnStartAfter(
                 foregroundIdleController?.abandonRefusedTurnStart(readySessionId) ?? Effect.void,
-                discardRefusedRuntime,
+                teardownRefusedRuntime,
               ),
             );
             promptDelivery.seedFromThread(requestedSessionId, turnInput.providerThread);
