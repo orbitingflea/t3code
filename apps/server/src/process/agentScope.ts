@@ -484,15 +484,41 @@ export const make = Effect.gen(function* () {
     const memoryPolicy = yield* readAgentScopeMemoryPolicy(hostEnvironment);
     const sliceLimits = (total: number, hasSwap: boolean) =>
       memoryPolicy.resolveSliceLimits(agentSliceMemoryLimits(total, hasSwap), total);
+    const sharedSliceDropIn = path.join(
+      runtimeDir,
+      "systemd",
+      "user.control",
+      `${AGENT_SLICE}.d`,
+      "50-MemoryMax.conf",
+    );
+    const sharedSliceHasRuntimeCap = !memoryPolicy.hasSliceOverride
+      ? yield* fileSystem.exists(sharedSliceDropIn).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((hasDropIn) =>
+            hasDropIn
+              ? run(systemctl, ["--user", "show", AGENT_SLICE, "--property=ActiveState"]).pipe(
+                  Effect.map(
+                    (result) =>
+                      result._tag === "Some" &&
+                      result.value.code === 0 &&
+                      parseKeyValues(result.value.stdout).get("ActiveState") === "active",
+                  ),
+                )
+              : Effect.succeed(false),
+          ),
+        )
+      : false;
+    let preserveSharedCap = sharedSliceHasRuntimeCap;
     let appliedTotal: number | undefined;
     let appliedHasSwap: boolean | undefined;
     const memoryLimitsLock = yield* Semaphore.make(1);
-    const syncMemoryLimits = (warn: boolean) =>
+    const syncMemoryLimits = (warn: boolean, force = false) =>
       memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
+          if (preserveSharedCap && !force) return true;
           const total = totalMemoryBytes();
           const hasSwap = yield* readHasSwap;
-          if (total === appliedTotal && hasSwap === appliedHasSwap) return true;
+          if (!force && total === appliedTotal && hasSwap === appliedHasSwap) return true;
           const limits = sliceLimits(total, hasSwap);
           const applied = yield* setProperties(
             AGENT_SLICE,
@@ -500,6 +526,7 @@ export const make = Effect.gen(function* () {
             warn,
           );
           if (!applied) return false;
+          preserveSharedCap = false;
           if (appliedTotal !== undefined) {
             yield* Effect.logInfo("Agent memory limits follow a memory change", {
               slice: AGENT_SLICE,
@@ -527,10 +554,12 @@ export const make = Effect.gen(function* () {
       ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
     // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
     let supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-    if (!supportsOomPolicy && (yield* syncMemoryLimits(false))) {
+    let supportsScopes = supportsOomPolicy || (yield* probe(SCOPE_OPTIONS));
+    if (!supportsScopes && (yield* syncMemoryLimits(false, true))) {
       supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
+      supportsScopes = supportsOomPolicy || (yield* probe(SCOPE_OPTIONS));
     }
-    if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+    if (!supportsScopes) {
       yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
       return undefined;
     }
@@ -549,7 +578,9 @@ export const make = Effect.gen(function* () {
     const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(initialTotal);
     yield* Effect.logInfo("Agent scopes are on", {
       slice: AGENT_SLICE,
-      ...sliceLimits(initialTotal, yield* readHasSwap),
+      ...(preserveSharedCap
+        ? { preservedExistingLimits: true }
+        : sliceLimits(initialTotal, yield* readHasSwap)),
       ...(initialScopeMemoryMax === undefined ? {} : { scopeMemoryMax: initialScopeMemoryMax }),
       oomPolicy: supportsOomPolicy,
     });

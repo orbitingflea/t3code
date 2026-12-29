@@ -189,6 +189,8 @@ it.effect.each([
   { name: "an idle session, even while pinned", work: "none", opens: 2 },
   { name: "no session with pending background work", work: "background", opens: 1 },
   { name: "no session with a running turn", work: "turn", opens: 1 },
+  { name: "no session with a resumed turn", work: "resume", opens: 1 },
+  { name: "no session with a running compaction", work: "compaction", opens: 1 },
 ] as const)("an account change restarts $name", ({ work, opens }) =>
   Effect.gen(function* () {
     const counters = yield* Ref.make({ opens: 0, closes: 0 });
@@ -211,10 +213,10 @@ it.effect.each([
         modelSelection: MODEL_SELECTION,
         runtimePolicy: RUNTIME_POLICY,
       });
-      if (work === "turn") {
+      if (work === "turn" || work === "resume" || work === "compaction") {
         const appThread = yield* projectionStore.getThread(threadA);
         const runId = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
-        yield* session.startTurn({
+        const input = {
           appThread,
           threadId: threadA,
           runId,
@@ -231,7 +233,7 @@ it.effect.each([
             ownerNodeId: null,
             nativeThreadRef: null,
             nativeConversationHeadRef: null,
-            status: "idle",
+            status: "idle" as const,
             firstRunOrdinal: null,
             lastRunOrdinal: null,
             handoffIds: [],
@@ -240,15 +242,22 @@ it.effect.each([
             updatedAt: appThread.createdAt,
           },
           message: {
-            createdBy: "user",
-            creationSource: "web",
+            createdBy: "user" as const,
+            creationSource: "web" as const,
             messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 1 }),
             text: "turn",
             attachments: [],
           },
           modelSelection: MODEL_SELECTION,
           runtimePolicy: RUNTIME_POLICY,
-        });
+        };
+        if (work === "turn") {
+          yield* session.startTurn(input);
+        } else if (work === "resume") {
+          yield* session.resumeTurn!({ ...input, messageId: input.message.messageId });
+        } else {
+          yield* session.compactThread!(input);
+        }
       }
 
       yield* Ref.set(accountChanged, true);
