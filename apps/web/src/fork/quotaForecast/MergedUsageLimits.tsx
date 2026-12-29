@@ -21,7 +21,7 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { ArrowRightLeftIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { type ReactNode, type Ref, useImperativeHandle, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { Button } from "../../components/ui/button";
@@ -43,10 +43,12 @@ import {
   useQuotaForecastPreferences,
 } from "./quotaForecastPreferences";
 import {
+  consumeUsageLimitProviderScroll,
   useQuotaForecastBudgets,
   useQuotaForecastHistory,
   useQuotaGlobalResets,
   useRefreshQuotaForecastHistory,
+  useUsageLimitProviderFocus,
 } from "./quotaForecastState";
 
 const BUDGET_COLOR = "#3ba982";
@@ -90,6 +92,8 @@ function ProviderLimitsCard({
   readonly defaultSection: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const { scrollTarget, highlightTarget } = useUsageLimitProviderFocus();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const query = selectProviderLimitsQuery({
     presentations,
@@ -109,6 +113,15 @@ function ProviderLimitsCard({
     globalResets,
     nowMs,
   });
+  const isScrollTarget =
+    scrollTarget === providerId && (panel.view !== null || panel.waitingForHistory);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the target provider card DOM node into view when opened from ThreadDetailsMiniQuota
+  useEffect(() => {
+    if (!isScrollTarget) return;
+    cardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    consumeUsageLimitProviderScroll(providerId);
+  }, [isScrollTarget, providerId]);
+
   if (!panel.view && !panel.waitingForHistory) return defaultSection;
 
   const color = PROVIDER_COLORS[providerId];
@@ -117,9 +130,17 @@ function ProviderLimitsCard({
     panel.remainingPct === null
       ? null
       : usageLimitDisplayPercent(Math.round(panel.remainingPct), showUsed);
+  const highlighted = highlightTarget === providerId;
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border/70 p-4">
+    <section
+      ref={cardRef}
+      data-quota-provider={providerId}
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border border-border/70 p-4 transition-shadow duration-300",
+        highlighted && "ring-2 ring-ring/70",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">

@@ -1,5 +1,13 @@
 import type { ThreadDetailsItemId } from "../../components/chat/threadDetailsItems";
 
+export const FORK_THREAD_DETAILS_TRAILING_ITEMS = [
+  { id: "quotaForecast", label: "Quota forecast", defaultVisible: true },
+] as const;
+
+export const FORK_THREAD_DETAILS_TRAILING_BLOCKS = [
+  { id: "quotaForecast", group: null, label: "Quota forecast" },
+] as const;
+
 const FORK_THREAD_DETAILS_DEFAULT_VISIBILITY = {
   scripts: false,
   branch: false,

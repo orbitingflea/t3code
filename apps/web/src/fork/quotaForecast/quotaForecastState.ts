@@ -5,6 +5,8 @@ import {
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
+import { useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentIdsKey } from "../../state/environmentAtomList";
@@ -74,4 +76,48 @@ export function useQuotaGlobalResets(
       if (authorizedEnvId !== null) triggerRefresh(authorizedEnvId);
     },
   };
+}
+
+interface UsageLimitProviderFocusState {
+  readonly scrollTarget: QuotaForecastProvider | null;
+  readonly highlightTarget: QuotaForecastProvider | null;
+}
+
+let focusState: UsageLimitProviderFocusState = { scrollTarget: null, highlightTarget: null };
+let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+const focusListeners = new Set<() => void>();
+
+function notifyFocusListeners() {
+  for (const listener of focusListeners) listener();
+}
+
+export function requestUsageLimitProviderFocus(providerId: QuotaForecastProvider) {
+  if (highlightTimer !== null) clearTimeout(highlightTimer);
+  focusState = { scrollTarget: providerId, highlightTarget: providerId };
+  notifyFocusListeners();
+  highlightTimer = setTimeout(() => {
+    highlightTimer = null;
+    if (focusState.scrollTarget !== null || focusState.highlightTarget !== null) {
+      focusState = { scrollTarget: null, highlightTarget: null };
+      notifyFocusListeners();
+    }
+  }, 1600);
+}
+
+export function consumeUsageLimitProviderScroll(providerId: QuotaForecastProvider) {
+  if (focusState.scrollTarget !== providerId) return;
+  focusState = { ...focusState, scrollTarget: null };
+  notifyFocusListeners();
+}
+
+export function useUsageLimitProviderFocus() {
+  return useSyncExternalStore(
+    (listener) => {
+      focusListeners.add(listener);
+      return () => {
+        focusListeners.delete(listener);
+      };
+    },
+    () => focusState,
+  );
 }

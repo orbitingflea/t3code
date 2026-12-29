@@ -17,9 +17,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import {
+  readUsagePagePreferences,
+  saveUsagePagePreferences,
+} from "../../components/usage/usagePagePreferences";
 import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { MergedUsageLimits } from "./MergedUsageLimits";
+import { ThreadDetailsMiniQuota } from "./ThreadDetailsMiniQuota";
 import {
   quotaForecastBudgetsAtom,
   quotaForecastHistoryAtom,
@@ -124,6 +130,10 @@ function makeRegistry(
     ...(options.globalResets !== undefined
       ? [Atom.initialValue(quotaGlobalResetsAtom(ENV_ID), options.globalResets)]
       : []),
+    Atom.initialValue(
+      serverEnvironment.providersValueAtom(ENV_ID),
+      presentations.get(ENV_ID)?.serverConfig?.providers ?? [],
+    ),
   ];
   const registry = AtomRegistry.make({
     initialValues,
@@ -139,6 +149,7 @@ function makeRegistry(
   });
   registry.mount(environmentPresentations.presentationsWithProvidersAtom);
   registry.mount(environmentSession.sessionStateAtom(ENV_ID));
+  registry.mount(serverEnvironment.providersValueAtom(ENV_ID));
   return registry;
 }
 
@@ -376,5 +387,75 @@ describe("MergedUsageLimits", () => {
     await expect
       .element(screen.getByText("No AWS monthly budget accounts reported yet."))
       .toBeVisible();
+  });
+
+  it("renders ThreadDetailsMiniQuota for the active provider and un-hides + focuses it on click", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    saveUsagePagePreferences({
+      metric: "cost",
+      windowDays: 30,
+      hiddenProviders: ["codex", "claude"],
+    });
+    const codexProvider = makeProvider("codex", [
+      {
+        id: "secondary",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 47,
+        resetsAt: "2030-06-19T12:00:00.000Z",
+      },
+    ]);
+    const presentations = makePresentations([codexProvider]);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry(presentations, {
+        history: AsyncResult.success({ now: NOW_MS / 1000, sources: [] }),
+        budgets: AsyncResult.success({ now: NOW_MS / 1000, budgets: [] }),
+        globalResets: AsyncResult.success({
+          now: NOW_MS / 1000,
+          predictions: [
+            {
+              provider: "codex",
+              kind: "scheduled",
+              predictedAt: "2030-06-17T08:00:00.000Z",
+              resetType: "regular",
+              sourceUrl: "https://example.com/reset",
+              trackerName: "codex-resets.com",
+              trackerUrl: "https://codex-resets.com/",
+            },
+          ],
+        }),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ThreadDetailsMiniQuota
+          environmentId={ENV_ID}
+          providerInstanceId={codexProvider.instanceId}
+          model="gpt-5.3-codex"
+          cwd={null}
+        />
+        <MergedUsageLimits presentations={presentations} now={NOW_MS} />
+      </RegistryContext.Provider>,
+    );
+
+    const miniLink = screen.getByRole("link", {
+      name: /Codex quota forecast: 53% left\. Open Limits/,
+    });
+    await expect.element(miniLink).toBeVisible();
+    await expect.element(miniLink.getByText(/Official reset/)).toBeVisible();
+
+    await miniLink.click();
+    expect(readUsagePagePreferences()).toEqual({
+      metric: "limits",
+      windowDays: 30,
+      hiddenProviders: ["claude"],
+    });
+    await expect
+      .element(screen.container.querySelector<HTMLElement>('[data-quota-provider="codex"]')!)
+      .toHaveClass(/ring-2/);
   });
 });
