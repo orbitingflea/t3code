@@ -73,7 +73,6 @@ export async function loadMcpBridge(
     readonly extraTools?: ReadonlyArray<{
       readonly name: string;
       readonly description: string;
-      readonly annotations?: { readonly readOnlyHint?: boolean };
     }>;
   } = {},
 ) {

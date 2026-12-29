@@ -13,7 +13,6 @@ import type {
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts/orchestrationV2";
 import type { IdleCompactionLevel } from "@t3tools/contracts/fork/idleCompactionLevels";
-import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
@@ -198,9 +197,8 @@ export function resolveUserMessagePresentation(message: {
   return {
     // The agent needs words to start a turn; people sent only the attachments.
     text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-    attribution: isSilentTriggerMessageId(message.id)
-      ? "t3code"
-      : message.createdBy !== "agent"
+    attribution:
+      message.createdBy !== "agent"
         ? null
         : message.creationSource === "server"
           ? "t3code"

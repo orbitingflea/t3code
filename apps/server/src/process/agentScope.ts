@@ -484,6 +484,16 @@ export const make = Effect.gen(function* () {
     const memoryPolicy = yield* readAgentScopeMemoryPolicy(hostEnvironment);
     const sliceLimits = (total: number, hasSwap: boolean) =>
       memoryPolicy.resolveSliceLimits(agentSliceMemoryLimits(total, hasSwap), total);
+    const sharedSliceAlreadyActive = !memoryPolicy.hasSliceOverride
+      ? yield* run(systemctl, ["--user", "show", AGENT_SLICE, "--property=ActiveState"]).pipe(
+          Effect.map(
+            (result) =>
+              result._tag === "Some" &&
+              result.value.code === 0 &&
+              parseKeyValues(result.value.stdout).get("ActiveState") === "active",
+          ),
+        )
+      : false;
     let appliedTotal: number | undefined;
     let appliedHasSwap: boolean | undefined;
     const memoryLimitsLock = yield* Semaphore.make(1);
@@ -493,6 +503,11 @@ export const make = Effect.gen(function* () {
           const total = totalMemoryBytes();
           const hasSwap = yield* readHasSwap;
           if (total === appliedTotal && hasSwap === appliedHasSwap) return true;
+          if (appliedTotal === undefined && sharedSliceAlreadyActive) {
+            appliedTotal = total;
+            appliedHasSwap = hasSwap;
+            return true;
+          }
           const limits = sliceLimits(total, hasSwap);
           const applied = yield* setProperties(
             AGENT_SLICE,

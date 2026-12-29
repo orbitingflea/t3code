@@ -58,11 +58,13 @@ const withFakeSystemd = <A, E>(
   {
     oomPolicy = true,
     leftovers = false,
+    sharedSliceActive = false,
     liveOwner = false,
     slow = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
+    readonly sharedSliceActive?: boolean;
     readonly liveOwner?: boolean;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
@@ -131,6 +133,9 @@ const withFakeSystemd = <A, E>(
     const { stateDir } = yield* ServerConfig.ServerConfig;
     if (leftovers) {
       units.set(ownedAgentSlice(stateDir), { activeState: "active", result: "success" });
+    }
+    if (sharedSliceActive) {
+      units.set("app-t3code-agents.slice", { activeState: "active", result: "success" });
     }
     const acquire = make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
@@ -525,6 +530,20 @@ describe("AgentScope service", () => {
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
       }),
+    ),
+  );
+
+  it.effect("does not overwrite an already-active shared agents slice when override is unset", () =>
+    withFakeSystemd(
+      ({ scope, calls }) =>
+        Effect.gen(function* () {
+          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          const sharedUpdates = calls.filter(
+            (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
+          );
+          expect(sharedUpdates).toEqual([]);
+        }),
+      { sharedSliceActive: true },
     ),
   );
 

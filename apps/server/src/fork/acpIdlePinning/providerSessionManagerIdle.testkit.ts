@@ -136,6 +136,8 @@ export function makeIdleSessionHarness(config: {
               ensureThread: () => Effect.die("unused"),
               resumeThread: () => Effect.die("unused"),
               startTurn: () => Effect.void,
+              resumeTurn: () => Effect.void,
+              compactThread: () => Effect.void,
               steerTurn: () => Effect.die("unused"),
               interruptTurn: () => Effect.void,
               respondToRuntimeRequest: () => Effect.void,

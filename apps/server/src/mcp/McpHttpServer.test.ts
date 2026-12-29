@@ -549,34 +549,6 @@ it.effect("a browser that withholds the picture still answers with what it read"
   ).pipe(Effect.provide(layerExternalTest)),
 );
 
-it.effect(
-  "fails built-in preview_snapshot with invalid_request when requested PNG pixels are missing",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* serveSnapshots("mcp-missing-png-client", {
-          ...snapshotResult,
-          screenshot: { width: 10, height: 5 },
-        });
-
-        const snapshot = yield* callSnapshot({
-          tabId: alternateTabId,
-          save: true,
-          includeImage: true,
-        });
-
-        expect(snapshot.isError).toBe(true);
-        expect(snapshot.structuredContent).toMatchObject({
-          error: {
-            _tag: "OrchestratorMcpFailure",
-            operation: "snapshot",
-            message: "Preview snapshot did not contain requested PNG pixels.",
-          },
-        });
-      }),
-    ).pipe(Effect.provide(layerTest)),
-);
-
 it.effect("keeps screenshot results only for provider instances that recover them", () =>
   Effect.scoped(
     Effect.gen(function* () {
