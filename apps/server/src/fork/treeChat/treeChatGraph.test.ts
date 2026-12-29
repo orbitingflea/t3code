@@ -129,6 +129,22 @@ describe("resolveEditedParents", () => {
   });
 });
 
+function updated(
+  nodeId: string,
+  parents: ReadonlyArray<string>,
+  editedFromId: string | null = null,
+  consolidatedById: string | null = null,
+  consolidatedFromIds: ReadonlyArray<string> = [],
+) {
+  return {
+    id: id(nodeId),
+    parents: parents.map(id),
+    editedFromId: editedFromId ? id(editedFromId) : null,
+    consolidatedById: consolidatedById ? id(consolidatedById) : null,
+    consolidatedFromIds: consolidatedFromIds.map(id),
+  };
+}
+
 describe("planTreeChatDeletion", () => {
   it("splices surviving children through single and multi-hop deleted ancestors without duplicates", () => {
     const graph = [
@@ -150,10 +166,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("b"), id("c")],
-        rewiredNodes: [
-          { id: id("d"), parents: [id("a")], editedFromId: null },
-          { id: id("e"), parents: [id("a")], editedFromId: null },
-        ],
+        updatedNodes: [updated("d", ["a"]), updated("e", ["a"])],
       },
     });
   });
@@ -179,10 +192,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("m"), id("rootOnly")],
-        rewiredNodes: [
-          { id: id("child"), parents: [id("r1"), id("r2")], editedFromId: null },
-          { id: id("underRootOnly"), parents: [], editedFromId: null },
-        ],
+        updatedNodes: [updated("child", ["r1", "r2"]), updated("underRootOnly", [])],
       },
     });
   });
@@ -211,7 +221,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("a"), id("a1"), id("a2"), id("innerDiamond")],
-        rewiredNodes: [{ id: id("sharedMerge"), parents: [id("b")], editedFromId: null }],
+        updatedNodes: [updated("sharedMerge", ["b"])],
       },
     });
 
@@ -235,7 +245,7 @@ describe("planTreeChatDeletion", () => {
           id("sharedMerge"),
           id("afterMerge"),
         ],
-        rewiredNodes: [],
+        updatedNodes: [],
       },
     });
   });
@@ -254,7 +264,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("orig")],
-        rewiredNodes: [{ id: id("sibling"), parents: [id("r")], editedFromId: null }],
+        updatedNodes: [updated("sibling", ["r"])],
       },
     });
 
@@ -299,7 +309,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("left"), id("leftLeaf"), id("cons"), id("exclusiveAfterHidden")],
-        rewiredNodes: [{ id: id("sharedMerge"), parents: [id("right")], editedFromId: null }],
+        updatedNodes: [updated("sharedMerge", ["right"])],
       },
     });
   });
@@ -318,7 +328,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("s")],
-        rewiredNodes: [{ id: id("follow"), parents: [id("a")], editedFromId: null }],
+        updatedNodes: [updated("a", ["root"]), updated("b", ["a"]), updated("follow", ["a"])],
       },
     });
 
@@ -329,7 +339,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("s")],
-        rewiredNodes: [{ id: id("follow"), parents: [id("root")], editedFromId: null }],
+        updatedNodes: [updated("a", ["follow"]), updated("b", ["a"]), updated("follow", ["root"])],
       },
     });
 
@@ -354,9 +364,11 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("s1"), id("s2")],
-        rewiredNodes: [
-          { id: id("f1"), parents: [id("a1")], editedFromId: null },
-          { id: id("f2"), parents: [id("r2")], editedFromId: null },
+        updatedNodes: [
+          updated("a1", ["f2"]),
+          updated("a2", ["f1"]),
+          updated("f1", ["a1"]),
+          updated("f2", ["r2"]),
         ],
       },
     });
@@ -383,10 +395,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("s2"), id("s1")],
-        rewiredNodes: [
-          { id: id("a"), parents: [id("b")], editedFromId: null },
-          { id: id("f"), parents: [id("a")], editedFromId: null },
-        ],
+        updatedNodes: [updated("b", ["r"]), updated("a", ["b"]), updated("f", ["a"])],
       },
     });
 
@@ -409,7 +418,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("s")],
-        rewiredNodes: [{ id: id("t"), parents: [id("root")], editedFromId: null }],
+        updatedNodes: [updated("a", ["p"]), updated("t", ["root"], null, null, ["p"])],
       },
     });
 
@@ -450,7 +459,7 @@ describe("planTreeChatDeletion", () => {
       ok: true,
       value: {
         deletedIds: [id("s")],
-        rewiredNodes: [{ id: id("a"), parents: [], editedFromId: null }],
+        updatedNodes: [updated("a", [])],
       },
     });
     expect(

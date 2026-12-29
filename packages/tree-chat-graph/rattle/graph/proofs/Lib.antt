@@ -7,6 +7,11 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same, has_some
 from Rattle.graph.crate.needs use
     cascade_step-loop-u-preserved-goal,
+    collect_exclusive_subtree-loop-step-init-goal,
+    collect_exclusive_subtree-returns-clause-complete_exclusive-goal,
+    collect_exclusive_subtree-returns-clause-excludes_outside_parent-goal,
+    collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive-goal,
+    collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent-goal,
     compute_deleted-loop-step-preserved-goal,
     compute_deleted-loop-t-preserved-goal,
     compute_deleted-returns-clause-cascade_exclusive-goal,
@@ -23,11 +28,15 @@ from Rattle.graph.crate.needs use
     try_add_parent-returns-clause-vis_acyclic-goal
 from Rattle.graph.crate.proofs.Graph use
     add_edge_preserves_acyclic,
+    all_parents_marked_at,
     closed_complete,
     count_true_le_len,
     count_true_push_false,
     count_true_set_true,
+    has_any_parent_witness,
     has_append_one,
+    has_edge_bounds,
+    parents_marked_implies_all,
     path_source_lt,
     path_target_lt,
     unmarked_parent_blocks_all_marked
@@ -200,9 +209,11 @@ try_add_parent-returns-clause-vis_acyclic known acyc =
               let vs = known.can_add_parent.ensures.vis_safe known.if-not-can_add_parent.is child_lt child_vis in
               let valid = known.can_add_parent.ensures.valid known.if-not-can_add_parent.is in
               let eq_vp : vs.0 ≡ w1.element-top_vis.value = grind (vs.2, w1.element-top_vis.is) in
+              let no_path_vs : ¬ (Path known.args.n known.deref-2.result.now known.args.child vs.0) =
+                vs.4 (grind (eq_vp, w2.if-vp-child.is)) in
               let no_path_old : ¬ (Path known.args.n known.args.vis_edges.old known.args.child w1.element-top_vis.value) =
                 subst (λ vp. ¬ (Path known.args.n known.args.vis_edges.old known.args.child vp)) eq_vp
-                  (subst (λ es. ¬ (Path known.args.n es known.args.child vs.0)) known.deref-2.ensures.value vs.5) in
+                  (subst (λ es. ¬ (Path known.args.n es known.args.child vs.0)) known.deref-2.ensures.value no_path_vs) in
               subst (Acyclic known.args.n) (sym w2.push-then-is_none.ensures.value)
                 (add_edge_preserves_acyclic known.args.n known.args.vis_edges.old w1.element-top_vis.value known.args.child
                   acyc w2.if-vp-n.is valid.1 no_path_old)
@@ -537,6 +548,29 @@ exclusive_step-loop-u-preserved known =
              let prev_f : get_elem? known.loop-u.included x ≡ Some false =
                inv.6 x x_lt init_f (live_p.0, live_p.1, back_false live_p.0 live_p.2) in
              grind (eq_new, ne_x, prev_f, at_set_other)
+         ]),
+       (λ ch _ _ _ _ _ _. absurd (grind_qf only (ch, way.changed-is))),
+       (λ x x_lt init_f now_t.
+         let cases : (x ≡ known.loop-u.u) ⊎ (x ≢ known.loop-u.u) = omega in
+         elim cases [
+           inl eq_x ↦ grind (eq_x, way.has_any_parent.ensures.value, way.if-has_any_parent.is)
+         | inr ne_x ↦ inv.8 x x_lt init_f (grind (eq_new, ne_x, now_t, at_set_other))
+         ]),
+       (λ root init_r v hv.
+         let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
+         elim cases [
+           inl eq ↦
+             let wit = has_any_parent_witness known.args.n known.args.vis_edges.now known.loop-u.u
+               (grind (way.has_any_parent.ensures.value, way.if-has_any_parent.is)) in
+             let pm : get_elem? known.loop-u.included wit.0 ≡ Some true =
+               all_parents_marked_at known.args.n known.args.vis_edges.now known.loop-u.included wit.0 known.loop-u.u
+                 (grind (way.all_parents_marked.ensures.value, way.deref-then-has_any_parent.ensures.value,
+                   way.if-all_parents_marked.is)) wit.1 in
+             let pr : Path known.args.n known.args.vis_edges.now root wit.0 = inv.9 root init_r wit.0 pm in
+             subst (Path known.args.n known.args.vis_edges.now root) (sym eq)
+               (step known.args.n known.args.vis_edges.now root wit.0 known.loop-u.u pr wit.1)
+         | inr ne ↦
+             inv.9 root init_r v (grind (eq_new, ne, hv, at_set_other))
          ]))
   | inr way ↦
       let eq_same = way.included-is in
@@ -548,5 +582,113 @@ exclusive_step-loop-u-preserved known =
        (λ ch. grind (eq_same, ch_same, inv.4)),
        (λ init_vis v hv. inv.5 init_vis v (grind only (hv, eq_same))),
        (λ x x_lt init_f live_p.
-         grind (eq_same, inv.6 x x_lt init_f (live_p.0, live_p.1, grind (eq_same, live_p.2)))))
+         grind (eq_same, inv.6 x x_lt init_f (live_p.0, live_p.1, grind (eq_same, live_p.2)))),
+       (λ ch x x_lt x_vl x_vis hp am.
+         let cases : (x < known.loop-u.u) ⊎ (x ≡ known.loop-u.u) = omega (x_lt, known.u.is) in
+         elim cases [
+           inl lt ↦ grind (eq_same, ch_same, inv.7 (grind only (ch, ch_same)) x lt x_vl x_vis hp (grind only (am, eq_same)))
+         | inr eq_x ↦
+             elim way.not-then-not-deref.branch [
+               inl w1 ↦ grind (eq_same, eq_x, known.deref.ensures.value, known.element-value.is, w1.if-not-deref.is)
+             | inr (inl w2) ↦ absurd (grind (eq_x, x_vl, w2.len.ensures.value, w2.if-u-len.is))
+             | inr (inr (inl w3)) ↦ absurd (grind (eq_x, x_vis, w3.element-visible.is, w3.if-visible.is))
+             | inr (inr (inr (inl w4))) ↦ absurd (grind (eq_x, hp, w4.has_any_parent.ensures.value, w4.if-has_any_parent.is))
+             | inr (inr (inr (inr w5))) ↦ absurd (grind (eq_x, am, eq_same, w5.deref-then-has_any_parent.ensures.value,
+                 w5.all_parents_marked.ensures.value, w5.if-all_parents_marked.is))
+             ]
+         ]),
+       (λ x x_lt init_f now_t. inv.8 x x_lt init_f (grind only (now_t, eq_same))),
+       (λ root init_r v hv. inv.9 root init_r v (grind only (hv, eq_same))))
   ]
+
+pub collect_exclusive_subtree-loop-step-init {𝓁} : collect_exclusive_subtree-loop-step-init-goal {𝓁}
+collect_exclusive_subtree-loop-step-init known =
+  let eq_new : known.borrow-deref_mut.new ≡ set known.vec_false-included.result known.args.root true =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let was_false : get_elem? known.vec_false-included.result known.args.root ≡ Some false =
+    known.vec_false-included.ensures.all_false known.args.root known.if-root-n.is in
+  let cnt : count_true known.borrow-deref_mut.new ≡ 1 =
+    subst (λ xs. count_true xs ≡ 1) (sym eq_new)
+      (count_true_set_true known.vec_false-included.result known.args.root was_false
+        ∙ grind (known.vec_false-included.ensures.zero)) in
+  let only_root : (v : ℕ) → get_elem? known.borrow-deref_mut.new v ≡ Some true → v ≡ known.args.root =
+    λ v hv.
+      let cases : (v ≡ known.args.root) ⊎ (v ≢ known.args.root) = omega in
+      elim cases [
+        inl eq ↦ eq
+      | inr ne ↦
+          let old_v : get_elem? known.vec_false-included.result v ≡ Some true =
+            grind (eq_new, ne, hv, at_set_other) in
+          let v_lt : v < known.args.n =
+            omega (at_bound known.vec_false-included.result v old_v, known.vec_false-included.ensures.len) in
+          absurd (grind (old_v, known.vec_false-included.ensures.all_false v v_lt))
+      ] in
+  (omega,
+   grind (eq_new, known.vec_false-included.ensures.len),
+   grind (eq_new, known.vec_false-included.ensures.len, known.if-root-n.is, at_set_same),
+   omega cnt,
+   (λ v hv. grind (only_root v hv, known.element-visible.is, known.if-not-visible.is)),
+   (λ v hv.
+     subst (Path known.args.n known.args.vis_edges.now known.args.root) (sym (only_root v hv))
+       (here known.args.n known.args.vis_edges.now known.args.root known.if-root-n.is)),
+   (λ v _ ne hv. absurd (ne (only_root v hv))),
+   (λ u u_lt ne _.
+     grind (eq_new, ne, known.vec_false-included.ensures.all_false u u_lt, at_set_other)))
+
+pub collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent {𝓁}
+    : collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent-goal {𝓁}
+collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent known u p u_lt ne edge p_out =
+  let p_lt : p < known.args.n = (has_edge_bounds known.args.n known.args.vis_edges.now p u edge).0 in
+  let got_p = has_some known.borrow-exclusive_step.new p (omega (p_lt, known.exclusive_step.ensures.len)) in
+  let p_false : get_elem? known.borrow-exclusive_step.new p ≡ Some false =
+    let split : (got_p.0 ≡ true) ⊎ (got_p.0 ≡ false) = grind in
+    elim split [
+      inl pt ↦
+        let p_in = known.collect_included_nodes.ensures.inc_to_mem p p_lt
+          (grind (known.deref.ensures.value, got_p.1, pt)) in
+        absurd (grind_qf only (p_out, p_in))
+    | inr pf ↦ grind (got_p.1, pf)
+    ] in
+  let back_f : (v : ℕ) → get_elem? known.borrow-exclusive_step.new v ≡ Some false → get_elem? known.loop-step.included v ≡ Some false =
+    λ v hf.
+      let v_lt : v < known.args.n =
+        omega (at_bound known.borrow-exclusive_step.new v hf, known.exclusive_step.ensures.len) in
+      let got = has_some known.loop-step.included v (omega (v_lt, known.loop-step.invariant.1)) in
+      let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
+      elim split [
+        inl ht ↦ absurd (grind (known.exclusive_step.ensures.monotone v (grind (got.1, ht)), hf))
+      | inr ok ↦ grind (got.1, ok)
+      ] in
+  let u_old_f : get_elem? known.loop-step.included u ≡ Some false =
+    known.loop-step.invariant.7 u u_lt ne (p, edge, back_f p p_false) in
+  let u_new_f : get_elem? known.borrow-exclusive_step.new u ≡ Some false =
+    known.exclusive_step.ensures.preserves_outside_merge u u_lt u_old_f (p, edge, p_false) in
+  let split_u : (has u known.collect_included_nodes.result ≡ true) ⊎ (has u known.collect_included_nodes.result ≡ false) = grind in
+  elim split_u [
+    inl ut ↦
+      let u_t = (known.collect_included_nodes.ensures.mem_to_inc u ut).1 in
+      absurd (grind (known.deref.ensures.value, u_new_f, u_t))
+  | inr uf ↦ uf
+  ]
+
+pub collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive {𝓁}
+    : collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive-goal {𝓁}
+collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive known _ _ u u_lt u_vl u_vis hp all_p =
+  let all_inc : all_parents_marked known.args.n known.args.vis_edges.now known.borrow-exclusive_step.new u ≡ true =
+    parents_marked_implies_all known.args.n known.args.vis_edges.now known.borrow-exclusive_step.new u
+      (λ p pe. grind (known.deref.ensures.value, (known.collect_included_nodes.ensures.mem_to_inc p (all_p p pe)).1)) in
+  let u_inc : get_elem? known.borrow-exclusive_step.new u ≡ Some true =
+    known.exclusive_step.ensures.fixed known.if-not-exclusive_step.is u u_lt u_vl u_vis hp all_inc in
+  known.collect_included_nodes.ensures.inc_to_mem u u_lt (grind (known.deref.ensures.value, u_inc))
+
+pub collect_exclusive_subtree-returns-clause-excludes_outside_parent {𝓁}
+    : collect_exclusive_subtree-returns-clause-excludes_outside_parent-goal {𝓁}
+collect_exclusive_subtree-returns-clause-excludes_outside_parent known _ _ _ _ _ _ =
+  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.3, known.loop-step.invariant.1,
+    count_true_le_len known.loop-step.included))
+
+pub collect_exclusive_subtree-returns-clause-complete_exclusive {𝓁}
+    : collect_exclusive_subtree-returns-clause-complete_exclusive-goal {𝓁}
+collect_exclusive_subtree-returns-clause-complete_exclusive known _ _ _ _ _ _ _ _ =
+  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.3, known.loop-step.invariant.1,
+    count_true_le_len known.loop-step.included))

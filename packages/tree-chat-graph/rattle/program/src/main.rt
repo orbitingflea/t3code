@@ -242,6 +242,81 @@ fn handle_edit(words: &[&str]) -> Result<String, String> {
     Ok(format!("ok {}\n", show_list(&out)))
 }
 
+fn splice_deleted_parent(
+    n: usize,
+    start: usize,
+    u: usize,
+    allow_summary_restore: bool,
+    precommitted: &[usize],
+    valid_parents: &[Vec<usize>],
+    summary_root: &[Option<usize>],
+    deleted: &[bool],
+    next_cons_by: &[Option<usize>],
+    top_vis: &[usize],
+    raw_edges: &mut Vec<Edge>,
+    vis_edges: &mut Vec<Edge>,
+    out_parents: &mut Vec<usize>,
+) {
+    let mut visited_deleted = vec_false(n);
+    let mut stack = Vec::new();
+    stack.push(start);
+    while let Some(cur) = stack.pop() {
+        if cur >= n {
+            continue;
+        }
+        if !deleted[cur] {
+            if has_usize(precommitted, cur) {
+                push_unique(out_parents, cur);
+            } else {
+                try_add_parent(
+                    n,
+                    raw_edges,
+                    vis_edges,
+                    next_cons_by,
+                    top_vis,
+                    deleted,
+                    cur,
+                    u,
+                    out_parents,
+                );
+            }
+            continue;
+        }
+        if visited_deleted[cur] {
+            continue;
+        }
+        visited_deleted[cur] = true;
+        if let Some(restored) = resolve_restored_root(summary_root, deleted, cur) {
+            if !allow_summary_restore {
+                continue;
+            }
+            if has_usize(precommitted, restored) {
+                push_unique(out_parents, restored);
+                continue;
+            }
+            if try_add_parent(
+                n,
+                raw_edges,
+                vis_edges,
+                next_cons_by,
+                top_vis,
+                deleted,
+                restored,
+                u,
+                out_parents,
+            ) {
+                continue;
+            }
+        }
+        let cur_parents = &valid_parents[cur];
+        let mut idx = cur_parents.len();
+        while idx > 0 {
+            idx -= 1;
+            stack.push(cur_parents[idx]);
+        }
+    }
+}
+
 struct DeletePlan {
     deleted_ids: Vec<usize>,
     updates: Vec<String>,
@@ -318,6 +393,38 @@ fn plan_delete_core(
         }
     }
 
+    let mut ordinary_spliced = Vec::new();
+    for _ in 0..n {
+        ordinary_spliced.push(Vec::new());
+    }
+    if !cascade {
+        let empty: [usize; 0] = [];
+        for u in 0..n {
+            if deleted[u] {
+                continue;
+            }
+            for &p in &parents_per_node[u] {
+                if p < n && deleted[p] {
+                    splice_deleted_parent(
+                        n,
+                        p,
+                        u,
+                        false,
+                        &empty,
+                        &valid_parents,
+                        &summary_root,
+                        &deleted,
+                        &next_cons_by,
+                        &top_vis,
+                        &mut raw_edges,
+                        &mut vis_edges,
+                        &mut ordinary_spliced[u],
+                    );
+                }
+            }
+        }
+    }
+
     let mut updates = Vec::new();
     for u in 0..n {
         if deleted[u] {
@@ -333,53 +440,21 @@ fn plan_delete_core(
                     push_unique(&mut next_parents, p);
                 }
             } else if !cascade {
-                let mut visited_deleted = vec_false(n);
-                let mut stack = Vec::new();
-                stack.push(p);
-                while let Some(cur) = stack.pop() {
-                    if cur >= n {
-                        continue;
-                    }
-                    if !deleted[cur] {
-                        try_add_parent(
-                            n,
-                            &mut raw_edges,
-                            &mut vis_edges,
-                            &next_cons_by,
-                            &top_vis,
-                            &deleted,
-                            cur,
-                            u,
-                            &mut next_parents,
-                        );
-                        continue;
-                    }
-                    if visited_deleted[cur] {
-                        continue;
-                    }
-                    visited_deleted[cur] = true;
-                    if let Some(restored) = resolve_restored_root(&summary_root, &deleted, cur) {
-                        if try_add_parent(
-                            n,
-                            &mut raw_edges,
-                            &mut vis_edges,
-                            &next_cons_by,
-                            &top_vis,
-                            &deleted,
-                            restored,
-                            u,
-                            &mut next_parents,
-                        ) {
-                            continue;
-                        }
-                    }
-                    let cur_parents = &valid_parents[cur];
-                    let mut idx = cur_parents.len();
-                    while idx > 0 {
-                        idx -= 1;
-                        stack.push(cur_parents[idx]);
-                    }
-                }
+                splice_deleted_parent(
+                    n,
+                    p,
+                    u,
+                    true,
+                    &ordinary_spliced[u],
+                    &valid_parents,
+                    &summary_root,
+                    &deleted,
+                    &next_cons_by,
+                    &top_vis,
+                    &mut raw_edges,
+                    &mut vis_edges,
+                    &mut next_parents,
+                );
             }
         }
 
@@ -393,13 +468,14 @@ fn plan_delete_core(
             },
         };
         let next_sources = expand_surviving_sources(n, &cons_from[u], cons_from, &deleted);
-        let rewired = next_parents != parents_per_node[u] || next_edited != edited_from[u];
-        let meta_changed = next_cons_by[u] != cons_by[u] || next_sources != cons_from[u];
-        if rewired || meta_changed {
+        let changed = next_parents != parents_per_node[u]
+            || next_edited != edited_from[u]
+            || next_cons_by[u] != cons_by[u]
+            || next_sources != cons_from[u];
+        if changed {
             updates.push(format!(
-                "{}:{}:{}:{}:{}:{}",
+                "{}:{}:{}:{}:{}",
                 u,
-                if rewired { 1 } else { 0 },
                 show_list(&next_parents),
                 show_opt(next_edited),
                 show_opt(next_cons_by[u]),

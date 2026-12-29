@@ -152,13 +152,10 @@ export interface GraphNodeInput<Id extends string = string> {
   readonly consolidatedFromIds?: ReadonlyArray<Id> | undefined;
 }
 
-export interface RewiredNodeUpdate<Id extends string = string> {
+export interface FullNodeUpdate<Id extends string = string> {
   readonly id: Id;
   readonly parents: ReadonlyArray<Id>;
   readonly editedFromId: Id | null;
-}
-
-export interface FullNodeUpdate<Id extends string = string> extends RewiredNodeUpdate<Id> {
   readonly consolidatedById: Id | null;
   readonly consolidatedFromIds: ReadonlyArray<Id>;
 }
@@ -180,7 +177,6 @@ export type DeletePlanResult<Id extends string = string> =
       readonly ok: true;
       readonly value: {
         readonly deletedIds: ReadonlyArray<Id>;
-        readonly rewiredNodes: ReadonlyArray<RewiredNodeUpdate<Id>>;
         readonly updatedNodes: ReadonlyArray<FullNodeUpdate<Id>>;
       };
     }
@@ -260,30 +256,22 @@ function sortBySeq<T extends Pick<GraphNodeInput<string>, "seq">>(
 function decodeNodeUpdates<Id extends string>(
   token: string,
   table: ReturnType<typeof makeIdTable<Id>>,
-): {
-  readonly rewiredNodes: Array<RewiredNodeUpdate<Id>>;
-  readonly updatedNodes: Array<FullNodeUpdate<Id>>;
-} {
-  const rewiredNodes: Array<RewiredNodeUpdate<Id>> = [];
+): Array<FullNodeUpdate<Id>> {
   const updatedNodes: Array<FullNodeUpdate<Id>> = [];
-  if (token === NONE) return { rewiredNodes, updatedNodes };
+  if (token === NONE) return updatedNodes;
   for (const entry of token.split(";")) {
     const parts = entry.split(":");
-    if (parts.length !== 6) {
+    if (parts.length !== 5) {
       throw new Error(`Tree Chat graph core returned malformed update: ${entry}`);
     }
     const id = table.decodeId(parts[0]!);
-    const isRewired = parts[1] === "1";
-    const parents = table.decodeIdList(parts[2]!);
-    const editedFromId = table.decodeOptId(parts[3]!);
-    const consolidatedById = table.decodeOptId(parts[4]!);
-    const consolidatedFromIds = table.decodeIdList(parts[5]!);
-    if (isRewired) {
-      rewiredNodes.push({ id, parents, editedFromId });
-    }
+    const parents = table.decodeIdList(parts[1]!);
+    const editedFromId = table.decodeOptId(parts[2]!);
+    const consolidatedById = table.decodeOptId(parts[3]!);
+    const consolidatedFromIds = table.decodeIdList(parts[4]!);
     updatedNodes.push({ id, parents, editedFromId, consolidatedById, consolidatedFromIds });
   }
-  return { rewiredNodes, updatedNodes };
+  return updatedNodes;
 }
 
 /** Validates and resolves edited parent links against both raw and visible summary DAGs. */
@@ -386,8 +374,8 @@ export function planDeletionCore<Id extends string>(input: {
   const parts = runGraph(`${line}\n`).split(" ");
   if (parts[0] === "ok") {
     const deletedIds = table.decodeIdList(parts[1] ?? NONE);
-    const { rewiredNodes, updatedNodes } = decodeNodeUpdates(parts[2] ?? NONE, table);
-    return { ok: true, value: { deletedIds, rewiredNodes, updatedNodes } };
+    const updatedNodes = decodeNodeUpdates(parts[2] ?? NONE, table);
+    return { ok: true, value: { deletedIds, updatedNodes } };
   }
   if (parts[0] === "err") {
     if (parts[1] === "empty") return { ok: false, error: { code: "empty" } };
@@ -479,7 +467,7 @@ export function planExpansionCore<Id extends string>(input: {
   const parts = runGraph(`${line}\n`).split(" ");
   if (parts[0] === "ok") {
     const restoredIds = table.decodeIdList(parts[1] ?? NONE);
-    const { updatedNodes } = decodeNodeUpdates(parts[2] ?? NONE, table);
+    const updatedNodes = decodeNodeUpdates(parts[2] ?? NONE, table);
     return { ok: true, value: { restoredIds, updatedNodes } };
   }
   if (parts[0] === "err") {

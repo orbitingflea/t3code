@@ -160,10 +160,6 @@ describe("tree chat graph core", () => {
       ok: true,
       value: {
         deletedIds: ["s2", "s1"],
-        rewiredNodes: [
-          { id: "a", parents: ["b"], editedFromId: null },
-          { id: "f", parents: ["a"], editedFromId: null },
-        ],
         updatedNodes: [
           {
             id: "b",
@@ -206,7 +202,22 @@ describe("tree chat graph core", () => {
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
     expect(plan.value.deletedIds).toEqual(["s"]);
-    expect(plan.value.rewiredNodes).toEqual([{ id: "t", parents: ["root"], editedFromId: null }]);
+    expect(plan.value.updatedNodes).toEqual([
+      {
+        id: "a",
+        parents: ["p"],
+        editedFromId: null,
+        consolidatedById: null,
+        consolidatedFromIds: [],
+      },
+      {
+        id: "t",
+        parents: ["root"],
+        editedFromId: null,
+        consolidatedById: null,
+        consolidatedFromIds: ["p"],
+      },
+    ]);
 
     const byId = new Map(plan.value.updatedNodes.map((u) => [u.id, u] as const));
     const surviving = graph
@@ -243,6 +254,81 @@ describe("tree chat graph core", () => {
         addParentIds: ["a"],
       }),
     ).toEqual({ ok: false, error: { code: "cycle", id: "a" } });
+  });
+
+  it("allows linking a hidden card to its own visible summary and preserves it across unrelated deletes", () => {
+    const graph = [
+      node("root", 1),
+      node("h", 2, ["root"], null, "s"),
+      node("s", 3, ["root"], null, null, ["h"]),
+      node("unrelated", 4, ["root"]),
+    ];
+
+    expect(
+      resolveEditedParentsCore({
+        nodeId: "s",
+        existingParents: ["root"],
+        nodes: graph,
+        addParentIds: ["h"],
+      }),
+    ).toEqual({ ok: true, value: ["root", "h"] });
+
+    const withLink = [
+      node("root", 1),
+      node("h", 2, ["root"], null, "s"),
+      node("s", 3, ["root", "h"], null, null, ["h"]),
+      node("unrelated", 4, ["root"]),
+    ];
+    const plan = planDeletionCore({
+      targetIds: ["unrelated"],
+      cascade: false,
+      nodes: withLink,
+    });
+    expect(plan).toEqual({
+      ok: true,
+      value: {
+        deletedIds: ["unrelated"],
+        updatedNodes: [],
+      },
+    });
+  });
+
+  it("commits ordinary splices before summary root restoration when deleting a summary and ordinary card together", () => {
+    const graph = [
+      node("r", 1),
+      node("s", 2, ["r"], null, null, ["a"]),
+      node("p", 3, ["s"]),
+      node("d", 4, ["p"]),
+      node("a", 5, ["d"], null, "s"),
+    ];
+
+    const plan = planDeletionCore({
+      targetIds: ["s", "d"],
+      cascade: false,
+      nodes: graph,
+    });
+    expect(plan).toEqual({
+      ok: true,
+      value: {
+        deletedIds: ["s", "d"],
+        updatedNodes: [
+          {
+            id: "p",
+            parents: ["r"],
+            editedFromId: null,
+            consolidatedById: null,
+            consolidatedFromIds: [],
+          },
+          {
+            id: "a",
+            parents: ["p"],
+            editedFromId: null,
+            consolidatedById: null,
+            consolidatedFromIds: [],
+          },
+        ],
+      },
+    });
   });
 
   it("plans consolidation and expansion cleanly while preserving shared merges and avoiding cycles", () => {

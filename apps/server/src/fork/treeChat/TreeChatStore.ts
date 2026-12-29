@@ -19,7 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   planTreeChatConsolidation,
-  planTreeChatDeletionWithMetadata,
+  planTreeChatDeletion,
   planTreeChatExpansion,
   resolveEditedParents,
   sameParentList,
@@ -665,7 +665,7 @@ export const deleteTreeChatNodes = Effect.fn("TreeChatStore.deleteNodes")(functi
   input: DeleteTreeChatNodesInput,
 ) {
   const rows = yield* selectThreadRows(sql, input.threadId);
-  const plan = planTreeChatDeletionWithMetadata({
+  const plan = planTreeChatDeletion({
     threadId: input.threadId,
     targetIds: input.nodeIds,
     cascade: input.cascade ?? false,
