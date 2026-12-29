@@ -177,8 +177,9 @@ export function resolveUsageLimitsAfterProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
   readonly retainedWorkspace?: ServerProvider | undefined;
+  readonly usageAccessAllowed?: boolean | undefined;
 }): ServerProviderUsageLimits | undefined {
-  const { published, probed, retainedWorkspace } = input;
+  const { published, probed, retainedWorkspace, usageAccessAllowed } = input;
   if (probed && retainedWorkspace?.auth.workspaceId) {
     retainedWorkspaceTime.set(
       probed.windows,
@@ -187,7 +188,9 @@ export function resolveUsageLimitsAfterProbe(input: {
   }
   if (!published) return probed;
   if (published.needsUsageAccess) {
-    if (probed?.unavailable?.reason === "probeFailed") return published;
+    if (usageAccessAllowed === false && probed?.unavailable?.reason === "probeFailed") {
+      return published;
+    }
     return probed &&
       !probed.needsUsageAccess &&
       Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)

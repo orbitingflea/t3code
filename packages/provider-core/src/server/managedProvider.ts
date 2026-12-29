@@ -106,6 +106,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly initialSnapshot: (settings: Settings) => Effect.Effect<ServerProvider>;
   readonly checkProvider: Effect.Effect<ServerProvider, ServerSettingsError>;
   readonly checkUsageLimits?: Effect.Effect<UsageLimitsProbeResult>;
+  readonly usageAccess?: Effect.Effect<boolean>;
   /** While usage reads probeFailed, the interval reruns only `checkUsageLimits`, not the full check. */
   readonly recoverUsageOnInterval?: boolean;
   /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
@@ -348,6 +349,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       options?.deferPublish === true &&
       input.enrichSnapshot !== undefined &&
       probedSnapshot.enabled;
+    const usageAccessAllowed =
+      input.usageAccess !== undefined ? yield* input.usageAccess : undefined;
     const nextSnapshot = yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         const { snapshot, generation } = yield* Ref.modify(snapshotStateRef, (state) => {
@@ -375,6 +378,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                     published: state.snapshot.usageLimits,
                     probed: probedSnapshot.usageLimits,
                     retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
+                    usageAccessAllowed,
                   });
           const workspaceId =
             switchedAccount ||
@@ -556,6 +560,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
+    const usageAccessAllowed =
+      input.usageAccess !== undefined ? yield* input.usageAccess : undefined;
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
       if (
         !state.snapshot.enabled ||
@@ -580,6 +586,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             published: state.snapshot.usageLimits,
             probed,
             retainedWorkspace: probedAuth?.workspaceId ? undefined : state.snapshot,
+            usageAccessAllowed,
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;

@@ -446,19 +446,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ) {
       return;
     }
-    const clearedPrompt = yield* SubscriptionRef.modify(metadata, (state) =>
-      state.draft.usageLimits?.needsUsageAccess
-        ? [true, { ...state, draft: { ...state.draft, usageLimits: undefined } }]
-        : [false, state],
-    );
-    if (clearedPrompt) {
-      const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* (yield* Deferred.await(applyUsageLimits))({
-        checkedAt,
-        windows: [],
-        clear: true,
-      });
-    }
     lastUsageReadAt = now;
     yield* FiberHandle.run(
       usageRead,
