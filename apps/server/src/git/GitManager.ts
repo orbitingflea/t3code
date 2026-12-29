@@ -355,6 +355,7 @@ const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
 const PR_THREAD_CONTEXT_BYTES = 16_000;
 const NO_THREAD_CONTEXT = { history: undefined, producedBy: undefined };
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
+const isRateLimitPausedError = Schema.is(SourceControlRateLimit.SourceControlRateLimitPausedError);
 
 /**
  * Throttled lookups fail fast, so a flat failure TTL would retry faster than a healthy
@@ -1915,6 +1916,16 @@ export const make = Effect.gen(function* () {
     }
     return lastKnown;
   };
+  const warnedPauseRetryAt = new Map<string, number>();
+  // Every branch hits the same pause on every status poll; only a new or extended pause warns.
+  const prLookupFailureLogLevel = (error: unknown) => {
+    if (!isSourceControlProviderError(error) || !isRateLimitPausedError(error.cause)) return "Warn";
+    const { provider, host, resource = "", retryAt } = error.cause;
+    const key = [provider, host, resource].join("\u0000");
+    if (retryAt <= (warnedPauseRetryAt.get(key) ?? 0)) return "Debug";
+    warnedPauseRetryAt.set(key, retryAt);
+    return "Warn";
+  };
   const lookupStatusPr = Effect.fn("lookupStatusPr")(function* (
     cwd: string,
     details: {
@@ -1971,7 +1982,7 @@ export const make = Effect.gen(function* () {
               ),
             )
           : Effect.succeed(null);
-        return Effect.logWarning("PR lookup failed.").pipe(
+        return Effect.logWithLevel(prLookupFailureLogLevel(error))("PR lookup failed.").pipe(
           Effect.annotateLogs({
             operation: "lookupStatusPr",
             branch: details.branch,
