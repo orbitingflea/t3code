@@ -318,7 +318,7 @@ export function worktreeUsedByOtherThread(
 function inspectWorktreeSnapshot(
   threadId: ThreadId,
   worktreePath: string,
-  expectedSettledAt: DateTime.Utc | null,
+  expectedSettledAt: DateTime.Utc,
   worktree: {
     readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly archivedThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -335,7 +335,7 @@ function inspectWorktreeSnapshot(
     self.settledOverride === "settled" &&
     self.worktreePath === worktreePath &&
     self.settledAt !== null &&
-    (expectedSettledAt === null || DateTime.Equivalence(self.settledAt, expectedSettledAt));
+    DateTime.Equivalence(self.settledAt, expectedSettledAt);
   const parentInSameWorktree =
     self !== undefined &&
     self.lineage.parentThreadId !== null &&
@@ -1014,11 +1014,11 @@ export const make = Effect.gen(function* () {
         return;
       }
       const worktree = yield* projections.getShellSnapshot({ worktreePath });
-      const snapshot = inspectWorktreeSnapshot(threadId, worktreePath, null, worktree);
+      const snapshot = inspectWorktreeSnapshot(threadId, worktreePath, queuedAt, worktree);
       const thread = snapshot.self;
-      const settledAt = thread?.settledAt ?? null;
-      const settledAtMs = toMillis(settledAt);
-      if (settledAtMs !== null && settleActions.get(threadId)?.at === settledAtMs) return;
+      const settledAt = queuedAt;
+      const settledAtMs = DateTime.toEpochMillis(settledAt);
+      if (settleActions.get(threadId)?.at === settledAtMs) return;
       const preOpenVerdict = decideTeardown({
         claimValid: pendingSettleScripts.isQueued(threadId, queuedAt),
         readOk: true,
@@ -1033,7 +1033,7 @@ export const make = Effect.gen(function* () {
         heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
         return;
       }
-      if (thread === undefined || settledAt === null || settledAtMs === null) {
+      if (thread === undefined) {
         return yield* dequeue;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
@@ -1097,6 +1097,8 @@ export const make = Effect.gen(function* () {
               return false;
             }
             if (verdict === "dequeue") {
+              primary.pendingWrites = 0;
+              if (settleActions.get(threadId) === primary) settleActions.delete(threadId);
               yield* pendingSettleScripts.settle(threadId, settledAt);
             }
             return false;

@@ -26,6 +26,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import {
@@ -1173,10 +1174,13 @@ it.effect(
               Effect.suspend(() => {
                 if (threadId === readFailId && failNextIsPersisted) {
                   failNextIsPersisted = false;
-                  return Effect.fail({
-                    _tag: "SqlError",
-                    message: "transient database failure",
-                  } as never);
+                  return Effect.fail(
+                    new SqlError.SqlError({
+                      reason: new SqlError.UnknownError({
+                        cause: new Error("transient database failure"),
+                      }),
+                    }),
+                  );
                 }
                 return real.isPersisted(threadId);
               }),

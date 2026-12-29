@@ -699,8 +699,9 @@ export const make = Effect.gen(function* () {
           }
           const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
           if (!written) {
-            yield* observed?.abandon(true) ?? Effect.void;
+            observed?.unsubscribe();
             yield* applyShellDisposition(decideShellDisposition(trigger, "rejected-before-write"));
+            yield* observed?.abandon(true) ?? Effect.void;
           }
           return written;
         }),
@@ -711,6 +712,7 @@ export const make = Effect.gen(function* () {
           terminalId,
           cause,
         }).pipe(
+          Effect.andThen(Effect.sync(() => observed?.unsubscribe())),
           Effect.andThen(
             applyShellDisposition(decideShellDisposition(trigger, "failed-before-write")),
           ),
@@ -739,13 +741,9 @@ export const make = Effect.gen(function* () {
         ),
       ),
       Effect.tap(({ exitCode, skipped }) => {
-        const outcome = skipped
-          ? "rejected-before-write"
-          : exitCode === 0
-            ? "exited-zero"
-            : exitCode === null
-              ? "shell-exited"
-              : "exited-nonzero";
+        if (skipped) return Effect.void;
+        const outcome =
+          exitCode === 0 ? "exited-zero" : exitCode === null ? "shell-exited" : "exited-nonzero";
         return applyShellDisposition(decideShellDisposition(trigger, outcome));
       }),
     );
