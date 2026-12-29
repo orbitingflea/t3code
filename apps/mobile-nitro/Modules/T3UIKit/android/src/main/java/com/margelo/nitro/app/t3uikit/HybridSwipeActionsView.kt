@@ -46,6 +46,7 @@ import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class HybridSwipeActionsView
 private constructor(
@@ -230,13 +231,16 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     private val host: SwipeActionsHostView,
   ) : View.OnLayoutChangeListener, ViewTreeObserver.OnPreDrawListener {
     private class TrackedRow(val view: View, var oldTop: Int, var lastTop: Int, var offset: Float)
+    private class InsertedRow(val view: View, val targetAlpha: Float)
 
     private val beforeTops = HashMap<View, Int>()
     private val animated = ArrayList<TrackedRow>()
+    private val inserted = ArrayList<InsertedRow>()
     private var animating = false
     private var finished = false
     private var progress = 0f
     private var slide: ValueAnimator? = null
+    private var fade: ValueAnimator? = null
 
     private val listDetach = object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(v: View) = Unit
@@ -247,9 +251,18 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       override fun onViewAttachedToWindow(v: View) = Unit
       override fun onViewDetachedFromWindow(v: View) {
         v.translationY = 0f
+        for (i in inserted.lastIndex downTo 0) {
+          val entry = inserted[i]
+          if (entry.view === v) {
+            v.alpha = entry.targetAlpha
+            inserted.removeAt(i)
+          }
+        }
         v.removeOnAttachStateChangeListener(this)
         animated.removeAll { it.view === v }
-        if (animated.isEmpty()) finish()
+        if (animated.isEmpty()) {
+          if (inserted.isEmpty()) finish() else slide?.cancel()
+        }
       }
     }
 
@@ -273,7 +286,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       beforeTops.clear()
       for (i in 0 until list.childCount) {
         val row = list.getChildAt(i)
-        if (row !== cell) beforeTops[row] = row.top
+        if (row !== cell) beforeTops[row] = row.top + row.translationY.roundToInt()
       }
     }
 
@@ -314,7 +327,14 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       animating = true
       list.removeCallbacks(giveUp)
       if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnPreDrawListener(this)
-      activeGapCloses[list]?.finish()
+      val previous = activeGapCloses[list]
+      val carriedHidden =
+        if (previous != null && previous.slide != null) {
+          previous.inserted.associate { it.view to it.targetAlpha }
+        } else {
+          emptyMap()
+        }
+      previous?.finish()
       activeGapCloses[list] = this
 
       var topMost: View? = null
@@ -325,6 +345,11 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
       for (i in 0 until list.childCount) {
         val row = list.getChildAt(i)
+        val carriedAlpha = carriedHidden[row]
+        if (carriedAlpha != null) {
+          inserted += InsertedRow(row, carriedAlpha)
+          continue
+        }
         val oldTop = beforeTops[row]
         if (oldTop != null) {
           val offset = (oldTop - row.top).toFloat()
@@ -351,10 +376,15 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           bottomEdge != null && bottomOffset > 0f && row.top >= bottomEdge -> bottomOffset
           else -> 0f
         }
-        if (offset != 0f) animated += TrackedRow(row, row.top + offset.toInt(), row.top, offset)
+        if (offset != 0f) {
+          animated += TrackedRow(row, row.top + offset.toInt(), row.top, offset)
+        } else {
+          inserted += InsertedRow(row, row.alpha)
+        }
       }
 
       if (animated.isEmpty()) {
+        inserted.clear()
         finish()
         return
       }
@@ -363,20 +393,63 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         entry.view.addOnAttachStateChangeListener(rowDetach)
         entry.view.translationY = entry.offset
       }
+      for (entry in inserted) {
+        entry.view.addOnAttachStateChangeListener(rowDetach)
+        entry.view.alpha = 0f
+      }
 
       val animator = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = GAP_CLOSE_MS
         interpolator = STANDARD_EASING
         addUpdateListener { apply(it.animatedValue as Float) }
         addListener(object : AnimatorListenerAdapter() {
-          override fun onAnimationEnd(animation: Animator) = finish()
+          override fun onAnimationEnd(animation: Animator) = onSlideEnd()
         })
       }
       slide = animator
       animator.start()
     }
 
+    private fun onSlideEnd() {
+      if (finished || slide == null) return
+      slide = null
+      for (entry in animated) {
+        entry.view.removeOnAttachStateChangeListener(rowDetach)
+        entry.view.translationY = 0f
+      }
+      animated.clear()
+      if (inserted.isEmpty()) {
+        finish()
+        return
+      }
+      val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = INSERT_FADE_MS
+        interpolator = DecelerateInterpolator()
+        addUpdateListener { applyFade(it.animatedValue as Float) }
+        addListener(object : AnimatorListenerAdapter() {
+          override fun onAnimationEnd(animation: Animator) = finish()
+        })
+      }
+      fade = animator
+      animator.start()
+    }
+
+    private fun applyFade(alpha: Float) {
+      for (i in inserted.lastIndex downTo 0) {
+        val entry = inserted[i]
+        if (entry.view.parent !== list) {
+          entry.view.alpha = entry.targetAlpha
+          entry.view.removeOnAttachStateChangeListener(rowDetach)
+          inserted.removeAt(i)
+        } else {
+          entry.view.alpha = entry.targetAlpha * alpha
+        }
+      }
+      if (inserted.isEmpty()) finish()
+    }
+
     private fun reconcileLayout() {
+      if (slide == null) return
       val remaining = 1f - progress
       for (i in animated.lastIndex downTo 0) {
         val entry = animated[i]
@@ -390,7 +463,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           entry.view.translationY = entry.offset * remaining
         }
       }
-      if (animated.isEmpty()) finish()
+      if (animated.isEmpty()) {
+        if (inserted.isEmpty()) finish() else slide?.cancel()
+      }
     }
 
     private fun apply(nextProgress: Float) {
@@ -411,7 +486,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           entry.view.translationY = entry.offset * remaining
         }
       }
-      if (animated.isEmpty()) finish()
+      if (animated.isEmpty()) {
+        if (inserted.isEmpty()) finish() else slide?.cancel()
+      }
     }
 
     fun finish() {
@@ -423,11 +500,18 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnPreDrawListener(this)
       slide?.cancel()
       slide = null
+      fade?.cancel()
+      fade = null
       for (entry in animated) {
         entry.view.removeOnAttachStateChangeListener(rowDetach)
         entry.view.translationY = 0f
       }
       animated.clear()
+      for (entry in inserted) {
+        entry.view.removeOnAttachStateChangeListener(rowDetach)
+        entry.view.alpha = entry.targetAlpha
+      }
+      inserted.clear()
       beforeTops.clear()
       if (activeGapCloses[list] === this) activeGapCloses.remove(list)
       if (host.gapClose === this) host.gapClose = null
@@ -749,6 +833,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     const val PILL_EDGE_DP = 4f
     const val PILL_INSET_DP = 4f
     const val GAP_CLOSE_MS = 300L
+    const val INSERT_FADE_MS = 120L
     const val GAP_GIVE_UP_MS = 4000L
     // Material's standard curve: it eases in, so the rows don't leap on the first frame.
     val STANDARD_EASING = PathInterpolator(0.2f, 0f, 0f, 1f)
