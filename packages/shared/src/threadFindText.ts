@@ -18,6 +18,7 @@ import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "./fileLinks.ts";
 import {
   classifyMarkdownImageSource,
   isMarkdownFileLinkLabel,
+  knownPosixFileRoots,
   encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
   extractInlineCodeSpans,
@@ -223,6 +224,7 @@ function markdownThreadFindText(
     ).filter((path) => windowsDrivePaths !== false || !isWindowsDrivePath(path)),
   ];
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
+  const knownPosixRoots = knownPosixFileRoots(cwd, homeDirectory);
   const segments: string[] = [];
   let text = "";
   let trimFloor = 0;
@@ -299,7 +301,10 @@ function markdownThreadFindText(
       }
       if (candidate && resolved) {
         // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
+        if (
+          node.tagName === "a" &&
+          !isMarkdownFileLinkLabel(labelText(node), candidate, knownPosixRoots)
+        ) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
         } else if (node.tagName === "img" && inAnchor) {
           // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.

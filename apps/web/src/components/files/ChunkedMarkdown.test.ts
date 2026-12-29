@@ -33,6 +33,12 @@ it("searches a descriptive file link's label, not its hidden filename", () => {
   expect(shownText("[Get ![the manifest](./manifest.json)](/repo/cases.zip)")).toBe(
     "Get the manifest",
   );
+  expect(
+    renderedMarkdownText(markdownPieces("[](/work/deploy/runbook)", false)[0]!.tree, {
+      cwd: "/work",
+      dir: "/work",
+    }),
+  ).toBe("runbook");
 });
 
 it.each([

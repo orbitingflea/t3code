@@ -308,7 +308,13 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   }
 
   if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
-  const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
+  if (trimmed.startsWith("\\") && !isWindowsAbsolutePath(trimmed)) return null;
+  const candidate =
+    isWindowsAbsolutePath(trimmed) ||
+    trimmed.startsWith("/") ||
+    RELATIVE_PATH_PREFIX_PATTERN.test(trimmed)
+      ? trimmed
+      : trimmed.replaceAll("\\", "/");
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");

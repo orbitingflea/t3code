@@ -608,4 +608,16 @@ it("resolves saved citations across prefixed file chips without falling back to 
     suffix: " first.",
   });
   expect(preUpgrade?.toString()).toBe("See notes/glossary.md");
+
+  const ambiguousHost = document.createElement("div");
+  ambiguousHost.innerHTML = `<p>See <a data-markdown-copy="[file.md](/repo/notes/file.md)"><span data-file-link-prefix>repo/notes/</span><span data-slot="context-chip-label">file.md</span></a>. More notes.</p>`;
+  expect(
+    resolveAssistantCitationRange(ambiguousHost, {
+      text: "notes",
+      start: 4,
+      end: 9,
+      prefix: "See ",
+      suffix: "/file.md. More notes.",
+    }),
+  ).toBeNull();
 });

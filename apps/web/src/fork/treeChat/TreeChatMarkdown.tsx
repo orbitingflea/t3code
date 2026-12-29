@@ -440,7 +440,12 @@ const TREE_CHAT_MARKDOWN_COMPONENTS: NonNullable<
     if (scope.threadRef !== undefined && href.length > 0 && !hasImage) {
       const hostPath = hostFileAnchorHref(href, node, scope.hostFileOrigins);
       const expandedPath = expandHomeRelativePath(hostPath, scope.homeDirectory);
-      const fileLinkMeta = resolveMarkdownFileLinkMeta(expandedPath, scope.cwd);
+      const fileLinkMeta = resolveMarkdownFileLinkMeta(
+        expandedPath,
+        scope.cwd,
+        scope.cwd,
+        scope.homeDirectory ?? undefined,
+      );
       if (fileLinkMeta !== null) {
         const label = nodeToPlainText(children);
         const start = node?.position?.start.offset;
@@ -517,7 +522,12 @@ const TREE_CHAT_MARKDOWN_COMPONENTS: NonNullable<
     if (scope.threadRef !== undefined && node?.properties?.dataInlineCode != null) {
       const codeText = nodeToPlainText(children);
       const expanded = expandHomeRelativePath(codeText, scope.homeDirectory);
-      const fileLinkMeta = resolveInlineCodeFileLinkMeta(expanded, scope.cwd);
+      const fileLinkMeta = resolveInlineCodeFileLinkMeta(
+        expanded,
+        scope.cwd,
+        scope.cwd,
+        scope.homeDirectory ?? undefined,
+      );
       if (fileLinkMeta !== null) {
         return (
           <VerifiedFileLink
@@ -560,7 +570,12 @@ const TREE_CHAT_MARKDOWN_COMPONENTS: NonNullable<
       scope.threadRef !== undefined &&
       !insideLink
     ) {
-      const fileLinkMeta = resolveMarkdownFileLinkMeta(expanded, scope.cwd);
+      const fileLinkMeta = resolveMarkdownFileLinkMeta(
+        expanded,
+        scope.cwd,
+        scope.cwd,
+        scope.homeDirectory ?? undefined,
+      );
       if (fileLinkMeta !== null) {
         return (
           <VerifiedFileLink

@@ -67,6 +67,9 @@ describe("inlineCodeFilePathCandidate", () => {
     ["config/.caf\u00e9", "config/.caf\u00e9"],
     ["config/.cafe\u0301", "config/.cafe\u0301"],
     ["./src/**/*.ts", null],
+    ["/work/notes/a\\b", "/work/notes/a\\b"],
+    ["./notes/a\\b", "./notes/a\\b"],
+    ["\\foo\\bar.ts", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -496,6 +499,10 @@ describe("absoluteFilePathMatches", () => {
     expect(
       resolveMarkdownFileLink("/work/deploy/runbook", "/other", "/other", "/work")?.targetPath,
     ).toBe("/work/deploy/runbook");
+    expect(
+      resolveMarkdownFileLink(inlineCodeFilePathCandidate("/work/notes/a\\b")!, "/work")
+        ?.targetPath,
+    ).toBe("/work/notes/a\\b");
     expect(resolveMarkdownFileLink("/pricing", "/work")).toBeNull();
     expect(resolveMarkdownFileLink("/pricing", "/")).toBeNull();
   });

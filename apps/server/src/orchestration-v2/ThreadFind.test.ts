@@ -425,6 +425,7 @@ describe("V2 thread find", () => {
         item("assistant", 4, "check the build twice: check the build"),
         item("plan-item", 5, "# Check the build\nShip it", "proposed_plan"),
         item("url", 6, "[documentation](https://hidden.example/needle)"),
+        item("runbook", 7, "[](/work/project:find/deploy/runbook)"),
       ]);
       const matches = [];
       for (let index = 0; index < 5; index++) {
@@ -446,6 +447,10 @@ describe("V2 thread find", () => {
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "hidden.example" })).totalMatches,
         0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "runbook" })).totalMatches,
+        1,
       );
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,

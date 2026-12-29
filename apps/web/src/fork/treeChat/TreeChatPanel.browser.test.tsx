@@ -26,6 +26,7 @@ import { act, render } from "../../../test/render";
 
 const mockState = vi.hoisted(() => ({
   treeChatPanel: true as boolean | undefined,
+  homeDirectory: "/home/dev",
   snapshot: null as TreeChatSnapshot | null,
   posted: [] as Array<TreeChatPostUserNodeInput>,
   edited: [] as Array<TreeChatEditUserNodeInput>,
@@ -55,7 +56,7 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
         ReactivityAtom.make((get) => {
           get(versionAtom);
           return {
-            homeDirectory: "/home/dev",
+            homeDirectory: mockState.homeDirectory,
             availableEditors: [],
             environment: {
               capabilities:
@@ -269,6 +270,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadHasModeSurface, useModeSurfaceActions } from "../dashboard/dashboardSurface";
 import { sanitizeDisabledTreeChatState } from "./treeChatCapability";
 import { applyTreeChatStreamEvent } from "./treeChatState";
+import { TreeChatMarkdown } from "./TreeChatMarkdown";
 import { TreeChatPanel } from "./TreeChatPanel";
 import { TreeChatTabIcon } from "./TreeChatTabIcon";
 import { resetTreeChatViewStore } from "./treeChatViewStore";
@@ -307,6 +309,7 @@ function useTreeChatTestScope(): Disposable {
     mockState.postFailNext = false;
     mockState.editFailNextMessage = null;
     mockState.nextSeq = 10;
+    mockState.homeDirectory = "/home/dev";
     mockState.snapshot = null;
     bumpCapability(true);
     window.localStorage.clear();
@@ -3478,5 +3481,31 @@ describe("TreeChatPanel browser behavior", () => {
         delete (navigator as { clipboard?: unknown }).clipboard;
       }
     }
+  });
+
+  it("resolves extensionless home-relative links in TreeChatMarkdown when homeDirectory differs from cwd", async () => {
+    using _scope = useTreeChatTestScope();
+    mockState.homeDirectory = "/work";
+    bumpCapability(true);
+
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <TreeChatMarkdown
+          text="[runbook](~/deploy/runbook) and `~/deploy/runbook`"
+          cwd="/other"
+          threadRef={threadRef}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    const chips = screen.container.querySelectorAll<HTMLElement>(
+      '[data-slot="tree-chat-file-link"]',
+    );
+    expect(chips).toHaveLength(2);
+    expect([...chips].every((chip) => chip.querySelector("a, button") !== null)).toBe(true);
+    expect(
+      [...chips].map((chip) => chip.querySelector('[data-slot="context-chip-label"]')?.textContent),
+    ).toEqual(["~/deploy/runbook", "~/deploy/runbook"]);
+    expect(screen.container.textContent).toBe("~/deploy/runbook and ~/deploy/runbook");
   });
 });

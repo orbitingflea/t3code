@@ -261,7 +261,7 @@ export function resolveAssistantCitationRange(
   if ((!match || !match.matchedContext) && root.querySelector("[data-file-link-prefix]") !== null) {
     const plainStream = readAssistantText(root, { excludeFileLinkPrefix: true });
     const plainMatch = findAssistantCitationTextMatch(plainStream.text, selector);
-    if (plainMatch && (plainMatch.matchedContext || !match)) {
+    if (plainMatch?.matchedContext) {
       stream = plainStream;
       match = plainMatch;
     }
