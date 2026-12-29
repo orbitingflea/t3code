@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
+import { themeColorWithContrast } from "@t3tools/shared/mobileTheme";
 import { type LimitPool, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -54,8 +55,8 @@ const WINDOW_OPTIONS = [
 const PROVIDER_BY_DRIVER = new Map(FORECAST_PROVIDERS.map((entry) => [entry.driver, entry.id]));
 
 function toneColor(theme: Theme, tone: ForecastTone): string {
-  if (tone === "danger") return theme.danger;
-  if (tone === "warning") return theme.warning;
+  if (tone === "danger") return themeColorWithContrast(theme.danger, theme.groupedCard, 4.5);
+  if (tone === "warning") return themeColorWithContrast(theme.warning, theme.groupedCard, 4.5);
   return tone === "muted" ? theme.secondary : theme.foreground;
 }
 
@@ -225,7 +226,12 @@ function ProviderLimitsCard(props: {
           </Text>
         )}
         {panel.secondaryAlert === null ? null : (
-          <Text fontSize={12} fontWeight="medium" color={theme.danger} numberOfLines={0}>
+          <Text
+            fontSize={12}
+            fontWeight="medium"
+            color={toneColor(theme, "danger")}
+            numberOfLines={0}
+          >
             {panel.secondaryAlert}
           </Text>
         )}
@@ -546,7 +552,7 @@ export function OfficialResetsToggle() {
   return (
     <ToggleRow
       title="Official reset predictions"
-      description="Show announced Claude and Codex global quota resets on forecast charts."
+      description="Show upcoming Claude and Codex resets on usage charts using public reset trackers. No account or usage data is sent."
       value={enabled}
       onChange={(globalResetsEnabled) => saveQuotaForecastPreferences({ globalResetsEnabled })}
     />

@@ -5,6 +5,7 @@ import {
 import type { QuotaForecastView } from "@t3tools/client-runtime/fork/quota-forecast-view";
 import {
   flattenThemeColor,
+  themeAccentWithContrast,
   themeColorWithAlpha,
   themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
@@ -90,8 +91,10 @@ export function QuotaForecastChart(props: {
     surface,
   );
   const nowRule = flattenThemeColor(theme.tertiary, surface);
-  const danger = flattenThemeColor(theme.danger, surface);
+  const danger = themeColorWithContrast(flattenThemeColor(theme.danger, surface), surface, 4.5);
   const warning = flattenThemeColor(theme.warning, surface);
+  const globalResetColor = themeAccentWithContrast(GLOBAL_RESET_COLOR, [surface], 3);
+  const globalResetTextColor = themeColorWithContrast(globalResetColor, surface, 4.5);
   const reserveSurface = flattenThemeColor(themeColorWithAlpha(color, 0.2), surface);
   const reserveLabelColor = themeColorWithContrast(theme.warning, reserveSurface, 4.5);
 
@@ -147,19 +150,19 @@ export function QuotaForecastChart(props: {
         : `<path d="M${plotLeft},${toY(reserve.value)} L${right},${toY(reserve.value)}" stroke="${warning}" stroke-width="1.5" fill="none"/>`,
       resetRule === ""
         ? ""
-        : `<path d="${resetRule}" stroke="${GLOBAL_RESET_COLOR}" stroke-opacity="0.5" stroke-width="1.2" fill="none"/>`,
+        : `<path d="${resetRule}" stroke="${globalResetColor}" stroke-opacity="0.5" stroke-width="1.2" fill="none"/>`,
       `<path d="${chart.historyLine}" stroke="${color}" stroke-width="2" stroke-linejoin="round" fill="none"/>`,
       `<path d="${dashes}" stroke="${color}" stroke-width="2" fill="none"/>`,
       resetDashes === ""
         ? ""
-        : `<path d="${resetDashes}" stroke="${GLOBAL_RESET_COLOR}" stroke-width="2" fill="none"/>`,
+        : `<path d="${resetDashes}" stroke="${globalResetColor}" stroke-width="2" fill="none"/>`,
       ...chart.resetMarkers.map(
         ({ x, y }) =>
           `<circle cx="${x}" cy="${y}" r="3.2" fill="${surface}" stroke="${color}" stroke-width="1.8"/>`,
       ),
       globalResetMarker === null
         ? ""
-        : `<circle cx="${globalResetMarker.x}" cy="${globalResetMarker.yAfterReset}" r="3.2" fill="${surface}" stroke="${GLOBAL_RESET_COLOR}" stroke-width="1.8"/>`,
+        : `<circle cx="${globalResetMarker.x}" cy="${globalResetMarker.yAfterReset}" r="3.2" fill="${surface}" stroke="${globalResetColor}" stroke-width="1.8"/>`,
       depletion === null
         ? ""
         : `<circle cx="${depletion.x}" cy="${depletion.y}" r="4" fill="${surface}" stroke="${danger}" stroke-width="2"/>`,
@@ -169,6 +172,7 @@ export function QuotaForecastChart(props: {
     chart,
     color,
     danger,
+    globalResetColor,
     grid,
     nowRule,
     plotLeft,
@@ -182,17 +186,21 @@ export function QuotaForecastChart(props: {
   ]);
 
   // An ImageLoader blanks the view while it loads, so each redraw is decoded before it is shown.
-  const [image, setImage] = useState<LoadedImage>();
+  const [rendered, setRendered] = useState<{
+    readonly image: LoadedImage;
+    readonly surface: string;
+  }>();
   useEffect(() => {
     let latest = true;
     const load = () => rasterizeSvg(svg, Math.max(width, HEIGHT) * 3);
     void new ImageLoader(load, { allowCaching: false }).loadImage().then((loaded) => {
-      if (latest) setImage(loaded);
+      if (latest) setRendered({ image: loaded, surface });
     });
     return () => {
       latest = false;
     };
-  }, [svg, width]);
+  }, [surface, svg, width]);
+  const image = rendered?.surface === surface ? rendered.image : undefined;
 
   const scrubbed =
     scrubStep < 0 ? null : chart.sampleAt(plotLeft + ((scrubStep + 0.5) / SCRUB_STEPS) * plotWidth);
@@ -220,7 +228,7 @@ export function QuotaForecastChart(props: {
             </View>
             {chart.globalResetMarker === null ? null : (
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <LegendKey color={GLOBAL_RESET_COLOR} dashed />
+                <LegendKey color={globalResetColor} dashed />
                 <Text fontSize={12} color={theme.secondary}>
                   Official reset
                 </Text>
@@ -237,7 +245,7 @@ export function QuotaForecastChart(props: {
                 <Text
                   fontSize={13}
                   fontWeight="medium"
-                  color={GLOBAL_RESET_COLOR}
+                  color={globalResetTextColor}
                   numberOfLines={1}
                 >
                   {`w/ reset ${view.formatRemaining(scrubbed.globalResetRemaining)}`}
@@ -342,7 +350,7 @@ export function QuotaForecastChart(props: {
                   width: DOT_SIZE,
                   height: DOT_SIZE,
                 }}
-                style={{ background: GLOBAL_RESET_COLOR, cornerRadius: DOT_SIZE / 2 }}
+                style={{ background: globalResetColor, cornerRadius: DOT_SIZE / 2 }}
               />
             )}
           </>
