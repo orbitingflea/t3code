@@ -26,6 +26,7 @@ import { BackgroundJobPendingWork } from "./BackgroundJobPendingWork.ts";
 import {
   BackgroundJobNotFoundError,
   BackgroundJobService,
+  layer as backgroundJobServiceOnlyLayer,
   layerWithPendingWork as backgroundJobServiceLayer,
 } from "./BackgroundJobService.ts";
 import {
@@ -311,9 +312,10 @@ it.effect("deletes job folders delivered more than seven days ago", () =>
       const nowMs = yield* Clock.currentTimeMillis;
       const daysAgo = (days: number) =>
         DateTime.formatIso(DateTime.makeUnsafe(nowMs - days * 86_400_000));
-      for (const [id, deliveredAt] of [
-        ["job_old", daysAgo(8)],
-        ["job_recent", daysAgo(1)],
+      for (const [id, deliveredAt, foregroundLog] of [
+        ["job_old", daysAgo(8), false],
+        ["job_fg_old", daysAgo(2), true],
+        ["job_recent", daysAgo(1), false],
       ] as const) {
         yield* fileSystem.makeDirectory(path.join(stateDir, JOBS_DIR_NAME, id), {
           recursive: true,
@@ -323,6 +325,7 @@ it.effect("deletes job folders delivered more than seven days ago", () =>
           threadId,
           command: "true",
           cwd: dir,
+          ...(foregroundLog ? { foregroundLog: true } : {}),
           startedAt: deliveredAt,
           exitCode: 0,
           finishedAt: deliveredAt,
@@ -335,6 +338,7 @@ it.effect("deletes job folders delivered more than seven days ago", () =>
         const listed = yield* service.list(threadId);
         expect(listed.map((job) => job.id)).toEqual(["job_recent"]);
         expect(yield* fileSystem.exists(store.jobPaths("job_old")!.dir)).toBe(false);
+        expect(yield* fileSystem.exists(store.jobPaths("job_fg_old")!.dir)).toBe(false);
         expect(yield* fileSystem.exists(store.jobPaths("job_recent")!.dir)).toBe(true);
         yield* TestClock.adjust("6 days");
         yield* service.inspectPending();
@@ -1240,7 +1244,8 @@ it.effect(
           deliveredAt: isoAt(-60_000),
         });
         expect(overflow.overflowed).toBe(true);
-        expect(idx.collectExpired(baseMs)).toEqual(["job_fg_old"]);
+        // Overflow evicts oldest-settled jobs first so a freshly returned foreground log stays readable.
+        expect(idx.collectExpired(baseMs)).toEqual(["job_bg_recent"]);
 
         const fgExpiredIso = isoAt(-25 * 3_600_000);
         const bgKeptIso = isoAt(-25 * 3_600_000);
@@ -1288,10 +1293,10 @@ it.effect(
         yield* Effect.gen(function* () {
           const service = yield* BackgroundJobService;
           expect(yield* fs.exists(store.jobPaths("job_fg_expired")!.dir)).toBe(false);
-          expect(yield* fs.exists(store.jobPaths("job_bg_25h")!.dir)).toBe(true);
+          expect(yield* fs.exists(store.jobPaths("job_bg_25h")!.dir)).toBe(false);
           expect(yield* fs.exists(store.jobPaths("job_cap_0000")!.dir)).toBe(false);
-          expect(yield* fs.exists(store.jobPaths("job_cap_0005")!.dir)).toBe(false);
-          expect(yield* fs.exists(store.jobPaths("job_cap_0006")!.dir)).toBe(true);
+          expect(yield* fs.exists(store.jobPaths("job_cap_0004")!.dir)).toBe(false);
+          expect(yield* fs.exists(store.jobPaths("job_cap_0005")!.dir)).toBe(true);
           expect(yield* fs.exists(orphanDir)).toBe(true);
 
           const remaining = yield* store.listIds();
@@ -1331,9 +1336,23 @@ it.effect("retries disk-scan pruning when initial removal of an expired job dire
       });
 
       let removeAttempts = 0;
+      let failReadDir = false;
       const flakyLayer = backgroundJobServiceLayer.pipe(
         Layer.updateService(FileSystem.FileSystem, (fileSystem) => ({
           ...fileSystem,
+          readDirectory: (target, options) => {
+            if (failReadDir) {
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Busy",
+                  module: "FileSystem",
+                  method: "readDirectory",
+                  pathOrDescriptor: target,
+                }),
+              );
+            }
+            return fileSystem.readDirectory(target, options);
+          },
           remove: (target, options) => {
             if (target === paths.dir && removeAttempts === 0) {
               removeAttempts += 1;
@@ -1364,6 +1383,11 @@ it.effect("retries disk-scan pruning when initial removal of an expired job dire
         yield* service.inspectPending();
         expect(removeAttempts).toBe(2);
         expect(yield* fs.exists(paths.dir)).toBe(false);
+
+        failReadDir = true;
+        yield* TestClock.adjust("1 hour");
+        yield* service.inspectPending();
+        expect(yield* service.nextSweepDelayMs(false)).toBe(60 * 60 * 1000);
       }).pipe(Effect.provide(flakyLayer));
     }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
   ),
@@ -1376,10 +1400,29 @@ it.live("concurrent disk scan during spawn does not mark a newly published job m
       const logCreated = yield* Deferred.make<void>();
       const releasePublish = yield* Deferred.make<void>();
       let triggered = false;
+      let dirScans = 0;
 
-      const racingLayer = backgroundJobServiceLayer.pipe(
+      const idx = makeBackgroundJobIndex();
+      idx.markUnreadable("job_unreadable_publish");
+      expect(idx.isKnown("job_unreadable_publish")).toBe(true);
+      expect(idx.hasRecord("job_unreadable_publish")).toBe(false);
+      idx.upsert({
+        id: "job_unreadable_publish",
+        threadId,
+        command: "sleep 30",
+        cwd: dir,
+        startedAt: "2026-12-20T00:00:00.000Z",
+      });
+      expect(idx.hasRecord("job_unreadable_publish")).toBe(true);
+      expect(idx.pendingWork.forThread(threadId)).toHaveLength(1);
+
+      const racingLayer = backgroundJobServiceOnlyLayer.pipe(
         Layer.updateService(FileSystem.FileSystem, (fileSystem) => ({
           ...fileSystem,
+          readDirectory: (target, options) => {
+            dirScans += 1;
+            return fileSystem.readDirectory(target, options);
+          },
           writeFileString: (target, data, options) => {
             if (!triggered && target.endsWith(`/${JOB_LOG_FILE}`)) {
               triggered = true;
@@ -1411,7 +1454,6 @@ it.live("concurrent disk scan during spawn does not mark a newly published job m
 
       yield* Effect.gen(function* () {
         const jobs = yield* BackgroundJobService;
-        const pendingWork = yield* BackgroundJobPendingWork;
 
         const starting = yield* Effect.forkChild(
           jobs.start({
@@ -1424,18 +1466,12 @@ it.live("concurrent disk scan during spawn does not mark a newly published job m
         );
         yield* Deferred.await(logCreated);
         yield* jobs.inspectPending();
+        expect(dirScans).toBeGreaterThanOrEqual(1);
         yield* Deferred.succeed(releasePublish, undefined);
 
         const started = yield* Fiber.join(starting);
-        expect(pendingWork.forThread(threadId)).toEqual([
-          {
-            taskId: `background-job:${started.id}`,
-            kind: "command",
-            awaited: true,
-            description: "raced-job",
-          },
-        ]);
         expect(yield* jobs.isPending(started.id)).toBe(true);
+        expect((yield* jobs.list(threadId)).map((job) => job.id)).toEqual([started.id]);
         yield* jobs.stop({ threadId, id: started.id });
       }).pipe(Effect.provide(racingLayer));
     }),

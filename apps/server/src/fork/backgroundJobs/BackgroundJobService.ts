@@ -471,7 +471,10 @@ const makeWithPendingWork = Effect.gen(function* () {
     pruneOnDisk: boolean,
   ): Effect.fn.Return<ReadonlySet<string> | undefined> {
     const ids = yield* store.listIds().pipe(Effect.option);
-    if (Option.isNone(ids)) return undefined;
+    if (Option.isNone(ids)) {
+      if (!isInitial) nextHistoryScan = nowMs + HISTORY_SCAN_INTERVAL_MS;
+      return undefined;
+    }
     const idSet = new Set(ids.value);
     for (const id of orphanSeenAt.keys()) {
       if (!idSet.has(id) || index.isKnown(id) || activeSpawnIds.has(id)) {
@@ -533,6 +536,17 @@ const makeWithPendingWork = Effect.gen(function* () {
           (id) =>
             Effect.gen(function* () {
               if (activeSpawnIds.has(id) || index.isKnown(id)) return;
+              const rechecked = yield* store.readRecord(id).pipe(Effect.option);
+              if (activeSpawnIds.has(id) || index.isKnown(id)) return;
+              if (Option.isNone(rechecked)) {
+                index.markUnreadable(id);
+                return;
+              }
+              if (rechecked.value !== undefined) {
+                orphanSeenAt.delete(id);
+                upsertAndWake(rechecked.value, false);
+                return;
+              }
               if (yield* removeJobDir(id)) orphanSeenAt.delete(id);
             }),
           { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
@@ -543,7 +557,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     if (isInitial) {
       hydrated = true;
       if (pruneOnDisk) lastPruneAtMs = nowMs;
-      else if (index.nextExpiryAtMs() !== undefined || index.hasOverflow()) signalWake();
+      else if (index.nextExpiryAtMs() !== undefined) signalWake();
     }
     return failedExpiredIds;
   });
@@ -631,9 +645,13 @@ const makeWithPendingWork = Effect.gen(function* () {
           if (loaded.value) {
             if (isExpiredRecord(loaded.value, nowMs)) {
               const removed = yield* removeJobDir(id);
-              if (!removed) upsertAndWake(loaded.value, false);
+              if (!removed) {
+                const { overflowed } = index.upsert(loaded.value);
+                if (overflowed) signalWake();
+              }
             } else {
-              upsertAndWake(loaded.value, false);
+              const { overflowed } = index.upsert(loaded.value);
+              if (overflowed) signalWake();
             }
           }
           continue;
