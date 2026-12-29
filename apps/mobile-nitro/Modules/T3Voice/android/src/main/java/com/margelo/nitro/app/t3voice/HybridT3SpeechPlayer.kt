@@ -183,15 +183,17 @@ class HybridT3SpeechPlayer : HybridT3SpeechPlayerSpec() {
         settle(IllegalStateException("The device has no speech engine."))
         return
       }
-      val selectedVoice =
+      val voiceApplied =
         if (voice.isNotEmpty()) {
-          runCatching { tts.voices?.firstOrNull { it.name == voice } }.getOrNull()
+          val selectedVoice =
+            runCatching {
+              tts.voices?.firstOrNull { it.name == voice && !it.isNetworkConnectionRequired }
+            }.getOrNull()
+          selectedVoice != null && tts.setVoice(selectedVoice) == TextToSpeech.SUCCESS
         } else {
-          null
+          false
         }
-      if (selectedVoice != null) {
-        tts.voice = selectedVoice
-      } else if (language.isNotEmpty()) {
+      if (!voiceApplied && language.isNotEmpty()) {
         tts.language = Locale.forLanguageTag(language)
       }
       val file = runCatching { File.createTempFile("reply-", ".wav", context.cacheDir) }

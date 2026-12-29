@@ -93,17 +93,16 @@ export function createLiveMicrophone(
     }
     await liveMicrophoneSettled();
     signal.throwIfAborted();
-    const microphone = await selectMicrophone();
-    if (signal.aborted) {
-      const release = getNativeVoice().releaseRecording();
-      trackLiveMicrophone(release);
-      await release.catch(() => undefined);
-      signal.throwIfAborted();
-    }
-
     const audio = new T3LiveAudio();
-    const opening = audio
-      .start(
+    const opening = (async () => {
+      const microphone = await selectMicrophone();
+      if (signal.aborted) {
+        await getNativeVoice()
+          .releaseRecording()
+          .catch(() => undefined);
+        return;
+      }
+      await audio.start(
         {
           call: mode === "spoken",
           ...microphone,
@@ -118,8 +117,9 @@ export function createLiveMicrophone(
         onInterrupted,
         () =>
           onError({ message: mNow(msg("The microphone stopped. Start again to keep talking.")) }),
-      )
-      .then(() => (signal.aborted ? audio.stop() : undefined));
+      );
+      if (signal.aborted) await audio.stop();
+    })();
     trackLiveMicrophone(opening);
     await opening;
     signal.throwIfAborted();

@@ -111,20 +111,7 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       if (!options.call && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         object : AudioManager.AudioRecordingCallback() {
           override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
-            if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-            val own = configs.firstOrNull { it.clientAudioSessionId == sessionId }
-            val silenced =
-              if (own != null) {
-                own.isClientSilenced
-              } else if (lastSilenced) {
-                configs.any { it.clientAudioSessionId != sessionId }
-              } else {
-                false
-              }
-            if (silenced != lastSilenced) {
-              lastSilenced = silenced
-              onInterrupted.callAndForget(silenced)
-            }
+            handleRecordingConfigs(configs)
           }
         }
       } else {
@@ -132,16 +119,36 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       }
     private val thread = Thread({ read() }, "t3-live-audio")
 
-    fun start() {
-      if (!record()) {
-        close()
-        throw IllegalStateException("Could not start the microphone")
+    private fun handleRecordingConfigs(configs: List<AudioRecordingConfiguration>) {
+      if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+      val own = configs.firstOrNull { it.clientAudioSessionId == sessionId }
+      val silenced =
+        if (own != null) {
+          own.isClientSilenced
+        } else if (lastSilenced) {
+          configs.any { it.clientAudioSessionId != sessionId && !it.isClientSilenced }
+        } else {
+          false
+        }
+      if (silenced != lastSilenced) {
+        lastSilenced = silenced
+        onInterrupted.callAndForget(silenced)
       }
+    }
+
+    fun start() {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         recordingCallback?.let {
           manager.registerAudioRecordingCallback(it, main)
           recordingCallbackRegistered = true
         }
+      }
+      if (!record()) {
+        close()
+        throw IllegalStateException("Could not start the microphone")
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && recordingCallback != null) {
+        handleRecordingConfigs(manager.activeRecordingConfigurations)
       }
       if (options.call) ActiveCallAudio.sessionId = sessionId
       thread.start()
