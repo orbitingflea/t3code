@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   createQuotaForecastQueries,
   type QuotaForecastBudgets,
@@ -13,12 +12,10 @@ import {
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  GetQuotaForecastHistoryResult,
   GetQuotaGlobalResetsResult,
   QuotaGlobalResetPrediction,
 } from "@t3tools/contracts/fork/quotaForecast";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
-import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -66,13 +63,14 @@ const queries = createQuotaForecastQueries(
   environmentPresentations.presentationsWithProvidersAtom,
 );
 
-const NO_HISTORY_ATOM = Atom.make(AsyncResult.initial<GetQuotaForecastHistoryResult, never>());
 const NO_GLOBAL_RESETS_ATOM = Atom.make(AsyncResult.initial<GetQuotaGlobalResetsResult, never>());
 const EMPTY_BUDGETS_ATOM = Atom.make<QuotaForecastBudgets>({
   envIds: [],
   budgets: [],
   loading: false,
 });
+const EMPTY_ENV_IDS: ReadonlySet<EnvironmentId> = new Set();
+const EMPTY_ENV_IDS_ATOM = Atom.make(EMPTY_ENV_IDS);
 
 const authorizedDiagnosticsEnvAtom = Atom.family((envKey: string) =>
   Atom.make((get): EnvironmentId | null => {
@@ -86,34 +84,43 @@ const authorizedDiagnosticsEnvAtom = Atom.family((envKey: string) =>
   }).pipe(Atom.withLabel(`nitro:quota-forecast:authorized-env:${envKey}`)),
 );
 
-export function useQuotaForecastHistory(
-  environmentId: EnvironmentId | null,
+const authorizedBudgetEnvIdsAtom = Atom.family((selectionKey: string | null) => {
+  const selected =
+    selectionKey === null
+      ? null
+      : new Set(JSON.parse(selectionKey) as ReadonlyArray<EnvironmentId>);
+  return Atom.make((get): ReadonlySet<EnvironmentId> => {
+    const presentations = get(environmentPresentations.presentationsWithProvidersAtom);
+    const allowed = new Set<EnvironmentId>();
+    for (const id of selected ?? presentations.keys()) {
+      if (sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthDiagnosticsReadScope)) {
+        allowed.add(id);
+      }
+    }
+    return allowed;
+  }).pipe(Atom.withLabel(`nitro:quota-forecast:authorized-budget-envs:${selectionKey ?? "all"}`));
+});
+
+export function useQuotaForecastHistories(
+  environmentIds: ReadonlyArray<EnvironmentId>,
   input: QuotaForecastHistoryQueryKey,
-): {
-  readonly data: GetQuotaForecastHistoryResult | null;
-  readonly error: string | null;
-} {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const result = useAtomValue(
-    environmentId === null
-      ? NO_HISTORY_ATOM
-      : queries.historyAtom(presentations, environmentId, input),
-  );
-  return {
-    data: AsyncResult.getOrElse(result, () => null),
-    error:
-      result._tag === "Failure"
-        ? (errorDisplayMessage(Cause.squash(result.cause)) ?? "The environment request failed.")
-        : null,
-  };
+) {
+  return useAtomValue(queries.historiesAtom(environmentIds, input));
 }
 
 export function useQuotaForecastBudgets(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   enabled: boolean,
 ): QuotaForecastBudgets {
+  const selectionKey =
+    selectedEnvironmentIds === null ? null : JSON.stringify([...selectedEnvironmentIds].sort());
+  const authorizedEnvIds = useAtomValue(
+    enabled ? authorizedBudgetEnvIdsAtom(selectionKey) : EMPTY_ENV_IDS_ATOM,
+  );
   return useAtomValue(
-    enabled ? queries.budgetsAtomFor(selectedEnvironmentIds) : EMPTY_BUDGETS_ATOM,
+    enabled && authorizedEnvIds.size > 0
+      ? queries.budgetsAtomFor(authorizedEnvIds)
+      : EMPTY_BUDGETS_ATOM,
   );
 }
 
@@ -137,6 +144,7 @@ export function refreshQuotaForecast(
     environmentPresentations.presentationsWithProvidersAtom,
   );
   const selected = selectPresentations(presentations, selectedEnvironmentIds);
+  const authorizedBudgetEnvIds = new Set<EnvironmentId>();
   for (const [environmentId, presentation] of selected) {
     const hasPool =
       (presentation.serverConfig?.usageLimitSources?.some((s) => s.kind === "pool") ?? false) ||
@@ -146,8 +154,13 @@ export function refreshQuotaForecast(
     if (hasPool && presentation.connection.phase === "connected") {
       appAtomRegistry.set(queries.refreshHistoryAtom, { presentations, environmentId });
     }
+    if (readEnvironmentScope(environmentId, AuthDiagnosticsReadScope)) {
+      authorizedBudgetEnvIds.add(environmentId);
+    }
   }
-  appAtomRegistry.set(queries.refreshBudgetsAtom, selectedEnvironmentIds);
+  if (authorizedBudgetEnvIds.size > 0) {
+    appAtomRegistry.set(queries.refreshBudgetsAtom, authorizedBudgetEnvIds);
+  }
   const hasGlobalResetProvider = collectLimitAccounts(selected).some(
     (account) => account.driver === "claudeAgent" || account.driver === "codex",
   );

@@ -8,14 +8,12 @@ import type {
   QuotaGlobalResetProvider,
 } from "@t3tools/contracts/fork/quotaForecast";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
 import {
   antigravityWindowGroup,
-  collectLimitAccounts,
-  collectLimitPools,
+  type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
-  type LimitPresentations,
   resolvePoolWindowWeights,
 } from "@t3tools/shared/usageLimits";
 import { interpolateTimelineAt } from "./quotaForecastChart.ts";
@@ -75,7 +73,7 @@ export const FORECAST_PROVIDERS: ReadonlyArray<{
   { id: "agy", driver: ProviderDriverKind.make("antigravity"), label: "Antigravity" },
 ];
 
-interface LiveForecastAccount {
+export interface LiveForecastAccount {
   readonly id: string;
   readonly label: string;
   readonly plan: string | undefined;
@@ -202,17 +200,12 @@ function poolWindowsForForecast(
 }
 
 export function extractLiveForecastAccounts(
-  presentations: LimitPresentations,
+  pool: LimitPool | undefined,
   provider: QuotaForecastProvider,
   windowKind: ForecastWindowKind,
   family: string | undefined,
   nowMs: number,
 ): ReadonlyArray<LiveForecastAccount> {
-  const entry = FORECAST_PROVIDERS.find((item) => item.id === provider);
-  if (!entry) return [];
-  const pool = collectLimitPools(collectLimitAccounts(presentations), nowMs).find(
-    (item) => item.driver === entry.driver,
-  );
   if (!pool) return [];
   const seen = new Set<string>();
   const rows: LiveForecastAccount[] = [];
@@ -263,11 +256,11 @@ export function extractLiveForecastAccounts(
 }
 
 export function discoverAntigravityFamilies(
-  presentations: LimitPresentations,
+  accounts: ReadonlyArray<LimitAccount>,
   historySources: ReadonlyArray<QuotaForecastHistorySource>,
 ): ReadonlyArray<AntigravityFamilyOption> {
   const keys = new Set<string>();
-  for (const account of collectLimitAccounts(presentations)) {
+  for (const account of accounts) {
     if (account.driver !== "antigravity" || account.limits.unavailable) continue;
     for (const win of account.limits.windows) {
       if (win.kind !== "session" && win.kind !== "weekly") continue;
@@ -292,10 +285,11 @@ export function discoverAntigravityFamilies(
 }
 
 export function mergeHistoryPoints(
-  sources: ReadonlyArray<QuotaForecastHistorySource>,
+  sources: ReadonlyArray<QuotaForecastHistorySource & { readonly scopeKey?: string }>,
 ): ReadonlyArray<QuotaForecastHistoryPoint> {
   const byTs = new Map<number, Map<string, QuotaForecastHistoryPoint["accounts"][number]>>();
   for (const source of sources) {
+    const prefix = source.scopeKey ?? source.sourceId;
     for (const point of source.points) {
       if (!Number.isFinite(point.ts)) continue;
       const bucketTs = Math.round(point.ts);
@@ -305,7 +299,7 @@ export function mergeHistoryPoints(
         byTs.set(bucketTs, accountsMap);
       }
       for (const acct of point.accounts) {
-        const key = `${source.sourceId}:${acct.id}`;
+        const key = `${prefix}:${acct.id}`;
         accountsMap.set(key, { ...acct, id: key });
       }
     }
@@ -319,7 +313,7 @@ export function mergeHistoryPoints(
 }
 
 export function collectHistoryWeights(
-  sources: UsageLimitSourceSnapshots,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot & { readonly scopeKey?: string }>,
   windowKind: ForecastWindowKind,
 ): ReadonlyMap<string, number> {
   const kind = windowKind === "fiveHour" ? "session" : "weekly";
@@ -328,12 +322,13 @@ export function collectHistoryWeights(
     ServerProvider["driver"],
     Array<{
       readonly key: string;
-      readonly account: UsageLimitSourceSnapshots[number]["accounts"][number];
+      readonly account: UsageLimitSourceSnapshot["accounts"][number];
     }>
   >();
   for (const source of sources) {
+    const prefix = source.scopeKey ?? source.id;
     for (const account of source.accounts) {
-      const key = `${source.id}:${account.id}`;
+      const key = `${prefix}:${account.id}`;
       const hasWindow =
         !account.usageLimits?.unavailable &&
         (account.usageLimits?.windows.some(
@@ -402,19 +397,20 @@ function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): {
   if (samples.length < 2) return { rate: 0, measured: false };
   let totalConsumed = 0;
   let totalWeightHours = 0;
+  const prevByAccount = new Map<
+    string,
+    { readonly tsMs: number; readonly reading: HistoryAccountReading }
+  >();
 
-  for (let i = 1; i < samples.length; i += 1) {
-    const prev = samples[i - 1]!;
-    const curr = samples[i]!;
-    const dtHours = (curr.tsMs - prev.tsMs) / HOUR_MS;
-    if (dtHours <= 0 || dtHours > 6) continue;
+  for (const sample of samples) {
+    for (const [id, currWin] of sample.accounts) {
+      const prev = prevByAccount.get(id);
+      prevByAccount.set(id, { tsMs: sample.tsMs, reading: currWin });
+      if (!prev) continue;
+      const dtHours = (sample.tsMs - prev.tsMs) / HOUR_MS;
+      if (dtHours <= 0 || dtHours > 6) continue;
 
-    let overlapWeight = 0;
-    for (const [id, currWin] of curr.accounts) {
-      const prevWin = prev.accounts.get(id);
-      if (!prevWin) continue;
-      overlapWeight += currWin.weight;
-
+      const prevWin = prev.reading;
       const resetAdvanced =
         currWin.resetsAtMs !== null &&
         prevWin.resetsAtMs !== null &&
@@ -427,9 +423,8 @@ function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): {
       } else if (currWin.usedFraction > prevWin.usedFraction) {
         totalConsumed += currWin.weight * (currWin.usedFraction - prevWin.usedFraction);
       }
+      totalWeightHours += currWin.weight * dtHours;
     }
-
-    totalWeightHours += overlapWeight * dtHours;
   }
 
   if (totalWeightHours <= 0) return { rate: 0, measured: false };
@@ -518,37 +513,50 @@ export function buildForecastSeries(input: {
   const endMs = nowMs + horizonMs;
 
   const samples: HistorySample[] = [];
+  const historyTimeline: ForecastTimelinePoint[] = [];
+  const latest = new Map<
+    string,
+    { readonly tsMs: number; readonly reading: HistoryAccountReading }
+  >();
   for (const point of historyPoints) {
     const tsMs = point.ts * 1000;
     if (!Number.isFinite(tsMs) || tsMs < startMs || tsMs > nowMs + 60_000) continue;
+    const sampleTsMs = Math.min(tsMs, nowMs);
     const map = new Map<string, HistoryAccountReading>();
     for (const acct of point.accounts) {
-      if (acct.provider !== provider || acct.disabled) continue;
-      if (acct.health === "error" || acct.health === "needs_login") continue;
+      if (acct.provider !== provider) continue;
+      if (acct.disabled || acct.health === "error" || acct.health === "needs_login") {
+        latest.delete(acct.id);
+        continue;
+      }
       const win = historyWindowForAccount(acct, windowKind, family);
       if (!win) continue;
       const expired = win.resetsAtMs !== null && win.resetsAtMs <= tsMs;
-      map.set(acct.id, {
+      const reading: HistoryAccountReading = {
         weight: positiveWeight(historyWeights.get(acct.id)),
         usedFraction: win.usedFraction,
         resetsAtMs: expired ? null : win.resetsAtMs,
-      });
+      };
+      map.set(acct.id, reading);
+      latest.set(acct.id, { tsMs: sampleTsMs, reading });
     }
     if (map.size > 0) {
-      samples.push({ tsMs: Math.min(tsMs, nowMs), accounts: map });
+      samples.push({ tsMs: sampleTsMs, accounts: map });
+      for (const [id, entry] of latest) {
+        if (sampleTsMs - entry.tsMs > 6 * HOUR_MS) latest.delete(id);
+      }
+      historyTimeline.push({
+        tsMs: sampleTsMs,
+        remaining: poolRemainingPct(
+          [...latest.values()].map(({ reading: { weight, usedFraction } }) => ({
+            weight,
+            remaining: 1 - usedFraction,
+          })),
+        ),
+        phase: "history",
+      });
     }
   }
-
-  const historyTimeline: ForecastTimelinePoint[] = samples.map((sample) => ({
-    tsMs: sample.tsMs,
-    remaining: poolRemainingPct(
-      [...sample.accounts.values()].map(({ weight, usedFraction }) => ({
-        weight,
-        remaining: 1 - usedFraction,
-      })),
-    ),
-    phase: "history",
-  }));
 
   const { rate: drainRatePctPerHour, measured: hasMeasuredDrain } =
     computeDrainRatePctPerHour(samples);

@@ -102,6 +102,7 @@ function makeRegistry(
     readonly history: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
     readonly budgets: AsyncResult.AsyncResult<GetQuotaForecastBudgetsResult, unknown>;
     readonly globalResets?: AsyncResult.AsyncResult<GetQuotaGlobalResetsResult, unknown>;
+    readonly permissions?: ReadonlyArray<"orchestration:read" | "diagnostics:read">;
   },
 ) {
   const initialValues = [
@@ -124,7 +125,9 @@ function makeRegistry(
           sessionMethods: [],
           sessionCookieName: TrimmedNonEmptyString.make("t3_session"),
         },
-        scopes: ["diagnostics:read" as const],
+        ...(options.permissions !== undefined
+          ? { permissions: options.permissions }
+          : { scopes: ["diagnostics:read" as const] }),
       }),
     ),
     ...(options.globalResets !== undefined
@@ -497,5 +500,58 @@ describe("MergedUsageLimits", () => {
       { router: false },
     );
     await expect.element(revisit.getByText("Additional limits")).not.toBeInTheDocument();
+  });
+
+  it("hides cached budget cards when the session lacks diagnostics:read permission", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const presentations = makePresentations([
+      makeProvider("claudeAgent", [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 30,
+          resetsAt: "2030-06-18T12:00:00.000Z",
+        },
+      ]),
+    ]);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry(presentations, {
+        history: AsyncResult.success({ now: NOW_MS / 1000, sources: [] }),
+        budgets: AsyncResult.success({
+          now: NOW_MS / 1000,
+          budgets: [
+            {
+              id: "gcp",
+              label: "Secret GCP Billing",
+              currency: "USD",
+              periodLabel: "2030-06 (PT)",
+              periodStartAt: "2030-06-01T07:00:00Z",
+              periodEndAt: "2030-07-01T07:00:00Z",
+              checkedAt: CHECKED_AT,
+              billingEnabled: true,
+              accounts: [{ id: "g1", label: "Private Account", active: true, spent: 24, cap: 130 }],
+              points: [{ ts: NOW_MS / 1000, spent: 24 }],
+            },
+          ],
+        }),
+        permissions: ["orchestration:read"],
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <MergedUsageLimits presentations={presentations} now={NOW_MS} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+
+    await expect.element(screen.getByRole("heading", { name: "Claude" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Secret GCP Billing" }))
+      .not.toBeInTheDocument();
   });
 });

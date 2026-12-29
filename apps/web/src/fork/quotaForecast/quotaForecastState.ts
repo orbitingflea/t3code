@@ -23,23 +23,31 @@ export const quotaForecastHistoryAtom = queries.historyAtom;
 export const quotaForecastBudgetsAtom = queries.environmentBudgetsAtom;
 export const quotaGlobalResetsAtom = queries.globalResetsAtom;
 
-export function useQuotaForecastHistory(
-  environmentId: EnvironmentId | null,
+export function useQuotaForecastHistories(
+  environmentIds: ReadonlyArray<EnvironmentId>,
   input: QuotaForecastHistoryQueryKey,
 ) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  return useEnvironmentQuery(
-    environmentId === null ? null : quotaForecastHistoryAtom(presentations, environmentId, input),
-  );
+  return useAtomValue(queries.historiesAtom(environmentIds, input));
 }
 
 export function useQuotaForecastBudgets(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
 ) {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const candidateIds =
+    selectedEnvironmentIds === null ? [...presentations.keys()] : [...selectedEnvironmentIds];
+  const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIdsKey(candidateIds)));
+  const authorizedEnvIds = new Set<EnvironmentId>();
+  for (let index = 0; index < candidateIds.length; index += 1) {
+    const state = sessionStates[index];
+    if (state && sessionHasScope(state, AuthDiagnosticsReadScope)) {
+      authorizedEnvIds.add(candidateIds[index]!);
+    }
+  }
   const triggerRefresh = useAtomSet(queries.refreshBudgetsAtom);
   return {
-    budgets: useAtomValue(queries.budgetsAtomFor(selectedEnvironmentIds)),
-    refreshBudgets: () => triggerRefresh(selectedEnvironmentIds),
+    budgets: useAtomValue(queries.budgetsAtomFor(authorizedEnvIds)),
+    refreshBudgets: () => triggerRefresh(authorizedEnvIds),
   };
 }
 

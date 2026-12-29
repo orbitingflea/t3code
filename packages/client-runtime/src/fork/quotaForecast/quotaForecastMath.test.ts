@@ -7,7 +7,11 @@ import type {
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import type { LimitPresentations } from "@t3tools/shared/usageLimits";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  type LimitPresentations,
+} from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -523,7 +527,10 @@ describe("quotaForecastMath", () => {
       ],
     });
 
-    const live = extractLiveForecastAccounts(presentations, "codex", "fiveHour", undefined, NOW_MS);
+    const pool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
+      (item) => item.driver === "codex",
+    );
+    const live = extractLiveForecastAccounts(pool, "codex", "fiveHour", undefined, NOW_MS);
     expect(live).toHaveLength(1);
     expect(live[0]).toMatchObject({ usedFraction: 1, resetsAtMs: null });
 
@@ -633,7 +640,10 @@ describe("quotaForecastMath", () => {
       ],
     });
 
-    const live = extractLiveForecastAccounts(presentations, "codex", "fiveHour", undefined, NOW_MS);
+    const pool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
+      (item) => item.driver === "codex",
+    );
+    const live = extractLiveForecastAccounts(pool, "codex", "fiveHour", undefined, NOW_MS);
     expect(live).toHaveLength(1);
     expect(live[0]).toMatchObject({
       usedFraction: 1,

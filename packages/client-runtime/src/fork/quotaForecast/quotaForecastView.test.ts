@@ -1,7 +1,13 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaForecast";
+import type {
+  QuotaForecastBudgetSnapshot,
+  QuotaForecastProvider,
+} from "@t3tools/contracts/fork/quotaForecast";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
@@ -9,11 +15,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
+import type { QuotaForecastHistoryEntry } from "./quotaForecastQueries.ts";
 import {
   buildBudgetLimitsPanelView,
   buildProviderLimitsPanelView,
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
+  FORECAST_PROVIDERS,
   partitionProviderLimitWindows,
+  type QuotaForecastPreferences,
+  selectProviderLimitsQuery,
 } from "./quotaForecastView.ts";
 
 const CHECKED_AT = "2026-12-20T11:59:00.000Z";
@@ -66,17 +76,57 @@ function makePresentation(
   label: string,
   providers: ReadonlyArray<ServerProvider> = [],
   connection: Partial<EnvironmentPresentationWithProviders["connection"]> = {},
+  usageLimitSources: UsageLimitSourceSnapshots = [],
 ): EnvironmentPresentationWithProviders {
   return {
     entry: { target: { _tag: "PrimaryConnectionTarget", label } },
     connection: { phase: "connected", ...connection },
     serverConfig: {
       providers,
-      usageLimitSources: [],
+      usageLimitSources,
       settings: { usageLimitSources: {} },
     },
     refusedRouteIds: [],
   } as unknown as EnvironmentPresentationWithProviders;
+}
+
+function buildPanel(input: {
+  readonly presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
+  readonly providerId: QuotaForecastProvider;
+  readonly preferences?: QuotaForecastPreferences;
+  readonly expanded?: boolean;
+  readonly familyOverride?: string;
+  readonly histories?: ReadonlyArray<QuotaForecastHistoryEntry>;
+  readonly nowMs?: number;
+}) {
+  const {
+    presentations,
+    providerId,
+    preferences = DEFAULT_QUOTA_FORECAST_PREFERENCES,
+    expanded = false,
+    familyOverride,
+    histories = [],
+    nowMs = NOW_MS,
+  } = input;
+  const driver = FORECAST_PROVIDERS.find((item) => item.id === providerId)!.driver;
+  const pool = collectLimitPools(collectLimitAccounts(presentations), nowMs).find(
+    (item) => item.driver === driver,
+  );
+  const query = selectProviderLimitsQuery({
+    presentations,
+    pool,
+    providerId,
+    preferences,
+    expanded,
+    familyOverride,
+    nowMs,
+  });
+  return buildProviderLimitsPanelView({
+    presentations,
+    query,
+    histories,
+    nowMs,
+  });
 }
 
 function makeBudget(id: string, accountLabel: string): QuotaForecastBudgetSnapshot {
@@ -142,14 +192,9 @@ describe("quotaForecastView", () => {
     const sessionOnly = new Map([
       [envId, makePresentation("Local", [makeProvider("claudeAgent", [FIVE_HOUR_WINDOW])])],
     ]);
-    const fallbackPanel = buildProviderLimitsPanelView({
+    const fallbackPanel = buildPanel({
       presentations: sessionOnly,
       providerId: "claude",
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      expanded: false,
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
     });
     expect(fallbackPanel.horizon.label).toBe("5h");
     expect(fallbackPanel.canSwitchWindow).toBe(false);
@@ -172,14 +217,9 @@ describe("quotaForecastView", () => {
       ],
     ]);
     expect(
-      buildProviderLimitsPanelView({
+      buildPanel({
         presentations: codexMonthlyOnly,
         providerId: "codex",
-        preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-        expanded: false,
-        history: null,
-        historyError: null,
-        nowMs: NOW_MS,
       }).view,
     ).toBeNull();
 
@@ -210,14 +250,9 @@ describe("quotaForecastView", () => {
         ]),
       ],
     ]);
-    const weightedPanel = buildProviderLimitsPanelView({
+    const weightedPanel = buildPanel({
       presentations: weightedCodex,
       providerId: "codex",
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      expanded: false,
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
     });
     expect(Math.round(weightedPanel.remainingPct ?? 0)).toBe(95);
 
@@ -242,14 +277,11 @@ describe("quotaForecastView", () => {
         ]),
       ],
     ]);
-    const blockedPanel = buildProviderLimitsPanelView({
+    const blockedPanel = buildPanel({
       presentations: blockedSession,
       providerId: "codex",
       preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, providerHorizons: { codex: "5h" } },
       expanded: true,
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
     });
     expect(blockedPanel.remainingPct).toBe(0);
     expect(blockedPanel.takeaway).toBe("Empty now");
@@ -274,38 +306,40 @@ describe("quotaForecastView", () => {
         ]),
       ],
     ]);
-    const live3pPanel = buildProviderLimitsPanelView({
+    const live3pPanel = buildPanel({
       presentations: agyLive3pOnly,
       providerId: "agy",
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      expanded: false,
-      history: {
-        now: NOW_MS / 1000,
-        sources: [
-          {
-            sourceId: UsageLimitSourceId.make("pool-1"),
-            label: "Pool",
-            truncated: false,
-            points: [
+      histories: [
+        {
+          environmentId: envId,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
               {
-                ts: NOW_MS / 1000 - 3600,
-                accounts: [
+                sourceId: UsageLimitSourceId.make("pool-1"),
+                label: "Pool",
+                truncated: false,
+                points: [
                   {
-                    id: "a1",
-                    provider: "agy",
-                    health: "healthy",
-                    disabled: false,
-                    windows: {},
-                    families: { gemini: { sevenDay: { usedFraction: 0.1 } } },
+                    ts: NOW_MS / 1000 - 3600,
+                    accounts: [
+                      {
+                        id: "a1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { gemini: { sevenDay: { usedFraction: 0.1 } } },
+                      },
+                    ],
                   },
                 ],
               },
             ],
           },
-        ],
-      },
-      historyError: null,
-      nowMs: NOW_MS,
+        },
+      ],
     });
     expect(live3pPanel.family).toBe("3p");
     expect(live3pPanel.view).not.toBeNull();
@@ -390,31 +424,428 @@ describe("quotaForecastView", () => {
         ]),
       ],
     ]);
-    const exactArgon = buildProviderLimitsPanelView({
+    const exactArgon = buildPanel({
       presentations: agyPresentations,
       providerId: "agy",
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      expanded: false,
       familyOverride: "gemini-argon",
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
     });
     expect(exactArgon.family).toBe("gemini-argon");
     expect(exactArgon.remainingPct).toBe(80);
 
-    const missingGemini = buildProviderLimitsPanelView({
+    const missingGemini = buildPanel({
       presentations: agyPresentations,
       providerId: "agy",
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      expanded: false,
       familyOverride: "gemini",
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
     });
     expect(missingGemini.view).toBeNull();
     expect(missingGemini.remainingPct).toBeNull();
-    expect(missingGemini.environmentId).toBeNull();
+    expect(missingGemini.environmentIds).toEqual([]);
+  });
+
+  it("combines history from distinct environment pools and deduplicates shared remote hubs", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const envC = EnvironmentId.make("env-c");
+    const sourceId = UsageLimitSourceId.make("default");
+    const presentations = new Map([
+      [
+        envA,
+        makePresentation("Server A", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Pool A",
+            endpoint: "http://127.0.0.1:8080",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-a",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+      [
+        envB,
+        makePresentation("Server B", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Pool B",
+            endpoint: "http://127.0.0.1:8080",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-b",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+
+    const panel = buildPanel({
+      presentations,
+      providerId: "codex",
+      histories: [
+        {
+          environmentId: envA,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId,
+                label: "Pool A",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "acct-a",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.4 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "acct-a",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.5 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          environmentId: envB,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId,
+                label: "Pool B",
+                truncated: false,
+                points: [
+                  {
+                    // Staggered by 1 minute relative to Pool A.
+                    ts: NOW_MS / 1000 - 3_660,
+                    accounts: [
+                      {
+                        id: "acct-b",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.2 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000 - 60,
+                    accounts: [
+                      {
+                        id: "acct-b",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.5 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(panel.environmentIds).toEqual([envA, envB]);
+    // 10%/h on acct-a and 30%/h on acct-b average to 20%/h across staggered pools.
+    expect(panel.drainSummary).toBe("Using 20.0% per hour · 2 accounts");
+    // Combined history carries forward Pool A (60% left) at t-60s alongside Pool B (50% left) -> 55% left.
+    expect(panel.view?.series.historyPoints.at(-1)?.remaining).toBeCloseTo(50, 1);
+    expect(panel.view?.series.historyPoints.at(-2)?.remaining).toBeCloseTo(55, 1);
+
+    const sharedRemote = new Map([
+      [
+        envA,
+        makePresentation("Server A", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Shared Hub",
+            endpoint: "https://hub.example.com",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-1",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+      [
+        envC,
+        makePresentation("Server C", [], {}, [
+          {
+            id: UsageLimitSourceId.make("mirror"),
+            kind: "pool",
+            label: "Shared Hub Mirror",
+            endpoint: "https://hub.example.com",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-1",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+    const sharedPanel = buildPanel({ presentations: sharedRemote, providerId: "codex" });
+    expect(sharedPanel.environmentIds).toEqual([envA]);
+
+    // A failed empty source on one environment does not block healthy history from another for the same shared hub.
+    const fallbackPresentations = new Map([
+      [
+        envA,
+        makePresentation("Server A", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Shared Hub",
+            endpoint: "https://hub.example.com",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-1",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+      [
+        envC,
+        makePresentation("Server C", [], {}, [
+          {
+            id: UsageLimitSourceId.make("mirror"),
+            kind: "pool",
+            label: "Shared Hub Mirror",
+            endpoint: "https://hub.example.com",
+            checkedAt: CHECKED_AT,
+            accounts: [],
+          },
+          {
+            id: UsageLimitSourceId.make("local-c"),
+            kind: "pool",
+            label: "Local C",
+            checkedAt: CHECKED_AT,
+            accounts: [],
+          },
+        ]),
+      ],
+    ]);
+    const fallbackPanel = buildPanel({
+      presentations: fallbackPresentations,
+      providerId: "codex",
+      histories: [
+        {
+          environmentId: envA,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId,
+                label: "Shared Hub",
+                truncated: false,
+                error: "upstream timeout",
+                points: [],
+              },
+            ],
+          },
+        },
+        {
+          environmentId: envC,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: UsageLimitSourceId.make("mirror"),
+                label: "Shared Hub Mirror",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "acct-1",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.4 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "acct-1",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.5 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(fallbackPanel.drainSummary).toBe("Using 10.0% per hour · 1 account");
+    expect(fallbackPanel.view?.note).toBeNull();
+  });
+
+  it("reports exhausted secondary Antigravity session windows even when weekly quota remains", () => {
+    const envId = EnvironmentId.make("env-1");
+    const agyPresentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("antigravity", [
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini · Weekly",
+              usedPercent: 20,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude & GPT · Weekly",
+              usedPercent: 25,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+            {
+              id: "3p-session",
+              kind: "session",
+              label: "Claude & GPT · Session",
+              usedPercent: 100,
+              resetsAt: "2026-12-20T15:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+
+    const panel = buildPanel({ presentations: agyPresentations, providerId: "agy" });
+    expect(panel.secondaryAlert).toBe("Claude & GPT empty now");
+  });
+
+  it("caps displayed budget reserve to remaining balance and shows refill amounts including due refills", () => {
+    const envId = EnvironmentId.make("env-1");
+    const presentations = new Map([[envId, makePresentation("Local")]]);
+
+    const belowReserve = buildBudgetLimitsPanelView(
+      presentations,
+      {
+        environmentId: envId,
+        budget: {
+          ...makeBudget("gcp", "GCP"),
+          accounts: [{ id: "a1", label: "Main", active: true, spent: 95, cap: 100, reserve: 30 }],
+          points: [{ ts: NOW_MS / 1000, spent: 95 }],
+        },
+      },
+      new Set(),
+      NOW_MS,
+    );
+    expect(belowReserve.headlineValue).toBe("$0");
+    expect(belowReserve.reserveSummary).toBe("$5 balance · $5 reserve");
+    expect(belowReserve.nextResetText).toMatch(/^Resets \+\$95 in /);
+
+    const dueMonthly = buildBudgetLimitsPanelView(
+      presentations,
+      {
+        environmentId: envId,
+        budget: {
+          ...makeBudget("gcp", "GCP"),
+          periodEndAt: "2026-12-20T11:00:00Z",
+          checkedAt: "2026-12-20T11:00:00Z",
+          accounts: [{ id: "a1", label: "Main", active: true, spent: 25, cap: 100 }],
+          points: [{ ts: Date.parse("2026-12-20T11:00:00Z") / 1000, spent: 25 }],
+        },
+      },
+      new Set(),
+      NOW_MS,
+    );
+    expect(dueMonthly.nextResetText).toBe("Resetting +$25...");
+
+    const dueRefill = buildBudgetLimitsPanelView(
+      presentations,
+      {
+        environmentId: envId,
+        budget: {
+          ...makeBudget("gcp", "GCP"),
+          checkedAt: "2026-12-20T10:00:00Z",
+          refills: [
+            { at: "2026-12-20T11:00:00Z", amount: 50, accountId: "a1", accountLabel: "Main" },
+          ],
+          accounts: [{ id: "a1", label: "Main", active: true, spent: 25, cap: 100 }],
+          points: [{ ts: Date.parse("2026-12-20T10:00:00Z") / 1000, spent: 25 }],
+        },
+      },
+      new Set(),
+      NOW_MS,
+    );
+    expect(dueRefill.nextResetText).toBe("Refill +$50 due now");
   });
 });

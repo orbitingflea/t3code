@@ -40,7 +40,7 @@ import {
   quotaForecastPreferencesAtom,
   saveQuotaForecastPreferences,
   useQuotaForecastBudgets,
-  useQuotaForecastHistory,
+  useQuotaForecastHistories,
   useQuotaGlobalResets,
 } from "./quotaForecastState.ts";
 
@@ -136,19 +136,17 @@ function ProviderLimitsCard(props: {
   );
   const query = selectProviderLimitsQuery({
     presentations,
+    pool,
     providerId,
     preferences,
     expanded,
     nowMs,
   });
-  const history = useQuotaForecastHistory(query.environmentId, query.historyInput);
+  const histories = useQuotaForecastHistories(query.environmentIds, query.historyInput);
   const panel = buildProviderLimitsPanelView({
     presentations,
-    providerId,
-    preferences,
-    expanded,
-    history: history.data,
-    historyError: history.error,
+    query,
+    histories,
     globalResets,
     nowMs,
   });
