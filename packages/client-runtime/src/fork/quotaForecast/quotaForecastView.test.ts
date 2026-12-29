@@ -3,13 +3,18 @@ import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaF
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
+import { buildGlobalResetOverlay } from "./quotaForecastMath.ts";
 import {
+  buildProviderLimitsPanelView,
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
+  partitionProviderLimitWindows,
   resolveQuotaForecast,
+  resolveThreadMiniForecastTarget,
   selectQuotaForecast,
 } from "./quotaForecastView.ts";
 
@@ -307,5 +312,201 @@ describe("selectQuotaForecast", () => {
     );
     expect(Number.isFinite(chart.toY(0))).toBe(true);
     expect(chart.sampleAt(100)?.remaining).toBe(0);
+  });
+});
+
+describe("merged limits panel helpers", () => {
+  it("partitions primary 5h/7d windows separately from secondary limits for Claude, Codex, and Antigravity", () => {
+    const envId = EnvironmentId.make("env-1");
+    const claude = makeProvider("claudeAgent", [
+      FIVE_HOUR_WINDOW,
+      WEEKLY_WINDOW,
+      {
+        id: "seven_day_sonnet",
+        kind: "weekly",
+        label: "Sonnet weekly",
+        usedPercent: 10,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "monthly_spend",
+        kind: "monthly",
+        label: "Monthly extra",
+        usedPercent: 40,
+      },
+    ]);
+    const agy = makeProvider("antigravity", [
+      {
+        id: "gemini-session",
+        kind: "session",
+        label: "Gemini · Session",
+        usedPercent: 25,
+        windowDurationMins: 300,
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 35,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "3p-session",
+        kind: "session",
+        label: "Claude & GPT · Session",
+        usedPercent: 50,
+        windowDurationMins: 300,
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Claude & GPT · Weekly",
+        usedPercent: 60,
+        windowDurationMins: 10_080,
+      },
+    ]);
+    const presentations = new Map([[envId, makePresentation("Local", [claude, agy])]]);
+    const pools = collectLimitPools(collectLimitAccounts(presentations), NOW_MS);
+    const claudePool = pools.find((p) => p.driver === "claudeAgent")!;
+    const agyPool = pools.find((p) => p.driver === "antigravity")!;
+
+    const claudeParts = partitionProviderLimitWindows(claudePool);
+    expect(claudeParts.primary.map((w) => w.id)).toEqual(["five_hour", "seven_day"]);
+    expect(claudeParts.secondary.map((w) => w.id)).toEqual(["seven_day_sonnet", "monthly_spend"]);
+
+    const agyParts = partitionProviderLimitWindows(agyPool);
+    expect(agyParts.primary.map((w) => w.id)).toEqual(["gemini-session", "gemini-weekly"]);
+    expect(agyParts.secondary.map((w) => w.id)).toEqual(["3p-session", "3p-weekly"]);
+
+    const agy3pParts = partitionProviderLimitWindows(agyPool, "3p");
+    expect(agy3pParts.primary.map((w) => w.id)).toEqual(["3p-session", "3p-weekly"]);
+    expect(agy3pParts.secondary.map((w) => w.id)).toEqual(["gemini-session", "gemini-weekly"]);
+  });
+
+  it("defaults collapsed panels to 7d/Gemini and attaches global reset projection when enabled", () => {
+    const envId = EnvironmentId.make("env-1");
+    const codex = makeProvider("codex", [FIVE_HOUR_WINDOW, WEEKLY_WINDOW]);
+    const agy = makeProvider("antigravity", [
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 30,
+        windowDurationMins: 10_080,
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Claude & GPT · Weekly",
+        usedPercent: 50,
+        windowDurationMins: 10_080,
+      },
+    ]);
+    const presentations = new Map([[envId, makePresentation("Local", [codex, agy])]]);
+    const prediction = {
+      provider: "codex" as const,
+      kind: "scheduled" as const,
+      predictedAt: "2026-12-22T12:00:00.000Z",
+      resetType: "regular",
+      summary: "Reset tomorrow",
+      sourceUrl: "https://x.com/thsottiaux/status/1",
+      trackerName: "codex-resets.com",
+      trackerUrl: "https://codex-resets.com/",
+    };
+
+    const collapsedCodex = buildProviderLimitsPanelView({
+      presentations,
+      providerId: "codex",
+      expanded: false,
+      preferences: {
+        ...DEFAULT_QUOTA_FORECAST_PREFERENCES,
+        providerHorizons: { codex: "5h" },
+      },
+      history: null,
+      historyError: null,
+      globalResets: [prediction],
+      nowMs: NOW_MS,
+    });
+    expect(collapsedCodex.horizon.label).toBe("7d");
+    expect(collapsedCodex.view?.globalReset?.postResetPoints.length).toBeGreaterThanOrEqual(2);
+
+    const chart = layoutForecastChart(
+      collapsedCodex.view!.series,
+      { left: 40, right: 440, top: 20, bottom: 200 },
+      100,
+      collapsedCodex.view!.globalReset,
+    );
+    expect(chart.globalResetMarker).not.toBeNull();
+    expect(chart.globalResetMarker?.postResetLine).toContain("M");
+    expect(chart.sampleAt(chart.globalResetMarker!.x)?.globalReset?.trackerName).toBe(
+      "codex-resets.com",
+    );
+
+    const disabledCodex = buildProviderLimitsPanelView({
+      presentations,
+      providerId: "codex",
+      expanded: false,
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, globalResetsEnabled: false },
+      history: null,
+      historyError: null,
+      globalResets: [prediction],
+      nowMs: NOW_MS,
+    });
+    expect(disabledCodex.view?.globalReset).toBeNull();
+
+    const collapsedAgy = buildProviderLimitsPanelView({
+      presentations,
+      providerId: "agy",
+      expanded: false,
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, family: "3p" },
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(collapsedAgy.family).toBe("gemini");
+
+    const expandedAgy = buildProviderLimitsPanelView({
+      presentations,
+      providerId: "agy",
+      expanded: true,
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, family: "3p" },
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(expandedAgy.family).toBe("3p");
+
+    expect(
+      buildGlobalResetOverlay(collapsedCodex.view!.series, 2, {
+        ...prediction,
+        resetType: "banked",
+      })?.postResetPoints,
+    ).toEqual([]);
+  });
+
+  it("maps thread providers and models to mini forecast targets", () => {
+    expect(
+      resolveThreadMiniForecastTarget(ProviderDriverKind.make("claudeAgent"), "claude-opus-5-6"),
+    ).toEqual({
+      providerId: "claude",
+    });
+    expect(
+      resolveThreadMiniForecastTarget(ProviderDriverKind.make("codex"), "gpt-6.3-astra"),
+    ).toEqual({
+      providerId: "codex",
+    });
+    expect(
+      resolveThreadMiniForecastTarget(ProviderDriverKind.make("antigravity"), "gemini-4-neon"),
+    ).toEqual({
+      providerId: "agy",
+      family: "gemini",
+    });
+    expect(
+      resolveThreadMiniForecastTarget(ProviderDriverKind.make("antigravity"), "claude-opus-5-5"),
+    ).toEqual({
+      providerId: "agy",
+      family: "3p",
+    });
+    expect(resolveThreadMiniForecastTarget(ProviderDriverKind.make("cursor"), "auto")).toBeNull();
   });
 });

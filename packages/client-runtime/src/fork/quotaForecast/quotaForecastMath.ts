@@ -3,6 +3,9 @@ import type {
   QuotaForecastHistoryPoint,
   QuotaForecastHistorySource,
   QuotaForecastProvider,
+  QuotaGlobalResetKind,
+  QuotaGlobalResetPrediction,
+  QuotaGlobalResetProvider,
 } from "@t3tools/contracts/fork/quotaForecast";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
@@ -16,7 +19,7 @@ import {
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
 
-type ForecastWindowKind = "fiveHour" | "sevenDay";
+export type ForecastWindowKind = "fiveHour" | "sevenDay";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -59,6 +62,7 @@ export const HORIZON_BY_LABEL = {
   "14d": { ...SEVEN_DAY_HORIZON, label: "14d", horizonMs: 14 * DAY_MS },
 } as const;
 
+export type ForecastHorizonLabel = keyof typeof HORIZON_BY_LABEL;
 export const HORIZON_OPTIONS = Object.values(HORIZON_BY_LABEL);
 
 export const FORECAST_PROVIDERS: ReadonlyArray<{
@@ -120,6 +124,18 @@ interface ForecastSeriesResult extends ForecastTimeline {
 export interface AntigravityFamilyOption {
   readonly key: string;
   readonly label: string;
+}
+
+export interface GlobalResetOverlay {
+  readonly provider: QuotaGlobalResetProvider;
+  readonly kind: QuotaGlobalResetKind;
+  readonly predictedAtMs: number;
+  readonly resetType?: string;
+  readonly summary?: string;
+  readonly sourceUrl?: string;
+  readonly trackerName: string;
+  readonly trackerUrl: string;
+  readonly postResetPoints: ReadonlyArray<ForecastTimelinePoint>;
 }
 
 const clamp01 = (value: number) => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0);
@@ -603,6 +619,91 @@ export function buildForecastSeries(input: {
     startMs,
     nowMs,
     endMs,
+  };
+}
+
+export function resolveAntigravityModelFamily(model: string | null | undefined): string {
+  if (!model) return "gemini";
+  const lower = model.trim().toLowerCase();
+  if (lower.includes("claude") || lower.includes("gpt") || lower.startsWith("3p")) {
+    return "3p";
+  }
+  return "gemini";
+}
+
+function interpolateForecastRemaining(
+  points: ReadonlyArray<ForecastTimelinePoint>,
+  targetMs: number,
+): number | null {
+  if (points.length === 0 || !Number.isFinite(targetMs)) return null;
+  const first = points[0]!;
+  if (targetMs <= first.tsMs) return first.remaining;
+  const last = points[points.length - 1]!;
+  if (targetMs >= last.tsMs) return last.remaining;
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    if (curr.tsMs < targetMs) continue;
+    const span = curr.tsMs - prev.tsMs;
+    const ratio = span > 0 ? (targetMs - prev.tsMs) / span : 1;
+    return prev.remaining + (curr.remaining - prev.remaining) * ratio;
+  }
+  return last.remaining;
+}
+
+export function buildGlobalResetOverlay(
+  series: ForecastTimeline,
+  drainRatePctPerHour: number,
+  prediction: QuotaGlobalResetPrediction | null | undefined,
+): GlobalResetOverlay | null {
+  if (!prediction) return null;
+  const predictedAtMs = Date.parse(prediction.predictedAt);
+  if (!Number.isFinite(predictedAtMs) || predictedAtMs <= series.nowMs) return null;
+
+  const postResetPoints: ForecastTimelinePoint[] = [];
+  if (predictedAtMs <= series.endMs && prediction.resetType !== "banked") {
+    const baseRemaining = interpolateForecastRemaining(series.forecastPoints, predictedAtMs);
+    if (baseRemaining !== null) {
+      postResetPoints.push(
+        { tsMs: predictedAtMs, remaining: baseRemaining, phase: "forecast" },
+        { tsMs: predictedAtMs, remaining: 100, phase: "forecast" },
+      );
+      const remainingSpanMs = series.endMs - predictedAtMs;
+      if (remainingSpanMs > 0) {
+        const safeRate =
+          Number.isFinite(drainRatePctPerHour) && drainRatePctPerHour > 0 ? drainRatePctPerHour : 0;
+        if (safeRate > 0) {
+          const drainMsToZero = (100 / safeRate) * HOUR_MS;
+          if (drainMsToZero < remainingSpanMs) {
+            postResetPoints.push(
+              { tsMs: predictedAtMs + drainMsToZero, remaining: 0, phase: "forecast" },
+              { tsMs: series.endMs, remaining: 0, phase: "forecast" },
+            );
+          } else {
+            const endRemaining = Math.max(0, 100 - (safeRate * remainingSpanMs) / HOUR_MS);
+            postResetPoints.push({
+              tsMs: series.endMs,
+              remaining: endRemaining,
+              phase: "forecast",
+            });
+          }
+        } else {
+          postResetPoints.push({ tsMs: series.endMs, remaining: 100, phase: "forecast" });
+        }
+      }
+    }
+  }
+
+  return {
+    provider: prediction.provider,
+    kind: prediction.kind,
+    predictedAtMs,
+    ...(prediction.resetType ? { resetType: prediction.resetType } : {}),
+    ...(prediction.summary ? { summary: prediction.summary } : {}),
+    ...(prediction.sourceUrl ? { sourceUrl: prediction.sourceUrl } : {}),
+    trackerName: prediction.trackerName,
+    trackerUrl: prediction.trackerUrl,
+    postResetPoints,
   };
 }
 

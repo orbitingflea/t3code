@@ -2,8 +2,18 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   GetQuotaForecastHistoryResult,
   QuotaForecastBudgetSnapshot,
+  QuotaForecastProvider,
+  QuotaGlobalResetPrediction,
 } from "@t3tools/contracts/fork/quotaForecast";
-import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import {
+  antigravityWindowGroup,
+  collectLimitAccounts,
+  displayLimitWindows,
+  type LimitPool,
+  type LimitPoolWindow,
+} from "@t3tools/shared/usageLimits";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
@@ -12,21 +22,25 @@ import {
   buildBudgetForecastSeries,
   formatBudgetAmount,
 } from "./quotaBudgetMath.ts";
-import { formatForecastDate } from "./quotaForecastChart.ts";
+import { formatForecastDate, formatForecastWeekdayTime } from "./quotaForecastChart.ts";
 import {
   type AntigravityFamilyOption,
   buildForecastSeries,
+  buildGlobalResetOverlay,
   collectHistoryWeights,
   discoverAntigravityFamilies,
   extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
   FIVE_HOUR_HORIZON,
+  type ForecastHorizonLabel,
   FORECAST_PROVIDERS,
   type ForecastTimeline,
   formatRelativeDuration,
+  type GlobalResetOverlay,
   HORIZON_BY_LABEL,
   HORIZON_OPTIONS,
   mergeHistoryPoints,
+  resolveAntigravityModelFamily,
   SEVEN_DAY_DURATION_MS,
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath.ts";
@@ -34,10 +48,18 @@ import type { QuotaForecastBudgetEntry, QuotaForecastBudgets } from "./quotaFore
 
 type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
 
+const HorizonLabelSchema = Schema.Literals(HORIZON_OPTIONS.map((option) => option.label));
+
+export { FORECAST_PROVIDERS };
+
 export const QuotaForecastPreferences = Schema.Struct({
   provider: Schema.NullOr(Schema.String),
-  horizon: Schema.Literals(HORIZON_OPTIONS.map((option) => option.label)),
+  horizon: HorizonLabelSchema,
   family: Schema.NullOr(Schema.String),
+  globalResetsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  providerHorizons: Schema.Record(Schema.String, HorizonLabelSchema).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 export type QuotaForecastPreferences = typeof QuotaForecastPreferences.Type;
 
@@ -45,6 +67,8 @@ export const DEFAULT_QUOTA_FORECAST_PREFERENCES: QuotaForecastPreferences = {
   provider: null,
   horizon: SEVEN_DAY_HORIZON.label,
   family: null,
+  globalResetsEnabled: true,
+  providerHorizons: {},
 };
 
 const BUDGET_KEY_PREFIX = "budget:";
@@ -85,11 +109,67 @@ export interface QuotaForecastView {
   readonly series: ForecastTimeline;
   readonly yTicks: ReadonlyArray<ForecastAxisMark>;
   readonly reserve: ForecastAxisMark | null;
+  readonly globalReset: GlobalResetOverlay | null;
   readonly formatRemaining: (remaining: number) => string;
   readonly formatGain: (gain: number) => string;
   readonly note: { readonly text: string; readonly tone: ForecastTone } | null;
   readonly accountsTitle: string;
   readonly accounts: ReadonlyArray<ForecastAccountRow>;
+}
+
+export interface ForecastTakeaway {
+  readonly text: string;
+  readonly tone: ForecastTone;
+  readonly needsHistory: boolean;
+}
+
+export interface ProviderLimitsPanelView {
+  readonly provider: (typeof FORECAST_PROVIDERS)[number];
+  readonly horizon: (typeof HORIZON_OPTIONS)[number];
+  readonly horizons: ReadonlyArray<(typeof HORIZON_OPTIONS)[number]>;
+  readonly windowLabel: "weekly" | "5 hours";
+  readonly otherWindowHorizon: ForecastHorizonLabel;
+  readonly historyInput: { readonly lookbackSeconds: number; readonly stepSeconds: number };
+  readonly families: ReadonlyArray<AntigravityFamilyOption>;
+  readonly family: string | undefined;
+  readonly waitingForHistory: boolean;
+  readonly headlineValue: string;
+  readonly headlineDetail: string;
+  readonly takeaway: ForecastTakeaway;
+  readonly hiddenFamilyAlert: string | null;
+  readonly nextReset: { readonly text: string; readonly needsHistory: boolean } | null;
+  readonly view: QuotaForecastView | null;
+}
+
+export interface BudgetLimitsPanelView {
+  readonly key: string;
+  readonly label: string;
+  readonly periodLabel: string | undefined;
+  readonly headlineValue: string;
+  readonly headlineDetail: string;
+  readonly usableNote: string | null;
+  readonly takeaway: ForecastTakeaway;
+  readonly nextReset: { readonly text: string; readonly needsHistory: boolean } | null;
+  readonly view: QuotaForecastView | null;
+}
+
+export interface PartitionedLimitWindows {
+  readonly primary: ReadonlyArray<LimitPoolWindow>;
+  readonly secondary: ReadonlyArray<LimitPoolWindow>;
+}
+
+export interface ThreadMiniForecastTarget {
+  readonly providerId: QuotaForecastProvider;
+  readonly family?: string;
+}
+
+export function connectedServerEnvironment(presentations: Presentations): EnvironmentId | null {
+  for (const [environmentId, presentation] of presentations) {
+    if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
+      return environmentId;
+    }
+  }
+  return null;
 }
 
 function poolEnvironmentPriority(presentation: EnvironmentPresentationWithProviders): number {
@@ -107,7 +187,7 @@ function poolEnvironmentPriority(presentation: EnvironmentPresentationWithProvid
   return hasLivePool ? 3 : 2;
 }
 
-function poolEnvironment(presentations: Presentations): EnvironmentId | null {
+export function poolEnvironment(presentations: Presentations): EnvironmentId | null {
   let best: EnvironmentId | null = null;
   let bestPriority = 0;
   for (const [environmentId, presentation] of presentations) {
@@ -224,13 +304,22 @@ const poolProblem = (history: GetQuotaForecastHistoryResult | null, historyError
 
 function buildPoolForecastView(input: {
   readonly presentations: Presentations;
-  readonly selection: QuotaForecastSelection;
+  readonly selection: Pick<QuotaForecastSelection, "provider" | "horizon" | "environmentId">;
   readonly family: string | undefined;
   readonly history: GetQuotaForecastHistoryResult | null;
   readonly historyError: string | null;
+  readonly globalResetPrediction?: QuotaGlobalResetPrediction | null;
   readonly nowMs: number;
 }): QuotaForecastView | null {
-  const { presentations, selection, family, history, historyError, nowMs } = input;
+  const {
+    presentations,
+    selection,
+    family,
+    history,
+    historyError,
+    globalResetPrediction = null,
+    nowMs,
+  } = input;
   const { provider, horizon, environmentId } = selection;
   const { windowKind } = horizon;
   const sources = history?.sources ?? [];
@@ -261,6 +350,10 @@ function buildPoolForecastView(input: {
   const hasHistory = series.historyPoints.length > 0;
   const problem = poolProblem(history, historyError);
   const showPlans = series.accounts.some((account) => account.plan !== series.accounts[0]?.plan);
+  const globalReset =
+    provider.id === "claude" || provider.id === "codex"
+      ? buildGlobalResetOverlay(series, series.drainRatePctPerHour, globalResetPrediction)
+      : null;
   return {
     label: provider.label,
     warning: null,
@@ -309,6 +402,7 @@ function buildPoolForecastView(input: {
     series,
     yTicks: POOL_Y_TICKS,
     reserve: null,
+    globalReset,
     formatRemaining: (pct) => `${Math.round(pct)}% left`,
     formatGain: (pct) => `+${Math.round(pct)}%`,
     note: problem
@@ -428,6 +522,7 @@ function buildBudgetForecastView(
     yTicks: ticks.map((value) => ({ value, label: money(value, tickDecimals) })),
     reserve:
       totalReserve > 0 ? { value: totalReserve, label: `${money(totalReserve)} reserve` } : null,
+    globalReset: null,
     formatRemaining: (amount) => `${money(amount)} left`,
     formatGain: (amount) => `+${money(amount)}`,
     note: budget.error ? { text: budget.error, tone: "warning" } : null,
@@ -492,12 +587,26 @@ export function resolveQuotaForecast(input: {
   readonly selection: QuotaForecastSelection;
   readonly history: GetQuotaForecastHistoryResult | null;
   readonly historyError: string | null;
+  readonly globalResets?: ReadonlyArray<QuotaGlobalResetPrediction>;
   readonly nowMs: number;
 }) {
-  const { presentations, preferences, selection, history, historyError, nowMs } = input;
+  const {
+    presentations,
+    preferences,
+    selection,
+    history,
+    historyError,
+    globalResets = [],
+    nowMs,
+  } = input;
   const { budget, environmentId, keyToSave } = selection;
   const { families, family } = selectForecastFamily(presentations, preferences, selection, history);
   const familyToSave = preferences.family ?? family ?? null;
+  const globalResetPrediction = pickGlobalResetPrediction(
+    globalResets,
+    selection.provider.id,
+    preferences.globalResetsEnabled,
+  );
   return {
     families,
     family,
@@ -509,7 +618,312 @@ export function resolveQuotaForecast(input: {
       budget === null && environmentId !== null && history === null && historyError === null,
     view: budget
       ? buildBudgetForecastView(budget, nowMs)
-      : buildPoolForecastView({ presentations, selection, family, history, historyError, nowMs }),
+      : buildPoolForecastView({
+          presentations,
+          selection,
+          family,
+          history,
+          historyError,
+          globalResetPrediction,
+          nowMs,
+        }),
     emptyText: forecastEmptyText({ presentations, selection, history, historyError }),
+  };
+}
+
+export function pickGlobalResetPrediction(
+  predictions: ReadonlyArray<QuotaGlobalResetPrediction>,
+  provider: QuotaForecastProvider,
+  enabled: boolean,
+): QuotaGlobalResetPrediction | null {
+  if (!enabled || (provider !== "claude" && provider !== "codex")) return null;
+  return predictions.find((item) => item.provider === provider) ?? null;
+}
+
+export function partitionProviderLimitWindows(
+  pool: LimitPool,
+  activeFamilyKey?: string,
+): PartitionedLimitWindows {
+  const windows = displayLimitWindows(pool);
+  if (pool.driver === "claudeAgent") {
+    const fiveHour =
+      windows.find((w) => w.id === "five_hour") ?? windows.find((w) => w.kind === "session");
+    const sevenDay =
+      windows.find((w) => w.id === "seven_day") ??
+      windows.find((w) => w.kind === "weekly" && !w.id.startsWith("seven_day_"));
+    const primary = [fiveHour, sevenDay].filter((w): w is LimitPoolWindow => w !== undefined);
+    const primarySet = new Set(primary);
+    return { primary, secondary: windows.filter((w) => !primarySet.has(w)) };
+  }
+  if (pool.driver === "codex") {
+    const fiveHour =
+      windows.find((w) => w.id === "primary") ?? windows.find((w) => w.kind === "session");
+    const sevenDay =
+      windows.find((w) => w.id === "secondary") ?? windows.find((w) => w.kind === "weekly");
+    const primary = [fiveHour, sevenDay].filter((w): w is LimitPoolWindow => w !== undefined);
+    const primarySet = new Set(primary);
+    return { primary, secondary: windows.filter((w) => !primarySet.has(w)) };
+  }
+  if (pool.driver === "antigravity") {
+    const byGroup = (groupKey: string) =>
+      windows.filter((w) => antigravityWindowGroup(w).key.toLowerCase() === groupKey);
+    const preferred = activeFamilyKey ? byGroup(activeFamilyKey.toLowerCase()) : [];
+    const gemini = byGroup("gemini");
+    const primaryGroup =
+      preferred.length > 0
+        ? preferred
+        : gemini.length > 0
+          ? gemini
+          : windows[0]
+            ? byGroup(antigravityWindowGroup(windows[0]).key.toLowerCase())
+            : [];
+    const session = primaryGroup.find((w) => w.kind === "session");
+    const weekly = primaryGroup.find((w) => w.kind === "weekly");
+    const primary = [session, weekly].filter((w): w is LimitPoolWindow => w !== undefined);
+    const primarySet = new Set(primary);
+    return { primary, secondary: windows.filter((w) => !primarySet.has(w)) };
+  }
+  return { primary: windows, secondary: [] };
+}
+
+export function resolveThreadMiniForecastTarget(
+  driver: ServerProvider["driver"] | undefined,
+  model: string | null | undefined,
+): ThreadMiniForecastTarget | null {
+  if (driver === "claudeAgent") return { providerId: "claude" };
+  if (driver === "codex") return { providerId: "codex" };
+  if (driver === "antigravity") {
+    return { providerId: "agy", family: resolveAntigravityModelFamily(model) };
+  }
+  return null;
+}
+
+function poolTakeaway(
+  view: QuotaForecastView,
+  horizonLabel: ForecastHorizonLabel,
+  nowMs: number,
+): ForecastTakeaway {
+  const drainStat = view.stats[1];
+  const isIdle = drainStat?.value === "Idle";
+  const depletionAtMs = view.series.firstDepletionAtMs;
+  if (depletionAtMs !== null) {
+    if (depletionAtMs <= nowMs) {
+      return { text: "Empty now", tone: "danger", needsHistory: false };
+    }
+    const deltaMs = depletionAtMs - nowMs;
+    const baseText =
+      deltaMs < 24 * 3_600_000
+        ? `Empty in ${formatRelativeDuration(deltaMs)}`
+        : `Empty ${formatForecastWeekdayTime(depletionAtMs)}`;
+    const resetBeforeDepletion =
+      view.globalReset?.kind === "scheduled" && view.globalReset.predictedAtMs < depletionAtMs;
+    return {
+      text: resetBeforeDepletion ? `${baseText} without reset` : baseText,
+      tone: resetBeforeDepletion ? "warning" : "danger",
+      needsHistory: true,
+    };
+  }
+  if (isIdle) {
+    return { text: "Idle", tone: "muted", needsHistory: true };
+  }
+  const spanLabel =
+    horizonLabel === "7d"
+      ? "Lasts the week"
+      : horizonLabel === "5h"
+        ? "Lasts 5h"
+        : `Lasts ${horizonLabel}`;
+  return { text: spanLabel, tone: "default", needsHistory: true };
+}
+
+export function buildProviderLimitsPanelView(input: {
+  readonly presentations: Presentations;
+  readonly providerId: QuotaForecastProvider;
+  readonly expanded: boolean;
+  readonly preferences: QuotaForecastPreferences;
+  readonly familyOverride?: string | undefined;
+  readonly history: GetQuotaForecastHistoryResult | null;
+  readonly historyError: string | null;
+  readonly globalResets?: ReadonlyArray<QuotaGlobalResetPrediction>;
+  readonly nowMs: number;
+}): ProviderLimitsPanelView {
+  const {
+    presentations,
+    providerId,
+    expanded,
+    preferences,
+    familyOverride,
+    history,
+    historyError,
+    globalResets = [],
+    nowMs,
+  } = input;
+  const provider = FORECAST_PROVIDERS.find((item) => item.id === providerId)!;
+  const environmentId = poolEnvironment(presentations);
+  const families =
+    providerId === "agy" ? discoverAntigravityFamilies(presentations, history?.sources ?? []) : [];
+  const defaultFamily =
+    families.find((item) => item.key === "gemini")?.key ?? families[0]?.key ?? undefined;
+  const family =
+    providerId !== "agy"
+      ? undefined
+      : familyOverride !== undefined
+        ? (families.find((item) => item.key === familyOverride)?.key ?? defaultFamily)
+        : expanded
+          ? (families.find((item) => item.key === preferences.family)?.key ?? defaultFamily)
+          : defaultFamily;
+  const hasWeeklyAccounts =
+    extractLiveForecastAccounts(presentations, providerId, "sevenDay", family, nowMs).length > 0;
+  const hasFiveHourAccounts =
+    !hasWeeklyAccounts &&
+    extractLiveForecastAccounts(presentations, providerId, "fiveHour", family, nowMs).length > 0;
+  const defaultHorizonLabel: ForecastHorizonLabel = hasFiveHourAccounts
+    ? FIVE_HOUR_HORIZON.label
+    : SEVEN_DAY_HORIZON.label;
+  const horizonLabel: ForecastHorizonLabel = expanded
+    ? (preferences.providerHorizons[providerId] ?? defaultHorizonLabel)
+    : defaultHorizonLabel;
+  const horizon = HORIZON_BY_LABEL[horizonLabel];
+
+  const globalResetPrediction = pickGlobalResetPrediction(
+    globalResets,
+    providerId,
+    preferences.globalResetsEnabled,
+  );
+  const view = buildPoolForecastView({
+    presentations,
+    selection: { provider, horizon, environmentId },
+    family,
+    history,
+    historyError,
+    globalResetPrediction,
+    nowMs,
+  });
+  const waitingForHistory = environmentId !== null && history === null && historyError === null;
+  const remainingStat = view?.stats[0];
+  const refillStat = view?.stats[3];
+  const nextReset =
+    refillStat && refillStat.value !== "Full" && refillStat.detail
+      ? {
+          text: `Resets ${refillStat.detail.toLowerCase()}`,
+          needsHistory: refillStat.needsHistory,
+        }
+      : refillStat?.value === "Full"
+        ? { text: "Full", needsHistory: refillStat.needsHistory }
+        : null;
+
+  let hiddenFamilyAlert: string | null = null;
+  if (!expanded && !waitingForHistory && providerId === "agy" && families.length > 1) {
+    for (const candidate of families) {
+      if (candidate.key === family) continue;
+      const otherView = buildPoolForecastView({
+        presentations,
+        selection: { provider, horizon, environmentId },
+        family: candidate.key,
+        history,
+        historyError,
+        globalResetPrediction: null,
+        nowMs,
+      });
+      const otherDepletion = otherView?.series.firstDepletionAtMs ?? null;
+      if (otherDepletion !== null) {
+        const when =
+          otherDepletion <= nowMs
+            ? "now"
+            : otherDepletion - nowMs < 24 * 3_600_000
+              ? `in ${formatRelativeDuration(otherDepletion - nowMs)}`
+              : formatForecastWeekdayTime(otherDepletion);
+        hiddenFamilyAlert = `${candidate.label} empty ${when}`;
+        break;
+      }
+    }
+  }
+
+  return {
+    provider,
+    horizon,
+    horizons: HORIZON_OPTIONS.filter((item) => item.windowKind === horizon.windowKind),
+    windowLabel: horizon.windowKind === "sevenDay" ? "weekly" : "5 hours",
+    otherWindowHorizon: (horizon.windowKind === "sevenDay" ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON)
+      .label,
+    historyInput: {
+      lookbackSeconds: Math.round(horizon.lookbackMs / 1000),
+      stepSeconds: horizon.stepSeconds,
+    },
+    families,
+    family,
+    waitingForHistory,
+    headlineValue: remainingStat?.value ?? "0%",
+    headlineDetail: remainingStat?.detail ?? "",
+    takeaway: view
+      ? poolTakeaway(view, horizon.label, nowMs)
+      : { text: "", tone: "muted", needsHistory: false },
+    hiddenFamilyAlert,
+    nextReset,
+    view,
+  };
+}
+
+export function buildBudgetLimitsPanelView(input: {
+  readonly entry: QuotaForecastBudgetEntry;
+  readonly label: string;
+  readonly nowMs: number;
+}): BudgetLimitsPanelView {
+  const { entry, label, nowMs } = input;
+  const view = buildBudgetForecastView(entry.budget, nowMs);
+  const remainingStat = view?.stats[0];
+  const burnStat = view?.stats[1];
+  const depletionStat = view?.stats[2];
+  const refillStat = view?.stats[3];
+  const hasReserve = view?.reserve !== null;
+  let takeaway: ForecastTakeaway = { text: "Idle", tone: "muted", needsHistory: false };
+  if (view) {
+    const depletionAtMs = view.series.firstDepletionAtMs;
+    if (depletionAtMs !== null) {
+      const prefix = hasReserve ? "Reserve" : "Empty";
+      takeaway = {
+        text:
+          depletionAtMs <= nowMs
+            ? `${prefix} reached`
+            : `${prefix} ${formatForecastDate(depletionAtMs)}`,
+        tone: "danger",
+        needsHistory: false,
+      };
+    } else if (burnStat?.value !== "Idle") {
+      const untilPhrase = depletionStat?.detail
+        ? depletionStat.detail.replace(/^Before\s+/i, "until ")
+        : null;
+      takeaway = {
+        text: untilPhrase ? `Lasts ${untilPhrase}` : "On track",
+        tone: "default",
+        needsHistory: false,
+      };
+    }
+  }
+  const nextReset =
+    refillStat && refillStat.value !== "None"
+      ? {
+          text:
+            refillStat.value === "Full"
+              ? "Full"
+              : refillStat.detail
+                ? `Resets ${refillStat.detail.toLowerCase()}`
+                : refillStat.value,
+          needsHistory: false,
+        }
+      : null;
+
+  const usableDetailMatch = remainingStat?.detail.match(/^(\$[\d,]+(?:\.\d+)?\s+usable)/i);
+  const usableNote = hasReserve && usableDetailMatch ? usableDetailMatch[1]! : null;
+
+  return {
+    key: budgetKey(entry),
+    label,
+    periodLabel: entry.budget.periodLabel,
+    headlineValue: remainingStat?.value ?? "$0",
+    headlineDetail: remainingStat?.detail ?? "",
+    usableNote,
+    takeaway,
+    nextReset,
+    view,
   };
 }
