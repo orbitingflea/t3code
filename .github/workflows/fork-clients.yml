@@ -643,8 +643,10 @@ jobs:
             echo "Release ${RELEASE_TAG} already exists for ${HEAD_SHA}; verifying assets before updating feeds."
             for asset in release-assets/*; do
               name="$(basename "$asset")"
-              if ! jq -e --arg name "$name" '.assets | any(.name == $name)' <<< "$existing" >/dev/null; then
-                gh release upload "$RELEASE_TAG" "$asset"
+              digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
+              if ! jq -e --arg name "$name" --arg digest "$digest" \
+                '.assets | any(.name == $name and .digest == $digest)' <<< "$existing" >/dev/null; then
+                gh release upload "$RELEASE_TAG" "$asset" --clobber
               fi
             done
           elif grep -qi "Not Found\|404" /tmp/release-view.err; then
