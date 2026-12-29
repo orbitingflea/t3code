@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   planTreeChatDeletion,
+  planTreeChatExpansion,
   resolveEditedParents,
   type TreeChatGraphNode,
 } from "./treeChatGraph.ts";
@@ -427,5 +428,51 @@ describe("planTreeChatDeletion", () => {
         addParentIds: [id("a")],
       }),
     ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    // Restoring a hidden card whose parent maps to a visible summary must not close a visible cycle
+    // through existing surviving links (U -> T -> A -> U when S is deleted or expanded).
+    const restoredCycle = [
+      node("r", 1),
+      node("p", 2, [], null, "t"),
+      node("a", 3, ["p"], null, "s"),
+      node("u", 4, ["a", "r"]),
+      node("s", 5, ["r"], null, null, ["a"]),
+      node("t", 6, ["u"], null, null, ["p"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s")],
+        cascade: false,
+        nodes: restoredCycle,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s")],
+        rewiredNodes: [{ id: id("a"), parents: [], editedFromId: null }],
+      },
+    });
+    expect(
+      planTreeChatExpansion({
+        threadId,
+        nodeId: id("s"),
+        nodes: restoredCycle,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        restoredIds: [id("a")],
+        updatedNodes: [
+          {
+            id: id("a"),
+            parents: [],
+            editedFromId: null,
+            consolidatedById: null,
+            consolidatedFromIds: [],
+          },
+        ],
+      },
+    });
   });
 });

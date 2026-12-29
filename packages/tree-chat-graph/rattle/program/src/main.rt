@@ -138,6 +138,9 @@ fn expand_surviving_sources(
     cons_from: &[Vec<usize>],
     deleted: &[bool],
 ) -> Vec<usize> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
     let mut result = Vec::new();
     let mut visited_deleted = vec_false(n);
     let mut stack = Vec::new();
@@ -280,8 +283,40 @@ fn plan_delete_core(
         summary_root.push(cons_from[u].first().copied());
     }
 
-    let mut raw_edges = build_surviving_raw_edges(n, &deleted, &all_edges);
-    let mut vis_edges = build_surviving_vis_edges(n, &deleted, &next_cons_by, &top_vis, &all_edges);
+    let mut raw_edges = Vec::new();
+    let mut vis_edges = Vec::new();
+    let mut kept_existing = Vec::new();
+    for _ in 0..n {
+        kept_existing.push(Vec::new());
+    }
+
+    for pass in 0..2 {
+        let want_newly_unhidden = pass == 1;
+        for u in 0..n {
+            if deleted[u] {
+                continue;
+            }
+            let newly_unhidden = cons_by[u].is_some() && next_cons_by[u].is_none();
+            if newly_unhidden != want_newly_unhidden {
+                continue;
+            }
+            for &p in &valid_parents[u] {
+                if !deleted[p] {
+                    try_add_parent(
+                        n,
+                        &mut raw_edges,
+                        &mut vis_edges,
+                        &next_cons_by,
+                        &top_vis,
+                        &deleted,
+                        p,
+                        u,
+                        &mut kept_existing[u],
+                    );
+                }
+            }
+        }
+    }
 
     let mut updates = Vec::new();
     for u in 0..n {
@@ -294,7 +329,7 @@ fn plan_delete_core(
                 continue;
             }
             if !deleted[p] {
-                if p != u {
+                if has_usize(&kept_existing[u], p) {
                     push_unique(&mut next_parents, p);
                 }
             } else if !cascade {
