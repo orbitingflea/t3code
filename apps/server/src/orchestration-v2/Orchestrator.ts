@@ -195,10 +195,10 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CanRememberProjectApproval,
   CommandPolicyV2,
-  compactionTakesSteers,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
+  isCompactCommand,
   isNativeMaintenanceCommand,
   providerSwitchWaitsForTurn,
   providerTurnCapabilities,
@@ -3360,12 +3360,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /** Whether the running turn is compacting in a way that would lose a steer, so the line waits. */
   const compactionHoldsLine = Effect.fn("Orchestrator.compactionHoldsLine")(function* (
-    projection: Parameters<typeof compactionTakesSteers>[0] &
-      Pick<OrchestrationV2ThreadProjection, "thread" | "providerTurns">,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "runs" | "providerThreads" | "providerSessions" | "providerTurns"
+    >,
     runId: RunId,
   ) {
     const run = projection.runs.find((candidate) => candidate.id === runId);
-    if (run === undefined || compactionTakesSteers(projection, run)) return false;
+    if (
+      run === undefined ||
+      providerTurnCapabilities(projection, run)?.activeSteeringDuringCompaction === true
+    ) {
+      return false;
+    }
     const { turnItems } = yield* projectionStore.getThreadRecords(
       projection.thread.id,
       ["turnItems"],
@@ -8507,10 +8514,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause:
-          message.text.trim().toLowerCase() === "/compact"
-            ? "Context compaction must run as a separate turn. Queue it or wait for the active turn to finish."
-            : "Signing out must run as a separate turn. Queue it or wait for the active turn to finish.",
+        cause: isCompactCommand(message)
+          ? "Context compaction must run as a separate turn. Queue it or wait for the active turn to finish."
+          : "Signing out must run as a separate turn. Queue it or wait for the active turn to finish.",
       });
     }
     if (parseGoalCommand(message) !== null) {
@@ -8631,10 +8637,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
-        cause:
-          targetMessage.text.trim().toLowerCase() === "/compact"
-            ? "Wait for context compaction to finish before steering the thread."
-            : "Wait for sign-out to finish before steering the thread.",
+        cause: isCompactCommand(targetMessage)
+          ? "Wait for context compaction to finish before steering the thread."
+          : "Wait for sign-out to finish before steering the thread.",
       });
     }
     const rootNodeId = targetRun.rootNodeId;
@@ -15918,7 +15923,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
     if (
       target !== undefined &&
-      (startsReleased || (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)))
+      (startsReleased || (targetMessage !== undefined && isCompactCommand(targetMessage)))
     ) {
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);

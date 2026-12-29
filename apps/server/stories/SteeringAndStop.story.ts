@@ -1571,6 +1571,28 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect("a steer sent during /compact with instructions waits for the command to end", () => {
+    const t1 = Thread.ref("compaction-instructions");
+    const compaction = (status: "running" | "completed") =>
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "instructed-compaction",
+          type: "compaction",
+          driver: ProviderDriverKind.make("codex"),
+          status,
+        }),
+      );
+    return story(
+      Story.runningTurn(t1, "/compact keep the plan"),
+      compaction("running"),
+      Story.when(Thread.send(t1, "typed steer", { deliveryIntent: "steer" })),
+      compaction("completed"),
+      Story.runs(t1, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "typed steer"),
+    );
+  });
+
   it.effect("a waiting agent message does not reach a question the turn asked meanwhile", () => {
     const t1 = Thread.ref("deferred-agent-question");
     const agent = { createdBy: "agent", creationSource: "mcp" } as const;

@@ -77,6 +77,14 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
+/** `/compact`, alone or with instructions. Its whole turn takes no steers. */
+export function isCompactCommand(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}): boolean {
+  return message.attachments.length === 0 && /^\/compact(?:\s|$)/i.test(message.text.trim());
+}
+
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -84,10 +92,7 @@ export function isNativeMaintenanceCommand(message: {
     | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
     | undefined;
 }): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
+  return isCompactCommand(message) || isProviderSignOutPrompt(message);
 }
 
 /**
@@ -209,26 +214,6 @@ export function providerTurnCapabilities(
           (candidate) => candidate.id === providerThread.providerSessionId,
         );
   return providerSession?.capabilities.turns;
-}
-
-/** Whether a steer reaches the agent, and leaves the compaction intact, while the run compacts. */
-export function compactionTakesSteers(
-  projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "runs" | "messages" | "providerThreads" | "providerSessions"
-  >,
-  run: OrchestrationV2Run,
-): boolean {
-  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  return (
-    providerTurnCapabilities(projection, run)?.activeSteeringDuringCompaction === true &&
-    // A turn that `/compact <instructions>` started ends with its compaction.
-    !(
-      message !== undefined &&
-      message.attachments.length === 0 &&
-      /^\/compact(?:\s|$)/i.test(message.text.trim())
-    )
-  );
 }
 
 /**
