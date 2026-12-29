@@ -73,6 +73,7 @@ const workspaceFiles = [
   "packages/effect-acp/package.json",
   "packages/extension-state/package.json",
   "packages/message-line/package.json",
+  "packages/settle-script/package.json",
   "packages/transcript-order/package.json",
   "packages/tree-chat-graph/package.json",
   "packages/voice-delivery/package.json",

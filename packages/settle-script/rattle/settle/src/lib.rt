@@ -1,0 +1,258 @@
+//! Settle-script lifecycle, worktree teardown authorization, and shell disposition rules.
+//!
+//! `proofs/Teardown.antt` proves that teardown authorizes only when an atomic worktree snapshot
+//! confirms the claim, persistence, settled state, absence of a same-worktree parent, and absence
+//! of another active thread; that failed reads dequeue instead of stranding the queue; and that
+//! settle shells close whenever rejected, failed before write, or completed cleanly.
+//! `proofs/Lifecycle.antt` proves across multi-step traces that pinning, unsettling, or deleting
+//! clears held and queued scripts, that active worktrees never run teardown, that rejected or
+//! failed runs never strand the queue or leave settle shells open, and that held retries are
+//! never lost.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy, Drop)]
+pub enum PendingRowEvent {
+    RowSettled,
+    RowUnsettled,
+    RowPinned,
+    RowDeleted,
+    RowMetadataUpdated,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct PendingRowInput {
+    pub event: PendingRowEvent,
+    pub is_settled: bool,
+    pub has_worktree: bool,
+    pub has_settled_at: bool,
+    pub is_deleted: bool,
+    pub worktree_changed: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum PendingRowAction {
+    KeepRow,
+    EnqueueIfNewSettlement,
+    DeleteRow,
+}
+
+/// Decides how projection persistence updates `pending_settle_scripts` for a thread lifecycle event.
+pub fn decide_pending_row(input: PendingRowInput) -> PendingRowAction
+    ensures { result ≡ specs.decide_pending_row input }
+{
+    if input.is_deleted
+        || !input.is_settled
+        || !input.has_worktree
+        || !input.has_settled_at
+        || input.worktree_changed
+    {
+        return PendingRowAction::DeleteRow;
+    }
+    match input.event {
+        PendingRowEvent::RowSettled => PendingRowAction::EnqueueIfNewSettlement,
+        _ => PendingRowAction::KeepRow,
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ThreadEventKind {
+    EventSettled,
+    EventUnsettled,
+    EventPinned,
+    EventArchived,
+    EventDeleted,
+    EventMetadataUpdated,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct EventReaction {
+    pub run_settle_cleanup: bool,
+    pub clear_unsettled_script: bool,
+    pub retry_held_scripts: bool,
+    pub enqueue_full_sweep: bool,
+}
+
+/// Decides how `ThreadSettlementService` reacts to a thread lifecycle domain event.
+pub fn decide_event_reaction(kind: ThreadEventKind) -> EventReaction
+    ensures { result ≡ specs.decide_event_reaction kind }
+{
+    match kind {
+        ThreadEventKind::EventSettled => EventReaction {
+            run_settle_cleanup: true,
+            clear_unsettled_script: false,
+            retry_held_scripts: true,
+            enqueue_full_sweep: true,
+        },
+        ThreadEventKind::EventUnsettled => EventReaction {
+            run_settle_cleanup: false,
+            clear_unsettled_script: true,
+            retry_held_scripts: false,
+            enqueue_full_sweep: false,
+        },
+        ThreadEventKind::EventPinned => EventReaction {
+            run_settle_cleanup: false,
+            clear_unsettled_script: true,
+            retry_held_scripts: false,
+            enqueue_full_sweep: false,
+        },
+        ThreadEventKind::EventArchived => EventReaction {
+            run_settle_cleanup: false,
+            clear_unsettled_script: false,
+            retry_held_scripts: true,
+            enqueue_full_sweep: true,
+        },
+        ThreadEventKind::EventDeleted => EventReaction {
+            run_settle_cleanup: false,
+            clear_unsettled_script: true,
+            retry_held_scripts: true,
+            enqueue_full_sweep: true,
+        },
+        ThreadEventKind::EventMetadataUpdated => EventReaction {
+            run_settle_cleanup: false,
+            clear_unsettled_script: false,
+            retry_held_scripts: true,
+            enqueue_full_sweep: false,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct WorktreePeerInput {
+    pub is_self: bool,
+    pub is_deleted: bool,
+    pub is_archived: bool,
+    pub is_settled: bool,
+    pub parent_in_same_worktree: bool,
+}
+
+/// Decides whether another thread in the same atomic worktree snapshot blocks teardown.
+pub fn thread_blocks_worktree(peer: WorktreePeerInput) -> bool
+    ensures { result ≡ specs.thread_blocks_worktree peer }
+{
+    !peer.is_self
+        && !peer.is_deleted
+        && !peer.is_archived
+        && !peer.is_settled
+        && !peer.parent_in_same_worktree
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct TeardownInput {
+    pub claim_valid: bool,
+    pub read_ok: bool,
+    pub persisted: bool,
+    pub self_still_settled_here: bool,
+    pub parent_in_same_worktree: bool,
+    pub other_active_thread_in_worktree: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum TeardownVerdict {
+    Authorize,
+    HoldForWorktree,
+    Dequeue,
+    DropStaleClaim,
+}
+
+/// Decides whether a settle script may proceed, must wait for the worktree, must dequeue, or must
+/// drop a stale claim, using facts from one atomic worktree snapshot.
+pub fn decide_teardown(input: TeardownInput) -> TeardownVerdict
+    ensures { result ≡ specs.decide_teardown input }
+{
+    if !input.claim_valid {
+        return TeardownVerdict::DropStaleClaim;
+    }
+    if !input.read_ok
+        || !input.persisted
+        || !input.self_still_settled_here
+        || input.parent_in_same_worktree
+    {
+        return TeardownVerdict::Dequeue;
+    }
+    if input.other_active_thread_in_worktree {
+        return TeardownVerdict::HoldForWorktree;
+    }
+    TeardownVerdict::Authorize
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct WriteOutcomeInput {
+    pub written: bool,
+    pub primary_claim_still_active: bool,
+    pub primary_waiting: bool,
+    pub held_for_this_settlement: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct WriteOutcomeDecision {
+    pub consume_all_claims: bool,
+    pub release_claims_and_retry_waiting: bool,
+    pub dequeue_primary: bool,
+    pub retry_primary: bool,
+}
+
+/// Decides claim, queue, and retry cleanup once a settle shell's command write settles.
+pub fn decide_write_outcome(input: WriteOutcomeInput) -> WriteOutcomeDecision
+    ensures { result ≡ specs.decide_write_outcome input }
+{
+    if input.written {
+        return WriteOutcomeDecision {
+            consume_all_claims: true,
+            release_claims_and_retry_waiting: false,
+            dequeue_primary: false,
+            retry_primary: false,
+        };
+    }
+    let dequeue_primary = input.primary_claim_still_active && !input.held_for_this_settlement;
+    let retry_primary =
+        input.primary_claim_still_active && input.held_for_this_settlement && input.primary_waiting;
+    WriteOutcomeDecision {
+        consume_all_claims: false,
+        release_claims_and_retry_waiting: true,
+        dequeue_primary,
+        retry_primary,
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ScriptTrigger {
+    SetupTrigger,
+    SettleTrigger,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ShellOutcome {
+    ExitedZero,
+    ExitedNonZero,
+    RejectedBeforeWrite,
+    FailedBeforeWrite,
+    ShellExited,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ShellDisposition {
+    KeepOpen,
+    CloseIdle,
+    CloseForce,
+}
+
+/// Decides how a project script terminal is closed after its write or completion outcome.
+pub fn decide_shell_disposition(trigger: ScriptTrigger, outcome: ShellOutcome) -> ShellDisposition
+    ensures { result ≡ specs.decide_shell_disposition trigger outcome }
+{
+    match trigger {
+        ScriptTrigger::SettleTrigger => match outcome {
+            ShellOutcome::ExitedZero => ShellDisposition::CloseForce,
+            ShellOutcome::RejectedBeforeWrite => ShellDisposition::CloseForce,
+            ShellOutcome::FailedBeforeWrite => ShellDisposition::CloseForce,
+            ShellOutcome::ExitedNonZero => ShellDisposition::KeepOpen,
+            ShellOutcome::ShellExited => ShellDisposition::KeepOpen,
+        },
+        ScriptTrigger::SetupTrigger => match outcome {
+            ShellOutcome::ExitedZero => ShellDisposition::CloseIdle,
+            _ => ShellDisposition::KeepOpen,
+        },
+    }
+}

@@ -1,4 +1,5 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { decideShellDisposition, type ShellDisposition } from "@t3tools/settle-script";
 import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -649,8 +650,28 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-    // Return once the terminal exists so callers can show it while a startup prompt waits.
-    // PowerShell and cmd have no line-editor signal.
+    const applyShellDisposition = (disposition: ShellDisposition) => {
+      if (shellPid === null || disposition === "keep-open") return Effect.void;
+      if (disposition === "close-force") {
+        return terminalManager
+          .close({ threadId: input.threadId, terminalId, expectedPid: shellPid })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("failed to close settle script terminal", {
+                ...errorContext,
+                terminalId,
+                error: error.message,
+              }),
+            ),
+          );
+      }
+      return terminalManager.closeIdle({
+        threadId: input.threadId,
+        terminalId,
+        expectedPid: shellPid,
+      });
+    };
+
     const commandWriter = yield* (
       completionShell === "powershell" || completionShell === null
         ? Effect.succeed("ready" as const)
@@ -666,10 +687,7 @@ export const make = Effect.gen(function* () {
           const writeInput = {
             threadId: input.threadId,
             terminalId,
-            // A shell that exited before this write would otherwise drop it without an error.
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
-            // A live line editor takes the whole line as one paste, so line-editor plugins
-            // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
             data:
               shell === "ready" && completionShell === "posix"
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
@@ -680,7 +698,10 @@ export const make = Effect.gen(function* () {
             return true;
           }
           const written = yield* terminalManager.writeAuthorized(writeInput, input.canWriteCommand);
-          if (!written) yield* observed?.abandon(true) ?? Effect.void;
+          if (!written) {
+            yield* observed?.abandon(true) ?? Effect.void;
+            yield* applyShellDisposition(decideShellDisposition(trigger, "rejected-before-write"));
+          }
           return written;
         }),
       ),
@@ -689,7 +710,13 @@ export const make = Effect.gen(function* () {
           ...errorContext,
           terminalId,
           cause,
-        }).pipe(Effect.andThen(observed?.abandon() ?? Effect.void), Effect.as(false)),
+        }).pipe(
+          Effect.andThen(
+            applyShellDisposition(decideShellDisposition(trigger, "failed-before-write")),
+          ),
+          Effect.andThen(observed?.abandon() ?? Effect.void),
+          Effect.as(false),
+        ),
       ),
       Effect.ensuring(Effect.sync(() => readiness.unsubscribe())),
       Effect.forkIn(serviceScope),
@@ -711,28 +738,15 @@ export const make = Effect.gen(function* () {
           Effect.ignore,
         ),
       ),
-      Effect.tap(({ exitCode }) => {
-        if (exitCode !== 0 || shellPid === null) return Effect.void;
-        // Nothing closes a settle shell later, so a prompt hook still running (a git prompt)
-        // must not fail an idle check and leave it holding the settled worktree.
-        if (trigger === "settle") {
-          return terminalManager
-            .close({ threadId: input.threadId, terminalId, expectedPid: shellPid })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("failed to close settle script terminal", {
-                  ...errorContext,
-                  terminalId,
-                  error: error.message,
-                }),
-              ),
-            );
-        }
-        return terminalManager.closeIdle({
-          threadId: input.threadId,
-          terminalId,
-          expectedPid: shellPid,
-        });
+      Effect.tap(({ exitCode, skipped }) => {
+        const outcome = skipped
+          ? "rejected-before-write"
+          : exitCode === 0
+            ? "exited-zero"
+            : exitCode === null
+              ? "shell-exited"
+              : "exited-nonzero";
+        return applyShellDisposition(decideShellDisposition(trigger, outcome));
       }),
     );
 

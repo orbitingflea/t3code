@@ -3853,6 +3853,33 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
     assert.lengthOf(yield* queued(), 1);
     yield* move("/worktrees/x");
     assert.deepEqual(yield* queued(), []);
+
+    // Pinning, unsettling, or deleting a settled thread drops its pending script in the same write.
+    for (const [label, eventType, patch] of [
+      [
+        "pinned",
+        "thread.pinned",
+        { settledOverride: "active" as const, settledAt: null, pinnedAt: now },
+      ],
+      ["unsettled", "thread.unsettled", { settledOverride: "active" as const, settledAt: null }],
+      ["deleted", "thread.deleted", { deletedAt: now }],
+    ] as const) {
+      const name = `clear-${label}`;
+      yield* create(name, "/worktrees/a");
+      yield* settle(name, 3);
+      assert.deepEqual(yield* queued(), [
+        { threadId: `thread:settle-script:${name}`, settledAt: DateTime.formatIso(at(3)) },
+      ]);
+      const thread = yield* store.getThread(ThreadId.make(`thread:settle-script:${name}`));
+      yield* store.apply({
+        id: EventId.make(`event:settle-script:${name}:${label}`),
+        type: eventType,
+        threadId: thread.id,
+        occurredAt: now,
+        payload: { ...thread, ...patch },
+      });
+      assert.deepEqual(yield* queued(), []);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
