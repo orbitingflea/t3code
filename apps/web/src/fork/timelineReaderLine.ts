@@ -292,7 +292,11 @@ export function holdTimelineReaderLine({
     movedSinceRefresh = false;
     // Skip re-probing while scrolling keeps moving; acquire on the first quiet frame before MOVING_MS elapses.
     if (moved && !force && isMoving() && scrollOwner() === "reader") {
-      if (state.kind !== "none") drop();
+      if (state.kind !== "none") {
+        // A box mark shares `miss` to suppress text re-probes; clear it so the quiet frame re-acquires the box.
+        if (state.line.mark.kind === "box") miss = null;
+        drop();
+      }
       return scheduleRefresh();
     }
     const line = state.kind === "watching" && isValid(state.line) ? state.line : null;
