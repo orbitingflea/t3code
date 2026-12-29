@@ -4496,3 +4496,72 @@ it.effect("a forge call in a workflow body reads the server's tables as plain nu
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("an idle engine parks without polling and wakes when a wait deadline arrives", () =>
+  Effect.gen(function* () {
+    let sweepReads = 0;
+    let cancelReads = 0;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          waitsPastDeadline: Effect.tap(real.waitsPastDeadline, () =>
+            Effect.sync(() => {
+              sweepReads++;
+            }),
+          ),
+          cancelsCutShort: (except) =>
+            Effect.tap(real.cancelsCutShort(except), () =>
+              Effect.sync(() => {
+                cancelReads++;
+              }),
+            ),
+        }),
+      ),
+    );
+    const parked = workflow(
+      "parked",
+      {
+        version: 1,
+        payload: Schema.Struct({ timed: Schema.optional(Schema.Boolean) }),
+        onEnd: () => Effect.void,
+      },
+      ({ timed }) =>
+        Effect.flatMap(
+          wait("hold", {
+            returns: Schema.Null,
+            ...(timed ? { timeout: "1 hour" } : {}),
+          }),
+          (answer) => (Option.isNone(answer) ? stop("timed out") : Effect.void),
+        ),
+    );
+    const { boot, clock } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const waiting = yield* workflows.start("parked", {}, { idempotencyKey: "idle-wait" });
+        yield* workflows.waitFor(waiting.runId, status("waiting"));
+        yield* clock.close;
+        yield* TestClock.adjust(0);
+        const sweepsBefore = sweepReads;
+        const cancelsBefore = cancelReads;
+        yield* TestClock.adjust("1 hour");
+        assert.equal(sweepReads - sweepsBefore, 0);
+        assert.equal(cancelReads - cancelsBefore, 0);
+        yield* clock.open;
+
+        const timed = yield* workflows.start(
+          "parked",
+          { timed: true },
+          { idempotencyKey: "timed-wait" },
+        );
+        yield* workflows.waitFor(timed.runId, status("waiting"));
+        yield* TestClock.adjust("1 hour");
+        const stopped = yield* workflows.waitFor(timed.runId, status("stopped"));
+        assert.equal(stopped.detail, "timed out");
+      }).pipe(Effect.ensuring(clock.open)),
+      [parked],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

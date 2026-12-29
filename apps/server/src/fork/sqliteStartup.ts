@@ -284,24 +284,43 @@ const ensureVoiceTranscriptIndex = Effect.fn("ForkSqliteStartup.ensureVoiceTrans
   },
 );
 
-export const ensureWorkflowWaitIndexes = Effect.fn("ForkSqliteStartup.ensureWorkflowWaitIndexes")(
+export const ensureWorkflowIndexes = Effect.fn("ForkSqliteStartup.ensureWorkflowIndexes")(
   function* (sql: SqlClient.SqlClient) {
-    const waitsTable = yield* sql`
-      SELECT 1 FROM sqlite_schema
-      WHERE type = 'table' AND name = 'workflow_waits'
+    const tables = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_schema
+      WHERE type = 'table' AND name IN ('workflow_waits', 'workflow_runs')
     `;
-    if (waitsTable.length === 0) return;
+    const present = new Set(tables.map((row) => row.name));
 
-    yield* sql`
-      CREATE INDEX IF NOT EXISTS workflow_waits_open_deadline
-      ON workflow_waits (deadline)
-      WHERE signalled_at IS NULL AND deadline IS NOT NULL
-    `;
-    yield* sql`
-      CREATE INDEX IF NOT EXISTS workflow_waits_open_requests
-      ON workflow_waits (opened_at, run_id, name)
-      WHERE signalled_at IS NULL AND request_json IS NOT NULL
-    `;
+    if (present.has("workflow_waits")) {
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS workflow_waits_open_deadline
+        ON workflow_waits (deadline)
+        WHERE signalled_at IS NULL AND deadline IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS workflow_waits_open_requests
+        ON workflow_waits (opened_at, run_id, name)
+        WHERE signalled_at IS NULL AND request_json IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS workflow_waits_claimed
+        ON workflow_waits (signalled_at, run_id)
+        WHERE woke_json IS NOT NULL
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS workflow_waits_open_watches
+        ON workflow_waits (opened_at)
+        WHERE signalled_at IS NULL AND watch_json IS NOT NULL
+      `;
+    }
+    if (present.has("workflow_runs")) {
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS workflow_runs_cancelled_tag
+        ON workflow_runs (status, engine_tag, run_id)
+        WHERE status = 'cancelled'
+      `;
+    }
   },
 );
 
@@ -401,7 +420,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* cleanupLegacyFyiIndex(sql);
   yield* expireLegacyChatGuestShares(sql);
   yield* ensureVoiceTranscriptIndex(sql);
-  yield* ensureWorkflowWaitIndexes(sql);
+  yield* ensureWorkflowIndexes(sql);
   yield* ensureRuntimeScanPartialIndexes(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
   yield* backfillVoiceMessageSearchText(sql);

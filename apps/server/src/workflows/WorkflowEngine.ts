@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
@@ -91,6 +92,10 @@ import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability"
 
 const SWEEP_EVERY = Duration.seconds(15);
 const STOP_RETRY_EVERY = Duration.seconds(30);
+// Strictly under `MISSED_FIXED_TIME_GRACE_MS` (10m) so timezone or clock shifts stay in grace.
+const FIXED_TIME_CHECK_EVERY = Duration.minutes(5);
+// Cap individual sleep chunks safely below Node's 32-bit timer limit (~24.85 days).
+const MAX_SLEEP_MS = 24 * 60 * 60 * 1_000;
 // A remote peer may need time both to answer its probe and to start an MCP session.
 const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
@@ -130,6 +135,22 @@ const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
+const makeWakeSignal = () => {
+  let version = 0;
+  let gate = Deferred.makeUnsafe<void>();
+  return {
+    version: () => version,
+    notify: () => {
+      version++;
+      const current = gate;
+      gate = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(current, Exit.void);
+    },
+    wait: (sinceVersion: number) =>
+      Effect.suspend(() => (version !== sinceVersion ? Effect.void : Deferred.await(gate))),
+  };
+};
+
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
 ) {
@@ -159,8 +180,19 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ),
     );
   const byTag = new Map(registered.map(([, engine]) => [engine._tag, engine] as const));
+  const sweepWake = makeWakeSignal();
+  const cancelWake = makeWakeSignal();
+  const sweepPermit = yield* Semaphore.make(1);
+  let scheduleBehind = false;
+  let moreSkippedToPrune = false;
+  let pruneSkippedVersion = 0;
+  let pruneSkippedHandled = 0;
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
+  );
+  const maxResumeTries = Math.max(
+    0,
+    ...registered.map(([definition]) => definition.resumeAfter.length),
   );
   // Only versions with an `onEnd` have anything to clean up once cancelled.
   const endTags = [...definitionByTag]
@@ -172,7 +204,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted(([left], [right]) => right.version - left.version)[0];
 
   /** When the sweep resumes a paused run; undefined once it has used up its tries. */
-  const resumesAt = (row: WorkflowStore.RunSummaryRow) => {
+  const resumesAt = (
+    row: Pick<
+      WorkflowStore.RunSummaryRow,
+      "status" | "held" | "engine_tag" | "pauses" | "updated_at"
+    >,
+  ) => {
     if (row.status !== "paused" || Number(row.held) === 1) return undefined;
     const rest = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
     if (rest === undefined) return undefined;
@@ -280,7 +317,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               Effect.annotateLogs({ wait: id }),
             ),
       ),
-      Effect.ensuring(Effect.sync(() => watchingTurns.delete(id))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          watchingTurns.delete(id);
+          sweepWake.notify();
+        }),
+      ),
       Effect.forkIn(scope),
     );
   });
@@ -459,7 +501,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   /** Start what each schedule is due for, once, however long ago that was. */
   const fireSchedules = Effect.gen(function* () {
     const now = yield* localNow;
-    slotCorrections.observe(DateTime.toEpochMillis(now));
+    scheduleBehind = slotCorrections.observe(DateTime.toEpochMillis(now)).behind;
     for (const definition of latestDefinitions) {
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "schedule") continue;
@@ -882,6 +924,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     for (const wait of yield* store.waitsClaimed(runId)) {
       yield* send(wait, WorkflowStore.jsonValue(wait.woke_json ?? "null") as typeof Woke.Type);
     }
+    yield* placesFreed;
   });
   const resume: Workflows["Service"]["resume"] = (runId) => resumeRun(runId);
 
@@ -975,7 +1018,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           restore(cleanup).pipe(Effect.onInterrupt(() => store.stepCutOff(row.run_id, END_STEP))),
         ),
       );
-    }).pipe(Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))));
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          ending.delete(row.run_id);
+          sweepWake.notify();
+        }),
+      ),
+    );
   });
 
   const prune = Effect.fn("WorkflowEngine.prune")(function* (at: DateTime.Utc) {
@@ -1008,7 +1058,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           Effect.orElseSucceed(() => DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT),
         ),
     });
-    yield* store.pruneSkipped(kept, SKIPPED_PRUNE_BATCH);
+    const pruneVersion = pruneSkippedVersion;
+    const deleted = yield* store.pruneSkipped(kept, SKIPPED_PRUNE_BATCH);
+    pruneSkippedHandled = Math.max(pruneSkippedHandled, pruneVersion);
+    moreSkippedToPrune = deleted >= SKIPPED_PRUNE_BATCH;
   });
 
   const sweep: Workflows["Service"]["sweep"] = Effect.gen(function* () {
@@ -1078,7 +1131,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       if (row === undefined || row.ended_at !== null) dispatched.delete(runId);
     }
     yield* prune(at);
-  }).pipe(Effect.withSpan("Workflows.sweep"));
+  }).pipe(sweepPermit.withPermits(1), Effect.withSpan("Workflows.sweep"));
 
   const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
     const waits = open.filter((wait) => wait.request_json !== null);
@@ -1344,6 +1397,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         : "9999-12-31T23:59:59.999Z";
     if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
+    sweepWake.notify();
     // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
     sender = (yield* store.mailSender(options.id)) ?? sender;
     // The wait may have opened and looked for mail between the look above and this write.
@@ -1537,7 +1591,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }, true), scope, {
         startImmediately: true,
       });
-    }).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(runId))));
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          cancelling.delete(runId);
+          sweepWake.notify();
+          cancelWake.notify();
+        }),
+      ),
+    );
     if (cleanup === undefined) return;
     // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
     // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
@@ -1549,16 +1611,263 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     },
   );
 
-  const repeatSweep = (work: Effect.Effect<void>, interval: Duration.Duration) =>
-    work.pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Workflow sweep failed", cause)),
-      Effect.andThen(Effect.sleep(interval)),
-      Effect.forever,
+  const sweepEveryMs = Duration.toMillis(SWEEP_EVERY);
+  const stopRetryEveryMs = Duration.toMillis(STOP_RETRY_EVERY);
+  const lookEveryMs = Duration.toMillis(LOOK_EVERY);
+  const wakeRedoneAfterMs = Duration.toMillis(WorkflowStore.WAKE_REDONE_AFTER);
+  const pruneAfterMs = Duration.toMillis(PRUNE_AFTER);
+  const fixedTimeCheckEveryMs = Duration.toMillis(FIXED_TIME_CHECK_EVERY);
+  const scheduleTriggers = latestDefinitions.flatMap((definition) =>
+    definition.triggers.flatMap((trigger) =>
+      trigger.kind === "schedule"
+        ? [{ id: stateId(definition, trigger), schedule: trigger.schedule }]
+        : [],
+    ),
+  );
+  const hasFixedTimeSchedule = scheduleTriggers.some(
+    (trigger) => trigger.schedule.type === "fixed_time",
+  );
+  const openedTriggerIds = latestDefinitions.flatMap((definition) =>
+    definition.triggers.flatMap((trigger) =>
+      trigger.kind === "issues" || trigger.kind === "pullRequests"
+        ? [stateId(definition, trigger)]
+        : [],
+    ),
+  );
+
+  const nextSweepAt = Effect.fn("WorkflowEngine.nextSweepAt")(function* (
+    nowMs: number,
+    retryAt: () => number,
+  ) {
+    let dueMs: number | undefined;
+    const consider = (candidate: number | undefined) => {
+      if (candidate === undefined || !Number.isFinite(candidate)) return;
+      dueMs = dueMs === undefined ? candidate : Math.min(dueMs, candidate);
+    };
+    const hints = yield* store.sweepHints;
+
+    if (hints.nextDeadline !== null) consider(millisOf(hints.nextDeadline));
+    if (hints.nextClaimed !== null) {
+      const claimedAt = millisOf(hints.nextClaimed);
+      if (claimedAt !== undefined) consider(claimedAt + wakeRedoneAfterMs);
+    }
+    if (hints.nextMailExpiry !== null) {
+      const expiresAt = millisOf(hints.nextMailExpiry);
+      if (expiresAt !== undefined) {
+        consider(expiresAt <= nowMs + sweepEveryMs ? retryAt() : expiresAt);
+      }
+    }
+    if (hints.nextSignalExpiry !== null) {
+      const keptUntil = millisOf(hints.nextSignalExpiry);
+      if (keptUntil !== undefined) {
+        consider(keptUntil <= nowMs + sweepEveryMs ? retryAt() : keptUntil);
+      }
+    }
+    if (hints.nextUnpruned !== null && Option.isSome(messages) && Option.isSome(sharding)) {
+      const endedAt = millisOf(hints.nextUnpruned);
+      if (endedAt !== undefined) consider(endedAt + pruneAfterMs);
+    }
+    if (
+      hints.hasRunning ||
+      hints.hasUnwokenPlaces ||
+      hints.hasOrphans ||
+      hints.hasUntold ||
+      hints.hasSkippedToCheck ||
+      moreSkippedToPrune ||
+      pruneSkippedHandled < pruneSkippedVersion
+    ) {
+      consider(retryAt());
+    }
+    if (hints.minUnheldPausedPauses !== null && hints.minUnheldPausedPauses <= maxResumeTries) {
+      for (const row of yield* store.pausedResumes(maxResumeTries)) {
+        const due = resumesAt({ ...row, status: "paused", held: 0 });
+        if (due !== undefined) consider(DateTime.toEpochMillis(due));
+      }
+    }
+    if (hints.hasWatches) {
+      for (const wait of yield* store.watches) {
+        const watched = WorkflowStore.jsonValue(wait.watch_json ?? "null");
+        if (typeof watched === "object" && watched !== null && "agent" in watched) {
+          if (!watchingTurns.has(`${wait.run_id}/${wait.name}`)) consider(retryAt());
+          continue;
+        }
+        const last = lookedAt.get(`watch:${wait.run_id}/${wait.name}`);
+        consider(last === undefined ? retryAt() : last + lookEveryMs);
+      }
+    }
+    for (const trigger of scheduleTriggers) {
+      if (unrepresentableSchedules.has(trigger.id)) continue;
+      const due = yield* store.triggerNext(trigger.id);
+      consider(due === undefined ? retryAt() : millisOf(due));
+    }
+    if (hasFixedTimeSchedule) {
+      const fixedTimeCheckAt =
+        schedulesSweptAt === undefined
+          ? retryAt()
+          : Math.min(DateTime.toEpochMillis(schedulesSweptAt), nowMs) + fixedTimeCheckEveryMs;
+      consider(scheduleBehind ? retryAt() : fixedTimeCheckAt);
+    } else if (scheduleBehind && scheduleTriggers.length > 0) {
+      consider(retryAt());
+    }
+    for (const id of openedTriggerIds) {
+      const last = lookedAt.get(id);
+      consider(last === undefined ? retryAt() : last + lookEveryMs);
+    }
+    if (endTags.length > 0) {
+      for (const row of yield* store.runsToEnd(END_STEP, END_TRIES, endTags)) {
+        if (ending.has(row.run_id)) continue;
+        if (cancelling.has(row.run_id) || link.inFlight.busy(row.run_id)) {
+          consider(retryAt());
+          continue;
+        }
+        const rest = END_AFTER[Number(row.end_attempts ?? 0) - 1];
+        if (row.end_ended_at !== null && rest !== undefined) {
+          const due = DateTime.addDuration(
+            DateTime.makeUnsafe(row.end_ended_at),
+            Duration.fromInputUnsafe(rest),
+          );
+          consider(DateTime.toEpochMillis(due));
+        } else {
+          consider(retryAt());
+        }
+      }
+    }
+    return dueMs;
+  });
+
+  const nextCancelAt = (_nowMs: number, retryAt: () => number) =>
+    Effect.map(store.hasCancelsCutShort(END_STEP), (pending) => (pending ? retryAt() : undefined));
+
+  const runWakeableLoop = Effect.fn("WorkflowEngine.runWakeableLoop")(
+    function* (options: {
+      readonly work: Effect.Effect<void>;
+      readonly nextDueMs: (
+        nowMs: number,
+        retryAt: () => number,
+      ) => Effect.Effect<number | undefined>;
+      readonly minIntervalMs: number;
+      readonly signal: ReturnType<typeof makeWakeSignal>;
+    }) {
+      const runOnce = options.work.pipe(
+        Effect.as(true),
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => Effect.as(Effect.logWarning("Workflow sweep failed", cause), false),
+        ),
+      );
+      while (true) {
+        const ranCleanly = yield* runOnce;
+        const lastRanAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+        let pendingRetryAtMs: number | undefined;
+        let scheduledTargetMs: number | undefined;
+        while (true) {
+          const version = options.signal.version();
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const earliestMs = Math.min(lastRanAtMs, nowMs) + options.minIntervalMs;
+          let retryRequested = false;
+          const retryAt = () => {
+            retryRequested = true;
+            if (pendingRetryAtMs === undefined) {
+              pendingRetryAtMs = Math.max(earliestMs, nowMs + options.minIntervalMs);
+            } else {
+              pendingRetryAtMs = Math.min(pendingRetryAtMs, nowMs + options.minIntervalMs);
+            }
+            return pendingRetryAtMs;
+          };
+          const computedDueMs = yield* options.nextDueMs(nowMs, retryAt).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.as(Effect.logWarning("Workflow schedule check failed", cause), retryAt()),
+            ),
+          );
+          const rawDueMs = ranCleanly
+            ? computedDueMs
+            : computedDueMs === undefined
+              ? retryAt()
+              : Math.min(computedDueMs, retryAt());
+          if (rawDueMs === undefined) {
+            pendingRetryAtMs = undefined;
+            scheduledTargetMs = undefined;
+            yield* options.signal.wait(version);
+            continue;
+          }
+          // Run immediately only when an already-armed deadline elapsed, never synchronously on a
+          // fresh mutation whose deadline is already past.
+          if (
+            scheduledTargetMs !== undefined &&
+            rawDueMs <= nowMs &&
+            nowMs >= scheduledTargetMs &&
+            nowMs >= earliestMs
+          ) {
+            break;
+          }
+          const targetMs = Math.max(earliestMs, rawDueMs <= nowMs ? retryAt() : rawDueMs);
+          if (!retryRequested) pendingRetryAtMs = undefined;
+          scheduledTargetMs = targetMs;
+          const delayMs = Math.min(MAX_SLEEP_MS, Math.max(1, Math.ceil(targetMs - nowMs)));
+          const outcome = yield* Effect.raceFirst(
+            Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as("timer" as const)),
+            options.signal.wait(version).pipe(Effect.as("signal" as const)),
+          );
+          if (outcome === "timer") {
+            const afterMs = DateTime.toEpochMillis(yield* DateTime.now);
+            if (afterMs >= targetMs || afterMs < nowMs) break;
+          }
+        }
+      }
+    },
+    (effect) => Effect.forkScoped(effect),
+  );
+
+  // Subscribe before starting loops so no mutation in between is missed.
+  const storeChanges = yield* PubSub.subscribe(store.changes);
+  yield* Effect.forever(
+    PubSub.take(storeChanges).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          sweepWake.notify();
+          cancelWake.notify();
+        }),
+      ),
+    ),
+  ).pipe(Effect.forkScoped);
+
+  if (registered.length > 0 && Option.isSome(settings)) {
+    let lastSkippedKept = yield* settings.value.getSettings.pipe(
+      Effect.map((current) => current.workflowSkippedRunsKept),
+      Effect.orElseSucceed(() => DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT),
+    );
+    const settingsChanges = yield* settings.value.subscribeChanges;
+    yield* settingsChanges.pipe(
+      Stream.runForEach((current) =>
+        Effect.sync(() => {
+          if (current.workflowSkippedRunsKept < lastSkippedKept) {
+            pruneSkippedVersion++;
+            sweepWake.notify();
+          }
+          lastSkippedKept = current.workflowSkippedRunsKept;
+        }),
+      ),
       Effect.forkScoped,
     );
+  }
+
   // Definition-dependent work needs loaded workflows. Pending stops only need the store.
-  if (registered.length > 0) yield* repeatSweep(sweep, SWEEP_EVERY);
-  yield* repeatSweep(recoverCancels, STOP_RETRY_EVERY);
+  if (registered.length > 0) {
+    yield* runWakeableLoop({
+      work: sweep,
+      nextDueMs: nextSweepAt,
+      minIntervalMs: sweepEveryMs,
+      signal: sweepWake,
+    });
+  }
+  yield* runWakeableLoop({
+    work: recoverCancels,
+    nextDueMs: nextCancelAt,
+    minIntervalMs: stopRetryEveryMs,
+    signal: cancelWake,
+  });
 
   // Steps were registered before this engine existed; now they can reach it.
   link.current = {
@@ -1738,7 +2047,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* keyValues.delete(key);
     }),
     watch,
-    sweep: Effect.all([sweep, recoverCancels], { concurrency: 2, discard: true }),
+    sweep: Effect.all([sweep, recoverCancels], { concurrency: 2, discard: true }).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          sweepWake.notify();
+          cancelWake.notify();
+        }),
+      ),
+    ),
   });
 });
 
