@@ -159,6 +159,9 @@ function makeRegistry(
   registry.mount(environmentPresentations.presentationsWithProvidersAtom);
   registry.mount(environmentSession.sessionStateAtom(ENV_ID));
   registry.mount(serverEnvironment.providersValueAtom(ENV_ID));
+  for (const [envId] of options.extraProviders ?? []) {
+    registry.mount(serverEnvironment.providersValueAtom(envId));
+  }
   return registry;
 }
 
