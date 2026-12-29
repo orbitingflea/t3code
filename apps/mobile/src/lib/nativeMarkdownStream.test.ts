@@ -173,4 +173,10 @@ describe("the native parser", () => {
   ])("keeps a heading between literal dollars: %j", async (reply) => {
     expect(await blockTypes(reply)).toEqual(["Heading", "Paragraph"]);
   });
+
+  it("matches whole-document rendering for a pipe-less one-column table after a <br> table", () => {
+    const reply = "| A |\n| --- |\n| x<br>y |\n\nIntro\nStatus\n:---:\nOK";
+    const options = { fileLink, math: false, fileEmbedLabel };
+    expect(nativeMarkdown(reply, options)).toEqual(wholeNativeMarkdown(reply, options));
+  });
 });

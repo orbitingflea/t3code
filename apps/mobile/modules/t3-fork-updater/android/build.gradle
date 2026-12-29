@@ -1,3 +1,13 @@
+def expoPackageDir = new File(rootProject.rootDir, "../node_modules/expo")
+if (expoPackageDir.exists()) {
+  def worktreeRoot = new File(rootProject.rootDir, "../../..").canonicalFile.toPath()
+  if (!expoPackageDir.canonicalFile.toPath().startsWith(worktreeRoot)) {
+    throw new org.gradle.api.GradleException(
+      "Native builds need this worktree's own package copies. Run PNPM_CONFIG_VIRTUAL_STORE_TYPE=project node scripts/setup-worktree.ts, then retry.",
+    )
+  }
+}
+
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 
