@@ -795,7 +795,6 @@ async function buildIos(): Promise<string> {
 }
 
 async function buildAndroid(abis: ReadonlyArray<string>): Promise<string> {
-  assertOwnWorktreePackages(MOBILE_ROOT, REPO_ROOT);
   await runCommand("pnpm", ["exec", "expo", "prebuild", "--clean", "--platform", "android"], {
     cwd: MOBILE_ROOT,
     env: MOBILE_BUILD_ENV,

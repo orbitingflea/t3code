@@ -715,7 +715,7 @@ function isTableDelimiterRow(line: string): boolean {
 }
 
 function mayHaveTableUnderText(markdown: string): boolean {
-  if (!markdown.includes("|")) return false;
+  if (!markdown.includes("|") && !markdown.includes(":")) return false;
   const lines = markdown.split(/\r\n|\r|\n/);
   for (let index = 2; index < lines.length; index += 1) {
     if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
