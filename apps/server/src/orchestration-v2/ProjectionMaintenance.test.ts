@@ -8,6 +8,7 @@ import {
   NodeId,
   PlanId,
   ProjectId,
+  ProviderSessionId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -280,6 +281,18 @@ const remainingEventIds = (threadId: ThreadId) =>
     `,
   ).pipe(Effect.map((rows) => rows.map((row) => row.event_id)));
 
+// The newest event an archive may already have published; bookkeeping events do not count.
+const transcriptSequence = (threadId: ThreadId) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly sequence: number }>`
+      SELECT sequence FROM orchestration_events
+      WHERE stream_id = ${threadId}
+        AND event_type NOT IN ('thread.deleted', 'provider-session.detached')
+      ORDER BY stream_version DESC LIMIT 1
+    `,
+  ).pipe(Effect.map((rows) => rows[0]?.sequence));
+
 it.effect.each([false, true])(
   "prunes events the projections cover once the retained day has passed (offline=%s)",
   (offline) =>
@@ -341,13 +354,16 @@ it.effect.each([false, true])(
 );
 
 it.effect.each([
-  { offline: false, otherStreams: 0 },
-  { offline: true, otherStreams: 0 },
+  { offline: false, otherStreams: 0, detached: false },
+  { offline: true, otherStreams: 0, detached: false },
   // Online cleanup reads stream heads a page at a time, newest stream key first.
-  { offline: false, otherStreams: 600 },
+  { offline: false, otherStreams: 600, detached: false },
+  // A session that detached last must not cost the thread its newest transcript event.
+  { offline: false, otherStreams: 0, detached: true },
+  { offline: true, otherStreams: 0, detached: true },
 ])(
-  "keeps the anchor a retained stream head borrows from (offline=$offline, other streams=$otherStreams)",
-  ({ offline, otherStreams }) =>
+  "keeps the anchor a retained stream head borrows from (offline=$offline, other streams=$otherStreams, detached=$detached)",
+  ({ offline, otherStreams, detached }) =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const eventStore = yield* EventStore.EventStoreV2;
@@ -374,16 +390,34 @@ it.effect.each([
       yield* sink.write({ events: subagentEvents(threadId, now, 0) });
       // The stream's newest row borrows prompt A, so it is kept below the boundary.
       yield* sink.write({ events: subagentEvents(threadId, now, 0, "repeat") });
+      if (detached) {
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:prune-head:detached"),
+              type: "provider-session.detached",
+              threadId,
+              occurredAt: now,
+              payload: {
+                providerSessionId: ProviderSessionId.make("provider-session:prune-head"),
+                detachedAt: now,
+              },
+            },
+          ],
+        });
+      }
+      const transcriptBefore = yield* transcriptSequence(threadId);
       yield* prune();
       yield* TestClock.adjust("1 day");
       assert.isAbove((yield* prune()).deletedEventCount, 0);
 
+      assert.equal(yield* transcriptSequence(threadId), transcriptBefore);
       assert.include(
         yield* remainingEventIds(threadId),
         "event:turn-item-compaction:subagent-item:0",
       );
       const stored = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
-      const head = Array.from(stored).at(-1)?.event;
+      const head = Array.from(stored).at(detached ? -2 : -1)?.event;
       assert.deepEqual(
         head?.type === "turn-item.updated" && head.payload.type === "subagent"
           ? head.payload.prompt
@@ -803,9 +837,11 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);
 
+    const transcriptBefore = yield* transcriptSequence(deleted.id);
     yield* deleteThread(deleted, now);
     assert.isAbove(yield* maintenance.purgeDeletedThread(deleted.id), 0);
 
+    assert.equal(yield* transcriptSequence(deleted.id), transcriptBefore);
     assert.equal(yield* contentRowCount(deleted.id), 0);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 0);
     const liveTreeRows = yield* sql<{ readonly count: number }>`
@@ -818,6 +854,7 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     assert.equal(liveTreeRows[0]?.count, 3);
     assert.deepEqual(yield* remainingEventIds(deleted.id), [
       "event:purge:thread:purge-deleted",
+      "event:purge:thread:purge-deleted:item",
       "event:purge:thread:purge-deleted:deleted",
     ]);
     const tombstone = yield* Effect.flatMap(
@@ -929,6 +966,7 @@ it.effect.each([false, true])(
       yield* sink.write({
         events: [itemEvent(deleted.id, now, itemSpecs[1], 0, "event:purge:late-item")],
       });
+      const transcriptBefore = yield* transcriptSequence(deleted.id);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
         INSERT INTO orchestration_v2_effect_outbox (
@@ -954,8 +992,9 @@ it.effect.each([false, true])(
       );
       assert.deepEqual(
         Array.from(stream, (stored) => stored.event.type),
-        ["thread.created", "thread.deleted", "thread.deleted"],
+        ["thread.created", "thread.deleted", "thread.metadata-updated"],
       );
+      assert.equal(yield* transcriptSequence(deleted.id), transcriptBefore);
       const leaked = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM orchestration_events
         WHERE stream_id = ${deleted.id}
@@ -994,7 +1033,7 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     assert.isTrue(exit._tag === "Failure");
 
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
-    assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
+    assert.equal(Array.from(stream).at(-1)?.event.type, "thread.metadata-updated");
   }).pipe(Effect.provide(layerTest)),
 );
 
