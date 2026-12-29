@@ -184,19 +184,25 @@ const layerPopup = PopupRpcs.toLayer(
               }),
         ),
       );
-      yield* connections.disconnect(paired.environmentId);
       const origin = new URL(paired.httpBaseUrl).origin;
-      yield* state.update((current) => ({
-        ...current,
-        environments: [
-          ...current.environments.filter((known) => known.environmentId !== paired.environmentId),
-          paired,
-        ],
-        dismissedOrigins: current.dismissedOrigins.filter((dismissed) => dismissed !== origin),
-        pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
-      }));
-      attempted.delete(origin);
-      yield* connections.connect(paired.environmentId);
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* connections.disconnect(paired.environmentId, { wait: false });
+          yield* state.update((current) => ({
+            ...current,
+            environments: [
+              ...current.environments.filter(
+                (known) => known.environmentId !== paired.environmentId,
+              ),
+              paired,
+            ],
+            dismissedOrigins: current.dismissedOrigins.filter((dismissed) => dismissed !== origin),
+            pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
+          }));
+          attempted.delete(origin);
+          yield* connections.connect(paired.environmentId);
+        }),
+      );
     });
 
     const patchEnvironment = (
