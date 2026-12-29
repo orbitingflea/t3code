@@ -23,15 +23,17 @@ import {
 } from "../../state/composerAttachments.ts";
 import { newChatSent, newChatStarted } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import { environmentReadyAtom, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
   environmentThreadDetails,
   environmentThreadShells,
   releaseSavedModelPick,
   threadEnvironment,
+  undeliveredThreadKeysAtom,
 } from "../../state/threads.ts";
 import { liveVoiceConnectionAtom } from "../../state/voice.ts";
+import { createThreadOpeningAtom, waitForThreadOpened } from "./liveVoiceOpening.ts";
 
 export interface ComposerVoiceTarget extends LiveVoiceTarget {
   /** Creates a new chat's thread from its first message; resolves why it could not, or null. */
@@ -47,34 +49,20 @@ export interface ComposerVoiceTarget extends LiveVoiceTarget {
 /** Whether a thread that was just created is still on its way here. */
 const threadOpeningAtom = Atom.family((key: string) => {
   const ref = parseScopedThreadKey(key)!;
-  return Atom.make((get) => {
-    if (
-      get(environmentThreadDetails.threadAtom(ref)) !== null ||
-      get(environmentThreadDetails.errorAtom(ref)) !== null ||
-      get(environmentThreadDetails.statusAtom(ref)) === "deleted" ||
-      get(liveVoiceConnectionAtom(ref.environmentId)) === null
-    ) {
-      return false;
-    }
-    const pending = get(threadPendingMessageAtom(key));
-    return pending === null
-      ? get(environmentThreadShells.threadShellAtom(ref)) !== null
-      : pending.failure === undefined;
+  return createThreadOpeningAtom({
+    hasThread: (get) => get(environmentThreadDetails.threadAtom(ref)) !== null,
+    hasError: (get) => get(environmentThreadDetails.errorAtom(ref)) !== null,
+    deleted: (get) => get(environmentThreadDetails.statusAtom(ref)) === "deleted",
+    connected: (get) => get(liveVoiceConnectionAtom(ref.environmentId)) !== null,
+    hasShell: (get) => get(environmentThreadShells.threadShellAtom(ref)) !== null,
+    pendingMessage: (get) => get(threadPendingMessageAtom(key)),
+    undelivered: (get) => get(undeliveredThreadKeysAtom).has(key),
+    outboxReady: (get) => get(environmentReadyAtom(ref.environmentId)),
   });
 });
 
 function threadOpened(target: LiveVoiceTarget, signal: AbortSignal): Promise<void> {
-  let stop = () => {};
-  return new Promise<void>((resolve) => {
-    signal.addEventListener("abort", () => resolve(), { once: true });
-    stop = appAtomRegistry.subscribe(
-      threadOpeningAtom(scopedThreadKey(target)),
-      (opening) => {
-        if (!opening) resolve();
-      },
-      { immediate: true },
-    );
-  }).finally(() => stop());
+  return waitForThreadOpened(appAtomRegistry, threadOpeningAtom(scopedThreadKey(target)), signal);
 }
 
 function readThread(target: LiveVoiceTarget) {
