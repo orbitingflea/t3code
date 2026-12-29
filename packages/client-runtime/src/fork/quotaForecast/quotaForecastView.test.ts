@@ -925,6 +925,56 @@ describe("quotaForecastView", () => {
     });
     expect(expandedQuery.horizon.label).toBe("14d");
 
+    const dualWeeklyPresentations = new Map([
+      [
+        envPrimary,
+        makePresentation("Primary", [], {}, [
+          {
+            ...sharedHub,
+            accounts: [
+              {
+                ...sharedHub.accounts[0]!,
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    ...sharedHub.accounts[0]!.usageLimits.windows,
+                    {
+                      id: "gemini-weekly",
+                      kind: "weekly" as const,
+                      label: "Gemini · Weekly",
+                      usedPercent: 30,
+                      resetsAt: "2026-12-25T12:00:00.000Z",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+    const dualWeeklyPool = collectLimitPools(
+      collectLimitAccounts(dualWeeklyPresentations),
+      NOW_MS,
+    ).find((item) => item.driver === "antigravity");
+    const expandedThreeDayQuery = selectProviderLimitsQuery({
+      presentations: dualWeeklyPresentations,
+      pool: dualWeeklyPool,
+      providerId: "agy",
+      preferences: {
+        ...DEFAULT_QUOTA_FORECAST_PREFERENCES,
+        providerHorizons: { agy: "3d" },
+      },
+      expanded: true,
+      familyOverride: "gemini",
+      nowMs: NOW_MS,
+    });
+    expect(expandedThreeDayQuery.horizon.label).toBe("3d");
+    expect(expandedThreeDayQuery.historyInput).toEqual({
+      lookbackSeconds: 172_800,
+      stepSeconds: 900,
+    });
+
     const panel = buildProviderLimitsPanelView({
       presentations,
       query: collapsedQuery,
@@ -1165,5 +1215,131 @@ describe("quotaForecastView", () => {
       nowMs: NOW_MS,
     });
     expect(dualPanel.drainSummary).toBe("Using 10.0% per hour · 1 account");
+
+    const transportFailure = buildProviderLimitsPanelView({
+      presentations,
+      query: collapsedQuery,
+      histories: [
+        {
+          environmentId: envPrimary,
+          data: null,
+          error: "HttpClientError: Transport error (GET http://127.0.0.1:3775/api/bootstrap)",
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(transportFailure.view?.note).toEqual({
+      text: "Could not reach environment for quota history.",
+      tone: "warning",
+    });
+  });
+
+  it("sums simultaneous pool refills and keeps earlier small refills without skipping", () => {
+    const envId = EnvironmentId.make("env-refill");
+    const sourceId = UsageLimitSourceId.make("pool-refill");
+    const simultaneousResetsAt = "2026-12-20T16:00:00.000Z";
+    const simultaneousPresentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Shared Pool",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "codex-a",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    {
+                      ...WEEKLY_WINDOW,
+                      id: "secondary",
+                      usedPercent: 100,
+                      resetsAt: simultaneousResetsAt,
+                    },
+                  ],
+                },
+              },
+              {
+                id: "codex-b",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    {
+                      ...WEEKLY_WINDOW,
+                      id: "secondary",
+                      usedPercent: 100,
+                      resetsAt: simultaneousResetsAt,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+    const simultaneousPanel = buildPanel({
+      presentations: simultaneousPresentations,
+      providerId: "codex",
+    });
+    expect(simultaneousPanel.nextResetText).toBe("Resets +100% in 4h");
+
+    const tinyEarlyPresentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Weighted Pool",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "codex-small",
+                driver: ProviderDriverKind.make("codex"),
+                quotaWeights: { sevenDay: 1 },
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    {
+                      ...WEEKLY_WINDOW,
+                      id: "secondary",
+                      usedPercent: 1,
+                      resetsAt: "2026-12-20T14:00:00.000Z",
+                    },
+                  ],
+                },
+              },
+              {
+                id: "codex-large",
+                driver: ProviderDriverKind.make("codex"),
+                quotaWeights: { sevenDay: 9 },
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    {
+                      ...WEEKLY_WINDOW,
+                      id: "secondary",
+                      usedPercent: 50,
+                      resetsAt: "2026-12-21T12:00:00.000Z",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+    const tinyEarlyPanel = buildPanel({
+      presentations: tinyEarlyPresentations,
+      providerId: "codex",
+    });
+    expect(tinyEarlyPanel.nextResetText).toBe("Resets in 2h");
   });
 });

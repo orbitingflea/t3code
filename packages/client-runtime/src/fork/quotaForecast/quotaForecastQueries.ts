@@ -132,17 +132,6 @@ export function environmentPoolSourceIds(
   return [...ids];
 }
 
-const RAW_TRANSPORT_ERROR_RE =
-  /\b(?:HttpClientError|Transport error|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|WebSocket)\b|https?:\/\//i;
-
-function historyErrorMessage(cause: unknown): string {
-  const message = errorDisplayMessage(cause);
-  if (!message || RAW_TRANSPORT_ERROR_RE.test(message)) {
-    return "Could not reach environment for quota history.";
-  }
-  return message;
-}
-
 export function createQuotaForecastQueries<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>>,
@@ -305,7 +294,10 @@ export function createQuotaForecastQueries<R, ER>(
       entries.map(({ environmentId, result }) => ({
         environmentId,
         data: AsyncResult.getOrElse(result, () => null),
-        error: result._tag === "Failure" ? historyErrorMessage(Cause.squash(result.cause)) : null,
+        error:
+          result._tag === "Failure"
+            ? (errorDisplayMessage(Cause.squash(result.cause)) ?? "The environment request failed.")
+            : null,
       })),
     ).pipe(Atom.withLabel(`quota-forecast:histories:${key}`)),
   );

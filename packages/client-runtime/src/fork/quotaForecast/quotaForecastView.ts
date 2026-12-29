@@ -177,6 +177,12 @@ function poolEnvironments(
   return { primary, fallbacks };
 }
 
+const RAW_TRANSPORT_ERROR_RE =
+  /\b(?:HttpClientError|Transport error|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|WebSocket)\b|https?:\/\//i;
+
+const displayHistoryError = (message: string) =>
+  RAW_TRANSPORT_ERROR_RE.test(message) ? "Could not reach environment for quota history." : message;
+
 function mergeEnvironmentHistories(input: {
   readonly presentations: Presentations;
   readonly driver?: (typeof FORECAST_PROVIDERS)[number]["driver"] | undefined;
@@ -240,7 +246,7 @@ function mergeEnvironmentHistories(input: {
             (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
           )
         : [];
-      envErrors.push({ identities, message: `${envPrefix}${entry.error}` });
+      envErrors.push({ identities, message: `${envPrefix}${displayHistoryError(entry.error)}` });
       continue;
     }
     if (!entry.data) continue;
@@ -251,9 +257,10 @@ function mergeEnvironmentHistories(input: {
         source.sourceId,
       );
       if (claimed.has(identity) || !poolSourceMatchesDriver(snapshot, driver)) continue;
-      if (source.error && source.points.length === 0) {
+      const sourceError = source.error ? displayHistoryError(source.error) : null;
+      if (sourceError && source.points.length === 0) {
         if (!failedProblems.has(identity)) {
-          failedProblems.set(identity, `${envPrefix}${source.label}: ${source.error}`);
+          failedProblems.set(identity, `${envPrefix}${source.label}: ${sourceError}`);
         }
         continue;
       }
@@ -262,7 +269,7 @@ function mergeEnvironmentHistories(input: {
       const scopeKey = `${environmentId}:${source.sourceId}`;
       sources.push({ ...source, scopeKey });
       if (snapshot) weightSources.push({ ...snapshot, scopeKey, environmentId });
-      if (source.error) problems.push(`${envPrefix}${source.label}: ${source.error}`);
+      if (sourceError) problems.push(`${envPrefix}${source.label}: ${sourceError}`);
     }
   }
   for (const environmentId of orderedEnvIds) {
@@ -569,7 +576,7 @@ export function selectProviderLimitsQuery(input: {
         : preferred;
   const needsSecondaryWeeklyLookback =
     providerId === "agy" &&
-    horizon.windowKind === "fiveHour" &&
+    horizon.lookbackMs < SEVEN_DAY_HORIZON.lookbackMs &&
     families.some(
       (other) =>
         other.key !== family &&
@@ -748,7 +755,9 @@ export function buildProviderLimitsPanelView(input: {
   const poolRefill = nextPoolWindowRefill(pool, provider.id, horizon.windowKind, family, nowMs);
   const nextResetText =
     poolRefill !== null
-      ? `Resets +${poolRefill.restoresPercent}% in ${formatRelativeDuration(poolRefill.at - nowMs)}`
+      ? poolRefill.restoresPercent > 0
+        ? `Resets +${poolRefill.restoresPercent}% in ${formatRelativeDuration(poolRefill.at - nowMs)}`
+        : `Resets in ${formatRelativeDuration(poolRefill.at - nowMs)}`
       : series.nextRefill
         ? `Resets in ${formatRelativeDuration(series.nextRefill.atMs - nowMs)}`
         : null;
