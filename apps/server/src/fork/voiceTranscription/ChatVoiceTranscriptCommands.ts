@@ -44,7 +44,7 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
     readonly threadId: ThreadId;
     readonly messageIds: ReadonlyArray<MessageId>;
     readonly update: (
-      voiceTranscripts: VoiceMessageTranscripts | undefined,
+      message: OrchestrationV2ConversationMessage,
       now: number,
     ) => VoiceMessageTranscripts | null;
     readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
@@ -58,8 +58,14 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
     const now = yield* DateTime.now;
 
     for (const message of messages) {
-      if (message.role !== "user" || !hasVoiceTranscripts(message.voiceTranscripts)) continue;
-      const updated = input.update(message.voiceTranscripts, DateTime.toEpochMillis(now));
+      if (
+        message.role !== "user" ||
+        (!hasVoiceTranscripts(message.voiceTranscripts) &&
+          !hasChatVoiceAttachments(message.attachments))
+      ) {
+        continue;
+      }
+      const updated = input.update(message, DateTime.toEpochMillis(now));
       if (updated === null) continue;
 
       yield* emit({
@@ -226,17 +232,18 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
       ...rest,
       threadId: command.threadId,
       messageIds: [command.messageId],
-      update: (voiceTranscripts, now) =>
+      update: (message, now) =>
         command.type === "thread.voice-transcript.apply"
           ? applyVoiceTranscriptOutcome({
-              voiceTranscripts,
+              voiceTranscripts: message.voiceTranscripts,
               attachmentId: command.attachmentId,
               attempt: command.attempt,
               outcome: command.outcome,
               now,
             })
           : retryVoiceTranscripts({
-              voiceTranscripts,
+              attachments: message.attachments,
+              voiceTranscripts: message.voiceTranscripts,
               attachmentId: command.attachmentId,
               now,
             }),
@@ -265,6 +272,11 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
   yield* updateVoiceTranscripts({
     ...rest,
     messageIds: messages.map((message) => message.id),
-    update: (voiceTranscripts, now) => retryVoiceTranscripts({ voiceTranscripts, now }),
+    update: (message, now) =>
+      retryVoiceTranscripts({
+        attachments: message.attachments,
+        voiceTranscripts: message.voiceTranscripts,
+        now,
+      }),
   });
 });

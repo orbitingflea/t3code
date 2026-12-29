@@ -54,22 +54,26 @@ pub fn retried(clip: Clip, now: u64) -> Clip
         return clip;
     }
     match clip.status {
-        Status::Missing => clip,
         Status::Completed => clip,
         _ => Clip { status: Status::Pending, at: later(clip.at + 1, now) },
     }
 }
 
-/// A run that needs the recording was resumed at `asked`. Starts a new attempt if the last one had
-/// failed by then. A later failure is news to whoever resumed the run, so it stays.
+/// A run that needs the recording was resumed at `asked`. Starts a new attempt if the recording has
+/// no entry yet, or if its last attempt started or failed before `asked`. A newer attempt or later
+/// failure is news to whoever resumed the run, so it stays.
 pub fn resumed(clip: Clip, asked: u64, now: u64) -> Clip
     ensures { result ≡ specs.resumed clip asked now }
 {
     match clip.status {
+        Status::Missing => Clip { status: Status::Pending, at: later(later(clip.at, asked), now) },
+        Status::Pending => {
+            if clip.at < asked { Clip { status: Status::Pending, at: later(asked, now) } } else { clip }
+        }
         Status::Failed => {
             if clip.at < asked { Clip { status: Status::Pending, at: later(asked, now) } } else { clip }
         }
-        _ => clip,
+        Status::Completed => clip,
     }
 }
 

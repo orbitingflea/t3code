@@ -1,8 +1,10 @@
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   VoiceMessageTranscriptApplyOutcome,
   VoiceMessageTranscriptEntry,
   VoiceMessageTranscripts,
 } from "@t3tools/contracts/fork/voiceTranscription";
+import { isChatVoiceAttachment } from "@t3tools/shared/fork/voiceTranscription";
 import {
   type Clip,
   clipFailed,
@@ -39,35 +41,51 @@ export function applyVoiceTranscriptOutcome(input: {
 
 const restartVoiceTranscripts = (
   voiceTranscripts: VoiceMessageTranscripts | undefined,
+  attachments: ReadonlyArray<ChatAttachment> | undefined,
   restart: (clip: Clip, attachmentId: string) => Clip,
 ): VoiceMessageTranscripts | null => {
-  const restarted = Object.entries(voiceTranscripts ?? {}).flatMap(([id, entry]) => {
-    const clip = voiceClip(entry);
+  const ids = new Set<string>(Object.keys(voiceTranscripts ?? {}));
+  for (const attachment of attachments ?? []) {
+    if (isChatVoiceAttachment(attachment)) ids.add(attachment.id);
+  }
+  const restarted = [...ids].flatMap((id) => {
+    const clip = voiceClip(voiceTranscripts?.[id]);
     const next = restart(clip, id);
-    return next.at === clip.at
+    return next.status === clip.status && next.at === clip.at
       ? []
       : [[id, { status: "pending" as const, updatedAt: toIso(next.at) }] as const];
   });
   return restarted.length === 0 ? null : { ...voiceTranscripts, ...Object.fromEntries(restarted) };
 };
 
+export const ensureVoiceTranscripts = (input: {
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
+  readonly now: number;
+}): VoiceMessageTranscripts | null =>
+  restartVoiceTranscripts(input.voiceTranscripts, input.attachments, (clip) =>
+    clip.status === "missing" ? clipRetried(clip, input.now) : clip,
+  );
+
 export const retryVoiceTranscripts = (input: {
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
   readonly attachmentId?: string | undefined;
   readonly now: number;
 }): VoiceMessageTranscripts | null =>
-  restartVoiceTranscripts(input.voiceTranscripts, (clip, id) =>
+  restartVoiceTranscripts(input.voiceTranscripts, input.attachments, (clip, id) =>
     input.attachmentId === undefined || id === input.attachmentId
       ? clipRetried(clip, input.now)
       : clip,
   );
 
-/** Transcribes again what had failed before the run that needs it was resumed. */
+/** Transcribes again what is missing, failed, or stale-pending before the run was resumed. */
 export const resumeVoiceTranscripts = (input: {
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly voiceTranscripts: VoiceMessageTranscripts | undefined;
   readonly resumedAt: number;
   readonly now: number;
 }): VoiceMessageTranscripts | null =>
-  restartVoiceTranscripts(input.voiceTranscripts, (clip) =>
+  restartVoiceTranscripts(input.voiceTranscripts, input.attachments, (clip) =>
     clipResumed(clip, input.resumedAt, input.now),
   );

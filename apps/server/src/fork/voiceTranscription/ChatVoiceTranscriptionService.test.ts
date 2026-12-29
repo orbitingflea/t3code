@@ -1046,20 +1046,90 @@ it.effect("stops for a turn that ends, even when its event stream is broken", ()
         ],
       });
       yield* TestClock.adjust("1 second");
+      const textMessage = {
+        ...message,
+        id: MessageId.make("msg-voice-steer-ended-text"),
+        text: "continue",
+        attachments: [],
+      };
       const start = yield* prepareVoiceMessageForStart({
         ...input,
-        message: {
-          ...message,
-          id: MessageId.make("msg-voice-steer-ended-text"),
-          text: "continue",
-          attachments: [],
-        },
+        message: textMessage,
         earlierRunIds: [message.runId!],
         resumedAt: yield* DateTime.now,
       });
       assert.strictEqual(start._tag, "cancelled");
       const stored = yield* projections.getMessagesById(threadId, [messageId]);
       assert.deepStrictEqual(stored.get(messageId)?.voiceTranscripts, failedTranscripts);
+
+      yield* Ref.set(active, true);
+      let cancelledDuringSnapshotRead = false;
+      const startCancelledBeforeWrite = yield* prepareVoiceMessageForStart({
+        ...input,
+        eventSink,
+        projectionStore: {
+          ...projections,
+          getMessagesById: (requestedThreadId, ids) =>
+            projections.getMessagesById(requestedThreadId, ids).pipe(
+              Effect.tap(() =>
+                cancelledDuringSnapshotRead
+                  ? Effect.void
+                  : Effect.sync(() => {
+                      cancelledDuringSnapshotRead = true;
+                    }).pipe(Effect.andThen(Ref.set(active, false))),
+              ),
+            ),
+        },
+        message: textMessage,
+        earlierRunIds: [message.runId!],
+        resumedAt: yield* DateTime.now,
+      });
+      assert.strictEqual(startCancelledBeforeWrite._tag, "cancelled");
+      assert.deepStrictEqual(
+        (yield* projections.getMessagesById(threadId, [messageId])).get(messageId)
+          ?.voiceTranscripts,
+        failedTranscripts,
+      );
+
+      const completedAt = yield* DateTime.now;
+      const completedTranscripts = {
+        [att.id]: {
+          status: "completed" as const,
+          transcript: "Already transcribed",
+          updatedAt: DateTime.formatIso(completedAt),
+        },
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("evt:voice-steer-ended-completed"),
+            threadId,
+            occurredAt: completedAt,
+            type: "message.updated",
+            payload: { ...message, voiceTranscripts: completedTranscripts },
+          },
+        ],
+      });
+      yield* Ref.set(active, true);
+      const startCancelledDuringLastRead = yield* prepareVoiceMessageForStart({
+        ...input,
+        eventSink,
+        projectionStore: {
+          ...projections,
+          getThreadRecords: ((requestedThreadId, tables, filter) =>
+            projections
+              .getThreadRecords(requestedThreadId, tables, filter)
+              .pipe(
+                Effect.tap(() =>
+                  filter?.messageIds?.includes(messageId) ? Ref.set(active, false) : Effect.void,
+                ),
+              )) as typeof projections.getThreadRecords,
+        },
+        message: textMessage,
+        earlierRunIds: [message.runId!],
+        resumedAt: undefined,
+      });
+      assert.strictEqual(startCancelledDuringLastRead._tag, "cancelled");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -1861,6 +1931,7 @@ function makeEndToEndVoiceBaseLayer(input: {
     ProviderAdapter.ProviderAdapterSessionRuntime["injectHistory"]
   >;
   readonly onNonAudioOpenSession?: () => Effect.Effect<void>;
+  readonly onGetProviders?: () => Effect.Effect<void>;
 }) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const serverConfigLayer = ServerConfig.layerTest(input.baseDir, input.baseDir);
@@ -1913,7 +1984,9 @@ function makeEndToEndVoiceBaseLayer(input: {
     ProviderRegistry.ProviderRegistry,
     Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
       ...registry,
-      getProviders: Effect.succeed(snapshots),
+      getProviders: Effect.suspend(() => input.onGetProviders?.() ?? Effect.void).pipe(
+        Effect.as(snapshots),
+      ),
     })),
   ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
   const audioAdapter = makeRecordingAdapter({
@@ -2086,6 +2159,8 @@ it.effect(
       const secondClip = makeVoiceAttachment("thread-voice-switch-clip-2", "Voice 2.wav");
       const secondClipStarted = yield* Deferred.make<void>();
       const releaseSecondClip = yield* Deferred.make<void>();
+      const voiceCheckStarted = yield* Deferred.make<void>();
+      let checkingSecondRun = false;
       let transcribeCalls = 0;
 
       const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
@@ -2096,6 +2171,10 @@ it.effect(
         baseDir,
         audioTurns,
         nonAudioTurns,
+        onGetProviders: () =>
+          checkingSecondRun
+            ? Deferred.succeed(voiceCheckStarted, undefined).pipe(Effect.asVoid)
+            : Effect.void,
         transcribeVoice: () =>
           Effect.gen(function* () {
             transcribeCalls += 1;
@@ -2172,10 +2251,11 @@ it.effect(
 
         const { runs: runsAfterSecond } = yield* projections.getThreadRecords(threadId, ["runs"]);
         const secondRun = runsAfterSecond.find((run) => run.ordinal === 2)!;
+        checkingSecondRun = true;
         const secondStartFiber = yield* worker.drain().pipe(Effect.forkChild);
 
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
+        yield* Deferred.await(voiceCheckStarted);
+        yield* runSiblingTurn(projectId, "switch-pending", nonAudioTurns);
         assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
 
         yield* Deferred.succeed(releaseSecondClip, undefined);
@@ -2348,6 +2428,8 @@ it.effect(
       const clip = makeVoiceAttachment("thread-voice-retry-pending-clip", "Voice.wav");
       const transcribeStarted = yield* Deferred.make<void>();
       const releaseTranscribe = yield* Deferred.make<void>();
+      const voiceCheckStarted = yield* Deferred.make<void>();
+      let checkingSecondRun = false;
 
       const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
       const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
@@ -2357,6 +2439,10 @@ it.effect(
         baseDir,
         audioTurns,
         nonAudioTurns,
+        onGetProviders: () =>
+          checkingSecondRun
+            ? Deferred.succeed(voiceCheckStarted, undefined).pipe(Effect.asVoid)
+            : Effect.void,
         transcribeVoice: () =>
           Effect.gen(function* () {
             yield* Deferred.succeed(transcribeStarted, undefined);
@@ -2410,11 +2496,11 @@ it.effect(
 
         const { runs: runsAfterSecond } = yield* projections.getThreadRecords(threadId, ["runs"]);
         const secondRun = runsAfterSecond.find((run) => run.ordinal === 2)!;
+        checkingSecondRun = true;
         const secondStartFiber = yield* worker.drain().pipe(Effect.forkChild);
 
-        yield* Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, {
-          discard: true,
-        });
+        yield* Deferred.await(voiceCheckStarted);
+        yield* runSiblingTurn(projectId, "retry-pending", nonAudioTurns);
         assert.isTrue(Option.isNone(yield* Queue.poll(nonAudioTurns)));
 
         yield* Deferred.succeed(releaseTranscribe, undefined);
@@ -3608,4 +3694,205 @@ it.effect("retries what a resumed run sends, and nothing it does not send", () =
       }
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "restarts an earlier stale-pending recording on manual resume of a slash command with injectHistory",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-slash-stale-" });
+      const projectId = ProjectId.make("project-voice-slash-stale");
+      const threadId = ThreadId.make("thread-voice-slash-stale");
+      const clip = makeVoiceAttachment("thread-voice-slash-stale-clip");
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const injectedTexts: Array<string> = [];
+      const firstAttemptStarted = yield* Deferred.make<void>();
+      let calls = 0;
+
+      const layer = makeEndToEndVoiceLayer({
+        name: "voice-slash-stale",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        transcribeVoice: () =>
+          Effect.gen(function* () {
+            calls += 1;
+            if (calls === 1) {
+              yield* Deferred.succeed(firstAttemptStarted, undefined);
+              return "Stale attempt whose persistence failed";
+            }
+            return "Recovered stale pending recording";
+          }),
+        onAudioStartTurn: () => Effect.void,
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+        nonAudioInjectHistory: ({ messages }) =>
+          Effect.sync(() => {
+            injectedTexts.push(messages.map((message) => message.text).join("\n"));
+            return true;
+          }),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* seedProjectAndThread(projectId, threadId, baseDir);
+        yield* writeVoiceAttachmentFile(clip);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+        // Abort voice-transcript.apply so the initial transcription exits while the recording
+        // stays pending in storage with no transcription running (like an unsaved timeout).
+        yield* sql`
+          CREATE TEMP TRIGGER fail_voice_apply BEFORE INSERT ON orchestration_command_receipts
+          WHEN NEW.command_type = 'thread.voice-transcript.apply'
+          BEGIN SELECT RAISE(ABORT, 'disk is full'); END
+        `;
+        const firstRun = yield* dispatchPrompt(threadId, "slash-stale-1", clip);
+        yield* failVoiceRun(threadId, firstRun, "slash-stale-1");
+        yield* Deferred.await(firstAttemptStarted);
+        for (let i = 0; i < 4; i += 1) {
+          yield* TestClock.adjust("1 second");
+        }
+        yield* sql`DROP TRIGGER fail_voice_apply`;
+
+        const storedBeforeResume = (yield* projections.getMessagesById(threadId, [
+          firstRun.userMessageId,
+        ])).get(firstRun.userMessageId);
+        assert.strictEqual(storedBeforeResume?.voiceTranscripts?.[clip.id]?.status, "pending");
+
+        const commandRun = yield* dispatchPrompt(threadId, "slash-stale-cmd", "/status");
+        yield* failVoiceRun(threadId, commandRun, "slash-stale-cmd");
+
+        yield* TestClock.adjust("1 second");
+        const resumed = yield* dispatchPrompt(threadId, "slash-stale-resume", "", {
+          manualContinuationOfRunId: commandRun.id,
+        });
+        yield* worker.drain();
+        yield* waitForRunStatus(threadId, resumed.id, (run) => run.status === "completed");
+
+        assert.strictEqual(calls, 2);
+        assert.strictEqual((yield* Queue.take(nonAudioTurns)).message.text, "/status");
+        assert.isTrue(
+          injectedTexts.some((text) => text.includes("Recovered stale pending recording")),
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "creates missing transcript entries for legacy mobile M4A recordings on delivery, retry, and resume",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-legacy-m4a-" });
+      const projectId = ProjectId.make("project-voice-legacy-m4a");
+      const audioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+      const nonAudioTurns = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterTurnInput>();
+
+      const makeM4aClip = (id: string): ChatFileAttachment => ({
+        type: "file",
+        id,
+        name: "recording-1734300000000-51408ms.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: 2048,
+      });
+
+      const layer = makeEndToEndVoiceLayer({
+        name: "voice-legacy-m4a",
+        baseDir,
+        audioTurns,
+        nonAudioTurns,
+        transcribeVoice: () => Effect.succeed("Transcribed legacy M4A"),
+        onAudioStartTurn: () => Effect.void,
+        onNonAudioStartTurn: (turn, driver, events) =>
+          emitRunningAndTerminalTurn(turn, driver, events, { status: "completed" }),
+      });
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const chatVoice = yield* ChatVoiceTranscriptionService.ChatVoiceTranscriptionService;
+
+        const seedLegacyM4aRun = Effect.fn("voiceLegacyM4a.seed")(function* (
+          threadId: ThreadId,
+          name: string,
+        ) {
+          const clip = makeM4aClip(`${threadId}-clip`);
+          yield* seedProjectAndThread(projectId, threadId, baseDir);
+          yield* writeVoiceAttachmentFile(clip);
+          const run = yield* dispatchPrompt(threadId, name, clip);
+          const stored = (yield* projections.getMessagesById(threadId, [run.userMessageId])).get(
+            run.userMessageId,
+          )!;
+          const { voiceTranscripts: _removed, ...withoutTranscripts } = stored;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`evt:legacy-m4a-strip:${name}`),
+                type: "message.updated",
+                threadId,
+                runId: run.id,
+                ...(stored.nodeId === null ? {} : { nodeId: stored.nodeId }),
+                occurredAt: now,
+                payload: withoutTranscripts,
+              },
+            ],
+          });
+          return { run, clip };
+        });
+
+        const deliverThreadId = ThreadId.make("thread-legacy-m4a-deliver");
+        const { run: deliverRun } = yield* seedLegacyM4aRun(deliverThreadId, "deliver");
+        yield* worker.drain();
+        yield* waitForRunStatus(
+          deliverThreadId,
+          deliverRun.id,
+          (run) => run.status === "completed",
+        );
+        const delivered = yield* Queue.take(nonAudioTurns);
+        assert.include(delivered.message.text, "Transcribed legacy M4A");
+        assert.deepStrictEqual(delivered.message.attachments, []);
+
+        const retryThreadId = ThreadId.make("thread-legacy-m4a-retry");
+        const { run: retryRun } = yield* seedLegacyM4aRun(retryThreadId, "retry");
+        yield* failVoiceRun(retryThreadId, retryRun, "legacy-m4a-retry");
+        const autoResumedWaiter = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filterMap((event) =>
+            event.type === "run.created" &&
+            event.threadId === retryThreadId &&
+            event.payload.manualContinuationOfRunId === retryRun.id
+              ? Result.succeed(event.payload)
+              : Result.failVoid,
+          ),
+          Stream.runHead,
+          Effect.flatMap(Effect.fromOption),
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        const retried = yield* chatVoice.retryMessage({
+          threadId: retryThreadId,
+          messageId: retryRun.userMessageId,
+        });
+        assert.isTrue(retried.retried);
+        const autoResumed = yield* Fiber.join(autoResumedWaiter);
+        yield* worker.drain();
+        yield* waitForRunStatus(retryThreadId, autoResumed.id, (run) => run.status === "completed");
+        assert.include((yield* Queue.take(nonAudioTurns)).message.text, "Transcribed legacy M4A");
+
+        const resumeThreadId = ThreadId.make("thread-legacy-m4a-resume");
+        const { run: resumeRun } = yield* seedLegacyM4aRun(resumeThreadId, "resume");
+        yield* failVoiceRun(resumeThreadId, resumeRun, "legacy-m4a-resume");
+        const resumed = yield* dispatchPrompt(resumeThreadId, "resume-cont", "", {
+          manualContinuationOfRunId: resumeRun.id,
+        });
+        yield* worker.drain();
+        yield* waitForRunStatus(resumeThreadId, resumed.id, (run) => run.status === "completed");
+        assert.include((yield* Queue.take(nonAudioTurns)).message.text, "Transcribed legacy M4A");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
