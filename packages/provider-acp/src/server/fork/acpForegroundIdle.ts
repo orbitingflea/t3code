@@ -406,6 +406,7 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
   >;
   /** Drops what the agent sent on its own, unless a released prompt still owns it. */
   readonly abandonRefusedTurnStart: (sessionId: string) => Effect.Effect<void>;
+  readonly discardOpenSlot: () => Effect.Effect<void>;
   readonly handleRollback: (sessionId: string | null) => Effect.Effect<void>;
   readonly handleSessionFinalizer: () => Effect.Effect<boolean>;
 }
@@ -1570,6 +1571,18 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           yield* host.cancelPendingRuntimeRequests();
         }),
       ),
+
+    discardOpenSlot: Effect.fnUntraced(function* () {
+      compactionWakeReleaseOfferSessionId = null;
+      const current = readWireState();
+      if (current._tag === "Idle") return;
+      current.slot.superseded = true;
+      wireState = { _tag: "Idle" };
+      yield* cancelSlotWatchdog(current.slot);
+      if (current._tag === "Stopping" && current.inFlight !== null) {
+        yield* Deferred.succeed(current.inFlight, undefined).pipe(Effect.ignore);
+      }
+    }),
 
     handleRollback: Effect.fnUntraced(function* (sessionId) {
       if (sessionId !== null) {

@@ -12531,26 +12531,43 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.gen(function* () {
             pendingRefusedRuntimeTeardown = true;
             yield* requireRuntimeRestart;
-            yield* restore(runtimeCallbackPermit.take(1));
-            const scope = yield* Effect.gen(function* () {
-              const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
-              yield* advanceRuntimeCallbackGeneration;
-              yield* quarantineNativeTransportAtGeneration(previousGeneration);
-              const currentScope = runtimeScope;
-              runtimeScope = undefined;
-              pendingRefusedRuntimeTeardown = false;
-              yield* Ref.set(activeSessionId, null);
-              yield* Ref.set(activeSessionSetup, null);
-              yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
-              return currentScope;
-            }).pipe(Effect.ensuring(runtimeCallbackPermit.release(1)));
-            if (scope !== undefined) {
-              yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
-            }
-            if (clientTerminals !== undefined) {
-              yield* clientTerminals.disposeAll;
-            }
-            yield* clearTerminatedRuntimeWork(true);
+            let detached: { readonly scope: Scope.Closeable | undefined } | undefined;
+            yield* restore(
+              runtimeCallbackPermit.withPermit(
+                Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
+                    yield* advanceRuntimeCallbackGeneration;
+                    yield* quarantineNativeTransportAtGeneration(previousGeneration);
+                    openAgentRequests.clear();
+                    yield* foregroundIdleController?.discardOpenSlot() ?? Effect.void;
+                    const currentScope = runtimeScope;
+                    runtimeScope = undefined;
+                    pendingRefusedRuntimeTeardown = false;
+                    yield* Ref.set(activeSessionId, null);
+                    yield* Ref.set(activeSessionSetup, null);
+                    yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
+                    detached = { scope: currentScope };
+                  }),
+                ),
+              ),
+            ).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (detached === undefined) return Effect.void;
+                  const { scope } = detached;
+                  return Effect.gen(function* () {
+                    if (scope !== undefined) {
+                      yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+                    }
+                    if (clientTerminals !== undefined) {
+                      yield* clientTerminals.disposeAll;
+                    }
+                    yield* clearTerminatedRuntimeWork(true);
+                  });
+                }),
+              ),
+            );
           }),
         );
 
