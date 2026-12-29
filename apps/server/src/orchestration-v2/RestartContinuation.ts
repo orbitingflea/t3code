@@ -9,7 +9,6 @@ import {
 import {
   idleCompactionLevelOf,
   idleCompactionOf,
-  isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
@@ -23,7 +22,7 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { isCompactCommand, isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
@@ -287,8 +286,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
-    const compact =
-      sourceMessage && isCompactionCommandMessage(sourceMessage) ? sourceMessage : undefined;
+    const compact = sourceMessage && isCompactCommand(sourceMessage) ? sourceMessage : undefined;
     if (sourceMessage && isNativeMaintenanceCommand(sourceMessage) && (!compact || settled))
       return yield* skip("maintenance-command");
     // With nothing waiting, this /compact only pays off while the cache it was sent to beat is warm.
@@ -335,6 +333,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         threadId: input.threadId,
         messageId,
         text: compact?.text ?? text,
+        ...(compact?.context === undefined ? {} : { context: compact.context }),
         idleCompaction: compact && idleCompactionOf(compact),
         notification: compact
           ? undefined

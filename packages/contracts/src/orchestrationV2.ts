@@ -799,6 +799,19 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
   );
 }
 
+/** `/compact`, alone or with instructions, with no attachments. Its whole turn takes no steers. */
+export function isCompactCommand(message: {
+  readonly role?: string | undefined;
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): boolean {
+  return (
+    (message.role === undefined || message.role === "user") &&
+    (message.attachments?.length ?? 0) === 0 &&
+    /^\/compact(?:\s|$)/i.test(message.text.trim())
+  );
+}
+
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
 /**

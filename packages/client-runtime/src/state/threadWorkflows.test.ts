@@ -252,6 +252,43 @@ describe("thread workflows", () => {
     ]);
   });
 
+  it.each([
+    ["bare /compact", "/compact", [], true],
+    ["/compact with instructions", "/compact keep recent errors", [], true],
+    ["/compact with attachments", "/compact keep recent errors", [{ id: "file-1" }], false],
+    ["another command prefix", "/compactfoo", [], false],
+  ] as const)("marks promoteSkipsCompaction for %s", (_, text, attachments, expected) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      turnItems: [],
+      runs: [
+        {
+          id: "active",
+          status: "running",
+          userMessageId: "active-message",
+          providerThreadId: "provider-thread",
+          activeAttemptId: "attempt",
+          ordinal: 1,
+        },
+        { id: "queued", status: "queued", userMessageId: "queued-message", ordinal: 2 },
+      ],
+      messages: [
+        { id: "active-message", role: "user", text, attachments },
+        { id: "queued-message", role: "user", text: "Next", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        { id: "session", status: "running", capabilities: capabilities({ queued: true }) },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+    } as never);
+
+    expect(state.promoteSkipsCompaction).toBe(expected);
+    expect(state.canPromoteToSteer).toBe(expected);
+  });
+
   it.each(["completed"])(
     "allows sending a held message after a %s turn without a live session",
     (status) => {

@@ -2,6 +2,7 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isCompactCommand,
   type OrchestrationV2Command,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
@@ -77,13 +78,7 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
-/** `/compact`, alone or with instructions. Its whole turn takes no steers. */
-export function isCompactCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-}): boolean {
-  return message.attachments.length === 0 && /^\/compact(?:\s|$)/i.test(message.text.trim());
-}
+export { isCompactCommand };
 
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;

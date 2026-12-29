@@ -133,21 +133,32 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
   );
 
   it.effect.each([
-    { sentBy: "the user", options: {} },
-    { sentBy: "a client on return", options: { idleCompaction: "onReturn" as const } },
+    { sentBy: "the user", text: "/compact", method: Provider.compactThread, options: {} },
+    {
+      sentBy: "the user with instructions",
+      text: "/compact keep recent errors",
+      method: Provider.startTurn,
+      options: {},
+    },
+    {
+      sentBy: "a client on return",
+      text: "/compact",
+      method: Provider.compactThread,
+      options: { idleCompaction: "onReturn" as const },
+    },
   ])(
     "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order",
-    ({ options }) => {
+    ({ text, method, options }) => {
       const thread = Thread.ref("restart-compact");
       const compaction = [
-        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
-        Story.succeed(Provider.compactThread),
+        Story.call(method, { threadId: thread, text }),
+        Story.succeed(method),
         Story.emit(Provider.turnRunning(thread)),
       ];
       return autoContinueStory(
         Story.runningTurn(thread, "hello"),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.when(Thread.send(thread, "/compact", options)),
+        Story.when(Thread.send(thread, text, options)),
         compaction,
         Story.when(Thread.queue(thread, "first")),
         Story.when(Thread.queue(thread, "second")),
