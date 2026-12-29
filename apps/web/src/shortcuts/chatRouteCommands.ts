@@ -57,10 +57,12 @@ const CHAT_ROUTE_ID = "/_chat";
 export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () => void {
   const handleNewThread = createNewThreadHandler(router);
   const scratch = createScratchProjectActions({
-    environments: () =>
-      [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-        ([environmentId, presentation]) => ({ ...presentation, environmentId }),
-      ),
+    environments: () => {
+      const excluded = new Set(useUiStateStore.getState().sidebarExcludedEnvironmentIds);
+      return [...appAtomRegistry.get(environmentPresentations.presentationsAtom)]
+        .filter(([environmentId]) => !excluded.has(environmentId))
+        .map(([environmentId, presentation]) => ({ ...presentation, environmentId }));
+    },
     providers: readEnvironmentProviders,
     canOperate: (id) => readEnvironmentScope(id, AuthOrchestrationOperateScope),
     defaultEnvironmentId: () => getClientSettings().defaultEnvironmentId,
@@ -109,10 +111,14 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
         selectProjectGroupingSettings(getClientSettings()),
       ),
-      handleNewThread: (ref: ScopedProjectRef) =>
-        openNewThreadProjectRef(ref, {
+      handleNewThread: async (ref: ScopedProjectRef) => {
+        const resolved = await openNewThreadProjectRef(ref, {
           excludedEnvironmentIds: new Set(useUiStateStore.getState().sidebarExcludedEnvironmentIds),
-        }).then(handleNewThread),
+        });
+        if (resolved === null) return false;
+        await handleNewThread(resolved);
+        return true;
+      },
     };
   };
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
@@ -192,7 +198,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         if (scopedProjectRef) {
           claim(event);
           void openNewThreadProjectRef(scopedProjectRef, { excludedEnvironmentIds }).then(
-            handleNewThread,
+            (resolved) => {
+              if (resolved) void handleNewThread(resolved);
+              else openCommandPalette({ open: "new-thread-in" });
+            },
           );
           return;
         }

@@ -1389,6 +1389,7 @@ function ChatsContent() {
         picked,
         environmentFilter !== "all" ? { allowedEnvironmentId: environmentFilter } : undefined,
       );
+      if (project === null) return;
       beginNewChat();
       selectNewChatProject(project.environmentId, project.id);
       openNewChatWithDraft();

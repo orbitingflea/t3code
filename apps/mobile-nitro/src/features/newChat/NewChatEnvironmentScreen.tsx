@@ -12,6 +12,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
+  hasNewChatContent,
   type NewChatDraft,
   newChatDraftAtom,
   retargetNewChatDraft,
@@ -208,7 +209,11 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         }
       } else {
         // Keep unsent content and its saved destination intact until a project is chosen on `chosen`.
-        const contentEnvironmentId = props.draft.contentEnvironmentId ?? environmentId ?? undefined;
+        const contentEnvironmentId =
+          props.draft.contentEnvironmentId ??
+          (environmentId !== null && hasNewChatContent(environmentId, props.draft.threadId)
+            ? environmentId
+            : undefined);
         updateNewChat({
           explicitEnvironmentId: chosen,
           environmentId: chosen,

@@ -214,7 +214,7 @@ export async function newTaskDestination(options: {
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
   /** Moves the pick to the default machine, or off one that cannot run a thread. */
-  readonly onReadyMachine: (project: EnvironmentProject) => Promise<EnvironmentProject>;
+  readonly onReadyMachine: (project: EnvironmentProject) => Promise<EnvironmentProject | null>;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -223,20 +223,29 @@ export async function newTaskDestination(options: {
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
-  const picked =
+  const candidates =
     options.useLastProject === false
-      ? undefined
-      : (find(options.currentProject) ??
-        find(options.filteredProject) ??
-        (last?.archivedAt == null ? last : undefined));
-  const project = picked && (await options.onReadyMachine(picked));
-  return project
-    ? {
+      ? []
+      : [
+          find(options.currentProject),
+          find(options.filteredProject),
+          last?.archivedAt == null ? last : undefined,
+        ].filter((project): project is EnvironmentProject => project !== undefined);
+  const tried = new Set<string>();
+  for (const candidate of candidates) {
+    const key = scopedProjectKey(candidate.environmentId, candidate.id);
+    if (tried.has(key)) continue;
+    tried.add(key);
+    const project = await options.onReadyMachine(candidate);
+    if (project) {
+      return {
         draft: {
           requestId: options.requestId,
           environmentId: String(project.environmentId),
           projectId: String(project.id),
         },
-      }
-    : { draft: { requestId: options.requestId } };
+      };
+    }
+  }
+  return { draft: { requestId: options.requestId } };
 }

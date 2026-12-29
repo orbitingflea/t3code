@@ -1,16 +1,21 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
+import * as useScratchProject from "../hooks/useScratchProject";
 import * as chatThreadActions from "../lib/chatThreadActions";
 import { isMacPlatform } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
 
+vi.mock(import("../hooks/useScratchProject"), { spy: true });
 vi.mock(import("../state/session"), { spy: true });
 vi.mock(import("../lib/chatThreadActions"), { spy: true });
 
@@ -184,5 +189,51 @@ describe("chat route commands", () => {
     ]);
     expect(pressMod("j").defaultPrevented).toBe(false);
     expect(startNewThread).toHaveBeenCalledOnce();
+  });
+
+  it("filters sidebar-excluded machines out of the new-thread-without-project shortcut", () => {
+    const { router } = routerAt(CHAT);
+    const localId = EnvironmentId.make("local");
+    const remoteId = EnvironmentId.make("remote");
+    const keybindings = compileResolvedKeybindingsConfig([
+      { key: "mod+k", command: "chat.newWithoutProject" },
+    ]);
+    const presentations = new Map([
+      [localId, { connection: { phase: "connected" }, serverConfig: null }],
+      [remoteId, { connection: { phase: "connected" }, serverConfig: null }],
+    ]);
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _get = vi.spyOn(appAtomRegistry, "get").mockImplementation(((
+      atom: Parameters<typeof get>[0],
+    ) => {
+      if (atom === primaryServerKeybindingsAtom) return keybindings;
+      if (atom === environmentPresentations.presentationsAtom) return presentations;
+      return get(atom);
+    }) as typeof get);
+    const seenEnvironments: EnvironmentId[][] = [];
+    using _scratch = vi
+      .spyOn(useScratchProject, "createScratchProjectActions")
+      .mockImplementation((input) => ({
+        scratchWorkspaceRootFor: () => null,
+        scratchEnvironmentCandidates: () => {
+          const ids = [...input.environments()].map((entry) => entry.environmentId);
+          seenEnvironments.push(ids);
+          return ids;
+        },
+        scratchEnvironmentId: () => null,
+        openScratchProject: async () => null,
+        startScratchThread: async () => undefined,
+      }));
+    const previousExcluded = useUiStateStore.getState().sidebarExcludedEnvironmentIds;
+    useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [localId] });
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    stack.defer(() =>
+      useUiStateStore.setState({ sidebarExcludedEnvironmentIds: previousExcluded }),
+    );
+    (document.activeElement as HTMLElement | null)?.blur();
+
+    expect(pressMod("k").defaultPrevented).toBe(true);
+    expect(seenEnvironments).toEqual([[remoteId]]);
   });
 });

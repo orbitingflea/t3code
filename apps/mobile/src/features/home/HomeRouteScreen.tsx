@@ -283,6 +283,7 @@ export function HomeRouteScreen() {
               ? { allowedEnvironmentId: selectedEnvironmentId }
               : undefined,
           );
+          if (project === null) return;
           selectThreadRoute({
             draft: {
               requestId: uuidv4(),

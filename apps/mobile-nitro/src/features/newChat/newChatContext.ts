@@ -121,12 +121,15 @@ export function useNewChatContext(draft: NewChatDraft) {
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const fallbackProject = newChatFallbackProject({
-    environmentId,
-    projects,
-    threads,
-    useLastProject,
-  });
+  const fallbackProject =
+    draft.contentEnvironmentId !== undefined
+      ? null
+      : newChatFallbackProject({
+          environmentId,
+          projects,
+          threads,
+          useLastProject,
+        });
   const hasSavedProject = useAtomValue(
     composerDraftsAtom,
     (drafts) =>

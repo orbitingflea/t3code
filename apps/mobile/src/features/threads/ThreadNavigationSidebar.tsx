@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -142,7 +143,10 @@ interface ThreadNavigationSidebarProps {
   readonly onOpenSettings: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
-  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
+  readonly onNewThreadInProject: (
+    project: EnvironmentProject,
+    allowedEnvironmentId: EnvironmentId | null,
+  ) => void;
   readonly onNewThreadInGroup: (group: ThreadGroup, projectRef: ScopedProjectRef) => void;
   readonly onOpenPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onSearchQueryChange: (query: string) => void;
@@ -754,7 +758,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               scope,
               (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread ?? false,
             ),
-          onNewThreadInProject,
+          onNewThreadInProject: (project) =>
+            onNewThreadInProject(project, options.selectedEnvironmentId),
           onToggle: toggleProjectFolder,
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",

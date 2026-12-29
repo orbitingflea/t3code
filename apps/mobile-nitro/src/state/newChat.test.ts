@@ -26,7 +26,10 @@ const {
     const existing = saved.attachmentsByKey.get(fromKey);
     if (existing) {
       saved.attachmentsByKey.delete(fromKey);
-      saved.attachmentsByKey.set(toKey, existing);
+      saved.attachmentsByKey.set(toKey, [
+        ...(saved.attachmentsByKey.get(toKey) ?? []),
+        ...existing,
+      ]);
     }
   }),
   readDraftAttachments: vi.fn((key: string) => saved.attachmentsByKey.get(key) ?? []),
@@ -88,6 +91,7 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
+  draftImportsPending: () => false,
   moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -157,6 +161,7 @@ import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChat,
   beginNewChatFromPullRequest,
+  hasNewChatContent,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
@@ -417,6 +422,8 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   });
 
   // Switching to a machine with no matching project keeps content & saved destination intact.
+  expect(hasNewChatContent(envA, threadId)).toBe(true);
+  expect(hasNewChatContent(envB, threadId)).toBe(false);
   updateNewChat({
     explicitEnvironmentId: envB,
     environmentId: envB,
@@ -427,8 +434,13 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChatPicks?.attachments).toEqual([
     photo,
   ]);
+  // Incoming shares while waiting write to the newly selected environment (`envB`); picking a
+  // project on any environment (`envC`) preserves both the original and shared content.
+  drafts.setComposerDraftText(`${envB}:${threadId}`, "Shared note");
+  const sharedPhoto = { ...photo, id: "shared-photo", name: "shared.png" };
+  saved.attachmentsByKey.set(`${envB}:${threadId}`, [sharedPhoto]);
 
-  // Choosing a project via selectNewChatProject (e.g. Add project) also migrates deferred content.
+  // Choosing a project via selectNewChatProject (e.g. Add project) migrates deferred content and clears stale explicitEnvironmentId.
   selectNewChatProject(envC, projC);
   expect(appAtomRegistry.get(settingsAtomFor(`${envC}:${threadId}`))).toEqual({
     modelSelection: lastUsed,
@@ -436,18 +448,21 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   });
   expect(appAtomRegistry.get(settingsAtomFor(`${envA}:${threadId}`))).toEqual({});
   expect(drafts.readComposerDraft(`${envC}:${threadId}`)).toMatchObject({
-    text: "Keep approval required",
+    text: "Keep approval required\n\nShared note",
     newChat: { environmentId: envC, projectId: projC },
     newChatPicks: {
       modelSelection: lastUsed,
       runtimeMode: "approval-required",
-      attachments: [photo],
+      attachments: [sharedPhoto, photo],
     },
   });
+  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat).toBeUndefined();
   expect(appAtomRegistry.get(newChatDraftAtom)?.contentEnvironmentId).toBeUndefined();
+  expect(appAtomRegistry.get(newChatDraftAtom)?.explicitEnvironmentId).toBeUndefined();
 
-  // Retargeting to an environment whose config is unavailable drops unverified modelSelection.
+  // Retargeting to an environment whose config is unavailable drops unverified modelSelection and clears stale explicitEnvironmentId.
+  updateNewChat({ explicitEnvironmentId: envC });
   saved.config = null;
   retargetNewChatDraft({
     draft: appAtomRegistry.get(newChatDraftAtom)!,
@@ -457,6 +472,7 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   expect(appAtomRegistry.get(settingsAtomFor(`${envB}:${threadId}`))).toEqual({
     runtimeMode: "approval-required",
   });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.explicitEnvironmentId).toBeUndefined();
 });
 
 it("opens a missing default-machine scratch folder when beginNewChat reuses a previous scratch draft", async () => {

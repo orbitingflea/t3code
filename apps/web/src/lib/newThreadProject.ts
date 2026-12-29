@@ -41,14 +41,21 @@ export function readNewThreadProject(
 }
 
 /** The checkout for a thread started without picking a machine. */
+export function openNewThreadProjectRef(projectRef: ScopedProjectRef): Promise<ScopedProjectRef>;
+export function openNewThreadProjectRef(
+  projectRef: ScopedProjectRef,
+  options: { readonly excludedEnvironmentIds?: ReadonlySet<EnvironmentId> },
+): Promise<ScopedProjectRef | null>;
 export async function openNewThreadProjectRef(
   projectRef: ScopedProjectRef,
   options?: { readonly excludedEnvironmentIds?: ReadonlySet<EnvironmentId> },
-): Promise<ScopedProjectRef> {
-  const project = readProject(projectRef);
-  if (project === null) return projectRef;
-  const preferences = getClientSettings();
+): Promise<ScopedProjectRef | null> {
   const excluded = options?.excludedEnvironmentIds;
+  const project = readProject(projectRef);
+  if (project === null) {
+    return excluded?.has(projectRef.environmentId) ? null : projectRef;
+  }
+  const preferences = getClientSettings();
   const target = await openNewThreadProject({
     project,
     projects: readProjects(),
@@ -61,5 +68,6 @@ export async function openNewThreadProjectRef(
     registry: appAtomRegistry,
     openScratch: projectEnvironment.openScratch,
   });
+  if (target === null) return null;
   return target === project ? projectRef : scopeProjectRef(target.environmentId, target.id);
 }
