@@ -372,6 +372,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               environmentId={props.environmentId}
               providerInstanceId={props.usage.providerInstanceId}
               model={props.usage.model}
+              sources={props.usage.sources}
               cwd={props.gitCwd}
             />
           ) : null,

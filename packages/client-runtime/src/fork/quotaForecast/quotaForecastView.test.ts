@@ -15,7 +15,6 @@ import {
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
   partitionProviderLimitWindows,
   resolveQuotaForecast,
-  resolveThreadMiniForecastTarget,
   selectQuotaForecast,
 } from "./quotaForecastView.ts";
 
@@ -550,33 +549,17 @@ describe("selectQuotaForecast", () => {
     expect(errored.error).toBe("BigQuery timeout");
   });
 
-  it("resolves thread mini forecast targets and keeps explicit Antigravity family overrides strict", () => {
-    expect(resolveThreadMiniForecastTarget("claudeAgent", "claude-opus-4-6")).toEqual({
-      providerId: "claude",
-    });
-    expect(resolveThreadMiniForecastTarget("codex", "gpt-5.3-codex")).toEqual({
-      providerId: "codex",
-    });
-    expect(resolveThreadMiniForecastTarget("antigravity", "claude-sonnet-4-6")).toEqual({
-      providerId: "agy",
-      family: "3p",
-    });
-    expect(resolveThreadMiniForecastTarget("antigravity", "gemini-2.5-pro")).toEqual({
-      providerId: "agy",
-      family: "gemini",
-    });
-    expect(resolveThreadMiniForecastTarget("cursor", "auto")).toBeNull();
-
+  it("keeps explicit Antigravity family overrides exact across Gemini, Carbon, Argon, and 3p", () => {
     const envId = EnvironmentId.make("env-1");
-    const geminiOnly = new Map([
+    const agyPresentations = new Map([
       [
         envId,
         makePresentation("Local", [
           makeProvider("antigravity", [
             {
-              id: "gemini-weekly",
+              id: "gemini-argon-weekly",
               kind: "weekly",
-              label: "Gemini · Weekly",
+              label: "Gemini Argon · Weekly",
               usedPercent: 20,
               resetsAt: "2026-12-23T12:00:00.000Z",
             },
@@ -584,18 +567,31 @@ describe("selectQuotaForecast", () => {
         ]),
       ],
     ]);
-    const missing3p = buildProviderLimitsPanelView({
-      presentations: geminiOnly,
+    const exactArgon = buildProviderLimitsPanelView({
+      presentations: agyPresentations,
       providerId: "agy",
       preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
       expanded: false,
-      familyOverride: "3p",
+      familyOverride: "gemini-argon",
       history: null,
       historyError: null,
       nowMs: NOW_MS,
     });
-    expect(missing3p.view).toBeNull();
-    expect(missing3p.remainingPct).toBeNull();
-    expect(missing3p.environmentId).toBeNull();
+    expect(exactArgon.family).toBe("gemini-argon");
+    expect(exactArgon.remainingPct).toBe(80);
+
+    const missingGemini = buildProviderLimitsPanelView({
+      presentations: agyPresentations,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      familyOverride: "gemini",
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(missingGemini.view).toBeNull();
+    expect(missingGemini.remainingPct).toBeNull();
+    expect(missingGemini.environmentId).toBeNull();
   });
 });

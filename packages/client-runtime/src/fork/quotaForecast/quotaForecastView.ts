@@ -703,39 +703,6 @@ export function partitionProviderLimitWindows(
   return { primary, secondary: windows.filter((w) => !primarySet.has(w)) };
 }
 
-export function resolveAntigravityModelFamily(
-  model: string | null | undefined,
-): string | undefined {
-  if (!model) return undefined;
-  const lower = model.toLowerCase();
-  if (lower.includes("gemini")) return "gemini";
-  if (
-    lower.includes("claude") ||
-    lower.includes("gpt") ||
-    lower.includes("openai") ||
-    lower.includes("opus") ||
-    lower.includes("sonnet") ||
-    lower.includes("haiku") ||
-    lower.includes("oss")
-  ) {
-    return "3p";
-  }
-  return undefined;
-}
-
-export function resolveThreadMiniForecastTarget(
-  driver: string | undefined,
-  model: string | null | undefined,
-): { readonly providerId: QuotaForecastProvider; readonly family?: string } | null {
-  if (driver === "claudeAgent") return { providerId: "claude" };
-  if (driver === "codex") return { providerId: "codex" };
-  if (driver === "antigravity") {
-    const family = resolveAntigravityModelFamily(model);
-    return family ? { providerId: "agy", family } : { providerId: "agy" };
-  }
-  return null;
-}
-
 export function selectProviderLimitsQuery(input: {
   readonly presentations: Presentations;
   readonly providerId: QuotaForecastProvider;
@@ -750,8 +717,7 @@ export function selectProviderLimitsQuery(input: {
   const families = providerId === "agy" ? discoverAntigravityFamilies(presentations, []) : [];
   const matchedOverride =
     providerId === "agy" && familyOverride !== undefined
-      ? families.find((f) => f.key === familyOverride || f.key.startsWith(`${familyOverride}-`))
-          ?.key
+      ? families.find((f) => f.key === familyOverride)?.key
       : undefined;
   const familyMissing =
     providerId === "agy" && familyOverride !== undefined && matchedOverride === undefined;

@@ -3,19 +3,30 @@ import { formatForecastTime } from "@t3tools/client-runtime/fork/quota-forecast-
 import {
   buildProviderLimitsPanelView,
   connectedServerEnvironments,
-  resolveThreadMiniForecastTarget,
+  FORECAST_PROVIDERS,
   selectProviderLimitsQuery,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
-import { usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
+import {
+  antigravityWindowGroup,
+  filterAntigravityHubAccount,
+  usageLimitDisplayPercent,
+} from "@t3tools/shared/usageLimits";
+import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { ThreadDetailsSection } from "../../components/chat/ThreadDetailsSection";
+import {
+  resolveThreadDetailsLimits,
+  type ThreadDetailsLimits,
+} from "../../components/chat/ThreadDetailsUsage.logic";
 import { Skeleton } from "../../components/ui/skeleton";
 import {
   readUsagePagePreferences,
@@ -49,15 +60,60 @@ const USAGE_PROVIDER_BY_FORECAST: Record<QuotaForecastProvider, UsageProviderKin
   agy: "antigravity",
 };
 
+function resolveMiniForecastTarget(
+  resolved: ThreadDetailsLimits | null,
+  provider: ServerProvider | undefined,
+  model: string | null,
+): {
+  readonly driver: ServerProvider["driver"];
+  readonly providerId: QuotaForecastProvider;
+  readonly family?: string;
+} | null {
+  if (!resolved || !provider) return null;
+  if (resolved.kind === "pool") {
+    const drivers = new Set(
+      resolved.windows.flatMap((win) => win.members.map((member) => member.account.driver)),
+    );
+    if (drivers.size !== 1) return null;
+    const driver = [...drivers][0]!;
+    const forecastProvider = FORECAST_PROVIDERS.find((item) => item.driver === driver);
+    if (!forecastProvider) return null;
+    if (forecastProvider.id !== "agy") return { driver, providerId: forecastProvider.id };
+    const families = new Set(
+      resolved.windows.map((win) => antigravityWindowGroup(win).key.toLowerCase()),
+    );
+    return families.size === 1 ? { driver, providerId: "agy", family: [...families][0]! } : null;
+  }
+
+  if (limitsNotice(resolved.limits) !== null) return null;
+  const forecastProvider = FORECAST_PROVIDERS.find((item) => item.driver === provider.driver);
+  if (!forecastProvider) return null;
+  if (forecastProvider.id !== "agy") {
+    return { driver: provider.driver, providerId: forecastProvider.id };
+  }
+  const filteredWindows = filterAntigravityHubAccount(
+    { driver: "antigravity", usageLimits: resolved.limits },
+    model,
+  ).usageLimits.windows.filter((win) => win.kind === "session" || win.kind === "weekly");
+  const families = new Set(
+    filteredWindows.map((win) => antigravityWindowGroup(win).key.toLowerCase()),
+  );
+  return families.size === 1
+    ? { driver: provider.driver, providerId: "agy", family: [...families][0]! }
+    : null;
+}
+
 export function ThreadDetailsMiniQuota({
   environmentId,
   providerInstanceId,
   model,
+  sources,
   cwd,
 }: {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
+  readonly sources: UsageLimitSourceSnapshots;
   readonly cwd: string | null;
 }) {
   const providers = resolveProvidersForCwd(
@@ -65,15 +121,21 @@ export function ThreadDetailsMiniQuota({
     cwd,
   );
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
-  const target = resolveThreadMiniForecastTarget(provider?.driver, model);
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const preferences = useQuotaForecastPreferences();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
 
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, nowMs);
+  const target = resolveMiniForecastTarget(resolved, provider, model);
+  const currentPresentation = presentations.get(environmentId);
+  const scopedPresentations = currentPresentation
+    ? new Map([[environmentId, currentPresentation]])
+    : presentations;
+
   const query = target
     ? selectProviderLimitsQuery({
-        presentations,
+        presentations: scopedPresentations,
         providerId: target.providerId,
         preferences,
         expanded: false,
@@ -85,7 +147,7 @@ export function ThreadDetailsMiniQuota({
     query?.environmentId ?? null,
     query?.historyInput ?? { lookbackSeconds: 172_800, stepSeconds: 1_800 },
   );
-  const resetsEnvIds = connectedServerEnvironments(presentations);
+  const resetsEnvIds = connectedServerEnvironments(scopedPresentations);
   const { predictions } = useQuotaGlobalResets(
     resetsEnvIds,
     preferences.globalResetsEnabled &&
@@ -94,10 +156,10 @@ export function ThreadDetailsMiniQuota({
       (target.providerId === "claude" || target.providerId === "codex"),
   );
 
-  if (!target || !provider) return null;
+  if (!target) return null;
 
   const panel = buildProviderLimitsPanelView({
-    presentations,
+    presentations: scopedPresentations,
     providerId: target.providerId,
     preferences,
     expanded: false,
@@ -111,10 +173,7 @@ export function ThreadDetailsMiniQuota({
   if (panel.remainingPct === null || (!panel.view && !panel.waitingForHistory)) return null;
 
   const color = PROVIDER_COLORS[target.providerId];
-  const displayedRemaining =
-    panel.remainingPct === null
-      ? null
-      : usageLimitDisplayPercent(Math.round(panel.remainingPct), showUsed);
+  const displayedRemaining = usageLimitDisplayPercent(Math.round(panel.remainingPct), showUsed);
   const globalReset = panel.view?.globalReset ?? null;
   const compactTakeaway = panel.takeaway?.replace(/ without reset$/, " (no reset)") ?? null;
 
@@ -137,32 +196,26 @@ export function ThreadDetailsMiniQuota({
             ...(nextHidden && nextHidden.length > 0 ? { hiddenProviders: nextHidden } : {}),
           });
           if (panel.family) updateQuotaForecastPreferences({ family: panel.family });
-          requestUsageLimitProviderFocus(target.providerId);
+          requestUsageLimitProviderFocus(target.providerId, {
+            expand: panel.family !== undefined && panel.family !== "gemini",
+          });
         }}
-        aria-label={
-          displayedRemaining === null
-            ? `${panel.label} quota forecast. Open Limits`
-            : `${panel.label} quota forecast: ${displayedRemaining}% ${showUsed ? "used" : "left"}. Open Limits`
-        }
+        aria-label={`${panel.label} quota forecast: ${displayedRemaining}% ${showUsed ? "used" : "left"}. Open Limits`}
         className="group flex flex-col gap-1.5 rounded-xl px-2.5 py-2 text-xs outline-none transition-colors hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] dark:hover:bg-white/[0.06] dark:active:bg-white/[0.1]"
       >
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5">
             <ProviderInstanceIcon
-              driverKind={provider.driver}
+              driverKind={target.driver}
               displayName={panel.label}
               indicatorBackground="var(--popover)"
               className="size-3.5 shrink-0"
               iconClassName="size-3.5"
             />
-            {displayedRemaining !== null ? (
-              <>
-                <span className="font-semibold text-foreground tabular-nums">
-                  {displayedRemaining}%
-                </span>
-                <span className="text-muted-foreground">{showUsed ? "used" : "left"}</span>
-              </>
-            ) : null}
+            <span className="font-semibold text-foreground tabular-nums">
+              {displayedRemaining}%
+            </span>
+            <span className="text-muted-foreground">{showUsed ? "used" : "left"}</span>
           </span>
           {panel.waitingForHistory ? (
             <Skeleton className="h-3.5 w-16" />

@@ -406,7 +406,23 @@ describe("MergedUsageLimits", () => {
         resetsAt: "2030-06-19T12:00:00.000Z",
       },
     ]);
-    const presentations = makePresentations([codexProvider]);
+    const agyProvider = makeProvider("antigravity", [
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 20,
+        resetsAt: "2030-06-19T12:00:00.000Z",
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Claude & GPT · Weekly",
+        usedPercent: 60,
+        resetsAt: "2030-06-19T12:00:00.000Z",
+      },
+    ]);
+    const presentations = makePresentations([codexProvider, agyProvider]);
     using stack = new DisposableStack();
     const registry = stack.adopt(
       makeRegistry(presentations, {
@@ -436,6 +452,14 @@ describe("MergedUsageLimits", () => {
           environmentId={ENV_ID}
           providerInstanceId={codexProvider.instanceId}
           model="gpt-5.3-codex"
+          sources={[]}
+          cwd={null}
+        />
+        <ThreadDetailsMiniQuota
+          environmentId={ENV_ID}
+          providerInstanceId={agyProvider.instanceId}
+          model="claude-sonnet-4-6"
+          sources={[]}
           cwd={null}
         />
         <MergedUsageLimits presentations={presentations} now={NOW_MS} />
@@ -457,5 +481,13 @@ describe("MergedUsageLimits", () => {
     await expect
       .element(screen.container.querySelector<HTMLElement>('[data-quota-provider="codex"]')!)
       .toHaveClass(/ring-2/);
+
+    const agyMiniLink = screen.getByRole("link", {
+      name: /Antigravity quota forecast: 40% left\. Open Limits/,
+    });
+    await agyMiniLink.click();
+    const agyCard = screen.container.querySelector<HTMLElement>('[data-quota-provider="agy"]')!;
+    await expect.element(agyCard).toHaveClass(/ring-2/);
+    await expect.element(screen.getByText("Additional limits")).toBeVisible();
   });
 });

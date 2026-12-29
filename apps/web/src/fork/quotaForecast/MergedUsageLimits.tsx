@@ -91,9 +91,10 @@ function ProviderLimitsCard({
   readonly nowMs: number;
   readonly defaultSection: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [localExpanded, setLocalExpanded] = useState<boolean | null>(null);
   const cardRef = useRef<HTMLElement>(null);
-  const { scrollTarget, highlightTarget } = useUsageLimitProviderFocus();
+  const { scrollTarget, expandTarget, highlightTarget } = useUsageLimitProviderFocus();
+  const expanded = localExpanded ?? expandTarget === providerId;
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const query = selectProviderLimitsQuery({
     presentations,
@@ -164,7 +165,7 @@ function ProviderLimitsCard({
           size="xs"
           variant="ghost"
           aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
+          onClick={() => setLocalExpanded(!expanded)}
         >
           Details
           {expanded ? (

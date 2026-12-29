@@ -80,10 +80,15 @@ export function useQuotaGlobalResets(
 
 interface UsageLimitProviderFocusState {
   readonly scrollTarget: QuotaForecastProvider | null;
+  readonly expandTarget: QuotaForecastProvider | null;
   readonly highlightTarget: QuotaForecastProvider | null;
 }
 
-let focusState: UsageLimitProviderFocusState = { scrollTarget: null, highlightTarget: null };
+let focusState: UsageLimitProviderFocusState = {
+  scrollTarget: null,
+  expandTarget: null,
+  highlightTarget: null,
+};
 let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 const focusListeners = new Set<() => void>();
 
@@ -91,23 +96,34 @@ function notifyFocusListeners() {
   for (const listener of focusListeners) listener();
 }
 
-export function requestUsageLimitProviderFocus(providerId: QuotaForecastProvider) {
-  if (highlightTimer !== null) clearTimeout(highlightTimer);
-  focusState = { scrollTarget: providerId, highlightTarget: providerId };
-  notifyFocusListeners();
-  highlightTimer = setTimeout(() => {
+export function requestUsageLimitProviderFocus(
+  providerId: QuotaForecastProvider,
+  options?: { readonly expand?: boolean },
+) {
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer);
     highlightTimer = null;
-    if (focusState.scrollTarget !== null || focusState.highlightTarget !== null) {
-      focusState = { scrollTarget: null, highlightTarget: null };
-      notifyFocusListeners();
-    }
-  }, 1600);
+  }
+  focusState = {
+    scrollTarget: providerId,
+    expandTarget: options?.expand ? providerId : null,
+    highlightTarget: null,
+  };
+  notifyFocusListeners();
 }
 
 export function consumeUsageLimitProviderScroll(providerId: QuotaForecastProvider) {
   if (focusState.scrollTarget !== providerId) return;
-  focusState = { ...focusState, scrollTarget: null };
+  if (highlightTimer !== null) clearTimeout(highlightTimer);
+  focusState = { ...focusState, scrollTarget: null, highlightTarget: providerId };
   notifyFocusListeners();
+  highlightTimer = setTimeout(() => {
+    highlightTimer = null;
+    if (focusState.highlightTarget !== null) {
+      focusState = { ...focusState, highlightTarget: null };
+      notifyFocusListeners();
+    }
+  }, 1600);
 }
 
 export function useUsageLimitProviderFocus() {
