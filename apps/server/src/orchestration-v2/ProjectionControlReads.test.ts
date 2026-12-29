@@ -232,6 +232,28 @@ function makeControlSession(
   };
 }
 
+function makeSessionManagerLayer(session: ProviderAdapter.ProviderAdapterSessionRuntime) {
+  return Layer.succeed(
+    ProviderSessionManager.ProviderSessionManagerV2,
+    ProviderSessionManager.ProviderSessionManagerV2.of({
+      shutdown: Effect.void,
+      checkCompatible: () => Effect.void,
+      open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+      get: () => Effect.succeedSome(session),
+      isLive: () => Effect.succeed(true),
+      close: () => Effect.void,
+      closeInstance: () => Effect.void,
+      release: () => Effect.void,
+      detach: () => Effect.void,
+      otherWorkingThreads: () => Effect.succeed([]),
+      releaseUnlessBusy: () => Effect.succeed(true),
+      forgetLoadedProviderThread: () => Effect.void,
+      holdForTurnStart: (_input, effect) => effect,
+      subscribePromptSuggestion: () => Stream.empty,
+    }),
+  );
+}
+
 it.effect("finds the active root turn without an attempt reverse link", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -351,26 +373,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
     assert.instanceOf(missingThread, ProjectionStore.ProjectionStoreThreadNotFoundError);
 
     const calls: string[] = [];
-    const controlSession = makeControlSession(now, calls);
-    const layerSessions = Layer.succeed(
-      ProviderSessionManager.ProviderSessionManagerV2,
-      ProviderSessionManager.ProviderSessionManagerV2.of({
-        shutdown: Effect.void,
-        checkCompatible: () => Effect.void,
-        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
-        get: () => Effect.succeedSome(controlSession),
-        isLive: () => Effect.succeed(true),
-        close: () => Effect.void,
-        closeInstance: () => Effect.void,
-        release: () => Effect.void,
-        detach: () => Effect.void,
-        otherWorkingThreads: () => Effect.succeed([]),
-        releaseUnlessBusy: () => Effect.succeed(true),
-        forgetLoadedProviderThread: () => Effect.void,
-        holdForTurnStart: (_input, effect) => effect,
-        subscribePromptSuggestion: () => Stream.empty,
-      }),
-    );
+    const layerSessions = makeSessionManagerLayer(makeControlSession(now, calls));
     // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.
     const pulls = yield* Queue.unbounded<void>();
     const layerEvents = Layer.succeed(
@@ -539,26 +542,7 @@ it.effect("does not deliver a steer again on retry after markRead commits", () =
       ],
     });
     const calls: string[] = [];
-    const controlSession = makeControlSession(now, calls);
-    const layerSessions = Layer.succeed(
-      ProviderSessionManager.ProviderSessionManagerV2,
-      ProviderSessionManager.ProviderSessionManagerV2.of({
-        shutdown: Effect.void,
-        checkCompatible: () => Effect.void,
-        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
-        get: () => Effect.succeedSome(controlSession),
-        isLive: () => Effect.succeed(true),
-        close: () => Effect.void,
-        closeInstance: () => Effect.void,
-        release: () => Effect.void,
-        detach: () => Effect.void,
-        otherWorkingThreads: () => Effect.succeed([]),
-        releaseUnlessBusy: () => Effect.succeed(true),
-        forgetLoadedProviderThread: () => Effect.void,
-        holdForTurnStart: (_input, effect) => effect,
-        subscribePromptSuggestion: () => Stream.empty,
-      }),
-    );
+    const layerSessions = makeSessionManagerLayer(makeControlSession(now, calls));
     yield* Effect.gen(function* () {
       const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
       const input = { threadId, providerThreadId, providerTurnId, providerSessionId, messageId };

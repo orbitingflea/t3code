@@ -1322,6 +1322,82 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "records sent appContext when a steer read receipt arrives before turn/steer answers",
+    () =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const hangFirstSteer = yield* Deferred.make<void>();
+        let steerCount = 0;
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario: "early-steer-receipt-app-context",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* Deferred.await(release);
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "turn/steer" && ++steerCount === 1) {
+                const { threadId, expectedTurnId, clientUserMessageId } = params as {
+                  readonly threadId: string;
+                  readonly expectedTurnId: string;
+                  readonly clientUserMessageId: string;
+                };
+                return ctrl
+                  .emitItem({
+                    phase: "started",
+                    threadId,
+                    turnId: expectedTurnId,
+                    item: {
+                      type: "userMessage",
+                      id: "steer-user-item-1",
+                      clientId: clientUserMessageId,
+                      content: [{ type: "text", text: "first steer" }],
+                    },
+                  })
+                  .pipe(Effect.andThen(Deferred.await(hangFirstSteer)), Effect.as({}));
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("Work.", {
+          appContext: [{ key: "view", text: "A" }],
+        });
+        yield* turn.awaitStarted();
+
+        const firstSteer = yield* turn
+          .steer("first steer", { appContext: [{ key: "view", text: "B" }] })
+          .pipe(Effect.forkScoped);
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status === "completed");
+        yield* Fiber.interrupt(firstSteer);
+
+        yield* turn.steer("second steer", { appContext: [{ key: "view", text: "B" }] });
+        yield* turn.steer("third steer", { appContext: [{ key: "view", text: "A" }] });
+
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+
+        const steerInputs = controller
+          .requests()
+          .filter((request) => request.method === "turn/steer")
+          .map(
+            (request) =>
+              (request.params as { readonly input: ReadonlyArray<{ readonly text?: string }> })
+                .input,
+          );
+        assert.lengthOf(steerInputs, 3);
+        assert.isTrue(
+          steerInputs[0]?.some((part) => part.text === "<external_view>B</external_view>"),
+        );
+        assert.isFalse(steerInputs[1]?.some((part) => part.text?.includes("<external_view>")));
+        assert.isTrue(
+          steerInputs[2]?.some((part) => part.text === "<external_view>A</external_view>"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({

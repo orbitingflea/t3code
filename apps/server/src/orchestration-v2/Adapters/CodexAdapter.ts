@@ -1592,6 +1592,13 @@ function failureResetAt(
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  pendingSteerAppContext?: Map<
+    string,
+    {
+      readonly threadId: string;
+      readonly notes: NonNullable<ProviderAdapter.ProviderAdapterSteerInput["appContext"]>;
+    }
+  >;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -5487,11 +5494,37 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
         });
 
+        const recordPendingSteerAppContext = (
+          context: ActiveCodexTurnContext,
+          clientId: string | null | undefined,
+        ) => {
+          if (clientId == null) return Effect.void;
+          const pending = context.pendingSteerAppContext?.get(clientId);
+          if (pending === undefined) return Effect.void;
+          context.pendingSteerAppContext?.delete(clientId);
+          return Ref.update(additionalContextByThread, (current) => {
+            const next = new Map(current);
+            next.set(pending.threadId, {
+              ...current.get(pending.threadId),
+              ...Object.fromEntries(
+                pending.notes.map((entry) => [
+                  entry.key,
+                  { kind: "untrusted" as const, value: entry.text },
+                ]),
+              ),
+            });
+            return next;
+          });
+        };
+
         const markSteerRecorded = Effect.fn("CodexAdapter.markSteerRecorded")(function* (
           context: ActiveCodexTurnContext,
           clientId: string | null | undefined,
         ) {
           const updates = recordCodexSteers(context, clientId);
+          if (updates.length > 0) {
+            yield* recordPendingSteerAppContext(context, clientId);
+          }
           if (updates.some((update) => update.atPromptStart)) {
             // Codex can start the next prompt without completing the streamed answer. Close it
             // before placing the steer, and only deduplicate retries within the same prompt.
@@ -10796,6 +10829,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 update: pendingSteer,
                 message: turnInput.message,
               });
+              if (unsentNotes.length > 0) {
+                (activeTurn.pendingSteerAppContext ??= new Map()).set(clientUserMessageId, {
+                  threadId,
+                  notes: unsentNotes,
+                });
+              }
               yield* emitProviderEvent(pendingSteer);
               yield* client
                 .request("turn/steer", {
@@ -10811,30 +10850,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  Effect.onError(() =>
-                    pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({
-                          ...pendingSteer,
-                          status: "cancelled",
-                        })
-                      : Effect.void,
-                  ),
+                  Effect.onError(() => {
+                    if (!pendingSteers.delete(clientUserMessageId)) return Effect.void;
+                    activeTurn.pendingSteerAppContext?.delete(clientUserMessageId);
+                    return emitProviderEvent({
+                      ...pendingSteer,
+                      status: "cancelled",
+                    });
+                  }),
                 );
-              if (unsentNotes.length > 0) {
-                yield* Ref.update(additionalContextByThread, (current) => {
-                  const next = new Map(current);
-                  next.set(threadId, {
-                    ...current.get(threadId),
-                    ...Object.fromEntries(
-                      unsentNotes.map((entry) => [
-                        entry.key,
-                        { kind: "untrusted" as const, value: entry.text },
-                      ]),
-                    ),
-                  });
-                  return next;
-                });
-              }
+              yield* recordPendingSteerAppContext(activeTurn, clientUserMessageId);
             },
             (effect, turnInput) =>
               effect.pipe(

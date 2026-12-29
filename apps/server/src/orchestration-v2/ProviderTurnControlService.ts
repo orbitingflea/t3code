@@ -21,6 +21,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -242,31 +243,56 @@ export const layer: Layer.Layer<
 
     const quiescence = yield* Quiescence;
 
+    const isTurnEvent = (event: OrchestrationV2DomainEvent) =>
+      event.type === "provider-turn.updated" ||
+      event.type === "run-attempt.updated" ||
+      event.type === "run.updated";
+
+    const isCompletedSteerEvent = (
+      event: OrchestrationV2DomainEvent,
+      itemId: ReturnType<typeof IdAllocator.derive.userTurnItem>,
+    ) =>
+      event.type === "turn-item.updated" &&
+      event.payload.id === itemId &&
+      event.payload.status === "completed";
+
+    // Shared watcher helper covered by its callers' named spans.
+    const awaitThreadState = Effect.fnUntraced(function* <State>(
+      threadId: ThreadId,
+      initial: Effect.Effect<Option.Option<State>, ProjectionStore.ProjectionStoreV2Error>,
+      onEvent: (
+        event: OrchestrationV2DomainEvent,
+      ) => Effect.Effect<Option.Option<State>, ProjectionStore.ProjectionStoreV2Error>,
+    ) {
+      const afterSequence = yield* eventSink.latestSequence({ threadId });
+      const already = yield* initial;
+      if (Option.isSome(already)) return already;
+      return Option.flatten(
+        yield* quiescence.waiting(
+          eventSink.stream({ threadId, afterSequence }).pipe(
+            Stream.mapEffect(({ event }) => onEvent(event)),
+            Stream.filter(Option.isSome),
+            Stream.runHead,
+          ),
+        ),
+      );
+    });
+
     const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
-      settled: (context: ProjectionStore.ProjectionProviderControlContext) => boolean = ({
-        providerTurn,
-        attempt,
-      }) => providerTurn?.status !== "running" && attempt?.status !== "running",
     ) {
-      const isSettled = projections
+      const check = projections
         .getProviderControlContext(threadId, target)
-        .pipe(Effect.map(settled));
-      const afterSequence = yield* eventSink.latestSequence({ threadId });
-      if (yield* isSettled) return;
-      yield* quiescence.waiting(
-        eventSink.stream({ threadId, afterSequence }).pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "provider-turn.updated" ||
-              event.type === "run-attempt.updated" ||
-              event.type === "run.updated",
+        .pipe(
+          Effect.map(({ providerTurn, attempt }) =>
+            providerTurn?.status !== "running" && attempt?.status !== "running"
+              ? Option.some(undefined)
+              : Option.none(),
           ),
-          Stream.mapEffect(() => isSettled),
-          Stream.takeUntil((settled) => settled),
-          Stream.runDrain,
-        ),
+        );
+      yield* awaitThreadState(threadId, check, (event) =>
+        isTurnEvent(event) ? check : Effect.succeedNone,
       );
     });
 
@@ -317,48 +343,44 @@ export const layer: Layer.Layer<
       input: SteerInput,
     ) {
       const itemId = IdAllocator.derive.userTurnItem({ messageId: input.messageId });
-      const afterSequence = yield* eventSink.latestSequence({ threadId: input.threadId });
-      if ((yield* steeredItem(input))?.status === "completed") return;
-      const found = yield* quiescence.waiting(
-        eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "turn-item.updated" &&
-              event.payload.id === itemId &&
-              event.payload.status === "completed",
+      const reached = yield* awaitThreadState(
+        input.threadId,
+        steeredItem(input).pipe(
+          Effect.map((item) =>
+            item?.status === "completed" ? Option.some(undefined) : Option.none(),
           ),
-          Stream.runHead,
         ),
+        (event) =>
+          isCompletedSteerEvent(event, itemId) ? Effect.succeedSome(undefined) : Effect.succeedNone,
       );
-      if (Option.isNone(found)) return yield* Effect.never;
+      if (Option.isNone(reached)) return yield* Effect.never;
     });
 
     const awaitSteerReadOrOver = Effect.fn("ProviderTurnControlService.awaitSteerReadOrOver")(
       function* (input: SteerInput) {
         const itemId = IdAllocator.derive.userTurnItem({ messageId: input.messageId });
-        const check = Effect.gen(function* () {
-          if ((yield* steeredItem(input))?.status === "completed") return "read" as const;
-          const context = yield* projections.getProviderControlContext(input.threadId, input);
-          return steeredTurn(context) === "over" ? ("over" as const) : ("waiting" as const);
-        });
-        const afterSequence = yield* eventSink.latestSequence({ threadId: input.threadId });
-        const initial = yield* check;
-        if (initial !== "waiting") return initial;
-        const reached = yield* quiescence.waiting(
-          eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "provider-turn.updated" ||
-                event.type === "run-attempt.updated" ||
-                event.type === "run.updated" ||
-                (event.type === "turn-item.updated" &&
-                  event.payload.id === itemId &&
-                  event.payload.status === "completed"),
+        const checkOver = projections
+          .getProviderControlContext(input.threadId, input)
+          .pipe(
+            Effect.map((context): Option.Option<"read" | "over"> =>
+              steeredTurn(context) === "over" ? Option.some("over") : Option.none(),
             ),
-            Stream.mapEffect(() => check),
-            Stream.filter((state): state is "read" | "over" => state !== "waiting"),
-            Stream.runHead,
+          );
+        const reached = yield* awaitThreadState(
+          input.threadId,
+          steeredItem(input).pipe(
+            Effect.flatMap((item) =>
+              item?.status === "completed"
+                ? Effect.succeedSome<"read" | "over">("read")
+                : checkOver,
+            ),
           ),
+          (event) =>
+            isCompletedSteerEvent(event, itemId)
+              ? Effect.succeedSome<"read" | "over">("read")
+              : isTurnEvent(event)
+                ? checkOver
+                : Effect.succeedNone,
         );
         return Option.getOrElse(reached, () => "over" as const);
       },
