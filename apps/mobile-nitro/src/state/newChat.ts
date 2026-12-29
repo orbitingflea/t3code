@@ -420,17 +420,17 @@ export function retargetNewChatDraft(input: {
     const settingsSourceId =
       eligible.find(
         (id) =>
-          (id !== toEnvironmentId || draft.threadId !== nextThreadId) &&
           Object.keys(
             appAtomRegistry.get(
               composerSettingsAtom({ environmentId: id, threadId: draft.threadId }),
             ),
           ).length > 0,
-      ) ??
-      eligible.find((id) => id !== toEnvironmentId || draft.threadId !== nextThreadId) ??
-      null;
+      ) ?? null;
     let nextSettings: ComposerSettings;
-    if (settingsSourceId !== null) {
+    if (
+      settingsSourceId !== null &&
+      (settingsSourceId !== toEnvironmentId || draft.threadId !== nextThreadId)
+    ) {
       const sourceRef = { environmentId: settingsSourceId, threadId: draft.threadId };
       const sourceSettings = appAtomRegistry.get(composerSettingsAtom(sourceRef));
       nextSettings = migrateNewChatComposerSettings(sourceSettings, toEnvironmentId, toProjectId);
