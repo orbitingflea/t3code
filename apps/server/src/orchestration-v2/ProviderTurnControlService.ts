@@ -22,6 +22,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -339,6 +340,16 @@ export const layer: Layer.Layer<
         itemId: IdAllocator.derive.userTurnItem({ messageId: input.messageId }),
       });
 
+    const settledSteerOutcome = (
+      item: OrchestrationV2TurnItem | null,
+    ): SteerOutcome | undefined => {
+      if (item?.status === "cancelled" || item?.status === "interrupted") {
+        return "run-end-returns";
+      }
+      if (item?.status === "completed") return "taken";
+      return undefined;
+    };
+
     const awaitSteerRead = Effect.fn("ProviderTurnControlService.awaitSteerRead")(function* (
       input: SteerInput,
     ) {
@@ -489,59 +500,66 @@ export const layer: Layer.Layer<
       }
       const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
       const appContext = yield* McpAppModelContext.forProvider(mcpAppModelContext, input.threadId);
-      yield* loaded.session.value
-        .steerTurn({
-          threadId: input.threadId,
-          runId: run.id,
-          providerThread: loaded.providerThread,
-          providerTurnId: loaded.providerTurn.id,
-          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-          ...(appContext.length === 0 ? {} : { appContext }),
-          placedAt: message.createdAt,
-          message: {
-            messageId: message.id,
-            text: (() => {
-              const projected = projectComposerContextForProvider({
-                text: message.text,
-                records: message.context?.records ?? [],
-              });
-              return withMessageSenderNote(
-                message,
-                isProviderCommand(message) ||
-                  (message.attachments.length === 0 && isSlashCommandMessage(message))
-                  ? projected
-                  : appendLiveVoicePromptContext(projected, message.context, message.id),
-              );
-            })(),
-            attachments: message.attachments,
-            createdBy: message.createdBy,
-            creationSource: message.creationSource,
-            ...(message.delegatedCompletion === undefined
-              ? {}
-              : { delegatedCompletion: message.delegatedCompletion }),
-            ...(message.scheduledTaskId === undefined
-              ? {}
-              : { scheduledTaskId: message.scheduledTaskId }),
-            ...(message.senderThreadId === undefined
-              ? {}
-              : { senderThreadId: message.senderThreadId }),
-          },
-        })
-        .pipe(
-          Effect.catchTags({
-            ProviderAdapterSteerDeclinedError: (cause) =>
-              Effect.fail(
-                new ProviderTurnControlError({
-                  threadId: input.threadId,
-                  operation: "steer",
-                  providerTurnId: input.providerTurnId,
-                  steerDeclined: true,
-                  cause,
-                }),
-              ),
-          }),
-        );
-      return awaitsReceipt(loaded.session.value.reportsSteerAcceptance === true);
+      const steerInput = {
+        threadId: input.threadId,
+        runId: run.id,
+        providerThread: loaded.providerThread,
+        providerTurnId: loaded.providerTurn.id,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(appContext.length === 0 ? {} : { appContext }),
+        placedAt: message.createdAt,
+        message: {
+          messageId: message.id,
+          text: (() => {
+            const projected = projectComposerContextForProvider({
+              text: message.text,
+              records: message.context?.records ?? [],
+            });
+            return withMessageSenderNote(
+              message,
+              isProviderCommand(message) ||
+                (message.attachments.length === 0 && isSlashCommandMessage(message))
+                ? projected
+                : appendLiveVoicePromptContext(projected, message.context, message.id),
+            );
+          })(),
+          attachments: message.attachments,
+          createdBy: message.createdBy,
+          creationSource: message.creationSource,
+          ...(message.delegatedCompletion === undefined
+            ? {}
+            : { delegatedCompletion: message.delegatedCompletion }),
+          ...(message.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: message.scheduledTaskId }),
+          ...(message.senderThreadId === undefined
+            ? {}
+            : { senderThreadId: message.senderThreadId }),
+        },
+      };
+      // Re-check after async context loading so a receipt committed in the meantime skips sending.
+      const settled = settledSteerOutcome(yield* steeredItem(input));
+      if (settled !== undefined) {
+        return { _tag: "settled", outcome: settled } as const;
+      }
+      yield* loaded.session.value.steerTurn(steerInput).pipe(
+        Effect.catchTags({
+          ProviderAdapterSteerDeclinedError: (cause) =>
+            Effect.fail(
+              new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                steerDeclined: true,
+                cause,
+              }),
+            ),
+        }),
+      );
+      return {
+        _tag: "delivered",
+        awaitsReceipt: awaitsReceipt(loaded.session.value.reportsSteerAcceptance === true),
+      } as const;
     });
 
     return ProviderTurnControlServiceV2.of({
@@ -708,11 +726,8 @@ export const layer: Layer.Layer<
       ),
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
-          const item = yield* steeredItem(input);
-          if (item?.status === "cancelled" || item?.status === "interrupted") {
-            return "run-end-returns";
-          }
-          if (item?.status === "completed") return "taken";
+          const settled = settledSteerOutcome(yield* steeredItem(input));
+          if (settled !== undefined) return settled;
           const context = yield* projections.getProviderControlContext(input.threadId, input);
           const notification = context.message?.notification;
           if (
@@ -744,6 +759,9 @@ export const layer: Layer.Layer<
           }
           const answered = Effect.gen(function* () {
             const answer = yield* Effect.result(deliver(input));
+            if (Result.isSuccess(answer) && answer.success._tag === "settled") {
+              return answer.success.outcome;
+            }
             const settlement = yield* settleAnswer(
               input,
               Result.isSuccess(answer)
@@ -754,7 +772,7 @@ export const layer: Layer.Layer<
                   : "failed",
             );
             if (isSteerOutcome(settlement)) {
-              const receiptFollows = Result.isSuccess(answer) && answer.success;
+              const receiptFollows = Result.isSuccess(answer) && answer.success.awaitsReceipt;
               if (settlement === "taken" && !receiptFollows) yield* markRead(input);
               return settlement;
             }

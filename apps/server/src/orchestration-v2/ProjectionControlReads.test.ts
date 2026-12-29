@@ -567,3 +567,116 @@ it.effect("does not deliver a steer again on retry after markRead commits", () =
     );
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
+
+it.effect("skips sending a steer retry when a read receipt commits while loading context", () =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const itemId = IdAllocator.derive.userTurnItem({ messageId });
+    const pendingSteerItem = {
+      id: itemId,
+      threadId,
+      runId,
+      nodeId,
+      providerThreadId,
+      providerTurnId,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 200,
+      status: "pending" as const,
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "user_message" as const,
+      messageId,
+      inputIntent: "steer" as const,
+      text: "Use the smaller fix.",
+      attachments: [],
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+    };
+    yield* eventSink.write({
+      events: [
+        ...fixtureEvents(now),
+        {
+          id: EventId.make("control:steer-turn-item-race"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId,
+          occurredAt: now,
+          payload: pendingSteerItem,
+        },
+      ],
+    });
+    let receiptCommitted = false;
+    const commitReceipt = () => {
+      if (receiptCommitted) return Effect.void;
+      receiptCommitted = true;
+      return eventSink
+        .write({
+          events: [
+            {
+              id: EventId.make("control:steer-turn-item-race-completed"),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId,
+              occurredAt: now,
+              payload: {
+                ...pendingSteerItem,
+                status: "completed",
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
+    };
+    const calls: string[] = [];
+    const layerSessions = makeSessionManagerLayer({
+      ...makeControlSession(now, calls),
+      reportsSteerAcceptance: true,
+    });
+    const layerProjections = Layer.succeed(
+      ProjectionStore.ProjectionStoreV2,
+      ProjectionStore.ProjectionStoreV2.of({
+        ...store,
+        getProviderControlContext: (targetThreadId, target) =>
+          commitReceipt().pipe(
+            Effect.andThen(store.getProviderControlContext(targetThreadId, target)),
+          ),
+      }),
+    );
+    // Keep the receipt watcher behind delivery so delivery must re-check the item itself before sending.
+    const layerEvents = Layer.succeed(
+      EventSink.EventSinkV2,
+      EventSink.EventSinkV2.of({
+        ...eventSink,
+        latestSequence: () => Effect.never,
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      const input = { threadId, providerThreadId, providerTurnId, providerSessionId, messageId };
+      assert.equal(yield* control.steer(input), "taken");
+      assert.deepEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        ProviderTurnControlService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerProjections,
+              layerSessions,
+              layerEvents,
+              McpAppModelContext.layerEmpty,
+            ),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
