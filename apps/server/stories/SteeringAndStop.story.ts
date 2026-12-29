@@ -5,7 +5,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { projectionOf } from "../testkit/story/ThreadCommands.ts";
@@ -1527,6 +1527,47 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.turnStarts(t1, /context/),
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, /after the command$/),
+    );
+  });
+
+  it.effect("a steer sent during an automatic compaction joins the turn when it ends", () => {
+    const holdsSteers = Story.make({
+      name: "automatic-compaction",
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { turns: { activeSteeringDuringCompaction: false } },
+        },
+      },
+    });
+    const t1 = Thread.ref("automatic-compaction");
+    const compaction = (status: "running" | "completed") =>
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "automatic-compaction",
+          type: "compaction",
+          driver: ProviderDriverKind.make("codex"),
+          status,
+        }),
+      );
+    const joinsTurn = (text: string) => [
+      Story.call(Provider.steerTurn, { threadId: t1, text }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+    ];
+    return holdsSteers(
+      Story.runningTurn(t1, "work"),
+      compaction("running"),
+      Story.when(Thread.queue(t1, "queued")),
+      Story.when(Thread.send(t1, "typed steer", { deliveryIntent: "steer" })),
+      Story.when(Thread.send(t1, "auto send", { deliveryIntent: "auto" })),
+      Story.when(Thread.queue(t1, "sent now")),
+      Story.when(Thread.promoteQueued(t1, 3)),
+      Story.runs(t1, ["running", "queued", "queued", "queued", "queued"]),
+      compaction("completed"),
+      ["typed steer", "auto send", "sent now"].flatMap(joinsTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "queued"),
     );
   });
 
