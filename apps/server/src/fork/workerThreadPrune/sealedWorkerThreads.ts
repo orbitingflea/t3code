@@ -138,6 +138,7 @@ export function commandTargetThreadIds(
     case "delegated_task.request":
     case "delegated_task.remote.request":
     case "delegated_task.remote.start":
+    case "delegated_task.remote.questions":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":
@@ -253,6 +254,7 @@ export function isAllowedOnSealedThread(
     case "delegated_task.request":
     case "delegated_task.remote.request":
     case "delegated_task.remote.start":
+    case "delegated_task.remote.questions":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":

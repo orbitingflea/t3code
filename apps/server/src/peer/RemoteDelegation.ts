@@ -919,29 +919,24 @@ const make = Effect.gen(function* () {
     pending: readonly RuntimeRequestId[],
   ) {
     const prefix = remoteQuestionPrefix(taskId);
-    for (const id of known) {
-      if (pending.includes(id)) continue;
-      const messageId = MessageId.make(`message:${prefix}${id}`);
-      const { runs } = yield* threads.getThreadRecords(parentThreadId, ["runs"], {
-        runForMessageId: messageId,
-      });
-      const queued = runs.find((run) => run.status === "queued" && run.userMessageId === messageId);
-      if (queued) {
-        yield* threads.dispatch({
-          type: "queued-run.cancel",
-          commandId: CommandId.make(`cancel:${prefix}${id}`),
-          threadId: parentThreadId,
-          runId: queued.id,
-        });
-      }
-      known.delete(id);
-    }
-    if (!pending.some((id) => !known.has(id))) return;
+    const removed = [...known].filter((id) => !pending.includes(id));
+    const added = pending.filter((id) => !known.has(id));
+    if (removed.length === 0 && added.length === 0) return;
+    yield* threads.dispatch({
+      type: "delegated_task.remote.questions",
+      commandId: CommandId.make(
+        `command:remote-task-questions:${taskId}:${yield* random.uuidV4()}`,
+      ),
+      parentThreadId,
+      taskId,
+      pendingQuestionRequestIds: [...pending],
+    });
+    for (const id of removed) known.delete(id);
+    if (added.length === 0) return;
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     const remote = task?.remoteChild;
     if (remote === undefined || task?.result !== null) return;
-    for (const id of pending) {
-      if (known.has(id)) continue;
+    for (const id of added) {
       if (thread.archivedAt !== null || thread.deletedAt !== null) {
         known.add(id);
         continue;
@@ -1384,12 +1379,13 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(
           Map.groupBy(open, (task) => task.parentThreadId),
           Effect.fn("RemoteDelegation.recoverParent")(function* ([parentThreadId, tasks]) {
-            // An answer while this server was down must also withdraw the queued wake.
-            const { runs } = yield* threads
-              .getThreadRecords(parentThreadId, ["runs"], {
+            // An answer while this server was down must also withdraw queued or steered wakes.
+            const { runs, subagents } = yield* threads
+              .getThreadRecords(parentThreadId, ["runs", "subagents"], {
                 runStatuses: ["queued"],
+                subagentIds: tasks.map(({ taskId }) => taskId),
               })
-              .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+              .pipe(Effect.orElseSucceed(() => ({ runs: [], subagents: [] })));
             const prefix = REMOTE_QUESTION_MESSAGE_PREFIX;
             const queued = new Map<string, Set<RuntimeRequestId>>();
             for (const { userMessageId } of runs) {
@@ -1402,6 +1398,34 @@ const make = Effect.gen(function* () {
               const ids = queued.get(key) ?? new Set<RuntimeRequestId>();
               ids.add(RuntimeRequestId.make(id));
               queued.set(key, ids);
+            }
+            const candidateMessageIds: Array<MessageId> = [];
+            for (const subagent of subagents) {
+              const pendingIds = subagent.remoteChild?.pendingQuestionRequestIds;
+              if (!pendingIds?.length) continue;
+              const taskPrefix = remoteQuestionPrefix(subagent.id);
+              for (const id of pendingIds) {
+                candidateMessageIds.push(MessageId.make(`message:${taskPrefix}${id}`));
+              }
+            }
+            if (candidateMessageIds.length > 0) {
+              // Only count persisted question IDs that actually reached the parent as announced.
+              const { messages } = yield* threads
+                .getThreadRecords(parentThreadId, ["messages"], {
+                  messageIds: candidateMessageIds,
+                })
+                .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+              for (const { id: messageId } of messages) {
+                if (!messageId.startsWith(prefix)) continue;
+                const separator = messageId.indexOf(":", prefix.length);
+                if (separator < 0) continue;
+                const key = messageId.slice(prefix.length, separator);
+                const id = messageId.slice(separator + 1);
+                if (!id.trim()) continue;
+                const ids = queued.get(key) ?? new Set<RuntimeRequestId>();
+                ids.add(RuntimeRequestId.make(id));
+                queued.set(key, ids);
+              }
             }
             yield* Effect.forEach(
               tasks,

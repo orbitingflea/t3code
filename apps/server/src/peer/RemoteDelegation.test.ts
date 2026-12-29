@@ -65,6 +65,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -2427,6 +2428,197 @@ it.effect("a linked question wakes its parent once and an answer withdraws the q
       expect(parent.subagents.find((task) => task.id === started)?.result).toBeNull();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "[#2344] answering a linked question while steered into a running turn withdraws it and prevents requeue at turn end",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
+        const run = (yield* a.orchestrator.getThreadProjection(remoteThreadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        const request = {
+          id: RuntimeRequestId.make("request:steered-question"),
+          nodeId: run.rootNodeId!,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session:box"),
+          },
+          createdAt: now,
+          resolvedAt: null,
+        } as const;
+        const event = {
+          id: EventId.make("event:steered-question"),
+          type: "runtime-request.updated",
+          threadId: remoteThreadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: request,
+        } as const;
+        yield* a.sink.write({ events: [event] });
+        const wake = yield* a.orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "message.updated",
+          })
+          .pipe(
+            Stream.filterMap(({ event: stored }) =>
+              stored.type === "message.updated" && stored.payload.text.includes(request.id)
+                ? Result.succeed(stored.payload)
+                : Result.failVoid,
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+
+        // Move the wake out of the queue into a pending steered notification on the running turn.
+        const beforeSteer = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const queuedWakeRun = beforeSteer.runs.find(
+          (candidate) => candidate.status === "queued" && candidate.userMessageId === wake.id,
+        )!;
+        const parentProviderThreadId = beforeSteer.thread.activeProviderThreadId!;
+        yield* a.orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("command:simulate-steered-wake-cancel-queued"),
+          threadId: parentThreadId,
+          runId: queuedWakeRun.id,
+        });
+        const steerItemId = IdAllocator.derive.userTurnItem({ messageId: wake.id });
+        yield* a.sink.write({
+          events: [
+            {
+              id: EventId.make("event:steered-wake-message"),
+              type: "message.updated",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: parentRootNode,
+              occurredAt: now,
+              payload: { ...wake, runId: parentRunId, nodeId: parentRootNode },
+            },
+            {
+              id: EventId.make("event:steered-wake-item"),
+              type: "turn-item.updated",
+              threadId: parentThreadId,
+              runId: parentRunId,
+              nodeId: parentRootNode,
+              occurredAt: now,
+              payload: {
+                id: steerItemId,
+                threadId: parentThreadId,
+                runId: parentRunId,
+                nodeId: parentRootNode,
+                providerThreadId: parentProviderThreadId,
+                providerTurnId: ProviderTurnId.make("provider-turn:parent-running"),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "pending",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "notification",
+                source: wake.notification!.source,
+                outcome: wake.notification!.outcome,
+                summary: wake.notification!.summary,
+                detail: wake.text,
+              },
+            },
+          ],
+        });
+
+        // Answer the question on the linked machine while the notice is held by the running turn.
+        yield* a.sink.write({
+          events: [
+            {
+              ...event,
+              id: EventId.make("event:steered-question-answered"),
+              payload: { ...request, status: "resolved", resolvedAt: now },
+            },
+          ],
+        });
+        yield* a.orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "turn-item.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event: stored }) =>
+                stored.type === "turn-item.updated" &&
+                stored.payload.id === steerItemId &&
+                stored.payload.status === "cancelled",
+            ),
+            Stream.runHead,
+          );
+
+        const afterAnswer = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        expect(afterAnswer.turnItems.find((item) => item.id === steerItemId)?.status).toBe(
+          "cancelled",
+        );
+        expect(
+          afterAnswer.subagents.find((task) => task.id === started)?.remoteChild
+            ?.pendingQuestionRequestIds,
+        ).toEqual([]);
+
+        // Even if a racing steer follow-up tries to requeue the obsolete notice at turn end,
+        // isStaleQuestionWake drops it instead of creating a queued run.
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:racing-requeue-answered-remote-question"),
+          threadId: parentThreadId,
+          messageId: wake.id,
+          steerFollowUpOfRunId: parentRunId,
+          text: wake.text,
+          notification: wake.notification,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        const afterFollowUp = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        expect(
+          afterFollowUp.runs.some(
+            (candidate) => candidate.status === "queued" && candidate.userMessageId === wake.id,
+          ),
+        ).toBe(false);
+
+        // A subsequent question on the same remote task still reaches the parent after the first was cleared.
+        const secondRequestId = RuntimeRequestId.make("request:second-question");
+        yield* a.sink.write({
+          events: [
+            {
+              ...event,
+              id: EventId.make("event:second-question"),
+              payload: { ...request, id: secondRequestId },
+            },
+          ],
+        });
+        const secondWake = yield* a.orchestrator
+          .streamStoredEventsFrom({
+            threadId: parentThreadId,
+            afterSequence: 0,
+            eventType: "message.updated",
+          })
+          .pipe(
+            Stream.filterMap(({ event: stored }) =>
+              stored.type === "message.updated" && stored.payload.text.includes(secondRequestId)
+                ? Result.succeed(stored.payload)
+                : Result.failVoid,
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        expect(secondWake.text).toContain(secondRequestId);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect(

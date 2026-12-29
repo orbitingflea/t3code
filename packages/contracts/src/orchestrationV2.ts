@@ -1240,6 +1240,8 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /** Pending question request ids currently open on the remote child thread. */
+  pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
@@ -4483,6 +4485,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,
+  }),
+  /** Updates the open question requests on a remote task and withdraws closed wakes. */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.remote.questions"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+    pendingQuestionRequestIds: Schema.Array(RuntimeRequestId),
   }),
   /**
    * Completes a delegated task that ran in a linked environment, with what its
