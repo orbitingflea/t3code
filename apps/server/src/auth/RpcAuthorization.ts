@@ -293,6 +293,7 @@ export const RPC_REQUIRED_SCOPES = {
   [HOST_MONITOR_WS_METHODS.getSnapshot]: AuthEnvironmentMaintainScope,
   [QUOTA_FORECAST_WS_METHODS.getHistory]: AuthOrchestrationReadScope,
   [QUOTA_FORECAST_WS_METHODS.getBudgets]: AuthDiagnosticsReadScope,
+  [QUOTA_FORECAST_WS_METHODS.getGlobalResets]: AuthDiagnosticsReadScope,
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,

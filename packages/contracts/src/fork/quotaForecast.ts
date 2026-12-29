@@ -8,6 +8,7 @@ import { UsageLimitSourceId } from "../usageLimitSourceId.ts";
 export const QUOTA_FORECAST_WS_METHODS = {
   getHistory: "fork.quotaForecast.getHistory",
   getBudgets: "fork.quotaForecast.getBudgets",
+  getGlobalResets: "fork.quotaForecast.getGlobalResets",
 } as const;
 
 export const QuotaForecastProvider = Schema.Literals(["claude", "codex", "agy"]);
@@ -133,3 +134,41 @@ export const WsQuotaForecastGetBudgetsRpc = Rpc.make(QUOTA_FORECAST_WS_METHODS.g
   success: GetQuotaForecastBudgetsResult,
   error: EnvironmentAuthorizationError,
 });
+
+const QuotaGlobalResetProvider = Schema.Literals(["claude", "codex"]);
+export type QuotaGlobalResetProvider = typeof QuotaGlobalResetProvider.Type;
+
+const QuotaGlobalResetKind = Schema.Literals(["scheduled"]);
+
+const QuotaGlobalResetPrediction = Schema.Struct({
+  provider: QuotaGlobalResetProvider,
+  kind: QuotaGlobalResetKind,
+  predictedAt: IsoDateTime,
+  resetType: Schema.optional(TrimmedNonEmptyString),
+  summary: Schema.optional(TrimmedNonEmptyString),
+  sourceUrl: Schema.optional(TrimmedNonEmptyString),
+  trackerName: TrimmedNonEmptyString,
+  trackerUrl: TrimmedNonEmptyString,
+  announcedAt: Schema.optional(IsoDateTime),
+});
+export type QuotaGlobalResetPrediction = typeof QuotaGlobalResetPrediction.Type;
+
+const GetQuotaGlobalResetsInput = Schema.Struct({
+  force: Schema.optional(Schema.Boolean),
+});
+export type GetQuotaGlobalResetsInput = typeof GetQuotaGlobalResetsInput.Type;
+
+const GetQuotaGlobalResetsResult = Schema.Struct({
+  now: Schema.Number,
+  predictions: Schema.Array(QuotaGlobalResetPrediction),
+});
+export type GetQuotaGlobalResetsResult = typeof GetQuotaGlobalResetsResult.Type;
+
+export const WsQuotaForecastGetGlobalResetsRpc = Rpc.make(
+  QUOTA_FORECAST_WS_METHODS.getGlobalResets,
+  {
+    payload: GetQuotaGlobalResetsInput,
+    success: GetQuotaGlobalResetsResult,
+    error: EnvironmentAuthorizationError,
+  },
+);

@@ -11,6 +11,7 @@ import {
 import {
   type GetQuotaForecastBudgetsInput,
   type GetQuotaForecastHistoryInput,
+  type GetQuotaGlobalResetsInput,
   QUOTA_FORECAST_WS_METHODS,
 } from "@t3tools/contracts/fork/quotaForecast";
 import * as Effect from "effect/Effect";
@@ -55,6 +56,8 @@ export const makeForkWsRpcHandlers = Effect.gen(function* () {
       quotaForecast.getHistory(input),
     [QUOTA_FORECAST_WS_METHODS.getBudgets]: (input: GetQuotaForecastBudgetsInput) =>
       quotaForecast.getBudgets(input),
+    [QUOTA_FORECAST_WS_METHODS.getGlobalResets]: (input: GetQuotaGlobalResetsInput) =>
+      quotaForecast.getGlobalResets(input),
     ...SpokenCall.makeSpokenCallWsRpcHandlers(yield* SpokenCall.orUnavailable),
     ...TreeChat.makeTreeChatWsRpcHandlers(yield* TreeChat.orUnavailable),
     ...ChatVoiceTranscription.makeVoiceTranscriptionWsRpcHandlers(
