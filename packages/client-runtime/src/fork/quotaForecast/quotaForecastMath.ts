@@ -82,8 +82,6 @@ interface LiveForecastAccount {
   readonly weight: number;
   readonly usedFraction: number;
   readonly resetsAtMs: number | null;
-  readonly refillRemaining?: number;
-  readonly followingResetAtMs?: number | null;
 }
 
 export interface ResetStepEvent {
@@ -217,53 +215,13 @@ export function extractLiveForecastAccounts(
     if (!win) continue;
     const resetsAtMs = parseIsoMs(win.resetsAt);
     const expired = resetsAtMs !== null && resetsAtMs <= nowMs;
-    const weeklyWin =
-      windowKind === "fiveHour" && (provider === "claude" || provider === "codex")
-        ? account.limits.windows.find(
-            (w) =>
-              w.usedPercent >= 100 &&
-              (provider === "claude" ? w.id === "seven_day" : w.kind === "weekly"),
-          )
-        : undefined;
-    const weeklyResetMs = parseIsoMs(weeklyWin?.resetsAt);
-    const weeklySpent = weeklyWin !== undefined;
-
-    let usedFraction = expired ? 0 : clamp01(win.usedPercent / 100);
-    let effectiveResetsAtMs: number | null = expired ? null : resetsAtMs;
-    let refillRemaining: number | undefined;
-    let followingResetAtMs: number | null | undefined;
-    if (weeklySpent) {
-      usedFraction = 1;
-      const cutoff = Math.max(nowMs, parseIsoMs(account.limits.checkedAt) ?? nowMs);
-      if (
-        weeklyResetMs !== null &&
-        resetsAtMs !== null &&
-        weeklyResetMs > cutoff &&
-        resetsAtMs > cutoff
-      ) {
-        if (resetsAtMs <= weeklyResetMs) {
-          effectiveResetsAtMs = weeklyResetMs;
-        } else if (win.usedPercent >= 100) {
-          effectiveResetsAtMs = resetsAtMs;
-        } else {
-          effectiveResetsAtMs = weeklyResetMs;
-          refillRemaining = 1 - clamp01(win.usedPercent / 100);
-          followingResetAtMs = resetsAtMs;
-        }
-      } else {
-        effectiveResetsAtMs = null;
-      }
-    }
-
     rows.push({
       id: account.key,
       label: account.displayName?.trim() || account.email?.trim() || account.key,
       plan: account.plan,
       weight: positiveWeight(account.quotaWeights?.[windowKind]),
-      usedFraction,
-      resetsAtMs: effectiveResetsAtMs,
-      ...(refillRemaining !== undefined ? { refillRemaining } : {}),
-      ...(followingResetAtMs !== undefined ? { followingResetAtMs } : {}),
+      usedFraction: expired ? 0 : clamp01(win.usedPercent / 100),
+      resetsAtMs: expired ? null : resetsAtMs,
     });
   }
   return rows.sort((left, right) => {
@@ -363,14 +321,6 @@ function historyWindowForAccount(
   }
   const win = scoped[windowKind];
   if (!win) return undefined;
-  if (
-    windowKind === "fiveHour" &&
-    (account.provider === "claude" || account.provider === "codex") &&
-    scoped.sevenDay &&
-    clamp01(scoped.sevenDay.usedFraction) >= 1
-  ) {
-    return { usedFraction: 1, resetsAtMs: parseIsoMs(scoped.sevenDay.resetsAt) };
-  }
   return { usedFraction: clamp01(win.usedFraction), resetsAtMs: parseIsoMs(win.resetsAt) };
 }
 
@@ -429,8 +379,6 @@ interface SimAccount {
   readonly weight: number;
   remaining: number;
   nextResetAtMs: number | null;
-  nextResetRemaining?: number | undefined;
-  followingResetAtMs?: number | null | undefined;
 }
 
 function drainSimAccounts(
@@ -570,10 +518,6 @@ export function buildForecastSeries(input: {
         used > 0
           ? acct.resetsAtMs
           : null,
-      ...(acct.refillRemaining !== undefined ? { nextResetRemaining: acct.refillRemaining } : {}),
-      ...(acct.followingResetAtMs !== undefined
-        ? { followingResetAtMs: acct.followingResetAtMs }
-        : {}),
     };
   });
 
@@ -641,10 +585,7 @@ function simulateForecast(input: {
   let firstDepletionAtMs: number | null = initialRemainingPct <= 0.05 ? startT : null;
   let nextRefill: NextRefillInfo | null = null;
   const spanMs = Math.max(0, endMs - startT);
-  const extraUnlocks = sim.filter(
-    (acct) => acct.followingResetAtMs !== undefined && acct.followingResetAtMs !== null,
-  ).length;
-  const maxResets = sim.length * Math.max(1, Math.ceil(spanMs / safeWindowMs)) + extraUnlocks;
+  const maxResets = sim.length * Math.max(1, Math.ceil(spanMs / safeWindowMs));
   const maxIterations = 2 * (maxResets + 1);
 
   for (let step = 0; step < maxIterations && t < endMs; step += 1) {
@@ -685,18 +626,10 @@ function simulateForecast(input: {
     if (resetting.length > 0) {
       const events: ResetStepEvent[] = [];
       for (const acct of resetting) {
-        const targetRemaining = acct.nextResetRemaining ?? 1;
-        const gainFraction = Math.max(0, targetRemaining - acct.remaining);
-        const gain = totalWeight > 0 ? ((acct.weight * gainFraction) / totalWeight) * 100 : 0;
-        acct.remaining = Math.max(acct.remaining, targetRemaining);
-        acct.nextResetAtMs =
-          acct.followingResetAtMs !== undefined &&
-          acct.followingResetAtMs !== null &&
-          acct.followingResetAtMs > t
-            ? acct.followingResetAtMs
-            : null;
-        acct.nextResetRemaining = undefined;
-        acct.followingResetAtMs = undefined;
+        const gain =
+          totalWeight > 0 ? ((acct.weight * (1 - acct.remaining)) / totalWeight) * 100 : 0;
+        acct.remaining = 1;
+        acct.nextResetAtMs = null;
         if (gain > 0.05) events.push({ accountId: acct.id, accountLabel: acct.label, gain });
       }
       if (events.length > 0) {

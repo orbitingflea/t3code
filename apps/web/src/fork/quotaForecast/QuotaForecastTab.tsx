@@ -21,7 +21,6 @@ import {
   useQuotaForecastBudgets,
   useQuotaForecastHistory,
   useQuotaGlobalResets,
-  useRefreshQuotaForecastHistory,
 } from "./quotaForecastState";
 import { QuotaForecastBudgetSkeleton, QuotaForecastView } from "./QuotaForecastView";
 
@@ -59,7 +58,6 @@ export function QuotaForecastTab({
   const selection = selectQuotaForecast(presentations, preferences, budgets);
   const { budget, horizon, waitingForBudget } = selection;
   const history = useQuotaForecastHistory(selection.environmentId, selection.historyInput);
-  const refreshHistory = useRefreshQuotaForecastHistory();
   const resetsEnvIds = connectedServerEnvironments(presentations);
   const trackGlobalResets =
     preferences.globalResetsEnabled &&
@@ -83,7 +81,7 @@ export function QuotaForecastTab({
 
   useImperativeHandle(refreshRef, () => () => {
     setOpenedAt(Date.now());
-    refreshHistory(selection.environmentId);
+    history.refresh();
     refreshBudgets();
     refreshGlobalResets();
   });

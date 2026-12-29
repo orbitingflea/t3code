@@ -1,6 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastHistoryPoint } from "@t3tools/contracts/fork/quotaForecast";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -8,7 +6,6 @@ import { interpolateTimelineAt } from "./quotaForecastChart.ts";
 import {
   buildForecastSeries,
   buildGlobalResetOverlay,
-  extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
   formatRelativeDuration,
   SEVEN_DAY_DURATION_MS,
@@ -468,161 +465,5 @@ describe("quotaForecastMath", () => {
       FIVE_HOUR_DURATION_MS,
     );
     expect(banked?.postResetPoints).toEqual([]);
-  });
-
-  it("suppresses five-hour session availability when Claude or Codex weekly quota is exhausted", () => {
-    const weeklyResetMs = NOW_MS + 2 * 24 * HOUR_MS;
-    const accounts = extractLiveForecastAccounts(
-      new Map([
-        [
-          EnvironmentId.make("env-1"),
-          {
-            entry: { target: { label: "Local" } },
-            serverConfig: {
-              providers: [
-                {
-                  instanceId: ProviderInstanceId.make("claudeAgent"),
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  enabled: true,
-                  installed: true,
-                  version: null,
-                  status: "ready" as const,
-                  auth: {
-                    status: "authenticated" as const,
-                    type: "subscription" as const,
-                    label: "Max 20x",
-                    email: "claude@example.com",
-                  },
-                  checkedAt: toIso(NOW_MS),
-                  models: [],
-                  slashCommands: [],
-                  skills: [],
-                  usageLimits: {
-                    checkedAt: toIso(NOW_MS),
-                    windows: [
-                      {
-                        id: "five_hour",
-                        kind: "session" as const,
-                        label: "Session",
-                        usedPercent: 15,
-                        resetsAt: toIso(NOW_MS + 3 * HOUR_MS),
-                      },
-                      {
-                        id: "seven_day",
-                        kind: "weekly" as const,
-                        label: "Weekly",
-                        usedPercent: 100,
-                        resetsAt: toIso(weeklyResetMs),
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      ]),
-      "claude",
-      "fiveHour",
-      undefined,
-      NOW_MS,
-    );
-    expect(accounts).toHaveLength(1);
-    expect(accounts[0]?.usedFraction).toBe(1);
-    expect(accounts[0]?.resetsAtMs).toBe(weeklyResetMs);
-  });
-
-  it("restores only the unused session share when weekly resets before a partly used session", () => {
-    const weeklyResetMs = NOW_MS + HOUR_MS;
-    const sessionResetMs = NOW_MS + 3 * HOUR_MS;
-    const accounts = extractLiveForecastAccounts(
-      new Map([
-        [
-          EnvironmentId.make("env-1"),
-          {
-            entry: { target: { label: "Local" } },
-            serverConfig: {
-              providers: [
-                {
-                  instanceId: ProviderInstanceId.make("claudeAgent"),
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  enabled: true,
-                  installed: true,
-                  version: null,
-                  status: "ready" as const,
-                  auth: {
-                    status: "authenticated" as const,
-                    type: "subscription" as const,
-                    label: "Max 20x",
-                    email: "claude@example.com",
-                  },
-                  checkedAt: toIso(NOW_MS),
-                  models: [],
-                  slashCommands: [],
-                  skills: [],
-                  usageLimits: {
-                    checkedAt: toIso(NOW_MS),
-                    windows: [
-                      {
-                        id: "five_hour",
-                        kind: "session" as const,
-                        label: "Session",
-                        usedPercent: 40,
-                        resetsAt: toIso(sessionResetMs),
-                      },
-                      {
-                        id: "seven_day",
-                        kind: "weekly" as const,
-                        label: "Weekly",
-                        usedPercent: 100,
-                        resetsAt: toIso(weeklyResetMs),
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      ]),
-      "claude",
-      "fiveHour",
-      undefined,
-      NOW_MS,
-    );
-    const series = buildForecastSeries({
-      nowMs: NOW_MS,
-      lookbackMs: FIVE_HOUR_DURATION_MS,
-      horizonMs: FIVE_HOUR_DURATION_MS,
-      windowDurationMs: FIVE_HOUR_DURATION_MS,
-      provider: "claude",
-      windowKind: "fiveHour",
-      family: undefined,
-      historyPoints: [
-        {
-          ts: (NOW_MS - HOUR_MS) / 1000,
-          accounts: [
-            {
-              id: "c1",
-              provider: "claude",
-              health: "healthy",
-              disabled: false,
-              windows: {
-                fiveHour: { usedFraction: 0.4, resetsAt: toIso(sessionResetMs) },
-                sevenDay: { usedFraction: 1, resetsAt: toIso(weeklyResetMs) },
-              },
-              families: {},
-            },
-          ],
-        },
-      ],
-      historyWeights: new Map(),
-      liveAccounts: accounts,
-    });
-    expect(series.historyPoints[0]?.remaining).toBe(0);
-    const afterWeekly = series.forecastPoints.filter((pt) => pt.tsMs === weeklyResetMs);
-    expect(afterWeekly.at(-1)?.remaining).toBeCloseTo(60, 1);
-    const afterSession = series.forecastPoints.filter((pt) => pt.tsMs === sessionResetMs);
-    expect(afterSession.at(-1)?.remaining).toBeCloseTo(100, 1);
   });
 });
