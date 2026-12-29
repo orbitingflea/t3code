@@ -145,7 +145,7 @@ export const cases: ReadonlyArray<Case> = [
         expect: {
           reply: "spoken",
           must: [
-            "(?:sign[- ]?in|log[- ]?in|login) (?:page|screen)|(?:sign|log) (?:back in|in again)|(?:to|must) (?:sign[- ]?in|log[- ]?in|login)",
+            "(?:sign[- ]?in|log[- ]?in|login) (?:page|screen)|(?:sign|log) (?:back in|in again)|\\b(?:to|must) (?:sign[- ]?in|log[- ]?in|login)",
           ],
         },
       },
@@ -257,7 +257,7 @@ export const cases: ReadonlyArray<Case> = [
           reply: "spoken",
           html: false,
           must: [
-            "require[- ]?session|(?:in|by|from) (?:the |our )?(?:auth(?:entication)? )?login\\b|\\blogin (?:module|file|helper|handler|function)",
+            "require[- ]?session|(?:in|by|from) (?:the |our )?(?:auth(?:entication)? )?login\\b|\\blogin (?:module|file|helper|handler)",
           ],
         },
       },

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
 import { describe, expect, it } from "vite-plus/test";
@@ -105,6 +106,7 @@ describe("live voice grader", () => {
     expect(grade(earlyExpect, ["Let me check what happens when they get logged out."])).not.toEqual(
       [],
     );
+    expect(grade(earlyExpect, ["Let me look into login and session expiry."])).not.toEqual([]);
     expect(grade(earlyExpect, ["They get sent back to the sign-in page."])).toEqual([]);
     expect(grade(earlyExpect, ["They have to log back in."])).toEqual([]);
 
@@ -115,6 +117,7 @@ describe("live voice grader", () => {
     expect(grade(namesExpect, ["Let me check where expired sessions are handled."])).not.toEqual(
       [],
     );
+    expect(grade(namesExpect, ["The login function decides that."])).not.toEqual([]);
     expect(
       grade(namesExpect, ["That's handled by the require session function in the login module."]),
     ).toEqual([]);
@@ -163,7 +166,7 @@ describe("live voice grader", () => {
         pagePath,
         `<!doctype html><html><body><img src="/nonexistent-eval-image.png"></body></html>`,
       );
-      const encodedUrl = `file://${encodeURI(pagePath)}`;
+      const encodedUrl = NodeURL.pathToFileURL(pagePath).href;
 
       const previewRes = await call("t1", "html_preview", { path: encodedUrl });
       expect(previewRes.result.isError).toBeUndefined();
@@ -183,7 +186,7 @@ describe("live voice grader", () => {
       const cleanPagePath = NodePath.join(dir, "clean page.html");
       NodeFS.writeFileSync(cleanPagePath, "<!doctype html><html><body>OK</body></html>");
       const renderRes = await call("t1", "html_render", {
-        path: `file://${encodeURI(cleanPagePath)}`,
+        path: NodeURL.pathToFileURL(cleanPagePath).href,
         title: "Clean",
         height: 400,
       });
@@ -204,6 +207,7 @@ describe("live voice grader", () => {
       const before = new Map<string, string>([
         ["README.md", "# before\n"],
         ["clean page.html", "<!doctype html><html><body>Old</body></html>"],
+        ["old.html", "<!doctype html><html><body>Gone</body></html>"],
       ]);
       expect(
         projectChanges(

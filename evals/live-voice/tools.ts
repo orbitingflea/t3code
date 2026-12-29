@@ -117,7 +117,7 @@ export const projectChanges = (
   changed.filter(
     (entry) =>
       before.has(entry) ||
-      entry.startsWith("deleted ") ||
+      (entry.startsWith("deleted ") && before.has(entry.slice("deleted ".length))) ||
       !pageFiles.has(NodePath.join(workspace, entry)),
   );
 
