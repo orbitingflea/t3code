@@ -120,6 +120,7 @@ function ProviderLimitsCard({
     query,
     histories,
     globalResets,
+    showUsed,
     nowMs,
   });
   const isScrollTarget =

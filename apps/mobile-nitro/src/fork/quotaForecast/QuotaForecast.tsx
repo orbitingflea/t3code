@@ -153,6 +153,7 @@ function ProviderLimitsCard(props: {
     query,
     histories,
     globalResets,
+    showUsed,
     nowMs,
   });
 

@@ -306,6 +306,7 @@ export function ThreadDetailsMiniQuota({
     query,
     histories: scopedHistories,
     globalResets: predictions,
+    showUsed,
     nowMs,
   });
 

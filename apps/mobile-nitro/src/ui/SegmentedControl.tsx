@@ -1,6 +1,7 @@
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { SegmentedControlView } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type Theme, useTheme } from "./theme.ts";
@@ -60,14 +61,16 @@ const NativeSegmentedControl = registerView(
 
 function segmentedColors(theme: Theme) {
   const dark = theme.appearance === "dark";
-  // Leave track empty so iOS UISegmentedControl uses native translucent chrome instead of
-  // double-compositing a fill over UIKit's backdrop. In dark mode, tone the thumb to a rich
-  // elevated charcoal so it doesn't look chalky on OLED black sheets.
+  const androidDark = dark && Platform.OS === "android";
+  // Leave track empty on iOS for native translucent chrome; on Android dark mode use softer
+  // translucent whites so the selected pill stands out above cards while keeping >= 4.5:1 text.
   return {
-    trackColor: "",
-    selectedColor: dark
-      ? flattenThemeColor(themeColorWithAlpha(theme.foreground, 0.12), theme.groupedCard)
-      : "",
+    trackColor: androidDark ? "#14FFFFFF" : "",
+    selectedColor: androidDark
+      ? "#24FFFFFF"
+      : dark
+        ? flattenThemeColor(themeColorWithAlpha(theme.foreground, 0.12), theme.groupedCard)
+        : "",
     textColor: theme.foreground,
     mutedColor: themeColorWithAlpha(theme.foreground, dark ? 0.68 : 0.62),
   };
