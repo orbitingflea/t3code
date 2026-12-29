@@ -43,6 +43,7 @@ import { readThreadShell } from "../../state/entities";
 import { readPreparedConnection } from "../../state/session";
 import {
   environmentThreadDetails,
+  environmentThreadShells,
   startComposerTurn,
   threadEnvironment,
 } from "../../state/threads";
@@ -169,6 +170,27 @@ function isBoundThreadBusy(environmentId: EnvironmentId, threadId: ThreadId): bo
   return Option.exists(state.data, (thread) => thread.runs.some((run) => run.completedAt === null));
 }
 
+/** Settles once no typed first message is still creating the target's thread, or on abort. */
+function threadCreationSettled(target: LiveVoiceTarget, signal: AbortSignal): Promise<void> {
+  const { draftTarget } = target;
+  if (typeof draftTarget !== "string") return Promise.resolve();
+  const shellAtom = environmentThreadShells.threadShellAtom(
+    scopeThreadRef(target.environmentId, target.threadId),
+  );
+  const stops: Array<() => void> = [];
+  return new Promise<void>((resolve) => {
+    const check = () => {
+      const creating =
+        useComposerDraftStore.getState().getDraftThread(draftTarget)?.promotedTo != null &&
+        appAtomRegistry.get(shellAtom) === null;
+      if (!creating || signal.aborted) resolve();
+    };
+    signal.addEventListener("abort", check, { once: true });
+    stops.push(useComposerDraftStore.subscribe(check), appAtomRegistry.subscribe(shellAtom, check));
+    check();
+  }).finally(() => stops.forEach((stop) => stop()));
+}
+
 export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVoiceTarget> {
   const getEffectiveSpokenCallSettings = (environmentId: EnvironmentId) =>
     resolveSpokenCallSpeechSettings({
@@ -202,6 +224,7 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
       chunkRole,
       utteranceId,
       precedingMessageIds,
+      signal,
     }) => {
       if (!target.readSendOptions()) {
         throw new Error("This thread is not ready to send voice messages.");
@@ -209,11 +232,15 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
       const attachment = wav === null ? null : createComposerFileAttachment(recordingFile(wav));
       if (attachment !== null) {
         startAttachmentUpload({ environmentId: target.environmentId, image: attachment });
+        signal.addEventListener("abort", () => releaseAttachmentUpload(attachment.id), {
+          once: true,
+        });
       }
       try {
         let uploaded: ReturnType<typeof getUploadedAttachments> = [];
         if (attachment !== null) {
           await awaitAttachmentUploads([attachment.id]);
+          signal.throwIfAborted();
           uploaded = getUploadedAttachments({
             environmentId: target.environmentId,
             images: [attachment],
@@ -228,6 +255,8 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
           }
         }
 
+        await threadCreationSettled(target, signal);
+        signal.throwIfAborted();
         const sendOptions = target.readSendOptions();
         if (!sendOptions) {
           throw new Error("This thread is not ready to send voice messages.");
@@ -256,7 +285,9 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
                   createdAt,
                 },
               },
+              { signal },
             );
+            signal.throwIfAborted();
             if (modeResult._tag === "Failure") {
               throw new Error(
                 errorText(Cause.squash(modeResult.cause), "Could not update thread permissions."),
@@ -268,33 +299,38 @@ export function createDefaultLiveVoiceSessionDeps(): LiveVoiceSessionDeps<LiveVo
         const dispatchMode = isBoundThreadBusy(target.environmentId, target.threadId)
           ? "steer"
           : "auto";
-        const result = await runAtomCommand(appAtomRegistry, startComposerTurn, {
-          environmentId: target.environmentId,
-          input: {
-            threadId: target.threadId,
-            message: {
-              messageId,
-              role: "user",
-              attachments: uploaded,
-              ...liveVoiceTurnContent({
-                hasAudio: wav !== null,
-                replyMode,
-                selectedText,
-                chunkRole,
-                utteranceId,
-                precedingMessageIds,
-              }),
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          startComposerTurn,
+          {
+            environmentId: target.environmentId,
+            input: {
+              threadId: target.threadId,
+              message: {
+                messageId,
+                role: "user",
+                attachments: uploaded,
+                ...liveVoiceTurnContent({
+                  hasAudio: wav !== null,
+                  replyMode,
+                  selectedText,
+                  chunkRole,
+                  utteranceId,
+                  precedingMessageIds,
+                }),
+              },
+              modelSelection: sendOptions.modelSelection,
+              ...(sendOptions.titleSeed ? { titleSeed: sendOptions.titleSeed } : {}),
+              runtimeMode: sendOptions.runtimeMode,
+              interactionMode: sendOptions.interactionMode,
+              dispatchMode,
+              ...(sendOptions.bootstrap ? { bootstrap: sendOptions.bootstrap } : {}),
+              createdAt,
+              waitForSession: true,
             },
-            modelSelection: sendOptions.modelSelection,
-            ...(sendOptions.titleSeed ? { titleSeed: sendOptions.titleSeed } : {}),
-            runtimeMode: sendOptions.runtimeMode,
-            interactionMode: sendOptions.interactionMode,
-            dispatchMode,
-            ...(sendOptions.bootstrap ? { bootstrap: sendOptions.bootstrap } : {}),
-            createdAt,
-            waitForSession: true,
           },
-        });
+          { signal },
+        );
         if (result._tag === "Failure") {
           throw new Error(
             errorText(Cause.squash(result.cause), "Could not send live voice message."),

@@ -3825,6 +3825,7 @@
   "d3136d981487784d": "Puede que tu DNS o tu firewall estén bloqueando T3 Connect. Prueba con otra red, como otra Wi-Fi o datos móviles.",
   "6fe2a1d2cdd2b639": "Puede que esté sobrecargado, en reposo o fuera de la red.",
   "23b31ad724242aba": "Falló el procesamiento del micrófono.",
+  "3182dbc2c72aced2": "El mensaje de voz en directo no se confirmó a tiempo.",
   "b9c4a61c74fe8aee": "No se pudo iniciar la voz en directo.",
   "c9ec30b5bfb61340": "No se pudo guardar la grabación de voz en el borrador.",
   "c73c0e4912474bf2": "No se pudo enviar el mensaje de voz en directo.",

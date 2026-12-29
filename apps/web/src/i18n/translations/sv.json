@@ -3963,6 +3963,7 @@
   "81f473568aa60ee9": ["Mikrofon ", ["number"]],
   "a4f79a86f16abbaf": "Rösttranskribering är inte förberedd.",
   "23b31ad724242aba": "Mikrofonbearbetningen misslyckades.",
+  "3182dbc2c72aced2": "Liveröstmeddelandet bekräftades inte i tid.",
   "f6bc8f8c0e17ca35": "Mikrofonen kopplades från.",
   "3e1df3d43cf21feb": "Mikrofoninspelningen stoppades inte.",
   "2189dabefce2613a": "Rösttranskriberingen misslyckades. Kontrollera målet i Inställningar → Röst.",

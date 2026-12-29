@@ -5,6 +5,7 @@ import type {
   AttachmentDeleteInput,
 } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -91,6 +92,38 @@ describe("runAttachmentUploadCycle", () => {
       expect(aborted).toBe(true);
       expect(removeCalls).toEqual(["pending-cancelled"]);
     }),
+  );
+
+  it.effect(
+    "ends at once when interrupted while minting, and deletes the mint once it arrives",
+    () =>
+      Effect.gen(function* () {
+        removeCalls.length = 0;
+        const mint = yield* Deferred.make<void>();
+        const createUploadUrl = makeCreateUploadUrl("pending-late");
+        const cycle = yield* Effect.forkChild(
+          runAttachmentUploadCycle({
+            registry,
+            createUploadUrl: {
+              ...createUploadUrl,
+              run: (...args) =>
+                Deferred.await(mint).pipe(Effect.andThen(createUploadUrl.run(...args))),
+            },
+            remove,
+            environmentId,
+            upload: uploadInput,
+            resolveUploadUrl: () => "https://environment.test/upload",
+            transport: () => Effect.die("an interrupted upload must not transfer"),
+          }),
+          { startImmediately: true },
+        );
+        yield* Fiber.interrupt(cycle);
+        expect(removeCalls).toEqual([]);
+
+        yield* Deferred.succeed(mint, undefined);
+        yield* Effect.yieldNow;
+        expect(removeCalls).toEqual(["pending-late"]);
+      }),
   );
 
   it.effect("keeps the minted id on transfer failure so the caller can retry or release", () =>

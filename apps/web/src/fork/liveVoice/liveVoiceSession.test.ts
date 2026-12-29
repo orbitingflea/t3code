@@ -517,6 +517,47 @@ describe("LiveVoiceSessionController", () => {
     expect(readBoundThreadSelectedText("not-presented")).toBeUndefined();
   });
 
+  it("shows a stalled send only on its own thread and drafts the recording at the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      const h = createHarness({
+        dispatchVoiceTurn: ({ signal }) => {
+          signals.push(signal);
+          return new Promise<void>(() => {});
+        },
+      });
+      const phase = () => h.controller.getSnapshot().phase;
+      const [a, b] = [makeTarget("stalled"), makeTarget("other")];
+
+      await h.controller.start(a);
+      h.emitSpeech(20, 0.9);
+      await h.controller.retarget(b);
+      expect(h.controller.getSnapshot()).toMatchObject({ phase: "listening", pendingSends: 1 });
+      await h.controller.retarget(a);
+      expect(phase()).toBe("sending");
+
+      // A recording that waits behind a stalled one still settles within its own 90 seconds.
+      await vi.advanceTimersByTimeAsync(10_000);
+      h.emitSpeech(20, 0.9);
+      h.controller.toggleMute();
+      await vi.advanceTimersByTimeAsync(0);
+      h.controller.toggleMute();
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+      expect(h.drafted).toHaveLength(1);
+      expect(phase()).toBe("sending");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(signals[1]!.aborted).toBe(true);
+      expect(h.drafted.map(({ target }) => target.threadId)).toEqual([a.threadId, a.threadId]);
+      expect(h.controller.getSnapshot()).toMatchObject({ phase: "listening", pendingSends: 0 });
+      expect(h.controller.getSnapshot().error).toContain("draft attachment");
+      await h.controller.hangUp();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("dispatches preliminary and final chunk roles across long speech and aborts stale pause checks on resumption", async () => {
     const detectSignals: AbortSignal[] = [];
     const resolveDetect: Array<(result: { complete: boolean }) => void> = [];
@@ -972,6 +1013,71 @@ describe("LiveVoiceSessionController", () => {
     }
   });
 
+  it("waits for a typed first message to create the thread instead of creating it again", async () => {
+    const environmentId = EnvironmentId.make("env-creating-draft");
+    const projectId = ProjectId.make("proj-creating-draft");
+    const threadId = ThreadId.make("thread-creating-draft");
+    const draftId = DraftId.make("draft-creating-draft");
+    const threadRef = { environmentId, threadId };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.3-codex",
+    };
+    const store = useComposerDraftStore.getState();
+    store.setLogicalProjectDraftThreadId(
+      "logical-creating",
+      { environmentId, projectId },
+      draftId,
+      {
+        threadId,
+      },
+    );
+    const target = createLiveVoiceTarget({
+      environmentId,
+      threadId,
+      ownerKey: draftId,
+      label: "Creating draft",
+      draftTarget: draftId,
+      modelSelection,
+      runtimeMode: "full-access",
+      draftSeed: {
+        projectId,
+        isLocalDraft: true,
+        title: null,
+        branch: null,
+        worktreePath: null,
+        createdAt: "2026-12-25T00:00:00.000Z",
+      },
+      openDraftRoute: () => {},
+    })!;
+    const shellAtom = Atom.make<EnvironmentThreadShell | null>(null);
+    using _shell = vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom);
+    const createsThread: boolean[] = [];
+    using _start = vi.spyOn(startComposerTurn, "run").mockImplementation((_registry, payload) => {
+      createsThread.push(payload.input.bootstrap?.createThread !== undefined);
+      return Effect.succeed({ sequence: 1 });
+    });
+    using _cleanup = { [Symbol.dispose]: () => clearComposerDraftsEnvironment(environmentId) };
+
+    store.markDraftThreadPromoting(draftId, threadRef);
+    const sent = createDefaultLiveVoiceSessionDeps().dispatchVoiceTurn({
+      target,
+      messageId: MessageId.make("msg-creating-draft"),
+      wav: null,
+      selectedText: undefined,
+      signal: new AbortController().signal,
+    });
+    expect(createsThread).toEqual([]);
+    appAtomRegistry.set(shellAtom, {
+      id: threadId,
+      environmentId,
+      projectId,
+      runtimeMode: "full-access",
+    } as EnvironmentThreadShell);
+    await sent;
+    expect(createsThread).toEqual([false]);
+  });
+
   it("matches composer provider, workspace, unstarted thread, and fallback model rules (#1446, #1447, #1448, #1453, #1925)", () => {
     const envId = EnvironmentId.make("env-model-parity");
     const projId = ProjectId.make("proj-model-parity");
@@ -1188,6 +1294,7 @@ describe("LiveVoiceSessionController", () => {
         messageId: MessageId.make("msg-runtime-sync"),
         wav: null,
         selectedText: undefined,
+        signal: new AbortController().signal,
       });
 
       expect(calls).toEqual(["setRuntimeMode:approval-required", "startTurn:approval-required"]);
