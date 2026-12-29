@@ -3,7 +3,7 @@ import { SELECTION_METHOD } from "./protocol.ts";
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = false;
   let shown = false;
-  let touch = false;
+  let selecting = false;
   let release = null;
   function scheduleReport() {
     if (!pending) requestAnimationFrame(report);
@@ -47,6 +47,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
     else window.ReactNativeWebView.postMessage(JSON.stringify(message));
   }
   function dismiss(scrolled) {
+    selecting = false;
     release = null;
     if (shown) send("", null, scrolled);
   }
@@ -57,7 +58,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
     "pointerdown",
     (event) => {
       if (!event.isPrimary) return;
-      touch = event.pointerType === "touch";
+      selecting = event.pointerType !== "touch" && event.button === 0;
       release = null;
     },
     true,
@@ -65,8 +66,9 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "mouseup",
     (event) => {
-      if (event.button !== 0) return;
-      release = touch ? null : { x: event.clientX, y: event.clientY };
+      if (event.button !== 0 || !selecting) return;
+      selecting = false;
+      release = { x: event.clientX, y: event.clientY };
       scheduleReport();
     },
     true,

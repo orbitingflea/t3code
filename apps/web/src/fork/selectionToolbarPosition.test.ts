@@ -243,6 +243,27 @@ describe("resolveNonOverlappingSelectionToolbarPosition", () => {
     expect(pos.y).toBe(iframeBounds.top + 8);
   });
 
+  it("places full-width menus above or below selected text inside narrow bounds without right overflow", () => {
+    const narrowBounds = { left: 100, top: 80, right: 320, bottom: 480 };
+    const fullWidthSize = { width: 220, height: 64 };
+    const input: SelectionToolbarPositionInput = {
+      bounds: narrowBounds,
+      viewport,
+      selection: { left: 108, right: 312, top: 200, bottom: 260 },
+      anchorLeft: 108,
+      release: { x: 280, y: 255 },
+      size: fullWidthSize,
+      allowOutsideBounds: false,
+    };
+
+    const pos = resolveNonOverlappingSelectionToolbarPosition(input);
+    const box = toolbarBox(pos, fullWidthSize);
+    expect(box.left).toBeGreaterThanOrEqual(narrowBounds.left);
+    expect(box.right).toBeLessThanOrEqual(narrowBounds.right);
+    expect(rectsOverlap(box, visibleSelectionRect(input))).toBe(false);
+    expect(rectContainsPoint(box, input.release!)).toBe(false);
+  });
+
   it("keeps the release point outside the toolbar across a grid of drag release coordinates", () => {
     const selections: SelectionToolbarRect[] = [
       { left: 320, top: 60, right: 620, bottom: 82 },

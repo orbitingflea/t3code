@@ -76,43 +76,23 @@ function clearsPoint(
   );
 }
 
-function buildHorizontalCandidates(
-  preferredX: number,
-  container: SelectionToolbarRect,
-  width: number,
-  release: SelectionToolbarPoint | null | undefined,
+function buildAxisCandidates(
+  preferred: number,
+  minEdge: number,
+  maxEdge: number,
+  span: number,
+  releaseCoord: number | undefined,
   cursorPad: number,
 ): number[] {
-  const maxLeft = Math.max(container.left, Math.floor(container.right - width));
-  const minLeft = Math.ceil(container.left);
-  const candidates = [Math.round(clamp(preferredX, minLeft, maxLeft))];
-  if (release) {
+  const minStart = Math.ceil(minEdge);
+  const maxStart = Math.max(minStart, Math.floor(maxEdge - span));
+  const candidates = [Math.round(clamp(preferred, minStart, maxStart))];
+  if (releaseCoord !== undefined) {
     candidates.push(
-      Math.ceil(release.x + cursorPad),
-      Math.floor(release.x - cursorPad - width),
-      minLeft,
-      maxLeft,
-    );
-  }
-  return candidates;
-}
-
-function buildVerticalCandidates(
-  preferredY: number,
-  container: SelectionToolbarRect,
-  height: number,
-  release: SelectionToolbarPoint | null | undefined,
-  cursorPad: number,
-): number[] {
-  const maxTop = Math.max(container.top, Math.floor(container.bottom - height));
-  const minTop = Math.ceil(container.top);
-  const candidates = [Math.round(clamp(preferredY, minTop, maxTop))];
-  if (release) {
-    candidates.push(
-      Math.ceil(release.y + cursorPad),
-      Math.floor(release.y - cursorPad - height),
-      minTop,
-      maxTop,
+      Math.ceil(releaseCoord + cursorPad),
+      Math.floor(releaseCoord - cursorPad - span),
+      minStart,
+      maxStart,
     );
   }
   return candidates;
@@ -151,6 +131,13 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     bottom: Math.floor(clipBottom - TOOLBAR_MARGIN),
   };
 
+  const fullClip: SelectionToolbarRect = {
+    left: Math.floor(clipLeft),
+    right: Math.ceil(clipRight),
+    top: Math.floor(clipTop),
+    bottom: Math.ceil(clipBottom),
+  };
+
   const windowContainer: SelectionToolbarRect = {
     left: TOOLBAR_MARGIN,
     right: Math.floor(viewport.width - TOOLBAR_MARGIN),
@@ -186,7 +173,14 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     const primaryY = preferBelow ? belowY : aboveY;
     const secondaryY = preferBelow ? aboveY : belowY;
 
-    const xList = buildHorizontalCandidates(preferredX, container, size.width, release, cursorPad);
+    const xList = buildAxisCandidates(
+      preferredX,
+      container.left,
+      container.right,
+      size.width,
+      release?.x,
+      cursorPad,
+    );
     const primaryX = xList[0]!;
 
     const orderedYs = [primaryY];
@@ -248,11 +242,12 @@ export function resolveNonOverlappingSelectionToolbarPosition(
       orderedXs.push(...(preferLeft ? [leftCursorX, rightCursorX] : [rightCursorX, leftCursorX]));
     }
 
-    const yList = buildVerticalCandidates(
+    const yList = buildAxisCandidates(
       preferredSideY,
-      container,
+      container.top,
+      container.bottom,
       size.height,
-      release,
+      release?.y,
       cursorPad,
     );
 
@@ -273,8 +268,8 @@ export function resolveNonOverlappingSelectionToolbarPosition(
   };
 
   const containers = allowOutsideBounds
-    ? [innerContainer, windowContainer, fullViewport]
-    : [innerContainer];
+    ? [innerContainer, fullClip, windowContainer, fullViewport]
+    : [innerContainer, fullClip];
 
   for (const cursorPad of [CURSOR_CLEARANCE, MIN_CURSOR_CLEARANCE]) {
     for (const container of containers) {
@@ -289,21 +284,29 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     }
   }
 
-  const fallbackContainer = allowOutsideBounds ? windowContainer : innerContainer;
-  const fallbackXs = buildHorizontalCandidates(
+  const preferredFallback = allowOutsideBounds ? windowContainer : innerContainer;
+  const fullFallback = allowOutsideBounds ? fullViewport : fullClip;
+  const fallbackContainer =
+    size.width <= preferredFallback.right - preferredFallback.left &&
+    size.height <= preferredFallback.bottom - preferredFallback.top
+      ? preferredFallback
+      : fullFallback;
+  const fallbackXs = buildAxisCandidates(
     preferredX,
-    fallbackContainer,
+    fallbackContainer.left,
+    fallbackContainer.right,
     size.width,
-    release,
+    release?.x,
     MIN_CURSOR_CLEARANCE,
   );
-  const fallbackYs = buildVerticalCandidates(
+  const fallbackYs = buildAxisCandidates(
     !release || release.y > (fallbackContainer.top + fallbackContainer.bottom) / 2
       ? fallbackContainer.top
       : Math.max(fallbackContainer.top, fallbackContainer.bottom - size.height),
-    fallbackContainer,
+    fallbackContainer.top,
+    fallbackContainer.bottom,
     size.height,
-    release,
+    release?.y,
     MIN_CURSOR_CLEARANCE,
   );
 
