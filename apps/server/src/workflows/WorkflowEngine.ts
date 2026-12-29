@@ -190,6 +190,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
   );
+  const maxResumeTries = Math.max(
+    0,
+    ...registered.map(([definition]) => definition.resumeAfter.length),
+  );
   // Only versions with an `onEnd` have anything to clean up once cancelled.
   const endTags = [...definitionByTag]
     .filter(([, definition]) => definition.onEnd !== undefined)
@@ -200,7 +204,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted(([left], [right]) => right.version - left.version)[0];
 
   /** When the sweep resumes a paused run; undefined once it has used up its tries. */
-  const resumesAt = (row: WorkflowStore.RunSummaryRow) => {
+  const resumesAt = (
+    row: Pick<
+      WorkflowStore.RunSummaryRow,
+      "status" | "held" | "engine_tag" | "pauses" | "updated_at"
+    >,
+  ) => {
     if (row.status !== "paused" || Number(row.held) === 1) return undefined;
     const rest = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
     if (rest === undefined) return undefined;
@@ -915,6 +924,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     for (const wait of yield* store.waitsClaimed(runId)) {
       yield* send(wait, WorkflowStore.jsonValue(wait.woke_json ?? "null") as typeof Woke.Type);
     }
+    yield* placesFreed;
   });
   const resume: Workflows["Service"]["resume"] = (runId) => resumeRun(runId);
 
@@ -1668,9 +1678,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ) {
       consider(retryAt());
     }
-    if (hints.hasUnheldPaused) {
-      for (const row of yield* store.everyRun("paused")) {
-        const due = resumesAt(row);
+    if (hints.minUnheldPausedPauses !== null && hints.minUnheldPausedPauses <= maxResumeTries) {
+      for (const row of yield* store.pausedResumes(maxResumeTries)) {
+        const due = resumesAt({ ...row, status: "paused", held: 0 });
         if (due !== undefined) consider(DateTime.toEpochMillis(due));
       }
     }
@@ -1739,13 +1749,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       readonly signal: ReturnType<typeof makeWakeSignal>;
     }) {
       const runOnce = options.work.pipe(
+        Effect.as(true),
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) => Effect.logWarning("Workflow sweep failed", cause),
+          (cause) => Effect.as(Effect.logWarning("Workflow sweep failed", cause), false),
         ),
       );
       while (true) {
-        yield* runOnce;
+        const ranCleanly = yield* runOnce;
         const lastRanAtMs = DateTime.toEpochMillis(yield* DateTime.now);
         let pendingRetryAtMs: number | undefined;
         let scheduledTargetMs: number | undefined;
@@ -1763,13 +1774,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             }
             return pendingRetryAtMs;
           };
-          const rawDueMs = yield* options.nextDueMs(nowMs, retryAt).pipe(
+          const computedDueMs = yield* options.nextDueMs(nowMs, retryAt).pipe(
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.as(Effect.logWarning("Workflow schedule check failed", cause), retryAt()),
             ),
           );
+          const rawDueMs = ranCleanly
+            ? computedDueMs
+            : computedDueMs === undefined
+              ? retryAt()
+              : Math.min(computedDueMs, retryAt());
           if (rawDueMs === undefined) {
             pendingRetryAtMs = undefined;
             scheduledTargetMs = undefined;

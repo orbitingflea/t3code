@@ -427,6 +427,14 @@ export class WorkflowStore extends Context.Service<
     readonly hasCancelsCutShort: (except: string) => Effect.Effect<boolean>;
     /** Minimal next-due timestamps and presence flags for scheduling the background sweep. */
     readonly sweepHints: Effect.Effect<SweepHints>;
+    /** Minimal fields of unheld paused runs still within `maxPauses` auto-resume tries. */
+    readonly pausedResumes: (maxPauses: number) => Effect.Effect<
+      ReadonlyArray<{
+        readonly engine_tag: string;
+        readonly pauses: number | bigint;
+        readonly updated_at: string;
+      }>
+    >;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
     readonly stepThread: (
@@ -607,7 +615,7 @@ export interface SweepHints {
   readonly hasUnwokenPlaces: boolean;
   readonly hasOrphans: boolean;
   readonly hasUntold: boolean;
-  readonly hasUnheldPaused: boolean;
+  readonly minUnheldPausedPauses: number | null;
   readonly hasWatches: boolean;
   readonly hasSkippedToCheck: boolean;
 }
@@ -973,9 +981,12 @@ export const make = Effect.gen(function* () {
           )
           ON CONFLICT DO NOTHING
           RETURNING run_id
-        `.pipe(Effect.orDie);
+        `.pipe(
+        Effect.orDie,
+        Effect.tap((rows) => (rows.length > 0 ? PubSub.publish(changes, run.runId) : Effect.void)),
+        Effect.uninterruptible,
+      );
       if (inserted.length === 0) return;
-      yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
     }),
     runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
@@ -1597,7 +1608,7 @@ export const make = Effect.gen(function* () {
       readonly has_unwoken_places: number | bigint;
       readonly has_orphans: number | bigint;
       readonly has_untold: number | bigint;
-      readonly has_unheld_paused: number | bigint;
+      readonly min_unheld_paused_pauses: number | bigint | null;
       readonly has_watches: number | bigint;
     }>`
       SELECT
@@ -1642,9 +1653,8 @@ export const make = Effect.gen(function* () {
           CROSS JOIN workflow_runs c ON c.parent_run_id = w.run_id AND c.parent_wait = w.name
           WHERE w.signalled_at IS NULL AND c.ended_at IS NOT NULL
         ) AS has_untold,
-        EXISTS (
-          SELECT 1 FROM workflow_runs WHERE status = 'paused' AND held = 0
-        ) AS has_unheld_paused,
+        (SELECT MIN(pauses) FROM workflow_runs
+          WHERE status = 'paused' AND held = 0 AND pauses >= 1) AS min_unheld_paused_pauses,
         EXISTS (
           SELECT 1 FROM workflow_waits WHERE watch_json IS NOT NULL AND signalled_at IS NULL
         ) AS has_watches
@@ -1662,12 +1672,24 @@ export const make = Effect.gen(function* () {
           hasUnwokenPlaces: Number(row?.has_unwoken_places ?? 0) === 1,
           hasOrphans: Number(row?.has_orphans ?? 0) === 1,
           hasUntold: Number(row?.has_untold ?? 0) === 1,
-          hasUnheldPaused: Number(row?.has_unheld_paused ?? 0) === 1,
+          minUnheldPausedPauses:
+            row?.min_unheld_paused_pauses == null ? null : Number(row.min_unheld_paused_pauses),
           hasWatches: Number(row?.has_watches ?? 0) === 1,
           hasSkippedToCheck: skippedPrunedVersion < skippedUnprunedVersion,
         } satisfies SweepHints;
       }),
     ),
+    pausedResumes: Effect.fn("WorkflowStore.pausedResumes")(function* (maxPauses) {
+      if (maxPauses <= 0) return [];
+      return yield* sql<{
+        readonly engine_tag: string;
+        readonly pauses: number | bigint;
+        readonly updated_at: string;
+      }>`
+        SELECT engine_tag, pauses, updated_at FROM workflow_runs
+        WHERE status = 'paused' AND held = 0 AND pauses BETWEEN 1 AND ${maxPauses}
+      `.pipe(Effect.orDie);
+    }),
     // CROSS JOIN keeps the few open waits outside: SQLite would otherwise read every run.
     untold: sql<RunRow>`
       SELECT c.* FROM workflow_waits w
