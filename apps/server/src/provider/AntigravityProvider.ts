@@ -384,8 +384,38 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ? { ...draft, modelsIncomplete: true }
         : draft,
     );
+  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
+  // without reading a sign-in, so they never ask for access.
+  const usageAccess = usesCredentials
+    ? Effect.succeed(true)
+    : (options.usageAccess ?? Effect.succeed(false));
+  const reconcileUsageAccess = Effect.fnUntraced(function* (snapshot: ServerProvider) {
+    const allowed = yield* usageAccess;
+    if (allowed && !snapshot.usageLimits?.needsUsageAccess) return snapshot;
+    if (!allowed && options.externalAuth) return snapshot;
+    const { draft } = yield* SubscriptionRef.get(metadata);
+    const auth = allowed
+      ? snapshot.auth.status === "unauthenticated" || !("email" in draft.auth)
+        ? snapshot.auth
+        : { ...snapshot.auth, email: draft.auth.email }
+      : snapshot.auth.status === "unauthenticated" ||
+          ("email" in snapshot.auth && snapshot.auth.email === undefined)
+        ? snapshot.auth
+        : { ...snapshot.auth, email: undefined };
+    const usageLimits = allowed
+      ? draft.usageLimits?.needsUsageAccess
+        ? undefined
+        : draft.usageLimits
+      : draft.usageLimits?.needsUsageAccess
+        ? draft.usageLimits
+        : undefined;
+    if (auth === snapshot.auth && usageLimits === snapshot.usageLimits) return snapshot;
+    const { usageLimits: _previous, ...rest } = snapshot;
+    return usageLimits ? { ...rest, auth, usageLimits } : { ...rest, auth };
+  });
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => stampIdentity(state.draft)),
+    Effect.flatMap(reconcileUsageAccess),
   );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
@@ -394,11 +424,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
-  // without reading a sign-in, so they never ask for access.
-  const usageAccess = usesCredentials
-    ? Effect.succeed(true)
-    : (options.usageAccess ?? Effect.succeed(false));
   const readAccountEmail = usageAccess.pipe(
     Effect.flatMap((allowed) =>
       allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
@@ -569,6 +594,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           checkedAt: updatedAt,
           usageLimits:
             missingInstallation ||
+            (usageAllowed &&
+              draft.auth === before.draft.auth &&
+              draft.usageLimits?.needsUsageAccess) ||
             (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
               ? undefined
               : draft.usageLimits,
@@ -638,7 +666,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     getSettings: Effect.succeed(settings),
     streamSettings: Stream.empty,
     haveSettingsChanged: () => false,
-    initialSnapshot: () => getSnapshot,
+    initialSnapshot: () => stampIdentity(initialDraft),
     checkProvider: checkProvider(),
     enrichSnapshot: ({ getSnapshot: getPublished, publishSnapshot }) =>
       Stream.merge(
@@ -907,34 +935,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     return slashCommands
       ? { ...snapshot, slashCommands, skills: resolvedSkills }
       : { ...snapshot, skills: resolvedSkills };
-  });
-
-  const reconcileUsageAccess = Effect.fnUntraced(function* (snapshot: ServerProvider) {
-    const allowed = yield* usageAccess;
-    if (allowed && !snapshot.usageLimits?.needsUsageAccess) return snapshot;
-    const { draft } = yield* SubscriptionRef.get(metadata);
-    if (allowed) {
-      const auth =
-        snapshot.auth.status === "unauthenticated"
-          ? snapshot.auth
-          : "email" in draft.auth
-            ? { ...snapshot.auth, email: draft.auth.email }
-            : snapshot.auth;
-      const { usageLimits: _previous, ...rest } = snapshot;
-      return draft.usageLimits
-        ? { ...rest, auth, usageLimits: draft.usageLimits }
-        : { ...rest, auth };
-    }
-    if (options.externalAuth) return snapshot;
-    const auth =
-      snapshot.auth.status === "unauthenticated" ||
-      ("email" in snapshot.auth && snapshot.auth.email === undefined)
-        ? snapshot.auth
-        : { ...snapshot.auth, email: undefined };
-    const usageLimits = draft.usageLimits?.needsUsageAccess ? draft.usageLimits : undefined;
-    if (auth === snapshot.auth && usageLimits === snapshot.usageLimits) return snapshot;
-    const { usageLimits: _previous, ...rest } = snapshot;
-    return usageLimits ? { ...rest, auth, usageLimits } : { ...rest, auth };
   });
 
   return {

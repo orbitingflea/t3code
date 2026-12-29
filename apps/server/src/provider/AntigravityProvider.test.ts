@@ -8,6 +8,7 @@ import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { AntigravitySettings } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -1304,7 +1305,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   );
 
   it.effect.each([true, false])(
-    "does not republish a revoked address or local limits when a health check finishes after revocation (local=%s)",
+    "does not return or republish a revoked address or local limits when stamping finishes after revocation (local=%s)",
     (localAfterRevocation) =>
       Effect.gen(function* () {
         let allowed = true;
@@ -1323,18 +1324,30 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const initial = yield* harness.nextPublish((s) => !!s.usageLimits?.windows.length);
         yield* harness.initialize;
         expect((yield* initial)?.auth.email).toBe("revoked@example.com");
+        yield* TestClock.adjust(0);
 
-        const stamping = yield* Deferred.make<void>();
+        const readStamping = yield* Deferred.make<void>();
+        const checkStamping = yield* Deferred.make<void>();
         const releaseStamp = yield* Deferred.make<void>();
+        const { snapshot } = harness.provider;
         yield* Ref.set(
           gateRef,
-          Deferred.succeed(stamping, undefined).pipe(Effect.andThen(Deferred.await(releaseStamp))),
+          Deferred.succeed(readStamping, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseStamp)),
+          ),
         );
-        const { snapshot } = harness.provider;
+        const pendingRead = yield* snapshot.getSnapshot.pipe(Effect.forkChild);
+        yield* Deferred.await(readStamping);
+        yield* Ref.set(
+          gateRef,
+          Deferred.succeed(checkStamping, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseStamp)),
+          ),
+        );
         const finishingCheck = yield* snapshot.refresh.pipe(Effect.forkChild);
-        yield* Deferred.await(stamping);
+        yield* Deferred.await(checkStamping);
+        yield* TestClock.adjust(0);
 
-        yield* Ref.set(gateRef, Effect.void);
         yield* TestClock.adjust("1 minute");
         allowed = false;
         local = localAfterRevocation;
@@ -1345,18 +1358,65 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           Stream.runForEach((s) => Effect.sync(() => afterRevocation.push(s))),
           Effect.forkChild({ startImmediately: true }),
         );
+        yield* Ref.set(gateRef, Effect.void);
         yield* Deferred.succeed(releaseStamp, undefined);
         const checked = yield* Fiber.join(finishingCheck);
+        const read = yield* Fiber.join(pendingRead);
         yield* TestClock.adjust(0);
 
         expect(afterRevocation.length).toBeGreaterThan(0);
-        for (const update of [checked, ...afterRevocation]) {
+        for (const update of [checked, read, ...afterRevocation]) {
           expect(update.auth).toHaveProperty("email", undefined);
           if (localAfterRevocation) {
             expect(update.usageLimits).toMatchObject({ windows: [], needsUsageAccess: true });
           } else {
             expect(update.usageLimits).toBeUndefined();
           }
+        }
+      }),
+  );
+
+  it.effect(
+    "clears the access prompt when a local usage probe fails after usage access is granted",
+    () =>
+      Effect.gen(function* () {
+        let allowed = false;
+        const probeStarted = yield* Deferred.make<void>();
+        const probeResult = yield* Deferred.make<ServerProviderUsageLimits>();
+        const harness = yield* makeHarness({
+          usageAccess: Effect.sync(() => allowed),
+          probeUsage: Deferred.succeed(probeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(probeResult)),
+          ),
+        });
+        const initialDenied = yield* (yield* harness.nextPublish(
+          (s) => s.usageLimits?.needsUsageAccess === true,
+        )).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* harness.initialize;
+        expect((yield* Fiber.join(initialDenied))?.usageLimits?.needsUsageAccess).toBe(true);
+
+        const { snapshot } = harness.provider;
+        allowed = true;
+        yield* TestClock.adjust("1 minute");
+        yield* snapshot.refreshUsage!({ fresh: true });
+        yield* Deferred.await(probeStarted);
+
+        expect((yield* snapshot.getSnapshot).usageLimits?.needsUsageAccess).toBeUndefined();
+
+        const published = yield* (yield* harness.nextPublish(
+          (s) => s.usageLimits?.unavailable?.reason === "probeFailed",
+        )).pipe(Effect.forkChild({ startImmediately: true }));
+        const failed = {
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+          windows: [],
+          unavailable: { reason: "probeFailed" as const, message: "Could not read limits." },
+        } satisfies ServerProviderUsageLimits;
+        yield* Deferred.succeed(probeResult, failed);
+        yield* TestClock.adjust(0);
+
+        const next = yield* Fiber.join(published);
+        for (const view of [next!, yield* snapshot.getSnapshot, yield* snapshot.refresh]) {
+          expect(view.usageLimits).toEqual(failed);
         }
       }),
   );

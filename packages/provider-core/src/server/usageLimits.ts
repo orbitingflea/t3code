@@ -186,6 +186,13 @@ export function resolveUsageLimitsAfterProbe(input: {
     );
   }
   if (!published) return probed;
+  if (published.needsUsageAccess) {
+    return probed &&
+      !probed.needsUsageAccess &&
+      Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+      ? published
+      : probed;
+  }
   const previous = probes.get(published.windows);
   if (
     published.unavailable &&
@@ -199,7 +206,6 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    if (published.needsUsageAccess) return published;
     // A tick during a probe only supersedes the windows it updated.
     if (
       previous !== undefined &&
