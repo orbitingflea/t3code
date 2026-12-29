@@ -971,7 +971,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             return yield* notFoundError(input.id);
           }
           if (latest.stoppedAt !== undefined) {
-            index.deletePending(latest.id);
+            index.upsert(latest);
             return {
               kind: "done" as const,
               result: {
@@ -983,7 +983,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             };
           }
           if (latest.deliveredAt !== undefined) {
-            index.deletePending(latest.id);
+            index.upsert(latest);
             return {
               kind: "done" as const,
               result: {
@@ -1035,21 +1035,18 @@ const makeWithPendingWork = Effect.gen(function* () {
       const { record: target, gate } = decision;
       const releaseGate = () => releaseStoppingGate(target.id, gate);
 
-      const terminated = yield* terminateRecord(target, false).pipe(
-        Effect.onInterrupt(() => Effect.sync(releaseGate)),
-      );
-      if (!terminated) {
-        if (target.unit !== undefined) {
-          yield* agentScope.stop(target.unit).pipe(Effect.ignore({ log: true }));
+      yield* Effect.gen(function* () {
+        const terminated = yield* terminateRecord(target, false);
+        if (!terminated) {
+          if (target.unit !== undefined) {
+            yield* agentScope.stop(target.unit).pipe(Effect.ignore({ log: true }));
+          }
+          return yield* new BackgroundJobStartError({
+            message: "Stop was requested, but process group termination could not be confirmed.",
+          });
         }
-        releaseGate();
-        return yield* new BackgroundJobStartError({
-          message: "Stop was requested, but process group termination could not be confirmed.",
-        });
-      }
 
-      yield* stateLock
-        .withPermits(1)(
+        yield* stateLock.withPermits(1)(
           Effect.gen(function* () {
             const nowIso = DateTime.formatIso(yield* DateTime.now);
             const stoppedRecord = markStoppedRecord(target, nowIso);
@@ -1057,8 +1054,8 @@ const makeWithPendingWork = Effect.gen(function* () {
             const { earliestExpiryMovedEarlier } = index.upsert(stoppedRecord);
             if (earliestExpiryMovedEarlier) signalWake();
           }),
-        )
-        .pipe(Effect.ensuring(Effect.sync(releaseGate)));
+        );
+      }).pipe(Effect.ensuring(Effect.sync(releaseGate)));
       yield* cancelWaiter(target.id);
       yield* forgetLimitedUnit(target);
 
@@ -1153,24 +1150,21 @@ const makeWithPendingWork = Effect.gen(function* () {
       const { record: target, gate } = decision;
       const releaseGate = () => releaseStoppingGate(target.id, gate);
 
-      const terminated = yield* terminateRecord(target, true).pipe(
-        Effect.onInterrupt(() => Effect.sync(releaseGate)),
-      );
-      if (!terminated) {
-        if (target.unit !== undefined) {
-          yield* agentScope.stop(target.unit).pipe(Effect.ignore({ log: true }));
+      const persisted = yield* Effect.gen(function* () {
+        const terminated = yield* terminateRecord(target, true);
+        if (!terminated) {
+          if (target.unit !== undefined) {
+            yield* agentScope.stop(target.unit).pipe(Effect.ignore({ log: true }));
+          }
+          yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
+            jobId: target.id,
+            threadId: target.threadId,
+            unit: target.unit,
+          });
+          return false;
         }
-        releaseGate();
-        yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
-          jobId: target.id,
-          threadId: target.threadId,
-          unit: target.unit,
-        });
-        return;
-      }
 
-      const persisted = yield* stateLock
-        .withPermits(1)(
+        return yield* stateLock.withPermits(1)(
           Effect.gen(function* () {
             const nowIso = DateTime.formatIso(yield* DateTime.now);
             const updated = markStoppedRecord(target, nowIso);
@@ -1189,8 +1183,8 @@ const makeWithPendingWork = Effect.gen(function* () {
             if (earliestExpiryMovedEarlier) signalWake();
             return true;
           }),
-        )
-        .pipe(Effect.ensuring(Effect.sync(releaseGate)));
+        );
+      }).pipe(Effect.ensuring(Effect.sync(releaseGate)));
       if (persisted) {
         yield* cancelWaiter(target.id);
         yield* forgetLimitedUnit(target);
@@ -1223,12 +1217,15 @@ const makeWithPendingWork = Effect.gen(function* () {
             if (index.getPending(id) === entry) index.deletePending(id);
             return;
           }
+          let targetRecord = record;
           if (entry === null) {
-            if (index.getPending(id) !== null) return;
-            index.upsert(record);
+            const current = index.getPending(id);
+            if (current === null) index.upsert(record);
+            else if (current === undefined) return;
+            else targetRecord = current.record;
           }
-          if (record.threadId !== threadId) return;
-          yield* stopRecord(record);
+          if (targetRecord.threadId !== threadId) return;
+          yield* stopRecord(targetRecord);
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("background-jobs.thread-stop-failed", {
