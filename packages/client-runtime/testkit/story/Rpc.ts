@@ -39,7 +39,7 @@ import {
 import * as EnvironmentRegistry from "../../src/connection/registry.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import { makeBackgroundActivity } from "../../src/rpc/backgroundActivity.ts";
-import { registerScreenUse } from "../../src/rpc/screenUse.ts";
+import { registerScreenUse, screenUseChanged } from "../../src/rpc/screenUse.ts";
 import * as RpcSession from "../../src/rpc/session.ts";
 import { makeEnvironmentServerConfigState } from "../../src/state/environmentServers.ts";
 import {
@@ -199,6 +199,7 @@ interface RpcBoxContext {
 interface ActivityStoryContext {
   activity?: ReturnType<typeof makeBackgroundActivity> | undefined;
   reporterScope?: Scope.Closeable | undefined;
+  viewedEnvironmentId?: EnvironmentId | undefined;
   clientIdCalls: number;
   deliveryNotify?: Queue.Queue<void> | undefined;
   readonly installedHosts: Set<EnvironmentId>;
@@ -945,7 +946,11 @@ export const Rpc = {
           for (const host of state.hosts.values()) {
             yield* installActivityHandler(state, host);
           }
-          registerScreenUse({ viewedEnvironmentId: () => options.viewing?.environmentId });
+          actCtx.viewedEnvironmentId = options.viewing?.environmentId;
+          registerScreenUse({ viewedEnvironmentId: () => actCtx.viewedEnvironmentId });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+          );
           const activity = makeBackgroundActivity({
             clientKind: options.clientKind ?? "mobile",
             clientId:
@@ -973,6 +978,16 @@ export const Rpc = {
     close(): StoryStep {
       return doStep("close background activity reporter", (state) =>
         closeActivityReporter(storyStore.get(state).activity),
+      );
+    },
+
+    setViewing(target?: HostRef): StoryStep {
+      return doStep(
+        `view ${target === undefined ? "no environment" : target.environmentId}`,
+        (state) => {
+          storyStore.get(state).activity.viewedEnvironmentId = target?.environmentId;
+          screenUseChanged();
+        },
       );
     },
 
