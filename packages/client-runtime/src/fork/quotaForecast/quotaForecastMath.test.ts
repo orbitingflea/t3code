@@ -961,4 +961,289 @@ describe("quotaForecastMath", () => {
     expect(alignedWeights.get("codex:shared@example.com:ws-1")).toBe(1);
     expect(alignedWeights.get("hub-a:pro-down")).toBe(1);
   });
+
+  it("separates providers with matching ids, filters source selection to the forecast range, and keeps usable same-timestamp readings", () => {
+    const weeklyWindow = {
+      id: "secondary",
+      label: "Weekly",
+      kind: "weekly" as const,
+      usedPercent: 20,
+      resetsAt: toIso(NOW_MS + 24 * HOUR_MS),
+    };
+    const sources: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("pool-a"),
+        label: "Pool A",
+        kind: "pool",
+        checkedAt: toIso(NOW_MS),
+        accounts: [
+          {
+            id: "shared-id",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            email: "claude@example.com",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+          {
+            id: "shared-id",
+            driver: ProviderDriverKind.make("codex"),
+            email: "codex@example.com",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+          {
+            id: "alias-1",
+            driver: ProviderDriverKind.make("codex"),
+            email: "codex@example.com",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+        ],
+      },
+      {
+        id: UsageLimitSourceId.make("pool-b"),
+        label: "Pool B",
+        kind: "pool",
+        checkedAt: toIso(NOW_MS),
+        accounts: [
+          {
+            id: "codex-b",
+            driver: ProviderDriverKind.make("codex"),
+            email: "codex@example.com",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+        ],
+      },
+    ];
+
+    const canonicalIdFor = createHistoryAccountCanonicalizer(undefined, sources);
+    const poolAHistory = {
+      sourceId: UsageLimitSourceId.make("pool-a"),
+      label: "Pool A",
+      truncated: false,
+      points: [
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "shared-id",
+              provider: "claude" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.3 } },
+              families: {},
+            },
+            {
+              id: "shared-id",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.4 } },
+              families: {},
+            },
+            {
+              id: "alias-1",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: {},
+              families: {},
+            },
+          ],
+        },
+      ],
+    };
+    const poolBHistory = {
+      sourceId: UsageLimitSourceId.make("pool-b"),
+      label: "Pool B",
+      truncated: false,
+      points: [
+        {
+          ts: (NOW_MS - 30 * HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "codex-b",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.1 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: (NOW_MS - 29 * HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "codex-b",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.2 } },
+              families: {},
+            },
+          ],
+        },
+      ],
+    };
+
+    const merged = mergeHistoryPoints([poolBHistory, poolAHistory], canonicalIdFor, {
+      windowKind: "fiveHour",
+      startMs: NOW_MS - FIVE_HOUR_DURATION_MS,
+      endMs: NOW_MS + 60_000,
+    });
+    expect(merged).toHaveLength(1);
+    const byProvider = new Map(merged[0]!.accounts.map((acct) => [acct.provider, acct]));
+    expect(byProvider.get("claude")?.id).toBe("claudeAgent:claude@example.com");
+    expect(byProvider.get("codex")?.id).toBe("codex:codex@example.com");
+    expect(byProvider.get("codex")?.windows.fiveHour?.usedFraction).toBe(0.4);
+  });
+
+  it("matches live pool identity, tie-breaking, empty-window exclusion, and explicit weights across hub mirrors", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const weeklyWindow = {
+      id: "secondary",
+      label: "Weekly",
+      kind: "weekly" as const,
+      usedPercent: 30,
+      resetsAt: toIso(NOW_MS + 24 * HOUR_MS),
+    };
+    const sessionWindow = {
+      id: "primary",
+      label: "Session",
+      kind: "session" as const,
+      usedPercent: 20,
+      resetsAt: toIso(NOW_MS + 2 * HOUR_MS),
+    };
+    const remoteEndpoint = "https://shared-hub.example";
+    const sourceA: UsageLimitSourceSnapshots[number] = {
+      id: UsageLimitSourceId.make("hub-a"),
+      label: "Hub A",
+      kind: "pool",
+      endpoint: remoteEndpoint,
+      checkedAt: toIso(NOW_MS),
+      accounts: [
+        {
+          id: "anon-1",
+          driver: ProviderDriverKind.make("codex"),
+          workspaceId: "ws-1",
+          plan: "ChatGPT Pro 200 Subscription",
+          quotaWeights: { sevenDay: 3 },
+          usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+        },
+        {
+          id: "empty-report",
+          driver: ProviderDriverKind.make("codex"),
+          email: "tied@example.com",
+          plan: "ChatGPT Pro 200 Subscription",
+          usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+        },
+      ],
+    };
+    const sourceB: UsageLimitSourceSnapshots[number] = {
+      id: UsageLimitSourceId.make("hub-b"),
+      label: "Hub B",
+      kind: "pool",
+      endpoint: remoteEndpoint,
+      checkedAt: toIso(NOW_MS),
+      accounts: [
+        {
+          id: "anon-1",
+          driver: ProviderDriverKind.make("codex"),
+          workspaceId: "ws-1",
+          plan: "ChatGPT Plus Subscription",
+          quotaWeights: { sevenDay: 9 },
+          usageLimits: { checkedAt: toIso(NOW_MS), windows: [sessionWindow] },
+        },
+        {
+          id: "empty-report",
+          driver: ProviderDriverKind.make("codex"),
+          email: "tied@example.com",
+          plan: "ChatGPT Plus Subscription",
+          usageLimits: { checkedAt: toIso(NOW_MS + 60_000), windows: [] },
+        },
+      ],
+    };
+    const presentations = new Map([
+      [
+        envA,
+        {
+          entry: { target: { label: "Env A" } },
+          serverConfig: { providers: [], usageLimitSources: [sourceA] },
+        },
+      ],
+      [
+        envB,
+        {
+          entry: { target: { label: "Env B" } },
+          serverConfig: { providers: [], usageLimitSources: [sourceB] },
+        },
+      ],
+    ]);
+
+    const liveAccounts = collectLimitAccounts(presentations);
+    const livePool = collectLimitPools(liveAccounts, NOW_MS).find(
+      (item) => item.driver === "codex",
+    );
+    const liveWeekly = livePool?.windows.find((w) => w.kind === "weekly");
+    const liveAnonWeight = liveWeekly?.members.find((m) =>
+      m.account.key.endsWith("anon-1:ws-1"),
+    )?.weight;
+
+    const selectedWeightSources = [
+      { ...sourceA, scopeKey: `${envA}:${sourceA.id}`, environmentId: envA },
+    ];
+    const canonicalIdFor = createHistoryAccountCanonicalizer(presentations, selectedWeightSources);
+    const anonKey = canonicalIdFor(
+      `${envA}:${sourceA.id}:anon-1`,
+      "codex",
+      `${envA}:${sourceA.id}`,
+      "anon-1",
+    );
+    expect(anonKey).toBe(`${remoteEndpoint}:anon-1:ws-1`);
+
+    const weights = collectHistoryWeights(selectedWeightSources, "sevenDay", {
+      presentations,
+      provider: "codex",
+    });
+    expect(weights.get(anonKey)).toBe(liveAnonWeight);
+    expect(weights.get(anonKey)).toBe(9);
+
+    const planOnlyPresentations = new Map([
+      [
+        envA,
+        {
+          entry: { target: { label: "Env A" } },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                ...sourceA,
+                accounts: sourceA.accounts.map(({ quotaWeights: _ignored, ...rest }) => rest),
+              },
+            ],
+          },
+        },
+      ],
+      [
+        envB,
+        {
+          entry: { target: { label: "Env B" } },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                ...sourceB,
+                accounts: sourceB.accounts.map(({ quotaWeights: _ignored, ...rest }) => rest),
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const planWeights = collectHistoryWeights([], "sevenDay", {
+      presentations: planOnlyPresentations,
+      provider: "codex",
+    });
+    expect(planWeights.get(`${remoteEndpoint}:anon-1:ws-1`)).toBe(20);
+    expect(planWeights.get("codex:tied@example.com")).toBe(20);
+  });
 });

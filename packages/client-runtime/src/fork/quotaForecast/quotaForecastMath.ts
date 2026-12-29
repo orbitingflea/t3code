@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type {
   QuotaForecastHistoryPoint,
@@ -11,17 +12,20 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
   ServerProviderUsageLimits,
   UsageLimitQuotaWeights,
+  UsageLimitSourceAccount,
   UsageLimitSourceSnapshot,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
   antigravityWindowGroup,
+  hubIdentity,
+  hubRowKey,
   type LimitAccount,
   limitAccountKeyResolver,
   type LimitPool,
   type LimitPoolWindow,
   type LimitPresentations,
   limitsNotice,
-  nativeReport,
+  nativeRowKey,
   providersWithLimits,
   resolvePoolWindowWeights,
 } from "@t3tools/shared/usageLimits";
@@ -293,29 +297,138 @@ export function discoverAntigravityFamilies(
     .map((key) => ({ key, label: formatAntigravityFamilyLabel(key) }));
 }
 
+type ScopedUsageLimitSource = UsageLimitSourceSnapshot & {
+  readonly scopeKey?: string;
+  readonly environmentId?: EnvironmentId;
+};
+
+type HistoryAccountCanonicalizer = (
+  scopedAccountId: string,
+  provider?: QuotaForecastProvider,
+  sourcePrefix?: string,
+  accountId?: string,
+) => string;
+
+const driverForForecastProvider = (
+  provider: QuotaForecastProvider | undefined,
+): ServerProvider["driver"] | undefined =>
+  provider ? FORECAST_PROVIDERS.find((item) => item.id === provider)?.driver : undefined;
+
+const sourceAccountKey = (
+  resolveKey: ReturnType<typeof limitAccountKeyResolver>,
+  source: ScopedUsageLimitSource,
+  account: UsageLimitSourceAccount,
+): string => {
+  if (source.environmentId !== undefined) {
+    return hubRowKey(resolveKey, source.environmentId, source, account);
+  }
+  const resolved = resolveKey(account);
+  if (resolved) return resolved;
+  const identity = hubIdentity(undefined, source);
+  const prefix = identity === source.id ? (source.scopeKey ?? source.id) : identity;
+  return `${prefix}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+};
+
 export function createHistoryAccountCanonicalizer(
   presentations: LimitPresentations | undefined,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot & { readonly scopeKey?: string }>,
-): (scopedAccountId: string) => string {
+  sources: ReadonlyArray<ScopedUsageLimitSource>,
+): HistoryAccountCanonicalizer {
   const resolveKey = limitAccountKeyResolver(presentations ?? new Map(), sources);
-  const byScopedKey = new Map<string, string>();
-  for (const source of sources) {
+  const byScopedDriverKey = new Map<string, string>();
+  const byScopedKey = new Map<string, string | null>();
+  const byHubDriverKey = new Map<string, string>();
+  const hubIdentityByPrefix = new Map<string, string>();
+
+  const registerSource = (source: ScopedUsageLimitSource) => {
     const prefix = source.scopeKey ?? source.id;
+    const identity = hubIdentity(source.environmentId, source);
+    const effectiveIdentity =
+      source.environmentId === undefined && identity === source.id ? prefix : identity;
+    if (effectiveIdentity !== prefix) {
+      hubIdentityByPrefix.set(prefix, effectiveIdentity);
+    }
     for (const account of source.accounts) {
-      const canonical = resolveKey(account);
-      if (canonical) byScopedKey.set(`${prefix}:${account.id}`, canonical);
+      const canonical = sourceAccountKey(resolveKey, source, account);
+      const scopedKey = `${prefix}:${account.id}`;
+      byScopedDriverKey.set(`${scopedKey}\0${account.driver}`, canonical);
+      byHubDriverKey.set(`${effectiveIdentity}\0${account.driver}\0${account.id}`, canonical);
+      const existing = byScopedKey.get(scopedKey);
+      if (existing === undefined) {
+        byScopedKey.set(scopedKey, canonical);
+      } else if (existing !== canonical) {
+        byScopedKey.set(scopedKey, null);
+      }
+    }
+  };
+
+  for (const [environmentId, presentation] of presentations ?? []) {
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      registerSource({ ...source, environmentId, scopeKey: `${environmentId}:${source.id}` });
     }
   }
-  return (scopedAccountId) => byScopedKey.get(scopedAccountId) ?? scopedAccountId;
+  for (const source of sources) {
+    registerSource(source);
+  }
+
+  return (scopedAccountId, provider, sourcePrefix, accountId) => {
+    if (provider !== undefined) {
+      const driver = driverForForecastProvider(provider);
+      if (driver) {
+        const direct = byScopedDriverKey.get(`${scopedAccountId}\0${driver}`);
+        if (direct !== undefined) return direct;
+        if (sourcePrefix !== undefined && accountId !== undefined) {
+          const hub = hubIdentityByPrefix.get(sourcePrefix);
+          if (hub !== undefined) {
+            return byHubDriverKey.get(`${hub}\0${driver}\0${accountId}`) ?? `${hub}:${accountId}`;
+          }
+        }
+      }
+      return scopedAccountId;
+    }
+    return byScopedKey.get(scopedAccountId) ?? scopedAccountId;
+  };
 }
 
 const isHealthyHistoryAccount = (account: QuotaForecastHistoryPoint["accounts"][number]) =>
   !account.disabled && account.health !== "error" && account.health !== "needs_login";
 
+const historyAccountRank = (
+  account: QuotaForecastHistoryPoint["accounts"][number],
+  selection?: { readonly windowKind: ForecastWindowKind; readonly family?: string | undefined },
+): number => {
+  if (!isHealthyHistoryAccount(account)) return 0;
+  if (
+    !selection ||
+    historyWindowForAccount(account, selection.windowKind, selection.family) !== undefined
+  ) {
+    return 2;
+  }
+  return 1;
+};
+
+const historyPointInRange = (
+  bucketTsSeconds: number,
+  selection?: {
+    readonly startMs?: number | undefined;
+    readonly endMs?: number | undefined;
+  },
+): boolean => {
+  const tsMs = bucketTsSeconds * 1000;
+  if (!Number.isFinite(tsMs)) return false;
+  if (selection?.startMs !== undefined && tsMs < selection.startMs) return false;
+  if (selection?.endMs !== undefined && tsMs > selection.endMs) return false;
+  return true;
+};
+
 export function mergeHistoryPoints(
   sources: ReadonlyArray<QuotaForecastHistorySource & { readonly scopeKey?: string }>,
-  canonicalIdFor?: (scopedAccountId: string) => string,
-  selection?: { readonly windowKind: ForecastWindowKind; readonly family?: string | undefined },
+  canonicalIdFor?: HistoryAccountCanonicalizer,
+  selection?: {
+    readonly windowKind: ForecastWindowKind;
+    readonly family?: string | undefined;
+    readonly startMs?: number | undefined;
+    readonly endMs?: number | undefined;
+  },
 ): ReadonlyArray<QuotaForecastHistoryPoint> {
   const statsByKey = new Map<
     string,
@@ -327,11 +440,15 @@ export function mergeHistoryPoints(
     for (const point of source.points) {
       if (!Number.isFinite(point.ts)) continue;
       const bucketTs = Math.round(point.ts);
+      if (!historyPointInRange(bucketTs, selection)) continue;
       for (const acct of point.accounts) {
         const scopedKey = `${prefix}:${acct.id}`;
-        const key = canonicalIdFor ? canonicalIdFor(scopedKey) : scopedKey;
-        const perSource = statsByKey.get(key) ?? new Map();
-        statsByKey.set(key, perSource);
+        const key = canonicalIdFor
+          ? canonicalIdFor(scopedKey, acct.provider, prefix, acct.id)
+          : scopedKey;
+        const providerKey = `${acct.provider}\0${key}`;
+        const perSource = statsByKey.get(providerKey) ?? new Map();
+        statsByKey.set(providerKey, perSource);
         const stat = perSource.get(sourceIndex) ?? {
           usableCount: 0,
           latestTs: Number.NEGATIVE_INFINITY,
@@ -352,7 +469,7 @@ export function mergeHistoryPoints(
     }
   }
   const ownerByKey = new Map<string, number>();
-  for (const [key, perSource] of statsByKey) {
+  for (const [providerKey, perSource] of statsByKey) {
     let bestIndex = -1;
     let best = { usableCount: -1, latestTs: Number.NEGATIVE_INFINITY, anyHealthy: false };
     for (const [sourceIndex, stat] of perSource) {
@@ -367,7 +484,7 @@ export function mergeHistoryPoints(
         best = stat;
       }
     }
-    if (bestIndex !== -1) ownerByKey.set(key, bestIndex);
+    if (bestIndex !== -1) ownerByKey.set(providerKey, bestIndex);
   }
   const byTs = new Map<number, Map<string, QuotaForecastHistoryPoint["accounts"][number]>>();
   for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
@@ -376,14 +493,21 @@ export function mergeHistoryPoints(
     for (const point of source.points) {
       if (!Number.isFinite(point.ts)) continue;
       const bucketTs = Math.round(point.ts);
+      if (!historyPointInRange(bucketTs, selection)) continue;
       const accountsMap = byTs.get(bucketTs) ?? new Map();
       for (const acct of point.accounts) {
         const scopedKey = `${prefix}:${acct.id}`;
-        const key = canonicalIdFor ? canonicalIdFor(scopedKey) : scopedKey;
-        if (ownerByKey.get(key) !== sourceIndex) continue;
-        const existing = accountsMap.get(key);
-        if (!existing || isHealthyHistoryAccount(acct) || !isHealthyHistoryAccount(existing)) {
-          accountsMap.set(key, { ...acct, id: key });
+        const key = canonicalIdFor
+          ? canonicalIdFor(scopedKey, acct.provider, prefix, acct.id)
+          : scopedKey;
+        const providerKey = `${acct.provider}\0${key}`;
+        if (ownerByKey.get(providerKey) !== sourceIndex) continue;
+        const existing = accountsMap.get(providerKey);
+        if (
+          !existing ||
+          historyAccountRank(acct, selection) > historyAccountRank(existing, selection)
+        ) {
+          accountsMap.set(providerKey, { ...acct, id: key });
         }
       }
       if (accountsMap.size > 0) byTs.set(bucketTs, accountsMap);
@@ -400,7 +524,7 @@ function usageLimitsHasWindow(
   windowKind: ForecastWindowKind,
   family: string | undefined,
 ): boolean {
-  if (!limits || limits.unavailable) return false;
+  if (!limits || limitsNotice(limits) !== null) return false;
   const kind = windowKind === "fiveHour" ? "session" : "weekly";
   const normalizedFamily = family?.toLowerCase();
   return limits.windows.some((w) => {
@@ -422,13 +546,14 @@ interface WeightCandidate {
   planFromHealthy: boolean;
   quotaWeights: UsageLimitQuotaWeights | undefined;
   weightAtMs: number;
+  hasHealthyReport: boolean;
   healthyAtMs: number;
   hasLiveWindow: boolean;
   hasUnavailableReport: boolean;
 }
 
 export function collectHistoryWeights(
-  sources: ReadonlyArray<UsageLimitSourceSnapshot & { readonly scopeKey?: string }>,
+  sources: ReadonlyArray<ScopedUsageLimitSource>,
   windowKind: ForecastWindowKind,
   options?: {
     readonly presentations?: LimitPresentations;
@@ -458,18 +583,19 @@ export function collectHistoryWeights(
       planFromHealthy: false,
       quotaWeights: undefined,
       weightAtMs: Number.NEGATIVE_INFINITY,
+      hasHealthyReport: false,
       healthyAtMs: Number.NEGATIVE_INFINITY,
       hasLiveWindow: false,
       hasUnavailableReport: false,
     };
     driverMap.set(entry.key, candidate);
     const atMs = parseIsoMs(entry.limits?.checkedAt) ?? Number.NEGATIVE_INFINITY;
-    const isHealthy = Boolean(entry.limits && !entry.limits.unavailable);
+    const isHealthy = Boolean(entry.limits && limitsNotice(entry.limits) === null);
     if (
       entry.plan &&
       (isHealthy
-        ? !candidate.planFromHealthy || atMs >= candidate.planAtMs
-        : !candidate.planFromHealthy && atMs >= candidate.planAtMs)
+        ? !candidate.planFromHealthy || atMs > candidate.planAtMs
+        : !candidate.planFromHealthy && (candidate.plan === undefined || atMs > candidate.planAtMs))
     ) {
       candidate.plan = entry.plan;
       candidate.planAtMs = atMs;
@@ -485,7 +611,8 @@ export function collectHistoryWeights(
       candidate.quotaWeights = { ...candidate.quotaWeights, [windowKind]: explicit };
       candidate.weightAtMs = atMs;
     }
-    if (isHealthy && atMs >= candidate.healthyAtMs) {
+    if (isHealthy && (!candidate.hasHealthyReport || atMs > candidate.healthyAtMs)) {
+      candidate.hasHealthyReport = true;
       candidate.healthyAtMs = atMs;
       candidate.hasLiveWindow = usageLimitsHasWindow(
         entry.driver,
@@ -497,10 +624,16 @@ export function collectHistoryWeights(
     if (entry.limits?.unavailable) candidate.hasUnavailableReport = true;
   };
 
-  const recordSource = (prefix: string, source: UsageLimitSourceSnapshot) => {
+  const recordedSourceScopes = new Set<string>();
+  const recordSource = (source: ScopedUsageLimitSource) => {
+    const scope =
+      source.scopeKey ??
+      (source.environmentId !== undefined ? `${source.environmentId}:${source.id}` : source.id);
+    if (recordedSourceScopes.has(scope)) return;
+    recordedSourceScopes.add(scope);
     for (const account of source.accounts) {
       record({
-        key: resolveKey(account) ?? `${prefix}:${account.id}`,
+        key: sourceAccountKey(resolveKey, source, account),
         driver: account.driver,
         plan: account.plan,
         quotaWeights: account.quotaWeights,
@@ -513,18 +646,20 @@ export function collectHistoryWeights(
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       record({
-        key: resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`,
+        key: nativeRowKey(resolveKey, environmentId, provider),
         driver: provider.driver,
         plan: provider.auth.label,
         limits: provider.usageLimits,
       });
     }
+  }
+  for (const [environmentId, presentation] of options?.presentations ?? []) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      recordSource(`${environmentId}:${source.id}`, source);
+      recordSource({ ...source, environmentId, scopeKey: `${environmentId}:${source.id}` });
     }
   }
   for (const source of sources) {
-    recordSource(source.scopeKey ?? source.id, source);
+    recordSource(source);
   }
 
   const historyActiveKeysByDriver = new Map<ServerProvider["driver"], Set<string>>();
@@ -533,7 +668,7 @@ export function collectHistoryWeights(
       if (options?.provider && account.provider !== options.provider) continue;
       if (!isHealthyHistoryAccount(account)) continue;
       if (!historyWindowForAccount(account, windowKind, options?.family)) continue;
-      const driver = FORECAST_PROVIDERS.find((p) => p.id === account.provider)?.driver;
+      const driver = driverForForecastProvider(account.provider);
       if (!driver) continue;
       const keys = historyActiveKeysByDriver.get(driver) ?? new Set<string>();
       keys.add(account.id);
@@ -541,8 +676,10 @@ export function collectHistoryWeights(
     }
   }
 
+  const targetDriver = driverForForecastProvider(options?.provider);
   const weights = new Map<string, number>();
   for (const [driver, driverMap] of byDriver) {
+    if (targetDriver !== undefined && driver !== targetDriver) continue;
     const historyKeys = historyActiveKeysByDriver.get(driver);
     const active: WeightCandidate[] = [];
     for (const candidate of driverMap.values()) {
@@ -568,6 +705,7 @@ export function collectHistoryWeights(
           planFromHealthy: false,
           quotaWeights: undefined,
           weightAtMs: Number.NEGATIVE_INFINITY,
+          hasHealthyReport: false,
           healthyAtMs: Number.NEGATIVE_INFINITY,
           hasLiveWindow: false,
           hasUnavailableReport: false,
