@@ -189,7 +189,7 @@ function CreditCount(props: { readonly account: LimitAccount }) {
   );
 }
 
-function PoolWindowRow(props: {
+export function PoolWindowRow(props: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
@@ -409,7 +409,7 @@ function PoolWindowRow(props: {
   );
 }
 
-const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
+export const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
 const EMPTY_PRESENTATIONS_ATOM = Atom.make<
   Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
 >(new Map());
@@ -606,6 +606,12 @@ const LimitNoticesCard = memo(function LimitNoticesCard(props: {
   );
 });
 
+export interface UsageLimitBlock {
+  readonly key: string;
+  readonly node: ReactNode;
+  readonly signature: string;
+}
+
 /**
  * Subscription limits for the selected environments as individual list blocks so each provider
  * card mounts lazily in UsageScreen's List rather than all providers inside a single cell.
@@ -615,8 +621,23 @@ export function useUsageLimitBlocks(props: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-}): readonly { readonly key: string; readonly node: ReactNode; readonly signature: string }[] {
-  const { enabled, now, failedLabels, selectedEnvironmentIds } = props;
+  readonly renderPool?: (args: {
+    readonly pool: LimitPool;
+    readonly environmentIds: readonly EnvironmentId[] | null;
+    readonly defaultNode: ReactNode;
+  }) => ReactNode;
+  readonly extraBlocks?: readonly UsageLimitBlock[];
+  readonly hasExtraContent?: boolean;
+}): readonly UsageLimitBlock[] {
+  const {
+    enabled,
+    now,
+    failedLabels,
+    selectedEnvironmentIds,
+    renderPool,
+    extraBlocks,
+    hasExtraContent = false,
+  } = props;
   const theme = useTheme();
   const m = useMessages();
   const presentations = useAtomValue(
@@ -633,14 +654,16 @@ export function useUsageLimitBlocks(props: {
     const quotaSources = collectHttpQuotaSources(selected);
     const notices = collectLimitNotices(selected, m);
     const externalLinks = collectExternalUsageLinks(selected, m);
-    const blocks: { readonly key: string; readonly node: ReactNode; readonly signature: string }[] =
-      [];
+    const extra = extraBlocks ?? [];
+    const blocks: UsageLimitBlock[] = [];
     if (
       pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0
+      quotaSources.length === 0 &&
+      extra.length === 0 &&
+      !hasExtraContent
     ) {
       const emptyText =
         selected.size === 0
@@ -673,11 +696,15 @@ export function useUsageLimitBlocks(props: {
       });
     }
     for (const pool of pools) {
+      const defaultNode = <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />;
       blocks.push({
         key: `limits:pool:${pool.driver}`,
         signature: JSON.stringify([pool, now, environmentIds]),
-        node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
+        node: renderPool ? renderPool({ pool, environmentIds, defaultNode }) : defaultNode,
       });
+    }
+    for (const block of extra) {
+      blocks.push(block);
     }
     for (const link of externalLinks) {
       blocks.push({
@@ -703,6 +730,9 @@ export function useUsageLimitBlocks(props: {
     failedLabels,
     theme.secondary,
     environmentIds,
+    renderPool,
+    extraBlocks,
+    hasExtraContent,
   ]);
 }
 

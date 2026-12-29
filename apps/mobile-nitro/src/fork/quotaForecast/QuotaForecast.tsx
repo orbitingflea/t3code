@@ -1,22 +1,46 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { QuotaForecastBudgetEntry } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import {
+  buildBudgetLimitsPanelView,
+  buildProviderLimitsPanelView,
+  connectedServerEnvironments,
+  FORECAST_PROVIDERS,
   type ForecastTone,
-  type QuotaForecastView,
-  resolveQuotaForecast,
+  partitionProviderLimitWindows,
+  selectProviderLimitsQuery,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
+import { type LimitPool, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { ProviderIcon } from "../../features/modelPicker/ProviderIcon.tsx";
+import { ToggleRow } from "../../features/settings/controls.tsx";
 import { useScreenSize } from "../../features/thread/embedWidth.ts";
 import { useProviderColors } from "../../features/usage/usageColors.ts";
-import { useNowMinuteMs } from "../../features/usage/UsageLimits.tsx";
+import {
+  CARD_SLOT_LAYOUT,
+  PoolWindowRow,
+  selectPresentations,
+  type UsageLimitBlock,
+  useUsageLimitBlocks,
+} from "../../features/usage/UsageLimits.tsx";
+import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { QuotaForecastChart } from "./QuotaForecastChart.tsx";
-import { quotaForecastAtom, saveQuotaForecastPreferences } from "./quotaForecastState.ts";
-
-export const FORECAST_VIEW = { value: "forecast", label: "Forecast" } as const;
+import {
+  quotaForecastPreferencesAtom,
+  saveQuotaForecastPreferences,
+  useQuotaForecastBudgets,
+  useQuotaForecastHistory,
+  useQuotaGlobalResets,
+} from "./quotaForecastState.ts";
 
 const LIST_PADDING = 20;
 const CARD_PADDING = 16;
@@ -24,6 +48,8 @@ const WINDOW_OPTIONS = [
   { value: "sevenDay", label: "Weekly" },
   { value: "fiveHour", label: "5 hours" },
 ] as const;
+
+const PROVIDER_BY_DRIVER = new Map(FORECAST_PROVIDERS.map((entry) => [entry.driver, entry.id]));
 
 function toneColor(theme: Theme, tone: ForecastTone): string {
   if (tone === "danger") return theme.danger;
@@ -34,258 +60,465 @@ function toneColor(theme: Theme, tone: ForecastTone): string {
 function Card(props: { readonly children: ReactNode }) {
   const theme = useTheme();
   return (
-    <View
-      layout={{ gap: 16, padding: CARD_PADDING }}
-      style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+    <View layout={CARD_SLOT_LAYOUT}>
+      <View
+        layout={{ gap: 14, padding: CARD_PADDING }}
+        style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
+      >
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
+function Placeholder(props: { readonly height: number }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ height: props.height }} style={{ background: theme.subtle, cornerRadius: 8 }} />
+  );
+}
+
+function DetailsToggle(props: { readonly expanded: boolean; readonly onToggle: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onToggle}
+      layout={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32 }}
     >
-      {props.children}
-    </View>
+      <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+        Details
+      </Text>
+      <Icon
+        name={props.expanded ? "chevron.up" : "chevron.down"}
+        size={12}
+        color={theme.secondary}
+      />
+    </Pressable>
   );
 }
 
-function Placeholder(props: { readonly width?: number; readonly height: number }) {
-  const theme = useTheme();
-  return (
-    <View
-      layout={{
-        height: props.height,
-        ...(props.width === undefined ? {} : { width: props.width }),
-      }}
-      style={{ background: theme.subtle, cornerRadius: 6 }}
-    />
-  );
-}
-
-/** A null `value` is still loading. */
-function Stat(props: {
-  readonly label: string | null;
-  readonly value: string | null;
-  readonly detail: string | null;
-  readonly tone: ForecastTone;
+function ProviderLimitsCard(props: {
+  readonly pool: LimitPool;
+  readonly providerId: QuotaForecastProvider;
+  readonly now: number;
+  readonly environmentIds: readonly EnvironmentId[] | null;
+  readonly defaultNode: ReactNode;
 }) {
+  const { pool, providerId, environmentIds, defaultNode } = props;
   const theme = useTheme();
-  return (
-    <View layout={{ flex: 1, gap: 2 }}>
-      <View layout={{ height: 18, justifyContent: "center", alignItems: "flex-start" }}>
-        {props.label === null ? (
-          <Placeholder width={88} height={12} />
-        ) : (
-          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
-            {props.label}
-          </Text>
-        )}
-      </View>
-      <View layout={{ height: 28, justifyContent: "center", alignItems: "flex-start" }}>
-        {props.value === null ? (
-          <Placeholder width={64} height={20} />
-        ) : (
-          <Text
-            fontSize={20}
-            fontWeight="medium"
-            color={toneColor(theme, props.tone)}
-            numberOfLines={1}
-          >
-            {props.value}
-          </Text>
-        )}
-      </View>
-      <View layout={{ height: 16, justifyContent: "center", alignItems: "flex-start" }}>
-        {props.detail === null ? (
-          <Placeholder width={104} height={12} />
-        ) : (
-          <Text fontSize={12} color={theme.tertiary} numberOfLines={1}>
-            {props.detail}
-          </Text>
-        )}
-      </View>
-    </View>
+  const providerColors = useProviderColors();
+  const { width } = useScreenSize();
+  const insets = useSafeArea("left", "right");
+  const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
+  const preferences = useAtomValue(quotaForecastPreferencesAtom);
+  const allPresentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const [expanded, setExpanded] = useState(false);
+  const [openedAt] = useState(() => Date.now());
+  const nowMs = Math.max(openedAt, props.now);
+
+  const selectedIds = useMemo(
+    () => (environmentIds === null ? null : new Set(environmentIds)),
+    [environmentIds],
   );
-}
+  const presentations = useMemo(
+    () => selectPresentations(allPresentations, selectedIds),
+    [allPresentations, selectedIds],
+  );
+  const connectedEnvIds = useMemo(
+    () => connectedServerEnvironments(presentations),
+    [presentations],
+  );
+  const globalResets = useQuotaGlobalResets(
+    connectedEnvIds,
+    preferences.globalResetsEnabled && (providerId === "claude" || providerId === "codex"),
+  );
+  const query = selectProviderLimitsQuery({
+    presentations,
+    providerId,
+    preferences,
+    expanded,
+    nowMs,
+  });
+  const history = useQuotaForecastHistory(query.environmentId, query.historyInput);
+  const panel = buildProviderLimitsPanelView({
+    presentations,
+    providerId,
+    preferences,
+    expanded,
+    history: history.data,
+    historyError: history.error,
+    globalResets,
+    nowMs,
+  });
 
-const LOADING_STATS = Array.from({ length: 4 }, () => ({
-  label: null,
-  value: null,
-  detail: null,
-  tone: "default" as const,
-}));
+  if (!panel.view && !panel.waitingForHistory) return defaultNode;
 
-function Summary(props: {
-  readonly view: QuotaForecastView | null;
-  readonly waitingForHistory: boolean;
-  readonly color: string;
-  readonly chartWidth: number;
-}) {
-  const { view, waitingForHistory } = props;
-  const theme = useTheme();
-  const stats =
-    view?.stats.map((stat) =>
-      waitingForHistory && stat.needsHistory ? { ...stat, value: null, detail: null } : stat,
-    ) ?? LOADING_STATS;
+  const color = providerColors[providerId === "agy" ? "antigravity" : providerId];
+  const chartWidth = Math.floor(
+    width - insets.left - insets.right - 2 * (LIST_PADDING + CARD_PADDING),
+  );
+  const { primary, secondary } = partitionProviderLimitWindows(pool, panel.family);
+  const displayedPct =
+    panel.remainingPct === null
+      ? null
+      : usageLimitDisplayPercent(Math.round(panel.remainingPct), showUsed);
+  const metadata = [panel.nextResetText, panel.drainSummary].filter(Boolean).join(" · ");
+
   return (
     <Card>
-      {[0, 2].map((first) => (
-        <View key={first} layout={{ flexDirection: "row", gap: 16 }}>
-          <Stat {...stats[first]!} />
-          <Stat {...stats[first + 1]!} />
-        </View>
-      ))}
-      {view === null || waitingForHistory ? (
-        <Placeholder height={256} />
-      ) : (
-        <QuotaForecastChart view={view} color={props.color} width={props.chartWidth} />
-      )}
-      {view?.note && !waitingForHistory ? (
-        <Text fontSize={13} color={toneColor(theme, view.note.tone)} numberOfLines={0}>
-          {view.note.text}
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <ProviderIcon driver={pool.driver} size={20} />
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          {panel.label}
         </Text>
+        {!expanded && panel.families.length > 1 && panel.familyLabel ? (
+          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+            {panel.familyLabel}
+          </Text>
+        ) : null}
+        <View layout={{ flex: 1 }} />
+        <DetailsToggle expanded={expanded} onToggle={() => setExpanded((current) => !current)} />
+      </View>
+
+      <View layout={{ gap: 4 }}>
+        <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+          {displayedPct === null ? null : (
+            <Text fontSize={28} fontWeight="bold" color={theme.foreground}>
+              {`${displayedPct}%`}
+            </Text>
+          )}
+          <Text fontSize={14} color={theme.secondary}>
+            {showUsed ? "used" : "left"}
+          </Text>
+          <View layout={{ flex: 1 }} />
+          {panel.takeaway === null ? null : (
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={toneColor(theme, panel.takeawayTone)}
+              numberOfLines={1}
+            >
+              {panel.takeaway}
+            </Text>
+          )}
+        </View>
+        {metadata === "" ? null : (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+            {metadata}
+          </Text>
+        )}
+        {panel.secondaryAlert === null ? null : (
+          <Text fontSize={12} fontWeight="medium" color={theme.danger} numberOfLines={0}>
+            {panel.secondaryAlert}
+          </Text>
+        )}
+      </View>
+
+      {expanded ? (
+        <View layout={{ gap: 8 }}>
+          <View layout={{ flexDirection: "row", gap: 8 }}>
+            {panel.canSwitchWindow ? (
+              <SegmentedControl
+                options={WINDOW_OPTIONS}
+                selected={panel.horizon.windowKind}
+                onSelect={(windowKind) => {
+                  if (windowKind !== panel.horizon.windowKind) {
+                    saveQuotaForecastPreferences({
+                      providerHorizons: {
+                        ...preferences.providerHorizons,
+                        [providerId]: panel.otherWindowHorizon,
+                      },
+                    });
+                  }
+                }}
+                compact
+                flex={1}
+              />
+            ) : null}
+            <SegmentedControl
+              options={panel.horizons.map(({ label }) => ({ value: label, label }))}
+              selected={panel.horizon.label}
+              onSelect={(horizon) =>
+                saveQuotaForecastPreferences({
+                  providerHorizons: {
+                    ...preferences.providerHorizons,
+                    [providerId]: horizon,
+                  },
+                })
+              }
+              compact
+              flex={1}
+            />
+          </View>
+          {panel.families.length > 1 && panel.family !== undefined ? (
+            <SegmentedControl
+              options={panel.families.map(({ key, label }) => ({ value: key, label }))}
+              selected={panel.family}
+              onSelect={(family) => saveQuotaForecastPreferences({ family })}
+              compact
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {panel.waitingForHistory || panel.view === null ? (
+        <Placeholder height={236} />
+      ) : (
+        <QuotaForecastChart view={panel.view} color={color} width={chartWidth} />
+      )}
+
+      {panel.view?.note && !panel.waitingForHistory ? (
+        <Text fontSize={12} color={toneColor(theme, panel.view.note.tone)} numberOfLines={0}>
+          {panel.view.note.text}
+        </Text>
+      ) : null}
+
+      {primary.map((window) => (
+        <PoolWindowRow
+          key={`${window.kind}:${window.id}`}
+          pool={window}
+          color={color}
+          now={nowMs}
+          environmentIds={environmentIds}
+        />
+      ))}
+
+      {expanded && secondary.length > 0 ? (
+        <View layout={{ gap: 12, paddingTop: 4 }}>
+          <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+            Additional limits
+          </Text>
+          {secondary.map((window) => (
+            <PoolWindowRow
+              key={`${window.kind}:${window.id}`}
+              pool={window}
+              color={color}
+              now={nowMs}
+              environmentIds={environmentIds}
+            />
+          ))}
+        </View>
       ) : null}
     </Card>
   );
 }
 
-function Accounts(props: { readonly view: QuotaForecastView; readonly color: string }) {
+function BudgetLimitsCard(props: {
+  readonly entry: QuotaForecastBudgetEntry;
+  readonly duplicateLabel: boolean;
+  readonly now: number;
+}) {
+  const { entry, duplicateLabel } = props;
   const theme = useTheme();
-  return (
-    <View layout={{ gap: 8, paddingTop: 12 }}>
-      <Text fontSize={15} color={theme.secondary} layout={{ paddingLeft: LIST_PADDING }}>
-        {props.view.accountsTitle}
-      </Text>
-      <Card>
-        {props.view.accounts.map((account) => (
-          <View key={account.id} layout={{ gap: 6 }}>
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text
-                fontSize={15}
-                fontWeight="medium"
-                color={theme.foreground}
-                numberOfLines={1}
-                layout={{ flexShrink: 1 }}
-              >
-                {account.label}
-              </Text>
-              {account.active ? (
-                <Text fontSize={12} color={theme.secondary}>
-                  Active
-                </Text>
-              ) : null}
-              <View layout={{ flex: 1 }} />
-              <Text fontSize={15} fontWeight="medium" color={toneColor(theme, account.tone)}>
-                {account.remaining}
-              </Text>
-            </View>
-            <View
-              layout={{ height: 6, flexDirection: "row", overflow: "hidden" }}
-              style={{ background: theme.subtle, cornerRadius: 3 }}
-            >
-              <View
-                layout={{ width: `${account.remainingPct}%` }}
-                style={{
-                  background: account.tone === "warning" ? theme.warning : props.color,
-                  cornerRadius: 3,
-                }}
-              />
-            </View>
-            <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
-              {[account.detail, account.status].filter(Boolean).join(" · ")}
-            </Text>
-          </View>
-        ))}
-      </Card>
-    </View>
-  );
-}
-
-export function QuotaForecast() {
-  const theme = useTheme();
-  const providerColors = useProviderColors();
   const { width } = useScreenSize();
   const insets = useSafeArea("left", "right");
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const [expanded, setExpanded] = useState(false);
   const [openedAt] = useState(() => Date.now());
-  const nowMs = Math.max(openedAt, useNowMinuteMs());
-  const forecast = useAtomValue(quotaForecastAtom);
-  const { selection } = forecast;
-  const { families, family, preferencesToSave, waitingForHistory, view, emptyText } = useMemo(
-    () => resolveQuotaForecast({ ...forecast, nowMs }),
-    [forecast, nowMs],
+  const nowMs = Math.max(openedAt, props.now);
+  const duplicateLabels = useMemo(
+    () => (duplicateLabel ? new Set([entry.budget.label]) : new Set<string>()),
+    [duplicateLabel, entry.budget.label],
   );
-
-  // Saves the first automatic picks, so a provider that reports later does not switch the forecast on screen.
-  useEffect(() => {
-    if (preferencesToSave) saveQuotaForecastPreferences(preferencesToSave);
-  }, [preferencesToSave]);
-
-  const color = selection.budget
-    ? theme.appearance === "dark"
-      ? "#5fd3a4"
-      : "#2a8560"
-    : providerColors[selection.provider.id === "agy" ? "antigravity" : selection.provider.id];
+  const panel = buildBudgetLimitsPanelView(presentations, entry, duplicateLabels, nowMs);
+  const color = theme.appearance === "dark" ? "#5fd3a4" : "#2a8560";
   const chartWidth = Math.floor(
     width - insets.left - insets.right - 2 * (LIST_PADDING + CARD_PADDING),
   );
+  const metadata = [panel.nextResetText, panel.burnSummary, panel.staleUpdatedText]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <View layout={{ gap: 12, paddingTop: 10 }}>
-      <SegmentedControl
-        options={selection.options.map(({ key, label }) => ({ value: key, label }))}
-        selected={selection.key}
-        onSelect={(provider) => saveQuotaForecastPreferences({ provider })}
-        compact
-      />
-      {selection.budget !== null || selection.waitingForBudget ? null : (
-        <View layout={{ flexDirection: "row", gap: 8 }}>
-          <SegmentedControl
-            options={WINDOW_OPTIONS}
-            selected={selection.horizon.windowKind}
-            onSelect={(windowKind) => {
-              if (windowKind !== selection.horizon.windowKind) {
-                saveQuotaForecastPreferences({ horizon: selection.otherWindowHorizon });
-              }
-            }}
-            compact
-            flex={1}
-          />
-          <SegmentedControl
-            options={selection.horizons.map(({ label }) => ({ value: label, label }))}
-            selected={selection.horizon.label}
-            onSelect={(horizon) => saveQuotaForecastPreferences({ horizon })}
-            compact
-            flex={1}
-          />
-        </View>
-      )}
-      {families.length > 1 ? (
-        <SegmentedControl
-          options={families.map(({ key, label }) => ({ value: key, label }))}
-          selected={family}
-          onSelect={(next) => saveQuotaForecastPreferences({ family: next })}
-          compact
-        />
-      ) : null}
-      {view?.warning ? (
-        <Text fontSize={14} color={theme.danger} numberOfLines={0}>
-          {view.warning}
-        </Text>
-      ) : null}
-      {view === null && !selection.waitingForBudget ? (
+    <Card>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text
           fontSize={16}
-          color={theme.secondary}
-          textAlign="center"
-          numberOfLines={0}
-          layout={{ paddingTop: 48, paddingBottom: 48 }}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          layout={{ flexShrink: 1 }}
         >
-          {emptyText}
+          {panel.label}
+        </Text>
+        {panel.periodLabel === null ? null : (
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            {panel.periodLabel}
+          </Text>
+        )}
+        <View layout={{ flex: 1 }} />
+        {panel.view !== null && panel.view.accounts.length > 0 ? (
+          <DetailsToggle expanded={expanded} onToggle={() => setExpanded((current) => !current)} />
+        ) : null}
+      </View>
+
+      {panel.view === null ? (
+        <Text fontSize={14} color={panel.error ? theme.warning : theme.secondary} numberOfLines={0}>
+          {panel.error ?? `No ${panel.label} monthly budget accounts reported yet.`}
         </Text>
       ) : (
-        <Summary
-          key={[selection.key, selection.horizon.label, family].join()}
-          view={selection.waitingForBudget ? null : view}
-          waitingForHistory={waitingForHistory}
-          color={color}
-          chartWidth={chartWidth}
-        />
+        <>
+          {panel.view.warning === null ? null : (
+            <Text fontSize={13} color={theme.danger} numberOfLines={0}>
+              {panel.view.warning}
+            </Text>
+          )}
+          <View layout={{ gap: 4 }}>
+            <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+              <Text fontSize={28} fontWeight="bold" color={theme.foreground}>
+                {panel.headlineValue}
+              </Text>
+              <Text fontSize={14} color={theme.secondary}>
+                {panel.headlineUnit}
+              </Text>
+              <View layout={{ flex: 1 }} />
+              <Text
+                fontSize={14}
+                fontWeight="medium"
+                color={toneColor(theme, panel.takeawayTone)}
+                numberOfLines={1}
+              >
+                {panel.takeaway}
+              </Text>
+            </View>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+              {panel.reserveSummary}
+            </Text>
+            {metadata === "" ? null : (
+              <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+                {metadata}
+              </Text>
+            )}
+          </View>
+
+          <QuotaForecastChart view={panel.view} color={color} width={chartWidth} />
+
+          {panel.view.note === null ? null : (
+            <Text fontSize={12} color={toneColor(theme, panel.view.note.tone)} numberOfLines={0}>
+              {panel.view.note.text}
+            </Text>
+          )}
+
+          {expanded ? (
+            <View layout={{ gap: 12, paddingTop: 4 }}>
+              {panel.view.accounts.map((account) => (
+                <View key={account.id} layout={{ gap: 6 }}>
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text
+                      fontSize={14}
+                      fontWeight="medium"
+                      color={theme.foreground}
+                      numberOfLines={1}
+                      layout={{ flexShrink: 1 }}
+                    >
+                      {account.label}
+                    </Text>
+                    {account.active ? (
+                      <Text fontSize={12} color={theme.secondary}>
+                        Active
+                      </Text>
+                    ) : null}
+                    <View layout={{ flex: 1 }} />
+                    <Text fontSize={14} fontWeight="medium" color={toneColor(theme, account.tone)}>
+                      {account.remaining}
+                    </Text>
+                  </View>
+                  <View
+                    layout={{ height: 6, flexDirection: "row", overflow: "hidden" }}
+                    style={{ background: theme.subtle, cornerRadius: 3 }}
+                  >
+                    <View
+                      layout={{ width: `${account.remainingPct}%` }}
+                      style={{
+                        background: account.tone === "warning" ? theme.warning : color,
+                        cornerRadius: 3,
+                      }}
+                    />
+                  </View>
+                  <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+                    {[account.detail, account.status].filter(Boolean).join(" · ")}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </>
       )}
-      {view === null || selection.waitingForBudget ? null : <Accounts view={view} color={color} />}
-    </View>
+    </Card>
+  );
+}
+
+export function useMergedUsageLimitBlocks(props: {
+  readonly enabled: boolean;
+  readonly now: number;
+  readonly failedLabels: readonly string[];
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+}): readonly UsageLimitBlock[] {
+  const { enabled, now, failedLabels, selectedEnvironmentIds } = props;
+  const budgets = useQuotaForecastBudgets(selectedEnvironmentIds, enabled);
+  const renderPool = useCallback(
+    ({
+      pool,
+      environmentIds,
+      defaultNode,
+    }: {
+      readonly pool: LimitPool;
+      readonly environmentIds: readonly EnvironmentId[] | null;
+      readonly defaultNode: ReactNode;
+    }) => {
+      const providerId = PROVIDER_BY_DRIVER.get(pool.driver);
+      if (providerId === undefined) return defaultNode;
+      return (
+        <ProviderLimitsCard
+          pool={pool}
+          providerId={providerId}
+          now={now}
+          environmentIds={environmentIds}
+          defaultNode={defaultNode}
+        />
+      );
+    },
+    [now],
+  );
+  const extraBlocks = useMemo<readonly UsageLimitBlock[]>(() => {
+    if (!enabled || budgets.budgets.length === 0) return [];
+    const duplicateLabels = new Set(
+      budgets.budgets
+        .map((entry) => entry.budget.label)
+        .filter((label, index, labels) => labels.indexOf(label) !== index),
+    );
+    return budgets.budgets.map((entry) => {
+      const duplicateLabel = duplicateLabels.has(entry.budget.label);
+      return {
+        key: `limits:budget:${entry.environmentId}:${entry.budget.id}`,
+        signature: JSON.stringify([entry, duplicateLabel, now]),
+        node: <BudgetLimitsCard entry={entry} duplicateLabel={duplicateLabel} now={now} />,
+      };
+    });
+  }, [budgets.budgets, enabled, now]);
+
+  return useUsageLimitBlocks({
+    enabled,
+    now,
+    failedLabels,
+    selectedEnvironmentIds,
+    renderPool,
+    extraBlocks,
+    hasExtraContent: budgets.budgets.length > 0,
+  });
+}
+
+export function OfficialResetsToggle() {
+  const enabled = useAtomValue(
+    quotaForecastPreferencesAtom,
+    (preferences) => preferences.globalResetsEnabled,
+  );
+  return (
+    <ToggleRow
+      title="Official reset predictions"
+      description="Show announced Claude and Codex global quota resets on forecast charts."
+      value={enabled}
+      onChange={(globalResetsEnabled) => saveQuotaForecastPreferences({ globalResetsEnabled })}
+    />
   );
 }

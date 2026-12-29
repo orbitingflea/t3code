@@ -7,7 +7,6 @@ import type {
 } from "@t3tools/contracts/fork/quotaForecast";
 import {
   antigravityWindowGroup,
-  collectLimitAccounts,
   displayLimitWindows,
   type LimitPool,
   type LimitPoolWindow,
@@ -41,7 +40,7 @@ import {
   SEVEN_DAY_DURATION_MS,
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath.ts";
-import type { QuotaForecastBudgetEntry, QuotaForecastBudgets } from "./quotaForecastQueries.ts";
+import type { QuotaForecastBudgetEntry } from "./quotaForecastQueries.ts";
 
 type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
 
@@ -71,17 +70,8 @@ export const DEFAULT_QUOTA_FORECAST_PREFERENCES: QuotaForecastPreferences = {
 const BUDGET_KEY_PREFIX = "budget:";
 const budgetKey = ({ environmentId, budget }: QuotaForecastBudgetEntry) =>
   `${BUDGET_KEY_PREFIX}${encodeURIComponent(environmentId)}:${budget.id}`;
-const legacyBudgetKey = (budget: QuotaForecastBudgetSnapshot) => `${BUDGET_KEY_PREFIX}${budget.id}`;
 
 export type ForecastTone = "default" | "muted" | "warning" | "danger";
-
-interface ForecastStat {
-  readonly label: string;
-  readonly value: string;
-  readonly detail: string;
-  readonly tone: ForecastTone;
-  readonly needsHistory: boolean;
-}
 
 interface ForecastAccountRow {
   readonly id: string;
@@ -102,7 +92,6 @@ interface ForecastAxisMark {
 export interface QuotaForecastView {
   readonly label: string;
   readonly warning: string | null;
-  readonly stats: ReadonlyArray<ForecastStat>;
   readonly series: ForecastTimeline;
   readonly yTicks: ReadonlyArray<ForecastAxisMark>;
   readonly reserve: ForecastAxisMark | null;
@@ -110,7 +99,6 @@ export interface QuotaForecastView {
   readonly formatRemaining: (remaining: number) => string;
   readonly formatGain: (gain: number) => string;
   readonly note: { readonly text: string; readonly tone: ForecastTone } | null;
-  readonly accountsTitle: string;
   readonly accounts: ReadonlyArray<ForecastAccountRow>;
 }
 
@@ -161,96 +149,6 @@ function poolEnvironment(
     }
   }
   return best;
-}
-
-type QuotaForecastSelection = ReturnType<typeof selectQuotaForecast>;
-
-export function selectQuotaForecast(
-  presentations: Presentations,
-  preferences: QuotaForecastPreferences,
-  { budgets, loading }: QuotaForecastBudgets,
-) {
-  const horizon = HORIZON_BY_LABEL[preferences.horizon];
-  const accounts = collectLimitAccounts(presentations);
-  const available = FORECAST_PROVIDERS.find(
-    (p) =>
-      extractLiveForecastAccounts(presentations, p.id, horizon.windowKind, undefined, 0).length > 0,
-  )?.id;
-  const anyProvider = FORECAST_PROVIDERS.find((item) =>
-    accounts.some((account) => account.driver === item.driver && !account.limits.unavailable),
-  )?.id;
-  const { provider: saved } = preferences;
-  const savedIsBudget = saved?.startsWith(BUDGET_KEY_PREFIX) === true;
-  const savedBudget = savedIsBudget
-    ? (budgets.find((entry) => budgetKey(entry) === saved) ??
-      (loading ? undefined : budgets.find((entry) => legacyBudgetKey(entry.budget) === saved)))
-    : undefined;
-  const savedBudgetMissing = savedIsBudget && savedBudget === undefined;
-  const savedBudgetEnvKey = savedIsBudget ? saved.slice(BUDGET_KEY_PREFIX.length) : "";
-  const savedBudgetInScope =
-    !savedBudgetEnvKey.includes(":") ||
-    [...presentations.keys()].some((id) =>
-      savedBudgetEnvKey.startsWith(`${encodeURIComponent(id)}:`),
-    );
-  const waitingForBudget = savedBudgetMissing && savedBudgetInScope && loading;
-  const firstKey = available ?? (anyProvider || !budgets[0] ? null : budgetKey(budgets[0]));
-  const key =
-    (savedBudget
-      ? budgetKey(savedBudget)
-      : savedBudgetMissing && !waitingForBudget
-        ? null
-        : saved) ??
-    firstKey ??
-    anyProvider ??
-    "claude";
-  const duplicateBudgetLabels = new Set(
-    budgets
-      .map((entry) => entry.budget.label)
-      .filter((label, index, labels) => labels.indexOf(label) !== index),
-  );
-  const budgetOptionLabel = (entry: QuotaForecastBudgetEntry) => {
-    if (!duplicateBudgetLabels.has(entry.budget.label)) return entry.budget.label;
-    const envLabel = presentations.get(entry.environmentId)?.entry.target.label;
-    return envLabel ? `${entry.budget.label} · ${envLabel}` : entry.budget.label;
-  };
-  const environmentId = poolEnvironment(presentations);
-  return {
-    key,
-    keyToSave: (savedBudget ? budgetKey(savedBudget) : saved) ?? firstKey,
-    options: [
-      ...FORECAST_PROVIDERS.map(({ id, driver, label }) => ({ key: id as string, driver, label })),
-      ...budgets.map((entry) => ({
-        key: budgetKey(entry),
-        driver: null,
-        label: budgetOptionLabel(entry),
-      })),
-    ],
-    budget: budgets.find((entry) => budgetKey(entry) === key)?.budget ?? null,
-    waitingForBudget,
-    provider: FORECAST_PROVIDERS.find((item) => item.id === key) ?? FORECAST_PROVIDERS[0]!,
-    horizon,
-    horizons: HORIZON_OPTIONS.filter((item) => item.windowKind === horizon.windowKind),
-    windowLabel: horizon.windowKind === "sevenDay" ? "weekly" : "5 hours",
-    otherWindowHorizon: (horizon.windowKind === "sevenDay" ? FIVE_HOUR_HORIZON : SEVEN_DAY_HORIZON)
-      .label,
-    environmentId,
-    historyInput: {
-      lookbackSeconds: Math.round(horizon.lookbackMs / 1000),
-      stepSeconds: horizon.stepSeconds,
-    },
-  };
-}
-
-function selectForecastFamily(
-  presentations: Presentations,
-  preferences: QuotaForecastPreferences,
-  selection: QuotaForecastSelection,
-  history: GetQuotaForecastHistoryResult | null,
-): { readonly families: ReadonlyArray<AntigravityFamilyOption>; readonly family?: string } {
-  if (selection.key !== "agy") return { families: [] };
-  const families = discoverAntigravityFamilies(presentations, history?.sources ?? []);
-  const family = families.find((item) => item.key === preferences.family) ?? families[0];
-  return family === undefined ? { families } : { families, family: family.key };
 }
 
 const remainingTone = (remainingPct: number, low = remainingPct <= 10): ForecastTone =>
@@ -341,7 +239,7 @@ function buildPoolForecastView(input: {
     });
   if (series.accountCount === 0) return null;
 
-  const { firstDepletionAtMs, nextRefill, hasMeasuredDrain } = series;
+  const { hasMeasuredDrain } = series;
   const hasHistory = series.historyPoints.length > 0;
   const problem = poolProblem(history, historyError);
   const showPlans = series.accounts.some((account) => account.plan !== series.accounts[0]?.plan);
@@ -357,54 +255,6 @@ function buildPoolForecastView(input: {
   return {
     label: provider.label,
     warning: null,
-    stats: [
-      {
-        label: "Pool remaining",
-        value: `${Math.round(series.currentRemainingPct ?? 0)}%`,
-        detail: `${series.equivalentAccounts.toFixed(1)} of ${series.accountCount} ${
-          series.accountCount === 1 ? "account" : "accounts"
-        }`,
-        tone: "default",
-        needsHistory: false,
-      },
-      {
-        label: "Drain rate",
-        value:
-          series.drainRatePctPerHour >= 0.05
-            ? `${series.drainRatePctPerHour.toFixed(1)}%/h`
-            : "Idle",
-        detail: hasMeasuredDrain ? "Measured from history" : "Awaiting history",
-        tone: "default",
-        needsHistory: true,
-      },
-      {
-        label: "First empty",
-        value:
-          firstDepletionAtMs === null
-            ? "None"
-            : firstDepletionAtMs <= nowMs
-              ? "Now"
-              : formatRelativeDuration(firstDepletionAtMs - nowMs),
-        detail: firstDepletionAtMs === null ? `Within ${horizon.label}` : "At current drain rate",
-        tone: firstDepletionAtMs === null ? "default" : "danger",
-        needsHistory: true,
-      },
-      {
-        label: "Next refill",
-        value: nextRefill
-          ? `+${Math.round(nextRefill.gainPct)}%`
-          : (series.currentRemainingPct ?? 0) >= 99.5
-            ? "Full"
-            : "None",
-        detail: nextRefill
-          ? `In ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
-          : (series.currentRemainingPct ?? 0) >= 99.5
-            ? "No pending reset"
-            : `Within ${horizon.label}`,
-        tone: "default",
-        needsHistory: true,
-      },
-    ],
     series,
     yTicks: POOL_Y_TICKS,
     reserve: null,
@@ -424,7 +274,6 @@ function buildPoolForecastView(input: {
                   : "No recorded history snapshots in this window yet. Showing live projection.",
             tone: "muted",
           },
-    accountsTitle: "Accounts in this pool",
     accounts: series.accounts.map((account) => {
       const remainingPct = Math.round((1 - account.usedFraction) * 100);
       return {
@@ -453,9 +302,7 @@ function buildBudgetForecastView(
 ): QuotaForecastView | null {
   const result = prebuilt ?? buildBudgetForecastSeries(budget, nowMs);
   if (result.accounts.length === 0) return null;
-  const { series, nextRefill, totalRemaining, totalReserve } = result;
-  const { firstDepletionAtMs } = series;
-  const resetsMonthly = budget.refills === undefined;
+  const { series, totalReserve } = result;
   const money = (value: number, d?: number) => formatBudgetAmount(value, result.currency, d);
   const top = Math.max(
     result.totalCap,
@@ -470,63 +317,6 @@ function buildBudgetForecastView(
     label: budget.label,
     warning:
       budget.billingEnabled === false ? "Billing is currently disabled on this project." : null,
-    stats: [
-      {
-        label: "Budget remaining",
-        value: money(totalRemaining),
-        detail:
-          totalReserve > 0
-            ? `${money(result.totalUsable)} usable · ${money(totalRemaining - result.totalUsable)} reserved`
-            : `of ${money(result.totalCap)} cap`,
-        tone: "default",
-        needsHistory: false,
-      },
-      {
-        label: "Burn rate",
-        value: result.burnRatePerDay >= 0.05 ? `${money(result.burnRatePerDay)}/d` : "Idle",
-        detail: result.burnRateWindowLabel,
-        tone: "default",
-        needsHistory: false,
-      },
-      {
-        label: totalReserve > 0 ? "Reserve reached" : "First empty",
-        value:
-          firstDepletionAtMs === null
-            ? "None"
-            : firstDepletionAtMs <= nowMs
-              ? "Now"
-              : formatForecastDate(firstDepletionAtMs),
-        detail:
-          firstDepletionAtMs === null
-            ? `Before ${formatForecastDate(series.endMs)}${
-                nextRefill?.atMs === series.endMs && resetsMonthly ? " reset" : ""
-              }`
-            : firstDepletionAtMs <= nowMs
-              ? "At current burn rate"
-              : `In ${formatRelativeDuration(firstDepletionAtMs - nowMs)}`,
-        tone: firstDepletionAtMs === null ? "default" : "danger",
-        needsHistory: false,
-      },
-      {
-        label: resetsMonthly ? "Monthly reset" : "Next refill",
-        value:
-          nextRefill === null
-            ? "None"
-            : nextRefill.amount > 0.05 || !resetsMonthly
-              ? `+${money(nextRefill.amount)}`
-              : "Full",
-        detail:
-          nextRefill === null
-            ? "None scheduled"
-            : nextRefill.atMs > nowMs
-              ? `In ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
-              : resetsMonthly
-                ? "Resetting"
-                : "Due now",
-        tone: "default",
-        needsHistory: false,
-      },
-    ],
     series,
     yTicks: ticks.map((value) => ({ value, label: money(value, tickDecimals) })),
     reserve:
@@ -535,7 +325,6 @@ function buildBudgetForecastView(
     formatRemaining: (amount) => `${money(amount)} left`,
     formatGain: (amount) => `+${money(amount)}`,
     note: budget.error ? { text: budget.error, tone: "warning" } : null,
-    accountsTitle: "Billing accounts",
     accounts: result.accounts.map((account) => {
       const { remainingPct, reserve, cap } = account;
       return {
@@ -557,39 +346,6 @@ function buildBudgetForecastView(
   };
 }
 
-function forecastEmptyText(input: {
-  readonly presentations: Presentations;
-  readonly selection: QuotaForecastSelection;
-  readonly history: GetQuotaForecastHistoryResult | null;
-  readonly historyError: string | null;
-}): string {
-  const { budget, provider, horizon } = input.selection;
-  if (budget !== null) {
-    return [`No ${budget.label} monthly budget accounts reported yet.`, budget.error]
-      .filter(Boolean)
-      .join(" ");
-  }
-  const connecting: string[] = [];
-  const reconnecting: string[] = [];
-  const offline: string[] = [];
-  for (const { connection, entry } of input.presentations.values()) {
-    const { phase, awaitingApproval } = connection;
-    if (phase === "connecting") connecting.push(entry.target.label);
-    else if (phase === "reconnecting" && !awaitingApproval) reconnecting.push(entry.target.label);
-    else if (phase !== "connected") offline.push(entry.target.label);
-  }
-  const window = horizon.windowKind === "fiveHour" ? "5-hour" : "weekly";
-  return [
-    `No ${provider.label} ${window} quota accounts reported yet.`,
-    connecting.length > 0 && `Connecting to ${connecting.join(", ")}...`,
-    reconnecting.length > 0 && `Reconnecting to ${reconnecting.join(", ")}...`,
-    offline.length > 0 && `Not connected to ${offline.join(", ")}.`,
-    poolProblem(input.history, input.historyError),
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
 function pickGlobalResetPrediction(
   predictions: ReadonlyArray<QuotaGlobalResetPrediction>,
   provider: QuotaForecastProvider,
@@ -597,58 +353,6 @@ function pickGlobalResetPrediction(
 ): QuotaGlobalResetPrediction | null {
   if (!enabled || (provider !== "claude" && provider !== "codex")) return null;
   return predictions.find((item) => item.provider === provider) ?? null;
-}
-
-export function resolveQuotaForecast(input: {
-  readonly presentations: Presentations;
-  readonly preferences: QuotaForecastPreferences;
-  readonly selection: QuotaForecastSelection;
-  readonly history: GetQuotaForecastHistoryResult | null;
-  readonly historyError: string | null;
-  readonly globalResets?: ReadonlyArray<QuotaGlobalResetPrediction>;
-  readonly nowMs: number;
-}) {
-  const {
-    presentations,
-    preferences,
-    selection,
-    history,
-    historyError,
-    globalResets = [],
-    nowMs,
-  } = input;
-  const { budget, environmentId, keyToSave } = selection;
-  const { families, family } = selectForecastFamily(presentations, preferences, selection, history);
-  const familyToSave = preferences.family ?? family ?? null;
-  const globalResetPrediction = pickGlobalResetPrediction(
-    globalResets,
-    selection.provider.id,
-    preferences.globalResetsEnabled,
-  );
-  return {
-    families,
-    family,
-    preferencesToSave:
-      keyToSave === preferences.provider && familyToSave === preferences.family
-        ? null
-        : { provider: keyToSave, family: familyToSave },
-    waitingForHistory:
-      budget === null && environmentId !== null && history === null && historyError === null,
-    view: budget
-      ? buildBudgetForecastView(budget, nowMs)
-      : buildPoolForecastView({
-          presentations,
-          provider: selection.provider,
-          horizon: selection.horizon,
-          environmentId,
-          family,
-          history,
-          historyError,
-          globalResetPrediction,
-          nowMs,
-        }),
-    emptyText: forecastEmptyText({ presentations, selection, history, historyError }),
-  };
 }
 
 export interface ProviderLimitsPanelView {

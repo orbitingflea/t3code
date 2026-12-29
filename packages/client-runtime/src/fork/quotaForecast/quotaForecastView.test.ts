@@ -14,8 +14,6 @@ import {
   buildProviderLimitsPanelView,
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
   partitionProviderLimitWindows,
-  resolveQuotaForecast,
-  selectQuotaForecast,
 } from "./quotaForecastView.ts";
 
 const CHECKED_AT = "2026-12-20T11:59:00.000Z";
@@ -96,164 +94,7 @@ function makeBudget(id: string, accountLabel: string): QuotaForecastBudgetSnapsh
   };
 }
 
-describe("selectQuotaForecast", () => {
-  it("skips providers without a window for the active horizon and locks the first one with data", () => {
-    const envId = EnvironmentId.make("env-1");
-    const claudeFiveHourOnly = makeProvider("claudeAgent", [FIVE_HOUR_WINDOW]);
-    const codexWeekly = makeProvider("codex", [WEEKLY_WINDOW]);
-    const claudeWeekly = makeProvider("claudeAgent", [FIVE_HOUR_WINDOW, WEEKLY_WINDOW]);
-    const noBudgets = { envIds: [envId], budgets: [], loading: false };
-
-    const onlyFiveHour = new Map([[envId, makePresentation("Local", [claudeFiveHourOnly])]]);
-    const beforeWeekly = selectQuotaForecast(
-      onlyFiveHour,
-      DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      noBudgets,
-    );
-    expect(beforeWeekly.key).toBe("claude");
-    expect(beforeWeekly.keyToSave).toBeNull();
-
-    const codexFiveHourOnly = makeProvider("codex", [FIVE_HOUR_WINDOW]);
-    const onlyCodexFiveHour = new Map([[envId, makePresentation("Local", [codexFiveHourOnly])]]);
-    const gcpBudget = { environmentId: envId, budget: makeBudget("gcp", "Local Billing") };
-    const codexBeforeWeekly = selectQuotaForecast(
-      onlyCodexFiveHour,
-      DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      { envIds: [envId], budgets: [gcpBudget], loading: false },
-    );
-    expect(codexBeforeWeekly.key).toBe("codex");
-    expect(codexBeforeWeekly.keyToSave).toBeNull();
-
-    const budgetOnly = selectQuotaForecast(
-      new Map([[envId, makePresentation("Local", [])]]),
-      DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      { envIds: [envId], budgets: [gcpBudget], loading: false },
-    );
-    expect(budgetOnly.key).toBe("budget:env-1:gcp");
-    expect(budgetOnly.keyToSave).toBe("budget:env-1:gcp");
-
-    const fiveHourSelected = selectQuotaForecast(
-      onlyFiveHour,
-      { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, horizon: "5h" },
-      noBudgets,
-    );
-    expect(fiveHourSelected.key).toBe("claude");
-    expect(fiveHourSelected.keyToSave).toBe("claude");
-
-    const withCodexWeekly = new Map([
-      [envId, makePresentation("Local", [claudeFiveHourOnly, codexWeekly])],
-    ]);
-    const selected = selectQuotaForecast(
-      withCodexWeekly,
-      DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      noBudgets,
-    );
-    expect(selected.key).toBe("codex");
-    expect(selected.keyToSave).toBe("codex");
-
-    const afterClaudeWeeklyArrives = selectQuotaForecast(
-      new Map([[envId, makePresentation("Local", [claudeWeekly, codexWeekly])]]),
-      { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, provider: selected.keyToSave },
-      noBudgets,
-    );
-    expect(afterClaudeWeeklyArrives.key).toBe("codex");
-    expect(afterClaudeWeeklyArrives.keyToSave).toBe("codex");
-  });
-
-  it("waits until all environments finish loading before upgrading a legacy budget key", () => {
-    const firstEnvId = EnvironmentId.make("env-first");
-    const secondEnvId = EnvironmentId.make("env-second");
-    const presentations = new Map([
-      [firstEnvId, makePresentation("First")],
-      [secondEnvId, makePresentation("Second")],
-    ]);
-    const firstGcp = { environmentId: firstEnvId, budget: makeBudget("gcp", "First Billing") };
-    const secondGcp = { environmentId: secondEnvId, budget: makeBudget("gcp", "Second Billing") };
-    const legacyPrefs = { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, provider: "budget:gcp" };
-
-    const whileLoading = selectQuotaForecast(presentations, legacyPrefs, {
-      envIds: [firstEnvId, secondEnvId],
-      budgets: [secondGcp],
-      loading: true,
-    });
-    expect(whileLoading.waitingForBudget).toBe(true);
-    expect(whileLoading.key).toBe("budget:gcp");
-    expect(whileLoading.keyToSave).toBe("budget:gcp");
-    expect(whileLoading.budget).toBeNull();
-    expect(
-      resolveQuotaForecast({
-        presentations,
-        preferences: legacyPrefs,
-        selection: whileLoading,
-        history: null,
-        historyError: null,
-        nowMs: NOW_MS,
-      }).preferencesToSave,
-    ).toBeNull();
-
-    const scopedWhileLoading = selectQuotaForecast(
-      presentations,
-      { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, provider: "budget:env-second:gcp" },
-      { envIds: [firstEnvId, secondEnvId], budgets: [secondGcp], loading: true },
-    );
-    expect(scopedWhileLoading.waitingForBudget).toBe(false);
-    expect(scopedWhileLoading.key).toBe("budget:env-second:gcp");
-
-    const afterLoaded = selectQuotaForecast(presentations, legacyPrefs, {
-      envIds: [firstEnvId, secondEnvId],
-      budgets: [firstGcp, secondGcp],
-      loading: false,
-    });
-    expect(afterLoaded.waitingForBudget).toBe(false);
-    expect(afterLoaded.key).toBe("budget:env-first:gcp");
-    expect(afterLoaded.keyToSave).toBe("budget:env-first:gcp");
-    expect(
-      resolveQuotaForecast({
-        presentations,
-        preferences: legacyPrefs,
-        selection: afterLoaded,
-        history: null,
-        historyError: null,
-        nowMs: NOW_MS,
-      }).preferencesToSave,
-    ).toEqual({ provider: "budget:env-first:gcp", family: null });
-  });
-
-  it("separates connecting and reconnecting environments from offline ones in emptyText", () => {
-    const connectingId = EnvironmentId.make("env-connecting");
-    const reconnectingId = EnvironmentId.make("env-reconnecting");
-    const approvalId = EnvironmentId.make("env-approval");
-    const offlineId = EnvironmentId.make("env-offline");
-    const presentations = new Map([
-      [connectingId, makePresentation("Alpha", [], { phase: "connecting" })],
-      [reconnectingId, makePresentation("Beta", [], { phase: "reconnecting" })],
-      [
-        approvalId,
-        makePresentation("Delta", [], { phase: "reconnecting", awaitingApproval: true }),
-      ],
-      [offlineId, makePresentation("Gamma", [], { phase: "offline" })],
-    ]);
-    const selection = selectQuotaForecast(presentations, DEFAULT_QUOTA_FORECAST_PREFERENCES, {
-      envIds: [],
-      budgets: [],
-      loading: false,
-    });
-    const { emptyText } = resolveQuotaForecast({
-      presentations,
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      selection,
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
-    });
-    expect(emptyText).toContain("Connecting to Alpha...");
-    expect(emptyText).toContain("Reconnecting to Beta...");
-    expect(emptyText).toContain("Not connected to Delta, Gamma.");
-    expect(emptyText).not.toContain("Not connected to Alpha");
-    expect(emptyText).not.toContain("Not connected to Beta");
-    expect(emptyText).not.toContain("Reconnecting to Delta");
-  });
-
+describe("quotaForecastView", () => {
   it("keeps small budget axis tick labels distinct", () => {
     const envId = EnvironmentId.make("env-1");
     const presentations = new Map([[envId, makePresentation("Local")]]);
@@ -261,25 +102,13 @@ describe("selectQuotaForecast", () => {
       ...makeBudget("tiny", "Tiny Billing"),
       accounts: [{ id: "tiny-acct", label: "Tiny Billing", active: true, spent: 0.04, cap: 0.1 }],
     };
-    const budgets = {
-      envIds: [envId],
-      budgets: [{ environmentId: envId, budget: tinyBudget }],
-      loading: false,
-    };
-    const selection = selectQuotaForecast(
+    const tinyPanel = buildBudgetLimitsPanelView(
       presentations,
-      DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      budgets,
+      { environmentId: envId, budget: tinyBudget },
+      new Set(),
+      NOW_MS,
     );
-    const { view } = resolveQuotaForecast({
-      presentations,
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      selection,
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
-    });
-    expect(view?.yTicks.map((tick) => tick.label)).toEqual([
+    expect(tinyPanel.view?.yTicks.map((tick) => tick.label)).toEqual([
       "$0",
       "$0.02",
       "$0.04",
@@ -292,18 +121,12 @@ describe("selectQuotaForecast", () => {
       ...makeBudget("zero", "Zero"),
       accounts: [{ id: "z", label: "Zero", active: true, spent: 0, cap: 0 }],
     };
-    const zeroView = resolveQuotaForecast({
+    const zeroView = buildBudgetLimitsPanelView(
       presentations,
-      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
-      selection: selectQuotaForecast(presentations, DEFAULT_QUOTA_FORECAST_PREFERENCES, {
-        envIds: [envId],
-        budgets: [{ environmentId: envId, budget: zeroBudget }],
-        loading: false,
-      }),
-      history: null,
-      historyError: null,
-      nowMs: NOW_MS,
-    }).view!;
+      { environmentId: envId, budget: zeroBudget },
+      new Set(),
+      NOW_MS,
+    ).view!;
     expect(zeroView.yTicks.map((tick) => tick.label)).toEqual(["$0", "$1"]);
     const chart = layoutForecastChart(
       zeroView.series,
