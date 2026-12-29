@@ -19,7 +19,9 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as PlatformError from "effect/PlatformError";
 import * as ServerConfig from "../../config.ts";
+import { MAX_RETAINED_DELIVERED_JOBS, makeBackgroundJobIndex } from "./BackgroundJobIndex.ts";
 import { BackgroundJobPendingWork } from "./BackgroundJobPendingWork.ts";
 import {
   BackgroundJobNotFoundError,
@@ -1183,4 +1185,259 @@ it.effect(
         }).pipe(Effect.provide(makeTestLayer(dir, scope)));
       }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
     ),
+);
+
+it.effect(
+  "caps retained delivered job directories, expires foreground logs after 24h, and prunes stale orphan dirs",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const store = makeBackgroundJobStore({ stateDir, fileSystem: fs, path });
+        const threadId = ThreadId.make("thread-bg-cap");
+        const baseMs = 10 * 86_400_000;
+        yield* TestClock.setTime(baseMs);
+
+        const idx = makeBackgroundJobIndex({ maxRetainedDelivered: 2 });
+        const isoAt = (offsetMs: number) =>
+          DateTime.formatIso(DateTime.makeUnsafe(baseMs + offsetMs));
+        idx.upsert({
+          id: "job_pending",
+          threadId,
+          command: "sleep 10",
+          cwd: dir,
+          startedAt: isoAt(-3_600_000),
+        });
+        idx.upsert({
+          id: "job_fg_old",
+          threadId,
+          command: "cat big",
+          cwd: dir,
+          foregroundLog: true,
+          startedAt: isoAt(-600_000),
+          finishedAt: isoAt(-600_000),
+          deliveredAt: isoAt(-600_000),
+        });
+        idx.upsert({
+          id: "job_bg_recent",
+          threadId,
+          command: "echo bg",
+          cwd: dir,
+          startedAt: isoAt(-3_600_000),
+          finishedAt: isoAt(-3_600_000),
+          deliveredAt: isoAt(-3_600_000),
+        });
+        const overflow = idx.upsert({
+          id: "job_fg_new",
+          threadId,
+          command: "cat big2",
+          cwd: dir,
+          foregroundLog: true,
+          startedAt: isoAt(-60_000),
+          finishedAt: isoAt(-60_000),
+          deliveredAt: isoAt(-60_000),
+        });
+        expect(overflow.overflowed).toBe(true);
+        expect(idx.collectExpired(baseMs)).toEqual(["job_fg_old"]);
+
+        const fgExpiredIso = isoAt(-25 * 3_600_000);
+        const bgKeptIso = isoAt(-25 * 3_600_000);
+        const orphanDir = store.jobPaths("job_orphan")!.dir;
+        yield* fs.makeDirectory(orphanDir, { recursive: true });
+
+        const totalSeeded = MAX_RETAINED_DELIVERED_JOBS + 5;
+        yield* Effect.forEach(
+          [
+            {
+              id: "job_fg_expired",
+              foregroundLog: true,
+              deliveredAt: fgExpiredIso,
+            },
+            {
+              id: "job_bg_25h",
+              foregroundLog: false,
+              deliveredAt: bgKeptIso,
+            },
+            ...Array.from({ length: totalSeeded }, (_, i) => ({
+              id: `job_cap_${String(i).padStart(4, "0")}`,
+              foregroundLog: true,
+              deliveredAt: isoAt(-(totalSeeded - i) * 1_000),
+            })),
+          ],
+          (entry) =>
+            Effect.gen(function* () {
+              const paths = store.jobPaths(entry.id)!;
+              yield* fs.makeDirectory(paths.dir, { recursive: true });
+              yield* store.writeRecord({
+                id: entry.id,
+                threadId,
+                command: "true",
+                cwd: dir,
+                ...(entry.foregroundLog ? { foregroundLog: true } : {}),
+                startedAt: entry.deliveredAt,
+                exitCode: 0,
+                finishedAt: entry.deliveredAt,
+                deliveredAt: entry.deliveredAt,
+              });
+            }),
+          { concurrency: 32, discard: true },
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* BackgroundJobService;
+          expect(yield* fs.exists(store.jobPaths("job_fg_expired")!.dir)).toBe(false);
+          expect(yield* fs.exists(store.jobPaths("job_bg_25h")!.dir)).toBe(true);
+          expect(yield* fs.exists(store.jobPaths("job_cap_0000")!.dir)).toBe(false);
+          expect(yield* fs.exists(store.jobPaths("job_cap_0005")!.dir)).toBe(false);
+          expect(yield* fs.exists(store.jobPaths("job_cap_0006")!.dir)).toBe(true);
+          expect(yield* fs.exists(orphanDir)).toBe(true);
+
+          const remaining = yield* store.listIds();
+          expect(remaining.length).toBe(MAX_RETAINED_DELIVERED_JOBS + 1);
+
+          yield* TestClock.adjust("1 hour");
+          yield* service.inspectPending();
+          expect(yield* fs.exists(orphanDir)).toBe(false);
+        }).pipe(Effect.provide(makeTestLayer(dir)));
+      }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+    ),
+);
+
+it.effect("retries disk-scan pruning when initial removal of an expired job directory fails", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const store = makeBackgroundJobStore({ stateDir, fileSystem: fs, path });
+      const threadId = ThreadId.make("thread-bg-remove-retry");
+      const baseMs = 10 * 86_400_000;
+      yield* TestClock.setTime(baseMs);
+
+      const oldIso = DateTime.formatIso(DateTime.makeUnsafe(baseMs - 8 * 86_400_000));
+      const paths = store.jobPaths("job_remove_retry")!;
+      yield* fs.makeDirectory(paths.dir, { recursive: true });
+      yield* store.writeRecord({
+        id: "job_remove_retry",
+        threadId,
+        command: "true",
+        cwd: dir,
+        startedAt: oldIso,
+        exitCode: 0,
+        finishedAt: oldIso,
+        deliveredAt: oldIso,
+      });
+
+      let removeAttempts = 0;
+      const flakyLayer = backgroundJobServiceLayer.pipe(
+        Layer.updateService(FileSystem.FileSystem, (fileSystem) => ({
+          ...fileSystem,
+          remove: (target, options) => {
+            if (target === paths.dir && removeAttempts === 0) {
+              removeAttempts += 1;
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "Busy",
+                  module: "FileSystem",
+                  method: "remove",
+                  pathOrDescriptor: target,
+                }),
+              );
+            }
+            if (target === paths.dir) removeAttempts += 1;
+            return fileSystem.remove(target, options);
+          },
+        })),
+        Layer.provide(ServerConfig.layerTest(dir, dir)),
+        Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BackgroundJobService;
+        expect(removeAttempts).toBe(1);
+        expect(yield* fs.exists(paths.dir)).toBe(true);
+
+        yield* TestClock.adjust("1 hour");
+        yield* service.inspectPending();
+        expect(removeAttempts).toBe(2);
+        expect(yield* fs.exists(paths.dir)).toBe(false);
+      }).pipe(Effect.provide(flakyLayer));
+    }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+  ),
+);
+
+it.live("concurrent disk scan during spawn does not mark a newly published job missing", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-bg-spawn-race");
+      const logCreated = yield* Deferred.make<void>();
+      const releasePublish = yield* Deferred.make<void>();
+      let triggered = false;
+
+      const racingLayer = backgroundJobServiceLayer.pipe(
+        Layer.updateService(FileSystem.FileSystem, (fileSystem) => ({
+          ...fileSystem,
+          writeFileString: (target, data, options) => {
+            if (!triggered && target.endsWith(`/${JOB_LOG_FILE}`)) {
+              triggered = true;
+              return fileSystem.writeFileString(target, data, options).pipe(
+                Effect.tap(() => Deferred.succeed(logCreated, undefined)),
+                Effect.tap(() => Deferred.await(releasePublish)),
+              );
+            }
+            return fileSystem.writeFileString(target, data, options);
+          },
+          readFileString: (target, options) => {
+            if (target.endsWith("/job.json")) {
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "readFileString",
+                  pathOrDescriptor: target,
+                }),
+              );
+            }
+            return fileSystem.readFileString(target, options);
+          },
+        })),
+        Layer.provide(ServerConfig.layerTest(dir, dir)),
+        Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+
+      yield* Effect.gen(function* () {
+        const jobs = yield* BackgroundJobService;
+        const pendingWork = yield* BackgroundJobPendingWork;
+
+        const starting = yield* Effect.forkChild(
+          jobs.start({
+            caller,
+            threadId,
+            cwd: dir,
+            name: "raced-job",
+            command: "sleep 30",
+          }),
+        );
+        yield* Deferred.await(logCreated);
+        yield* jobs.inspectPending();
+        yield* Deferred.succeed(releasePublish, undefined);
+
+        const started = yield* Fiber.join(starting);
+        expect(pendingWork.forThread(threadId)).toEqual([
+          {
+            taskId: `background-job:${started.id}`,
+            kind: "command",
+            awaited: true,
+            description: "raced-job",
+          },
+        ]);
+        expect(yield* jobs.isPending(started.id)).toBe(true);
+        yield* jobs.stop({ threadId, id: started.id });
+      }).pipe(Effect.provide(racingLayer));
+    }),
+  ),
 );
