@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
 import {
+  buildBudgetLimitsPanelView,
   buildProviderLimitsPanelView,
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
   partitionProviderLimitWindows,
@@ -513,5 +514,38 @@ describe("selectQuotaForecast", () => {
     const partitioned = partitionProviderLimitWindows(pool, "3p");
     expect(partitioned.primary.map((w) => w.id)).toEqual(["3p-weekly"]);
     expect(partitioned.secondary.map((w) => w.id)).toEqual(["gemini-weekly"]);
+  });
+
+  it("builds budget limit panel views with usable headline, reset copy, stale notice, and error fallback", () => {
+    const envId = EnvironmentId.make("env-1");
+    const presentations = new Map([[envId, makePresentation("Local")]]);
+    const budget: QuotaForecastBudgetSnapshot = {
+      ...makeBudget("gcp", "GCP Billing"),
+      accounts: [{ id: "a1", label: "GCP Main", active: true, spent: 24, cap: 130, reserve: 30 }],
+      points: [{ ts: (NOW_MS - 36 * 3_600_000) / 1000, spent: 24 }],
+    };
+    const panel = buildBudgetLimitsPanelView(
+      presentations,
+      { environmentId: envId, budget },
+      new Set(),
+      NOW_MS,
+    );
+    expect(panel.headlineValue).toBe("$76");
+    expect(panel.headlineUnit).toBe("usable");
+    expect(panel.reserveSummary).toBe("$106 balance · $30 reserve");
+    expect(panel.takeaway).toMatch(/^Lasts until .+ reset$/);
+    expect(panel.staleUpdatedText).toMatch(/^Updated /);
+
+    const errored = buildBudgetLimitsPanelView(
+      presentations,
+      {
+        environmentId: envId,
+        budget: { ...makeBudget("gcp", "GCP"), accounts: [], error: "BigQuery timeout" },
+      },
+      new Set(),
+      NOW_MS,
+    );
+    expect(errored.view).toBeNull();
+    expect(errored.error).toBe("BigQuery timeout");
   });
 });

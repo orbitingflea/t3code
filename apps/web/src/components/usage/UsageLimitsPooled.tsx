@@ -852,6 +852,8 @@ export function UsageLimitsPooled({
   presentations,
   now,
   renderPool,
+  afterPools,
+  hasExtraContent = false,
 }: {
   readonly presentations: LimitPresentations;
   readonly now: number;
@@ -860,6 +862,8 @@ export function UsageLimitsPooled({
     links: readonly ExternalUsageLink[],
     defaultSection: ReactNode,
   ) => ReactNode;
+  readonly afterPools?: ReactNode;
+  readonly hasExtraContent?: boolean;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
@@ -876,6 +880,7 @@ export function UsageLimitsPooled({
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
+      !hasExtraContent &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
@@ -908,6 +913,7 @@ export function UsageLimitsPooled({
           ) : null
         }
       </Popover>
+      {afterPools}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

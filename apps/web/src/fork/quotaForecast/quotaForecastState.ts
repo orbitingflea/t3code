@@ -19,6 +19,7 @@ const queries = createQuotaForecastQueries(
 
 export const quotaForecastHistoryAtom = queries.historyAtom;
 export const quotaForecastBudgetsAtom = queries.environmentBudgetsAtom;
+export const quotaGlobalResetsAtom = queries.globalResetsAtom;
 
 export function useQuotaForecastHistory(
   environmentId: EnvironmentId | null,

@@ -1,9 +1,11 @@
 import {
+  buildBudgetLimitsPanelView,
   buildProviderLimitsPanelView,
   connectedServerEnvironments,
   FORECAST_PROVIDERS,
   partitionProviderLimitWindows,
   selectProviderLimitsQuery,
+  type BudgetLimitsPanelView,
   type ForecastTone,
   type QuotaForecastPreferences,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
@@ -41,10 +43,13 @@ import {
   useQuotaForecastPreferences,
 } from "./quotaForecastPreferences";
 import {
+  useQuotaForecastBudgets,
   useQuotaForecastHistory,
   useQuotaGlobalResets,
   useRefreshQuotaForecastHistory,
 } from "./quotaForecastState";
+
+const BUDGET_COLOR = "#3ba982";
 
 const PROVIDER_COLORS: Record<QuotaForecastProvider, string> = {
   claude: "light-dark(#c45a37,#fa9079)",
@@ -302,12 +307,130 @@ function ProviderLimitsCard({
   );
 }
 
+function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) {
+  const [expanded, setExpanded] = useState(false);
+  const { view } = panel;
+
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border/70 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 className="text-sm font-medium text-foreground">{panel.label}</h2>
+          {panel.periodLabel ? (
+            <span className="text-xs text-muted-foreground">{panel.periodLabel}</span>
+          ) : null}
+        </div>
+        {view && view.accounts.length > 0 ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((current) => !current)}
+          >
+            Details
+            {expanded ? (
+              <ChevronUpIcon className="size-3.5" aria-hidden />
+            ) : (
+              <ChevronDownIcon className="size-3.5" aria-hidden />
+            )}
+          </Button>
+        ) : null}
+      </div>
+
+      {view ? (
+        <>
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <span className="flex items-baseline gap-1.5">
+              <span className="text-3xl font-semibold tracking-tight text-foreground tabular-nums">
+                {panel.headlineValue}
+              </span>
+              <span className="text-sm text-muted-foreground">{panel.headlineUnit}</span>
+            </span>
+            <span
+              className={cn("text-sm font-medium tabular-nums", TONE_CLASS[panel.takeawayTone])}
+            >
+              {panel.takeaway}
+            </span>
+            {panel.nextResetText ? (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {panel.nextResetText}
+              </span>
+            ) : null}
+            {panel.staleUpdatedText ? (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {panel.staleUpdatedText}
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-muted-foreground tabular-nums">{panel.reserveSummary}</p>
+          {view.warning ? (
+            <p className="text-xs font-medium text-warning-foreground">{view.warning}</p>
+          ) : null}
+          <QuotaForecastChart view={view} color={BUDGET_COLOR} compact />
+          {view.note ? (
+            <p className={cn("text-xs", TONE_CLASS[view.note.tone])}>{view.note.text}</p>
+          ) : null}
+          {expanded ? (
+            <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3">
+              <p className="text-xs text-muted-foreground tabular-nums">{panel.burnSummary}</p>
+              {view.accounts.map((account) => (
+                <div key={account.id} className="flex flex-col gap-1">
+                  <div className="flex items-baseline gap-2 text-xs">
+                    <span className="truncate font-medium text-foreground">
+                      {account.label}
+                      {account.active ? " · Active" : ""}
+                    </span>
+                    <span
+                      className={cn(
+                        "ms-auto shrink-0 font-semibold tabular-nums",
+                        TONE_CLASS[account.tone],
+                      )}
+                    >
+                      {account.remaining}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      {account.status}
+                    </span>
+                  </div>
+                  {account.detail ? (
+                    <span className="text-2xs text-muted-foreground tabular-nums">
+                      {account.detail}
+                    </span>
+                  ) : null}
+                  <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, account.remainingPct))}%`,
+                        backgroundColor:
+                          account.tone === "warning" ? "var(--warning-foreground)" : BUDGET_COLOR,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : panel.error ? (
+        <p className="text-xs text-warning-foreground">{panel.error}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          No {panel.label} monthly budget accounts reported yet.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function MergedUsageLimits({
   presentations,
+  selectedEnvironmentIds = null,
   now: refreshedAt,
   refreshRef,
 }: {
   readonly presentations: Presentations;
+  readonly selectedEnvironmentIds?: ReadonlySet<EnvironmentId> | null | undefined;
   readonly now: number;
   readonly refreshRef?: Ref<() => void> | undefined;
 }) {
@@ -315,6 +438,7 @@ export function MergedUsageLimits({
   const nowMs = Math.max(refreshedAt, openedAt, Date.parse(`${useNowMinute()}:00Z`));
   const preferences = useQuotaForecastPreferences();
   const refreshHistory = useRefreshQuotaForecastHistory();
+  const { budgets, refreshBudgets } = useQuotaForecastBudgets(selectedEnvironmentIds);
 
   const accounts = collectLimitAccounts(presentations);
   const hasGlobalResetProvider = accounts.some(
@@ -328,9 +452,20 @@ export function MergedUsageLimits({
     preferences.globalResetsEnabled && hasGlobalResetProvider,
   );
 
+  const duplicateBudgetLabels = new Set(
+    budgets.budgets
+      .map((entry) => entry.budget.label)
+      .filter((label, index, labels) => labels.indexOf(label) !== index),
+  );
+  const budgetPanels = budgets.budgets.map((entry) =>
+    buildBudgetLimitsPanelView(presentations, entry, duplicateBudgetLabels, nowMs),
+  );
+  const showBudgetSkeleton = budgets.loading && budgetPanels.length === 0;
+
   useImperativeHandle(refreshRef, () => () => {
     setOpenedAt(Date.now());
     for (const envId of resetsEnvIds) refreshHistory(envId);
+    refreshBudgets();
     refreshGlobalResets();
   });
 
@@ -338,6 +473,16 @@ export function MergedUsageLimits({
     <UsageLimitsPooled
       presentations={presentations}
       now={nowMs}
+      hasExtraContent={showBudgetSkeleton || budgetPanels.length > 0}
+      afterPools={
+        showBudgetSkeleton ? (
+          <div role="status" aria-label="Loading monthly budget forecast">
+            <Skeleton shape="card" className="h-44 w-full sm:h-48" />
+          </div>
+        ) : (
+          budgetPanels.map((panel) => <BudgetLimitsCard key={panel.key} panel={panel} />)
+        )
+      }
       renderPool={(pool, links, defaultSection) => {
         const providerId = providerIdForDriver(pool.driver);
         if (!providerId) return defaultSection;

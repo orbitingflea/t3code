@@ -452,5 +452,12 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <MergedUsageLimits presentations={selected} now={now} refreshRef={refreshRef} />;
+  return (
+    <MergedUsageLimits
+      presentations={selected}
+      selectedEnvironmentIds={selectedEnvironmentIds}
+      now={now}
+      refreshRef={refreshRef}
+    />
+  );
 }
