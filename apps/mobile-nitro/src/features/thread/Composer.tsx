@@ -1533,6 +1533,10 @@ export const Composer = memo(function Composer(props: {
       if (failure === undefined) return;
       if (failure === null) {
         release();
+        if (latestDraftKey.current !== null && latestDraftKey.current !== draftKey) {
+          setHandingOff(false);
+          return false;
+        }
         return true;
       }
       setHandingOff(false);

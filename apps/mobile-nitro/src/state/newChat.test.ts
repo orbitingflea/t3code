@@ -148,7 +148,9 @@ vi.mock("./threads.ts", () => ({
         ? Atom.make({})
         : threadId === "picked"
           ? Atom.make({ modelSelection: lastUsed })
-          : threadId === "migrated"
+          : threadId === "migrated" ||
+              threadId === "thread-unsent-restore" ||
+              threadId === "thread-share-migrate"
             ? settingsAtomFor(`${environmentId}:${threadId}`)
             : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
@@ -166,6 +168,7 @@ import {
   newChatDraftAtom,
   newChatPickerPopTarget,
   newChatSent,
+  openUnsentNewChat,
   pendingTasksAtom,
   resetNewChat,
   retargetNewChatDraft,
@@ -612,7 +615,7 @@ it("retargetNewChatDraft allocates a fresh threadId when returning to a machine 
   expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
 });
 
-it("newChatPickerPopTarget identifies New Chat pickers stacked above NewChat without popping other screens", () => {
+it("newChatPickerPopTarget identifies leading New Chat pickers stacked above NewChat", () => {
   expect(
     newChatPickerPopTarget(
       [
@@ -623,7 +626,19 @@ it("newChatPickerPopTarget identifies New Chat pickers stacked above NewChat wit
       ],
       "new-chat",
     ),
-  ).toEqual({ count: 2, topKey: "picker-2" });
+  ).toEqual({ count: 2, topKey: "picker-2", coversTop: true });
+
+  expect(
+    newChatPickerPopTarget(
+      [
+        { key: "sidebar", name: "Home" },
+        { key: "new-chat", name: "NewChat" },
+        { key: "picker-1", name: "NewChatProject" },
+        { key: "add-1", name: "AddProject" },
+      ],
+      "new-chat",
+    ),
+  ).toEqual({ count: 1, topKey: "picker-1", coversTop: false });
 
   expect(
     newChatPickerPopTarget(
@@ -645,4 +660,105 @@ it("newChatPickerPopTarget identifies New Chat pickers stacked above NewChat wit
       "new-chat",
     ),
   ).toBeNull();
+});
+
+it("openUnsentNewChat restores persisted model and permission mode when live settings were cleared", () => {
+  const envA = EnvironmentId.make("env-unsent-restore");
+  const projA = ProjectId.make("proj-unsent-restore");
+  const threadId = ThreadId.make("thread-unsent-restore");
+  const target = {
+    threadId,
+    environmentId: envA,
+    projectId: projA,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  drafts.setNewChatTarget(target, {
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+    attachments: [photo],
+  });
+  appAtomRegistry.set(settingsAtomFor(`${envA}:${threadId}`), {});
+
+  openUnsentNewChat(target);
+
+  expect(appAtomRegistry.get(newChatDraftAtom)).toBe(target);
+  expect(appAtomRegistry.get(settingsAtomFor(`${envA}:${threadId}`))).toEqual({
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
+});
+
+it("selectNewChatProject migrates shared content and empty-draft permission choices across machines", () => {
+  const envA = EnvironmentId.make("env-share-a");
+  const envB = EnvironmentId.make("env-share-b");
+  const envC = EnvironmentId.make("env-share-c");
+  const projC = ProjectId.make("proj-share-c");
+  const threadId = ThreadId.make("thread-share-migrate");
+  saved.config = {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [
+          { slug: "fable", name: "Fable", isCustom: false, isDefault: true, capabilities: null },
+        ],
+      },
+    ],
+  };
+  // User chose approval-required before typing, switched to envB (no projects), then received a share on envB.
+  appAtomRegistry.set(settingsAtomFor(`${envA}:${threadId}`), {
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
+  appAtomRegistry.set(newChatDraftAtom, {
+    threadId,
+    environmentId: envB,
+    contentEnvironmentId: envA,
+    projectId: null,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  });
+  drafts.setComposerDraftText(`${envB}:${threadId}`, "Shared text");
+  saved.attachmentsByKey.set(`${envB}:${threadId}`, [photo]);
+
+  selectNewChatProject(envC, projC);
+
+  expect(appAtomRegistry.get(settingsAtomFor(`${envC}:${threadId}`))).toEqual({
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
+  expect(appAtomRegistry.get(settingsAtomFor(`${envA}:${threadId}`))).toEqual({});
+  expect(drafts.readComposerDraft(`${envC}:${threadId}`)).toMatchObject({
+    text: "Shared text",
+    newChat: { environmentId: envC, projectId: projC },
+  });
+  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
+
+  // Even without contentEnvironmentId, selecting a project on another machine migrates shared content.
+  const threadId2 = ThreadId.make("thread-share-direct");
+  appAtomRegistry.set(newChatDraftAtom, {
+    threadId: threadId2,
+    environmentId: envB,
+    projectId: null,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  });
+  drafts.setComposerDraftText(`${envB}:${threadId2}`, "Direct share");
+  saved.attachmentsByKey.set(`${envB}:${threadId2}`, [photo]);
+
+  selectNewChatProject(envC, projC);
+
+  expect(drafts.readComposerDraft(`${envC}:${threadId2}`).text).toBe("Direct share");
+  expect(drafts.readComposerDraft(`${envB}:${threadId2}`).text).toBe("");
 });

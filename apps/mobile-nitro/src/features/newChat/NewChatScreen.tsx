@@ -182,6 +182,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   }, [navigation]);
   const context = useNewChatContext(draft);
   const {
+    targets,
     target,
     environmentId,
     projects,
@@ -359,9 +360,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const listAsUnsent = () => {
     if (persistedTarget === null) return;
     const key = `${persistedTarget.environmentId}:${persistedTarget.threadId}`;
-    const currentSettings = appAtomRegistry.get(composerSettingsAtom(persistedTarget));
+    const settingsAtom = composerSettingsAtom(persistedTarget);
+    const currentSettings = appAtomRegistry.get(settingsAtom);
+    const picks = Object.keys(currentSettings).length > 0 ? currentSettings : settings;
+    if (Object.keys(currentSettings).length === 0 && Object.keys(picks).length > 0) {
+      appAtomRegistry.set(settingsAtom, picks);
+    }
     setNewChatTarget(persistedTarget, {
-      ...(Object.keys(currentSettings).length > 0 ? currentSettings : settings),
+      ...picks,
       attachments: readDraftAttachments(key),
     });
   };
@@ -414,7 +420,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       if (!shown) {
         setSubmitting(false);
       } else if (result.queued || environmentId === null) {
-        if (navigation.isFocused() || pickersAbove !== null) {
+        if (navigation.isFocused() || pickersAbove?.coversTop === true) {
           if (pickersAbove !== null) {
             navigation.dispatch({
               ...StackActions.pop(pickersAbove.count),
@@ -642,53 +648,40 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             {m(msg("Connect an environment in Settings to start a thread."))}
           </Text>
         ) : project === null ? (
-          projects.length > 0 ? (
-            <View layout={{ alignItems: "center", gap: 16 }}>
-              <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
-                {m(msg("Choose a project to start a new thread."))}
-              </Text>
-              <View layout={{ flexDirection: "row", gap: 10 }}>
+          <View layout={{ alignItems: "center", gap: 16 }}>
+            <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
+              {projects.length > 0
+                ? m(msg("Choose a project to start a new thread."))
+                : m(msg`${{ environment: target.label }} has no projects yet.`)}
+            </Text>
+            <View layout={{ flexDirection: "row", gap: 10 }}>
+              {projects.length > 0 ? (
                 <Button
                   label={m(msg("Choose project"))}
                   icon="folder"
                   tone="primary"
                   onPress={chooseProject}
                 />
-                {scratchOffered ? (
-                  <Button
-                    label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
-                    icon="text.bubble"
-                    tone="secondary"
-                    disabled={!scratchReady || openingScratch}
-                    onPress={() => void selectScratch()}
-                  />
-                ) : null}
-              </View>
-            </View>
-          ) : (
-            <View layout={{ alignItems: "center", gap: 16 }}>
-              <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
-                {m(msg`${{ environment: target.label }} has no projects yet.`)}
-              </Text>
-              <View layout={{ flexDirection: "row", gap: 10 }}>
+              ) : (
                 <Button
                   label={m(msg("Add project"))}
                   icon="plus"
                   tone="primary"
                   onPress={addProject}
                 />
-                {scratchOffered ? (
-                  <Button
-                    label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
-                    icon="text.bubble"
-                    tone="secondary"
-                    disabled={!scratchReady || openingScratch}
-                    onPress={() => void selectScratch()}
-                  />
-                ) : null}
-              </View>
+              )}
+              {scratchOffered ? (
+                <Button
+                  label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
+                  icon="text.bubble"
+                  tone="secondary"
+                  disabled={!scratchReady || openingScratch}
+                  onPress={() => void selectScratch()}
+                />
+              ) : null}
             </View>
-          )
+            {targets.length > 1 ? environmentControl : null}
+          </View>
         ) : editing ? null : isScratchDraft ? (
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text {...headingText}>{m(msg("What should we work on?"))}</Text>
