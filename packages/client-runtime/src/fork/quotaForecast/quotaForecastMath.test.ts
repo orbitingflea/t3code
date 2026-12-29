@@ -877,6 +877,19 @@ describe("quotaForecastMath", () => {
           truncated: false,
           points: [
             {
+              ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+              accounts: [
+                {
+                  id: "pro-ok",
+                  provider: "codex",
+                  health: "healthy",
+                  disabled: false,
+                  windows: { sevenDay: { usedFraction: 0.25 } },
+                  families: {},
+                },
+              ],
+            },
+            {
               ts: NOW_MS / 1000,
               accounts: [
                 {
@@ -897,6 +910,19 @@ describe("quotaForecastMath", () => {
           truncated: false,
           points: [
             {
+              ts: (NOW_MS - HOUR_MS) / 1000,
+              accounts: [
+                {
+                  id: "dup-acct",
+                  provider: "codex",
+                  health: "healthy",
+                  disabled: false,
+                  windows: { sevenDay: { usedFraction: 0.1 } },
+                  families: {},
+                },
+              ],
+            },
+            {
               ts: NOW_MS / 1000,
               accounts: [
                 {
@@ -914,9 +940,10 @@ describe("quotaForecastMath", () => {
       ],
       canonicalIdFor,
     );
-    expect(merged[0]?.accounts).toHaveLength(1);
-    expect(merged[0]?.accounts[0]?.id).toBe("codex:shared@example.com:ws-1");
-    expect(merged[0]?.accounts[0]?.health).toBe("healthy");
+    expect(merged.map((pt) => pt.ts)).toEqual([(NOW_MS - 2 * HOUR_MS) / 1000, NOW_MS / 1000]);
+    expect(merged[1]?.accounts).toHaveLength(1);
+    expect(merged[1]?.accounts[0]?.id).toBe("codex:shared@example.com:ws-1");
+    expect(merged[1]?.accounts[0]?.health).toBe("healthy");
 
     const unavailableWeights = collectHistoryWeights(sources, "sevenDay");
     expect(unavailableWeights.get("codex:shared@example.com:ws-1")).toBe(20);

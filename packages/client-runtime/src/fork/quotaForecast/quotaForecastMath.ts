@@ -316,22 +316,41 @@ export function mergeHistoryPoints(
   sources: ReadonlyArray<QuotaForecastHistorySource & { readonly scopeKey?: string }>,
   canonicalIdFor?: (scopedAccountId: string) => string,
 ): ReadonlyArray<QuotaForecastHistoryPoint> {
+  const ownerByKey = new Map<string, { readonly sourceIndex: number; readonly healthy: boolean }>();
+  for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
+    const source = sources[sourceIndex]!;
+    const prefix = source.scopeKey ?? source.sourceId;
+    for (const point of source.points) {
+      if (!Number.isFinite(point.ts)) continue;
+      for (const acct of point.accounts) {
+        const scopedKey = `${prefix}:${acct.id}`;
+        const key = canonicalIdFor ? canonicalIdFor(scopedKey) : scopedKey;
+        const healthy = isHealthyHistoryAccount(acct);
+        const owner = ownerByKey.get(key);
+        if (!owner || (healthy && !owner.healthy)) {
+          ownerByKey.set(key, { sourceIndex, healthy });
+        }
+      }
+    }
+  }
   const byTs = new Map<number, Map<string, QuotaForecastHistoryPoint["accounts"][number]>>();
-  for (const source of sources) {
+  for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
+    const source = sources[sourceIndex]!;
     const prefix = source.scopeKey ?? source.sourceId;
     for (const point of source.points) {
       if (!Number.isFinite(point.ts)) continue;
       const bucketTs = Math.round(point.ts);
       const accountsMap = byTs.get(bucketTs) ?? new Map();
-      byTs.set(bucketTs, accountsMap);
       for (const acct of point.accounts) {
         const scopedKey = `${prefix}:${acct.id}`;
         const key = canonicalIdFor ? canonicalIdFor(scopedKey) : scopedKey;
+        if (ownerByKey.get(key)?.sourceIndex !== sourceIndex) continue;
         const existing = accountsMap.get(key);
         if (!existing || isHealthyHistoryAccount(acct) || !isHealthyHistoryAccount(existing)) {
           accountsMap.set(key, { ...acct, id: key });
         }
       }
+      if (accountsMap.size > 0) byTs.set(bucketTs, accountsMap);
     }
   }
   return [...byTs.entries()]
@@ -364,8 +383,10 @@ interface WeightCandidate {
   readonly driver: ServerProvider["driver"];
   plan: string | undefined;
   planAtMs: number;
+  planFromHealthy: boolean;
   quotaWeights: UsageLimitQuotaWeights | undefined;
   weightAtMs: number;
+  healthyAtMs: number;
   hasLiveWindow: boolean;
   hasUnavailableReport: boolean;
 }
@@ -398,16 +419,25 @@ export function collectHistoryWeights(
       driver: entry.driver,
       plan: undefined,
       planAtMs: Number.NEGATIVE_INFINITY,
+      planFromHealthy: false,
       quotaWeights: undefined,
       weightAtMs: Number.NEGATIVE_INFINITY,
+      healthyAtMs: Number.NEGATIVE_INFINITY,
       hasLiveWindow: false,
       hasUnavailableReport: false,
     };
     driverMap.set(entry.key, candidate);
     const atMs = parseIsoMs(entry.limits?.checkedAt) ?? Number.NEGATIVE_INFINITY;
-    if (entry.plan && atMs >= candidate.planAtMs) {
+    const isHealthy = Boolean(entry.limits && !entry.limits.unavailable);
+    if (
+      entry.plan &&
+      (isHealthy
+        ? !candidate.planFromHealthy || atMs >= candidate.planAtMs
+        : !candidate.planFromHealthy && atMs >= candidate.planAtMs)
+    ) {
       candidate.plan = entry.plan;
       candidate.planAtMs = atMs;
+      candidate.planFromHealthy = isHealthy;
     }
     const explicit = entry.quotaWeights?.[windowKind];
     if (
@@ -419,8 +449,14 @@ export function collectHistoryWeights(
       candidate.quotaWeights = { ...candidate.quotaWeights, [windowKind]: explicit };
       candidate.weightAtMs = atMs;
     }
-    if (usageLimitsHasWindow(entry.driver, entry.limits, windowKind, options?.family)) {
-      candidate.hasLiveWindow = true;
+    if (isHealthy && atMs >= candidate.healthyAtMs) {
+      candidate.healthyAtMs = atMs;
+      candidate.hasLiveWindow = usageLimitsHasWindow(
+        entry.driver,
+        entry.limits,
+        windowKind,
+        options?.family,
+      );
     }
     if (entry.limits?.unavailable) candidate.hasUnavailableReport = true;
   };
@@ -484,6 +520,22 @@ export function collectHistoryWeights(
         if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0) {
           weights.set(candidate.key, explicit);
         }
+      }
+    }
+    for (const key of historyKeys ?? []) {
+      if (!driverMap.has(key)) {
+        active.push({
+          key,
+          driver,
+          plan: undefined,
+          planAtMs: Number.NEGATIVE_INFINITY,
+          planFromHealthy: false,
+          quotaWeights: undefined,
+          weightAtMs: Number.NEGATIVE_INFINITY,
+          healthyAtMs: Number.NEGATIVE_INFINITY,
+          hasLiveWindow: false,
+          hasUnavailableReport: false,
+        });
       }
     }
     const resolved = resolvePoolWindowWeights(active, kind);
@@ -665,7 +717,6 @@ export function buildForecastSeries(input: {
     if (!Number.isFinite(tsMs) || tsMs < startMs || tsMs > nowMs + 60_000) continue;
     const sampleTsMs = Math.min(tsMs, nowMs);
     const map = new Map<string, HistoryAccountReading | null>();
-    let hasReading = false;
     for (const acct of point.accounts) {
       if (acct.provider !== provider) continue;
       if (!isHealthyHistoryAccount(acct)) {
@@ -686,25 +737,24 @@ export function buildForecastSeries(input: {
       };
       map.set(acct.id, reading);
       latest.set(acct.id, { tsMs: sampleTsMs, reading });
-      hasReading = true;
     }
     if (map.size > 0) {
       samples.push({ tsMs: sampleTsMs, accounts: map });
-    }
-    if (hasReading) {
       for (const [id, entry] of latest) {
         if (sampleTsMs - entry.tsMs > 6 * HOUR_MS) latest.delete(id);
       }
-      historyTimeline.push({
-        tsMs: sampleTsMs,
-        remaining: poolRemainingPct(
-          [...latest.values()].map(({ reading: { weight, usedFraction } }) => ({
-            weight,
-            remaining: 1 - usedFraction,
-          })),
-        ),
-        phase: "history",
-      });
+      if (latest.size > 0) {
+        historyTimeline.push({
+          tsMs: sampleTsMs,
+          remaining: poolRemainingPct(
+            [...latest.values()].map(({ reading: { weight, usedFraction } }) => ({
+              weight,
+              remaining: 1 - usedFraction,
+            })),
+          ),
+          phase: "history",
+        });
+      }
     }
   }
 
