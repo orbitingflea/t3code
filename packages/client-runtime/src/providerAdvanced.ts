@@ -1,9 +1,14 @@
+import {
+  COMPACT_IDLE_CHOICES,
+  type CompactIdleChoice,
+  compactIdleChoice,
+  compactIdleChoicePatch,
+} from "@t3tools/contracts/fork/compactIdleChoice";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   type BackgroundActivitySettings,
   globalIdleCompaction,
-  IDLE_COMPACTION_MODES,
-  type IdleCompactionMode,
+  idleCompactionPatch,
   readsIdleCompactionModes,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -16,6 +21,7 @@ import * as Duration from "effect/Duration";
 import { type M, mSource, msg, type Msg, part, plural } from "gt-i18n";
 
 import { idleCompactionModeLabel } from "./contractLabels.ts";
+import { COMPACT_WHEN_IDLE_LABEL } from "./fork/forkCopy.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import type { ChoiceTarget } from "./scopedChoice.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
@@ -167,17 +173,18 @@ export const statusCheckPatch = (settings: ServerSettings, seconds: number): Ser
 
 export function idleCompactionTargets(
   environments: ReadonlyArray<ProvidersEnvironment>,
-): ReadonlyArray<ChoiceTarget<ProvidersEnvironment, IdleCompactionMode>> {
+): ReadonlyArray<ChoiceTarget<ProvidersEnvironment, CompactIdleChoice>> {
   return environments.flatMap((environment) =>
     environment.config === null
       ? []
       : [
           {
             environment,
-            value: globalIdleCompaction(environment.config.settings),
+            value: compactIdleChoice(environment.config.settings),
             blocked:
               settingLock(environment, "idleCompaction", environment.canWriteSettings) ??
-              settingLock(environment, "compactIdleThreads", environment.canWriteSettings),
+              settingLock(environment, "compactIdleThreads", environment.canWriteSettings) ??
+              settingLock(environment, "compactWhenIdle", environment.canWriteSettings),
           },
         ],
   );
@@ -186,17 +193,27 @@ export function idleCompactionTargets(
 /** "Never" only where every environment can store it. */
 export function idleCompactionOptions(
   environments: ReadonlyArray<ProvidersEnvironment>,
-): ReadonlyArray<IdleCompactionMode> {
+): ReadonlyArray<CompactIdleChoice> {
   const { neverAvailable } = scopedIdleCompaction(
     environments.flatMap(({ config }) => (config === null ? [] : [config])),
   );
-  return IDLE_COMPACTION_MODES.flatMap(({ value }) =>
+  return COMPACT_IDLE_CHOICES.flatMap(({ value }) =>
     value === "off" && !neverAvailable ? [] : [value],
   );
 }
 
+export const idleCompactionChoicePatch = (
+  settings: ServerSettings,
+  choice: CompactIdleChoice,
+): ServerSettingsPatch => {
+  const { idleCompaction, compactWhenIdle } = compactIdleChoicePatch(choice);
+  return { ...idleCompactionPatch(settings, idleCompaction), compactWhenIdle };
+};
+
 /** The mode in few enough words for a phone's row; that one is in beta is said under the list. */
-export const idleCompactionShortLabel = (mode: IdleCompactionMode, resolve: M = mSource): string =>
-  mode === "beforeCacheExpires"
-    ? resolve(msg("Before cache expires"))
-    : idleCompactionModeLabel(mode, resolve);
+export const idleCompactionShortLabel = (mode: CompactIdleChoice, resolve: M = mSource): string =>
+  mode === "whenIdle"
+    ? COMPACT_WHEN_IDLE_LABEL
+    : mode === "beforeCacheExpires"
+      ? resolve(msg("Before cache expires"))
+      : idleCompactionModeLabel(mode, resolve);

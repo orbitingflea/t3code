@@ -1,5 +1,6 @@
 import {
   autoUpdateTargets,
+  idleCompactionChoicePatch,
   idleCompactionOptions,
   idleCompactionShortLabel,
   idleCompactionTargets,
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/provider-advanced";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { idleCompactionPatch, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -68,7 +69,7 @@ export function ProvidersAdvancedSection({
         options={idleCompactionOptions(online)}
         text={(mode) => idleCompactionShortLabel(mode, m)}
         write={(environment, mode) =>
-          update(environment, idleCompactionPatch(current(environment), mode))
+          update(environment, idleCompactionChoicePatch(current(environment), mode))
         }
       />
     </GroupedSection>
