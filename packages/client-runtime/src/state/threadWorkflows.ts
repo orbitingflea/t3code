@@ -10,7 +10,6 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadOutline, ThreadStructure } from "./models.ts";
 
 type Projection = ThreadStructure;
@@ -132,16 +131,6 @@ function resolveThreadProviderSession(
   );
 }
 
-export function threadSteersDuringCompaction(
-  projection: ProviderSessionSource | null | undefined,
-): boolean {
-  if (projection == null) return false;
-  return (
-    resolveThreadProviderSession(projection)?.capabilities.turns.activeSteeringDuringCompaction ===
-    true
-  );
-}
-
 function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {
   return (
     turns.supportsActiveSteering ||
@@ -173,8 +162,6 @@ export function runStopRequested(
 }
 
 interface ThreadSteerInput {
-  readonly compactCommandIsActive: boolean;
-  readonly compactionRunning: boolean;
   readonly activeRunId: Run["id"] | null | undefined;
 }
 
@@ -192,19 +179,10 @@ export function threadCanSteer(
   // A steer submitted before the session attaches can wait for its provider turn.
   if (turns && !supportsSteering(turns)) return false;
   const turnItems = projection?.turnItems;
-  if (
+  const stopRequested =
     input.stopRequested ??
-    (turnItems !== undefined && runStopRequested({ turnItems }, input.activeRunId))
-  ) {
-    return false;
-  }
-  return !compactionBlocksSteering({
-    compactCommandIsActive: input.compactCommandIsActive,
-    compactionRunning: input.compactionRunning,
-    steersDuringCompaction: turns?.activeSteeringDuringCompaction === true,
-    run: projection?.runs.find((run) => run.id === input.activeRunId),
-    messages: projection?.messages,
-  });
+    (turnItems !== undefined && runStopRequested({ turnItems }, input.activeRunId));
+  return !stopRequested;
 }
 
 export function threadSupportsProviderHandoff(

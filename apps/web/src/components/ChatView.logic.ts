@@ -1569,8 +1569,7 @@ export function planComposerTurn(input: {
   const shouldCreateWorktree =
     isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
   // A stale Claude session compacts before this message so the turn does not re-read the
-  // old history. The message queues behind the /compact run, since steering into it is
-  // rejected.
+  // old history. The server keeps the message behind the /compact run.
   const compactBeforeSend =
     !input.freshContext &&
     input.resumeCompactionTokens !== null &&
@@ -1597,9 +1596,7 @@ export function planComposerTurn(input: {
           (input.projectIsGitRepo === undefined && !input.isScratchProject ? undefined : null)),
     compactBeforeSend,
     turnDispatchMode:
-      compactBeforeSend || (input.sendQueuesBehindSetup && dispatchMode !== "steer")
-        ? ("queue" as const)
-        : dispatchMode,
+      input.sendQueuesBehindSetup && dispatchMode !== "steer" ? ("queue" as const) : dispatchMode,
     shouldQueueBehindActiveRun:
       compactBeforeSend ||
       input.sendQueuesBehindSetup ||

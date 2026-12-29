@@ -20,10 +20,7 @@ import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import {
-  runStopRequested,
-  threadSteersDuringCompaction,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -114,7 +111,6 @@ import {
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
-  compactionBlocksSteering,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -450,23 +446,16 @@ export function useThreadComposerState(input: {
     ) || runCompaction.commandActive;
   const compactionRunning = runCompaction.running;
   const isCompacting = compactCommandIsActive || compactionRunning;
-  const compactionBlocksSteer = compactionBlocksSteering({
-    compactCommandIsActive,
-    compactionRunning,
-    steersDuringCompaction: threadSteersDuringCompaction(selectedThreadProjection?.projection),
-    run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
-    messages: selectedThreadMessages,
-  });
-  const steerAwaitsStop = queueWorkflow?.canPromoteToSteer === true && !compactionBlocksSteer;
+  const canPromoteToSteer = queueWorkflow?.canPromoteToSteer === true;
   const selectStopRequested = useMemo(
     () => (structure: ThreadStructure | null) => runStopRequested(structure, activeRunId),
     [activeRunId],
   );
   const stopRequested = useThreadStructureValue(
-    steerAwaitsStop ? selectedThreadDetailRef : null,
+    canPromoteToSteer ? selectedThreadDetailRef : null,
     selectStopRequested,
   );
-  const canSteerActiveTurn = steerAwaitsStop && !stopRequested;
+  const canSteerActiveTurn = canPromoteToSteer && !stopRequested;
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
@@ -968,14 +957,6 @@ export function useThreadComposerState(input: {
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });
-    const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-      (status) => status === "preparing" || status === "starting",
-    );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
@@ -986,7 +967,7 @@ export function useThreadComposerState(input: {
     const compactBeforeSend =
       compactTokens !== null &&
       !freshContext &&
-      followUpDispatchMode === null &&
+      followUpAction === "auto" &&
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
@@ -1003,11 +984,8 @@ export function useThreadComposerState(input: {
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      ...(compactBeforeSend
-        ? { compactBeforeSend, dispatchMode: "queue" as const }
-        : followUpDispatchMode === null
-          ? {}
-          : { dispatchMode: followUpDispatchMode }),
+      ...(compactBeforeSend ? { compactBeforeSend } : {}),
+      dispatchMode: followUpAction,
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });

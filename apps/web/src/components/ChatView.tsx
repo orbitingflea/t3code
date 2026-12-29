@@ -1848,11 +1848,7 @@ export default function ChatView(props: ChatViewProps) {
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
     (compactionRunning || compactCommandIsActive);
-  const steerInput = {
-    compactCommandIsActive,
-    compactionRunning,
-    activeRunId: activeRuntime?.activeRunId,
-  };
+  const steerInput = { activeRunId: activeRuntime?.activeRunId };
   // Stop is read from the rows only for a run that could otherwise be steered.
   const steerableUnlessStopped =
     steerInput.activeRunId != null &&
