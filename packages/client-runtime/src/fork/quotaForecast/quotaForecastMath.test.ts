@@ -869,78 +869,80 @@ describe("quotaForecastMath", () => {
     ];
 
     const canonicalIdFor = createHistoryAccountCanonicalizer(undefined, sources);
-    const merged = mergeHistoryPoints(
-      [
+    const hubASource = {
+      sourceId: UsageLimitSourceId.make("hub-a"),
+      label: "Hub A",
+      truncated: false,
+      points: [
         {
-          sourceId: UsageLimitSourceId.make("hub-a"),
-          label: "Hub A",
-          truncated: false,
-          points: [
+          ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+          accounts: [
             {
-              ts: (NOW_MS - 2 * HOUR_MS) / 1000,
-              accounts: [
-                {
-                  id: "pro-ok",
-                  provider: "codex",
-                  health: "healthy",
-                  disabled: false,
-                  windows: { sevenDay: { usedFraction: 0.25 } },
-                  families: {},
-                },
-              ],
-            },
-            {
-              ts: NOW_MS / 1000,
-              accounts: [
-                {
-                  id: "pro-ok",
-                  provider: "codex",
-                  health: "healthy",
-                  disabled: false,
-                  windows: { sevenDay: { usedFraction: 0.25 } },
-                  families: {},
-                },
-              ],
+              id: "pro-ok",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.25 } },
+              families: {},
             },
           ],
         },
         {
-          sourceId: UsageLimitSourceId.make("hub-b"),
-          label: "Hub B",
-          truncated: false,
-          points: [
+          ts: NOW_MS / 1000,
+          accounts: [
             {
-              ts: (NOW_MS - HOUR_MS) / 1000,
-              accounts: [
-                {
-                  id: "dup-acct",
-                  provider: "codex",
-                  health: "healthy",
-                  disabled: false,
-                  windows: { sevenDay: { usedFraction: 0.1 } },
-                  families: {},
-                },
-              ],
-            },
-            {
-              ts: NOW_MS / 1000,
-              accounts: [
-                {
-                  id: "dup-acct",
-                  provider: "codex",
-                  health: "error",
-                  disabled: false,
-                  windows: {},
-                  families: {},
-                },
-              ],
+              id: "pro-ok",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.25 } },
+              families: {},
             },
           ],
         },
       ],
-      canonicalIdFor,
-    );
+    };
+    const hubBSource = {
+      sourceId: UsageLimitSourceId.make("hub-b"),
+      label: "Hub B",
+      truncated: false,
+      points: [
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "dup-acct",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.1 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            {
+              id: "dup-acct",
+              provider: "codex" as const,
+              health: "error",
+              disabled: false,
+              windows: {},
+              families: {},
+            },
+          ],
+        },
+      ],
+    };
+    const merged = mergeHistoryPoints([hubASource, hubBSource], canonicalIdFor, {
+      windowKind: "sevenDay",
+    });
+    const mergedReversed = mergeHistoryPoints([hubBSource, hubASource], canonicalIdFor, {
+      windowKind: "sevenDay",
+    });
     expect(merged.map((pt) => pt.ts)).toEqual([(NOW_MS - 2 * HOUR_MS) / 1000, NOW_MS / 1000]);
+    expect(mergedReversed.map((pt) => pt.ts)).toEqual(merged.map((pt) => pt.ts));
     expect(merged[1]?.accounts).toHaveLength(1);
     expect(merged[1]?.accounts[0]?.id).toBe("codex:shared@example.com:ws-1");
     expect(merged[1]?.accounts[0]?.health).toBe("healthy");

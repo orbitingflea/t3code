@@ -311,7 +311,10 @@ function buildPoolForecastSeries(input: {
     presentations,
     mergedHistory.weightSources,
   );
-  const historyPoints = mergeHistoryPoints(mergedHistory.sources, canonicalIdFor);
+  const historyPoints = mergeHistoryPoints(mergedHistory.sources, canonicalIdFor, {
+    windowKind,
+    family,
+  });
   return {
     windowDurationMs,
     series: buildForecastSeries({

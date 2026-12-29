@@ -315,23 +315,59 @@ const isHealthyHistoryAccount = (account: QuotaForecastHistoryPoint["accounts"][
 export function mergeHistoryPoints(
   sources: ReadonlyArray<QuotaForecastHistorySource & { readonly scopeKey?: string }>,
   canonicalIdFor?: (scopedAccountId: string) => string,
+  selection?: { readonly windowKind: ForecastWindowKind; readonly family?: string | undefined },
 ): ReadonlyArray<QuotaForecastHistoryPoint> {
-  const ownerByKey = new Map<string, { readonly sourceIndex: number; readonly healthy: boolean }>();
+  const statsByKey = new Map<
+    string,
+    Map<number, { usableCount: number; latestTs: number; anyHealthy: boolean }>
+  >();
   for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
     const source = sources[sourceIndex]!;
     const prefix = source.scopeKey ?? source.sourceId;
     for (const point of source.points) {
       if (!Number.isFinite(point.ts)) continue;
+      const bucketTs = Math.round(point.ts);
       for (const acct of point.accounts) {
         const scopedKey = `${prefix}:${acct.id}`;
         const key = canonicalIdFor ? canonicalIdFor(scopedKey) : scopedKey;
-        const healthy = isHealthyHistoryAccount(acct);
-        const owner = ownerByKey.get(key);
-        if (!owner || (healthy && !owner.healthy)) {
-          ownerByKey.set(key, { sourceIndex, healthy });
+        const perSource = statsByKey.get(key) ?? new Map();
+        statsByKey.set(key, perSource);
+        const stat = perSource.get(sourceIndex) ?? {
+          usableCount: 0,
+          latestTs: Number.NEGATIVE_INFINITY,
+          anyHealthy: false,
+        };
+        if (isHealthyHistoryAccount(acct)) {
+          stat.anyHealthy = true;
+          if (
+            !selection ||
+            historyWindowForAccount(acct, selection.windowKind, selection.family) !== undefined
+          ) {
+            stat.usableCount += 1;
+            if (bucketTs > stat.latestTs) stat.latestTs = bucketTs;
+          }
         }
+        perSource.set(sourceIndex, stat);
       }
     }
+  }
+  const ownerByKey = new Map<string, number>();
+  for (const [key, perSource] of statsByKey) {
+    let bestIndex = -1;
+    let best = { usableCount: -1, latestTs: Number.NEGATIVE_INFINITY, anyHealthy: false };
+    for (const [sourceIndex, stat] of perSource) {
+      if (
+        bestIndex === -1 ||
+        stat.usableCount > best.usableCount ||
+        (stat.usableCount === best.usableCount &&
+          (stat.latestTs > best.latestTs ||
+            (stat.latestTs === best.latestTs && stat.anyHealthy && !best.anyHealthy)))
+      ) {
+        bestIndex = sourceIndex;
+        best = stat;
+      }
+    }
+    if (bestIndex !== -1) ownerByKey.set(key, bestIndex);
   }
   const byTs = new Map<number, Map<string, QuotaForecastHistoryPoint["accounts"][number]>>();
   for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
@@ -344,7 +380,7 @@ export function mergeHistoryPoints(
       for (const acct of point.accounts) {
         const scopedKey = `${prefix}:${acct.id}`;
         const key = canonicalIdFor ? canonicalIdFor(scopedKey) : scopedKey;
-        if (ownerByKey.get(key)?.sourceIndex !== sourceIndex) continue;
+        if (ownerByKey.get(key) !== sourceIndex) continue;
         const existing = accountsMap.get(key);
         if (!existing || isHealthyHistoryAccount(acct) || !isHealthyHistoryAccount(existing)) {
           accountsMap.set(key, { ...acct, id: key });
