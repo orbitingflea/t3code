@@ -187,6 +187,7 @@ export function resolveUsageLimitsAfterProbe(input: {
   }
   if (!published) return probed;
   if (published.needsUsageAccess) {
+    if (probed?.unavailable?.reason === "probeFailed") return published;
     return probed &&
       !probed.needsUsageAccess &&
       Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)

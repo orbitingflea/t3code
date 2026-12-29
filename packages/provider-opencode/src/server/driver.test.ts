@@ -501,6 +501,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     ({ usageAccess }) =>
       Effect.gen(function* () {
         let goUsageReads = 0;
+        let failWorkspaceUsage = false;
         const usageStarted = yield* Deferred.make<void>();
         const server = HttpClient.make((request) => {
           if (request.url === "https://opencode.ai/zen/go/v1/usage") {
@@ -516,6 +517,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           }
           const path = new URL(request.url).pathname;
           if (path === "/api/experimental/usage/limits") {
+            if (failWorkspaceUsage) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("unavailable", { status: 500 })),
+              );
+            }
             const response = HttpClientResponse.fromWeb(
               request,
               Response.json({ location: { directory: "/work" }, data: null }),
@@ -573,6 +579,12 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         if (!usageAccess) {
           assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
           assert.strictEqual(goUsageReads, 0);
+          failWorkspaceUsage = true;
+          yield* TestClock.adjust("1 minute");
+          yield* instance.snapshot.refreshUsage!({ fresh: true });
+          const afterFailure = yield* instance.snapshot.getSnapshot;
+          assert.strictEqual(afterFailure.usageLimits?.needsUsageAccess, true);
+          assert.strictEqual(afterFailure.usageLimits?.unavailable, undefined);
           return;
         }
         assert.deepStrictEqual(
