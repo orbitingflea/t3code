@@ -83,7 +83,12 @@ function wrapBackend(provider: ForkCloudSpeechSynthesisProvider, backend: PcmSyn
       Effect.map((models): SpeechSynthesisCatalog => ({ ...backend.catalog, ...models })),
       Effect.catchTags({
         SpeechSynthesisError: (error) =>
-          Effect.succeed({ ...backend.catalog, models: [], error: error.message }),
+          Effect.succeed({
+            ...backend.catalog,
+            models: [],
+            error: error.message,
+            errorReason: error.reason,
+          }),
       }),
     ),
     stream: (input: SpeechSynthesisRequest) =>

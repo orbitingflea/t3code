@@ -108,49 +108,19 @@ export function selectServerDefaultSpeechSynthesis(input: {
     : null;
 }
 
-function readInheritedOverride(
+function inheritedOverridesFrom(
   settings: ReadAloudSettings,
-  provider: InheritedSpeechSynthesisProvider,
-): InheritedSpeechSynthesisOverride | undefined {
-  const entry = settings.inheritedOverrides?.[provider];
-  if (entry !== undefined) return entry;
-  if (settings.inheritedProvider === provider) {
-    return {
-      ...(provider !== "system" && settings.model.length > 0 ? { model: settings.model } : {}),
-      voice: settings.voice,
-    };
-  }
-  if (
-    provider === "system" &&
-    settings.inheritedProvider === undefined &&
-    settings.environmentId === null &&
-    settings.voice.length > 0
-  ) {
-    return { voice: settings.voice };
-  }
-  return undefined;
-}
-
-function collectInheritedOverrides(
-  stored: ReadAloudSettings,
 ): Partial<Record<InheritedSpeechSynthesisProvider, InheritedSpeechSynthesisOverride>> {
   const overrides: Partial<
     Record<InheritedSpeechSynthesisProvider, InheritedSpeechSynthesisOverride>
-  > = { ...stored.inheritedOverrides };
-  if (stored.inheritedProvider && overrides[stored.inheritedProvider] === undefined) {
-    overrides[stored.inheritedProvider] = {
-      ...(stored.inheritedProvider !== "system" && stored.model.length > 0
-        ? { model: stored.model }
+  > = { ...settings.inheritedOverrides };
+  if (settings.inheritedProvider && overrides[settings.inheritedProvider] === undefined) {
+    overrides[settings.inheritedProvider] = {
+      ...(settings.inheritedProvider !== "system" && settings.model.length > 0
+        ? { model: settings.model }
         : {}),
-      voice: stored.voice,
+      voice: settings.voice,
     };
-  } else if (
-    stored.inheritedProvider === undefined &&
-    stored.environmentId === null &&
-    stored.voice.length > 0 &&
-    overrides.system === undefined
-  ) {
-    overrides.system = { voice: stored.voice };
   }
   return overrides;
 }
@@ -168,7 +138,7 @@ export function resolveReadAloudSettings(input: {
     return settings;
   }
   const { config, environmentId } = serverDefault;
-  const override = readInheritedOverride(settings, config.provider);
+  const override = inheritedOverridesFrom(settings)[config.provider];
   if (config.provider === "system") {
     return {
       ...settings,
@@ -213,7 +183,7 @@ export function resolveSpokenCallSpeechSettings(input: {
   }
 
   if (serverDefault != null) {
-    const override = readInheritedOverride(settings, serverDefault.provider);
+    const override = inheritedOverridesFrom(settings)[serverDefault.provider];
     if (serverDefault.provider === "system") {
       return {
         ...settings,
@@ -236,13 +206,18 @@ export function resolveSpokenCallSpeechSettings(input: {
     };
   }
 
-  const systemOverride = readInheritedOverride(settings, "system");
+  const systemOverride = inheritedOverridesFrom(settings).system;
+  const reusableLocalVoice =
+    systemOverride?.voice ??
+    (settings.environmentId === null && settings.inheritedProvider === undefined
+      ? settings.voice
+      : "");
   return {
     ...settings,
     provider: "system",
     environmentId: null,
     model: "",
-    voice: systemOverride?.voice ?? "",
+    voice: reusableLocalVoice,
     speed,
     localSystemVoiceOnly: true,
   };
@@ -294,7 +269,7 @@ export function mergeReadAloudSettingsUpdate(
     effective.provider !== "off"
   ) {
     const provider = effective.provider;
-    const overrides = collectInheritedOverrides(stored);
+    const overrides = inheritedOverridesFrom(stored);
     const previous = overrides[provider];
     const nextModel =
       provider === "system"

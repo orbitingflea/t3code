@@ -516,5 +516,31 @@ describe("spokenCallSpeech", () => {
       provider: "google-chirp",
       voice: "Aoede",
     });
+
+    // Untagged legacy voices decoded from retired cloud providers do not override a server-configured system voice.
+    const retiredCloudStored = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "off" as const,
+      environmentId: null,
+      voice: "alloy",
+    };
+    const systemServerDefault = { provider: "system" as const, voice: LOCAL_EN.voiceURI };
+    expect(
+      resolveReadAloudSettings({
+        settings: retiredCloudStored,
+        serverDefault: { environmentId: envLocal, config: systemServerDefault },
+      }).voice,
+    ).toBe(LOCAL_EN.voiceURI);
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: retiredCloudStored,
+        boundEnvironmentId: envLocal,
+        serverDefault: systemServerDefault,
+      }),
+    ).toMatchObject({
+      provider: "system",
+      voice: LOCAL_EN.voiceURI,
+      localSystemVoiceOnly: true,
+    });
   });
 });

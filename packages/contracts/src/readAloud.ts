@@ -196,6 +196,19 @@ export const SpeechSynthesisPrepareRequest = Schema.Struct({
 export const SpeechSynthesisModelRequest = Schema.Struct({
   modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160)),
 });
+export const SpeechSynthesisErrorReason = Schema.Literals([
+  "missing-key",
+  "policy-blocked",
+  "key-changed",
+  "unreadable-key",
+  "rejected-key",
+  "rate-limit",
+  "unavailable",
+  "model-unavailable",
+  "missing-model",
+]);
+export type SpeechSynthesisErrorReason = typeof SpeechSynthesisErrorReason.Type;
+
 export const SpeechSynthesisCatalog = Schema.Struct({
   defaultModel: Schema.String,
   apiKeyProvider: Schema.NullOr(CloudSpeechProvider),
@@ -211,6 +224,7 @@ export const SpeechSynthesisCatalog = Schema.Struct({
    */
   wordTimingModel: Schema.optionalKey(SpeechSynthesisModelInstall),
   error: Schema.optionalKey(Schema.String),
+  errorReason: Schema.optionalKey(SpeechSynthesisErrorReason),
   models: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -250,17 +264,7 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
   {
     provider: SpeechSynthesisProvider,
     cause: Schema.optionalKey(Schema.Defect()),
-    reason: Schema.Literals([
-      "missing-key",
-      "policy-blocked",
-      "key-changed",
-      "unreadable-key",
-      "rejected-key",
-      "rate-limit",
-      "unavailable",
-      "model-unavailable",
-      "missing-model",
-    ]),
+    reason: SpeechSynthesisErrorReason,
   },
   { httpApiStatus: 422 },
 ) {

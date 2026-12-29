@@ -15,7 +15,11 @@ import { getCloudSpeechKeys, getSpeechSynthesisModels } from "../voice-input/ind
 
 export type SpeechProviderReadiness =
   | { readonly status: "checking" }
-  | { readonly status: "unavailable" | "error"; readonly message: string }
+  | {
+      readonly status: "unavailable" | "error";
+      readonly message: string;
+      readonly policyBlocked?: boolean;
+    }
   | { readonly status: "ready"; readonly model: string; readonly catalog?: SpeechSynthesisCatalog };
 
 export type ResolvedSpeechProviderReadiness = Exclude<
@@ -48,6 +52,7 @@ export const canConfigureSpeechProvider = (
   canManage: boolean,
 ) =>
   readiness.status === "unavailable" &&
+  !readiness.policyBlocked &&
   connected &&
   canManage &&
   (provider === "local" || cloudSpeechSynthesisApiKeyProvider(provider) !== null);
@@ -126,7 +131,12 @@ export async function checkSpeechProviderReadiness(
       message: `Could not check ${READ_ALOUD_LABELS[provider]} credentials on ${env}.`,
     };
   }
-  if (catalog?.error) return { status: "unavailable", message: catalog.error };
+  if (catalog?.error)
+    return {
+      status: "unavailable",
+      message: catalog.error,
+      ...(catalog.errorReason === "policy-blocked" ? { policyBlocked: true } : {}),
+    };
   const message =
     checkHost && checkKey
       ? `No ${company} credentials or API key are configured on ${env}. Add an API key in Settings → Voice or configure host credentials.`

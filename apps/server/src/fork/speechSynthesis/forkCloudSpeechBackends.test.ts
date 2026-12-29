@@ -304,6 +304,7 @@ it.effect("leaves host credentials unused when the managed policy locks speech c
     expect(openAiCatalog).toMatchObject({
       hostAuthAvailable: false,
       models: [],
+      errorReason: "policy-blocked",
     });
     expect(openAiCatalog.error).toContain("managed policy");
     expect(openAiCatalog.error).not.toContain("missing");
@@ -312,6 +313,7 @@ it.effect("leaves host credentials unused when the managed policy locks speech c
     expect(chirpCatalog).toMatchObject({
       hostAuthAvailable: false,
       models: [],
+      errorReason: "policy-blocked",
     });
     expect(chirpCatalog.error).toContain("managed policy");
     expect(chirpCatalog.error).not.toContain("missing");
