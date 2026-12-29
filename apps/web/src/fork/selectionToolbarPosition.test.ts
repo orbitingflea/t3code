@@ -161,4 +161,64 @@ describe("resolveNonOverlappingSelectionToolbarPosition", () => {
     expect(box.bottom).toBeLessThanOrEqual(80);
     expect(contains(box, input.release!)).toBe(false);
   });
+
+  it("uses space between an upward-drag release point and the selection instead of overlapping text", () => {
+    const fullViewport: SelectionToolbarRect = { left: 0, top: 0, right: 1280, bottom: 720 };
+    const selection = { left: 0, right: 1280, top: 100, bottom: 720 };
+    const release = { x: 400, y: 20 };
+    const pos = resolveNonOverlappingSelectionToolbarPosition({
+      bounds: fullViewport,
+      viewport,
+      selection,
+      anchorLeft: 0,
+      release,
+      size,
+    });
+    const box = boxFor(pos);
+
+    expect(box.top).toBeGreaterThan(release.y);
+    expect(box.bottom).toBeLessThanOrEqual(selection.top);
+    expect(overlaps(box, selection)).toBe(false);
+    expect(contains(box, release)).toBe(false);
+  });
+
+  it("uses space between the selection and a downward-drag release point near the viewport bottom", () => {
+    const fullViewport: SelectionToolbarRect = { left: 0, top: 0, right: 1280, bottom: 720 };
+    const selection = { left: 0, right: 1280, top: 0, bottom: 600 };
+    const release = { x: 400, y: 700 };
+    const pos = resolveNonOverlappingSelectionToolbarPosition({
+      bounds: fullViewport,
+      viewport,
+      selection,
+      anchorLeft: 0,
+      release,
+      size,
+    });
+    const box = boxFor(pos);
+
+    expect(box.top).toBeGreaterThanOrEqual(selection.bottom);
+    expect(box.bottom).toBeLessThan(release.y);
+    expect(overlaps(box, selection)).toBe(false);
+    expect(contains(box, release)).toBe(false);
+  });
+
+  it("shifts sideways in fallback when vertical space cannot clear the release point", () => {
+    const container: SelectionToolbarRect = { left: 0, top: 0, right: 600, bottom: 60 };
+    const release = { x: 300, y: 30 };
+    const pos = resolveNonOverlappingSelectionToolbarPosition({
+      bounds: container,
+      viewport,
+      selection: container,
+      anchorLeft: 0,
+      release,
+      size,
+    });
+    const box = boxFor(pos);
+
+    expect(box.left).toBeGreaterThanOrEqual(container.left);
+    expect(box.right).toBeLessThanOrEqual(container.right);
+    expect(box.top).toBeGreaterThanOrEqual(container.top);
+    expect(box.bottom).toBeLessThanOrEqual(container.bottom);
+    expect(contains(box, release)).toBe(false);
+  });
 });
