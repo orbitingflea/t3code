@@ -198,8 +198,8 @@ export function inspectDescendantsInMemory(
   const cascadedIds: Array<ThreadId> = [];
   const queue: Array<string> = [rootId];
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
     const canCascadeFromCurrent = cascadeReachable.has(currentId);
 
     for (const childId of parentChildrenOf.get(currentId) ?? []) {
@@ -250,8 +250,8 @@ export const inspectDescendantsInDb = Effect.fnUntraced(function* (
   const cascadedIds: Array<ThreadId> = [];
   const queue: Array<string> = [rootId];
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
     const canCascadeFromCurrent = cascadeReachable.has(currentId);
 
     const parentChildren = yield* sql<ThreadDagRow>`
@@ -335,8 +335,8 @@ const isStillShownOutside = Effect.fnUntraced(function* (
   const visited = new Set<string>([ancestorId]);
   const queue: Array<string> = [ancestorId];
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
     const mergeTargets = yield* sql<{ readonly target_thread_id: string }>`
       SELECT transfer.target_thread_id
       FROM orchestration_v2_projection_context_transfers AS transfer
@@ -386,8 +386,8 @@ const readUnlockedDeletedRunForkAncestors = Effect.fnUntraced(function* (
   const queue = [...startIds];
   const unlockedAncestors: Array<string> = [];
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
     const rows = yield* sql<{
       readonly source_id: string | null;
       readonly source_deleted_at: string | null;

@@ -67,54 +67,56 @@ export const readThreadDagRows = (sql: SqlClient.SqlClient) =>
     ORDER BY thread_id ASC
   `;
 
-/**
- * Computes iterative post-order over all rows in `orchestration_v2_projection_threads`
- * (including deleted tombstones) so descendants and forks always appear before their ancestors.
- */
-export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
-  readonly postOrder: ReadonlyArray<string>;
-  readonly byId: ReadonlyMap<string, ThreadDagRow>;
-  readonly childrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
-  readonly parentChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
-  readonly forkChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
+function prepareOrderedDagRows(rows: ReadonlyArray<ThreadDagRow>): {
+  readonly byId: Map<string, ThreadDagRow>;
+  readonly orderedRows: ReadonlyArray<ThreadDagRow>;
 } {
   const byId = new Map<string, ThreadDagRow>();
-  const childrenMap = new Map<string, Array<string>>();
-  const parentChildrenOf = new Map<string, Array<string>>();
-  const forkChildrenOf = new Map<string, Array<string>>();
-  const addEdge = (map: Map<string, Array<string>>, ancestor: string | null, child: string) => {
-    if (ancestor === null || ancestor === child) return;
-    let list = map.get(ancestor);
-    if (list === undefined) {
-      list = [];
-      map.set(ancestor, list);
-    }
-    if (!list.includes(child)) {
-      list.push(child);
-    }
-  };
-
+  let orderedAndUnique = true;
+  let prevId: string | undefined;
   for (const row of rows) {
-    byId.set(row.thread_id, row);
+    const id = row.thread_id;
+    if (prevId !== undefined && id <= prevId) {
+      orderedAndUnique = false;
+    }
+    prevId = id;
+    byId.set(id, row);
   }
-  for (const row of rows) {
-    addEdge(childrenMap, row.parent_thread_id, row.thread_id);
-    addEdge(childrenMap, row.fork_source_thread_id, row.thread_id);
-    addEdge(parentChildrenOf, row.parent_thread_id, row.thread_id);
-    addEdge(forkChildrenOf, row.fork_source_thread_id, row.thread_id);
+  if (orderedAndUnique) {
+    return { byId, orderedRows: rows };
   }
-  for (const list of childrenMap.values()) list.sort();
-  for (const list of parentChildrenOf.values()) list.sort();
-  for (const list of forkChildrenOf.values()) list.sort();
+  const sortedIds = [...byId.keys()].sort();
+  return { byId, orderedRows: sortedIds.map((id) => byId.get(id)!) };
+}
 
+function pushEdge(map: Map<string, Array<string>>, ancestor: string | null, child: string): void {
+  if (ancestor === null || ancestor === child) return;
+  let list = map.get(ancestor);
+  if (list === undefined) {
+    list = [];
+    map.set(ancestor, list);
+  }
+  list.push(child);
+}
+
+function computePostOrder(
+  orderedRows: ReadonlyArray<ThreadDagRow>,
+  pushChildrenDescending: (current: string, visitChild: (child: string) => void) => void,
+): ReadonlyArray<string> {
   const visited = new Set<string>();
   const expanded = new Set<string>();
   const postOrder: Array<string> = [];
-  const allIds = [...byId.keys()].sort();
+  const stack: Array<string> = [];
+  const pushIfUnseen = (child: string) => {
+    if (!visited.has(child) && !expanded.has(child)) {
+      stack.push(child);
+    }
+  };
 
-  for (const rootId of allIds) {
+  for (const row of orderedRows) {
+    const rootId = row.thread_id;
     if (visited.has(rootId)) continue;
-    const stack: Array<string> = [rootId];
+    stack.push(rootId);
     while (stack.length > 0) {
       const current = stack[stack.length - 1]!;
       if (expanded.has(current)) {
@@ -126,23 +128,94 @@ export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
         continue;
       }
       expanded.add(current);
-      const children = childrenMap.get(current) ?? [];
-      for (let i = children.length - 1; i >= 0; i -= 1) {
-        const child = children[i]!;
-        if (!visited.has(child) && !expanded.has(child)) {
-          stack.push(child);
-        }
-      }
+      pushChildrenDescending(current, pushIfUnseen);
     }
   }
 
-  return { postOrder, byId, childrenOf: childrenMap, parentChildrenOf, forkChildrenOf };
+  return postOrder;
+}
+
+/**
+ * Computes iterative post-order over all rows in `orchestration_v2_projection_threads`
+ * (including deleted tombstones) with a single combined adjacency map.
+ */
+export function buildPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
+  readonly postOrder: ReadonlyArray<string>;
+  readonly byId: ReadonlyMap<string, ThreadDagRow>;
+  readonly childrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
+} {
+  const { byId, orderedRows } = prepareOrderedDagRows(rows);
+  const childrenOf = new Map<string, Array<string>>();
+
+  for (const row of orderedRows) {
+    pushEdge(childrenOf, row.parent_thread_id, row.thread_id);
+    if (row.fork_source_thread_id !== row.parent_thread_id) {
+      pushEdge(childrenOf, row.fork_source_thread_id, row.thread_id);
+    }
+  }
+
+  const postOrder = computePostOrder(orderedRows, (current, visitChild) => {
+    const children = childrenOf.get(current);
+    if (children === undefined) return;
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      visitChild(children[i]!);
+    }
+  });
+
+  return { postOrder, byId, childrenOf };
+}
+
+/**
+ * Computes iterative post-order over all rows in `orchestration_v2_projection_threads`
+ * with separate parent and fork adjacency maps for top-level cascade planning.
+ */
+export function buildSplitPostOrderThreadDag(rows: ReadonlyArray<ThreadDagRow>): {
+  readonly postOrder: ReadonlyArray<string>;
+  readonly byId: ReadonlyMap<string, ThreadDagRow>;
+  readonly parentChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly forkChildrenOf: ReadonlyMap<string, ReadonlyArray<string>>;
+} {
+  const { byId, orderedRows } = prepareOrderedDagRows(rows);
+  const parentChildrenOf = new Map<string, Array<string>>();
+  const forkChildrenOf = new Map<string, Array<string>>();
+
+  for (const row of orderedRows) {
+    pushEdge(parentChildrenOf, row.parent_thread_id, row.thread_id);
+    pushEdge(forkChildrenOf, row.fork_source_thread_id, row.thread_id);
+  }
+
+  const postOrder = computePostOrder(orderedRows, (current, visitChild) => {
+    const parents = parentChildrenOf.get(current);
+    const forks = forkChildrenOf.get(current);
+    let pi = parents === undefined ? -1 : parents.length - 1;
+    let fi = forks === undefined ? -1 : forks.length - 1;
+    while (pi >= 0 || fi >= 0) {
+      let child: string;
+      if (fi < 0 || (pi >= 0 && parents![pi]! > forks![fi]!)) {
+        child = parents![pi]!;
+        pi -= 1;
+      } else if (pi < 0 || forks![fi]! > parents![pi]!) {
+        child = forks![fi]!;
+        fi -= 1;
+      } else {
+        child = parents![pi]!;
+        pi -= 1;
+        fi -= 1;
+      }
+      visitChild(child);
+    }
+  });
+
+  return { postOrder, byId, parentChildrenOf, forkChildrenOf };
 }
 
 export const orderPlannedThreadIds = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   plannedIds: ReadonlyArray<ThreadId>,
 ) {
+  if (plannedIds.length <= 1) {
+    return [...plannedIds];
+  }
   const dagRows = yield* readThreadDagRows(sql).pipe(NodeSqliteClient.readOnly);
   const { postOrder } = buildPostOrderThreadDag(dagRows);
   const plannedSet = new Set<string>(plannedIds);

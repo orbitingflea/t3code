@@ -8,7 +8,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
+import {
+  parseAttachmentFileExtension,
+  removeAttachmentFiles,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
+import type * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -17,7 +23,7 @@ import { planThreadDeletion } from "../../orchestration-v2/ThreadDeletion.ts";
 import { ensureSealedWorkerThreadsSchema } from "../workerThreadPrune/sealedWorkerThreads.ts";
 import {
   buildContentTableSizeExpressions,
-  buildPostOrderThreadDag,
+  buildSplitPostOrderThreadDag,
   emptyContentRows,
   LOCK_HANDOFF_PAUSE,
   normalizeIdleDays,
@@ -46,7 +52,6 @@ export const DEFAULT_TOP_LEVEL_THREAD_IDLE_DAYS = 7;
 const RECLAIM_BATCH_PAGES = 256;
 const ONLINE_RECLAIM_PAUSE = Duration.millis(25);
 const ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS = Duration.toNanosUnsafe(Duration.seconds(15));
-const ONLINE_EFFECT_DRAIN_POLL = Duration.millis(50);
 
 const DELETION_CANCELLED_EFFECT_TYPES = [
   "provider-runtime.continue",
@@ -101,7 +106,7 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
       Effect.gen(function* () {
         const dagRows = yield* readThreadDagRows(sql);
         const { postOrder, byId, parentChildrenOf, forkChildrenOf } =
-          buildPostOrderThreadDag(dagRows);
+          buildSplitPostOrderThreadDag(dagRows);
         const holdTables = yield* readHoldTablesInfo(sql);
         const columns = yield* buildContentTableSizeExpressions(sql, TOP_LEVEL_CONTENT_TABLES);
 
@@ -260,8 +265,9 @@ export const reclaimFreelistPages = Effect.fn("TopLevelThreadPrune.reclaimFreeli
     }
 
     let checkpointed = false;
-    if (options?.checkpoint !== false && (reclaimedPages > 0 || !(yield* pastDeadline))) {
+    if (options?.checkpoint !== false) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
+        if (yield* pastDeadline) break;
         const [ckpt] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
         if ((ckpt?.busy ?? 1) === 0) {
           checkpointed = true;
@@ -363,9 +369,90 @@ type ExecuteTopLevelThreadPruneDeps = {
   readonly attachmentsDir?: string;
   readonly waitForCleanupEffects?: boolean;
 } & (
-  | { readonly mode: "online"; readonly reclaimDeadlineNanos: bigint }
+  | {
+      readonly mode: "online";
+      readonly reclaimDeadlineNanos: bigint;
+      readonly effectOutbox: EffectOutbox.EffectOutboxV2Shape;
+    }
   | { readonly mode: "offline" }
 );
+
+const readUnpurgedThreadIds = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  threadIds: ReadonlyArray<string>,
+  contentTables: ReadonlyArray<TopLevelContentTable>,
+) {
+  if (threadIds.length === 0) return new Set<string>();
+  const rows = yield* sql<{ readonly thread_id: string }>`
+    SELECT thread.thread_id
+    FROM orchestration_v2_projection_threads AS thread
+    WHERE thread.thread_id IN ${sql.in(threadIds)}
+      AND ${sql.or([
+        sql`thread.title <> ${ProjectionMaintenance.DELETED_THREAD_TITLE}`,
+        sql`(CASE WHEN json_valid(thread.payload_json)
+          THEN json_type(thread.payload_json, '$.guestShare') END) IS NOT NULL`,
+        sql`EXISTS (
+          SELECT 1 FROM orchestration_events
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = thread.thread_id
+            AND event_type IN ('thread.created', 'thread.deleted')
+            AND CASE WHEN json_valid(payload_json)
+              THEN json_extract(payload_json, '$.title') IS NOT ${ProjectionMaintenance.DELETED_THREAD_TITLE} END
+        )`,
+        sql`EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+          WHERE effect.thread_id = thread.thread_id
+            AND effect.effect_type <> 'thread-content.purge'
+            AND (
+              effect.status IN ('succeeded', 'cancelled')
+              OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
+              OR (effect.status IN ('pending', 'running') AND effect.effect_type <> 'thread-title.generate')
+            )
+        )`,
+        ...contentTables.map(
+          (table) => sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
+        ),
+      ])}
+  `.pipe(NodeSqliteClient.readOnly);
+  return new Set(rows.map((row) => row.thread_id));
+});
+
+const readThreadsWithAttachmentSources = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  threadIds: ReadonlyArray<string>,
+  existingTables: ReadonlySet<TopLevelContentTable>,
+) {
+  if (threadIds.length === 0) return [] as ReadonlyArray<ThreadId>;
+  const checks = [
+    sql`(CASE WHEN json_valid(thread.payload_json)
+      THEN json_type(thread.payload_json, '$.guestShare') END) IS NOT NULL`,
+    ...(existingTables.has("orchestration_v2_projection_messages")
+      ? [
+          sql`EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages
+            WHERE thread_id = thread.thread_id
+          )`,
+        ]
+      : []),
+    ...(existingTables.has("orchestration_v2_projection_turn_items")
+      ? [
+          sql`EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = thread.thread_id
+          )`,
+        ]
+      : []),
+  ];
+  const rows = yield* sql<{ readonly thread_id: ThreadId }>`
+    SELECT thread.thread_id
+    FROM orchestration_v2_projection_threads AS thread
+    WHERE thread.thread_id IN ${sql.in(threadIds)}
+      AND json_valid(thread.payload_json)
+      AND ${sql.or(checks)}
+  `.pipe(NodeSqliteClient.readOnly);
+  return rows.map((row) => row.thread_id);
+});
 
 export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute")(function* (
   plan: TopLevelThreadPrunePlan,
@@ -502,48 +589,32 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
 
     if (deps.mode === "offline") {
       offlineAttachmentIds.push(...outcome.attachmentIds);
-    } else {
+    } else if (index + 1 < orderedIds.length) {
       yield* Effect.sleep(LOCK_HANDOFF_PAUSE);
     }
   }
 
   if (deletedGroupIds.length > 0) {
-    if (deps.mode === "online") {
-      if (deps.waitForCleanupEffects !== false) {
-        const drainDeadline = (yield* Clock.monotonicTimeNanos) + ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS;
-        const deadline =
-          deps.reclaimDeadlineNanos < drainDeadline ? deps.reclaimDeadlineNanos : drainDeadline;
-        while ((yield* Clock.monotonicTimeNanos) < deadline) {
-          const pending = yield* sql`
-            SELECT 1 FROM orchestration_v2_effect_outbox
-            WHERE thread_id IN ${sql.in(deletedGroupIds)}
-              AND status IN ('pending', 'running')
-              AND effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
-            LIMIT 1
-          `.pipe(NodeSqliteClient.readOnly);
-          if (pending.length === 0) break;
-          yield* Effect.sleep(ONLINE_EFFECT_DRAIN_POLL);
+    if (deps.mode === "online" && deps.waitForCleanupEffects !== false) {
+      const startNanos = yield* Clock.monotonicTimeNanos;
+      const drainDeadline = startNanos + ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS;
+      const deadline =
+        deps.reclaimDeadlineNanos < drainDeadline ? deps.reclaimDeadlineNanos : drainDeadline;
+      if (startNanos < deadline) {
+        const pendingEffects = yield* sql<{ readonly effect_id: string }>`
+          SELECT effect_id FROM orchestration_v2_effect_outbox
+          WHERE thread_id IN ${sql.in(deletedGroupIds)}
+            AND status IN ('pending', 'running')
+            AND effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
+        `.pipe(NodeSqliteClient.readOnly);
+        const remainingNanos = deadline - (yield* Clock.monotonicTimeNanos);
+        if (pendingEffects.length > 0 && remainingNanos > 0n) {
+          yield* Effect.forEach(
+            pendingEffects,
+            ({ effect_id }) => deps.effectOutbox.awaitSettled(effect_id),
+            { concurrency: "unbounded", discard: true },
+          ).pipe(Effect.timeoutOption(Duration.nanos(remainingNanos)));
         }
-      }
-    } else if (deps.attachmentsDir !== undefined && offlineAttachmentIds.length > 0) {
-      const referenced = new Set<string>();
-      for (const id of deletedGroupIds) {
-        for (const attachmentId of yield* projectionStore.getThreadAttachmentIds(id, {
-          includeShownByLiveFork: true,
-        })) {
-          referenced.add(attachmentId);
-        }
-      }
-      const fs = yield* FileSystem.FileSystem;
-      for (const attachmentId of new Set(offlineAttachmentIds)) {
-        if (referenced.has(attachmentId)) continue;
-        const filePath = resolveAttachmentPathById({
-          attachmentsDir: deps.attachmentsDir,
-          attachmentId,
-        });
-        if (filePath === null) continue;
-        yield* fs.remove(filePath, { force: true }).pipe(Effect.ignore);
-        yield* fs.remove(`${filePath}.txt`, { force: true }).pipe(Effect.ignore);
       }
     }
 
@@ -567,13 +638,69 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
         SELECT thread_id, source_id FROM walk
       `.pipe(NodeSqliteClient.readOnly)).map((row) => [row.thread_id, row.source_id] as const),
     );
+    const deletedGroupSet = new Set<string>(deletedGroupIds);
     const purged = new Set<string>();
     for (const id of deletedGroupIds) {
       if (purged.has(id)) continue;
       yield* projectionMaintenance.purgeDeletedThread(id);
-      for (let cur: string | undefined = id; cur !== undefined && !purged.has(cur);) {
-        purged.add(cur);
-        cur = runForkSources.get(cur);
+      purged.add(id);
+      const pendingAncestors: Array<string> = [];
+      const seen = new Set<string>([id]);
+      for (
+        let cur = runForkSources.get(id);
+        cur !== undefined && !seen.has(cur);
+        cur = runForkSources.get(cur)
+      ) {
+        seen.add(cur);
+        if (deletedGroupSet.has(cur) && !purged.has(cur)) {
+          pendingAncestors.push(cur);
+        }
+      }
+      if (pendingAncestors.length > 0) {
+        const stillUnpurged = yield* readUnpurgedThreadIds(sql, pendingAncestors, existingTables);
+        for (const ancestor of pendingAncestors) {
+          if (!stillUnpurged.has(ancestor)) {
+            purged.add(ancestor);
+          }
+        }
+      }
+    }
+
+    if (
+      deps.mode === "offline" &&
+      deps.attachmentsDir !== undefined &&
+      offlineAttachmentIds.length > 0
+    ) {
+      const threadsWithRemainingContent = yield* readThreadsWithAttachmentSources(
+        sql,
+        deletedGroupIds,
+        new Set(existingTables),
+      );
+      const referenced = new Set<string>();
+      for (const id of threadsWithRemainingContent) {
+        for (const attachmentId of yield* projectionStore.getThreadAttachmentIds(id, {
+          includeShownByLiveFork: true,
+        })) {
+          referenced.add(attachmentId);
+        }
+      }
+      const fs = yield* FileSystem.FileSystem;
+      for (const attachmentId of new Set(offlineAttachmentIds)) {
+        if (referenced.has(attachmentId)) continue;
+        const extension = parseAttachmentFileExtension(attachmentId);
+        const filePath =
+          resolveAttachmentPathById({
+            attachmentsDir: deps.attachmentsDir,
+            attachmentId,
+          }) ??
+          (extension
+            ? resolveAttachmentRelativePath({
+                attachmentsDir: deps.attachmentsDir,
+                relativePath: `${attachmentId}.${extension}`,
+              })
+            : null);
+        if (filePath === null) continue;
+        yield* removeAttachmentFiles(fs, filePath).pipe(Effect.ignore);
       }
     }
   }
