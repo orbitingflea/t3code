@@ -111,6 +111,7 @@ function fitTextToByteBudget<T extends { readonly bytes: number }>(
   let low = 0;
   let high = Buffer.byteLength(text, "utf8");
   let best = build(boundTextBytes(text, 0).text);
+  if (best.bytes > maxBytes) return best;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     const candidate = build(boundTextBytes(text, mid).text);
@@ -312,6 +313,7 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
     return makeResult(bounded.text, bounded.cut, true);
   };
   let nextTextOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
+  if (item.textTruncated && nextTextOffset === null) return finishTruncated(text);
   for (let chunks = 0; nextTextOffset !== null; chunks += 1) {
     if (chunks >= MAX_ITEM_TEXT_CHUNKS) return finishTruncated(text);
     if (maxBytes !== undefined && Buffer.byteLength(text, "utf8") >= maxBytes) {
@@ -327,7 +329,7 @@ const readFullItemText = Effect.fn("sessionViews.readFullItemText")(function* <E
       maxCharsPerItem: READ_ITEM_MAX_CHARS,
     });
     const chunk = page.items.find((candidate) => candidate.itemId === item.itemId);
-    if (chunk === undefined) break;
+    if (chunk === undefined) return finishTruncated(text);
     const next = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
     if (chunk.textTruncated && (next === null || next <= nextTextOffset)) {
       return finishTruncated(text);
@@ -526,16 +528,14 @@ const readLatestRunErrorResult = Effect.fn("sessionViews.readLatestRunErrorResul
   const firstPage = yield* readActivityPage({});
   let match = findError(firstPage);
   const firstEarlier = firstPage.earlierPosition ?? null;
-  let pagesRead = 1;
 
   if (firstEarlier === null && firstPage.hasMore && firstPage.nextPosition !== null) {
     yield* paginateForward(
       (afterPosition) => readActivityPage({ afterPosition }),
       firstPage.nextPosition,
       (page) => {
-        pagesRead += 1;
         match = findError(page) ?? match;
-        return pagesRead < MAX_ERROR_SCAN_PAGES;
+        return true;
       },
       MAX_ERROR_SCAN_PAGES - 1,
     );
@@ -544,9 +544,8 @@ const readLatestRunErrorResult = Effect.fn("sessionViews.readLatestRunErrorResul
       (beforePosition) => readActivityPage(beforePosition === undefined ? {} : { beforePosition }),
       firstEarlier,
       (page) => {
-        pagesRead += 1;
         match = findError(page);
-        return match === undefined && pagesRead < MAX_ERROR_SCAN_PAGES;
+        return match === undefined;
       },
       MAX_ERROR_SCAN_PAGES - 1,
     );
@@ -687,11 +686,21 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
       inputLen: fetched.commandInputLen,
       hasOutput: fetched.hasCommandOutput,
     };
-    const buildEntries = (text: string, stripMetadata = false) => {
+    const buildEntries = (text: string, strip: "none" | "payload" | "all" = "none") => {
       const normalizedBase = normalizeTimelineItem(rawItem, text, view, commandSplit);
-      const normalized = stripMetadata
-        ? { ...normalizedBase, output: null, args: null }
-        : normalizedBase;
+      const normalized =
+        strip === "none"
+          ? normalizedBase
+          : strip === "payload"
+            ? { ...normalizedBase, output: null, args: null }
+            : {
+                ...normalizedBase,
+                output: null,
+                args: null,
+                toolName: null,
+                proxyName: null,
+                callId: null,
+              };
       const messageEntry = isConversationMessage
         ? {
             role:
@@ -724,14 +733,15 @@ export const readSessionView = Effect.fn("sessionViews.readSessionView")(functio
     let itemBudgetCut = fetched.exceededMaxBytes;
     if (itemBudgetBytes !== undefined && items.length === 0 && built.bytes > itemBudgetBytes) {
       itemBudgetCut = true;
-      const fit = (stripMetadata: boolean) =>
+      const fit = (strip: "none" | "payload" | "all") =>
         fetched.text.length > 0
           ? fitTextToByteBudget(fetched.text, itemBudgetBytes, (candidate) =>
-              buildEntries(candidate, stripMetadata),
+              buildEntries(candidate, strip),
             )
-          : buildEntries("", stripMetadata);
-      built = fit(false);
-      if (built.bytes > itemBudgetBytes) built = fit(true);
+          : buildEntries("", strip);
+      built = fit("none");
+      if (built.bytes > itemBudgetBytes) built = fit("payload");
+      if (built.bytes > itemBudgetBytes) built = fit("all");
     }
     if (
       itemBudgetBytes !== undefined &&
