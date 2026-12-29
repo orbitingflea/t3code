@@ -150,7 +150,8 @@ vi.mock("./threads.ts", () => ({
           ? Atom.make({ modelSelection: lastUsed })
           : threadId === "migrated" ||
               threadId === "thread-unsent-restore" ||
-              threadId === "thread-share-migrate"
+              threadId === "thread-share-migrate" ||
+              threadId === "thread-share-return"
             ? settingsAtomFor(`${environmentId}:${threadId}`)
             : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
