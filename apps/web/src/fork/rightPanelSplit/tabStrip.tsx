@@ -1,6 +1,4 @@
 import {
-  PointerSensor,
-  type PointerSensorOptions,
   TouchSensor,
   type TouchSensorOptions,
   useDndMonitor,
@@ -21,6 +19,7 @@ import {
 } from "react";
 
 import type { PreviewPanelShell } from "~/components/preview/PreviewPanelShell";
+import { SidebarPointerSensor } from "~/components/Sidebar.pointer";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
@@ -144,21 +143,28 @@ export function SelectionDragBridge(props: {
   return <SelectedTabsContext value={props.selectedIds}>{props.children}</SelectedTabsContext>;
 }
 
-class TabPointerSensor extends PointerSensor {
+class TabPointerSensor extends SidebarPointerSensor {
   static override activators = [
     {
       eventName: "onPointerDown" as const,
-      handler: (event: ReactPointerEvent, { onActivation }: PointerSensorOptions) => {
+      handler: (event: ReactPointerEvent) => {
         const { nativeEvent } = event;
         if (!nativeEvent.isPrimary || nativeEvent.button !== 0) return false;
         if (nativeEvent.pointerType === "touch") return false;
         if (isTabControl(event.target, event.currentTarget)) return false;
-        onActivation?.({ event: nativeEvent });
         return true;
       },
     },
   ];
 }
+
+const TAB_POINTER_SENSOR_OPTIONS = {
+  distance: 6,
+  ignoreLoneMove: true,
+  commitReleasePosition: true,
+  onAttach: () => {},
+  onFinish: () => {},
+};
 
 class TabTouchSensor extends TouchSensor {
   static override activators = [
@@ -177,7 +183,7 @@ class TabTouchSensor extends TouchSensor {
 /** A touch drag needs a hold, so a swipe scrolls the strip and a tap activates. */
 export function useTabDragSensors() {
   return useSensors(
-    useSensor(TabPointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TabPointerSensor, TAB_POINTER_SENSOR_OPTIONS),
     useSensor(TabTouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
   );
 }

@@ -4,6 +4,7 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -60,6 +61,23 @@ describe("async attachment references", () => {
     expect(collectComposerContextReferences(draft.prompt).map((ref) => ref.contextId)).toEqual(
       draft.files.map((entry) => fileContextReference(entry).contextId),
     );
+  });
+
+  it("counts existing queued-message attachments toward the attachment limit", () => {
+    const target = DraftId.make("queued-edit-limit");
+    const addition = beginAttachmentAddition();
+    onTestFinished(() => endAttachmentAddition(addition));
+    expect(
+      attachStoredVoiceRecording({
+        target,
+        wav: encodeSpeechWav(Float32Array.of(0.5)),
+        addition,
+        fileStagingLimit: 1024,
+        pendingImports: new Map(),
+        existingAttachmentCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      }),
+    ).toBe(false);
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.files ?? []).toEqual([]);
   });
 
   it("keeps a deferred image in its original draft after a thread switch", async () => {

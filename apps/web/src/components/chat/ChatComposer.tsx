@@ -2676,6 +2676,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
               }),
               pendingImports: pendingThreadImportsRef.current,
+              existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
             });
             if (!attached) throw new Error(gt`Could not finish voice recording.`);
           },
