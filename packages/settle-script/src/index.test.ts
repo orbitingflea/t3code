@@ -179,13 +179,11 @@ it("exhaustively enforces all 16 post-write outcome decisions", () => {
           const expected = written
             ? {
                 consumeAllClaims: true,
-                releaseClaimsAndRetryWaiting: false,
                 dequeuePrimary: false,
                 retryPrimary: false,
               }
             : {
                 consumeAllClaims: false,
-                releaseClaimsAndRetryWaiting: true,
                 dequeuePrimary: primaryClaimStillActive && !heldForThisSettlement,
                 retryPrimary: primaryClaimStillActive && heldForThisSettlement && primaryWaiting,
               };

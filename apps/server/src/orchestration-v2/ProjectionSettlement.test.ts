@@ -1093,8 +1093,17 @@ it.effect(
       const atomicShellOpened = yield* Deferred.make<void>();
       const releaseAtomicPrompt = yield* Deferred.make<void>();
       const atomicWriteDecision = yield* Deferred.make<boolean>();
+      const cancelShellOpened = yield* Deferred.make<void>();
+      const cancelCalled = yield* Deferred.make<void>();
+      const raceSnapshotEntered = yield* Deferred.make<void>();
+      const releaseRaceSnapshot = yield* Deferred.make<void>();
+      const raceRetriedRun = yield* Deferred.make<void>();
+      const cancelPinId = ThreadId.make("thread:cancel-pin");
+      const raceHeldA = ThreadId.make("thread:race-held-a");
+      const raceHeldB = ThreadId.make("thread:race-held-b");
 
-      let failNextIsPersisted = false;
+      let failNextAuthSnapshot = false;
+      let pauseFirstRaceSnapshot = true;
       let parentLookupsDuringAuth = 0;
       let trackingParentLookups = false;
 
@@ -1138,6 +1147,26 @@ it.effect(
                 commandWritten,
               });
             }
+            if (input.threadId === cancelPinId) {
+              return Deferred.succeed(cancelShellOpened, undefined).pipe(
+                Effect.as({
+                  status: "started" as const,
+                  scriptId: "settle",
+                  scriptName: "Settle",
+                  scriptCommand: "echo teardown",
+                  terminalId: "settle-cancel-pin",
+                  cwd: input.worktreePath,
+                  async: false,
+                  commandWritten: Deferred.await(cancelCalled).pipe(Effect.as(false)),
+                  cancelBeforeWrite: Deferred.succeed(cancelCalled, undefined).pipe(Effect.asVoid),
+                }),
+              );
+            }
+            if (input.threadId === raceHeldA) {
+              return Deferred.succeed(raceRetriedRun, undefined).pipe(
+                Effect.as({ status: "no-script" as const }),
+              );
+            }
             return Effect.succeed({ status: "no-script" as const });
           },
         }),
@@ -1170,20 +1199,6 @@ it.effect(
                       : Effect.void,
                   ),
                 ),
-            isPersisted: (threadId) =>
-              Effect.suspend(() => {
-                if (threadId === readFailId && failNextIsPersisted) {
-                  failNextIsPersisted = false;
-                  return Effect.fail(
-                    new SqlError.SqlError({
-                      reason: new SqlError.UnknownError({
-                        cause: new Error("transient database failure"),
-                      }),
-                    }),
-                  );
-                }
-                return real.isPersisted(threadId);
-              }),
             settle: (threadId, settledAt) =>
               real
                 .settle(threadId, settledAt)
@@ -1216,6 +1231,8 @@ it.effect(
         const worktreePin = yield* fs.makeTempDirectoryScoped();
         const worktreeFail = yield* fs.makeTempDirectoryScoped();
         const worktreeAtomic = yield* fs.makeTempDirectoryScoped();
+        const worktreeCancel = yield* fs.makeTempDirectoryScoped();
+        const worktreeRace = yield* fs.makeTempDirectoryScoped();
 
         yield* projects.create({
           projectId: ProjectId.make("project:settlement"),
@@ -1232,6 +1249,27 @@ it.effect(
             }
             return realProjections.getThread(threadId);
           },
+          getSettleWorktreeSnapshot: (input) =>
+            Effect.gen(function* () {
+              if (input.threadId === readFailId && failNextAuthSnapshot) {
+                failNextAuthSnapshot = false;
+                return yield* new ProjectionStore.ProjectionStoreReadError({
+                  threadId: input.threadId,
+                  cause: new SqlError.SqlError({
+                    reason: new SqlError.UnknownError({
+                      cause: new Error("transient database failure"),
+                    }),
+                  }),
+                });
+              }
+              const snapshot = yield* realProjections.getSettleWorktreeSnapshot(input);
+              if (input.threadId === raceHeldA && pauseFirstRaceSnapshot) {
+                pauseFirstRaceSnapshot = false;
+                yield* Deferred.succeed(raceSnapshotEntered, undefined);
+                yield* Deferred.await(releaseRaceSnapshot);
+              }
+              return snapshot;
+            }),
         });
         const service = yield* ThreadSettlementService.make.pipe(
           Effect.provideService(ProjectionStore.ProjectionStoreV2, wrappedProjections),
@@ -1280,7 +1318,7 @@ it.effect(
           threadId: readFailId,
         });
         yield* Deferred.await(readFailShellOpened);
-        failNextIsPersisted = true;
+        failNextAuthSnapshot = true;
         yield* Deferred.succeed(releaseReadFailPrompt, undefined);
         assert.isFalse(yield* Deferred.await(readFailWriteDecision));
         yield* Deferred.await(readFailDequeued);
@@ -1307,6 +1345,38 @@ it.effect(
         yield* Deferred.succeed(releaseAtomicPrompt, undefined);
         assert.isTrue(yield* Deferred.await(atomicWriteDecision));
         assert.equal(parentLookupsDuringAuth, 0);
+
+        // Pinning while a settle shell awaits startup readiness cancels it immediately.
+        yield* createOrchestrated(cancelPinId, worktreeCancel);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:cancel-pin"),
+          threadId: cancelPinId,
+        });
+        yield* Deferred.await(cancelShellOpened);
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("cmd:pin:cancel-pin"),
+          threadId: cancelPinId,
+        });
+        yield* Deferred.await(cancelCalled);
+
+        // Peer leaving while a worktree snapshot read is in flight triggers a retry instead of stranding.
+        yield* createOrchestrated(raceHeldA, worktreeRace);
+        yield* createOrchestrated(raceHeldB, worktreeRace);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:race-held-a"),
+          threadId: raceHeldA,
+        });
+        yield* Deferred.await(raceSnapshotEntered);
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("cmd:delete:race-held-b"),
+          threadId: raceHeldB,
+        });
+        yield* Deferred.succeed(releaseRaceSnapshot, undefined);
+        yield* Deferred.await(raceRetriedRun);
       }).pipe(Effect.provide(dependencies), Effect.scoped);
     }),
 );

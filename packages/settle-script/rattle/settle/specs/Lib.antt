@@ -41,10 +41,9 @@ decide_teardown i =
 abbrev pub decide_write_outcome : WriteOutcomeInput → WriteOutcomeDecision
 decide_write_outcome i =
   cond i.written
-    (record { consume_all_claims = true; release_claims_and_retry_waiting = false; dequeue_primary = false; retry_primary = false })
+    (record { consume_all_claims = true; dequeue_primary = false; retry_primary = false })
     (record
       { consume_all_claims = false
-      ; release_claims_and_retry_waiting = true
       ; dequeue_primary = i.primary_claim_still_active && not i.held_for_this_settlement
       ; retry_primary = i.primary_claim_still_active && i.held_for_this_settlement && i.primary_waiting
       })

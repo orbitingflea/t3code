@@ -297,12 +297,15 @@ export function worktreeUsedByOtherThread(
       }
     >;
   },
+  liveIds?: ReadonlySet<ThreadId>,
 ): boolean {
-  const ids = new Set(
-    [...worktree.threads, ...worktree.archivedThreads]
-      .filter((candidate) => candidate.deletedAt == null)
-      .map(({ id }) => id),
-  );
+  const ids =
+    liveIds ??
+    new Set(
+      [...worktree.threads, ...worktree.archivedThreads]
+        .filter((candidate) => candidate.deletedAt == null)
+        .map(({ id }) => id),
+    );
   return worktree.threads.some((other) =>
     threadBlocksWorktree({
       isSelf: other.id === threadId,
@@ -340,7 +343,7 @@ function inspectWorktreeSnapshot(
     self !== undefined &&
     self.lineage.parentThreadId !== null &&
     liveIds.has(self.lineage.parentThreadId);
-  const otherActiveThreadInWorktree = worktreeUsedByOtherThread(threadId, worktree);
+  const otherActiveThreadInWorktree = worktreeUsedByOtherThread(threadId, worktree, liveIds);
   return {
     self,
     selfStillSettledHere,
@@ -503,7 +506,12 @@ export const make = Effect.gen(function* () {
   // After a slot timeout several shells can cover the same settlement. Zero means completed.
   const settleActions = new Map<
     ThreadId,
-    { at: number; pendingWrites: number; waiting: boolean }
+    {
+      at: number;
+      pendingWrites: number;
+      waiting: boolean;
+      cancelBeforeWrite?: Effect.Effect<void>;
+    }
   >();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
@@ -965,6 +973,8 @@ export const make = Effect.gen(function* () {
     ThreadId,
     { readonly worktreePath: string; readonly settledAt: DateTime.Utc }
   >();
+  // Bumped whenever a thread event could free a worktree, so a script holding off a stale read retries.
+  let worktreeChangeEpoch = 0;
 
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
@@ -1013,7 +1023,12 @@ export const make = Effect.gen(function* () {
         }
         return;
       }
-      const worktree = yield* projections.getShellSnapshot({ worktreePath });
+      const snapshotEpoch = worktreeChangeEpoch;
+      const { persisted, worktree } = yield* projections.getSettleWorktreeSnapshot({
+        threadId,
+        settledAt: queuedAt,
+        worktreePath,
+      });
       const snapshot = inspectWorktreeSnapshot(threadId, worktreePath, queuedAt, worktree);
       const thread = snapshot.self;
       const settledAt = queuedAt;
@@ -1022,7 +1037,7 @@ export const make = Effect.gen(function* () {
       const preOpenVerdict = decideTeardown({
         claimValid: pendingSettleScripts.isQueued(threadId, queuedAt),
         readOk: true,
-        persisted: true,
+        persisted,
         selfStillSettledHere: snapshot.selfStillSettledHere,
         parentInSameWorktree: snapshot.parentInSameWorktree,
         otherActiveThreadInWorktree: snapshot.otherActiveThreadInWorktree,
@@ -1031,12 +1046,20 @@ export const make = Effect.gen(function* () {
       if (preOpenVerdict === "dequeue") return yield* dequeue;
       if (preOpenVerdict === "hold-for-worktree") {
         heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        if (worktreeChangeEpoch !== snapshotEpoch) {
+          yield* scheduleSettleScript(threadId, queuedAt);
+        }
         return;
       }
       if (thread === undefined) {
         return yield* dequeue;
       }
-      const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
+      const primary: {
+        at: number;
+        pendingWrites: number;
+        waiting: boolean;
+        cancelBeforeWrite?: Effect.Effect<void>;
+      } = { at: settledAtMs, pendingWrites: 1, waiting: false };
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
         .runForThread({
@@ -1051,30 +1074,31 @@ export const make = Effect.gen(function* () {
               primary.pendingWrites > 0 &&
               pendingSettleScripts.isQueued(threadId, settledAt);
             if (!actionStillValid()) return false;
-            const readResult = yield* Effect.gen(function* () {
-              const persisted = yield* pendingSettleScripts.isPersisted(threadId);
-              if (!persisted) {
-                return { readOk: true as const, persisted: false as const, worktree: null };
-              }
-              const currentWorktree = yield* projections.getShellSnapshot({ worktreePath });
-              return { readOk: true as const, persisted: true as const, worktree: currentWorktree };
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.interrupt
-                  : Effect.logWarning("checking settle script authorization failed", {
-                      threadId,
-                      worktreePath,
-                      cause: Cause.pretty(cause),
-                    }).pipe(
-                      Effect.as({
-                        readOk: false as const,
-                        persisted: false as const,
-                        worktree: null,
-                      }),
-                    ),
-              ),
-            );
+            const authSnapshotEpoch = worktreeChangeEpoch;
+            const readResult = yield* projections
+              .getSettleWorktreeSnapshot({ threadId, settledAt, worktreePath })
+              .pipe(
+                Effect.map(({ persisted: isStillPersisted, worktree: currentWorktree }) => ({
+                  readOk: true as const,
+                  persisted: isStillPersisted,
+                  worktree: currentWorktree,
+                })),
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("checking settle script authorization failed", {
+                        threadId,
+                        worktreePath,
+                        cause: Cause.pretty(cause),
+                      }).pipe(
+                        Effect.as({
+                          readOk: false as const,
+                          persisted: false as const,
+                          worktree: null,
+                        }),
+                      ),
+                ),
+              );
             const current =
               readResult.worktree === null
                 ? {
@@ -1094,6 +1118,9 @@ export const make = Effect.gen(function* () {
             if (verdict === "authorize") return true;
             if (verdict === "hold-for-worktree") {
               heldSettleScripts.set(threadId, { worktreePath, settledAt });
+              if (worktreeChangeEpoch !== authSnapshotEpoch) {
+                primary.waiting = true;
+              }
               return false;
             }
             if (verdict === "dequeue") {
@@ -1114,6 +1141,13 @@ export const make = Effect.gen(function* () {
       if (run.status !== "started") {
         primary.pendingWrites = 0;
         return yield* pendingSettleScripts.settle(threadId, settledAt);
+      }
+      if (run.cancelBeforeWrite !== undefined) {
+        if (settleActions.get(threadId) === primary) {
+          primary.cancelBeforeWrite = run.cancelBeforeWrite;
+        } else {
+          yield* run.cancelBeforeWrite;
+        }
       }
       const covered = [{ id: threadId, settledAt, action: primary }];
       for (const other of [...worktree.threads, ...worktree.archivedThreads]) {
@@ -1208,6 +1242,9 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  const scheduleSettleScript = (id: ThreadId, at: DateTime.Utc): Effect.Effect<void> =>
+    runSettleScript(id, at).pipe(FiberSet.run(settleScriptRuns), Effect.asVoid);
+
   const cleanUpSettledThread = Effect.fn("ThreadSettlementServiceV2.cleanUpSettledThread")(
     function* (threadId: ThreadId) {
       const settled = yield* projections.getThread(threadId);
@@ -1263,6 +1300,9 @@ export const make = Effect.gen(function* () {
         (currentSettledAtMs === null || action.at !== currentSettledAtMs)
       ) {
         settleActions.delete(threadId);
+        if (action.cancelBeforeWrite !== undefined) {
+          yield* action.cancelBeforeWrite;
+        }
       }
       yield* pendingSettleScripts.clearUnsettled(threadId);
     },
@@ -1281,14 +1321,15 @@ export const make = Effect.gen(function* () {
 
   // A thread that settles, archives, is deleted or moves may be the last one a held script waited
   // for. The event names only that thread's new state, so every held script re-checks its own worktree.
-  const retryHeldSettleScripts = Effect.suspend(() =>
-    Effect.forEach(
+  const retryHeldSettleScripts = Effect.suspend(() => {
+    worktreeChangeEpoch += 1;
+    return Effect.forEach(
       [...heldSettleScripts],
       ([threadId, { settledAt }]) =>
         runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns)),
       { discard: true },
-    ),
-  );
+    );
+  });
 
   const lifecycleEventKind = (type: OrchestrationV2DomainEvent["type"]): ThreadEventKind | null => {
     switch (type) {
