@@ -1403,10 +1403,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     () =>
       Effect.gen(function* () {
         const ids = ["sh_q1", "sh_q2", "sh_q3", "sh_q4", "sh_q5"] as const;
+        const sixthId = "sh_q6";
         const firstFourIds = new Set<string>(ids.slice(0, 4));
         const fourPollsStarted = yield* Deferred.make<void>();
         const releasePolls = yield* Deferred.make<void>();
-        const gate = makeProviderReplayGate(["exit-all"]);
+        const gate = makeProviderReplayGate(["exit-all", "exit-sixth"]);
         const outputCalls = new Map<string, number>();
         let startedPolls = 0;
         const pollSleepCount = TestClock.testClockWith((clock) =>
@@ -1439,6 +1440,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ),
               ...shellOut("", 6, 6, { id, cursor: "6" }),
             ]),
+            execOk(),
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              `call-${sixthId}`,
+              "shell",
+              { command: "sleep 60", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: sixthId },
+            ),
+            ...shellOut(`${sixthId}\n`, 6, 6, { id: sixthId, cursor: "0" }),
+            ...shellOut("sixth-poll\n", 17, 17, { id: sixthId, cursor: "6" }),
+            ev("shell.exited", { id: sixthId, exit: 0, status: "exited" }, "exit-sixth"),
+            ...shellOut("", 17, 17, { id: sixthId, cursor: "17" }),
             execOk(),
           ],
           {
@@ -1476,10 +1491,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* turn.awaitTerminal();
         assert.equal(outputCalls.get("sh_q5"), 2);
 
-        // Releasing the 4 in-flight polls must not start a stale poll request for sh_q5.
+        // Launch a new shell before releasing the 4 in-flight polls; waiting for its polled output
+        // proves the prior batch finished completely without starting a stale poll request for sh_q5.
+        const secondTurn = yield* thread.startTurn("again");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === `${sixthId}\n`);
         yield* Deferred.succeed(releasePolls, undefined);
         yield* Effect.yieldNow;
+        yield* TestClock.adjust("2 seconds");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "sixth-poll\n");
         assert.equal(outputCalls.get("sh_q5"), 2);
+
+        gate.release("exit-sixth");
+        yield* secondTurn.awaitTerminal();
+        yield* Effect.yieldNow;
         assert.equal(yield* pollSleepCount, 0);
       }),
   );
