@@ -391,7 +391,7 @@ describe("quotaForecastView", () => {
     expect(panel.headlineUnit).toBe("usable");
     expect(panel.reserveSummary).toBe("$106 balance · $30 reserve");
     expect(panel.takeaway).toMatch(/^Lasts until .+ reset$/);
-    expect(panel.staleUpdatedText).toMatch(/^Updated /);
+    expect(panel.staleUpdatedText).toMatch(/^Updated [A-Za-z]+\u00A0\d+$/);
 
     const errored = buildBudgetLimitsPanelView(
       presentations,
@@ -788,7 +788,15 @@ describe("quotaForecastView", () => {
     ]);
 
     const panel = buildPanel({ presentations: agyPresentations, providerId: "agy" });
-    expect(panel.secondaryAlert).toBe("Claude & GPT empty now");
+    expect(panel.secondaryAlert).toBe("Claude & GPT (5-hour) empty now");
+    expect(panel.nextResetText).toMatch(/^Resets \+\d+% in /);
+
+    const expandedPanel = buildPanel({
+      presentations: agyPresentations,
+      providerId: "agy",
+      expanded: true,
+    });
+    expect(expandedPanel.secondaryAlert).toBe("Claude & GPT (5-hour) empty now");
   });
 
   it("caps displayed budget reserve to remaining balance and shows refill amounts including due refills", () => {
@@ -968,7 +976,7 @@ describe("quotaForecastView", () => {
       nowMs: NOW_MS,
     });
     expect(panel.view?.note?.tone).not.toBe("warning");
-    expect(panel.secondaryAlert).toMatch(/^Claude & GPT empty /);
+    expect(panel.secondaryAlert).toMatch(/^Claude & GPT \(weekly\) empty /);
 
     const stalePrimaryData = {
       now: NOW_MS / 1000 - 3_600,
@@ -1046,7 +1054,7 @@ describe("quotaForecastView", () => {
       nowMs: NOW_MS,
     });
     expect(staleBlockedFallback.view?.note?.tone).not.toBe("warning");
-    expect(staleBlockedFallback.secondaryAlert).toMatch(/^Claude & GPT empty /);
+    expect(staleBlockedFallback.secondaryAlert).toMatch(/^Claude & GPT \(weekly\) empty /);
 
     const staleWithoutFallback = buildProviderLimitsPanelView({
       presentations,

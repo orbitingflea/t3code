@@ -212,6 +212,24 @@ function poolWindowsForForecast(
   return normalizedFamily ? matching : matching.slice(0, 1);
 }
 
+export function nextPoolWindowRefill(
+  pool: LimitPool | undefined,
+  provider: QuotaForecastProvider,
+  windowKind: ForecastWindowKind,
+  family: string | undefined,
+  nowMs: number,
+): { readonly at: number; readonly restoresPercent: number } | null {
+  if (!pool) return null;
+  let earliest: { readonly at: number; readonly restoresPercent: number } | null = null;
+  for (const win of poolWindowsForForecast(pool, provider, windowKind, family)) {
+    const next = win.resets.find((reset) => reset.at > nowMs && reset.restoresPercent > 0);
+    if (next && (earliest === null || next.at < earliest.at)) {
+      earliest = { at: next.at, restoresPercent: next.restoresPercent };
+    }
+  }
+  return earliest;
+}
+
 export function extractLiveForecastAccounts(
   pool: LimitPool | undefined,
   provider: QuotaForecastProvider,

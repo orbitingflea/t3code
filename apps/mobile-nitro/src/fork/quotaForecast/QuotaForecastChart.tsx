@@ -3,7 +3,11 @@ import {
   layoutForecastChart,
 } from "@t3tools/client-runtime/fork/quota-forecast-chart";
 import type { QuotaForecastView } from "@t3tools/client-runtime/fork/quota-forecast-view";
-import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "@t3tools/shared/mobileTheme";
 import { useEffect, useMemo, useState } from "react";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader, type Image as LoadedImage } from "nitro-ui-renderer/hybrids";
@@ -14,11 +18,11 @@ import { rasterizeSvg } from "../../ui/uikit.ts";
 import { UsageChartView } from "../../ui/UsageChartView.tsx";
 
 const GLOBAL_RESET_COLOR = "#a855f7";
-const HEIGHT = 188;
+const HEIGHT = 192;
 const PLOT_TOP = 8;
-const PLOT_BOTTOM = HEIGHT - 24;
-const MIN_PLOT_LEFT = 38;
-const Y_LABEL_CHAR_WIDTH = 6.5;
+const PLOT_BOTTOM = HEIGHT - 26;
+const MIN_PLOT_LEFT = 40;
+const Y_LABEL_CHAR_WIDTH = 7.2;
 const PAD_RIGHT = 8;
 const X_LABEL_WIDTH = 64;
 const DOT_SIZE = 10;
@@ -81,10 +85,14 @@ export function QuotaForecastChart(props: {
   const theme = useTheme();
   const [scrubStep, setScrubStep] = useState(-1);
   const surface = theme.groupedCard;
-  const grid = flattenThemeColor(theme.separator, surface);
+  const grid = flattenThemeColor(
+    themeColorWithAlpha(theme.secondary, theme.appearance === "dark" ? 0.25 : 0.18),
+    surface,
+  );
   const nowRule = flattenThemeColor(theme.tertiary, surface);
   const danger = flattenThemeColor(theme.danger, surface);
   const warning = flattenThemeColor(theme.warning, surface);
+  const reserveLabelColor = themeColorWithContrast(theme.warning, surface, 4.5);
 
   const plotLeft = Math.max(
     MIN_PLOT_LEFT,
@@ -256,13 +264,13 @@ export function QuotaForecastChart(props: {
         {yTicks.map(({ value, label }) => (
           <Text
             key={value}
-            fontSize={11}
-            color={theme.tertiary}
+            fontSize={12}
+            color={theme.secondary}
             textAlign="end"
             layout={{
               position: "absolute",
               left: 0,
-              top: chart.toY(value) - 7,
+              top: chart.toY(value) - 8,
               width: plotLeft - 6,
             }}
           >
@@ -271,12 +279,12 @@ export function QuotaForecastChart(props: {
         ))}
         {reserve === null ? null : (
           <Text
-            fontSize={11}
-            color={theme.warning}
+            fontSize={12}
+            color={reserveLabelColor}
             layout={{
               position: "absolute",
               left: plotLeft + 4,
-              top: chart.toY(reserve.value) - 17,
+              top: chart.toY(reserve.value) - 18,
             }}
           >
             {reserve.label}
@@ -287,8 +295,8 @@ export function QuotaForecastChart(props: {
           return (
             <Text
               key={tsMs}
-              fontSize={11}
-              color={theme.tertiary}
+              fontSize={12}
+              color={theme.secondary}
               textAlign={atEnd ? "end" : "center"}
               numberOfLines={1}
               layout={{

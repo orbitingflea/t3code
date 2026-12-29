@@ -436,12 +436,12 @@ function BudgetLimitsCard(props: {
                     ) : null}
                     <View layout={{ flex: 1 }} />
                     <Text fontSize={14} fontWeight="medium" color={toneColor(theme, account.tone)}>
-                      {account.remaining}
+                      {`${account.remaining} left`}
                     </Text>
                   </View>
                   <View
                     layout={{ height: 6, flexDirection: "row", overflow: "hidden" }}
-                    style={{ background: theme.subtle, cornerRadius: 3 }}
+                    style={{ background: theme.border, cornerRadius: 3 }}
                   >
                     <View
                       layout={{ width: `${account.remainingPct}%` }}
