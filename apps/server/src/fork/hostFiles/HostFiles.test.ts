@@ -332,6 +332,33 @@ describe("host file grants", () => {
       expect(htmlTarget).toEqual({ _tag: "HtmlPage", path: at("reports/report.html") });
       expect(indexTarget).toEqual({ _tag: "HtmlPage", path: at("site/index.html") });
 
+      // Files without a valid non-zero inode cannot be opened by openMediaFile, so reject them
+      // up front and let directory listings show instead of an unservable index.html.
+      for (const ino of [Option.none<bigint>(), Option.some(0n)]) {
+        const zeroInoFs = {
+          ...fileSystem,
+          stat: (target: string) =>
+            fileSystem
+              .stat(target)
+              .pipe(
+                Effect.map((info) =>
+                  target === at("reports/report.html") || target === at("site/index.html")
+                    ? { ...info, ino }
+                    : info,
+                ),
+              ),
+        };
+        expect(
+          yield* HostFiles.openPath(policy, `${rootPrefix}/reports/report.html`).pipe(
+            Effect.provideService(FileSystem.FileSystem, zeroInoFs),
+          ),
+        ).toEqual(NOT_FOUND);
+        const zeroIndexListing = yield* HostFiles.openPath(policy, `${rootPrefix}/site/`).pipe(
+          Effect.provideService(FileSystem.FileSystem, zeroInoFs),
+        );
+        expect(zeroIndexListing._tag).toBe("Listing");
+      }
+
       if ((yield* HostProcess.Platform) !== "win32" && process.getuid?.() !== 0) {
         yield* fileSystem.chmod(at("reports/report.html"), 0o000);
         yield* fileSystem.chmod(at("site/index.html"), 0o000);

@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
@@ -14,7 +15,7 @@ import {
   removeAttachmentFiles,
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
-import type * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -374,7 +375,10 @@ type ExecuteTopLevelThreadPruneDeps = {
       readonly reclaimDeadlineNanos: bigint;
       readonly effectOutbox: EffectOutbox.EffectOutboxV2Shape;
     }
-  | { readonly mode: "offline" }
+  | {
+      readonly mode: "offline";
+      readonly effectOutbox?: EffectOutbox.EffectOutboxV2Shape;
+    }
 );
 
 const readUnpurgedThreadIds = Effect.fnUntraced(function* (
@@ -731,16 +735,24 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
         [...deletedGroupIds, ...heldDeletedAncestors],
         new Set(existingTables),
       );
+      const offlineAttachmentIdSet = new Set(offlineAttachmentIds);
       const referenced = new Set<string>();
+      const deferredByThread = new Map<ThreadId, Array<string>>();
       for (const id of threadsWithRemainingContent) {
+        const retainedForThread: Array<string> = [];
         for (const attachmentId of yield* projectionStore.getThreadAttachmentIds(id, {
           includeShownByLiveFork: true,
         })) {
+          if (!offlineAttachmentIdSet.has(attachmentId)) continue;
           referenced.add(attachmentId);
+          retainedForThread.push(attachmentId);
+        }
+        if (retainedForThread.length > 0) {
+          deferredByThread.set(id, retainedForThread);
         }
       }
       const fs = yield* FileSystem.FileSystem;
-      for (const attachmentId of new Set(offlineAttachmentIds)) {
+      for (const attachmentId of offlineAttachmentIdSet) {
         if (referenced.has(attachmentId)) continue;
         const extension = parseAttachmentFileExtension(attachmentId);
         const filePath =
@@ -756,6 +768,40 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
             : null);
         if (filePath === null) continue;
         yield* removeAttachmentFiles(fs, filePath).pipe(Effect.ignore);
+      }
+      if (deferredByThread.size > 0) {
+        const batchMarker = deletedGroupIds[0]!;
+        const deferredEffects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
+        for (const [threadId, attachmentIds] of deferredByThread) {
+          const commandId = CommandId.make(
+            `fork:prune-top-level:deferred-cleanup:${DateTime.toEpochMillis(plan.now)}:${batchMarker}:${threadId}`,
+          );
+          deferredEffects.push(
+            {
+              id: `effect:${commandId}:attachment.cleanup`,
+              commandId,
+              threadId,
+              request: { type: "attachment.cleanup", attachmentIds },
+            },
+            {
+              id: `effect:${commandId}:thread-content.purge`,
+              commandId,
+              threadId,
+              request: { type: "thread-content.purge" },
+            },
+          );
+        }
+        const enqueue = (outbox: EffectOutbox.EffectOutboxV2Shape) =>
+          sql.withTransaction(outbox.enqueue(deferredEffects));
+        if (deps.effectOutbox !== undefined) {
+          yield* enqueue(deps.effectOutbox);
+        } else {
+          yield* Effect.flatMap(EffectOutbox.EffectOutboxV2, enqueue).pipe(
+            Effect.provide(
+              EffectOutbox.layer.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
+            ),
+          );
+        }
       }
     }
   }

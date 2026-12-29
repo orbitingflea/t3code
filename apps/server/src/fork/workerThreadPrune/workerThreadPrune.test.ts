@@ -38,7 +38,7 @@ import * as ServerRuntimeState from "../../serverRuntimeState.ts";
 import { isThreadInRecovery } from "./threadRecoveryCheck.ts";
 import {
   planWorkerThreadPrune,
-  prunePlannedThreads,
+  pruneWorkerThreads,
   verifyLiveSlice1Server,
   withPruneOwnershipFence,
   WorkerThreadPruneOwnershipError,
@@ -152,7 +152,7 @@ describe("fork/workerThreadPrune", () => {
         // Idle themselves, but a newer child or a person's fork still reads them.
         assert.strictEqual(plan.keptThreadCount, 2);
 
-        const result = yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
+        const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
         assert.strictEqual(result.prunedThreadCount, 2);
         assert.strictEqual(result.rows.orchestration_v2_projection_messages, 2);
 
@@ -222,13 +222,10 @@ describe("fork/workerThreadPrune", () => {
         const plan2 = yield* planWorkerThreadPrune({ idleDays: 2 });
         assert.deepStrictEqual(plan2.threadIds, [ThreadId.make("w2"), ThreadId.make("w1")]);
 
-        const result = yield* prunePlannedThreads(
-          {
-            ...plan2,
-            threadIds: [ThreadId.make("w1"), ThreadId.make("w2")],
-          },
-          Effect.void,
-        ).pipe(TestClock.withLive);
+        const result = yield* pruneWorkerThreads({
+          ...plan2,
+          threadIds: [ThreadId.make("w1"), ThreadId.make("w2")],
+        }).pipe(TestClock.withLive);
         assert.strictEqual(result.prunedThreadCount, 2);
         assert.strictEqual(result.skippedThreadCount, 0);
       }).pipe(Effect.provide(layer)),
@@ -279,7 +276,7 @@ describe("fork/workerThreadPrune", () => {
         ],
       });
       const recent = yield* planWorkerThreadPrune({ idleDays: 1 });
-      const pruning = yield* prunePlannedThreads(original, Effect.void).pipe(Effect.forkScoped);
+      const pruning = yield* pruneWorkerThreads(original).pipe(Effect.forkScoped);
       yield* TestClock.setTime(Date.parse(NOW));
       const result = yield* Fiber.join(pruning);
       const sql = yield* SqlClient.SqlClient;
@@ -337,7 +334,7 @@ describe("fork/workerThreadPrune", () => {
       const plan = yield* planWorkerThreadPrune();
       assert.deepStrictEqual(plan.threadIds, [ThreadId.make("worker:idle:child")]);
       assert.strictEqual(plan.keptThreadCount, 3);
-      yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
+      yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
       assert.deepStrictEqual(yield* readThread("worker:idle"), before);
     }).pipe(Effect.provide(layer)),
   );
@@ -730,7 +727,7 @@ describe("fork/workerThreadPrune", () => {
         const sql = yield* SqlClient.SqlClient;
         const plan = yield* planWorkerThreadPrune();
         const captured: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-        yield* prunePlannedThreads(plan, Effect.void).pipe(
+        yield* pruneWorkerThreads(plan).pipe(
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
             const [text, params] = statement.compile();
             captured.push([text, params]);
@@ -791,7 +788,7 @@ describe("fork/workerThreadPrune", () => {
 
         for (const check of checks) {
           const entry = captured.find(([text]) => check.match(text));
-          assert.isDefined(entry, `Expected prunePlannedThreads to execute ${check.label} query`);
+          assert.isDefined(entry, `Expected pruneWorkerThreads to execute ${check.label} query`);
           const [text, params] = entry!;
           const rows = yield* sql.unsafe<{ readonly detail: string }>(
             `EXPLAIN QUERY PLAN ${text}`,
@@ -900,7 +897,7 @@ describe("fork/workerThreadPrune", () => {
       yield* sink.write({ events });
       const before = yield* readThread("worker:idle");
 
-      const result = yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
+      const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
       assert.isAtLeast(result.skippedThreadCount, 1);
       assert.deepStrictEqual(yield* readThread("worker:idle"), before);
     }).pipe(Effect.provide(layer)),
@@ -917,7 +914,7 @@ describe("fork/workerThreadPrune", () => {
         yield* sql.unsafe(`PRAGMA auto_vacuum = ${mode}`);
         yield* sql`VACUUM`;
         yield* seed;
-        const result = yield* prunePlannedThreads(yield* planWorkerThreadPrune(), Effect.void).pipe(
+        const result = yield* pruneWorkerThreads(yield* planWorkerThreadPrune()).pipe(
           TestClock.withLive,
         );
         assert.strictEqual(result.incrementalVacuum, incrementalVacuum);

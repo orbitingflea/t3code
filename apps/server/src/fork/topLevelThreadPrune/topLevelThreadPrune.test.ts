@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -1952,14 +1953,15 @@ describe("topLevelThreadPrune", () => {
               effect_id, command_id, thread_id, effect_type, payload_json,
               status, attempt_count, available_at, created_at, updated_at
             ) VALUES (
-              'eff:src-held:cleanup', 'cmd:src-held', ${srcId}, 'terminal.cleanup', '{}',
-              'pending', 0, ${OLD}, ${OLD}, ${OLD}
+              'eff:src-held:cleanup', 'cmd:src-held', ${srcId}, 'terminal.cleanup',
+              '{"type":"terminal.cleanup"}', 'pending', 0, ${OLD}, ${OLD}, ${OLD}
             )
           `;
 
           const plan = yield* planTopLevelThreadPrune();
           assert.deepEqual([...plan.threadIds], ["t-fork-only"]);
 
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
           const eventSink = yield* EventSink.EventSinkV2;
           const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
           const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -1968,6 +1970,7 @@ describe("topLevelThreadPrune", () => {
 
           const result = yield* executeTopLevelThreadPrune(plan, {
             sql,
+            effectOutbox: outbox,
             eventSink,
             projectionStore,
             projectionMaintenance,
@@ -1979,6 +1982,48 @@ describe("topLevelThreadPrune", () => {
 
           assert.equal(result.prunedThreadCount, 1);
           assert.isTrue(yield* fs.exists(heldPath));
+
+          // Deferred cleanup is queued behind the existing hold on t-src-held, so the hold runs
+          // first, database maintenance cannot purge t-src-held before attachment cleanup settles,
+          // and once the hold clears, attachment cleanup and content purge follow in order.
+          const firstClaim = Option.getOrThrow(
+            yield* outbox.claimNext({
+              lane: "housekeeping",
+              workerId: "w-1",
+            }),
+          );
+          assert.equal(firstClaim.id, "eff:src-held:cleanup");
+          assert.equal(firstClaim.request.type, "terminal.cleanup");
+          yield* outbox.succeed({ effectId: firstClaim.id, workerId: "w-1" });
+
+          // Maintenance sweep still waits while deferred attachment.cleanup is pending.
+          yield* projectionMaintenance.pruneEventStore();
+          assert.isAbove(yield* countContentRows(srcId), 0);
+
+          const secondClaim = Option.getOrThrow(
+            yield* outbox.claimNext({
+              lane: "housekeeping",
+              workerId: "w-1",
+            }),
+          );
+          assert.equal(secondClaim.threadId, srcId);
+          assert.deepEqual(secondClaim.request, {
+            type: "attachment.cleanup",
+            attachmentIds: [heldAtt],
+          });
+          yield* outbox.succeed({ effectId: secondClaim.id, workerId: "w-1" });
+
+          const thirdClaim = Option.getOrThrow(
+            yield* outbox.claimNext({
+              lane: "housekeeping",
+              workerId: "w-1",
+            }),
+          );
+          assert.equal(thirdClaim.threadId, srcId);
+          assert.deepEqual(thirdClaim.request, { type: "thread-content.purge" });
+          yield* projectionMaintenance.purgeDeletedThread(thirdClaim.threadId);
+          yield* outbox.succeed({ effectId: thirdClaim.id, workerId: "w-1" });
+          assert.equal(yield* countContentRows(srcId), 0);
         }),
       ).pipe(Effect.provide(makeMemoryLayer())),
   );

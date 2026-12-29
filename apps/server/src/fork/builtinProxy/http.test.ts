@@ -308,6 +308,7 @@ describe("builtin proxy routes", () => {
       // Read scope can inspect status, but cannot operate proxies.
       const statusRes = yield* request("/api/builtin-proxy/status", { headers: READER });
       expect(statusRes.status).toBe(200);
+      expect(statusRes.headers.get("cache-control")).toBe("no-store");
       expect(yield* Effect.promise(() => statusRes.json())).toEqual({
         webVscodeAvailable: true,
         webVscodePath: "/vscode/",

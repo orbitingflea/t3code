@@ -82,9 +82,7 @@ const awaitSessionInvalidation = (
 
 const statusHandler = (manager: CodeServerManager.CodeServerManagerShape) =>
   withAuthenticatedRawRoute(AuthOrchestrationReadScope, () =>
-    Effect.map(manager.status, (status) =>
-      HttpServerResponse.jsonUnsafe(status, { status: 200, headers: NO_STORE_HEADERS }),
-    ),
+    Effect.map(manager.status, (status) => HttpServerResponse.jsonUnsafe(status, { status: 200 })),
   ).pipe(Effect.map(HttpServerResponse.setHeaders(NO_STORE_HEADERS)));
 
 const portProxyHandler = withAuthenticatedProxyRoute((session) =>
