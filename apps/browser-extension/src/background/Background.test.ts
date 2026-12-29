@@ -1167,6 +1167,176 @@ it.effect("renaming the browser keeps its detected appName and stable clientId i
   }),
 );
 
+it.effect("renaming does not block the replacement socket while an old tab open finishes", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket: initialSocket } = yield* pairAndConnect(worker);
+    const { tabs } = worker.browser.api;
+    const create = tabs.create;
+    const creating = yield* Deferred.make<void>();
+    let letCreate = () => {};
+    const held = new Promise<void>((resolve) => {
+      letCreate = resolve;
+    });
+    let created = Promise.resolve<unknown>(undefined);
+    tabs.create = (props) => {
+      const made = held.then(() => create(props));
+      created = made;
+      Deferred.doneUnsafe(creating, Effect.void);
+      return made;
+    };
+
+    request(initialSocket, {
+      threadId: "thread-a",
+      operation: "open",
+      input: { url: "about:blank" },
+    });
+    yield* Deferred.await(creating);
+
+    yield* worker.popup.SetBrowserName({ name: "Work" });
+    const reconnected = yield* Queue.take(worker.sockets);
+    yield* nextMessage(reconnected, "hello", (message) => message.browserName === "Work");
+    reconnected.serverSend({
+      type: "welcome",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+      environmentId: "env-work",
+      sessionId: "session-1",
+    });
+    yield* nextMessage(reconnected, "state");
+
+    // The replacement answers heartbeats while the superseded socket is still blocked in tabs.create.
+    reconnected.serverSend({ type: "ping" });
+    yield* nextMessage(reconnected, "pong");
+    assert.isTrue(reconnected.history.some((message) => message.type === "pong"));
+
+    const closed = yield* Deferred.make<void>();
+    initialSocket.addEventListener("close", () => Deferred.doneUnsafe(closed, Effect.void));
+    letCreate();
+    yield* Effect.promise(() => created);
+    yield* Deferred.await(closed);
+    assert.strictEqual(initialSocket.readyState, 3);
+  }),
+);
+
+it.effect("renaming while retrying during an outage replaces the old retry loop", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket: initialSocket } = yield* pairAndConnect(worker);
+
+    worker.network.up = false;
+    initialSocket.serverClose(1006, "network lost");
+    yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "offline");
+    yield* TestClock.adjust("2 seconds");
+    yield* Queue.take(worker.network.refused);
+
+    yield* worker.popup.SetBrowserName({ name: "Work" });
+    yield* Queue.take(worker.network.refused);
+
+    worker.network.up = true;
+    yield* TestClock.adjust("1 minute");
+    const reconnected = yield* Queue.take(worker.sockets);
+    const hello = yield* nextMessage(
+      reconnected,
+      "hello",
+      (message) => message.browserName === "Work",
+    );
+    assert.strictEqual(hello.browserName, "Work");
+    reconnected.serverSend({
+      type: "welcome",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+      environmentId: "env-work",
+      sessionId: "session-1",
+    });
+    yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+
+    yield* TestClock.adjust("2 minutes");
+    assert.strictEqual(worker.dials.length, 2);
+  }),
+);
+
+it.effect("revoking the active socket stops a dialing replacement from promoting", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket: initialSocket } = yield* pairAndConnect(worker);
+
+    yield* worker.popup.SetBrowserName({ name: "Work" });
+    const replacement = yield* Queue.take(worker.sockets);
+    yield* nextMessage(replacement, "hello", (message) => message.browserName === "Work");
+
+    initialSocket.serverClose(4401, "session revoked");
+    yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "revoked");
+    assert.strictEqual(replacement.readyState, 3);
+
+    // Even a delayed welcome and request on the replacement cannot promote or serve after revocation.
+    replacement.serverSend({
+      type: "welcome",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+      environmentId: "env-work",
+      sessionId: "session-2",
+    });
+    request(replacement, {
+      threadId: "thread-a",
+      operation: "open",
+      input: { url: "https://example.com/" },
+    });
+    yield* TestClock.adjust("1 hour");
+    const after = yield* snapshotWhere(worker, () => true);
+    assert.strictEqual(connectionOf(after), "revoked");
+    assert.strictEqual(worker.dials.length, 2);
+    assert.deepStrictEqual(worker.browser.tabs(), []);
+  }),
+);
+
+it.effect("re-pairing saves the new session and connects without waiting for old cleanup", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket: initialSocket } = yield* pairAndConnect(worker);
+    const { tabs } = worker.browser.api;
+    const create = tabs.create;
+    const creating = yield* Deferred.make<void>();
+    let letCreate = () => {};
+    const held = new Promise<void>((resolve) => {
+      letCreate = resolve;
+    });
+    let created = Promise.resolve<unknown>(undefined);
+    tabs.create = (props) => {
+      const made = held.then(() => create(props));
+      created = made;
+      Deferred.doneUnsafe(creating, Effect.void);
+      return made;
+    };
+
+    request(initialSocket, {
+      threadId: "thread-a",
+      operation: "open",
+      input: { url: "about:blank" },
+    });
+    yield* Deferred.await(creating);
+
+    // Re-pairing finishes saving and starts dialing immediately even while old cleanup is held.
+    yield* worker.popup.PairFromLink({ link: PAIRING_LINK });
+    const repaired = yield* Queue.take(worker.sockets);
+    yield* nextMessage(repaired, "hello");
+    repaired.serverSend({
+      type: "welcome",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+      environmentId: "env-work",
+      sessionId: "session-2",
+    });
+    yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+
+    // Releasing the old socket's cleanup closes it without clobbering the new connection.
+    const closed = yield* Deferred.make<void>();
+    initialSocket.addEventListener("close", () => Deferred.doneUnsafe(closed, Effect.void));
+    letCreate();
+    yield* Effect.promise(() => created);
+    yield* Deferred.await(closed);
+    assert.strictEqual(initialSocket.readyState, 3);
+    const after = yield* snapshotWhere(worker, () => true);
+    assert.strictEqual(connectionOf(after), "connected");
+  }),
+);
+
 it.effect(
   "maps punctuation keys to US virtual key codes and omits them for non-ASCII characters",
   () =>
