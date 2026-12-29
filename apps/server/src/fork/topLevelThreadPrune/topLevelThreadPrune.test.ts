@@ -2012,16 +2012,8 @@ describe("topLevelThreadPrune", () => {
           });
           yield* outbox.succeed({ effectId: secondClaim.id, workerId: "w-1" });
 
-          const thirdClaim = Option.getOrThrow(
-            yield* outbox.claimNext({
-              lane: "housekeeping",
-              workerId: "w-1",
-            }),
-          );
-          assert.equal(thirdClaim.threadId, srcId);
-          assert.deepEqual(thirdClaim.request, { type: "thread-content.purge" });
-          yield* projectionMaintenance.purgeDeletedThread(thirdClaim.threadId);
-          yield* outbox.succeed({ effectId: thirdClaim.id, workerId: "w-1" });
+          // Once attachment.cleanup settles, maintenance sweeps and purges the ancestor rows.
+          yield* projectionMaintenance.pruneEventStore();
           assert.equal(yield* countContentRows(srcId), 0);
         }),
       ).pipe(Effect.provide(makeMemoryLayer())),
@@ -2035,6 +2027,7 @@ describe("topLevelThreadPrune", () => {
         yield* seedThreads([
           ["t-live-target", { lastActivity: THREE_DAYS_AGO }],
           ["t-anc-merge", { lastActivity: OLD, deletedAt: OLD }],
+          ["t-anc-damaged-fork", { lastActivity: OLD, deletedAt: OLD }],
           [
             "t-fork-anc-merge",
             {
@@ -2064,12 +2057,18 @@ describe("topLevelThreadPrune", () => {
         ]);
 
         const sql = yield* SqlClient.SqlClient;
+        // Pending merge-back reaches t-anc-merge through a fork row with damaged JSON.
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = '{damaged'
+          WHERE thread_id = 't-anc-damaged-fork'
+        `;
         yield* sql`
           INSERT INTO orchestration_v2_projection_context_transfers (
             context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
-          ) VALUES (
-            'xfer:anc-merge', 't-anc-merge', 't-live-target', NULL, 'merge_back', 'pending', ${OLD}, '{}'
-          )
+          ) VALUES
+            ('xfer:anc-damaged-fork', 't-anc-merge', 't-anc-damaged-fork', NULL, 'fork', 'consumed', ${OLD}, '{}'),
+            ('xfer:anc-merge', 't-anc-damaged-fork', 't-live-target', NULL, 'merge_back', 'pending', ${OLD}, '{}')
         `;
         yield* sql`
           INSERT INTO orchestration_v2_projection_subagents (

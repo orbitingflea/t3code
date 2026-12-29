@@ -489,20 +489,12 @@ const buildOfflineDeferredCleanup = Effect.fnUntraced(function* (
     })).filter((id) => releasedSet.has(id));
     if (retained.length === 0) continue;
     for (const id of retained) deferredSet.add(id);
-    deferredEffects.push(
-      {
-        id: `effect:${commandId}:deferred:${ancestorId}:attachment.cleanup`,
-        commandId,
-        threadId: ancestorId,
-        request: { type: "attachment.cleanup", attachmentIds: retained },
-      },
-      {
-        id: `effect:${commandId}:deferred:${ancestorId}:thread-content.purge`,
-        commandId,
-        threadId: ancestorId,
-        request: { type: "thread-content.purge" },
-      },
-    );
+    deferredEffects.push({
+      id: `effect:${commandId}:deferred:${ancestorId}:attachment.cleanup`,
+      commandId,
+      threadId: ancestorId,
+      request: { type: "attachment.cleanup", attachmentIds: retained },
+    });
   }
   return {
     deferredEffects,
@@ -581,6 +573,19 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
       const cascadeIds = descendants.cascadedIds;
 
       const doCommit = Effect.gen(function* () {
+        const eligible = yield* canPruneTopLevelThreadInTransaction(
+          sql,
+          threadId,
+          cascadeIds,
+          plan.now,
+          plan.idleDays,
+          plan.includePinned,
+          holdTables,
+          plan.verifiedTargets,
+        ).pipe(NodeSqliteClient.readOnly);
+        if (!eligible) {
+          return { committed: false as const };
+        }
         const groupIds = [threadId, ...cascadeIds];
         const preCounts = yield* measureContentRowsForThreads(sql, existingTables, groupIds).pipe(
           NodeSqliteClient.readOnly,
