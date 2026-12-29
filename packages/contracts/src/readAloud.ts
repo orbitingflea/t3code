@@ -8,6 +8,7 @@ import {
   FORK_CLOUD_SPEECH_SYNTHESIS_PROVIDERS,
   FORK_READ_ALOUD_LABELS,
   missingSpeechSynthesisKeyMessage,
+  policyBlockedSpeechSynthesisMessage,
 } from "./fork/cloudSpeechSynthesis.ts";
 /** Hosted read-aloud APIs. Legacy OpenAI `/v1/audio/speech` stays excluded; OpenAI uses Realtime. */
 export const CloudSpeechSynthesisProvider = Schema.Literals([
@@ -23,6 +24,20 @@ export const SpeechSynthesisProvider = Schema.Union([
   Schema.Literal("local"),
 ]);
 export type SpeechSynthesisProvider = typeof SpeechSynthesisProvider.Type;
+const InheritedSpeechSynthesisProvider = Schema.Union([
+  SpeechSynthesisProvider,
+  Schema.Literal("system"),
+]);
+export const InheritedSpeechSynthesisOverride = Schema.Struct({
+  model: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(160))),
+  voice: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(160))),
+});
+export type InheritedSpeechSynthesisOverride = typeof InheritedSpeechSynthesisOverride.Type;
+export const InheritedSpeechSynthesisOverrides = Schema.Record(
+  InheritedSpeechSynthesisProvider,
+  Schema.optionalKey(InheritedSpeechSynthesisOverride),
+);
+export type InheritedSpeechSynthesisOverrides = typeof InheritedSpeechSynthesisOverrides.Type;
 export const READ_ALOUD_LABELS = {
   off: "Off",
   system: "System voices",
@@ -69,9 +84,8 @@ export const ReadAloudSettings = Schema.Struct({
   skipCodeBlocks: Schema.Boolean,
   backgroundPlayback: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   disabledByUser: Schema.optionalKey(Schema.Boolean),
-  inheritedProvider: Schema.optionalKey(
-    Schema.Union([SpeechSynthesisProvider, Schema.Literal("system")]),
-  ),
+  inheritedProvider: Schema.optionalKey(InheritedSpeechSynthesisProvider),
+  inheritedOverrides: Schema.optionalKey(InheritedSpeechSynthesisOverrides),
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;
 /** The speeds clients offer, within the settings' range. */
@@ -238,6 +252,7 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
     cause: Schema.optionalKey(Schema.Defect()),
     reason: Schema.Literals([
       "missing-key",
+      "policy-blocked",
       "key-changed",
       "unreadable-key",
       "rejected-key",
@@ -254,6 +269,8 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
     switch (this.reason) {
       case "missing-key":
         return missingSpeechSynthesisKeyMessage(this.provider, name);
+      case "policy-blocked":
+        return policyBlockedSpeechSynthesisMessage(this.provider, name);
       case "unreadable-key":
         return `Unlock the API key vault on the selected environment. No text was sent to ${name}.`;
       case "key-changed":

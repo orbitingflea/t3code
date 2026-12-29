@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { SpeechSynthesisError } from "../readAloud.ts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  ReadAloudSettings,
+  SpeechSynthesisError,
+} from "../readAloud.ts";
 import { DEFAULT_SERVER_SETTINGS, ServerSettings, ServerSettingsPatch } from "../settings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -63,5 +67,48 @@ describe("defaultSpeechSynthesis server setting", () => {
       reason: "missing-key",
     });
     expect(xaiError.message).toContain("Grok TTS API key is missing");
+  });
+
+  it("reports managed-policy blocks without claiming credentials are missing", () => {
+    const openaiError = new SpeechSynthesisError({
+      provider: "openai-realtime",
+      reason: "policy-blocked",
+    });
+    expect(openaiError.message).toContain("managed policy");
+    expect(openaiError.message).not.toContain("missing");
+    expect(openaiError.message).not.toContain("OPENAI_API_KEY");
+
+    const chirpError = new SpeechSynthesisError({
+      provider: "google-chirp",
+      reason: "policy-blocked",
+    });
+    expect(chirpError.message).toContain("managed policy");
+    expect(chirpError.message).not.toContain("missing");
+    expect(chirpError.message).not.toContain("GOOGLE_CLOUD_TTS_API_KEY");
+
+    const xaiError = new SpeechSynthesisError({
+      provider: "xai",
+      reason: "policy-blocked",
+    });
+    expect(xaiError.message).toContain("managed policy");
+    expect(xaiError.message).not.toContain("missing");
+  });
+
+  it("round-trips per-provider inheritedOverrides in ReadAloudSettings", () => {
+    const decodeReadAloud = Schema.decodeUnknownSync(ReadAloudSettings);
+    const encodeReadAloud = Schema.encodeSync(ReadAloudSettings);
+    const isReadAloud = Schema.is(ReadAloudSettings);
+    const saved = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      inheritedOverrides: {
+        "openai-realtime": { model: "gpt-realtime-2.1", voice: "coral" },
+        "google-chirp": { voice: "Aoede" },
+        system: { voice: "local-samantha" },
+      },
+    };
+    const decoded = decodeReadAloud(saved);
+    expect(decoded.inheritedOverrides).toEqual(saved.inheritedOverrides);
+    expect(encodeReadAloud(decoded).inheritedOverrides).toEqual(saved.inheritedOverrides);
+    expect(isReadAloud(decoded)).toBe(true);
   });
 });
