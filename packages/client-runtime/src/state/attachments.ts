@@ -12,6 +12,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -149,8 +150,8 @@ export type AttachmentUploadCycleResult =
 
 /**
  * Mints an upload slot and sends the bytes. A failure keeps the minted id in the result so the
- * caller decides between retry and release. Interrupting the cycle aborts the transfer and
- * deletes the fresh mint, including when the interruption arrives while minting.
+ * caller decides between retry and release. Interrupting the cycle ends it at once: a transfer
+ * aborts, a mint still on its way finishes on its own, and the fresh mint is deleted.
  */
 export function runAttachmentUploadCycle<E, RE, TE>(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -164,54 +165,49 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
 }): Effect.Effect<AttachmentUploadCycleResult> {
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const minted = yield* Effect.exit(
-        input.createUploadUrl.run(input.registry, {
-          environmentId: input.environmentId,
-          input: input.upload,
-        }),
-      );
-      if (Exit.isFailure(minted)) {
-        return {
-          status: "failed",
-          step: "mint",
-          attachmentId: null,
-          error: requestError(minted.cause),
-        } as const;
-      }
-      const attachmentId = minted.value.attachmentId;
-      return yield* restore(
-        Effect.suspend(() => {
-          const url = input.resolveUploadUrl(minted.value.relativeUrl);
-          if (!url) {
-            return Effect.succeed<AttachmentUploadCycleResult>({
+      const mint = yield* input.createUploadUrl
+        .run(input.registry, { environmentId: input.environmentId, input: input.upload })
+        .pipe(Effect.forkDetach({ startImmediately: true }));
+      const cycle = Effect.gen(function* (): Effect.fn.Return<AttachmentUploadCycleResult> {
+        const minted = yield* Fiber.await(mint);
+        if (Exit.isFailure(minted)) {
+          return {
+            status: "failed",
+            step: "mint",
+            attachmentId: null,
+            error: requestError(minted.cause),
+          };
+        }
+        const { attachmentId, relativeUrl } = minted.value;
+        const url = input.resolveUploadUrl(relativeUrl);
+        if (!url) {
+          return { status: "failed", step: "resolve-url", attachmentId, error: notConnected() };
+        }
+        return yield* input.transport(url).pipe(
+          Effect.as<AttachmentUploadCycleResult>({ status: "uploaded", attachmentId }),
+          Effect.catch((error) =>
+            Effect.succeed<AttachmentUploadCycleResult>({
               status: "failed",
-              step: "resolve-url",
+              step: "transfer",
               attachmentId,
-              error: notConnected(),
-            });
-          }
-          return input.transport(url).pipe(
-            Effect.as<AttachmentUploadCycleResult>({ status: "uploaded", attachmentId }),
-            Effect.catch((error) =>
-              Effect.succeed<AttachmentUploadCycleResult>({
-                status: "failed",
-                step: "transfer",
-                attachmentId,
-                error,
-              }),
-            ),
-          );
-        }),
-      ).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() =>
-            deletePendingAttachmentUpload({
-              registry: input.registry,
-              remove: input.remove,
-              environmentId: input.environmentId,
-              attachmentId,
+              error,
             }),
           ),
+        );
+      });
+      return yield* restore(cycle).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            mint.addObserver((minted) => {
+              if (Exit.isFailure(minted)) return;
+              deletePendingAttachmentUpload({
+                registry: input.registry,
+                remove: input.remove,
+                environmentId: input.environmentId,
+                attachmentId: minted.value.attachmentId,
+              });
+            });
+          }),
         ),
       );
     }),
