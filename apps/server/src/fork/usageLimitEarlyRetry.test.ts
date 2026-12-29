@@ -874,6 +874,252 @@ it.layer(layerTest)("usage-limit early retry", (it) => {
         }
       }),
   );
+
+  it.effect(
+    "preserves post-reset backoffs after an existing four-retry chain plus two early retries",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("recovery:long-upgrade-chain");
+        const projectId = ProjectId.make("recovery:project:long-upgrade-chain");
+        const start = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(start, { minutes: 60 }));
+
+        yield* seedProject({
+          projectId,
+          title: "Recovery project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(start),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("recovery:create:long-upgrade-chain"),
+          threadId,
+          projectId,
+          title: "Long retry chain thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        // Old server exhausted 4 pre-reset retries before the +60m reset:
+        // r0 (0m, resetAt=+60m) -> r1 (limit-retry:0, +2m) -> r2 (+4m) -> r3 (+9m) -> r4 (+24m).
+        const seeded = [
+          { offsetMinutes: 0, message: `user:long-upgrade`, resetAt },
+          { offsetMinutes: 2, message: `limit-retry:0:${threadId}:r0`, resetAt: null },
+          { offsetMinutes: 4, message: `limit-resume:${threadId}:r1`, resetAt: null },
+          { offsetMinutes: 9, message: `limit-resume:${threadId}:r2`, resetAt: null },
+          { offsetMinutes: 24, message: `limit-resume:${threadId}:r3`, resetAt: null },
+        ] as const;
+        const seededRuns = seeded.map((_, index) => RunId.make(`run:long-upgrade:${index}`));
+        yield* events.write({
+          events: seeded.flatMap((entry, index) => {
+            const at = DateTime.add(start, { minutes: entry.offsetMinutes });
+            const runId = seededRuns[index]!;
+            const continuationOf = index === 0 ? undefined : seededRuns[index - 1]!;
+            return [
+              {
+                id: EventId.make(`long-upgrade:run:${index}`),
+                type: "run.created" as const,
+                threadId,
+                runId,
+                occurredAt: at,
+                payload: makeRun(threadId, runId, at, {
+                  ordinal: index + 1,
+                  userMessageId: MessageId.make(entry.message),
+                  providerInstanceId: modelSelection.instanceId,
+                  modelSelection,
+                  status: "failed",
+                  startedAt: at,
+                  completedAt: at,
+                  ...(continuationOf === undefined
+                    ? {}
+                    : { usageLimitContinuationOfRunId: continuationOf }),
+                }),
+              },
+              {
+                id: EventId.make(`long-upgrade:error:${index}`),
+                type: "turn-item.updated" as const,
+                threadId,
+                runId,
+                occurredAt: at,
+                payload: {
+                  id: TurnItemId.make(`error:long-upgrade:${index}`),
+                  type: "error" as const,
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: index + 1,
+                  status: "failed" as const,
+                  title: "Usage limit reached",
+                  startedAt: at,
+                  completedAt: at,
+                  updatedAt: at,
+                  failure: {
+                    class: "usage_limit" as const,
+                    message: "Plan limit reached.",
+                    code: "usageLimitExceeded",
+                    retryable: null,
+                    resetAt: entry.resetAt,
+                  },
+                },
+              },
+            ];
+          }),
+        });
+
+        const failRun = (run: ReturnType<typeof makeRun>, ordinal: number) =>
+          Effect.gen(function* () {
+            const failedAt = yield* DateTime.now;
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make(`long-upgrade:fail-run:${run.id}`),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: failedAt,
+                  payload: { ...run, status: "failed", startedAt: failedAt, completedAt: failedAt },
+                },
+                {
+                  id: EventId.make(`long-upgrade:fail-error:${run.id}`),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: failedAt,
+                  payload: {
+                    id: TurnItemId.make(`error:long-upgrade:fail:${run.id}`),
+                    type: "error",
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal,
+                    status: "failed",
+                    title: "Usage limit reached",
+                    startedAt: failedAt,
+                    completedAt: failedAt,
+                    updatedAt: failedAt,
+                    failure: {
+                      class: "usage_limit",
+                      message: "Plan limit reached.",
+                      code: "usageLimitExceeded",
+                      retryable: null,
+                      resetAt: null,
+                    },
+                  },
+                },
+              ],
+            });
+          });
+
+        const sweep = Effect.gen(function* () {
+          const currentNow = yield* DateTime.now;
+          const candidates = yield* projections.getLimitRecoveryCandidates({
+            now: currentNow,
+            autoResume: true,
+            snooze: false,
+            includePendingResumes: true,
+          });
+          const candidate = candidates.find((row) => row.id === threadId);
+          return candidate === undefined
+            ? null
+            : earlyLimitRecoveryCommand(candidate, true, DateTime.toEpochMillis(currentNow));
+        });
+
+        // Advance to +24m where r4 failed, then global auto-resume arms r4 for the original +60m reset.
+        yield* TestClock.adjust("24 minutes");
+        const armR4 = yield* sweep;
+        assert(armR4?.type === "thread.metadata.update" && armR4.limitRecovery != null);
+        assert.equal(armR4.limitRecovery.resetAt, resetAt);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: armR4.commandId,
+          threadId,
+          limitRecovery: armR4.limitRecovery,
+        });
+
+        // Global auto-resume schedules early retry 0 at +26m (r5) and early retry 1 at +54m (r6).
+        yield* TestClock.adjust("2 minutes");
+        const retry0 = yield* sweep;
+        assert(retry0?.type === "message.dispatch");
+        assert.isTrue(retry0.messageId.startsWith("limit-retry:0:"));
+        yield* orchestrator.dispatch(retry0);
+        const r5 = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* failRun(r5, 6);
+        const armR5 = yield* sweep;
+        assert(armR5?.type === "thread.metadata.update" && armR5.limitRecovery != null);
+        assert.equal(armR5.limitRecovery.resetAt, resetAt);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: armR5.commandId,
+          threadId,
+          limitRecovery: armR5.limitRecovery,
+        });
+
+        yield* TestClock.adjust("28 minutes");
+        const retry1 = yield* sweep;
+        assert(retry1?.type === "message.dispatch");
+        assert.isTrue(retry1.messageId.startsWith("limit-retry:1:"));
+        yield* orchestrator.dispatch(retry1);
+        const r6 = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* failRun(r6, 7);
+        const armR6 = yield* sweep;
+        assert(armR6?.type === "thread.metadata.update" && armR6.limitRecovery != null);
+        assert.equal(armR6.limitRecovery.resetAt, resetAt);
+        yield* orchestrator.autoArmLimitRecovery({
+          commandId: armR6.commandId,
+          threadId,
+          limitRecovery: armR6.limitRecovery,
+        });
+
+        // At +60m, resume at reset (r7, 7 ancestors). Refusals at and after reset must still get all 3 backoffs.
+        yield* TestClock.adjust("6 minutes");
+        const resumeAtReset = yield* sweep;
+        assert(resumeAtReset?.type === "message.dispatch");
+        assert.isTrue(resumeAtReset.messageId.startsWith("limit-resume:"));
+        yield* orchestrator.dispatch(resumeAtReset);
+
+        let postResetRun = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        for (const [index, minutes] of ([2, 5, 15, null] as const).entries()) {
+          yield* TestClock.adjust("6 seconds");
+          yield* failRun(postResetRun, 8 + index);
+          const nextArm = yield* sweep;
+          if (minutes === null) {
+            assert.isNull(nextArm);
+            break;
+          }
+          assert(nextArm?.type === "thread.metadata.update" && nextArm.limitRecovery != null);
+          const expectedRetryAt = DateTime.formatIso(
+            DateTime.add(yield* DateTime.now, { minutes }),
+          );
+          assert.equal(nextArm.limitRecovery.resetAt, expectedRetryAt);
+          yield* orchestrator.autoArmLimitRecovery({
+            commandId: nextArm.commandId,
+            threadId,
+            limitRecovery: nextArm.limitRecovery,
+          });
+          yield* TestClock.adjust(`${minutes} minutes`);
+          const nextResume = yield* sweep;
+          assert(nextResume?.type === "message.dispatch");
+          assert.isTrue(nextResume.messageId.startsWith("limit-resume:"));
+          yield* orchestrator.dispatch(nextResume);
+          postResetRun = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        }
+      }),
+  );
 });
 
 it.each([

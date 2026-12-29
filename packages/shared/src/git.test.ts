@@ -277,6 +277,33 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef-extra`)).toBe(false);
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef\u00a0`)).toBe(false);
   });
+
+  it("matches temporary names generated for custom mode and non-default static prefixes", () => {
+    expect(isTemporaryWorktreeBranch("deadbeef", { mode: "custom", prefix: "ignored" })).toBe(true);
+    expect(isTemporaryWorktreeBranch("DEADBEEF", { mode: "custom", prefix: "" })).toBe(true);
+    expect(isTemporaryWorktreeBranch("feat/deadbeef", { mode: "static", prefix: "feat" })).toBe(
+      true,
+    );
+    expect(isTemporaryWorktreeBranch("feat-deadbeef", { mode: "static", prefix: "feat" })).toBe(
+      true,
+    );
+    expect(
+      isTemporaryWorktreeBranch("Alice/Work/deadbeef", { mode: "static", prefix: "Alice/Work/" }),
+    ).toBe(true);
+    expect(
+      isTemporaryWorktreeBranch("Alice-Work-deadbeef", { mode: "static", prefix: "Alice/Work/" }),
+    ).toBe(true);
+    expect(isTemporaryWorktreeBranch("deadbeef", { mode: "static", prefix: "" })).toBe(true);
+
+    expect(isTemporaryWorktreeBranch("deadbeef")).toBe(false);
+    expect(isTemporaryWorktreeBranch("deadbeef", { mode: "semantic", prefix: "" })).toBe(false);
+    expect(isTemporaryWorktreeBranch("feat/fix-bug", { mode: "static", prefix: "feat" })).toBe(
+      false,
+    );
+    expect(isTemporaryWorktreeBranch("custom/deadbeef", { mode: "custom", prefix: "custom" })).toBe(
+      false,
+    );
+  });
 });
 
 describe("applyGitStatusStreamEvent", () => {
