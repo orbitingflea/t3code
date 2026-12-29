@@ -18,7 +18,7 @@ import {
   type EnvironmentRpcSubscriptionObservation,
   request,
 } from "./client.ts";
-import { isEnvironmentViewed, isUserAway, onScreenUseChange } from "./screenUse.ts";
+import { isEnvironmentViewed, onScreenUseChange } from "./screenUse.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
 // Capped tightly so a stalled lookup cannot push renewals past the 120s lease.
@@ -515,8 +515,7 @@ export function makeBackgroundActivity<R>(
             if (attemptIsRetry && !snapshot.visible) {
               return;
             }
-            const activeForEnv =
-              snapshot.visible && !isUserAway() && isEnvironmentViewed(environmentId);
+            const activeForEnv = snapshot.visible && isEnvironmentViewed(environmentId);
             const payload: ClientActivityReportInput = {
               environmentId,
               clientId,

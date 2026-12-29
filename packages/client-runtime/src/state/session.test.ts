@@ -22,6 +22,7 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcHttp from "../rpc/http.ts";
+import { registerScreenUse, screenUseChanged } from "../rpc/screenUse.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentSessionAtoms, sessionDeniesScope } from "./session.ts";
 
@@ -103,7 +104,7 @@ const makeHarness = Effect.fn("TestSessionState.makeHarness")(function* (
       if (!result.waiting && result._tag !== "Initial") return result;
     }
   });
-  return { transport, originChecks, nextSettled };
+  return { transport, originChecks, nextSettled, requests: () => requestCount };
 });
 
 const unreachable = () => Promise.reject(new TypeError("Network request failed"));
@@ -119,6 +120,41 @@ describe("environment session state", () => {
       yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
 
       expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
+    }),
+  );
+
+  it.effect("keeps permissions over a reconnect until the environment is in use", () =>
+    Effect.gen(function* () {
+      let viewed: string = TARGET.environmentId;
+      registerScreenUse({ viewedEnvironmentId: () => viewed });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+      );
+      const harness = yield* makeHarness((requestNumber) =>
+        requestNumber === 2 ? unreachable() : Promise.resolve(Response.json(SESSION)),
+      );
+      yield* harness.nextSettled();
+
+      viewed = "other-host";
+      yield* SubscriptionRef.set(harness.transport, Option.some(rpcSession()));
+      expect(yield* harness.nextSettled()).toMatchObject({ _tag: "Success", value: SESSION });
+      expect(harness.requests()).toBe(1);
+
+      viewed = TARGET.environmentId;
+      screenUseChanged();
+      expect((yield* harness.nextSettled())._tag).toBe("Failure");
+      expect(harness.requests()).toBe(2);
+
+      viewed = "other-host";
+      yield* TestClock.adjust("10 minutes");
+      expect((yield* harness.nextSettled())._tag).toBe("Failure");
+      yield* TestClock.adjust("10 minutes");
+      expect(harness.requests()).toBe(2);
+
+      viewed = TARGET.environmentId;
+      screenUseChanged();
+      expect((yield* harness.nextSettled())._tag).toBe("Success");
+      expect(harness.requests()).toBe(3);
     }),
   );
 

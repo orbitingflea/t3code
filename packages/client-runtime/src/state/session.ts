@@ -25,6 +25,7 @@ import {
   RemoteEnvironmentAuthFetchError,
   RemoteEnvironmentAuthUndeclaredStatusError,
 } from "../rpc/http.ts";
+import { isEnvironmentInUse, runWhenInUse } from "../rpc/screenUse.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   EnvironmentSessions,
@@ -168,6 +169,28 @@ function makeEnvironmentSessionAtoms<R, E>(
         if (connection.value !== backoffConnection) {
           backoffConnection = connection.value;
           consecutiveFailures = 0;
+        }
+        // Sockets reconnect without the user, and a request keeps a host that stops when idle
+        // running. The server checks every command, so the held answer, or a failed renewal of
+        // one, stays until then.
+        const held = Option.getOrNull(
+          get.self<
+            AsyncResult.AsyncResult<
+              AuthSessionState,
+              Effect.Error<ReturnType<typeof loadEnvironmentSessionState>>
+            >
+          >(),
+        );
+        if (
+          held !== null &&
+          !AsyncResult.isInitial(held) &&
+          Option.isSome(AsyncResult.value(held)) &&
+          !isEnvironmentInUse(environmentId)
+        ) {
+          get.addFinalizer(runWhenInUse(() => get.refreshSelf(), environmentId));
+          return held._tag === "Failure"
+            ? Effect.failCause(held.cause)
+            : Effect.succeed(held.value);
         }
         return loadEnvironmentSessionState(prepared).pipe(
           Effect.tap(() =>

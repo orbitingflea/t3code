@@ -85,9 +85,11 @@ active connections stay manageable without extending the credential's lifetime.
 - Automatic update downloads do the opposite with an absent value: they run only on `true`,
   because a wrong guess spends a traveler's data.
 - A machine can sit behind a proxy that stops it when it is unused, and such a proxy counts each
-  request as use. So a request that repeats without the user must go through
-  [`runWhenInUse`](../../packages/client-runtime/src/rpc/screenUse.ts), and data that lists show for
-  every environment should be a subscription the server pushes to.
+  HTTP request as use, but not traffic on an open socket. So a request the user did not cause waits
+  for its environment to be in use
+  ([`screenUse.ts`](../../packages/client-runtime/src/rpc/screenUse.ts)). A reconnect, a push from
+  the server and an agent that finishes are not the user: keep the value held and refresh it later.
+  Data that lists show for every environment should be a subscription the server pushes to.
 
 ## Subscriptions, caching, and mutations
 

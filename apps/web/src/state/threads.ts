@@ -233,7 +233,7 @@ export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   stateAtom: environmentThreads.stateAtom,
 });
 
-/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+/** Saves the latest page of listed threads that stopped working, for the environment on screen. */
 export const installIdleThreadPages = () =>
   startIdleThreadPageSaver({
     registry: appAtomRegistry,

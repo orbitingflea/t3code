@@ -19,6 +19,7 @@ import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
 import { isUserIdle, watchInteraction } from "./hooks/useLiveRefresh";
 import { startClientErrorReporting } from "./lib/clientErrorReporting";
+import { isWindowInView, subscribeWindowInView } from "./lib/documentActivity";
 import { startFollowingWorkspaceDefaults } from "./lib/followWorkspaceDefaults";
 import { startTelemetry } from "./lib/telemetryFleet";
 import {
@@ -348,20 +349,28 @@ export function startAppServices(): AppRouter {
       router.state.matches.at(-1)?.params ?? {};
     return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
   };
+  const isAppInView = () => {
+    const popout = workingThreadPopout();
+    return isWindowInView(window) || (popout !== undefined && isWindowInView(popout.window));
+  };
   let lastViewedEnvironmentId = readViewedEnvironmentId();
-  const notifyViewedEnvironmentChange = () => {
-    const next = readViewedEnvironmentId();
-    if (next === lastViewedEnvironmentId) return;
-    lastViewedEnvironmentId = next;
+  let wasAppInView = isAppInView();
+  const notifyScreenUse = () => {
+    const viewedEnvironmentId = readViewedEnvironmentId();
+    const inView = isAppInView();
+    if (viewedEnvironmentId === lastViewedEnvironmentId && inView === wasAppInView) return;
+    lastViewedEnvironmentId = viewedEnvironmentId;
+    wasAppInView = inView;
     screenUseChanged();
   };
   registerScreenUse({
     viewedEnvironmentId: readViewedEnvironmentId,
-    isUserAway: isUserIdle,
+    isUserAway: () => isUserIdle() || !isAppInView(),
   });
-  router.subscribe("onResolved", notifyViewedEnvironmentChange);
-  useThreadPopoutStore.subscribe(notifyViewedEnvironmentChange);
-  useComposerDraftStore.subscribe(notifyViewedEnvironmentChange);
+  router.subscribe("onResolved", notifyScreenUse);
+  useThreadPopoutStore.subscribe(notifyScreenUse);
+  useComposerDraftStore.subscribe(notifyScreenUse);
+  subscribeWindowInView(notifyScreenUse, window);
   watchInteraction(screenUseChanged);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({

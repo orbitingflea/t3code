@@ -176,7 +176,7 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
   setTimeout(release, OPENING_THREAD_HOLD_MS);
 }
 
-/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+/** Saves the latest page of listed threads that stopped working, for the environment on screen. */
 export const installIdleThreadPages = () =>
   startIdleThreadPageSaver({
     registry: appAtomRegistry,

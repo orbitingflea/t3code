@@ -51,7 +51,7 @@ import {
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { runWhenInUse } from "../rpc/screenUse.ts";
+import { isEnvironmentInUse, runWhenInUse } from "../rpc/screenUse.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 export const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -118,6 +118,11 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly refreshIntervalMs?: number;
   /** For lists of every environment: no interval refresh while another one is on screen. */
   readonly refreshOnlyInView?: boolean;
+  /**
+   * For an answer clients follow with an HTTP request, such as a signed URL: a reconnect or
+   * `refreshTrigger` keeps the held answer until the environment is in use. An explicit refresh still asks at once.
+   */
+  readonly reconnectOnlyInUse?: boolean;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
   readonly refreshTrigger?: (
     target: {
@@ -612,7 +617,11 @@ function runInEnvironment<A, E, R>(
  * refreshes on its next read.
  */
 const refreshOnSignalWhileRead =
-  <V>(signal: Atom.Atom<unknown>, isFinal: (value: V) => boolean) =>
+  <V>(
+    signal: Atom.Atom<unknown>,
+    isFinal: (value: V) => boolean,
+    environmentId?: EnvironmentIdType,
+  ) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> => {
     // The signal value each registry's data was read under. Held outside the node because the
     // registry can sweep this node while `self` keeps the data, and the rebuilt node must still
@@ -632,8 +641,16 @@ const refreshOnSignalWhileRead =
           held !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
-        readUnder.set(get.registry, current);
-        if (changed && !Option.exists(held, isFinal)) get.refresh(self);
+        const refreshes = changed && !Option.exists(held, isFinal);
+        const read = () => {
+          readUnder.set(get.registry, current);
+          if (refreshes) get.refresh(self);
+        };
+        if (refreshes && environmentId !== undefined) {
+          get.addFinalizer(runWhenInUse(read, environmentId));
+        } else {
+          read();
+        }
         // A dependency, not a subscription: that would keep `self` observed, and polling, for as
         // long as an idle reader above holds this node.
         return get(self);
@@ -845,6 +862,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   const cacheFamily = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
     const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+    let previousConnection: EnvironmentConnection | null = null;
     const queryAtom = runtime
       .atom<
         A,
@@ -854,6 +872,24 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRpcUnavailableError
       >((get) => {
         const connection = get(connectionAtom(target.environmentId));
+        const connectionChanged = connection !== previousConnection;
+        previousConnection = connection;
+        if (
+          options.reconnectOnlyInUse === true &&
+          connectionChanged &&
+          connection?.[0].phase === "connected" &&
+          Option.isSome(connection[1]) &&
+          !isEnvironmentInUse(target.environmentId)
+        ) {
+          const held = Option.flatMap(
+            get.self<AsyncResult.AsyncResult<A, unknown>>(),
+            AsyncResult.value,
+          );
+          if (Option.isSome(held)) {
+            get.addFinalizer(runWhenInUse(() => get.refreshSelf(), target.environmentId));
+            return Effect.succeed(held.value);
+          }
+        }
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
         const share = (value: A): A =>
@@ -1006,7 +1042,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       const active =
         refreshTrigger === undefined
           ? intervalQuery
-          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+          : intervalQuery.pipe(
+              refreshOnSignalWhileRead(
+                refreshTrigger,
+                isFinal,
+                options.reconnectOnlyInUse === true ? target.environmentId : undefined,
+              ),
+            );
       entry = { active, members: new Map() };
       entriesByCache.set(cache, entry);
     }

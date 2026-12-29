@@ -34,6 +34,7 @@ import {
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "./model.ts";
+import { awaitEnvironmentInUse, isEnvironmentInUse } from "../rpc/screenUse.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -830,10 +831,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const betterRouteChecks = yield* Queue.dropping<ConnectedLease>(1);
   const httpOriginChecks = yield* Queue.sliding<ConnectedLease>(1);
+  // A check sends the host a request, and one skipped here is due again at the next tick.
   const requestBetterRouteCheck = (lease: ConnectedLease) =>
     routeIndex(lease).pipe(
       Effect.flatMap((index) =>
-        index > 0 ? Queue.offer(betterRouteChecks, lease).pipe(Effect.asVoid) : Effect.void,
+        index > 0 && isEnvironmentInUse(target.environmentId)
+          ? Queue.offer(betterRouteChecks, lease).pipe(Effect.asVoid)
+          : Effect.void,
       ),
     );
   const retryHttpOriginCheck = (lease: ConnectedLease) =>
@@ -1382,7 +1386,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // route list can grow while connected (learned routes).
     yield* Stream.tick(Duration.millis(BETTER_ROUTE_CHECK_INTERVAL_MS)).pipe(
       Stream.drop(1),
-      Stream.runForEach(() => requestBetterRouteCheck(lease)),
+      Stream.runForEach(() =>
+        awaitEnvironmentInUse(target.environmentId).pipe(
+          Effect.andThen(requestBetterRouteCheck(lease)),
+        ),
+      ),
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
