@@ -3927,3 +3927,318 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "guards preceding voice transcript initialization and manual resume against missing, unrelated, and cancelled-before-start parts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-preceding-guards-" });
+      const projectId = ProjectId.make("project-voice-preceding-guards");
+      let transcribeCalls = 0;
+
+      const layer = makeTestLayer("voice-preceding-guards", baseDir, () => {
+        transcribeCalls += 1;
+        return Effect.succeed("Transcribed preceding clip");
+      });
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+        const stripTranscripts = Effect.fn("voicePrecedingGuards.strip")(function* (
+          threadId: ThreadId,
+          messageId: MessageId,
+          suffix: string,
+        ) {
+          const stored = (yield* projections.getMessagesById(threadId, [messageId])).get(
+            messageId,
+          )!;
+          const { voiceTranscripts: _removed, ...withoutTranscripts } = stored;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`evt:preceding-strip:${suffix}`),
+                type: "message.updated",
+                threadId,
+                ...(stored.runId === null ? {} : { runId: stored.runId }),
+                ...(stored.nodeId === null ? {} : { nodeId: stored.nodeId }),
+                occurredAt: now,
+                payload: withoutTranscripts,
+              },
+            ],
+          });
+        });
+
+        const initThreadId = ThreadId.make("thread-preceding-init");
+        yield* seedProjectAndThread(projectId, initThreadId, baseDir);
+        const initClip = makeVoiceAttachment("thread-preceding-init-clip");
+        yield* writeVoiceAttachmentFile(initClip);
+        const initEarlierId = MessageId.make("msg-preceding-init-earlier");
+        const initFinalId = MessageId.make("msg-preceding-init-final");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:preceding-init-earlier"),
+          threadId: initThreadId,
+          messageId: initEarlierId,
+          text: "",
+          attachments: [initClip],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "utt-init" }),
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* waitForVoiceMessage(
+          initThreadId,
+          initEarlierId,
+          (message) => message.voiceTranscripts?.[initClip.id]?.status === "completed",
+        );
+        yield* stripTranscripts(initThreadId, initEarlierId, "init-earlier");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:preceding-init-final"),
+          threadId: initThreadId,
+          messageId: initFinalId,
+          text: LIVE_VOICE_FINALIZE_ONLY_TEXT,
+          attachments: [],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({
+                chunkRole: "final",
+                utteranceId: "utt-init",
+                precedingMessageIds: [initEarlierId],
+              }),
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const initFinalMessage = (yield* projections.getMessagesById(initThreadId, [
+          initFinalId,
+        ])).get(initFinalId)!;
+        const initResolution = yield* prepareVoiceMessageForStart({
+          threadId: initThreadId,
+          message: initFinalMessage,
+          earlierRunIds: [],
+          resumedAt: undefined,
+          modelSelections: [modelSelection],
+          providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
+          eventSink,
+          projectionStore: projections,
+        });
+        assert.notStrictEqual(initResolution._tag, "failed");
+        if (initResolution._tag === "waiting") {
+          yield* initResolution.wait;
+        }
+        const initEarlierAfter = (yield* projections.getMessagesById(initThreadId, [
+          initEarlierId,
+        ])).get(initEarlierId)!;
+        assert.strictEqual(initEarlierAfter.voiceTranscripts?.[initClip.id]?.status, "completed");
+
+        const unrelatedThreadId = ThreadId.make("thread-preceding-unrelated");
+        yield* seedProjectAndThread(projectId, unrelatedThreadId, baseDir);
+        const unrelatedClip = makeVoiceAttachment("thread-preceding-unrelated-clip");
+        yield* writeVoiceAttachmentFile(unrelatedClip);
+        const unrelatedId = MessageId.make("msg-preceding-unrelated-other");
+        const unrelatedFinalId = MessageId.make("msg-preceding-unrelated-final");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:preceding-unrelated-other"),
+          threadId: unrelatedThreadId,
+          messageId: unrelatedId,
+          text: "",
+          attachments: [unrelatedClip],
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* waitForVoiceMessage(
+          unrelatedThreadId,
+          unrelatedId,
+          (message) => message.voiceTranscripts?.[unrelatedClip.id]?.status === "completed",
+        );
+        yield* stripTranscripts(unrelatedThreadId, unrelatedId, "unrelated");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:preceding-unrelated-final"),
+          threadId: unrelatedThreadId,
+          messageId: unrelatedFinalId,
+          text: LIVE_VOICE_FINALIZE_ONLY_TEXT,
+          attachments: [],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({
+                chunkRole: "final",
+                utteranceId: "utt-unrelated",
+                precedingMessageIds: [unrelatedId],
+              }),
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const unrelatedRuns = (yield* projections.getThreadRecords(unrelatedThreadId, ["runs"]))
+          .runs;
+        const unrelatedFinalRun = unrelatedRuns.find(
+          (run) => run.userMessageId === unrelatedFinalId,
+        )!;
+        yield* failVoiceRun(unrelatedThreadId, unrelatedFinalRun, "preceding-unrelated-final");
+        const unrelatedProjection = yield* projections.getThreadRecords(unrelatedThreadId, [
+          "runs",
+          "attempts",
+          "providerTurns",
+        ]);
+        const emittedUnrelated: Array<MessageId> = [];
+        const callsBeforeUnrelatedResume = transcribeCalls;
+        yield* ChatVoiceTranscriptCommands.retryVoiceFailedManualContinuation({
+          threadId: unrelatedThreadId,
+          manualContinuationOfRunId: unrelatedFinalRun.id,
+          projection: unrelatedProjection,
+          projectionStore: projections,
+          emit: (event) =>
+            Effect.sync(() => {
+              emittedUnrelated.push(event.payload.id);
+            }),
+          onProjectionError: (cause) =>
+            new ProviderDriverError({
+              driver: ProviderDriverKind.make("codex"),
+              instanceId,
+              detail: String(cause),
+            }),
+        });
+        assert.deepStrictEqual(emittedUnrelated, []);
+        const unrelatedFinalMessage = (yield* projections.getMessagesById(unrelatedThreadId, [
+          unrelatedFinalId,
+        ])).get(unrelatedFinalId)!;
+        const unrelatedResume = yield* prepareVoiceMessageForStart({
+          threadId: unrelatedThreadId,
+          message: unrelatedFinalMessage,
+          earlierRunIds: [],
+          resumedAt: yield* DateTime.now,
+          modelSelections: [modelSelection],
+          providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
+          eventSink,
+          projectionStore: projections,
+        });
+        assert.strictEqual(unrelatedResume._tag, "failed");
+        const unrelatedStored = (yield* projections.getMessagesById(unrelatedThreadId, [
+          unrelatedId,
+        ])).get(unrelatedId)!;
+        assert.isUndefined(unrelatedStored.voiceTranscripts);
+        assert.strictEqual(transcribeCalls, callsBeforeUnrelatedResume);
+
+        const cancelledThreadId = ThreadId.make("thread-preceding-cancelled");
+        yield* seedProjectAndThread(projectId, cancelledThreadId, baseDir);
+        const cancelledClip = makeVoiceAttachment("thread-preceding-cancelled-clip");
+        yield* writeVoiceAttachmentFile(cancelledClip);
+        const cancelledEarlierId = MessageId.make("msg-preceding-cancelled-earlier");
+        const cancelledFinalId = MessageId.make("msg-preceding-cancelled-final");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:preceding-cancelled-earlier"),
+          threadId: cancelledThreadId,
+          messageId: cancelledEarlierId,
+          text: "",
+          attachments: [cancelledClip],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({
+                chunkRole: "preliminary",
+                utteranceId: "utt-cancelled",
+              }),
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* waitForVoiceMessage(
+          cancelledThreadId,
+          cancelledEarlierId,
+          (message) => message.voiceTranscripts?.[cancelledClip.id]?.status === "completed",
+        );
+        yield* stripTranscripts(cancelledThreadId, cancelledEarlierId, "cancelled-earlier");
+        const cancelledEarlierRun = (yield* projections.getThreadRecords(cancelledThreadId, [
+          "runs",
+        ])).runs.find((run) => run.userMessageId === cancelledEarlierId)!;
+        const cancelledAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("evt:preceding-cancelled-before-start"),
+              type: "run.updated",
+              threadId: cancelledThreadId,
+              runId: cancelledEarlierRun.id,
+              ...(cancelledEarlierRun.rootNodeId === null
+                ? {}
+                : { nodeId: cancelledEarlierRun.rootNodeId }),
+              occurredAt: cancelledAt,
+              payload: {
+                ...cancelledEarlierRun,
+                status: "cancelled",
+                startedAt: null,
+                completedAt: cancelledAt,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("cmd:preceding-cancelled-final"),
+          threadId: cancelledThreadId,
+          messageId: cancelledFinalId,
+          text: LIVE_VOICE_FINALIZE_ONLY_TEXT,
+          attachments: [],
+          context: {
+            version: 1,
+            records: [
+              createLiveVoiceContextRecord({
+                chunkRole: "final",
+                utteranceId: "utt-cancelled",
+                precedingMessageIds: [cancelledEarlierId],
+              }),
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const cancelledFinalMessage = (yield* projections.getMessagesById(cancelledThreadId, [
+          cancelledFinalId,
+        ])).get(cancelledFinalId)!;
+        const cancelledResume = yield* prepareVoiceMessageForStart({
+          threadId: cancelledThreadId,
+          message: cancelledFinalMessage,
+          earlierRunIds: [],
+          resumedAt: yield* DateTime.now,
+          modelSelections: [modelSelection],
+          providerRegistry: Option.some({ getProviders: Effect.succeed([]) }),
+          eventSink,
+          projectionStore: projections,
+        });
+        assert.strictEqual(cancelledResume._tag, "failed");
+        const cancelledEarlierAfter = (yield* projections.getMessagesById(cancelledThreadId, [
+          cancelledEarlierId,
+        ])).get(cancelledEarlierId)!;
+        assert.isUndefined(cancelledEarlierAfter.voiceTranscripts);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
