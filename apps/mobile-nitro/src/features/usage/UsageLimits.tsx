@@ -189,7 +189,7 @@ function CreditCount(props: { readonly account: LimitAccount }) {
   );
 }
 
-function PoolWindowRow(props: {
+export function PoolWindowRow(props: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
   readonly now: number;
@@ -409,12 +409,12 @@ function PoolWindowRow(props: {
   );
 }
 
-const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
+export const CARD_SLOT_LAYOUT = { paddingTop: 12 } as const;
 const EMPTY_PRESENTATIONS_ATOM = Atom.make<
   Atom.Type<typeof environmentPresentations.presentationsWithProvidersAtom>
 >(new Map());
 
-const LimitPoolCard = memo(function LimitPoolCard(props: {
+export const LimitPoolCard = memo(function LimitPoolCard(props: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
@@ -471,7 +471,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   );
 });
 
-const QuotaSourceCard = memo(function QuotaSourceCard(props: {
+export const QuotaSourceCard = memo(function QuotaSourceCard(props: {
   readonly source: ReturnType<typeof collectHttpQuotaSources>[number];
   readonly now: number;
 }) {
@@ -521,7 +521,7 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
   );
 });
 
-const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
+export const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
   readonly link: ReturnType<typeof collectExternalUsageLinks>[number];
 }) {
   const { link } = props;
@@ -549,7 +549,7 @@ const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
   );
 });
 
-const LimitNoticesCard = memo(function LimitNoticesCard(props: {
+export const LimitNoticesCard = memo(function LimitNoticesCard(props: {
   readonly notices: readonly string[];
   readonly failedLabels: readonly string[];
 }) {

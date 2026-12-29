@@ -282,12 +282,15 @@ function SegmentPopover({
  * segment moves it instead of opening a second one. The payload is the segment
  * it currently describes.
  */
-type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem" | "badgeText">;
-const SegmentPopoverContext = createContext<ReturnType<
+export type SegmentPayload = Omit<
+  Parameters<typeof SegmentPopover>[0],
+  "now" | "onRedeem" | "badgeText"
+>;
+export const SegmentPopoverContext = createContext<ReturnType<
   typeof PopoverCreateHandle<SegmentPayload>
 > | null>(null);
 
-function ActiveSegmentPopover({
+export function ActiveSegmentPopover({
   handle,
   actions,
   payload,
@@ -637,7 +640,7 @@ function LegendRow({
   );
 }
 
-function PoolBar({
+export function PoolBar({
   pool,
   color,
   now,
@@ -742,9 +745,9 @@ function PoolWindowCard({
   );
 }
 
-type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+export type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
-function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
+export function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
     <T>
       T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
@@ -755,7 +758,7 @@ function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
+export function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
   const gt = useGT();
   return (
     <Button
@@ -770,7 +773,7 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
 }
 
 /** A provider that already has limit bars keeps its external usage note behind an info button. */
-function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
+export function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   return (
     <Popover>
       <PopoverTrigger
@@ -800,7 +803,7 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   );
 }
 
-function PoolSection({
+export function PoolSection({
   pool,
   now,
   links,
@@ -957,7 +960,7 @@ export function UsageLimitsPooled({
   );
 }
 
-function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
+export function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
   if (notices.length === 0) return null;
   return (
     <Alert variant="warning" controlAlignment="first-line">

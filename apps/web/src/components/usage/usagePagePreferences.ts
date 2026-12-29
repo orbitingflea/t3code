@@ -15,7 +15,9 @@ const DEFAULT_PREFERENCES: UsagePagePreferences = { metric: "limits", windowDays
 
 export function readUsagePagePreferences(): UsagePagePreferences {
   try {
-    return getLocalStorageItem(STORAGE_KEY, UsagePagePreferencesSchema) ?? DEFAULT_PREFERENCES;
+    const stored = getLocalStorageItem(STORAGE_KEY, UsagePagePreferencesSchema);
+    if (!stored) return DEFAULT_PREFERENCES;
+    return stored.metric === "forecast" ? { ...stored, metric: "limits" } : stored;
   } catch (error) {
     console.error("Could not read Usage page preferences.", error);
     return DEFAULT_PREFERENCES;

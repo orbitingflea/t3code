@@ -4,6 +4,8 @@ import { msg } from "gt-react";
 import { applyForkThreadDetailsDefaults } from "../../fork/threadDetails/defaultVisibility";
 import {
   FORK_THREAD_DETAILS_BLOCKS,
+  FORK_THREAD_DETAILS_BOTTOM_BLOCKS,
+  FORK_THREAD_DETAILS_BOTTOM_ITEMS,
   FORK_THREAD_DETAILS_ITEMS,
 } from "../../fork/threadDetails/quickOpen.logic";
 
@@ -42,6 +44,7 @@ export const THREAD_DETAILS_ITEMS = applyForkThreadDetailsDefaults([
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
     defaultVisible: false,
   },
+  ...FORK_THREAD_DETAILS_BOTTOM_ITEMS,
 ] as const);
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
@@ -120,6 +123,7 @@ export const THREAD_DETAILS_BLOCKS = [
     group: null,
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
   },
+  ...FORK_THREAD_DETAILS_BOTTOM_BLOCKS,
 ] as const;
 
 export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];

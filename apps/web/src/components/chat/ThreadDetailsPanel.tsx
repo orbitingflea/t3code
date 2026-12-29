@@ -50,6 +50,7 @@ import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsQuickOpen } from "../../fork/threadDetails/ThreadDetailsQuickOpen";
+import { ThreadDetailsMiniQuota } from "../../fork/quotaForecast/ThreadDetailsMiniQuota";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -366,6 +367,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,
+          quotaForecast:
+            density !== "essential" && visible.quotaForecast ? (
+              <ThreadDetailsMiniQuota
+                environmentId={props.environmentId}
+                providerInstanceId={props.usage.providerInstanceId}
+                model={props.usage.model}
+                cwd={props.gitCwd}
+              />
+            ) : null,
         };
         return (
           <>

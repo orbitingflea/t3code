@@ -8,6 +8,14 @@ export const FORK_THREAD_DETAILS_BLOCKS = [
   { id: "quickOpen", group: null, label: "Quick open" },
 ] as const;
 
+export const FORK_THREAD_DETAILS_BOTTOM_ITEMS = [
+  { id: "quotaForecast", label: "Quota forecast", defaultVisible: true },
+] as const;
+
+export const FORK_THREAD_DETAILS_BOTTOM_BLOCKS = [
+  { id: "quotaForecast", group: null, label: "Quota forecast" },
+] as const;
+
 export type QuickOpenTarget = "whiteboard" | "taskboard" | "tree-chat" | "terminal";
 export type TerminalPanelSurface = Extract<RightPanelSurface, { kind: "terminal" }>;
 

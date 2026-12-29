@@ -8,12 +8,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader, type Image as LoadedImage } from "nitro-ui-renderer/hybrids";
 
+import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rasterizeSvg } from "../../ui/uikit.ts";
 import { UsageChartView } from "../../ui/UsageChartView.tsx";
 
-const HEIGHT = 208;
-const PLOT_TOP = 8;
+const HEIGHT = 192;
+const PLOT_TOP = 16;
 const PLOT_BOTTOM = HEIGHT - 24;
 const MIN_PLOT_LEFT = 38;
 const Y_LABEL_CHAR_WIDTH = 6.5;
@@ -75,7 +76,7 @@ export function QuotaForecastChart(props: {
   readonly width: number;
 }) {
   const { view, color, width } = props;
-  const { series, yTicks, reserve } = view;
+  const { series, yTicks, reserve, globalReset } = view;
   const theme = useTheme();
   const [scrubStep, setScrubStep] = useState(-1);
   const surface = theme.groupedCard;
@@ -83,6 +84,7 @@ export function QuotaForecastChart(props: {
   const nowRule = flattenThemeColor(theme.tertiary, surface);
   const danger = flattenThemeColor(theme.danger, surface);
   const warning = flattenThemeColor(theme.warning, surface);
+  const resetPurple = theme.appearance === "dark" ? "#c084fc" : "#7c3aed";
 
   const plotLeft = Math.max(
     MIN_PLOT_LEFT,
@@ -95,16 +97,32 @@ export function QuotaForecastChart(props: {
         series,
         { left: plotLeft, right: plotLeft + plotWidth, top: PLOT_TOP, bottom: PLOT_BOTTOM },
         yTicks.at(-1)!.value,
+        globalReset,
       ),
-    [plotLeft, plotWidth, series, yTicks],
+    [globalReset, plotLeft, plotWidth, series, yTicks],
   );
 
   const svg = useMemo(() => {
-    const { nowX, toX, toY, depletion } = chart;
+    const { nowX, toX, toY, depletion, globalResetMarker } = chart;
     const right = plotLeft + plotWidth;
     const dashes = dashedPath(
       series.forecastPoints.map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
     );
+    const resetVertical = globalResetMarker
+      ? dashedPath([
+          { x: globalResetMarker.x, y: globalResetMarker.yAfterReset },
+          { x: globalResetMarker.x, y: globalResetMarker.yAtBase },
+        ])
+      : "";
+    const resetPostDashes =
+      globalResetMarker && globalResetMarker.overlay.postResetPoints.length >= 2
+        ? dashedPath(
+            globalResetMarker.overlay.postResetPoints.map((point) => ({
+              x: toX(point.tsMs),
+              y: toY(point.remaining),
+            })),
+          )
+        : "";
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}" viewBox="0 0 ${width} ${HEIGHT}">`,
       ...yTicks.map(
@@ -119,6 +137,15 @@ export function QuotaForecastChart(props: {
         : `<path d="M${plotLeft},${toY(reserve.value)} L${right},${toY(reserve.value)}" stroke="${warning}" stroke-width="1.5" fill="none"/>`,
       `<path d="${chart.historyLine}" stroke="${color}" stroke-width="2" stroke-linejoin="round" fill="none"/>`,
       `<path d="${dashes}" stroke="${color}" stroke-width="2" fill="none"/>`,
+      resetVertical
+        ? `<path d="${resetVertical}" stroke="${resetPurple}" stroke-width="1.5" fill="none"/>`
+        : "",
+      resetPostDashes
+        ? `<path d="${resetPostDashes}" stroke="${resetPurple}" stroke-width="2" fill="none"/>`
+        : "",
+      globalResetMarker
+        ? `<circle cx="${globalResetMarker.x}" cy="${globalResetMarker.yAfterReset}" r="3.5" fill="${surface}" stroke="${resetPurple}" stroke-width="2"/>`
+        : "",
       ...chart.resetMarkers.map(
         ({ x, y }) =>
           `<circle cx="${x}" cy="${y}" r="3.2" fill="${surface}" stroke="${color}" stroke-width="1.8"/>`,
@@ -137,6 +164,7 @@ export function QuotaForecastChart(props: {
     plotLeft,
     plotWidth,
     reserve,
+    resetPurple,
     series,
     surface,
     warning,
@@ -182,11 +210,21 @@ export function QuotaForecastChart(props: {
             <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
               {[
                 formatForecastTime(scrubbed.tsMs),
-                ...(scrubbed.resetEvents.length === 0
-                  ? [scrubbed.phase === "history" ? "History" : "Forecast"]
-                  : scrubbed.resetEvents.map(
-                      (event) => `${event.accountLabel} ${view.formatGain(event.gain)}`,
-                    )),
+                ...(scrubbed.globalReset
+                  ? [
+                      scrubbed.globalReset.kind === "scheduled" ? "Official reset" : "Reset watch",
+                      `via ${scrubbed.globalReset.trackerName}`,
+                    ]
+                  : scrubbed.resetEvents.length === 0
+                    ? [
+                        scrubbed.phase === "history" ? "History" : "Forecast",
+                        ...(scrubbed.globalResetRemaining !== null
+                          ? [`With reset: ${view.formatRemaining(scrubbed.globalResetRemaining)}`]
+                          : []),
+                      ]
+                    : scrubbed.resetEvents.map(
+                        (event) => `${event.accountLabel} ${view.formatGain(event.gain)}`,
+                      )),
               ].join(" · ")}
             </Text>
           </>
@@ -223,6 +261,22 @@ export function QuotaForecastChart(props: {
             {reserve.label}
           </Text>
         )}
+        {chart.globalResetMarker && !chart.globalResetMarker.crowdsNow ? (
+          <Text
+            fontSize={10}
+            fontWeight="medium"
+            color={resetPurple}
+            textAlign="center"
+            layout={{
+              position: "absolute",
+              left: chart.globalResetMarker.x - 24,
+              top: 0,
+              width: 48,
+            }}
+          >
+            {chart.globalResetMarker.overlay.kind === "scheduled" ? "Reset" : "Watch"}
+          </Text>
+        ) : null}
         {chart.xTicks.map(({ tsMs, x, label }) => {
           const atEnd = tsMs === series.endMs;
           return (
@@ -253,7 +307,7 @@ export function QuotaForecastChart(props: {
                 width: 1,
                 height: PLOT_BOTTOM - PLOT_TOP,
               }}
-              style={{ background: theme.secondary }}
+              style={{ background: scrubbed.globalReset ? resetPurple : theme.secondary }}
             />
             <View
               layout={{
@@ -263,7 +317,10 @@ export function QuotaForecastChart(props: {
                 width: DOT_SIZE,
                 height: DOT_SIZE,
               }}
-              style={{ background: color, cornerRadius: DOT_SIZE / 2 }}
+              style={{
+                background: scrubbed.globalReset ? resetPurple : color,
+                cornerRadius: DOT_SIZE / 2,
+              }}
             />
           </>
         )}
@@ -271,6 +328,7 @@ export function QuotaForecastChart(props: {
           dataJson={SCRUB_DATA}
           ruleColor="#00000000"
           onSelectIndex={setScrubStep}
+          style={{}}
           layout={{
             position: "absolute",
             left: plotLeft,
@@ -280,6 +338,19 @@ export function QuotaForecastChart(props: {
           }}
         />
       </View>
+      {globalReset ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <LegendKey color={resetPurple} dashed />
+          <View layout={{ flex: 1 }}>
+            <OpenLink
+              url={globalReset.sourceUrl ?? globalReset.trackerUrl}
+              label={`${
+                globalReset.kind === "scheduled" ? "Official reset" : "Reset watch"
+              } ${formatForecastTime(globalReset.predictedAtMs)} · via ${globalReset.trackerName}`}
+            />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

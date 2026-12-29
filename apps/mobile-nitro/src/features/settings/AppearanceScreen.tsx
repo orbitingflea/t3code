@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { GlobalResetsPreferenceRow } from "../../fork/quotaForecast/QuotaForecast.tsx";
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import {
   preferencesAtom,
@@ -757,6 +758,7 @@ export function AppearanceScreen() {
               value={preferencesLoaded ? preferences.usageLimitsShowUsed : null}
               onChange={(usageLimitsShowUsed) => void savePreferences({ usageLimitsShowUsed })}
             />
+            <GlobalResetsPreferenceRow />
           </GroupedSection>
         </>
       ) : null}
