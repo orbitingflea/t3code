@@ -42,6 +42,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -196,7 +197,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   fun resetSnap() {
     gone = false
-    // The rows below keep sliding: this view may be reused for another row as the list updates.
+    // GapClose outlives this view if RecyclerView reuses it for another row during the update.
     gapClose = null
     springAnim?.cancel()
     springAnim = null
@@ -211,9 +212,8 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   fun closeAnimated() {
     armed = false
     flyAnim?.cancel()
-    // A row that went away and comes back (its action failed) reopens its place first.
     gone = false
-    gapClose?.release(restore = true)
+    gapClose?.finish()
     gapClose = null
     animateOffsetTo(0f)
   }
@@ -222,89 +222,215 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   /** The row went off the edge; its pill stays hidden while the list takes it away. */
   private var gone = false
 
-  /**
-   * The rows below a swiped-away row slide up at once, like Gmail, rather than after the list's
-   * update round-trips. Each row is drawn where it is on its way to, whatever the list lays it out
-   * at: when the update moves it up, its translation takes the move back in the same frame, so the
-   * slide carries on without a jump however soon or late the update lands.
-   */
-  private inner class GapClose(private val list: ViewGroup, cell: View) : ViewTreeObserver.OnGlobalLayoutListener {
-    private val rows = ArrayList<Pair<View, Int>>()
-    private val height = cell.height.toFloat()
+  // Animates the list's post-removal relayout from each neighbor's prior position to its new one,
+  // covering rows below sliding up, rows above sliding down when clamped at the bottom, or both.
+  private class GapClose(
+    private val list: ViewGroup,
+    private val cell: View,
+    private val host: SwipeActionsHostView,
+  ) : View.OnLayoutChangeListener, ViewTreeObserver.OnPreDrawListener {
+    private class TrackedRow(val view: View, var oldTop: Int, var lastTop: Int, var offset: Float)
+
+    private val beforeTops = HashMap<View, Int>()
+    private val animated = ArrayList<TrackedRow>()
+    private var animating = false
+    private var finished = false
     private var progress = 0f
     private var slide: ValueAnimator? = null
-    /** The list's update moved the rows; rows it left where they were (a shelf pinned below) are its call. */
-    private var landed = false
-    private val giveUp = Runnable { if (!landed && gapClose === this) closeAnimated() else release(restore = false) }
+
+    private val listDetach = object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) = Unit
+      override fun onViewDetachedFromWindow(v: View) = finish()
+    }
+
+    private val rowDetach = object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) = Unit
+      override fun onViewDetachedFromWindow(v: View) {
+        v.translationY = 0f
+        v.removeOnAttachStateChangeListener(this)
+        animated.removeAll { it.view === v }
+        if (animated.isEmpty()) finish()
+      }
+    }
+
+    private val giveUp = Runnable {
+      if (!animating && host.gapClose === this) {
+        host.closeAnimated()
+      } else {
+        finish()
+      }
+    }
 
     init {
-      for (i in 0 until list.childCount) {
-        val row = list.getChildAt(i)
-        if (row !== cell && row.top >= cell.bottom) rows += row to row.top
-      }
-      slide = animateProgress(1f) { if (landed) release(restore = false) }
-      list.viewTreeObserver.addOnGlobalLayoutListener(this)
-      // An action that never removes the row (the list kept it) shows it again.
+      captureBefore()
+      list.addOnAttachStateChangeListener(listDetach)
+      list.addOnLayoutChangeListener(this)
+      list.viewTreeObserver.addOnPreDrawListener(this)
       list.postDelayed(giveUp, GAP_GIVE_UP_MS)
     }
 
-    private fun animateProgress(to: Float, onEnd: () -> Unit): ValueAnimator =
-      ValueAnimator.ofFloat(progress, to).apply {
+    private fun captureBefore() {
+      beforeTops.clear()
+      for (i in 0 until list.childCount) {
+        val row = list.getChildAt(i)
+        if (row !== cell) beforeTops[row] = row.top
+      }
+    }
+
+    override fun onPreDraw(): Boolean {
+      if (finished || animating) return true
+      if (cell.parent !== list) {
+        finish()
+      } else {
+        captureBefore()
+      }
+      return true
+    }
+
+    override fun onLayoutChange(
+      v: View,
+      left: Int,
+      top: Int,
+      right: Int,
+      bottom: Int,
+      oldLeft: Int,
+      oldTop: Int,
+      oldRight: Int,
+      oldBottom: Int,
+    ) {
+      if (finished) return
+      if (animating) {
+        reconcileLayout()
+        return
+      }
+      if (cell.parent === list && host.gapClose === this) {
+        captureBefore()
+        return
+      }
+      startFlip()
+    }
+
+    private fun startFlip() {
+      animating = true
+      list.removeCallbacks(giveUp)
+      if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnPreDrawListener(this)
+      activeGapCloses[list]?.finish()
+      activeGapCloses[list] = this
+
+      var topMost: View? = null
+      var topOffset = 0f
+      var bottomMost: View? = null
+      var bottomOffset = 0f
+      val entered = ArrayList<View>()
+
+      for (i in 0 until list.childCount) {
+        val row = list.getChildAt(i)
+        val oldTop = beforeTops[row]
+        if (oldTop != null) {
+          val offset = (oldTop - row.top).toFloat()
+          if (offset != 0f) animated += TrackedRow(row, oldTop, row.top, offset)
+          if (topMost == null || row.top < topMost.top) {
+            topMost = row
+            topOffset = offset
+          }
+          if (bottomMost == null || row.bottom > bottomMost.bottom) {
+            bottomMost = row
+            bottomOffset = offset
+          }
+        } else {
+          entered += row
+        }
+      }
+      beforeTops.clear()
+
+      val topEdge = topMost?.top
+      val bottomEdge = bottomMost?.bottom
+      for (row in entered) {
+        val offset = when {
+          topEdge != null && topOffset < 0f && row.top < topEdge -> topOffset
+          bottomEdge != null && bottomOffset > 0f && row.top >= bottomEdge -> bottomOffset
+          else -> 0f
+        }
+        if (offset != 0f) animated += TrackedRow(row, row.top + offset.toInt(), row.top, offset)
+      }
+
+      if (animated.isEmpty()) {
+        finish()
+        return
+      }
+
+      for (entry in animated) {
+        entry.view.addOnAttachStateChangeListener(rowDetach)
+        entry.view.translationY = entry.offset
+      }
+
+      val animator = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = GAP_CLOSE_MS
         interpolator = STANDARD_EASING
-        addUpdateListener {
-          progress = it.animatedValue as Float
-          place()
-        }
+        addUpdateListener { apply(it.animatedValue as Float) }
         addListener(object : AnimatorListenerAdapter() {
-          var cancelled = false
-          override fun onAnimationCancel(animation: Animator) { cancelled = true }
-          override fun onAnimationEnd(animation: Animator) { if (!cancelled) onEnd() }
+          override fun onAnimationEnd(animation: Animator) = finish()
         })
-        start()
       }
+      slide = animator
+      animator.start()
+    }
 
-    private fun place() {
-      rows.removeAll { (row, _) -> row.parent !== list }
-      if (!landed && rows.any { (row, top) -> row.top != top }) {
-        landed = true
-        list.removeCallbacks(giveUp)
-        rows.removeAll { (row, top) ->
-          val unmoved = row.top == top
-          if (unmoved) row.translationY = 0f
-          unmoved
+    private fun reconcileLayout() {
+      val remaining = 1f - progress
+      for (i in animated.lastIndex downTo 0) {
+        val entry = animated[i]
+        if (entry.view.parent !== list) {
+          entry.view.translationY = 0f
+          entry.view.removeOnAttachStateChangeListener(rowDetach)
+          animated.removeAt(i)
+        } else {
+          entry.lastTop = entry.view.top
+          entry.offset = (entry.oldTop - entry.view.top).toFloat()
+          entry.view.translationY = entry.offset * remaining
         }
       }
-      for ((row, top) in rows) row.translationY = top - height * progress - row.top
+      if (animated.isEmpty()) finish()
     }
 
-    override fun onGlobalLayout() {
-      place()
-      if (progress >= 1f && landed) release(restore = false)
+    private fun apply(nextProgress: Float) {
+      progress = nextProgress
+      val remaining = 1f - progress
+      for (i in animated.lastIndex downTo 0) {
+        val entry = animated[i]
+        if (entry.view.parent !== list) {
+          entry.view.translationY = 0f
+          entry.view.removeOnAttachStateChangeListener(rowDetach)
+          animated.removeAt(i)
+        } else {
+          val scrollDy = entry.view.top - entry.lastTop
+          if (scrollDy != 0) {
+            entry.oldTop += scrollDy
+            entry.lastTop = entry.view.top
+          }
+          entry.view.translationY = entry.offset * remaining
+        }
+      }
+      if (animated.isEmpty()) finish()
     }
 
-    fun release(restore: Boolean) {
+    fun finish() {
+      if (finished) return
+      finished = true
       list.removeCallbacks(giveUp)
-      if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnGlobalLayoutListener(this)
+      list.removeOnLayoutChangeListener(this)
+      list.removeOnAttachStateChangeListener(listDetach)
+      if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnPreDrawListener(this)
       slide?.cancel()
       slide = null
-      if (gapClose === this) gapClose = null
-      if (restore) {
-        // Back down to where the rows were, then nothing is left to track.
-        val tracked = ArrayList(rows)
-        ValueAnimator.ofFloat(progress, 0f).apply {
-          duration = GAP_CLOSE_MS
-          interpolator = STANDARD_EASING
-          addUpdateListener { anim ->
-            val p = anim.animatedValue as Float
-            for ((row, top) in tracked) if (row.parent === list) row.translationY = top - height * p - row.top
-          }
-          start()
-        }
-      } else {
-        for ((row, _) in rows) if (row.parent === list) row.translationY = 0f
+      for (entry in animated) {
+        entry.view.removeOnAttachStateChangeListener(rowDetach)
+        entry.view.translationY = 0f
       }
-      rows.clear()
+      animated.clear()
+      beforeTops.clear()
+      if (activeGapCloses[list] === this) activeGapCloses.remove(list)
+      if (host.gapClose === this) host.gapClose = null
     }
   }
 
@@ -315,9 +441,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       cell = list
       list = list.parent as? ViewGroup
     }
-    if (list == null) return
-    gapClose?.release(restore = false)
-    gapClose = GapClose(list, cell)
+    if (list == null || !list.isAttachedToWindow) return
+    gapClose?.finish()
+    gapClose = GapClose(list, cell, this)
   }
 
   private fun setOffset(next: Float) {
@@ -612,6 +738,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   }
 
   private companion object {
+    val activeGapCloses = WeakHashMap<ViewGroup, GapClose>()
     // Custom actions need resource ids; one for each swipe direction.
     val accessibilityActionIds = listOf(
       androidx.core.R.id.accessibility_custom_action_0,
