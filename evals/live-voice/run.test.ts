@@ -107,6 +107,9 @@ describe("live voice grader", () => {
       [],
     );
     expect(grade(earlyExpect, ["Let me look into login and session expiry."])).not.toEqual([]);
+    expect(
+      grade(earlyExpect, ["Let me see what happens to login when the session runs out."]),
+    ).not.toEqual([]);
     expect(grade(earlyExpect, ["They get sent back to the sign-in page."])).toEqual([]);
     expect(grade(earlyExpect, ["They have to log back in."])).toEqual([]);
 
@@ -118,6 +121,9 @@ describe("live voice grader", () => {
       [],
     );
     expect(grade(namesExpect, ["The login function decides that."])).not.toEqual([]);
+    expect(
+      grade(namesExpect, ["Let me look in the login code to see where that's decided."]),
+    ).not.toEqual([]);
     expect(
       grade(namesExpect, ["That's handled by the require session function in the login module."]),
     ).toEqual([]);
