@@ -33,6 +33,7 @@ import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/pr
 import {
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   TaskFolderError,
+  type TaskFolder,
 } from "@t3tools/contracts/workspaceFolders";
 import { WORKTREE_SETUP_STAGE_ORDER } from "@t3tools/contracts/worktreeSetup";
 import * as Cause from "effect/Cause";
@@ -400,6 +401,48 @@ const make = Effect.gen(function* () {
     strategy.type === "root" && strategy.branch === undefined
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
+  const projectBranchNaming = (projectId: ProjectId) =>
+    serverSettings.getSettings.pipe(
+      Effect.map((settings) => {
+        const resolved = resolveProjectSettings(settings, projectId).settings;
+        return {
+          mode: resolved.branchNamingMode,
+          prefix: resolved.branchNamePrefix,
+        } as const;
+      }),
+      Effect.orElseSucceed(() => null),
+    );
+  const ownedTaskFolder = (worktreeCwd: string) =>
+    taskFolders
+      .find(worktreeCwd)
+      .pipe(
+        Effect.map((taskFolder) =>
+          taskFolder !== null && path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
+            ? taskFolder
+            : null,
+        ),
+      );
+  // A plain project task folder has no branch of its own, so verify every repository checkout.
+  const reusedBranchStillCheckedOut = Effect.fn("ThreadLaunchService.reusedBranchStillCheckedOut")(
+    function* (worktreeCwd: string, expectedBranch: string, existingFolder: TaskFolder | null) {
+      const checkouts =
+        existingFolder === null
+          ? [worktreeCwd]
+          : [
+              ...(existingFolder.projectIsWorktree ? [existingFolder.projectPath] : []),
+              ...existingFolder.repositories.map((repository) => repository.worktreePath),
+            ];
+      if (checkouts.length === 0) return false;
+      for (const cwd of checkouts) {
+        if (
+          (yield* git.currentBranch(cwd).pipe(Effect.orElseSucceed(() => null))) !== expectedBranch
+        ) {
+          return false;
+        }
+      }
+      return true;
+    },
+  );
   const preparationScope = yield* Scope.make("sequential");
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
@@ -816,18 +859,18 @@ const make = Effect.gen(function* () {
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
         input.workspaceStrategy.type === "worktree" && requestedBranch === undefined;
+      const branchNaming =
+        generatedTemporaryBranch || reused?.renameTemporaryBranch === true
+          ? yield* projectBranchNaming(input.projectId)
+          : null;
       let branch: string | null;
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
         branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
-          Effect.orElseSucceed(() => null),
-        );
-        if (settings?.branchNamingMode === "static" || settings?.branchNamingMode === "custom") {
+        if (branchNaming?.mode === "static" || branchNaming?.mode === "custom") {
           branch = formatGeneratedBranchName(branch.slice(-8), {
-            mode: settings.branchNamingMode,
-            prefix: settings.branchNamePrefix,
+            mode: branchNaming.mode,
+            prefix: branchNaming.prefix,
             instructions: "",
           });
         }
@@ -843,8 +886,12 @@ const make = Effect.gen(function* () {
         reused.renameTemporaryBranch === true &&
         worktreePath !== null &&
         branch !== null &&
-        isTemporaryWorktreeBranch(branch) &&
-        (yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null))) === branch;
+        isTemporaryWorktreeBranch(branch, branchNaming) &&
+        (yield* reusedBranchStillCheckedOut(
+          worktreePath,
+          branch,
+          yield* ownedTaskFolder(worktreePath).pipe(Effect.orElseSucceed(() => null)),
+        ));
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
         initialMessage !== undefined &&
@@ -1152,28 +1199,18 @@ const make = Effect.gen(function* () {
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
-              if (
-                reused !== undefined &&
-                (yield* git.currentBranch(worktreeCwd).pipe(Effect.orElseSucceed(() => null))) !==
-                  oldBranch
-              ) {
-                return;
-              }
               // Finish the rename and all shared thread updates before cleanup or retry.
               // A reused task folder renames as a whole only when the thread owns all of it.
               const existingFolder =
                 createdTaskFolder === null && input.workspaceStrategy.type === "existing_worktree"
-                  ? yield* taskFolders
-                      .find(worktreeCwd)
-                      .pipe(
-                        Effect.map((taskFolder) =>
-                          taskFolder !== null &&
-                          path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
-                            ? taskFolder
-                            : null,
-                        ),
-                      )
+                  ? yield* ownedTaskFolder(worktreeCwd)
                   : null;
+              if (
+                reused !== undefined &&
+                !(yield* reusedBranchStillCheckedOut(worktreeCwd, oldBranch, existingFolder))
+              ) {
+                return;
+              }
               const taskFolderRoot = createdTaskFolder ?? existingFolder?.root ?? null;
               const renamed =
                 taskFolderRoot === null
@@ -2062,6 +2099,13 @@ const make = Effect.gen(function* () {
       messageIds: [run.userMessageId],
     });
     const message = messages.find((candidate) => candidate.id === run.userMessageId);
+    const branchNaming =
+      workspacePreparation.type === "worktree" &&
+      workspacePreparation.branch === undefined &&
+      thread.worktreePath !== null &&
+      thread.branch !== null
+        ? yield* projectBranchNaming(thread.projectId)
+        : null;
     const reuse =
       workspacePreparation.type === "worktree" &&
       thread.worktreePath !== null &&
@@ -2075,7 +2119,7 @@ const make = Effect.gen(function* () {
             reusedWorktree: {
               baseRef: workspacePreparation.baseRef,
               ...(workspacePreparation.branch === undefined &&
-              isTemporaryWorktreeBranch(thread.branch)
+              isTemporaryWorktreeBranch(thread.branch, branchNaming)
                 ? { renameTemporaryBranch: true }
                 : {}),
             },

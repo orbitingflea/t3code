@@ -14,6 +14,7 @@ import { foldLatinDiacritics, foldSearchText } from "./path.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "t3";
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
+const TEMP_WORKTREE_HEX_TOKEN_PATTERN = new RegExp(`^${TEMP_WORKTREE_HEX_TOKEN}$`);
 const TEMP_WORKTREE_UUID_V4_TOKEN =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
@@ -36,11 +37,8 @@ export function sanitizeBranchFragment(raw: string): string {
   return branchFragment.length > 0 ? branchFragment : "update";
 }
 
-export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
-  if (naming?.mode === "custom") return raw.trim();
-  const branch = sanitizeBranchFragment(raw.replace(/[‘’]/g, ""));
-  if (naming?.mode !== "static") return branch;
-  const prefix = naming.prefix
+function sanitizeStaticBranchPrefix(rawPrefix: string): string {
+  return rawPrefix
     .split("/")
     .map((part) =>
       foldLatinDiacritics(part)
@@ -50,6 +48,13 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
     )
     .filter(Boolean)
     .join("/");
+}
+
+export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
+  if (naming?.mode === "custom") return raw.trim();
+  const branch = sanitizeBranchFragment(raw.replace(/[‘’]/g, ""));
+  if (naming?.mode !== "static") return branch;
+  const prefix = sanitizeStaticBranchPrefix(naming.prefix);
   return prefix ? `${prefix}/${branch}` : branch;
 }
 
@@ -151,8 +156,27 @@ export function flattenTemporaryWorktreeBranchName(refName: string): string {
   return `${WORKTREE_BRANCH_PREFIX}-${token}`;
 }
 
-export function isTemporaryWorktreeBranch(refName: string): boolean {
-  return TEMP_WORKTREE_BRANCH_PATTERN.test(trimAsciiWhitespace(refName).toLowerCase());
+export function isTemporaryWorktreeBranch(
+  refName: string,
+  naming?: Pick<BranchNamingOptions, "mode" | "prefix"> | null,
+): boolean {
+  const normalized = trimAsciiWhitespace(refName).toLowerCase();
+  if (TEMP_WORKTREE_BRANCH_PATTERN.test(normalized)) return true;
+  if (naming?.mode === "custom") {
+    return TEMP_WORKTREE_HEX_TOKEN_PATTERN.test(normalized);
+  }
+  if (naming?.mode === "static") {
+    const prefix = sanitizeStaticBranchPrefix(naming.prefix).toLowerCase();
+    if (prefix.length === 0) return TEMP_WORKTREE_HEX_TOKEN_PATTERN.test(normalized);
+    const flattenedPrefix = prefix.replaceAll("/", "-");
+    return (
+      (normalized.startsWith(`${prefix}/`) &&
+        TEMP_WORKTREE_HEX_TOKEN_PATTERN.test(normalized.slice(prefix.length + 1))) ||
+      (normalized.startsWith(`${flattenedPrefix}-`) &&
+        TEMP_WORKTREE_HEX_TOKEN_PATTERN.test(normalized.slice(flattenedPrefix.length + 1)))
+    );
+  }
+  return false;
 }
 
 const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");

@@ -1277,3 +1277,190 @@ it.live("retrying after a setup failure keeps a manually renamed branch intact",
     }),
   ),
 );
+
+it.live(
+  "retrying after a setup failure renames temporary branches across repositories in a plain project",
+  () =>
+    withGitRepo("launch-retry-plain-multi-repo-", ({ tmp, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const umbrella = path.join(tmp, "umbrella");
+        const repositories = [path.join(umbrella, "repo-a"), path.join(umbrella, "repo-b")];
+        for (const repository of repositories) {
+          yield* fs.makeDirectory(repository, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd: repository, args });
+          }
+        }
+        const state: TaskFoldersTestState = {
+          workspaceRoot: umbrella,
+          trackedFolders: repositories.map((repository) => ({
+            path: repository,
+            name: path.basename(repository),
+          })),
+          thread: null,
+        };
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(umbrella, { prefix: "t3-launch-plain-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+          Layer.provide(layerGit),
+          Layer.orDie,
+        );
+
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const releaseName = yield* Deferred.make<void>();
+          let setupAttempt = 0;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: umbrella,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+            generateBranchName: () =>
+              Deferred.await(releaseName).pipe(Effect.as({ branch: "feature/plain-retried" })),
+            runSetup: (input) => {
+              setupAttempt++;
+              return Effect.succeed({
+                status: "started" as const,
+                scriptId: "setup",
+                scriptName: "Setup",
+                scriptCommand: "exit 1",
+                terminalId: `setup-${setupAttempt}`,
+                cwd: input.worktreePath,
+                async: false,
+                completion: Effect.succeed({
+                  exitCode: setupAttempt === 1 ? 1 : 0,
+                  durationMs: 1,
+                }),
+              });
+            },
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const launched = yield* launches.launch(
+              launchInput({
+                command: "launch:retry-plain-multi-repo",
+                thread: "thread:retry-plain-multi-repo",
+                message: "Fix across repos",
+                workspace: { type: "worktree", baseRef: "HEAD" },
+              }),
+            );
+            const failed = yield* preparationSettled(launched.threadId);
+            assert.equal(failed.runs[0]?.status, "failed");
+            assert.isNotNull(failed.thread.worktreePath);
+            assert.isNotNull(failed.thread.branch);
+            assert.isTrue(isTemporaryWorktreeBranch(failed.thread.branch!));
+
+            yield* Deferred.succeed(releaseName, undefined);
+            const retriedDispatch = yield* launches.retryPreparation({
+              commandId: CommandId.make("launch:retry-plain-multi-repo:retry"),
+              threadId: launched.threadId,
+              runId: failed.runs[0]!.id,
+            });
+            const retried = yield* preparationSettled(launched.threadId, retriedDispatch.sequence);
+            assert.equal(retried.runs[0]?.status, "starting");
+            assert.equal(retried.thread.branch, "feature/plain-retried");
+
+            const folder = yield* taskFolders.find(retried.thread.worktreePath!);
+            assert.isNotNull(folder);
+            assert.isFalse(folder!.projectIsWorktree);
+            assert.lengthOf(folder!.repositories, 2);
+            for (const entry of folder!.repositories) {
+              const gitBranch = yield* git.execute({
+                operation: "launch-test",
+                cwd: entry.worktreePath,
+                args: ["branch", "--show-current"],
+              });
+              assert.equal(gitBranch.stdout.trim(), "feature/plain-retried");
+            }
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live(
+  "retrying after a setup failure renames temporary branches for custom naming and non-default static prefix",
+  () =>
+    withGitRepo("launch-retry-custom-prefix-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        for (const scenario of [
+          {
+            id: "custom",
+            serverSettings: { branchNamingMode: "custom" as const },
+            expectedTempPattern: /^[0-9a-f]{8}$/,
+            generatedBranch: "custom-retried-name",
+          },
+          {
+            id: "static-prefix",
+            serverSettings: { branchNamingMode: "static" as const, branchNamePrefix: "feat" },
+            expectedTempPattern: /^feat\/[0-9a-f]{8}$/,
+            generatedBranch: "feat/retried-name",
+          },
+        ]) {
+          const releaseName = yield* Deferred.make<void>();
+          let setupAttempt = 0;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: repo,
+            serverSettings: scenario.serverSettings,
+            generateBranchName: () =>
+              Deferred.await(releaseName).pipe(Effect.as({ branch: scenario.generatedBranch })),
+            runSetup: (input) => {
+              setupAttempt++;
+              return Effect.succeed({
+                status: "started" as const,
+                scriptId: "setup",
+                scriptName: "Setup",
+                scriptCommand: "exit 1",
+                terminalId: `setup-${scenario.id}-${setupAttempt}`,
+                cwd: input.worktreePath,
+                async: false,
+                completion: Effect.succeed({
+                  exitCode: setupAttempt === 1 ? 1 : 0,
+                  durationMs: 1,
+                }),
+              });
+            },
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const launched = yield* launches.launch(
+              launchInput({
+                command: `launch:retry-${scenario.id}`,
+                thread: `thread:retry-${scenario.id}`,
+                message: "Fix the bug",
+                workspace: { type: "worktree", baseRef: "HEAD" },
+              }),
+            );
+            const failed = yield* preparationSettled(launched.threadId);
+            assert.equal(failed.runs[0]?.status, "failed");
+            assert.isNotNull(failed.thread.worktreePath);
+            assert.isNotNull(failed.thread.branch);
+            assert.match(failed.thread.branch!, scenario.expectedTempPattern);
+
+            yield* Deferred.succeed(releaseName, undefined);
+            const retriedDispatch = yield* launches.retryPreparation({
+              commandId: CommandId.make(`launch:retry-${scenario.id}:retry`),
+              threadId: launched.threadId,
+              runId: failed.runs[0]!.id,
+            });
+            const retried = yield* preparationSettled(launched.threadId, retriedDispatch.sequence);
+            assert.equal(retried.runs[0]?.status, "starting");
+            assert.equal(retried.thread.branch, scenario.generatedBranch);
+            const gitBranch = yield* git.execute({
+              operation: "launch-test",
+              cwd: retried.thread.worktreePath!,
+              args: ["branch", "--show-current"],
+            });
+            assert.equal(gitBranch.stdout.trim(), scenario.generatedBranch);
+          }).pipe(Effect.provide(fixture.layer));
+        }
+      }),
+    ),
+);
