@@ -8,7 +8,9 @@ import type {
 import { CommandId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -487,4 +489,93 @@ it.effect(
         }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
       }),
     ),
+);
+
+it.effect("avoids 2s polling when idle and prunes expired jobs without rereading job.json", () =>
+  withTempDir((dir) =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-idle-reactor");
+      const reads: Array<string> = [];
+      const threads = makeFakeThreads(new Map([[threadId, makeThreadShell(threadId)]]));
+      const baseMs = 8 * 86_400_000;
+      yield* TestClock.setTime(baseMs);
+
+      const deliveredIso = DateTime.formatIso(
+        DateTime.makeUnsafe(baseMs - 7 * 86_400_000 + 30 * 60 * 1000),
+      );
+      let inspectCount = 0;
+      let sweepDone = Deferred.makeUnsafe<void>();
+      const waitSweep = () =>
+        Deferred.await(sweepDone).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              sweepDone = Deferred.makeUnsafe<void>();
+            }),
+          ),
+        );
+      const configLayer = ServerConfig.layerTest(dir, dir);
+      const serviceLayer = backgroundJobServiceLayer.pipe(
+        Layer.updateService(FileSystem.FileSystem, (fs) => ({
+          ...fs,
+          readDirectory: (p, options) => {
+            reads.push(p);
+            return fs.readDirectory(p, options);
+          },
+          readFileString: (p, options) => {
+            reads.push(p);
+            return fs.readFileString(p, options);
+          },
+        })),
+        Layer.provideMerge(configLayer),
+        Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const instrumentedLayer = backgroundJobReactorLayer.pipe(
+        Layer.updateService(BackgroundJobService, (svc) => ({
+          ...svc,
+          inspectPending: () =>
+            Effect.sync(() => {
+              inspectCount += 1;
+            }).pipe(
+              Effect.andThen(svc.inspectPending()),
+              Effect.tap(() => Effect.sync(() => Deferred.doneUnsafe(sweepDone, Exit.void))),
+            ),
+        })),
+        Layer.provideMerge(serviceLayer),
+        Layer.provide(threads.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const paths = yield* seedJobOnDisk({
+          record: {
+            id: "job_idle_expiring",
+            threadId,
+            command: "echo done",
+            cwd: dir,
+            startedAt: deliveredIso,
+            exitCode: 0,
+            finishedAt: deliveredIso,
+            deliveredAt: deliveredIso,
+          },
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const reactor = yield* BackgroundJobReactor;
+        yield* reactor.start();
+        yield* waitSweep();
+        yield* TestClock.adjust("50 minutes");
+        expect(inspectCount).toBe(1);
+        expect(yield* fs.exists(paths.dir)).toBe(true);
+
+        reads.length = 0;
+        yield* TestClock.adjust("15 minutes");
+        yield* waitSweep();
+        expect(inspectCount).toBe(2);
+        expect(reads.filter((entry) => entry.endsWith("job.json"))).toEqual([]);
+        expect(yield* fs.exists(paths.dir)).toBe(false);
+
+        yield* TestClock.adjust("3 hours");
+        expect(inspectCount).toBe(2);
+      }).pipe(Effect.provide(instrumentedLayer));
+    }),
+  ),
 );

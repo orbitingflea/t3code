@@ -1,4 +1,3 @@
-import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -7,8 +6,11 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -25,11 +27,8 @@ import * as BashOutput from "./BashOutput.ts";
 import * as ServerConfig from "../../config.ts";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import {
-  BackgroundJobPendingWork,
-  type BackgroundJobPendingWorkShape,
-  toPendingBackgroundTask,
-} from "./BackgroundJobPendingWork.ts";
+import { isExpiredRecord, makeBackgroundJobIndex, needsInspection } from "./BackgroundJobIndex.ts";
+import { BackgroundJobPendingWork } from "./BackgroundJobPendingWork.ts";
 import {
   type BackgroundJobRecord,
   isValidBackgroundJobId,
@@ -44,22 +43,11 @@ import {
 
 // Grace window after start before declaring a job dead when neither pid nor exit file is present.
 const STARTUP_GRACE_MS = 2_000;
-const LIST_MAX_JOBS = 100;
 const HISTORY_SCAN_INTERVAL_MS = 60 * 60 * 1000;
-const DELIVERED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-
-function expired(record: BackgroundJobRecord, nowMs: number): boolean {
-  return (
-    record.deliveredAt !== undefined &&
-    nowMs - Date.parse(record.deliveredAt) >= DELIVERED_RETENTION_MS
-  );
-}
-
-function needsInspection(record: BackgroundJobRecord): boolean {
-  return (
-    !record.foregroundLog && record.deliveredAt === undefined && record.stoppedAt === undefined
-  );
-}
+const POLL_RETRY_INTERVAL_MS = 2_000;
+const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
+const HYDRATION_READ_CONCURRENCY = 16;
+const PRUNE_REMOVE_CONCURRENCY = 8;
 
 const EXCLUDED_ENV_KEYS = new Set([
   "ELECTRON_RUN_AS_NODE",
@@ -145,6 +133,7 @@ interface StoppedBackgroundJob {
 export interface InspectedBackgroundJob {
   readonly record: BackgroundJobRecord;
   readonly logPath: string;
+  readonly reapConfirmed: boolean;
   readonly state:
     | { readonly kind: "running" }
     | { readonly kind: "stopped" }
@@ -183,8 +172,12 @@ interface BackgroundJobServiceShape {
     readonly record: BackgroundJobRecord;
     readonly exitCode: number | null;
     readonly deliveredAt: string;
+    readonly reapConfirmed?: boolean | undefined;
   }) => Effect.Effect<void>;
   readonly readLogTail: (id: string) => Effect.Effect<string>;
+  readonly wakeVersion: () => Effect.Effect<number>;
+  readonly awaitWake: (seenVersion: number) => Effect.Effect<void>;
+  readonly nextSweepDelayMs: (hasRetryableWork: boolean) => Effect.Effect<number | null>;
 }
 
 export class BackgroundJobService extends Context.Service<
@@ -250,6 +243,7 @@ function statusFromInspection(inspected: InspectedBackgroundJob): BackgroundJobS
 }
 
 const makeWithPendingWork = Effect.gen(function* () {
+  const serviceScope = yield* Effect.scope;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -271,18 +265,71 @@ const makeWithPendingWork = Effect.gen(function* () {
         Effect.provideService(HostProcess.Platform, platform),
       );
 
-  // A command blocks its thread until its wake is delivered. Null: its record could not be read.
-  const pending = new Map<
-    string,
-    { readonly threadId: ThreadId; readonly task: OrchestrationV2PendingBackgroundTask } | null
-  >();
+  const index = makeBackgroundJobIndex();
   const stateLock = yield* Semaphore.make(1);
+  const hydrationLock = yield* Semaphore.make(1);
   // Tracks spawns that have not yet published so thread-wide stops cannot race past handoff.
   const inFlightSpawns = new Map<ThreadId, Set<{ cancelled: boolean }>>();
+  const stoppingJobs = new Map<string, Deferred.Deferred<void>>();
+  const inProcessWaiters = new Map<
+    string,
+    { cancelled: boolean; settled: boolean; fiber?: Fiber.Fiber<void, never> }
+  >();
 
-  const addPendingRecord = (record: BackgroundJobRecord) => {
-    pending.set(record.id, { threadId: record.threadId, task: toPendingBackgroundTask(record) });
+  let wakeSeq = 0;
+  const wakeWaiters = new Set<Deferred.Deferred<void>>();
+  const signalWake = () => {
+    wakeSeq += 1;
+    if (wakeWaiters.size === 0) return;
+    const waiters = [...wakeWaiters];
+    wakeWaiters.clear();
+    for (const waiter of waiters) Deferred.doneUnsafe(waiter, Exit.void);
   };
+
+  const awaitWake: BackgroundJobServiceShape["awaitWake"] = (seenVersion) =>
+    Effect.suspend(() => {
+      if (wakeSeq !== seenVersion) return Effect.void;
+      const waiter = Deferred.makeUnsafe<void>();
+      wakeWaiters.add(waiter);
+      return Deferred.await(waiter).pipe(
+        Effect.ensuring(Effect.sync(() => void wakeWaiters.delete(waiter))),
+      );
+    });
+
+  const attachExitWaiter = Effect.fn("BackgroundJobService.attachExitWaiter")(function* (
+    id: string,
+    exit: Effect.Effect<void>,
+  ) {
+    const state: { cancelled: boolean; settled: boolean; fiber?: Fiber.Fiber<void, never> } = {
+      cancelled: false,
+      settled: false,
+    };
+    const fiber = yield* exit.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          state.settled = true;
+          if (inProcessWaiters.get(id) === state) inProcessWaiters.delete(id);
+          if (!state.cancelled) signalWake();
+        }),
+      ),
+      Effect.forkIn(serviceScope),
+    );
+    if (!state.settled) {
+      state.fiber = fiber;
+      inProcessWaiters.set(id, state);
+    }
+  });
+
+  const cancelWaiter = (id: string) =>
+    Effect.suspend(() => {
+      const state = inProcessWaiters.get(id);
+      if (state === undefined) return Effect.void;
+      state.cancelled = true;
+      inProcessWaiters.delete(id);
+      return state.fiber === undefined
+        ? Effect.void
+        : Fiber.interrupt(state.fiber).pipe(Effect.asVoid);
+    });
 
   const resolvePosixShell = Effect.fn("BackgroundJobService.resolvePosixShell")(function* (
     env: Record<string, string>,
@@ -297,21 +344,20 @@ const makeWithPendingWork = Effect.gen(function* () {
     return resolved ?? "/bin/sh";
   });
 
-  // Called on the periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs.
+  // Untraced because reactor sweeps and list() invoke it per job.
   const inspectStatus = Effect.fnUntraced(function* (
     record: BackgroundJobRecord,
     nowMs: number,
-  ): Effect.fn.Return<InspectedBackgroundJob> {
+  ): Effect.fn.Return<Omit<InspectedBackgroundJob, "reapConfirmed">> {
     const paths = store.jobPaths(record.id)!;
     if (record.stoppedAt !== undefined) {
       return { record, logPath: paths.logPath, state: { kind: "stopped" } };
     }
-    const exitFileCode = yield* store.readExitCode(record.id);
-    if (Option.isSome(exitFileCode)) {
+    if (record.deliveredAt !== undefined) {
       return {
         record,
         logPath: paths.logPath,
-        state: { kind: "exited", exitCode: exitFileCode.value },
+        state: { kind: "exited", exitCode: record.exitCode ?? null },
       };
     }
     if (record.exitCode !== undefined) {
@@ -321,8 +367,16 @@ const makeWithPendingWork = Effect.gen(function* () {
         state: { kind: "exited", exitCode: record.exitCode },
       };
     }
-    if (record.deliveredAt !== undefined) {
-      return { record, logPath: paths.logPath, state: { kind: "exited", exitCode: null } };
+    if (inProcessWaiters.has(record.id)) {
+      return { record, logPath: paths.logPath, state: { kind: "running" } };
+    }
+    const exitFileCode = yield* store.readExitCode(record.id);
+    if (Option.isSome(exitFileCode)) {
+      return {
+        record,
+        logPath: paths.logPath,
+        state: { kind: "exited", exitCode: exitFileCode.value },
+      };
     }
     if (record.pid !== undefined && !isPidAlive(record.pid)) {
       // Re-read exit file once to avoid racing the wrapper writing `exit` just before exiting.
@@ -357,50 +411,170 @@ const makeWithPendingWork = Effect.gen(function* () {
     record: BackgroundJobRecord,
     nowMs: number,
     reap = true,
-  ) {
+  ): Effect.fn.Return<InspectedBackgroundJob> {
     const item = yield* inspectStatus(record, nowMs);
-    if (!record.limits || record.deliveredAt || item.state.kind !== "exited") return item;
+    if (!record.limits || record.deliveredAt || item.state.kind !== "exited") {
+      return { ...item, reapConfirmed: true };
+    }
     const failure = yield* limitFailure(record);
-    if (reap && record.unit && agentScope.reapScope) yield* agentScope.reapScope(record.unit);
-    return failure ? { ...item, record: { ...record, limitFailure: failure } } : item;
+    let reapConfirmed = true;
+    if (reap && record.unit && agentScope.reapScope) {
+      reapConfirmed = (yield* agentScope.reapScope(record.unit)).reaped;
+    }
+    return {
+      ...(failure ? { ...item, record: { ...record, limitFailure: failure } } : item),
+      reapConfirmed,
+    };
   });
 
+  let hydrated = false;
   let nextHistoryScan = 0;
+  let lastPruneAtMs = 0;
 
-  // Periodic sweeps are untraced to avoid flooding rotating trace logs.
-  const inspectPending = Effect.fnUntraced(function* () {
-    const nowMs = yield* Clock.currentTimeMillis;
-    const candidates = new Set(pending.keys());
-    if (nowMs >= nextHistoryScan) {
-      const ids = yield* store.listIds().pipe(Effect.option);
-      if (Option.isSome(ids)) {
-        for (const id of ids.value) candidates.add(id);
-        nextHistoryScan = nowMs + HISTORY_SCAN_INTERVAL_MS;
+  const syncDisk = Effect.fnUntraced(function* (nowMs: number, isInitial: boolean) {
+    const ids = yield* store.listIds().pipe(Effect.option);
+    if (Option.isNone(ids)) return false;
+    const unknownIds = ids.value.filter((id) => !index.isKnown(id));
+    if (unknownIds.length > 0) {
+      const expiredIds: Array<string> = [];
+      yield* Effect.forEach(
+        unknownIds,
+        (id) =>
+          Effect.gen(function* () {
+            if (index.isKnown(id)) return;
+            const loaded = yield* store.readRecord(id).pipe(Effect.option);
+            if (index.isKnown(id)) return;
+            if (Option.isNone(loaded)) {
+              index.markUnreadable(id);
+              return;
+            }
+            const record = loaded.value;
+            if (record === undefined) return;
+            if (!needsInspection(record) && isExpiredRecord(record, nowMs)) {
+              expiredIds.push(id);
+              return;
+            }
+            const { earliestExpiryMovedEarlier } = index.upsert(record);
+            if (earliestExpiryMovedEarlier && !isInitial) signalWake();
+          }),
+        { concurrency: HYDRATION_READ_CONCURRENCY, discard: true },
+      );
+      if (expiredIds.length > 0) {
+        yield* Effect.forEach(
+          expiredIds,
+          (id) =>
+            fileSystem
+              .remove(store.jobPaths(id)!.dir, { recursive: true })
+              .pipe(Effect.ignore({ log: true })),
+          { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
+        );
       }
     }
+    nextHistoryScan = nowMs + HISTORY_SCAN_INTERVAL_MS;
+    if (isInitial) {
+      hydrated = true;
+      lastPruneAtMs = nowMs;
+    }
+    return true;
+  });
+
+  const ensureHydrated = Effect.fnUntraced(function* (nowMs: number) {
+    if (hydrated) return;
+    yield* hydrationLock.withPermits(1)(
+      Effect.gen(function* () {
+        if (!hydrated) yield* syncDisk(nowMs, true);
+      }),
+    );
+  });
+
+  const pruneExpired = Effect.fnUntraced(function* (nowMs: number) {
+    const expiredIds = index.collectExpired(nowMs);
+    if (expiredIds.length === 0) return;
+    index.evictMany(expiredIds);
+    lastPruneAtMs = nowMs;
+    yield* Effect.forEach(
+      expiredIds,
+      (id) =>
+        fileSystem
+          .remove(store.jobPaths(id)!.dir, { recursive: true })
+          .pipe(Effect.ignore({ log: true })),
+      { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
+    );
+  });
+
+  const hasUnwatchedPending = (): boolean => {
+    for (const id of index.pendingIds()) {
+      if (!inProcessWaiters.has(id) && !stoppingJobs.has(id)) return true;
+    }
+    return false;
+  };
+
+  const nextSweepDelayMs: BackgroundJobServiceShape["nextSweepDelayMs"] = Effect.fnUntraced(
+    function* (hasRetryableWork) {
+      if (hasRetryableWork || hasUnwatchedPending()) return POLL_RETRY_INTERVAL_MS;
+      const nextExpiry = index.nextExpiryAtMs();
+      if (nextExpiry === undefined) return null;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const targetMs = Math.max(nextExpiry, lastPruneAtMs + HISTORY_SCAN_INTERVAL_MS);
+      return Math.min(MAX_SLEEP_MS, Math.max(1, targetMs - nowMs));
+    },
+  );
+
+  // Sweeps are untraced to avoid flooding rotating trace logs.
+  const inspectPending = Effect.fnUntraced(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (!hydrated) {
+      yield* ensureHydrated(nowMs);
+    } else if (nowMs >= nextHistoryScan) {
+      yield* hydrationLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (nowMs >= nextHistoryScan) yield* syncDisk(nowMs, false);
+        }),
+      );
+    }
+    yield* pruneExpired(nowMs);
 
     const inspected: Array<InspectedBackgroundJob> = [];
-    for (const id of candidates) {
-      const prior = pending.get(id);
-      const loaded = yield* store.readRecord(id).pipe(Effect.option);
-      if (pending.get(id) !== prior) continue;
-      if (Option.isNone(loaded)) {
-        if (prior === undefined) pending.set(id, null);
-        continue;
-      }
-      const record = loaded.value;
-      if (!record || !needsInspection(record)) {
-        pending.delete(id);
-        if (record && expired(record, nowMs)) {
-          yield* fileSystem
-            .remove(store.jobPaths(id)!.dir, { recursive: true })
-            .pipe(Effect.ignore({ log: true }));
+    for (const id of index.pendingIds()) {
+      if (stoppingJobs.has(id)) continue;
+      const prior = index.getPending(id);
+      if (prior === undefined) continue;
+      let record: BackgroundJobRecord;
+      if (prior === null) {
+        const loaded = yield* store.readRecord(id).pipe(Effect.option);
+        if (index.getPending(id) !== prior) continue;
+        if (Option.isNone(loaded)) continue;
+        if (!loaded.value || !needsInspection(loaded.value)) {
+          index.deletePending(id);
+          if (loaded.value) {
+            if (isExpiredRecord(loaded.value, nowMs)) {
+              yield* fileSystem
+                .remove(store.jobPaths(id)!.dir, { recursive: true })
+                .pipe(Effect.ignore({ log: true }));
+            } else {
+              const { earliestExpiryMovedEarlier } = index.upsert(loaded.value);
+              if (earliestExpiryMovedEarlier) signalWake();
+            }
+          }
+          continue;
         }
-        continue;
+        record = loaded.value;
+        index.upsert(record);
+      } else {
+        if (inProcessWaiters.has(id)) {
+          const paths = store.jobPaths(id)!;
+          inspected.push({
+            record: prior.record,
+            logPath: paths.logPath,
+            reapConfirmed: true,
+            state: { kind: "running" },
+          });
+          continue;
+        }
+        record = prior.record;
       }
       const item = yield* inspectRecord(record, nowMs);
-      if (pending.get(id) !== prior) continue;
-      addPendingRecord(record);
+      if (stoppingJobs.has(id) || index.getPending(id) === undefined) continue;
       inspected.push(item);
     }
     return inspected;
@@ -581,11 +755,12 @@ const makeWithPendingWork = Effect.gen(function* () {
       yield* persist(record);
       yield* handle.unref.pipe(Effect.orDie, Effect.asVoid);
       handedOff = true;
-      addPendingRecord(record);
+      index.upsert(record);
       if (spawnToken.cancelled) {
         yield* stopRecord(record);
         return false;
       }
+      yield* attachExitWaiter(record.id, handle.exitStatus.pipe(Effect.ignore));
       return true;
     }).pipe(
       Effect.uninterruptible,
@@ -600,7 +775,15 @@ const makeWithPendingWork = Effect.gen(function* () {
     };
     const retain = Effect.gen(function* () {
       const finishedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* persist({ ...record, foregroundLog: true, finishedAt, deliveredAt: finishedAt });
+      const retained: BackgroundJobRecord = {
+        ...record,
+        foregroundLog: true,
+        finishedAt,
+        deliveredAt: finishedAt,
+      };
+      yield* persist(retained);
+      const { earliestExpiryMovedEarlier } = index.upsert(retained);
+      if (earliestExpiryMovedEarlier) signalWake();
       keepLog = true;
     });
     return { record, started, publish, retain, reap, exit: handle.exitStatus };
@@ -678,16 +861,8 @@ const makeWithPendingWork = Effect.gen(function* () {
   const list: BackgroundJobServiceShape["list"] = Effect.fn("BackgroundJobService.list")(
     function* (threadId) {
       const nowMs = yield* Clock.currentTimeMillis;
-      const records: Array<BackgroundJobRecord> = [];
-      for (const id of yield* store.listIds().pipe(Effect.orElseSucceed(() => []))) {
-        const record = yield* store.readRecord(id).pipe(Effect.orElseSucceed(() => undefined));
-        if (record?.threadId === threadId && !record.foregroundLog && !expired(record, nowMs)) {
-          records.push(record);
-        }
-      }
-      const recent = records
-        .toSorted((left, right) => right.startedAt.localeCompare(left.startedAt))
-        .slice(0, LIST_MAX_JOBS);
+      if (!hydrated) yield* ensureHydrated(nowMs);
+      const recent = index.listForThread(threadId, nowMs);
       const inspected = yield* Effect.forEach(recent, (record) =>
         inspectRecord(record, nowMs, false),
       );
@@ -717,26 +892,21 @@ const makeWithPendingWork = Effect.gen(function* () {
     deliveredAt: nowIso,
   });
 
+  const awaitStopping = (id: string) =>
+    Effect.suspend(() => {
+      const inflight = stoppingJobs.get(id);
+      return inflight === undefined ? Effect.void : Deferred.await(inflight);
+    });
+
   const terminateRecord = Effect.fn("BackgroundJobService.terminateRecord")(function* (
     record: BackgroundJobRecord,
     forceReap: boolean,
   ) {
     if (record.unit !== undefined) {
       if ((forceReap || record.limits !== undefined) && agentScope.reapScope) {
-        if (!(yield* agentScope.reapScope(record.unit)).reaped) {
-          yield* stateLock.withPermits(1)(
-            Effect.gen(function* () {
-              yield* writeRecord(record).pipe(Effect.ignore({ log: true }));
-              addPendingRecord(record);
-            }),
-          );
-          yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
-          return false;
-        }
-      } else {
-        yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
+        return (yield* agentScope.reapScope(record.unit)).reaped;
       }
-      yield* forgetLimitedUnit(record);
+      yield* agentScope.stop(record.unit).pipe(Effect.ignore({ log: true }));
       return true;
     }
     if (record.pid !== undefined) {
@@ -745,132 +915,269 @@ const makeWithPendingWork = Effect.gen(function* () {
     return true;
   });
 
+  const loadRecordById = Effect.fnUntraced(function* (id: string) {
+    const cached = index.getRecord(id);
+    if (cached !== undefined) return cached;
+    if (!index.hasExpiration(id)) return undefined;
+    return yield* store.readRecord(id).pipe(Effect.mapError(readMetadataError));
+  });
+
   const stop: BackgroundJobServiceShape["stop"] = Effect.fn("BackgroundJobService.stop")(function* (
     input,
   ) {
     if (!isValidBackgroundJobId(input.id)) {
       return yield* notFoundError(input.id);
     }
-    const record = yield* store.readRecord(input.id).pipe(Effect.mapError(readMetadataError));
-    if (record === undefined || record.threadId !== input.threadId) {
-      return yield* notFoundError(input.id);
+    const startNowMs = yield* Clock.currentTimeMillis;
+    if (!hydrated) yield* ensureHydrated(startNowMs);
+
+    while (true) {
+      yield* awaitStopping(input.id);
+
+      const record = yield* loadRecordById(input.id);
+      if (record === undefined || record.threadId !== input.threadId) {
+        return yield* notFoundError(input.id);
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const inspected = yield* inspectRecord(record, nowMs);
+
+      const decision = yield* stateLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (stoppingJobs.has(input.id)) {
+            return { kind: "retry" as const };
+          }
+          const latest = yield* loadRecordById(input.id);
+          if (latest === undefined || latest.threadId !== input.threadId) {
+            return yield* notFoundError(input.id);
+          }
+          if (latest.stoppedAt !== undefined) {
+            index.deletePending(latest.id);
+            return {
+              kind: "done" as const,
+              result: {
+                id: latest.id,
+                status: "already_stopped",
+                ...(latest.exitCode === undefined ? {} : { exitCode: latest.exitCode }),
+                logPath: inspected.logPath,
+              } satisfies StoppedBackgroundJob,
+            };
+          }
+          if (latest.deliveredAt !== undefined) {
+            index.deletePending(latest.id);
+            return {
+              kind: "done" as const,
+              result: {
+                id: latest.id,
+                status: "already_exited",
+                exitCode:
+                  inspected.state.kind === "exited"
+                    ? inspected.state.exitCode
+                    : (latest.exitCode ?? null),
+                logPath: inspected.logPath,
+              } satisfies StoppedBackgroundJob,
+            };
+          }
+          if (inspected.state.kind === "exited") {
+            if (!inspected.reapConfirmed) {
+              if (needsInspection(latest)) index.upsert(latest);
+              return { kind: "unconfirmed_exited" as const, record: latest };
+            }
+            if (needsInspection(latest)) index.upsert(latest);
+            else index.deletePending(latest.id);
+            return {
+              kind: "done" as const,
+              result: {
+                id: latest.id,
+                status: "already_exited",
+                exitCode: inspected.state.exitCode,
+                logPath: inspected.logPath,
+              } satisfies StoppedBackgroundJob,
+            };
+          }
+
+          const gate = Deferred.makeUnsafe<void>();
+          stoppingJobs.set(latest.id, gate);
+          return { kind: "stop" as const, record: latest, gate };
+        }),
+      );
+
+      if (decision.kind === "retry") continue;
+      if (decision.kind === "done") return decision.result;
+      if (decision.kind === "unconfirmed_exited") {
+        if (decision.record.unit !== undefined) {
+          yield* agentScope.stop(decision.record.unit).pipe(Effect.ignore({ log: true }));
+        }
+        return yield* new BackgroundJobStartError({
+          message: "Stop was requested, but process group termination could not be confirmed.",
+        });
+      }
+
+      const { record: target, gate } = decision;
+      const releaseGate = () => {
+        if (stoppingJobs.get(target.id) === gate) {
+          stoppingJobs.delete(target.id);
+        }
+        Deferred.doneUnsafe(gate, Exit.void);
+      };
+
+      const terminated = yield* terminateRecord(target, false).pipe(
+        Effect.onInterrupt(() => Effect.sync(releaseGate)),
+      );
+      if (!terminated) {
+        if (target.unit !== undefined) {
+          yield* agentScope.stop(target.unit).pipe(Effect.ignore({ log: true }));
+        }
+        releaseGate();
+        return yield* new BackgroundJobStartError({
+          message: "Stop was requested, but process group termination could not be confirmed.",
+        });
+      }
+
+      yield* stateLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const nowIso = DateTime.formatIso(yield* DateTime.now);
+            const stoppedRecord = markStoppedRecord(target, nowIso);
+            yield* writeRecord(stoppedRecord).pipe(Effect.mapError(saveMetadataError));
+            const { earliestExpiryMovedEarlier } = index.upsert(stoppedRecord);
+            if (earliestExpiryMovedEarlier) signalWake();
+          }),
+        )
+        .pipe(Effect.ensuring(Effect.sync(releaseGate)));
+      yield* cancelWaiter(target.id);
+      yield* forgetLimitedUnit(target);
+
+      return {
+        id: target.id,
+        status: "stopped",
+        logPath: inspected.logPath,
+      } satisfies StoppedBackgroundJob;
     }
-    const nowMs = yield* Clock.currentTimeMillis;
-    const inspected = yield* inspectRecord(record, nowMs);
-    const decision = yield* stateLock.withPermits(1)(
-      Effect.gen(function* () {
-        const latest = yield* store.readRecord(input.id).pipe(Effect.mapError(readMetadataError));
-        if (latest === undefined || latest.threadId !== input.threadId) {
-          return yield* notFoundError(input.id);
-        }
-        if (latest.stoppedAt !== undefined) {
-          pending.delete(latest.id);
-          return {
-            kind: "done" as const,
-            result: {
-              id: latest.id,
-              status: "already_stopped",
-              ...(latest.exitCode === undefined ? {} : { exitCode: latest.exitCode }),
-              logPath: inspected.logPath,
-            } satisfies StoppedBackgroundJob,
-          };
-        }
-        if (inspected.state.kind === "exited" || latest.deliveredAt !== undefined) {
-          if (needsInspection(latest)) addPendingRecord(latest);
-          else pending.delete(latest.id);
-          return {
-            kind: "done" as const,
-            result: {
-              id: latest.id,
-              status: "already_exited",
-              exitCode:
-                inspected.state.kind === "exited"
-                  ? inspected.state.exitCode
-                  : (latest.exitCode ?? null),
-              logPath: inspected.logPath,
-            } satisfies StoppedBackgroundJob,
-          };
-        }
-
-        const nowIso = DateTime.formatIso(yield* DateTime.now);
-        yield* writeRecord(markStoppedRecord(latest, nowIso)).pipe(
-          Effect.mapError(saveMetadataError),
-        );
-        pending.delete(latest.id);
-        return { kind: "stop" as const, record: latest };
-      }),
-    );
-
-    if (decision.kind === "done") return decision.result;
-    if (!(yield* terminateRecord(decision.record, false))) {
-      return yield* new BackgroundJobStartError({
-        message: "Stop was requested, but process group termination could not be confirmed.",
-      });
-    }
-
-    return {
-      id: decision.record.id,
-      status: "stopped",
-      logPath: inspected.logPath,
-    } satisfies StoppedBackgroundJob;
   }, Effect.uninterruptible);
 
   const stopRecord = Effect.fn("BackgroundJobService.stopRecord")(function* (
     record: BackgroundJobRecord,
   ) {
-    if (!needsInspection(record)) {
-      pending.delete(record.id);
-      return;
-    }
-    const nowMs = yield* Clock.currentTimeMillis;
-    const inspected = yield* inspectRecord(record, nowMs);
-    const decision = yield* stateLock.withPermits(1)(
-      Effect.gen(function* () {
-        const latest = yield* store.readRecord(record.id).pipe(Effect.orElseSucceed(() => record));
-        if (latest === undefined || !needsInspection(latest)) {
-          pending.delete(record.id);
-          return { kind: "none" as const };
-        }
-        const nowIso = DateTime.formatIso(yield* DateTime.now);
-        const updated: BackgroundJobRecord =
-          inspected.state.kind === "exited"
-            ? {
-                ...latest,
-                ...(inspected.record.limitFailure === undefined
-                  ? {}
-                  : { limitFailure: inspected.record.limitFailure }),
-                exitCode: inspected.state.exitCode,
-                finishedAt: latest.finishedAt ?? nowIso,
-                deliveredAt: nowIso,
-              }
-            : markStoppedRecord(latest, nowIso);
-        yield* writeRecord(updated).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
-              jobId: record.id,
-              threadId: record.threadId,
-              cause,
-            }),
-          ),
-        );
-        pending.delete(updated.id);
-        return inspected.state.kind === "exited"
-          ? { kind: "exited" as const, record: latest }
-          : { kind: "stop" as const, record: latest };
-      }),
-    );
+    while (true) {
+      yield* awaitStopping(record.id);
 
-    if (decision.kind === "none") return;
-    if (decision.kind === "exited") {
-      yield* forgetLimitedUnit(decision.record);
+      const current = index.getRecord(record.id) ?? record;
+      if (!needsInspection(current)) {
+        index.deletePending(current.id);
+        return;
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const inspected = yield* inspectRecord(current, nowMs);
+
+      const decision = yield* stateLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (stoppingJobs.has(record.id)) {
+            return { kind: "retry" as const };
+          }
+          const latest = index.getRecord(record.id) ?? current;
+          if (!needsInspection(latest)) {
+            index.deletePending(latest.id);
+            return { kind: "none" as const };
+          }
+          if (inspected.state.kind === "exited") {
+            if (!inspected.reapConfirmed) {
+              return { kind: "unconfirmed_exited" as const, record: latest };
+            }
+            const nowIso = DateTime.formatIso(yield* DateTime.now);
+            const updated: BackgroundJobRecord = {
+              ...latest,
+              ...(inspected.record.limitFailure === undefined
+                ? {}
+                : { limitFailure: inspected.record.limitFailure }),
+              exitCode: inspected.state.exitCode,
+              finishedAt: latest.finishedAt ?? nowIso,
+              deliveredAt: nowIso,
+            };
+            yield* writeRecord(updated).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
+                  jobId: record.id,
+                  threadId: record.threadId,
+                  cause,
+                }),
+              ),
+            );
+            const { earliestExpiryMovedEarlier } = index.upsert(updated);
+            if (earliestExpiryMovedEarlier) signalWake();
+            return { kind: "exited" as const, record: latest };
+          }
+
+          const gate = Deferred.makeUnsafe<void>();
+          stoppingJobs.set(latest.id, gate);
+          return { kind: "stop" as const, record: latest, gate };
+        }),
+      );
+
+      if (decision.kind === "retry") continue;
+      if (decision.kind === "none") return;
+      if (decision.kind === "exited") {
+        yield* cancelWaiter(decision.record.id);
+        yield* forgetLimitedUnit(decision.record);
+        return;
+      }
+      if (decision.kind === "unconfirmed_exited") {
+        if (decision.record.unit !== undefined) {
+          yield* agentScope.stop(decision.record.unit).pipe(Effect.ignore({ log: true }));
+        }
+        yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
+          jobId: decision.record.id,
+          threadId: decision.record.threadId,
+          unit: decision.record.unit,
+        });
+        return;
+      }
+
+      const { record: target, gate } = decision;
+      const releaseGate = () => {
+        if (stoppingJobs.get(target.id) === gate) {
+          stoppingJobs.delete(target.id);
+        }
+        Deferred.doneUnsafe(gate, Exit.void);
+      };
+
+      const terminated = yield* terminateRecord(target, true).pipe(
+        Effect.onInterrupt(() => Effect.sync(releaseGate)),
+      );
+      if (!terminated) {
+        if (target.unit !== undefined) {
+          yield* agentScope.stop(target.unit).pipe(Effect.ignore({ log: true }));
+        }
+        releaseGate();
+        yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
+          jobId: target.id,
+          threadId: target.threadId,
+          unit: target.unit,
+        });
+        return;
+      }
+
+      yield* stateLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const nowIso = DateTime.formatIso(yield* DateTime.now);
+            const updated = markStoppedRecord(target, nowIso);
+            yield* writeRecord(updated).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
+                  jobId: target.id,
+                  threadId: target.threadId,
+                  cause,
+                }),
+              ),
+            );
+            const { earliestExpiryMovedEarlier } = index.upsert(updated);
+            if (earliestExpiryMovedEarlier) signalWake();
+          }),
+        )
+        .pipe(Effect.ensuring(Effect.sync(releaseGate)));
+      yield* cancelWaiter(target.id);
+      yield* forgetLimitedUnit(target);
       return;
-    }
-    if (!(yield* terminateRecord(decision.record, true))) {
-      yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
-        jobId: decision.record.id,
-        threadId: decision.record.threadId,
-        unit: decision.record.unit,
-      });
     }
   }, Effect.uninterruptible);
 
@@ -878,22 +1185,27 @@ const makeWithPendingWork = Effect.gen(function* () {
     "BackgroundJobService.stopForThread",
   )(function* (threadId) {
     for (const token of inFlightSpawns.get(threadId) ?? []) token.cancelled = true;
-    if (nextHistoryScan === 0) yield* inspectPending();
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (!hydrated) yield* ensureHydrated(nowMs);
 
-    const candidateIds: Array<string> = [];
-    for (const [id, entry] of pending) {
-      if (entry === null || entry.threadId === threadId) candidateIds.push(id);
-    }
+    const candidateIds = index.pendingIdsForThread(threadId);
 
     yield* Effect.forEach(
       candidateIds,
       (id) =>
         Effect.gen(function* () {
-          const record = yield* store.readRecord(id);
+          const entry = index.getPending(id);
+          const record =
+            entry === null
+              ? yield* store.readRecord(id)
+              : entry !== undefined
+                ? entry.record
+                : index.getRecord(id);
           if (!record) {
-            pending.delete(id);
+            index.deletePending(id);
             return;
           }
+          if (entry === null) index.upsert(record);
           if (record.threadId !== threadId) return;
           yield* stopRecord(record);
         }).pipe(
@@ -910,55 +1222,45 @@ const makeWithPendingWork = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   const isPending: BackgroundJobServiceShape["isPending"] = (id) =>
-    Effect.sync(() => pending.get(id) !== undefined);
+    Effect.sync(() => !stoppingJobs.has(id) && index.getPending(id) !== undefined);
 
   const markDelivered: BackgroundJobServiceShape["markDelivered"] = Effect.fn(
     "BackgroundJobService.markDelivered",
   )(function* (input) {
-    const clearUnit = yield* stateLock.withPermits(1)(
+    const result = yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
-        if (pending.get(input.record.id) === undefined) return false;
-        const loaded = yield* store.readRecord(input.record.id).pipe(Effect.option);
-        if (Option.isNone(loaded)) return false;
-        const latest = loaded.value;
-        if (latest?.stoppedAt !== undefined || latest?.deliveredAt !== undefined) {
-          pending.delete(input.record.id);
-          return false;
+        if (stoppingJobs.has(input.record.id)) return { delivered: false, clearUnit: false };
+        if (index.getPending(input.record.id) === undefined) {
+          return { delivered: false, clearUnit: false };
         }
+        const latest = index.getRecord(input.record.id);
+        if (latest?.stoppedAt !== undefined || latest?.deliveredAt !== undefined) {
+          index.deletePending(input.record.id);
+          return { delivered: true, clearUnit: false };
+        }
+        const base = latest ?? input.record;
         const updated: BackgroundJobRecord = {
-          ...(latest ?? input.record),
+          ...base,
           ...(input.record.limitFailure === undefined
             ? {}
             : { limitFailure: input.record.limitFailure }),
           exitCode: input.exitCode,
-          finishedAt: (latest ?? input.record).finishedAt ?? input.deliveredAt,
+          finishedAt: base.finishedAt ?? input.deliveredAt,
           deliveredAt: input.deliveredAt,
         };
         const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
-        if (!saved) return false;
-        pending.delete(updated.id);
-        return Boolean(updated.limits && updated.unit);
+        if (!saved) return { delivered: false, clearUnit: false };
+        const { earliestExpiryMovedEarlier } = index.upsert(updated);
+        if (earliestExpiryMovedEarlier) signalWake();
+        return {
+          delivered: true,
+          clearUnit: Boolean(updated.limits && updated.unit && input.reapConfirmed !== false),
+        };
       }),
     );
-    if (clearUnit) yield* forgetLimitedUnit(input.record);
+    if (result.delivered) yield* cancelWaiter(input.record.id);
+    if (result.clearUnit) yield* forgetLimitedUnit(input.record);
   });
-
-  const pendingWork: BackgroundJobPendingWorkShape = {
-    forThread: (threadId) => {
-      const tasks: Array<OrchestrationV2PendingBackgroundTask> = [];
-      for (const job of pending.values()) {
-        if (job?.threadId === threadId) tasks.push(job.task);
-      }
-      return tasks;
-    },
-    activeThreadIds: () => {
-      const threads = new Set<ThreadId>();
-      for (const job of pending.values()) {
-        if (job) threads.add(job.threadId);
-      }
-      return threads;
-    },
-  };
 
   return {
     service: {
@@ -971,8 +1273,11 @@ const makeWithPendingWork = Effect.gen(function* () {
       inspectPending,
       markDelivered,
       readLogTail: store.readLogTail,
+      wakeVersion: () => Effect.sync(() => wakeSeq),
+      awaitWake,
+      nextSweepDelayMs,
     } satisfies BackgroundJobServiceShape,
-    pendingWork,
+    pendingWork: index.pendingWork,
     foreground: {
       ...foreground,
       stopThreadJobs: stopForThread,

@@ -2,18 +2,16 @@ import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSche
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { BackgroundJobService, type InspectedBackgroundJob } from "./BackgroundJobService.ts";
 
-const DEFAULT_SWEEP_INTERVAL: Duration.Input = "2 seconds";
 const MAX_RECOVERY_ATTEMPTS = 5;
 const WAKE_COMMAND_MAX_CHARS = 200;
 
@@ -107,8 +105,8 @@ const make = Effect.gen(function* () {
     item: InspectedBackgroundJob & {
       readonly state: { readonly kind: "exited"; readonly exitCode: number | null };
     },
-  ) {
-    const { record, logPath } = item;
+  ): Effect.fn.Return<boolean> {
+    const { record, logPath, reapConfirmed } = item;
     const { exitCode } = item.state;
 
     const shellResult = yield* threads.getThreadShell(record.threadId).pipe(Effect.result);
@@ -118,7 +116,7 @@ const make = Effect.gen(function* () {
         threadId: record.threadId,
         error: shellResult.failure,
       });
-      return;
+      return true;
     }
 
     const shell = shellResult.success;
@@ -129,11 +127,11 @@ const make = Effect.gen(function* () {
         threadId: record.threadId,
       });
       if (shell === null) {
-        yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso });
+        yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
       } else {
-        yield* settle({ record, exitCode, deliveredAt: nowIso });
+        yield* settle({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
       }
-      return;
+      return false;
     }
 
     const tail = yield* jobs.readLogTail(record.id);
@@ -166,7 +164,7 @@ const make = Effect.gen(function* () {
       detail: record.command,
     };
 
-    if (!(yield* jobs.isPending(record.id))) return;
+    if (!(yield* jobs.isPending(record.id))) return false;
 
     const dispatched = yield* threads
       .dispatch({
@@ -194,21 +192,22 @@ const make = Effect.gen(function* () {
           threadId: record.threadId,
           error: dispatched.failure,
         });
-        yield* settle({ record, exitCode, deliveredAt: nowIso });
-        return;
+        yield* settle({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
+        return false;
       }
       yield* Effect.logWarning("background-jobs.wake-dispatch-failed", {
         jobId: record.id,
         threadId: record.threadId,
         error: dispatched.failure,
       });
-      return;
+      return true;
     }
 
-    yield* settle({ record, exitCode, deliveredAt: nowIso });
+    yield* settle({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
+    return false;
   });
 
-  // Periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs when idle.
+  // Untraced to avoid flooding rotating trace logs on reactor wakeups.
   const runSweep = Effect.fnUntraced(function* () {
     const retryThreads = [...pendingRecovery.keys()];
     if (retryThreads.length > 0) {
@@ -224,22 +223,46 @@ const make = Effect.gen(function* () {
         readonly state: { readonly kind: "exited"; readonly exitCode: number | null };
       } => item.state.kind === "exited",
     );
-    yield* Effect.forEach(pending, deliverWake, { discard: true });
+    let hadTransientFailure = false;
+    for (const item of pending) {
+      const retryable = yield* deliverWake(item);
+      if (retryable) hadTransientFailure = true;
+    }
+    return { hasRetryableWork: pendingRecovery.size > 0 || hadTransientFailure };
   });
 
-  const sweep = sweepLock.withPermits(1)(
+  const sweepWithStatus = sweepLock.withPermits(1)(
     runSweep().pipe(
-      Effect.catchCause((cause) => Effect.logWarning("background-jobs.sweep-failed", { cause })),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("background-jobs.sweep-failed", { cause }).pipe(
+          Effect.as({ hasRetryableWork: true }),
+        ),
+      ),
     ),
   );
 
+  const sweep = Effect.asVoid(sweepWithStatus);
+
+  const loop = Effect.fnUntraced(function* () {
+    while (true) {
+      const seenVersion = yield* jobs.wakeVersion();
+      const { hasRetryableWork } = yield* sweepWithStatus;
+      if ((yield* jobs.wakeVersion()) !== seenVersion) continue;
+      const delayMs = yield* jobs.nextSweepDelayMs(hasRetryableWork);
+      if (delayMs === null) {
+        yield* jobs.awaitWake(seenVersion);
+      } else {
+        yield* Effect.raceFirst(
+          jobs.awaitWake(seenVersion),
+          Effect.sleep(Duration.millis(delayMs)),
+        );
+      }
+    }
+  });
+
   const start: BackgroundJobReactorShape["start"] = Effect.fn("BackgroundJobReactor.start")(
     function* () {
-      yield* sweep.pipe(
-        Effect.repeat(Schedule.spaced(DEFAULT_SWEEP_INTERVAL)),
-        Effect.asVoid,
-        Effect.forkScoped,
-      );
+      yield* loop().pipe(Effect.forkScoped);
     },
   );
 
