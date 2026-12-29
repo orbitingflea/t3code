@@ -81,19 +81,28 @@ export function useQuotaGlobalResets(
 interface UsageLimitProviderFocusState {
   readonly scrollTarget: QuotaForecastProvider | null;
   readonly expandTarget: QuotaForecastProvider | null;
+  readonly expandOwnerVisitId: number | null;
   readonly highlightTarget: QuotaForecastProvider | null;
 }
 
 let focusState: UsageLimitProviderFocusState = {
   scrollTarget: null,
   expandTarget: null,
+  expandOwnerVisitId: null,
   highlightTarget: null,
 };
+let nextFocusVisitId = 1;
 let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 const focusListeners = new Set<() => void>();
 
 function notifyFocusListeners() {
   for (const listener of focusListeners) listener();
+}
+
+export function allocateUsageLimitFocusVisitId(): number {
+  const id = nextFocusVisitId;
+  nextFocusVisitId += 1;
+  return id;
 }
 
 export function requestUsageLimitProviderFocus(
@@ -107,15 +116,24 @@ export function requestUsageLimitProviderFocus(
   focusState = {
     scrollTarget: providerId,
     expandTarget: options?.expand ? providerId : null,
+    expandOwnerVisitId: null,
     highlightTarget: null,
   };
   notifyFocusListeners();
 }
 
-export function consumeUsageLimitProviderScroll(providerId: QuotaForecastProvider) {
+export function consumeUsageLimitProviderScroll(
+  providerId: QuotaForecastProvider,
+  visitId: number,
+) {
   if (focusState.scrollTarget !== providerId) return;
   if (highlightTimer !== null) clearTimeout(highlightTimer);
-  focusState = { ...focusState, scrollTarget: null, highlightTarget: providerId };
+  focusState = {
+    scrollTarget: null,
+    expandTarget: focusState.expandTarget === providerId ? providerId : null,
+    expandOwnerVisitId: focusState.expandTarget === providerId ? visitId : null,
+    highlightTarget: providerId,
+  };
   notifyFocusListeners();
   highlightTimer = setTimeout(() => {
     highlightTimer = null;

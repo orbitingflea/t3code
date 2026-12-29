@@ -43,6 +43,7 @@ import {
   useQuotaForecastPreferences,
 } from "./quotaForecastPreferences";
 import {
+  allocateUsageLimitFocusVisitId,
   consumeUsageLimitProviderScroll,
   useQuotaForecastBudgets,
   useQuotaForecastHistory,
@@ -91,10 +92,14 @@ function ProviderLimitsCard({
   readonly nowMs: number;
   readonly defaultSection: ReactNode;
 }) {
+  const [visitId] = useState(allocateUsageLimitFocusVisitId);
   const [localExpanded, setLocalExpanded] = useState<boolean | null>(null);
   const cardRef = useRef<HTMLElement>(null);
-  const { scrollTarget, expandTarget, highlightTarget } = useUsageLimitProviderFocus();
-  const expanded = localExpanded ?? expandTarget === providerId;
+  const { scrollTarget, expandTarget, expandOwnerVisitId, highlightTarget } =
+    useUsageLimitProviderFocus();
+  const focusExpanded =
+    expandTarget === providerId && (expandOwnerVisitId === null || expandOwnerVisitId === visitId);
+  const expanded = localExpanded ?? focusExpanded;
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const query = selectProviderLimitsQuery({
     presentations,
@@ -120,8 +125,8 @@ function ProviderLimitsCard({
   useEffect(() => {
     if (!isScrollTarget) return;
     cardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    consumeUsageLimitProviderScroll(providerId);
-  }, [isScrollTarget, providerId]);
+    consumeUsageLimitProviderScroll(providerId, visitId);
+  }, [isScrollTarget, providerId, visitId]);
 
   if (!panel.view && !panel.waitingForHistory) return defaultSection;
 

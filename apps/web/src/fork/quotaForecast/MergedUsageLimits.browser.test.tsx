@@ -489,5 +489,13 @@ describe("MergedUsageLimits", () => {
     const agyCard = screen.container.querySelector<HTMLElement>('[data-quota-provider="agy"]')!;
     await expect.element(agyCard).toHaveClass(/ring-2/);
     await expect.element(screen.getByText("Additional limits")).toBeVisible();
+
+    await using revisit = await render(
+      <RegistryContext.Provider value={registry}>
+        <MergedUsageLimits presentations={presentations} now={NOW_MS} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    await expect.element(revisit.getByText("Additional limits")).not.toBeInTheDocument();
   });
 });
