@@ -15,30 +15,27 @@ export const makeTranscriptHead = (sql: SqlClient.SqlClient, purgedTitle: string
     LIMIT 1
   )`;
 
-  /** Matches a head that `purge` already emptied. */
-  const isPurged = sql`(
+  /** The rows a purged thread keeps for their position: its stream head and its transcript head. */
+  const heldSequences = (threadId: string) => sql`(
+    SELECT MAX(sequence) FROM orchestration_events
+    WHERE application_event_version = 2 AND aggregate_kind = 'thread' AND stream_id = ${threadId}
+    UNION ALL
+    SELECT sequence FROM ${sequenceOf(sql`'thread'`, sql`${threadId}`)}
+  )`;
+
+  /** The type a held row takes with the tombstone payload, so it stays on its side of the filter. */
+  const heldType = sql`CASE WHEN ${isTranscriptEvent}
+    THEN 'thread.metadata-updated' ELSE 'thread.deleted' END`;
+
+  /** Matches a transcript head that holds only the tombstone. */
+  const isEmptied = sql`(
     event_type = 'thread.metadata-updated'
     AND CASE WHEN json_valid(payload_json)
       THEN json_extract(payload_json, '$.title') IS ${purgedTitle}
         AND json_extract(payload_json, '$.deletedAt') IS NOT NULL
+        AND json_type(payload_json, '$.guestShare') IS NULL
       ELSE 0 END
   )`;
 
-  /** Replaces a deleted thread's head with its tombstone, keeping only the row's position. */
-  const purge = (input: {
-    readonly threadId: string;
-    readonly tombstone: Statement.Fragment;
-    readonly when: Statement.Fragment;
-  }) => sql`
-    UPDATE orchestration_events
-    SET event_type = 'thread.metadata-updated',
-      payload_json = ${input.tombstone},
-      metadata_json = '{}'
-    WHERE sequence = ${sequenceOf(sql`'thread'`, sql`${input.threadId}`)}
-      AND application_event_version = 2
-      AND event_type <> 'thread.created'
-      AND ${input.when}
-  `;
-
-  return { isTranscriptEvent, sequenceOf, isPurged, purge };
+  return { isTranscriptEvent, sequenceOf, heldSequences, heldType, isEmptied };
 };

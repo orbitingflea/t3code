@@ -605,7 +605,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       event_type = 'run.updated'
                       AND ${isRunning}
                     )
-                    AND NOT ${transcriptHead.isPurged}
+                    AND NOT ${transcriptHead.isEmptied}
                 )`,
                 // The purge deletes settled requests and clears a failed one's error.
                 sql`EXISTS (
@@ -669,28 +669,19 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND json_valid(payload_json)
             AND ${stillDeleted}
         `;
-        // The head row only holds the stream's position, so any other head becomes the tombstone.
+        // These rows only hold a position, so each keeps nothing but the tombstone.
         // First, so the head never borrows a prompt from an anchor already deleted below.
         yield* sql`
           UPDATE orchestration_events
-          SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
-          WHERE sequence = (
-              SELECT MAX(sequence) FROM orchestration_events
-              WHERE application_event_version = 2
-                AND aggregate_kind = 'thread'
-                AND stream_id = ${threadId}
-            )
+          SET event_type = ${transcriptHead.heldType}, payload_json = ${tombstone}, metadata_json = '{}'
+          WHERE sequence IN ${transcriptHead.heldSequences(threadId)}
+            AND application_event_version = 2
             AND event_type NOT IN ('thread.created', 'thread.deleted')
             AND NOT (
               event_type = 'run.updated' AND ${isRunning}
             )
             AND ${stillDeleted}
         `;
-        yield* transcriptHead.purge({
-          threadId,
-          tombstone,
-          when: sql`NOT (event_type = 'run.updated' AND ${isRunning}) AND ${stillDeleted}`,
-        });
         for (const table of contentTables) {
           yield* drain(sql`
             DELETE FROM ${sql(table)}
@@ -714,13 +705,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND NOT (
                 event_type = 'run.updated' AND ${isRunning}
               )
-              AND NOT ${transcriptHead.isPurged}
-              AND sequence < (
-                SELECT MAX(sequence) FROM orchestration_events
-                WHERE application_event_version = 2
-                  AND aggregate_kind = 'thread'
-                  AND stream_id = ${threadId}
-              )
+              AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
             -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
             ORDER BY sequence DESC
             LIMIT ${PURGE_BATCH_SIZE}
@@ -797,23 +782,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               UPDATE orchestration_events
-              SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
-              WHERE sequence = (
-                  SELECT MAX(sequence) FROM orchestration_events
-                  WHERE application_event_version = 2
-                    AND aggregate_kind = 'thread'
-                    AND stream_id = ${threadId}
-                )
+              SET event_type = ${transcriptHead.heldType}, payload_json = ${tombstone}, metadata_json = '{}'
+              WHERE sequence IN ${transcriptHead.heldSequences(threadId)}
+                AND application_event_version = 2
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
                   event_type = 'run.updated' AND ${isRunning}
                 )
             `;
-            yield* transcriptHead.purge({
-              threadId,
-              tombstone,
-              when: sql`NOT (event_type = 'run.updated' AND ${isRunning})`,
-            });
             for (const table of contentTables) {
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
@@ -827,13 +803,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND NOT (
                   event_type = 'run.updated' AND ${isRunning}
                 )
-                AND NOT ${transcriptHead.isPurged}
-                AND sequence < (
-                  SELECT MAX(sequence) FROM orchestration_events
-                  WHERE application_event_version = 2
-                    AND aggregate_kind = 'thread'
-                    AND stream_id = ${threadId}
-                )
+                AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
             `;
             purged += yield* readChanges();
             yield* sql`

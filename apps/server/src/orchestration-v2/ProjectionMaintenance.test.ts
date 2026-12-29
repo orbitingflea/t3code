@@ -960,13 +960,13 @@ it.effect.each([false, true])(
       );
       yield* deleteThread({ ...renamed, title: ProjectionMaintenance.DELETED_THREAD_TITLE }, now);
       yield* writeThread(deleted, now);
-      const transcriptBefore = yield* transcriptSequence(deleted.id);
       yield* deleteThread(deleted, now);
       // A late transcript import leaves a content event as the stream head.
       const sink = yield* EventSink.EventSinkV2;
       yield* sink.write({
         events: [itemEvent(deleted.id, now, itemSpecs[1], 0, "event:purge:late-item")],
       });
+      const transcriptBefore = yield* transcriptSequence(deleted.id);
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
         INSERT INTO orchestration_v2_effect_outbox (
@@ -992,7 +992,7 @@ it.effect.each([false, true])(
       );
       assert.deepEqual(
         Array.from(stream, (stored) => stored.event.type),
-        ["thread.created", "thread.metadata-updated", "thread.deleted", "thread.deleted"],
+        ["thread.created", "thread.deleted", "thread.metadata-updated"],
       );
       assert.equal(yield* transcriptSequence(deleted.id), transcriptBefore);
       const leaked = yield* sql<{ readonly count: number }>`
@@ -1033,7 +1033,7 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
     assert.isTrue(exit._tag === "Failure");
 
     const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
-    assert.equal(Array.from(stream).at(-1)?.event.type, "thread.deleted");
+    assert.equal(Array.from(stream).at(-1)?.event.type, "thread.metadata-updated");
   }).pipe(Effect.provide(layerTest)),
 );
 
