@@ -501,6 +501,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
     ({ usageAccess }) =>
       Effect.gen(function* () {
         let goUsageReads = 0;
+        let failWorkspaceUsage = false;
+        let allowed = usageAccess;
         const usageStarted = yield* Deferred.make<void>();
         const server = HttpClient.make((request) => {
           if (request.url === "https://opencode.ai/zen/go/v1/usage") {
@@ -516,6 +518,11 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           }
           const path = new URL(request.url).pathname;
           if (path === "/api/experimental/usage/limits") {
+            if (failWorkspaceUsage) {
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("unavailable", { status: 500 })),
+              );
+            }
             const response = HttpClientResponse.fromWeb(
               request,
               Response.json({ location: { directory: "/work" }, data: null }),
@@ -543,7 +550,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         };
         const instance = yield* OpenCodeDriver.create({
           instanceId: ProviderInstanceId.make("opencode-go-key-only"),
-          usageAccess: Effect.succeed(usageAccess),
+          usageAccess: Effect.sync(() => allowed),
           displayName: undefined,
           environment: [
             {
@@ -573,6 +580,18 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         if (!usageAccess) {
           assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
           assert.strictEqual(goUsageReads, 0);
+          failWorkspaceUsage = true;
+          yield* TestClock.adjust("1 minute");
+          yield* instance.snapshot.refreshUsage!({ fresh: true });
+          const afterFailure = yield* instance.snapshot.getSnapshot;
+          assert.strictEqual(afterFailure.usageLimits?.needsUsageAccess, true);
+          assert.strictEqual(afterFailure.usageLimits?.unavailable, undefined);
+          allowed = true;
+          yield* TestClock.adjust("1 minute");
+          yield* instance.snapshot.refreshUsage!({ fresh: true });
+          const afterGrantFailure = yield* instance.snapshot.getSnapshot;
+          assert.strictEqual(afterGrantFailure.usageLimits?.needsUsageAccess, undefined);
+          assert.strictEqual(afterGrantFailure.usageLimits?.unavailable?.reason, "probeFailed");
           return;
         }
         assert.deepStrictEqual(

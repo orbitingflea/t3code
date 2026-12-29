@@ -806,6 +806,7 @@ export const OpenCodeDriver: ProviderDriver<
         makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
       checkUsageLimits,
+      usageAccess,
       recoverUsageOnInterval: true,
       // Starts no OpenCode 2 server only to reread limits: they refresh while a session keeps
       // one up, and whenever the Usage page asks.
