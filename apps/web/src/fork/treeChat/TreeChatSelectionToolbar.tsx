@@ -4,7 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
-import { isSelectionRectVisible, observeSelectionActions } from "../../lib/selectionActions";
+import {
+  isSelectionRectVisible,
+  observeSelectionActions,
+  resolveSelectionToolbarPosition,
+  type SelectionPoint,
+} from "../../lib/selectionActions";
 import { mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
 const MIN_SELECTION_TOOLBAR_ZOOM = 0.6;
@@ -27,6 +32,7 @@ interface CapturedTreeSelection {
     readonly right: number;
     readonly bottom: number;
   };
+  readonly release: SelectionPoint | null;
 }
 
 export function clampTreeChatQuote(text: string): string {
@@ -68,7 +74,10 @@ function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | n
   return null;
 }
 
-function captureTreeChatSelection(viewport: HTMLElement): CapturedTreeSelection | null {
+function captureTreeChatSelection(
+  viewport: HTMLElement,
+  release: SelectionPoint | null,
+): CapturedTreeSelection | null {
   const liveZoom = Number(viewport.dataset.cameraZoom);
   if (Number.isFinite(liveZoom) && liveZoom < MIN_SELECTION_TOOLBAR_ZOOM) return null;
   const selection = window.getSelection();
@@ -129,46 +138,27 @@ function captureTreeChatSelection(viewport: HTMLElement): CapturedTreeSelection 
       right: viewportRect.right,
       bottom: viewportRect.bottom,
     },
+    release,
   };
 }
 
 function computeToolbarCoordinates(
   selectionRect: CapturedTreeSelection["rect"],
   viewportRect: CapturedTreeSelection["viewportRect"],
+  release: SelectionPoint | null,
   toolbarWidth: number,
   toolbarHeight: number,
 ): { readonly left: number; readonly top: number } {
-  const margin = 8;
-  const gap = 8;
-  const minLeft = Math.max(margin, viewportRect.left + margin);
-  const maxLeft = Math.max(
-    minLeft,
-    Math.min(window.innerWidth - toolbarWidth - margin, viewportRect.right - toolbarWidth - margin),
-  );
-  const preferredLeft = selectionRect.left + selectionRect.width / 2 - toolbarWidth / 2;
-  const left = Math.max(minLeft, Math.min(preferredLeft, maxLeft));
-
-  const minTop = Math.max(margin, viewportRect.top + margin);
-  const maxTop = Math.max(
-    minTop,
-    Math.min(
-      window.innerHeight - toolbarHeight - margin,
-      viewportRect.bottom - toolbarHeight - margin,
-    ),
-  );
-
-  const aboveTop = selectionRect.top - toolbarHeight - gap;
-  if (aboveTop >= minTop && aboveTop <= maxTop) {
-    return { left, top: aboveTop };
-  }
-  const belowTop = selectionRect.bottom + gap;
-  if (belowTop >= minTop && belowTop <= maxTop) {
-    return { left, top: belowTop };
-  }
-  return {
-    left,
-    top: Math.max(minTop, Math.min(belowTop, maxTop)),
-  };
+  const position = resolveSelectionToolbarPosition({
+    bounds: viewportRect,
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+    selection: selectionRect,
+    anchorLeft: selectionRect.left + selectionRect.width / 2 - toolbarWidth / 2,
+    release,
+    allowOutsideBounds: true,
+    size: { width: toolbarWidth, height: toolbarHeight },
+  });
+  return { left: position.x, top: position.y };
 }
 
 export function TreeChatSelectionToolbar(props: {
@@ -201,7 +191,13 @@ export function TreeChatSelectionToolbar(props: {
     if (!toolbar || !captured || !viewport) return;
     const rect = toolbar.getBoundingClientRect();
     const viewportRect = viewport.getBoundingClientRect();
-    const coords = computeToolbarCoordinates(captured.rect, viewportRect, rect.width, rect.height);
+    const coords = computeToolbarCoordinates(
+      captured.rect,
+      viewportRect,
+      captured.release,
+      Math.ceil(rect.width),
+      Math.ceil(rect.height),
+    );
     toolbar.style.left = `${Math.round(coords.left)}px`;
     toolbar.style.top = `${Math.round(coords.top)}px`;
   }, [captured, viewport]);
@@ -210,8 +206,8 @@ export function TreeChatSelectionToolbar(props: {
   useEffect(() => {
     if (!viewport || !active) return;
     const clear = () => setCaptured(null);
-    const update = () => {
-      setCaptured(captureTreeChatSelection(viewport));
+    const update = (release: SelectionPoint | null) => {
+      setCaptured(captureTreeChatSelection(viewport, release));
     };
 
     const actions = observeSelectionActions({
@@ -236,7 +232,13 @@ export function TreeChatSelectionToolbar(props: {
 
   if (!active || !viewport || !captured) return null;
 
-  const initialCoords = computeToolbarCoordinates(captured.rect, captured.viewportRect, 144, 30);
+  const initialCoords = computeToolbarCoordinates(
+    captured.rect,
+    captured.viewportRect,
+    captured.release,
+    144,
+    30,
+  );
   const portalTarget = viewport.closest<HTMLElement>("[data-base-ui-portal]") ?? document.body;
 
   return createPortal(
