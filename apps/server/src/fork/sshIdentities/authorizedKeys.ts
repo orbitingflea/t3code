@@ -50,6 +50,29 @@ export function renderAuthorizedKeys(existing: string, store: SshIdentityStoreFi
   return sections.length === 0 ? "" : `${sections.join("\n\n")}\n`;
 }
 
+const ensureDirectory = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  directory: string,
+) {
+  const tryCreateLeaf = fs.makeDirectory(directory, { recursive: false, mode: 0o700 }).pipe(
+    Effect.as(true),
+    Effect.catchIf(
+      (error) => error.reason._tag === "AlreadyExists",
+      () => Effect.succeed(false),
+    ),
+  );
+  return yield* tryCreateLeaf.pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound" && path.dirname(directory) !== directory,
+      () =>
+        fs
+          .makeDirectory(path.dirname(directory), { recursive: true })
+          .pipe(Effect.andThen(tryCreateLeaf)),
+    ),
+  );
+});
+
 export const syncAuthorizedKeys = Effect.fn("ForkSshIdentities.syncAuthorizedKeys")(function* (
   authorizedKeysPath: string,
   store: SshIdentityStoreFile,
@@ -59,11 +82,7 @@ export const syncAuthorizedKeys = Effect.fn("ForkSshIdentities.syncAuthorizedKey
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const filePath = yield* resolveSymlinkTarget(authorizedKeysPath);
   const directory = path.dirname(filePath);
-  const dirExisted = yield* fs.exists(directory);
-
-  if (!dirExisted) {
-    yield* fs.makeDirectory(directory, { recursive: true });
-  }
+  const createdDir = yield* ensureDirectory(fs, path, directory);
   const defaultSshDir = path.resolve(homeDirectory, ".ssh");
   const canonicalDir = yield* fs
     .realPath(directory)
@@ -72,7 +91,7 @@ export const syncAuthorizedKeys = Effect.fn("ForkSshIdentities.syncAuthorizedKey
     .realPath(defaultSshDir)
     .pipe(Effect.orElseSucceed(() => defaultSshDir));
   // Only tighten directories we create or standard ~/.ssh, never arbitrary parent dirs.
-  if (!dirExisted || canonicalDir === canonicalDefaultSshDir) {
+  if (createdDir || canonicalDir === canonicalDefaultSshDir) {
     yield* fs.chmod(directory, 0o700);
   }
   const existing = yield* fs.readFileString(filePath).pipe(

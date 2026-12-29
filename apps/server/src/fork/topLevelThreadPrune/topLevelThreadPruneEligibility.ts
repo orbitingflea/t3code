@@ -422,6 +422,102 @@ const readUnlockedDeletedRunForkAncestors = Effect.fnUntraced(function* (
   return unlockedAncestors;
 });
 
+// Pending merge-backs and active subagents are not serialized by EffectOutbox FIFO,
+// so keep forks until those holds on deleted run-fork ancestors clear.
+export const hasNonOutboxHeldDeletedRunForkAncestor = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  startIds: ReadonlyArray<string>,
+  excludedIds: ReadonlySet<string> = new Set(startIds),
+) {
+  if (startIds.length === 0) return false;
+  const visited = new Set<string>(startIds);
+  const queue = [...startIds];
+  const deletedAncestors: Array<string> = [];
+
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
+    const rows = yield* sql<{
+      readonly source_id: string | null;
+      readonly source_deleted_at: string | null;
+    }>`
+      SELECT
+        src.thread_id AS source_id,
+        src.deleted_at AS source_deleted_at
+      FROM orchestration_v2_projection_threads AS fork
+      JOIN orchestration_v2_projection_threads AS src
+        ON src.thread_id = CASE WHEN json_valid(fork.payload_json)
+          THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+            THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+          ELSE (
+            SELECT transfer.source_thread_id
+            FROM orchestration_v2_projection_context_transfers AS transfer
+            WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
+          ) END
+      WHERE fork.thread_id = ${currentId}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (row === undefined || row.source_id === null || visited.has(row.source_id)) continue;
+    visited.add(row.source_id);
+    if (row.source_deleted_at === null) {
+      if (excludedIds.has(row.source_id)) {
+        queue.push(row.source_id);
+      }
+      continue;
+    }
+    deletedAncestors.push(row.source_id);
+    queue.push(row.source_id);
+  }
+
+  if (deletedAncestors.length === 0) return false;
+  const excludedList = [...excludedIds];
+  const notExcluded = (column: string) =>
+    excludedList.length === 0
+      ? sql`1 = 1`
+      : sql`${sql.literal(column)} NOT IN ${sql.in(excludedList)}`;
+
+  const held = yield* sql`
+    WITH RECURSIVE merge_back_shown(thread_id) AS (
+      SELECT transfer.source_thread_id
+      FROM orchestration_v2_projection_context_transfers AS transfer
+      JOIN orchestration_v2_projection_threads AS target
+        ON target.thread_id = transfer.target_thread_id
+      WHERE transfer.type = 'merge_back'
+        AND transfer.status = 'pending'
+        AND target.deleted_at IS NULL
+        AND ${notExcluded("target.thread_id")}
+      UNION
+      SELECT CASE WHEN json_valid(fork.payload_json)
+        THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+          THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
+        ELSE (
+          SELECT transfer.source_thread_id
+          FROM orchestration_v2_projection_context_transfers AS transfer
+          WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
+        ) END
+      FROM merge_back_shown
+      JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = merge_back_shown.thread_id
+    )
+    SELECT 1
+    FROM orchestration_v2_projection_threads AS thread
+    WHERE thread.thread_id IN ${sql.in(deletedAncestors)}
+      AND thread.deleted_at IS NOT NULL
+      AND (
+        thread.thread_id IN (SELECT thread_id FROM merge_back_shown WHERE thread_id IS NOT NULL)
+        OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_subagents AS task
+          JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+          WHERE task.child_thread_id = thread.thread_id
+            AND task.status IN ('idle', 'pending', 'running', 'waiting')
+            AND parent.deleted_at IS NULL
+            AND ${notExcluded("parent.thread_id")}
+        )
+      )
+    LIMIT 1
+  `;
+  return held.length > 0;
+});
+
 export const areDeletedRunForkAncestorsVerified = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   startIds: ReadonlyArray<string>,
@@ -499,6 +595,10 @@ export const canPruneTopLevelThreadInTransaction = Effect.fnUntraced(function* (
       verifiedTargets,
     )) !== "ok"
   ) {
+    return false;
+  }
+
+  if (yield* hasNonOutboxHeldDeletedRunForkAncestor(sql, [threadId, ...descendants.cascadedIds])) {
     return false;
   }
 

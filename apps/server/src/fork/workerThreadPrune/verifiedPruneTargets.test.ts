@@ -62,7 +62,7 @@ import {
   readVerifiedPruneTargetsFile,
   VerifiedPruneTargetsError,
 } from "./verifiedPruneTargets.ts";
-import { planWorkerThreadPrune, prunePlannedThreads } from "./workerThreadPrune.ts";
+import { planWorkerThreadPrune, pruneWorkerThreads } from "./workerThreadPrune.ts";
 import {
   at,
   childLineage,
@@ -308,7 +308,7 @@ describe("verifiedPruneTargets", () => {
 
         yield* seedEvents("w-raced", "race-w-raced", [buildMessageEvent("w-raced", 2, OLD)]);
 
-        const result = yield* prunePlannedThreads(plan, Effect.void).pipe(TestClock.withLive);
+        const result = yield* pruneWorkerThreads(plan).pipe(TestClock.withLive);
         assert.equal(result.prunedThreadCount, 1);
         assert.equal(result.skippedThreadCount, 1);
 

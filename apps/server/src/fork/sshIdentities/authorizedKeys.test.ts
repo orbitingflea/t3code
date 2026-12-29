@@ -195,9 +195,32 @@ describe("authorized_keys sync and GitHub username normalization", () => {
           Effect.provideService(HostProcess.HomeDirectory, tempRoot),
         );
 
-        const customCreatedDir = path.join(tempRoot, "custom-created");
+        const customCreatedDir = path.join(tempRoot, "nested", "custom-created");
         const customCreatedFile = path.join(customCreatedDir, "authorized_keys");
         yield* syncAuthorizedKeys(customCreatedFile, store).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, tempRoot),
+        );
+
+        // If another process creates a custom directory concurrently before mkdir, keep its mode.
+        const customRacedDir = path.join(tempRoot, "custom-raced");
+        const customRacedFile = path.join(customRacedDir, "authorized_keys");
+        let raced = false;
+        const racingFs: FileSystem.FileSystem = {
+          ...fs,
+          makeDirectory: (dir, options) =>
+            dir === customRacedDir && !raced
+              ? Effect.gen(function* () {
+                  raced = true;
+                  yield* fs.makeDirectory(dir, { recursive: false, mode: 0o755 });
+                  if ((yield* HostProcess.Platform) !== "win32") {
+                    yield* fs.chmod(dir, 0o755);
+                  }
+                  return yield* fs.makeDirectory(dir, options);
+                })
+              : fs.makeDirectory(dir, options),
+        };
+        yield* syncAuthorizedKeys(customRacedFile, store).pipe(
+          Effect.provideService(FileSystem.FileSystem, racingFs),
           Effect.provideService(HostProcess.HomeDirectory, tempRoot),
         );
 
@@ -208,6 +231,8 @@ describe("authorized_keys sync and GitHub username normalization", () => {
           expect((yield* fs.stat(customExistingFile)).mode & 0o777).toBe(0o600);
           expect((yield* fs.stat(customCreatedDir)).mode & 0o777).toBe(0o700);
           expect((yield* fs.stat(customCreatedFile)).mode & 0o777).toBe(0o600);
+          expect((yield* fs.stat(customRacedDir)).mode & 0o777).toBe(0o755);
+          expect((yield* fs.stat(customRacedFile)).mode & 0o777).toBe(0o600);
         }
       }).pipe(Effect.provide(layerBase)),
   );

@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -1952,14 +1953,15 @@ describe("topLevelThreadPrune", () => {
               effect_id, command_id, thread_id, effect_type, payload_json,
               status, attempt_count, available_at, created_at, updated_at
             ) VALUES (
-              'eff:src-held:cleanup', 'cmd:src-held', ${srcId}, 'terminal.cleanup', '{}',
-              'pending', 0, ${OLD}, ${OLD}, ${OLD}
+              'eff:src-held:cleanup', 'cmd:src-held', ${srcId}, 'terminal.cleanup',
+              '{"type":"terminal.cleanup"}', 'pending', 0, ${OLD}, ${OLD}, ${OLD}
             )
           `;
 
           const plan = yield* planTopLevelThreadPrune();
           assert.deepEqual([...plan.threadIds], ["t-fork-only"]);
 
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
           const eventSink = yield* EventSink.EventSinkV2;
           const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
           const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -1979,8 +1981,134 @@ describe("topLevelThreadPrune", () => {
 
           assert.equal(result.prunedThreadCount, 1);
           assert.isTrue(yield* fs.exists(heldPath));
+
+          // Deferred cleanup is queued behind the existing hold on t-src-held, so the hold runs
+          // first, database maintenance cannot purge t-src-held before attachment cleanup settles,
+          // and once the hold clears, attachment cleanup and content purge follow in order.
+          const firstClaim = Option.getOrThrow(
+            yield* outbox.claimNext({
+              lane: "housekeeping",
+              workerId: "w-1",
+            }),
+          );
+          assert.equal(firstClaim.id, "eff:src-held:cleanup");
+          assert.equal(firstClaim.request.type, "terminal.cleanup");
+          yield* outbox.succeed({ effectId: firstClaim.id, workerId: "w-1" });
+
+          // Maintenance sweep still waits while deferred attachment.cleanup is pending.
+          yield* projectionMaintenance.pruneEventStore();
+          assert.isAbove(yield* countContentRows(srcId), 0);
+
+          const secondClaim = Option.getOrThrow(
+            yield* outbox.claimNext({
+              lane: "housekeeping",
+              workerId: "w-1",
+            }),
+          );
+          assert.equal(secondClaim.threadId, srcId);
+          assert.deepEqual(secondClaim.request, {
+            type: "attachment.cleanup",
+            attachmentIds: [heldAtt],
+          });
+          yield* outbox.succeed({ effectId: secondClaim.id, workerId: "w-1" });
+
+          // Once attachment.cleanup settles, maintenance sweeps and purges the ancestor rows.
+          yield* projectionMaintenance.pruneEventStore();
+          assert.equal(yield* countContentRows(srcId), 0);
         }),
       ).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "holds idle forks whose deleted run-fork ancestor has a pending merge-back or active subagent",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* seedThreads([
+          ["t-live-target", { lastActivity: THREE_DAYS_AGO }],
+          ["t-anc-merge", { lastActivity: OLD, deletedAt: OLD }],
+          ["t-anc-damaged-fork", { lastActivity: OLD, deletedAt: OLD }],
+          [
+            "t-fork-anc-merge",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-anc-merge", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-anc-merge"),
+                runId: RunId.make("run:t-anc-merge"),
+              },
+            },
+          ],
+          ["t-live-parent", { lastActivity: THREE_DAYS_AGO }],
+          ["t-anc-subagent", { lastActivity: OLD, deletedAt: OLD }],
+          [
+            "t-fork-anc-subagent",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-anc-subagent", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-anc-subagent"),
+                runId: RunId.make("run:t-anc-subagent"),
+              },
+            },
+          ],
+        ]);
+
+        const sql = yield* SqlClient.SqlClient;
+        // Pending merge-back reaches t-anc-merge through a fork row with damaged JSON.
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = '{damaged'
+          WHERE thread_id = 't-anc-damaged-fork'
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_context_transfers (
+            context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
+          ) VALUES
+            ('xfer:anc-damaged-fork', 't-anc-merge', 't-anc-damaged-fork', NULL, 'fork', 'consumed', ${OLD}, '{}'),
+            ('xfer:anc-merge', 't-anc-damaged-fork', 't-live-target', NULL, 'merge_back', 'pending', ${OLD}, '{}')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_subagents (
+            subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin,
+            status, updated_at, payload_json
+          ) VALUES (
+            'sub:anc-subagent', 't-live-parent', 'run:t-live-parent', 'node:t-live-parent',
+            'codex', 't-anc-subagent', 'app_owned', 'running', ${OLD}, '{}'
+          )
+        `;
+
+        const heldPlan = yield* planTopLevelThreadPrune();
+        assert.deepEqual(heldPlan.threadIds, []);
+        assert.equal(heldPlan.keptThreadCount, 2);
+
+        // Executing a stale plan is also rejected atomically inside the transaction.
+        const staleResult = yield* runOfflineExecution({
+          ...heldPlan,
+          threadIds: [ThreadId.make("t-fork-anc-merge"), ThreadId.make("t-fork-anc-subagent")],
+        });
+        assert.equal(staleResult.prunedThreadCount, 0);
+        assert.equal(staleResult.skippedThreadCount, 2);
+
+        // Once both holds clear, both forks become eligible.
+        yield* sql`
+          UPDATE orchestration_v2_projection_context_transfers
+          SET status = 'consumed'
+          WHERE context_transfer_id = 'xfer:anc-merge'
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_subagents
+          SET status = 'completed'
+          WHERE subagent_id = 'sub:anc-subagent'
+        `;
+        const releasedPlan = yield* planTopLevelThreadPrune();
+        assert.deepEqual([...releasedPlan.threadIds].sort(), [
+          "t-fork-anc-merge",
+          "t-fork-anc-subagent",
+        ]);
+      }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
   it.effect(

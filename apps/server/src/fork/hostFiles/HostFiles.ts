@@ -333,10 +333,15 @@ const fileKind = Effect.fnUntraced(function* (
   );
 });
 
-const openFile = Effect.fnUntraced(function* (rules: Rules, canonical: string) {
+const openFile = Effect.fnUntraced(function* (
+  rules: Rules,
+  canonical: string,
+  info: FileSystem.File.Info,
+) {
   const path = yield* Path.Path;
   // Top-level HTML answers with a framing page and never streams the file itself.
   if (rules.grant === undefined && HTML_EXTENSIONS.has(path.extname(canonical).toLowerCase())) {
+    if (identityOf(info) === null) return NOT_FOUND;
     const fileSystem = yield* FileSystem.FileSystem;
     const readable = yield* fileSystem.access(canonical, { readable: true }).pipe(
       Effect.as(true),
@@ -364,7 +369,7 @@ const resolveCanonical = Effect.fnUntraced(function* (
   const info = yield* fileSystem.stat(canonical).pipe(Effect.option);
   if (Option.isNone(info)) return NOT_FOUND;
   if (info.value.type === "File")
-    return trailingSlash ? NOT_FOUND : yield* openFile(rules, canonical);
+    return trailingSlash ? NOT_FOUND : yield* openFile(rules, canonical, info.value);
   if (info.value.type !== "Directory") return NOT_FOUND;
   // "./" keeps a name with a colon from reading as a URL scheme.
   if (!trailingSlash) return { _tag: "AddSlash", location: `./${rawName}/` } satisfies AddSlash;
@@ -372,7 +377,7 @@ const resolveCanonical = Effect.fnUntraced(function* (
   if (index !== null && isVisible(path, rules, index)) {
     const indexInfo = yield* fileSystem.stat(index).pipe(Effect.option);
     if (Option.isSome(indexInfo) && indexInfo.value.type === "File") {
-      const target = yield* openFile(rules, index);
+      const target = yield* openFile(rules, index, indexInfo.value);
       if (target._tag === "File" || target._tag === "HtmlPage") return target;
     }
   }
