@@ -30,6 +30,7 @@ const SAMPLE_USAGE_PAYLOAD = {
       email: "alpha@example.test",
       org: "org_alpha",
       plan: "max_20x",
+      models: ["claude-sonnet-4-6", " "],
       weight_5h: null,
       weight_7d: 2.9,
       reset_credits: {
@@ -70,6 +71,7 @@ const SAMPLE_USAGE_PAYLOAD = {
       read_at: NOW_S - 30,
       email: "beta@example.test",
       plan: "pro",
+      models: [],
       weight_5h: -1,
       weight_7d: 0,
       reset_credits: {
@@ -254,6 +256,7 @@ describe("quotaPoolApi", () => {
       const claude = result.accounts[0]!;
       expect(claude.driver).toBe("claudeAgent");
       expect(claude.plan).toBe("Max 20x");
+      expect(claude.models).toEqual(["claude-sonnet-4-6"]);
       expect(claude.quotaWeights).toEqual({ sevenDay: 2.9 });
       expect(claude.workspaceId).toBe("org_alpha");
       expect(claude.usageLimits.windows.map((w) => [w.id, w.usedPercent])).toEqual([
@@ -269,6 +272,7 @@ describe("quotaPoolApi", () => {
       const codex = result.accounts[1]!;
       expect(codex.driver).toBe("codex");
       expect(codex.plan).toBe("ChatGPT Pro 200 Subscription");
+      expect(codex.models).toEqual([]);
       expect(codex.quotaWeights).toEqual({});
       expect(codex.usageLimits.windows.map((w) => [w.id, w.usedPercent])).toEqual([
         ["primary", 65],
@@ -279,6 +283,7 @@ describe("quotaPoolApi", () => {
       const agy = result.accounts[2]!;
       expect(agy.driver).toBe("antigravity");
       expect(agy.plan).toBe("AI Ultra");
+      expect(agy.models).toBeUndefined();
       expect(agy.usageLimits.windows.map((w) => w.id)).toEqual([
         "gemini-5h",
         "gemini-weekly",

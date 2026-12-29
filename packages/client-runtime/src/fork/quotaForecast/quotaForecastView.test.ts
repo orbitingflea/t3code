@@ -820,6 +820,21 @@ describe("quotaForecastView", () => {
     expect(belowReserve.reserveSummary).toBe("$5 balance · $5 of $30 reserve");
     expect(belowReserve.nextResetText).toMatch(/^Resets \+\$95 in /);
 
+    const fractionalReserve = buildBudgetLimitsPanelView(
+      presentations,
+      {
+        environmentId: envId,
+        budget: {
+          ...makeBudget("gcp", "GCP"),
+          accounts: [{ id: "a1", label: "Main", active: true, spent: 0, cap: 100, reserve: 1.15 }],
+          points: [{ ts: NOW_MS / 1000, spent: 0 }],
+        },
+      },
+      new Set(),
+      NOW_MS,
+    );
+    expect(fractionalReserve.reserveSummary).toBe("$100 balance · $1.1 reserve");
+
     const dueMonthly = buildBudgetLimitsPanelView(
       presentations,
       {
@@ -913,6 +928,20 @@ describe("quotaForecastView", () => {
     expect(collapsedQuery.historyInput).toEqual({ lookbackSeconds: 172_800, stepSeconds: 300 });
     expect(collapsedQuery.environmentIds).toEqual([envPrimary]);
     expect(collapsedQuery.fallbackEnvironmentIds).toEqual([envFallback]);
+
+    const offlineFallbackPresentations = new Map([
+      [envPrimary, makePresentation("Primary", [], {}, [sharedHub])],
+      [envFallback, makePresentation("Fallback", [], { phase: "offline" }, [sharedHub])],
+    ]);
+    const offlineFallbackQuery = selectProviderLimitsQuery({
+      presentations: offlineFallbackPresentations,
+      pool,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      nowMs: NOW_MS,
+    });
+    expect(offlineFallbackQuery.fallbackEnvironmentIds).toEqual([]);
 
     const expandedQuery = selectProviderLimitsQuery({
       presentations,

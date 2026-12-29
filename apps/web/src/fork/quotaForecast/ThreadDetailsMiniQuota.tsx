@@ -20,6 +20,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   filterAntigravityHubAccount,
+  hubRoutes,
   instanceHubs,
   type LimitAccount,
   type LimitPool,
@@ -67,6 +68,10 @@ const USAGE_PROVIDER_BY_FORECAST: Record<QuotaForecastProvider, UsageProviderKin
   codex: "codex",
   agy: "antigravity",
 };
+
+const DRIVER_BY_FORECAST = new Map(
+  FORECAST_PROVIDERS.map((item) => [item.id, item.driver] as const),
+);
 
 function resolveMiniForecastTarget(
   resolved: ThreadDetailsLimits | null,
@@ -124,7 +129,6 @@ function buildMiniForecastPool(
     const accountsByKey = new Map<string, LimitAccount>();
     for (const win of resolved.windows) {
       for (const column of win.columns) accountsByKey.set(column.account.key, column.account);
-      for (const member of win.members) accountsByKey.set(member.account.key, member.account);
     }
     return {
       driver: target.driver,
@@ -182,13 +186,33 @@ export function ThreadDetailsMiniQuota({
     ? resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, nowMs)
     : null;
   const target = resolveMiniForecastTarget(resolved, provider, model);
-  const routedHubs = provider && resolved?.kind === "pool" ? instanceHubs(provider, sources) : [];
+  const instanceRoutedHubs =
+    provider && resolved?.kind === "pool" ? instanceHubs(provider, sources) : [];
+  const routes =
+    provider && instanceRoutedHubs.length > 0
+      ? hubRoutes(instanceRoutedHubs, provider.driver, model)
+      : null;
+  const routedHubs =
+    routes === null
+      ? instanceRoutedHubs
+      : instanceRoutedHubs.filter((hub) => hub.accounts.some(routes));
   const routedHubIds: ReadonlySet<UsageLimitSourceId> | null =
     resolved?.kind === "instance"
       ? new Set()
-      : routedHubs.length > 0
+      : instanceRoutedHubs.length > 0
         ? new Set(routedHubs.map((hub) => hub.id))
         : null;
+  const routedAccountKeysBySource: ReadonlyMap<UsageLimitSourceId, ReadonlySet<string>> | null =
+    routes === null
+      ? null
+      : new Map(
+          routedHubs.map((hub) => [
+            hub.id,
+            new Set(
+              hub.accounts.filter(routes).map((account) => `${account.driver}\0${account.id}`),
+            ),
+          ]),
+        );
   const pool = buildMiniForecastPool(resolved, target, provider, environmentId, model, nowMs);
   const scopedPresentation =
     currentPresentation && currentPresentation.serverConfig !== null && routedHubIds !== null
@@ -196,9 +220,11 @@ export function ThreadDetailsMiniQuota({
           ...currentPresentation,
           serverConfig: {
             ...currentPresentation.serverConfig,
-            usageLimitSources: (currentPresentation.serverConfig.usageLimitSources ?? []).filter(
-              (source) => routedHubIds.has(source.id),
-            ),
+            usageLimitSources: (currentPresentation.serverConfig.usageLimitSources ?? [])
+              .filter((source) => routedHubIds.has(source.id))
+              .map((source) =>
+                routes === null ? source : { ...source, accounts: source.accounts.filter(routes) },
+              ),
             ...(currentPresentation.serverConfig.settings
               ? {
                   settings: {
@@ -243,7 +269,24 @@ export function ThreadDetailsMiniQuota({
                 ...entry,
                 data: {
                   ...entry.data,
-                  sources: entry.data.sources.filter((source) => routedHubIds.has(source.sourceId)),
+                  sources: entry.data.sources
+                    .filter((source) => routedHubIds.has(source.sourceId))
+                    .map((source) => {
+                      const allowedKeys = routedAccountKeysBySource?.get(source.sourceId);
+                      if (!allowedKeys) return source;
+                      return {
+                        ...source,
+                        points: source.points.map((point) => ({
+                          ...point,
+                          accounts: point.accounts.filter((account) => {
+                            const driver = DRIVER_BY_FORECAST.get(account.provider);
+                            return (
+                              driver !== undefined && allowedKeys.has(`${driver}\0${account.id}`)
+                            );
+                          }),
+                        })),
+                      };
+                    }),
                 },
               },
         );

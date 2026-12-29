@@ -65,6 +65,7 @@ const PoolAccount = Schema.Struct({
   email: nullable(Schema.String),
   org: nullable(Schema.String),
   plan: nullable(Schema.String),
+  models: nullable(Schema.Array(Schema.String)),
   weight_5h: nullable(Schema.Number),
   weight_7d: nullable(Schema.Number),
   reset_credits: nullable(PoolResetCredits),
@@ -278,6 +279,12 @@ export function toSourceAccounts(usage: typeof PoolUsage.Type, receivedAt: strin
     const email = text(account.email);
     const workspaceId = text(account.org);
     const plan = text(account.plan);
+    const models = Array.isArray(account.models)
+      ? account.models.flatMap((entry) => {
+          const model = text(entry);
+          return model ? [model] : [];
+        })
+      : undefined;
     const fiveHour = positive(account.weight_5h);
     const sevenDay = positive(account.weight_7d);
     accounts.push({
@@ -286,6 +293,7 @@ export function toSourceAccounts(usage: typeof PoolUsage.Type, receivedAt: strin
       ...(label ? { label } : {}),
       ...(email ? { email } : {}),
       ...(plan ? { plan: PROVIDERS[provider].planLabel(plan) } : {}),
+      ...(models ? { models } : {}),
       quotaWeights: { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) },
       ...(workspaceId ? { workspaceId } : {}),
       usageLimits: accountLimits(account, provider, checkedAt),
