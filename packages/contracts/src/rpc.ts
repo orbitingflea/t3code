@@ -113,6 +113,7 @@ import { WS_VOICE_TRANSCRIPTION_RPCS } from "./fork/voiceTranscription.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
 import {
   WsQuotaForecastGetBudgetsRpc,
+  WsQuotaForecastGetGlobalResetsRpc,
   WsQuotaForecastGetHistoryRpc,
 } from "./fork/quotaForecast.ts";
 import {
@@ -3136,6 +3137,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsHostMonitorGetSnapshotRpc,
   WsQuotaForecastGetHistoryRpc,
   WsQuotaForecastGetBudgetsRpc,
+  WsQuotaForecastGetGlobalResetsRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
