@@ -109,7 +109,11 @@ function ProviderLimitsCard({
     expanded,
     nowMs,
   });
-  const histories = useQuotaForecastHistories(query.environmentIds, query.historyInput);
+  const histories = useQuotaForecastHistories(
+    query.environmentIds,
+    query.historyInput,
+    query.fallbackEnvironmentIds,
+  );
   const panel = buildProviderLimitsPanelView({
     presentations,
     query,
@@ -345,7 +349,7 @@ function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) 
             <span className="text-xs text-muted-foreground">{panel.periodLabel}</span>
           ) : null}
         </div>
-        {view && view.accounts.length > 0 ? (
+        {view && panel.accounts.length > 0 ? (
           <Button
             size="xs"
             variant="ghost"
@@ -398,7 +402,7 @@ function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) 
           {expanded ? (
             <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3">
               <p className="text-xs text-muted-foreground tabular-nums">{panel.burnSummary}</p>
-              {view.accounts.map((account) => (
+              {panel.accounts.map((account) => (
                 <div key={account.id} className="flex flex-col gap-1">
                   <div className="flex items-baseline gap-2 text-xs">
                     <span className="truncate font-medium text-foreground">

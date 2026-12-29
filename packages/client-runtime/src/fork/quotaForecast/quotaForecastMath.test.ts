@@ -719,4 +719,204 @@ describe("quotaForecastMath", () => {
     expect(readout?.globalReset?.predictedAtMs).toBe(globalResetMs);
     expect(readout?.resetEvents).toEqual([]);
   });
+
+  it("keeps expired-window reset timestamps for post-reset drain, clears omitted windows, and breaks drain across outages", () => {
+    const expiredReset = toIso(NOW_MS - 90 * 60_000);
+    const nextReset = toIso(NOW_MS + 4 * HOUR_MS);
+
+    const postReset = buildForecastSeries({
+      provider: "codex",
+      windowKind: "fiveHour",
+      family: undefined,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      nowMs: NOW_MS,
+      lookbackMs: FIVE_HOUR_DURATION_MS,
+      horizonMs: FIVE_HOUR_DURATION_MS,
+      historyPoints: [
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "a1",
+              provider: "codex",
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 1, resetsAt: expiredReset } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            {
+              id: "a1",
+              provider: "codex",
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.2, resetsAt: nextReset } },
+              families: {},
+            },
+          ],
+        },
+      ],
+      historyWeights: new Map(),
+      liveAccounts: [
+        {
+          id: "a1",
+          label: "Codex A",
+          plan: undefined,
+          weight: 1,
+          usedFraction: 0.2,
+          resetsAtMs: NOW_MS + 4 * HOUR_MS,
+        },
+      ],
+    });
+    expect(postReset.drainRatePctPerHour).toBeCloseTo(20, 1);
+
+    const interrupted = buildForecastSeries({
+      provider: "claude",
+      windowKind: "sevenDay",
+      family: undefined,
+      windowDurationMs: SEVEN_DAY_DURATION_MS,
+      nowMs: NOW_MS,
+      lookbackMs: 6 * HOUR_MS,
+      horizonMs: SEVEN_DAY_DURATION_MS,
+      historyPoints: [
+        {
+          ts: (NOW_MS - 4 * HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "a1",
+              provider: "claude",
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.2 } },
+              families: {},
+            },
+            {
+              id: "a2",
+              provider: "claude",
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.8 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "a1",
+              provider: "claude",
+              health: "needs_login",
+              disabled: false,
+              windows: {},
+              families: {},
+            },
+            {
+              id: "a2",
+              provider: "claude",
+              health: "healthy",
+              disabled: false,
+              windows: {},
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "a1",
+              provider: "claude",
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.4 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            {
+              id: "a1",
+              provider: "claude",
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.6 } },
+              families: {},
+            },
+          ],
+        },
+      ],
+      historyWeights: new Map(),
+      liveAccounts: [
+        {
+          id: "a1",
+          label: "Claude A",
+          plan: undefined,
+          weight: 1,
+          usedFraction: 0.6,
+          resetsAtMs: NOW_MS + 24 * HOUR_MS,
+        },
+      ],
+    });
+    expect(interrupted.drainRatePctPerHour).toBeCloseTo(20, 1);
+    expect(
+      interrupted.historyPoints.find((pt) => pt.tsMs === NOW_MS - HOUR_MS)?.remaining,
+    ).toBeCloseTo(60, 1);
+  });
+
+  it("keeps plan weights for unavailable historical accounts and aligns history weights with native live accounts", () => {
+    const weeklyWindow = {
+      id: "secondary",
+      label: "Weekly",
+      kind: "weekly" as const,
+      usedPercent: 25,
+      resetsAt: toIso(NOW_MS + 24 * HOUR_MS),
+    };
+    const sources: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("hub"),
+        label: "Hub",
+        kind: "pool",
+        checkedAt: toIso(NOW_MS),
+        accounts: [
+          {
+            id: "pro-ok",
+            driver: ProviderDriverKind.make("codex"),
+            plan: "ChatGPT Pro 200 Subscription",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+          {
+            id: "pro-down",
+            driver: ProviderDriverKind.make("codex"),
+            plan: "ChatGPT Pro 200 Subscription",
+            usageLimits: {
+              checkedAt: toIso(NOW_MS),
+              windows: [],
+              unavailable: { reason: "probeFailed", message: "timeout" },
+            },
+          },
+        ],
+      },
+    ];
+
+    const unavailableWeights = collectHistoryWeights(sources, "sevenDay");
+    expect(unavailableWeights.get("hub:pro-ok")).toBe(20);
+    expect(unavailableWeights.get("hub:pro-down")).toBe(20);
+
+    const nativePresentations = makeCodexPresentations({
+      checkedAt: toIso(NOW_MS),
+      windows: [weeklyWindow],
+    });
+    const alignedWeights = collectHistoryWeights(sources, "sevenDay", {
+      presentations: nativePresentations,
+    });
+    expect(alignedWeights.get("hub:pro-ok")).toBe(1);
+    expect(alignedWeights.get("hub:pro-down")).toBe(1);
+  });
 });

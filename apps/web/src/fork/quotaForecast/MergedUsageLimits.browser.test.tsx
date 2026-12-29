@@ -13,10 +13,11 @@ import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Cause from "effect/Cause";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
@@ -103,6 +104,9 @@ function makeRegistry(
     readonly budgets: AsyncResult.AsyncResult<GetQuotaForecastBudgetsResult, unknown>;
     readonly globalResets?: AsyncResult.AsyncResult<GetQuotaGlobalResetsResult, unknown>;
     readonly permissions?: ReadonlyArray<"orchestration:read" | "diagnostics:read">;
+    readonly extraProviders?: ReadonlyArray<
+      readonly [EnvironmentId, ReadonlyArray<ServerProvider>]
+    >;
   },
 ) {
   const initialValues = [
@@ -137,6 +141,9 @@ function makeRegistry(
       serverEnvironment.providersValueAtom(ENV_ID),
       presentations.get(ENV_ID)?.serverConfig?.providers ?? [],
     ),
+    ...(options.extraProviders ?? []).map(([envId, providers]) =>
+      Atom.initialValue(serverEnvironment.providersValueAtom(envId), providers),
+    ),
   ];
   const registry = AtomRegistry.make({
     initialValues,
@@ -153,6 +160,9 @@ function makeRegistry(
   registry.mount(environmentPresentations.presentationsWithProvidersAtom);
   registry.mount(environmentSession.sessionStateAtom(ENV_ID));
   registry.mount(serverEnvironment.providersValueAtom(ENV_ID));
+  for (const [envId] of options.extraProviders ?? []) {
+    registry.mount(serverEnvironment.providersValueAtom(envId));
+  }
   return registry;
 }
 
@@ -470,10 +480,15 @@ describe("MergedUsageLimits", () => {
     );
 
     const miniLink = screen.getByRole("link", {
-      name: /Codex quota forecast: 53% left\. Open Limits/,
+      name: /Codex quota forecast: 53% left\. Official reset .+\. Open Limits/,
     });
     await expect.element(miniLink).toBeVisible();
     await expect.element(miniLink.getByText(/Official reset/)).toBeVisible();
+
+    await miniLink.click({ modifiers: ["Control"] });
+    await expect
+      .element(screen.container.querySelector<HTMLElement>('[data-quota-provider="codex"]')!)
+      .not.toHaveClass(/ring-2/);
 
     await miniLink.click();
     expect(readUsagePagePreferences()).toEqual({
@@ -552,6 +567,214 @@ describe("MergedUsageLimits", () => {
     await expect.element(screen.getByRole("heading", { name: "Claude" })).toBeVisible();
     await expect
       .element(screen.getByRole("heading", { name: "Secret GCP Billing" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("scopes ThreadDetailsMiniQuota to routed hub accounts and hides when the thread environment is disabled", async () => {
+    using _guest = visitGuestPage();
+    using _timers = fakeTimers({ now: NOW_MS });
+    window.localStorage.clear();
+    const disabledEnvId = EnvironmentId.make("env-disabled");
+    const hub1Origin = "http://hub-1.internal:8080";
+    const hub2Origin = "http://hub-2.internal:8080";
+    const hub1 = {
+      id: UsageLimitSourceId.make("hub-1"),
+      kind: "pool" as const,
+      label: "Hub 1",
+      origin: hub1Origin,
+      checkedAt: CHECKED_AT,
+      accounts: [
+        {
+          id: "agy-1",
+          driver: ProviderDriverKind.make("antigravity"),
+          usageLimits: {
+            checkedAt: CHECKED_AT,
+            windows: [
+              {
+                id: "gemini-weekly",
+                kind: "weekly" as const,
+                label: "Gemini · Weekly",
+                usedPercent: 25,
+                resetsAt: "2030-06-19T12:00:00.000Z",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const hub2 = {
+      id: UsageLimitSourceId.make("hub-2"),
+      kind: "pool" as const,
+      label: "Hub 2",
+      origin: hub2Origin,
+      checkedAt: CHECKED_AT,
+      accounts: [
+        {
+          id: "agy-2",
+          driver: ProviderDriverKind.make("antigravity"),
+          usageLimits: {
+            checkedAt: CHECKED_AT,
+            windows: [
+              {
+                id: "gemini-weekly",
+                kind: "weekly" as const,
+                label: "Gemini · Weekly",
+                usedPercent: 95,
+                resetsAt: "2030-06-19T12:00:00.000Z",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const routedAgyProvider: ServerProvider = {
+      ...makeProvider("antigravity", []),
+      auth: {
+        status: "authenticated",
+        type: "subscription",
+        endpoint: hub1Origin,
+      },
+      usageLimits: {
+        checkedAt: CHECKED_AT,
+        windows: [],
+        unavailable: { reason: "unsupported", message: "Routed through hub" },
+      },
+    };
+    const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [
+        ENV_ID,
+        {
+          entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
+          connection: { phase: "connected", error: null, traceId: null },
+          serverConfig: {
+            providers: [routedAgyProvider],
+            usageLimitSources: [hub1, hub2],
+            settings: { usageLimitSources: {} },
+          },
+          refusedRouteIds: [],
+        } as unknown as EnvironmentPresentationWithProviders,
+      ],
+    ]);
+    const disabledProvider = makeProvider("codex", [
+      {
+        id: "secondary",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 10,
+        resetsAt: "2030-06-19T12:00:00.000Z",
+      },
+    ]);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry(presentations, {
+        history: AsyncResult.success({
+          now: NOW_MS / 1000,
+          sources: [
+            {
+              sourceId: hub1.id,
+              label: hub1.label,
+              truncated: false,
+              points: [
+                {
+                  ts: (NOW_MS - 2 * 3_600_000) / 1000,
+                  accounts: [
+                    {
+                      id: "agy-1",
+                      provider: "agy",
+                      health: "healthy",
+                      disabled: false,
+                      windows: {},
+                      families: { gemini: { sevenDay: { usedFraction: 0.1 } } },
+                    },
+                  ],
+                },
+                {
+                  ts: (NOW_MS - 3_600_000) / 1000,
+                  accounts: [
+                    {
+                      id: "agy-1",
+                      provider: "agy",
+                      health: "healthy",
+                      disabled: false,
+                      windows: {},
+                      families: { gemini: { sevenDay: { usedFraction: 0.25 } } },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        budgets: AsyncResult.success({ now: NOW_MS / 1000, budgets: [] }),
+        extraProviders: [[disabledEnvId, [disabledProvider]]],
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ThreadDetailsMiniQuota
+          environmentId={ENV_ID}
+          providerInstanceId={routedAgyProvider.instanceId}
+          model="gemini-2.5-pro"
+          sources={[hub1, hub2]}
+          cwd={null}
+        />
+        <ThreadDetailsMiniQuota
+          environmentId={disabledEnvId}
+          providerInstanceId={disabledProvider.instanceId}
+          model="gpt-5.3-codex"
+          sources={[]}
+          cwd={null}
+        />
+      </RegistryContext.Provider>,
+    );
+
+    await expect
+      .element(
+        screen.getByRole("link", {
+          name: /Antigravity quota forecast: 75% left\. Empty .+\. Open Limits/,
+        }),
+      )
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: /Codex quota forecast/ }))
+      .not.toBeInTheDocument();
+  });
+
+  it("localizes history query errors in the active web language", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const presentations = makePresentations([
+      makeProvider("claudeAgent", [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 30,
+          resetsAt: "2030-06-18T12:00:00.000Z",
+        },
+      ]),
+    ]);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry(presentations, {
+        history: AsyncResult.failure(Cause.fail({}), { waiting: true }),
+        budgets: AsyncResult.success({ now: NOW_MS / 1000, budgets: [] }),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <MergedUsageLimits presentations={presentations} now={NOW_MS} />
+      </RegistryContext.Provider>,
+      { router: false, locale: "zh" },
+    );
+
+    await expect.element(screen.getByText("环境请求失败。")).toBeVisible();
+    await expect
+      .element(screen.getByText("The environment request failed."))
       .not.toBeInTheDocument();
   });
 });

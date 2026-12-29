@@ -403,4 +403,83 @@ describe("quotaForecastQueries", () => {
       registry.dispose();
     }
   });
+
+  it("queries fallback environments only when a primary environment history request fails or errors", () => {
+    const primaryEnv = EnvironmentId.make("env-primary");
+    const fallbackEnv = EnvironmentId.make("env-fallback");
+    const makeEnvPresentation = (label: string) =>
+      ({
+        entry: { target: { _tag: "PrimaryConnectionTarget", label } },
+        connection: { phase: "connected" },
+        serverConfig: { providers: [], settings: { usageLimitSources: {} } },
+        refusedRouteIds: [],
+      }) as unknown as EnvironmentPresentationWithProviders;
+    const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [primaryEnv, makeEnvPresentation("Primary")],
+      [fallbackEnv, makeEnvPresentation("Fallback")],
+    ]);
+    const presentationsAtom = Atom.make(presentations);
+    const runtime = Atom.runtime(
+      Layer.empty as unknown as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const queries = createQuotaForecastQueries(runtime, presentationsAtom);
+    const primaryAtom = queries.historyAtom(presentations, primaryEnv, QUERY_INPUT);
+    const fallbackAtom = queries.historyAtom(presentations, fallbackEnv, QUERY_INPUT);
+    const healthyResult: GetQuotaForecastHistoryResult = {
+      now: NOW_SECONDS,
+      sources: [
+        {
+          sourceId: UsageLimitSourceId.make("shared"),
+          label: "Shared",
+          truncated: false,
+          points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+        },
+      ],
+    };
+    const erroredResult: GetQuotaForecastHistoryResult = {
+      now: NOW_SECONDS,
+      sources: [
+        {
+          sourceId: UsageLimitSourceId.make("shared"),
+          label: "Shared",
+          truncated: false,
+          error: "upstream timeout",
+          points: [],
+        },
+      ],
+    };
+
+    const healthyRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(primaryAtom, AsyncResult.success(healthyResult)),
+        Atom.initialValue(fallbackAtom, AsyncResult.success(healthyResult)),
+      ],
+    });
+    try {
+      const entries = healthyRegistry.get(
+        queries.historyResultsAtom([primaryEnv], QUERY_INPUT, [fallbackEnv]),
+      );
+      expect(entries.map((entry) => entry.environmentId)).toEqual([primaryEnv]);
+    } finally {
+      healthyRegistry.dispose();
+    }
+
+    const fallbackRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(primaryAtom, AsyncResult.success(erroredResult)),
+        Atom.initialValue(fallbackAtom, AsyncResult.success(healthyResult)),
+      ],
+    });
+    try {
+      const entries = fallbackRegistry.get(
+        queries.historyResultsAtom([primaryEnv], QUERY_INPUT, [fallbackEnv]),
+      );
+      expect(entries.map((entry) => entry.environmentId)).toEqual([primaryEnv, fallbackEnv]);
+      expect(
+        AsyncResult.getOrElse(entries[1]!.result, () => null)?.sources[0]?.points,
+      ).toHaveLength(1);
+    } finally {
+      fallbackRegistry.dispose();
+    }
+  });
 });

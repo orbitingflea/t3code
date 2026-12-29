@@ -809,7 +809,7 @@ describe("quotaForecastView", () => {
       NOW_MS,
     );
     expect(belowReserve.headlineValue).toBe("$0");
-    expect(belowReserve.reserveSummary).toBe("$5 balance · $5 reserve");
+    expect(belowReserve.reserveSummary).toBe("$5 balance · $5 of $30 reserve");
     expect(belowReserve.nextResetText).toMatch(/^Resets \+\$95 in /);
 
     const dueMonthly = buildBudgetLimitsPanelView(
@@ -847,5 +847,335 @@ describe("quotaForecastView", () => {
       NOW_MS,
     );
     expect(dueRefill.nextResetText).toBe("Refill +$50 due now");
+  });
+
+  it("falls back to legacy preferences.horizon, widens secondary weekly AGY lookback, deduplicates same-email pools, and exposes shared-hub fallbacks", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const sourceA = UsageLimitSourceId.make("pool-a");
+    const sourceB = UsageLimitSourceId.make("pool-b");
+
+    const claudePresentations = new Map([
+      [
+        envA,
+        makePresentation("Local", [makeProvider("claudeAgent", [FIVE_HOUR_WINDOW, WEEKLY_WINDOW])]),
+      ],
+    ]);
+    const legacyExpanded = buildPanel({
+      presentations: claudePresentations,
+      providerId: "claude",
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, horizon: "14d", providerHorizons: {} },
+      expanded: true,
+    });
+    expect(legacyExpanded.horizon.label).toBe("14d");
+
+    const agyMixedPresentations = new Map([
+      [
+        envA,
+        makePresentation("Local", [
+          makeProvider("antigravity", [
+            {
+              id: "gemini-session",
+              kind: "session",
+              label: "Gemini · Session",
+              usedPercent: 20,
+              resetsAt: "2026-12-20T15:00:00.000Z",
+            },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude & GPT · Weekly",
+              usedPercent: 60,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    const agyMixedPanel = buildPanel({
+      presentations: agyMixedPresentations,
+      providerId: "agy",
+    });
+    expect(agyMixedPanel.horizon.label).toBe("5h");
+    expect(agyMixedPanel.historyInput.lookbackSeconds).toBe(172_800);
+    expect(agyMixedPanel.historyInput.stepSeconds).toBe(300);
+
+    const dupPoolPresentations = new Map([
+      [
+        envA,
+        makePresentation("Server A", [], {}, [
+          {
+            id: sourceA,
+            kind: "pool",
+            label: "Pool A",
+            endpoint: "http://127.0.0.1:8080",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "alice-a",
+                driver: ProviderDriverKind.make("codex"),
+                email: "alice@example.com",
+                workspaceId: "ws-1",
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 40 }],
+                },
+              },
+              {
+                id: "bob-a",
+                driver: ProviderDriverKind.make("codex"),
+                email: "bob@example.com",
+                workspaceId: "ws-2",
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 60 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+      [
+        envB,
+        makePresentation("Server B", [], {}, [
+          {
+            id: sourceB,
+            kind: "pool",
+            label: "Pool B",
+            endpoint: "http://127.0.0.1:8081",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "alice-b",
+                driver: ProviderDriverKind.make("codex"),
+                email: "alice@example.com",
+                workspaceId: "ws-1",
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 40 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+    const dupPanel = buildPanel({
+      presentations: dupPoolPresentations,
+      providerId: "codex",
+      histories: [
+        {
+          environmentId: envA,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: sourceA,
+                label: "Pool A",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "alice-a",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.3 } },
+                        families: {},
+                      },
+                      {
+                        id: "bob-a",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.3 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "alice-a",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.4 } },
+                        families: {},
+                      },
+                      {
+                        id: "bob-a",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.6 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          environmentId: envB,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: sourceB,
+                label: "Pool B",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "alice-b",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.3 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "alice-b",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.4 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(dupPanel.drainSummary).toBe("Using 20.0% per hour · 2 accounts");
+
+    const sharedOnlyPresentations = new Map([
+      [
+        envA,
+        makePresentation("Server A", [], {}, [
+          {
+            id: sourceA,
+            kind: "pool",
+            label: "Shared Hub",
+            endpoint: "https://hub.example.com",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-1",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+      [
+        envB,
+        makePresentation("Server B", [], {}, [
+          {
+            id: sourceB,
+            kind: "pool",
+            label: "Shared Hub",
+            endpoint: "https://hub.example.com",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "acct-1",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+    const pool = collectLimitPools(collectLimitAccounts(sharedOnlyPresentations), NOW_MS)[0];
+    const query = selectProviderLimitsQuery({
+      presentations: sharedOnlyPresentations,
+      pool,
+      providerId: "codex",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      nowMs: NOW_MS,
+    });
+    expect(query.environmentIds).toEqual([envA]);
+    expect(query.fallbackEnvironmentIds).toEqual([envB]);
+    const recovered = buildProviderLimitsPanelView({
+      presentations: sharedOnlyPresentations,
+      query,
+      histories: [
+        { environmentId: envA, data: null, error: "RPC timeout" },
+        {
+          environmentId: envB,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: sourceB,
+                label: "Shared Hub",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "acct-1",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.4 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "acct-1",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.5 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(recovered.drainSummary).toBe("Using 10.0% per hour · 1 account");
+    expect(recovered.view?.note).toBeNull();
   });
 });
