@@ -492,6 +492,7 @@ describe("absoluteFilePathMatches", () => {
     expect(resolveMarkdownFileLink("/work/deploy/runbook", "/work")?.targetPath).toBe(
       "/work/deploy/runbook",
     );
+    expect(isMarkdownFileLinkLabel("runbook", "/work/deploy/runbook", ["/work"])).toBe(true);
     expect(
       resolveMarkdownFileLink("/work/deploy/runbook", "/other", "/other", "/work")?.targetPath,
     ).toBe("/work/deploy/runbook");

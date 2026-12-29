@@ -189,12 +189,20 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
     const node = nodes[index]!.node;
     if (node.nodeType === 1) excluded.push({ element: node as HTMLElement, isMath: true });
   }
-  if (run.skippedPrefixes) {
+  if (startIndex < endIndex && run.skippedPrefixes) {
+    const { skippedPrefixes } = run;
     const matchEnd = offset + length;
-    for (const skipped of run.skippedPrefixes) {
-      if (skipped.offset > offset && skipped.offset < matchEnd) {
-        excluded.push({ element: skipped.element, isMath: false });
-      }
+    let low = 0;
+    let high = skippedPrefixes.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (skippedPrefixes[mid]!.offset > offset) high = mid;
+      else low = mid + 1;
+    }
+    for (let index = low; index < skippedPrefixes.length; index++) {
+      const skipped = skippedPrefixes[index]!;
+      if (skipped.offset >= matchEnd) break;
+      excluded.push({ element: skipped.element, isMath: false });
     }
   }
   if (excluded.length > 0) {

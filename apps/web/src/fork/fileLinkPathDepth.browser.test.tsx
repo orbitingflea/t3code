@@ -628,4 +628,36 @@ it("resolves saved citations across prefixed file chips without falling back to 
     suffix: " now.",
   });
   expect(depthOne?.toString()).toBe("Open glossary.md");
+
+  host.innerHTML = `<p>Compare docs/a.md with <a data-markdown-copy="[a.md](/repo/notes/a.md)"><span data-slot="context-chip-label">a.md</span></a>.</p>`;
+  const proseAndChip = resolveAssistantCitationRange(host, {
+    text: "Compare docs/a.md with notes/a.md.",
+    start: 0,
+    end: 34,
+    prefix: "",
+    suffix: "",
+  });
+  expect(proseAndChip?.toString()).toBe("Compare docs/a.md with a.md.");
+
+  host.innerHTML = `<p>Open <a data-markdown-copy="[glossary.md](/repo/My Notes/glossary.md)"><span data-slot="context-chip-label">glossary.md</span></a>. Later glossary.md.</p>`;
+  const spacedFolderAndPeriod = resolveAssistantCitationRange(host, {
+    text: "Open My Notes/glossary.md.",
+    start: 0,
+    end: 26,
+    prefix: "",
+    suffix: " Later",
+  });
+  expect(spacedFolderAndPeriod?.toString()).toBe("Open glossary.md.");
+
+  const labelOnlyContext = resolveAssistantCitationRange(host, {
+    text: "glossary.md",
+    start: 14,
+    end: 25,
+    prefix: "Open My Notes/",
+    suffix: ".",
+  });
+  expect(labelOnlyContext?.toString()).toBe("glossary.md");
+  expect(labelOnlyContext?.startContainer.parentElement?.getAttribute("data-slot")).toBe(
+    "context-chip-label",
+  );
 });

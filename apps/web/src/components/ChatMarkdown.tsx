@@ -7,6 +7,7 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
+  knownPosixFileRoots,
   shouldRenderMarkdownImageAsFileLink,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
@@ -2151,6 +2152,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const labelledWithFile = isMarkdownFileLinkLabel(
       hostFileLinkLabel(label, hostFileOrigins),
       normalizedHref,
+      knownPosixFileRoots(cwd, imageBaseDir, homeDirectory),
     );
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
     return fileLinkChip(

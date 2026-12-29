@@ -10,6 +10,7 @@ import { joinPath } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
+  knownPosixFileRoots,
   normalizeMarkdownLinkDestination,
   shouldRenderMarkdownImageAsFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -461,7 +462,11 @@ const TREE_CHAT_MARKDOWN_COMPONENTS: NonNullable<
           hostFileLinkLabel(label, scope.hostFileOrigins),
           scope.homeDirectory,
         );
-        const linkChip = isMarkdownFileLinkLabel(normalizedLabel, expandedPath) ? (
+        const linkChip = isMarkdownFileLinkLabel(
+          normalizedLabel,
+          expandedPath,
+          knownPosixFileRoots(scope.cwd, scope.homeDirectory),
+        ) ? (
           <span data-markdown-copy={copyMarkdown}>{chip}</span>
         ) : (
           <span data-markdown-copy={copyMarkdown}>

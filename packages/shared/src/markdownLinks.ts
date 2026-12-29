@@ -502,8 +502,22 @@ export function shouldRenderMarkdownImageAsFileLink(
   return source._tag === "WorkspaceFile" && mediaKind === null;
 }
 
-export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
-  const destination = parseMarkdownFileLink(href);
+export function knownPosixFileRoots(
+  ...roots: ReadonlyArray<string | null | undefined>
+): ReadonlyArray<string> | undefined {
+  const known = roots.filter(
+    (root): root is string =>
+      root !== undefined && root !== null && isPosixAbsolutePath(root) && !/^\/+$/.test(root),
+  );
+  return known.length > 0 ? known : undefined;
+}
+
+export function isMarkdownFileLinkLabel(
+  label: string,
+  href: string,
+  knownPosixRoots?: ReadonlyArray<string>,
+): boolean {
+  const destination = parseMarkdownFileLink(href, knownPosixRoots);
   if (!destination) return false;
   const normalize = (path: string) =>
     path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -1345,14 +1359,7 @@ export function resolveMarkdownFileLink(
   homeDirectory?: string,
 ): { sourcePath: string; targetPath: string; position: FilePathPosition } | null {
   if (!href) return null;
-  const knownPosixRoots = [cwd, baseDir, homeDirectory].filter(
-    (root): root is string =>
-      root !== undefined && isPosixAbsolutePath(root) && !/^\/+$/.test(root),
-  );
-  const source = parseMarkdownFileLink(
-    href,
-    knownPosixRoots.length > 0 ? knownPosixRoots : undefined,
-  );
+  const source = parseMarkdownFileLink(href, knownPosixFileRoots(cwd, baseDir, homeDirectory));
   if (!source) return null;
 
   const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir, homeDirectory);
