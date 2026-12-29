@@ -199,6 +199,17 @@ describe("BashScope memory thrashing guard", () => {
                 fileMappedBytes: 0,
               }),
             ],
+            // Mapped shmem appears in both file_mapped and shmem; must not double-count above 75%.
+            [
+              "t3code-job-mapped-shmem.scope",
+              makeCgroup({
+                anonBytes: 4 * MiB,
+                kernelBytes: 1 * MiB,
+                fileBytes: 58 * MiB,
+                fileMappedBytes: 24 * MiB,
+                shmemBytes: 24 * MiB,
+              }),
+            ],
             // Transient 2-second spike followed by recovery.
             ["t3code-job-transient.scope", makeCgroup()],
             // Operator lifts memory.max to unlimited ("max").
@@ -236,6 +247,9 @@ describe("BashScope memory thrashing guard", () => {
             const multipass = cgroups.get("t3code-job-multipass.scope")!;
             multipass.maxEvents += 300;
             multipass.refaultFile += 10_000;
+            const mappedShmem = cgroups.get("t3code-job-mapped-shmem.scope")!;
+            mappedShmem.maxEvents += 300;
+            mappedShmem.refaultFile += 10_000;
             const transient = cgroups.get("t3code-job-transient.scope")!;
             if (tick !== 4) {
               transient.maxEvents += 200;
@@ -296,6 +310,53 @@ describe("BashScope memory thrashing guard", () => {
         const reasonFiber = yield* Effect.forkChild(guard.exitReason(unit, false));
         yield* Deferred.succeed(releaseKill, undefined);
         expect(yield* Fiber.join(reasonFiber)).toBe("oom-thrash");
+        expect(yield* guard.exitReason(unit, true)).toBe("oom-thrash");
+      }),
+    ),
+  );
+
+  it.effect("keeps monitoring and retries if both kill attempts transiently fail", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const unit = "t3code-job-retry.scope";
+        const cg = makeCgroup();
+        let killAttempts = 0;
+
+        const guard = makeJobScopeGuard({
+          systemd: Effect.succeed({ systemctl: "/bin/systemctl" }),
+          layerScope: scope,
+          resolveSliceControlGroup: Effect.succeed("/slice"),
+          readScope: () => Effect.undefined,
+          readCgroupFile: (controlGroup, file) =>
+            Effect.sync(() =>
+              controlGroup === `/slice/${unit}` ? renderCgroupFile(cg, file) : "",
+            ),
+          writeCgroupKill: () => Effect.succeed(false),
+          sendSigkill: () =>
+            Effect.sync(() => {
+              killAttempts += 1;
+              if (killAttempts < 2) return false;
+              cg.populated = false;
+              return true;
+            }),
+          classifyScope: () => "gone",
+          forget: () => Effect.void,
+        });
+
+        yield* guard.watch(unit, 64);
+        for (let i = 0; i < 4; i += 1) {
+          cg.maxEvents += 200;
+          cg.refaultFile += 5_000;
+          yield* TestClock.adjust("1 second");
+        }
+        expect(killAttempts).toBe(1);
+        expect(yield* guard.exitReason(unit, false)).toBeUndefined();
+
+        cg.maxEvents += 200;
+        cg.refaultFile += 5_000;
+        yield* TestClock.adjust("1 second");
+        expect(killAttempts).toBe(2);
         expect(yield* guard.exitReason(unit, true)).toBe("oom-thrash");
       }),
     ),

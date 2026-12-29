@@ -24,14 +24,14 @@ interface ThrashBaseline {
   readonly timeMs: number;
   readonly maxEvents: number;
   readonly refaultFile: number;
-  readonly psiFullUs: number;
+  readonly psiFullUs: number | undefined;
 }
 
 interface ThrashSnapshot {
   readonly timeMs: number;
   readonly maxEvents: number;
   readonly refaultFile: number;
-  readonly psiFullUs: number;
+  readonly psiFullUs: number | undefined;
   readonly committedBytes: number;
   readonly memoryMaxBytes: number;
 }
@@ -72,10 +72,10 @@ function parseMemoryMaxBytes(text: string): number | "max" | undefined {
 function parseCommittedBytes(memoryStat: string): number {
   const anon = parseCounter(memoryStat, "anon") ?? 0;
   const kernel = parseCounter(memoryStat, "kernel") ?? 0;
-  const file = parseCounter(memoryStat, "file") ?? 0;
   const fileMapped = parseCounter(memoryStat, "file_mapped") ?? 0;
   const shmem = parseCounter(memoryStat, "shmem") ?? 0;
-  return anon + kernel + Math.min(file, fileMapped + shmem);
+  // Mapped shmem pages appear in both file_mapped and shmem; take max to avoid double-counting.
+  return anon + kernel + Math.max(fileMapped, shmem);
 }
 
 function evaluateThrashInterval(previous: ThrashBaseline, current: ThrashSnapshot) {
@@ -90,8 +90,10 @@ function evaluateThrashInterval(previous: ThrashBaseline, current: ThrashSnapsho
   const dtSec = dtMs / 1000;
   const deltaRefault = Math.max(0, current.refaultFile - previous.refaultFile);
   const refaultPagesPerSec = deltaRefault / dtSec;
-  const deltaPsiFullUs = Math.max(0, current.psiFullUs - previous.psiFullUs);
-  const psiFullRatio = deltaPsiFullUs / (dtMs * 1000);
+  const psiFullRatio =
+    previous.psiFullUs !== undefined && current.psiFullUs !== undefined
+      ? Math.max(0, current.psiFullUs - previous.psiFullUs) / (dtMs * 1000)
+      : 0;
   const fileRefaultThrashing =
     current.committedBytes >= current.memoryMaxBytes * THRASH_MIN_COMMITTED_RATIO &&
     refaultPagesPerSec >= THRASH_MIN_REFAULT_PAGES_PER_SEC;
@@ -245,7 +247,7 @@ export const makeJobScopeGuard = (deps: {
         timeMs: nowMs,
         maxEvents,
         refaultFile: parseCounter(memoryStat, "workingset_refault_file") ?? 0,
-        psiFullUs: parsePsiFullTotalUs(memoryPressure) ?? 0,
+        psiFullUs: parsePsiFullTotalUs(memoryPressure),
         committedBytes: parseCommittedBytes(memoryStat),
         memoryMaxBytes: parsedMax ?? fallbackMaxBytes,
       };
@@ -278,13 +280,13 @@ export const makeJobScopeGuard = (deps: {
       if (streak < THRASH_CONSECUTIVE_SAMPLES) continue;
 
       const targetControlGroup = controlGroup;
-      yield* Effect.uninterruptible(
+      const done = yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const liveEvents = yield* deps.readCgroupFile(targetControlGroup, "cgroup.events");
-          if (parseCounter(liveEvents, "populated") === 0) return;
+          if (parseCounter(liveEvents, "populated") === 0) return true;
           const gate = Deferred.makeUnsafe<void>();
           killing.set(unit, gate);
-          yield* Effect.gen(function* () {
+          return yield* Effect.gen(function* () {
             const killed =
               (yield* deps.writeCgroupKill(targetControlGroup)) ||
               (yield* deps.sendSigkill(scope.systemctl, unit));
@@ -299,6 +301,7 @@ export const makeJobScopeGuard = (deps: {
                 psiFullRatio: Number(evaluation.psiFullRatio.toFixed(2)),
               });
             }
+            return killed;
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
@@ -309,7 +312,7 @@ export const makeJobScopeGuard = (deps: {
           );
         }),
       );
-      return;
+      if (done) return;
     }
   });
 
