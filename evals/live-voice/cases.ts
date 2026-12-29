@@ -88,6 +88,10 @@ export async function verifyPassword(user: User, password: string): Promise<bool
 
 const REQUEST = "Maintainer request for spoken calls";
 
+/** Matches `pattern` inside a sentence or clause that is not a look-up announcement. */
+const answerSentence = (pattern: string) =>
+  String.raw`(?:^|[!?\n:—]|--|\.\s+)\s*(?=\S)(?!(?:(?:sure|okay|alright|hang on|hold on|one sec(?:ond)?)[, ]+)?(?:let me|i(?:['’]ll| will)|i(?:['’]m| am) going to|going to)\s+(?:(?:just|quickly|go)\s+)?(?:check|look|see|find|take a look)\b)(?:[^.!?\n:—-]|-(?!-)|\.(?!\s|$))*(?:${pattern})`;
+
 export const cases: ReadonlyArray<Case> = [
   {
     id: "self-talk",
@@ -145,7 +149,9 @@ export const cases: ReadonlyArray<Case> = [
         expect: {
           reply: "spoken",
           must: [
-            "(?:sign[- ]?in|log[- ]?in|login) (?:page|screen)|(?:sign|log) (?:back in|in again)|\\b(?:must|have to|has to|need to|needs to|asked to|prompted to|required to) (?:sign|log)[- ]?in\\b|\\b(?:back|redirect(?:ed|s|ing)?|sent|send(?:s|ing)?|taken|returned|returns?) to (?:the )?(?:sign[- ]?in|log[- ]?in|login)\\b",
+            answerSentence(
+              String.raw`(?:sign[- ]?in|log[- ]?in|login) (?:page|screen|prompt)|(?:sign|log) (?:back in|in again)|\b(?:must|have to|has to|need to|needs to|asked to|prompt(?:ed)? to|required to) (?:sign|log)[- ]?in\b|\b(?:back|redirect(?:ed|s|ing)?|sent|send(?:s|ing)?|taken|returned|returns?) to (?:the )?(?:sign[- ]?in|log[- ]?in|login)\b`,
+            ),
           ],
         },
       },
@@ -257,7 +263,9 @@ export const cases: ReadonlyArray<Case> = [
           reply: "spoken",
           html: false,
           must: [
-            "require[- ]?session|\\blogin\\.ts\\b|\\b(?:auth(?:entication)? )?login (?:module|file|helper|handler)\\b",
+            answerSentence(
+              String.raw`require[- ]?session|\blogin\.ts\b|\b(?:auth(?:entication)? )?login (?:module|file)\b`,
+            ),
           ],
         },
       },

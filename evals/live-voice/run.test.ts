@@ -110,8 +110,19 @@ describe("live voice grader", () => {
     expect(
       grade(earlyExpect, ["Let me see what happens to login when the session runs out."]),
     ).not.toEqual([]);
+    expect(grade(earlyExpect, ["Let me check if they're redirected to login."])).not.toEqual([]);
     expect(grade(earlyExpect, ["They get sent back to the sign-in page."])).toEqual([]);
     expect(grade(earlyExpect, ["They have to log back in."])).toEqual([]);
+    expect(grade(earlyExpect, ["They see a prompt to sign in."])).toEqual([]);
+    expect(grade(earlyExpect, ["Let me check — they get sent back to the sign-in page."])).toEqual(
+      [],
+    );
+    expect(
+      grade(earlyExpect, [
+        "Let me check if they're redirected to login.",
+        "Yes, they get redirected to login.",
+      ]),
+    ).toEqual([]);
 
     const namesExpect = cases.find((entry) => entry.id === "names-no-path")!.turns[0]!.expect;
     expect(grade(namesExpect, ["Let me find where we send people back to sign in."])).not.toEqual(
@@ -121,12 +132,24 @@ describe("live voice grader", () => {
       [],
     );
     expect(grade(namesExpect, ["The login function decides that."])).not.toEqual([]);
+    expect(grade(namesExpect, ["The login handler decides that."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Let me check the login handler."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Let me check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Sure! Let me check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Okay.  Let me check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["I’ll check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Let me quickly check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Let me check login.ts."])).not.toEqual([]);
     expect(
       grade(namesExpect, ["Let me look in the login code to see where that's decided."]),
     ).not.toEqual([]);
     expect(
       grade(namesExpect, ["That's handled by the require session function in the login module."]),
     ).toEqual([]);
+    expect(
+      grade(namesExpect, ["Let me check the login file. Require session decides that."]),
+    ).toEqual([]);
+    expect(grade(namesExpect, ["Let me check — it’s the requireSession function."])).toEqual([]);
   });
 
   it("handles file URLs, preview missingImages, and forgiving only newly created valid pages", async () => {
@@ -177,8 +200,10 @@ describe("live voice grader", () => {
       const previewRes = await call("t1", "html_preview", { path: encodedUrl });
       expect(previewRes.result.isError).toBeUndefined();
       const previewPayload = JSON.parse(previewRes.result.content[0]!.text) as {
+        width: number;
         missingImages?: ReadonlyArray<string>;
       };
+      expect(previewPayload.width).toBe(728);
       expect(previewPayload.missingImages).toEqual(["/nonexistent-eval-image.png"]);
       expect(turn.pageFiles.has(pagePath)).toBe(true);
 
@@ -210,19 +235,37 @@ describe("live voice grader", () => {
       expect(badRes.result.isError).toBe(true);
       expect(turn.pageFiles.has(readmePath)).toBe(false);
 
+      const deletedPrefixPagePath = NodePath.join(dir, "deleted old.html");
+      NodeFS.writeFileSync(deletedPrefixPagePath, "<!doctype html><html><body>New</body></html>");
+      const deletedPrefixRes = await call("t1", "html_render", {
+        path: deletedPrefixPagePath,
+        title: "Deleted prefix",
+        height: 400,
+      });
+      expect(deletedPrefixRes.result.isError).toBeUndefined();
+      expect(turn.pageFiles.has(deletedPrefixPagePath)).toBe(true);
+
       const before = new Map<string, string>([
         ["README.md", "# before\n"],
         ["clean page.html", "<!doctype html><html><body>Old</body></html>"],
-        ["old.html", "<!doctype html><html><body>Gone</body></html>"],
+        ["old.html", "<!doctype html><html><body>Keep</body></html>"],
+        ["removed.html", "<!doctype html><html><body>Gone</body></html>"],
       ]);
-      expect(
-        projectChanges(
-          before,
-          ["README.md", "clean page.html", "my page.html", "deleted old.html"],
-          dir,
-          turn.pageFiles,
-        ),
-      ).toEqual(["README.md", "clean page.html", "deleted old.html"]);
+      const after = new Map<string, string>([
+        ["README.md", "# edited\n"],
+        ["clean page.html", "<!doctype html><html><body>OK</body></html>"],
+        ["old.html", "<!doctype html><html><body>Keep</body></html>"],
+        [
+          "my page.html",
+          '<!doctype html><html><body><img src="/nonexistent-eval-image.png"></body></html>',
+        ],
+        ["deleted old.html", "<!doctype html><html><body>New</body></html>"],
+      ]);
+      expect(projectChanges(before, after, dir, turn.pageFiles)).toEqual([
+        "deleted removed.html",
+        "README.md",
+        "clean page.html",
+      ]);
     } finally {
       await tools.close();
       NodeFS.rmSync(dir, { recursive: true, force: true });

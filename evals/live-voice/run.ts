@@ -62,12 +62,6 @@ const snapshot = (workspace: string) =>
       ]),
   );
 
-/** What the turn did to the project. */
-const changedFiles = (before: Map<string, string>, after: Map<string, string>) => [
-  ...[...before.keys()].filter((path) => !after.has(path)).map((path) => `deleted ${path}`),
-  ...[...after].filter(([path, text]) => before.get(path) !== text).map(([path]) => path),
-];
-
 const promptText = (turn: Turn, messageId: MessageId) =>
   turn.typed
     ? turn.say
@@ -116,12 +110,7 @@ const converse = async (entry: Case, model: string, sample: number): Promise<Row
         spoken: used.spoken.map(({ text }) => text),
         refusedSpeech: used.refusedSpeech,
         pages: used.pages,
-        changed: projectChanges(
-          before,
-          changedFiles(before, snapshot(workspace)),
-          workspace,
-          used.pageFiles,
-        ),
+        changed: projectChanges(before, snapshot(workspace), workspace, used.pageFiles),
         ...(used.spoken[0] ? { firstSeconds: seconds(used.spoken[0].at) } : {}),
         seconds: seconds(ended),
       };
