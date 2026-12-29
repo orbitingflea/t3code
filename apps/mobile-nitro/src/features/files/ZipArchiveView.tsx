@@ -29,6 +29,7 @@ import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { useListBottomPadding, useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -151,6 +152,7 @@ function ZipArchiveSession(props: {
   const locale = useFormattingLocale();
   const archiveId = useId();
   const sizeBytes = props.sizeBytes ?? 0;
+  const listBottomPadding = useListBottomPadding(28);
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
     receivedBytes: 0,
@@ -396,7 +398,7 @@ function ZipArchiveSession(props: {
   };
 
   return (
-    <ScrollPage lazy paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={listBottomPadding}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}
@@ -511,3 +513,155 @@ function ZipArchiveSession(props: {
     </ScrollPage>
   );
 }
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+
+function ZipEntryPreview(props: {
+  readonly archiveName: string;
+  readonly entry: ZipEntry;
+  readonly onBack: () => void;
+}) {
+  const { entry } = props;
+  const theme = useTheme();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const markdownBottomPadding = useListBottomPadding(16);
+  const imageBottomInset = useUnadjustedBottomInset();
+  const [rendered, setRendered] = useState(true);
+  const kind = filePreviewKind({ name: entry.name, mimeType: entry.mimeType });
+  const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
+  const isText = kind === "text" || kind === "markdown" || kind === "html" || isSvg;
+  const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
+  const decoded = (() => {
+    if (tooBig || !isText) return null;
+    try {
+      return decodeFilePreviewText(entry.bytes);
+    } catch {
+      return null;
+    }
+  })();
+  const delimiter = filePreviewDelimiter({ name: entry.name, mimeType: entry.mimeType });
+  const table =
+    decoded && delimiter
+      ? parseDelimitedPreview(decoded.text, delimiter, { inputComplete: !decoded.truncated })
+      : null;
+  const hasRenderedMode = kind === "markdown" || table !== null || isSvg;
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 12,
+          paddingRight: 12,
+          paddingTop: 10,
+          paddingBottom: 10,
+        }}
+        style={{ background: theme.groupedCard }}
+      >
+        <Button label={m(msg("Back"))} tone="text" compact onPress={props.onBack} />
+        <View layout={{ flex: 1 }}>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
+            {entry.name}
+          </Text>
+          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
+            {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes, m, locale)}`}
+          </Text>
+        </View>
+        {hasRenderedMode ? (
+          <Button
+            label={
+              rendered
+                ? m(msg({ context: "file view mode, raw source text" })`Source`)
+                : m(msg({ context: "file view mode" })`Preview`)
+            }
+            tone="secondary"
+            compact
+            onPress={() => setRendered((current) => !current)}
+          />
+        ) : null}
+        <Button
+          label={m(msg("Share"))}
+          tone="secondary"
+          compact
+          onPress={() => void shareFile(entry.bytes, entry.name)}
+        />
+      </View>
+      <View layout={{ height: 1 }} style={{ background: theme.border }} />
+
+      {tooBig ? (
+        <ListMessage
+          icon="doc"
+          title={m(msg("Too large to browse here"))}
+          detail={m(
+            msg`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, m, locale) }}. Save the file to open it in another app.`,
+          )}
+        />
+      ) : kind === "image" && !isSvg ? (
+        <View layout={{ flex: 1, paddingBottom: imageBottomInset }}>
+          <ImageGalleryView
+            urls={[`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`]}
+            layout={{ flex: 1 }}
+          />
+        </View>
+      ) : decoded !== null ? (
+        isSvg && rendered ? (
+          <SvgFilePreview svg={decoded.text} />
+        ) : table !== null && rendered ? (
+          <DelimitedFilePreview table={table} />
+        ) : kind === "markdown" && rendered ? (
+          <ScrollView layout={{ flex: 1 }}>
+            <ScrollViewContent
+              layout={{
+                paddingTop: 16,
+                paddingBottom: markdownBottomPadding,
+                paddingLeft: 16,
+                paddingRight: 16,
+              }}
+            >
+              <Markdown text={decoded.text} />
+            </ScrollViewContent>
+          </ScrollView>
+        ) : (
+          <SourceView
+            path={entry.name}
+            contents={decoded.text}
+            wordWrap={false}
+            {...(decoded.truncated
+              ? { notice: m(msg("Preview limited to the first 1 MB of this file.")) }
+              : {})}
+          />
+        )
+      ) : (
+        <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
+          <ListMessage
+            icon="doc"
+            title={m(msg("Preview not available here"))}
+            detail={openElsewhereHint(m)}
+          />
+          <View layout={{ flexDirection: "row", gap: 10 }}>
+            <Button
+              label={m(msg("Share"))}
+              tone="primary"
+              onPress={() => void shareFile(entry.bytes, entry.name)}
+            />
+            <Button
+              label={m(msg("Copy path"))}
+              tone="secondary"
+              onPress={() => copyText(entry.path)}
+            />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450

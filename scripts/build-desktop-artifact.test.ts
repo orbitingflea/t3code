@@ -16,6 +16,7 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   buildDesktopBundles,
+  bundleWindowsUndici,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   readWorkspaceConfig,
@@ -23,6 +24,11 @@ import {
   packWindowsServerAsar,
   pruneOnnxBindings,
   StagePackageMutationOutsideStageError,
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+  stageWindowsServerDist,
+  stageWslRuntimeArchive,
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -368,6 +374,181 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+  it("stages only the externals of both bundles in merged packages", () => {
+    assert.deepStrictEqual(
+      resolveMergedStageDependencies({
+        platform: "mac",
+        serverDependencies: {
+          "@cursor/sdk": "1.0.22",
+          "@anthropic-ai/claude-agent-sdk": "^0.3.170",
+          "@ff-labs/fff-node": "0.9.4",
+          "@opencode-ai/sdk": "^1.3.15",
+          "@pierre/diffs": "1.3.0",
+          "node-pty": "1.1.0",
+        },
+        desktopDependencies: {
+          "@napi-rs/keyring": "1.3.0",
+          "playwright-core": "1.60.0",
+        },
+        arch: "arm64",
+        fffNodeVersion: "0.9.4",
+      }),
+      {
+        "@cursor/sdk": "1.0.22",
+        "@ff-labs/fff-node": "0.9.4",
+        "node-pty": "1.1.0",
+        "@napi-rs/keyring": "1.3.0",
+        "playwright-core": "1.60.0",
+        "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
+      },
+    );
+
+    assert.deepStrictEqual(
+      resolveMergedStageDependencies({
+        platform: "linux",
+        serverDependencies: { "@ff-labs/fff-node": "0.9.4", "node-pty": "1.1.0", effect: "4.0.0" },
+        desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
+        arch: "x64",
+        fffNodeVersion: "0.9.4",
+      }),
+      {
+        "@ff-labs/fff-node": "0.9.4",
+        "node-pty": "1.1.0",
+        "@crowecawcaw/xa11y": "0.13.0",
+        "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
+      },
+    );
+  });
+
+  it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-helpers-" });
+        const nodeModules = path.join(root, "node_modules");
+        const destination = path.join(root, "resources/node_modules/@cursor");
+        const cursorDirectory = symlinksSupported
+          ? path.join(root, "store/@cursor")
+          : path.join(nodeModules, "@cursor");
+        yield* fs.makeDirectory(path.join(cursorDirectory, "sdk"), { recursive: true });
+        if (symlinksSupported) {
+          yield* fs.makeDirectory(path.join(nodeModules, "@cursor"), { recursive: true });
+          yield* fs.symlink(
+            path.join(cursorDirectory, "sdk"),
+            path.join(nodeModules, "@cursor/sdk"),
+          );
+        }
+        const helpers = [
+          "sdk-darwin-arm64/bin/rg",
+          "sdk-darwin-arm64/bin/cursorsandbox",
+          "sdk-darwin-arm64/vendor/tree-sitter/index.js",
+          "sdk-darwin-arm64/vendor/tree-sitter/binding.node",
+          "sdk-darwin-arm64/vendor/tree-sitter-bash/binding.node",
+          "sdk-darwin-arm64/package.json",
+          "sdk-win32-x64/bin/rg.exe",
+        ];
+        for (const helper of helpers) {
+          const source = path.join(cursorDirectory, helper);
+          yield* fs.makeDirectory(path.dirname(source), { recursive: true });
+          yield* fs.writeFileString(source, "fixture helper", { mode: 0o755 });
+        }
+        yield* stageCursorSdkPlatformPackages(nodeModules, destination);
+        for (const helper of helpers) {
+          assert.equal(yield* fs.readFileString(path.join(destination, helper)), "fixture helper");
+          const packagedPath = `node_modules/@cursor/${helper}`;
+          assert.isTrue(
+            DESKTOP_FILE_EXCLUSIONS.some((glob) =>
+              NodePath.matchesGlob(packagedPath, glob.slice(1)),
+            ),
+          );
+          assert.isTrue(
+            WINDOWS_SERVER_ASAR_IGNORE_GLOBS.some((glob) =>
+              NodePath.matchesGlob(packagedPath, glob),
+            ),
+          );
+        }
+      }),
+    ),
+  );
+
+  it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
+    const excludes = (arch: "arm64" | "x64" | "universal", file: string) =>
+      resolveMacFileExclusions(arch).some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
+    const x64 = [
+      "node_modules/node-pty/prebuilds/darwin-x64/pty.node",
+      "node_modules/objc-js/prebuilds/darwin-x64/node.napi.node",
+    ];
+    const arm64 = [
+      "node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
+      "node_modules/objc-js/prebuilds/darwin-arm64/node.napi.armv8.node",
+    ];
+
+    for (const file of x64) {
+      assert.isTrue(excludes("arm64", file), file);
+      assert.isFalse(excludes("x64", file), file);
+      assert.isFalse(excludes("universal", file), file);
+    }
+    for (const file of arm64) {
+      assert.isTrue(excludes("x64", file), file);
+      assert.isFalse(excludes("arm64", file), file);
+      assert.isFalse(excludes("universal", file), file);
+    }
+  });
+
+  it.effect("bundles the staged Windows dispatcher without changing its hard-linked source", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const stage = path.join(root, "server");
+        const dir = path.join(stage, "node_modules/undici");
+        const original = path.join(root, "store.js");
+        const source = 'module.exports = require("./proxy.js");';
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(original, source);
+        yield* fs.link(original, path.join(dir, "index.js"));
+        const proxy = path.join(dir, "proxy.js");
+        yield* fs.writeFileString(proxy, "module.exports = class EnvHttpProxyAgent {};");
+
+        yield* bundleWindowsUndici(stage, path.join(root, "server.asar"));
+        yield* fs.remove(proxy);
+        const requireFromStage = NodeModule.createRequire(path.join(stage, "server.cjs"));
+        assert.equal(requireFromStage("undici").name, "EnvHttpProxyAgent");
+        assert.equal(yield* fs.readFileString(original), source);
+      }),
+    ),
+  );
+
+  it.effect("copies an untrusted Windows preview without resolving its imports", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "shared");
+        const stage = path.join(root, "stage");
+        const archive = path.join(root, "server.asar");
+        const code = 'import "../outside-the-bundle.mjs";';
+        yield* fs.makeDirectory(source);
+        yield* fs.writeFileString(path.join(source, "bin.mjs"), code);
+        yield* stageWindowsServerDist(source, stage, archive);
+        yield* bundleWindowsUndici(stage, archive);
+        assert.equal(yield* fs.readFileString(path.join(stage, "bin.mjs")), code);
+      }),
+    ).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
+        ),
+      ),
+    ),
+  );
+
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(
       Effect.gen(function* () {

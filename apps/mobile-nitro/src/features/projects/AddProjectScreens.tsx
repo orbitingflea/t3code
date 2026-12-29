@@ -778,7 +778,12 @@ export function AddProjectDestinationScreen() {
       if (result._tag === "Failure") {
         setError(failureMessage(result));
       } else if (navigation.isFocused()) {
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
         navigation.pop(handoff.turnItemId === undefined ? 2 : 1);
+=======
+        navigation.goBack();
+        if (handoff.turnItemId === undefined) navigation.goBack();
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
       }
     };
     if (clonedProject !== null && handoff) {

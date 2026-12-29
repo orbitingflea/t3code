@@ -919,6 +919,42 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(file?.uploadEnvironmentId).toBeUndefined();
     expect(file && composerFileNeedsReattach(file)).toBe(true);
   });
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+
+  it("clears stale upload metadata when retargeting a draft to another environment via setProjectDraftThreadId", () => {
+    const store = useComposerDraftStore.getState();
+    const hydratedFile: ComposerFileAttachment = {
+      ...makeFile("file-cross-environment"),
+      file: null,
+      uploadedAttachmentId: "local-environment-upload",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    };
+    const retarget = (target: typeof projectRef) => {
+      store.setProjectDraftThreadId(target, draftId, { threadId });
+    };
+
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.addFiles(draftId, [hydratedFile]);
+
+    retarget(otherProjectRef);
+    expect(store.getComposerDraft(draftId)?.files[0]).toMatchObject({
+      uploadedAttachmentId: "local-environment-upload",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    });
+
+    retarget(remoteProjectRef);
+
+    const file = store.getComposerDraft(draftId)?.files[0];
+    expect(file).toMatchObject({
+      id: hydratedFile.id,
+      file: null,
+    });
+    expect(file?.uploadedAttachmentId).toBeUndefined();
+    expect(file?.uploadEnvironmentId).toBeUndefined();
+    expect(file && composerFileNeedsReattach(file)).toBe(true);
+  });
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 });
 
 function modelReconciliationHarness(

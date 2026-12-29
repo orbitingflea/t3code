@@ -389,8 +389,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       // This screen also shows the next draft, which a message spoken for this one leaves open.
       const shown = appAtomRegistry.get(newChatDraftAtom)?.threadId === draft.threadId;
       if (result.queued || environmentId === null) {
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
         if (shown && navigation.isFocused()) navigation.goBack();
       } else if (shown) {
+=======
+        if (navigation.isFocused()) navigation.goBack();
+        else setSubmitting(false);
+      } else {
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         if (navigation.isFocused()) dismissKeyboard();
         // Live voice can send from under another screen; `target` replaces this one, not the top.

@@ -130,6 +130,10 @@ export function openNewChatOnProject(
     readonly prompt?: string;
   },
 ): void {
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+  // Every caller waited for the server, and the user may have opened another screen since.
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   if (!navigation.isFocused()) return;
   const applyPrompt = () => {
     if (!ref.prompt) return;

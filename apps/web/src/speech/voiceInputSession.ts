@@ -5,10 +5,14 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
@@ -23,7 +27,7 @@ import type {
   SpeechStreamText,
   SpeechTranscriptionOptions,
 } from "@t3tools/contracts/speech";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -63,9 +67,15 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
   readonly attachOnCancel?: boolean | undefined;
   readonly retryFailedRecording?: boolean | undefined;
   readonly attachRecording?: VoiceRecordingHandler | null;
+=======
+  readonly attachRecording?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | null;
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
@@ -284,11 +294,30 @@ export class VoiceInputSession {
       getRecordingHandler: () => {
         if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
           const target = this.target;
           if (!target?.attachRecording) throw new Error();
           await target.attachRecording(uri, options);
           const waiting =
             this.pendingSubmission && this.target?.waitForSubmission?.(options.signal);
+=======
+          // The recording has ended: what joins the draft while it is read goes behind it.
+          const addition = beginAttachmentAddition();
+          try {
+            const response = await fetch(uri, { signal: options.signal });
+            const samples = new Float32Array(await response.arrayBuffer());
+            options.signal.throwIfAborted();
+            // An editor that remounted during the read has replaced the target.
+            const attach = this.target?.attachRecording;
+            if (!attach) throw translatableError(msg("This draft is no longer available."));
+            await attach(encodeSpeechWav(samples), addition);
+          } finally {
+            endAttachmentAddition(addition);
+          }
+          const target = this.target;
+          if (!target) return;
+          const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
             const draft = this.target?.readDraft();
@@ -584,6 +613,11 @@ function activeRecording() {
       return session;
   }
   return null;
+}
+
+export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolean): void {
+  const recording = activeRecording();
+  if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();
 }
 
 export function useRetainedVoiceInputSession(input: {

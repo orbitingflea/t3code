@@ -506,6 +506,7 @@ const subjectScope = (subjectId: string, pullRequestId: string) => ({
 
 const checkRun = (fields: Record<string, unknown>) => ({
   __typename: "CheckRun",
+  id: "CR_first",
   name: "",
   status: "COMPLETED",
   conclusion: null,
@@ -1970,6 +1971,129 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+  it.effect("distinguishes a chmod, binary edit and withheld text on the same files page", () =>
+    Effect.gen(function* () {
+      const entry = (oid: string, mode: number, isBinary = false) => ({
+        object: {
+          __typename: "Commit",
+          file: { oid, mode, object: { __typename: "Blob", isBinary, byteSize: 12 } },
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
+      route(
+        [
+          "/pulls/7/files",
+          ["run", "logo", "large"].map((filename) => ({
+            filename,
+            status: "modified",
+            additions: 0,
+            deletions: 0,
+          })),
+        ],
+        ["/pulls/7", { base: { sha: "a1b2c3d" }, head: { sha: "b1c2d3e" } }],
+        ["/compare/", { merge_base_commit: { sha: "c1d2e3f" } }],
+        [
+          "_0_repository:",
+          {
+            data: {
+              _0_repository: entry("same", 0o100644),
+              _1_repository: entry("same", 0o100755),
+              _2_repository: entry("old", 0o100644, true),
+              _3_repository: entry("new", 0o100644, true),
+              _4_repository: entry("a", 0o100644),
+              _5_repository: entry("b", 0o100644),
+            },
+          },
+        ],
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const diff = yield* cli.getPullRequestDiff(pullRequestInput);
+      expect(varsAt(4)).toMatchObject({
+        _0_revision: "c1d2e3f",
+        _0_path: "run",
+        _1_revision: "b1c2d3e",
+        _1_path: "run",
+      });
+      expect(diff.patch).toContain("old mode 100644\nnew mode 100755");
+      expect(diff.patch).toContain("Binary files a/logo and b/logo differ");
+      expect(diff.omittedFileStats).toEqual([{ path: "large", additions: 0, deletions: 0 }]);
+    }),
+  );
+
+  it.effect("cuts one withheld file out of GitHub's whole diff", () =>
+    Effect.gen(function* () {
+      const sdk = "diff --git a/patches/sdk.patch b/patches/sdk.patch\n@@ -1 +1 @@\n-old\n+new\n";
+      const patch = `diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-a\n+b\n${sdk}diff --git a/z.ts b/z.ts\n@@ -1 +1 @@\n-y\n+z\n`;
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(patch)));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const ref = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+      const file = yield* cli.getPullRequestDiff({ ...ref, path: "patches/sdk.patch" });
+      expect(file).toEqual({ patch: sdk, truncated: false, nextCursor: null });
+      expect(pathAt(0)).toBe("repos/acme/web/pulls/7");
+      expect(callAt(0)).toMatchObject({ kind: "rest", accept: "application/vnd.github.diff" });
+
+      const minified = `diff --git a/b.js b/b.js\n@@ -10,2 +10,2 @@\n ${"c".repeat(1200)}\n-${"a".repeat(3000)}\n+${"b".repeat(1500)}\n`;
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(minified)));
+      const shortened = yield* cli.getPullRequestDiff({ ...ref, path: "b.js" });
+      expect(shortened.patch).toBe(
+        `diff --git a/b.js b/b.js\n@@ -10,2 +10,2 @@\n ${"c".repeat(1000)} …[200 more characters]\n-${"a".repeat(1000)} …[2,000 more characters]\n+${"b".repeat(1000)} …[500 more characters]\n`,
+      );
+
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(patch, true)));
+      const error = yield* Effect.flip(
+        cli.getPullRequestDiff({ ...ref, path: "patches/sdk.patch" }),
+      );
+      expect(error._tag).toBe("GitHubPullRequestReadError");
+    }),
+  );
+
+  it.effect("hands back a cursor for the next page rather than walking on by itself", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(30, 0))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const diff = yield* cli.getPullRequestDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      assert.isFalse(diff.truncated);
+      assert.isNotNull(diff.nextCursor);
+      assert.strictEqual(mockedExecute.mock.calls.length, 2);
+    }),
+  );
+
+  it.effect("reads a named commit from the commit endpoint rather than the whole diff", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(`{"files":${pullRequestFiles(2, 1)}}`)),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const diff = yield* cli.getPullRequestDiff({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        commit: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0",
+      });
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 1);
+      assert.isNull(diff.nextCursor);
+      expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
+      assert.strictEqual(
+        pathAt(0),
+        "repos/acme/web/commits/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0?per_page=30&page=1",
+      );
+    }),
+  );
+
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   it.effect("refuses a commit that is not a sha rather than reading it into a request", () =>
     Effect.gen(function* () {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -2513,7 +2637,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
           return Effect.succeed(
             output(
               variables?.["after"] === "c1"
-                ? checkContextsPage([checkRun({ name: "last", conclusion: "FAILURE" })], null)
+                ? checkContextsPage(
+                    [checkRun({ id: "CR_last", name: "last", conclusion: "FAILURE" })],
+                    null,
+                  )
                 : encodeJson(answer),
             ),
           );
@@ -2532,6 +2659,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           "last",
           "missing",
         ]);
+        expect(detail.checks.find((check) => check.name === "last")?.attemptId).toBe("CR_last");
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
         expect(variablesOf("query PullRequestCheckContexts").map((v) => v["after"])).toEqual([
@@ -2564,6 +2692,59 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ...suffix,
     ],
   });
+  it.effect.each(["partial", "no-data", "http-403"])(
+    "keeps watch counts when GitHub refuses individual check runs: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const refusal = refusedChecks(["nodes", 0]);
+        const contexts = {
+          checkRunCountsByState: [{ state: "FAILURE", count: 1 }],
+          statusContextCountsByState: [],
+        };
+        const repository = coreResponse({
+          comments: { totalCount: 0, nodes: [] },
+          reviews: { totalCount: 0, nodes: [] },
+          reviewThreads: { totalCount: 0 },
+          mergeQueueRemovals: { filteredCount: 0 },
+          commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+        }).data.repository;
+        const refused = {
+          data: mode === "no-data" ? null : { _0_repository: null, _1_repository: repository },
+          errors: [{ ...refusal, path: ["_0_repository", ...refusal.path.slice(1)] }],
+        };
+        const counts = { data: { _0_repository: repository, _1_repository: repository } };
+        mockedExecute
+          .mockReturnValueOnce(
+            Effect.succeed(
+              output(encodeJson(refused), false, false, {}, mode === "http-403" ? 403 : 200),
+            ),
+          )
+          .mockReturnValue(Effect.succeed(output(encodeJson(counts))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const batch = Effect.forEach(
+          [`acme/limited-${mode}`, "acme/readable"],
+          (repository) => cli.getPullRequestWatchFingerprint({ ...pullRequestInput, repository }),
+          { concurrency: "unbounded" },
+        );
+        const reads = yield* Effect.all([batch, batch]).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        const [first, again] = yield* Fiber.join(reads);
+        expect(first[0]?.status).toContain("FAILURE:1");
+        expect(first[1]).toEqual(first[0]);
+        expect(again).toEqual(first);
+        expect(
+          variablesOf("PullRequestWatchFingerprint").map((v) => [
+            v["_0_checkIds"],
+            v["_1_checkIds"],
+          ]),
+        ).toEqual([
+          [true, true],
+          [false, mode === "partial" ? undefined : false],
+          [mode === "no-data", true],
+        ]);
+      }),
+  );
+
   const aggregateOnly = (state: string, required = false) =>
     coreResponse({
       baseRef: {

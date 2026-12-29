@@ -14,6 +14,7 @@ const MermaidDiagram = lazy(() =>
 
 export function MarkdownMermaidCodeBlock({
   code,
+  language,
   fenceTitle,
   theme,
   isStreaming,
@@ -21,6 +22,7 @@ export function MarkdownMermaidCodeBlock({
   children,
 }: {
   code: string;
+  language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
   isStreaming: boolean;
@@ -38,7 +40,7 @@ export function MarkdownMermaidCodeBlock({
   return (
     <MarkdownCodeBlock
       code={code}
-      language="mermaid"
+      language={language}
       fenceTitle={fenceTitle}
       theme={theme}
       isStreaming={isStreaming}

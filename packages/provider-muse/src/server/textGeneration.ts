@@ -374,7 +374,11 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     }).pipe(
       timeoutResponse({ operation: "generateBranchName", responseTimeout: input.responseTimeout }),
     );
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
     return { branch: formatGeneratedBranchName(generated.branch, input.naming) };
+=======
+    return { branch: formatGeneratedBranchName(generated.branch) };
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   });
   const generateThreadTitle: ProviderTextGeneration["generateThreadTitle"] = Effect.fn(
     "MuseTextGeneration.generateThreadTitle",

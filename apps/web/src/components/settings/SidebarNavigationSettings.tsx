@@ -1,3 +1,4 @@
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ActivityIcon, ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
 import { NAVIGATION_ENTRIES_RESET_LABEL } from "../../fork/forkCopy";
@@ -5,6 +6,14 @@ import {
   SIDEBAR_NAVIGATION_ENTRIES as OPTIONAL_NAVIGATION_ENTRIES,
   SIDEBAR_NAVIGATION_ENTRY_LABELS as NAVIGATION_ENTRY_LABELS,
 } from "../../fork/sidebarLinks/navigationEntries";
+=======
+import {
+  NAVIGATION_ENTRY_LABELS,
+  OPTIONAL_NAVIGATION_ENTRIES,
+} from "@t3tools/client-runtime/navigation-entries";
+import { T, useGT, useLocale, useMessages } from "gt-react";
+import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -23,11 +32,23 @@ const NAVIGATION_ENTRY_ICONS = {
 export function SidebarNavigationSettings() {
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const setting = useSearchableSetting();
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
   const [hidden, setHidden, { changed, reset, showsAll }] = useHiddenNavigationEntries();
   const visibleCount = OPTIONAL_NAVIGATION_ENTRIES.filter(
     (entry) => !hidden.includes(entry),
   ).length;
+=======
+  const [hidden, setHidden] = useHiddenNavigationEntries();
+  const visible = OPTIONAL_NAVIGATION_ENTRIES.filter((entry) => !hidden.includes(entry));
+  const summary =
+    visible.length > 0
+      ? new Intl.ListFormat(locale, { type: "conjunction", style: "narrow" }).format(
+          visible.map((entry) => m(NAVIGATION_ENTRY_LABELS[entry])),
+        )
+      : gt`None`;
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   return (
     <SettingsRow
       {...setting("navigation-entries")}
@@ -53,14 +74,12 @@ export function SidebarNavigationSettings() {
               <Button
                 variant="outline"
                 size="sm"
-                className="w-full justify-between sm:w-44"
-                aria-label={gt`Navigation entries: ${{ enabled: visibleCount }} of ${{ total: OPTIONAL_NAVIGATION_ENTRIES.length }} on`}
+                className="w-full justify-between sm:w-auto sm:max-w-80"
+                aria-label={gt`Navigation entries: ${{ views: summary }}`}
               />
             }
           >
-            <T>
-              <Var>{visibleCount}</Var> of <Var>{OPTIONAL_NAVIGATION_ENTRIES.length}</Var> on
-            </T>
+            <span className="truncate">{summary}</span>
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">

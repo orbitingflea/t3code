@@ -253,8 +253,13 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
   readonly tone?: "danger" | "neutral";
   /** A native menu over the button, opened by a long press. */
+=======
+  readonly tone?: "danger" | "secondary";
+  /** A native menu over the button, opened by a long press. It takes the taps: give it `onPress`. */
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
@@ -266,33 +271,45 @@ function RoundButton(props: {
         : { background: theme.primary, icon: theme.primaryForeground };
   const busy = props.busy === true;
   const enabled = (props.enabled ?? true) && !busy;
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
+=======
+  const danger = props.tone === "danger";
+  const secondary = props.tone === "secondary";
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
-  return (
-    <Pressable
-      onPress={() => {
-        if (enabled) props.onPress();
-      }}
-      // The menu over the button brings its own title.
-      accessibilityTitle={props.menu ? undefined : props.title}
-      layout={{
-        width: props.filled && props.large ? 52 : BUTTON,
-        height: BUTTON,
-        justifyContent: "center",
-        alignItems: "center",
-      }}
-    >
-      {props.filled ? (
+  const layout = {
+    width: props.filled && props.large ? 52 : BUTTON,
+    height: BUTTON,
+    justifyContent: "center",
+    alignItems: "center",
+  } as const;
+  const content = (
+    <>
+      {props.filled || (secondary && !busy) ? (
         <View
           layout={{
             width: sendSize,
             height: sendSize,
             justifyContent: "center",
             alignItems: "center",
+            ...(secondary ? { borderWidth: 1 } : {}),
           }}
           style={{
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
             background: !enabled && !busy ? theme.composerActionNeutral : tone.background,
+=======
+            ...(secondary ? { borderColor: theme.secondaryFillBorder } : {}),
+            background:
+              !enabled && !busy
+                ? theme.composerSendDisabled
+                : danger
+                  ? theme.dangerBackground
+                  : secondary
+                    ? theme.secondaryFill
+                    : theme.primary,
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
             cornerRadius: sendSize / 2,
           }}
         >
@@ -302,7 +319,19 @@ function RoundButton(props: {
             <Icon
               name={props.icon}
               size={sendIconSize}
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
               color={enabled ? tone.icon : theme.tertiary}
+=======
+              color={
+                !enabled
+                  ? theme.tertiary
+                  : danger
+                    ? theme.danger
+                    : secondary
+                      ? theme.secondaryFillForeground
+                      : theme.primaryForeground
+              }
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
             />
           )}
         </View>
@@ -315,7 +344,27 @@ function RoundButton(props: {
           color={enabled ? theme.foreground : theme.tertiary}
         />
       )}
-      {props.menu}
+    </>
+  );
+  // The menu's native button covers this one and takes its taps. Android shows a parent's
+  // recognizer every touch its children take, so a Pressable here would press a second time.
+  if (props.menu) {
+    return (
+      <View layout={layout}>
+        {content}
+        {props.menu}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      onPress={() => {
+        if (enabled) props.onPress();
+      }}
+      accessibilityTitle={props.title}
+      layout={layout}
+    >
+      {content}
     </Pressable>
   );
 }
@@ -531,10 +580,13 @@ function ComposerNotice(props: {
   );
 }
 
-/** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
-function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
+function ModelChip(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly compact: boolean;
+  readonly summary: ReturnType<typeof useModelSummary>;
+}) {
   const theme = useTheme();
-  const summary = useModelSummary(props.threadRef);
+  const { summary } = props;
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
   return (
     <Pressable
@@ -1052,6 +1104,7 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
   const audioModelSelection =
     queuedEdit && !queuedEdit.followsThreadSelection
       ? queuedEdit.modelSelection
@@ -1080,6 +1133,11 @@ export const Composer = memo(function Composer(props: {
           projectId: picks.projectId,
         })
       : audioSupport;
+=======
+  const summary = useModelSummary(picks.current, picks.selection);
+  const acceptsAudio =
+    dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
@@ -1098,7 +1156,11 @@ export const Composer = memo(function Composer(props: {
               key: draftKey,
               environmentId,
               path,
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
               driver: audioDriver,
+=======
+              driver: picks.current?.driver,
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
               durationMillis,
               capabilities: picks.config?.environment.capabilities,
               selectableModels: picks.options,
@@ -1908,7 +1970,7 @@ export const Composer = memo(function Composer(props: {
     <>
       {compactControl}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
-      <ModelChip threadRef={props.threadRef} compact={!expanded} />
+      <ModelChip threadRef={props.threadRef} compact={!expanded} summary={summary} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
       {voiceButton === null ? null : voiceButton.mode === "dictation" ? (
         <VoiceButton
@@ -1926,7 +1988,13 @@ export const Composer = memo(function Composer(props: {
                 ? m(msg("Stop voice input"))
                 : m(msg("Start dictation"))
           }
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
           onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
+=======
+          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+          filled={false}
+          {...(phase === "recording" ? { tone: "secondary" as const } : {})}
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}

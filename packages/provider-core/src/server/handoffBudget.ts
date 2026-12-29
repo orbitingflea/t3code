@@ -5,7 +5,11 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
   type OrchestrationV2ThreadProjection,
+=======
+  type OrchestrationV2Run,
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   type OrchestrationV2TurnItem,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
@@ -16,6 +20,7 @@ import {
 } from "@t3tools/shared/fork/voiceTranscription";
 
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
@@ -73,6 +78,40 @@ export function latestNativeContextUsage(
     };
   }
   return latest;
+}
+
+/** The `/compact` run that rewrote the native context after `reportedAt`, making that usage stale. */
+export function compactionSinceUsage<
+  Run extends Pick<
+    OrchestrationV2Run,
+    "providerThreadId" | "status" | "startedAt" | "userMessageId"
+  >,
+>(
+  projection: {
+    readonly runs: ReadonlyArray<Run>;
+    readonly messages: ReadonlyArray<
+      Pick<
+        OrchestrationV2ThreadProjection["messages"][number],
+        "id" | "role" | "text" | "attachments"
+      >
+    >;
+  },
+  providerThreadId: OrchestrationV2ProviderThread["id"],
+  reportedAt: string,
+) {
+  const compactions = new Set(
+    projection.messages.filter(isCompactionCommandMessage).map((message) => message.id),
+  );
+  if (compactions.size === 0) return undefined;
+  const reported = Date.parse(reportedAt);
+  return projection.runs.findLast(
+    (run) =>
+      run.status === "completed" &&
+      run.providerThreadId === providerThreadId &&
+      compactions.has(run.userMessageId) &&
+      run.startedAt !== null &&
+      DateTime.toEpochMillis(run.startedAt) > reported,
+  );
 }
 
 /** Native occupancy survives selection changes; the previous model window and compaction threshold do not. */

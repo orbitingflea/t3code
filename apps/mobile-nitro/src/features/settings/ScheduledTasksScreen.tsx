@@ -16,6 +16,7 @@ import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -864,6 +865,7 @@ function ScheduledTaskEditor(props: {
       { environmentId: currentEnvId, input },
       { reportFailure: false },
     );
+<<<<<<< 8b60821670642f244de3499772605a96327948cf
     if (result._tag === "Failure") {
       setScheduledTaskEditorSaving(sessionKey, false);
       alertFailure(m(msg("Could not save task")), result);
@@ -875,6 +877,18 @@ function ScheduledTaskEditor(props: {
       leavingRef.current = true;
       navigation.goBack();
     }
+=======
+    setSaving(false);
+    submissionPending.current = false;
+    if (result._tag === "Failure") {
+      alertFailure(m(msg("Could not save task")), result);
+      return;
+    }
+    if (navigation.isFocused()) navigation.goBack();
+    // A covered editor now edits the task it created, so saving again does not create another.
+    else if (task === null)
+      navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
+>>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   };
 
   const scheduleOptions = [
@@ -1443,8 +1457,7 @@ function ScheduledTaskEditor(props: {
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-              placeholder='test -n "$(git status --porcelain)"'
+              placeholder={scheduledTaskGateScriptExample(config.environment.platform.os)}
               defaultValue={draft.gateScript}
               verbatim
               disabled={disabled}
