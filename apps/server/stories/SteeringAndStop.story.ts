@@ -1068,7 +1068,6 @@ describe("Regressions: Steering & Stop Safety", () => {
         [/t3_thread_read .*"itemId":"turn-item:message:/, "replacement"].flatMap((text) => [
           Story.call(Provider.steerTurn, { threadId: t, text }),
           Story.succeed(Provider.steerTurn),
-          Story.emit(Provider.steerUpdated(t, { status: "completed" })),
         ]),
         Story.emit(Provider.turnCompleted(t)),
         Story.runs(t, ["interrupted", "cancelled", "cancelled", "completed"]),
@@ -1466,7 +1465,6 @@ describe("Regressions: Steering & Stop Safety", () => {
     const joinsTurn = (text: RegExp) => [
       Story.call(Provider.steerTurn, { threadId: t1, text }),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
     ];
     return story(
       Story.runningTurn(t1, "hello"),
@@ -1553,7 +1551,6 @@ describe("Regressions: Steering & Stop Safety", () => {
     const joinsTurn = (text: string) => [
       Story.call(Provider.steerTurn, { threadId: t1, text }),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
     ];
     return holdsSteers(
       Story.runningTurn(t1, "work"),
@@ -1795,8 +1792,8 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.runningTurn(t1, "first"),
       Story.when(Thread.steer(t1, "already read")),
       Story.call(Provider.steerTurn, { threadId: t1, text: "already read" }),
-      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
       Story.fail(Provider.steerTurn, Provider.steerError("connection lost")),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
@@ -1804,6 +1801,40 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
       Story.advance("1 minute"),
       Story.runs(t1, ["interrupted"]),
+    );
+  });
+
+  it.effect("does not deliver a steer again when a read receipt arrives before its retry", () => {
+    const t1 = Thread.ref("read-before-steer-retry");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "already read")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "already read" }),
+      Story.fail(Provider.steerTurn, Provider.steerError("connection lost")),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.advance("1 minute"),
+      Story.when(Thread.steer(t1, "later")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
+  it.effect("unblocks later steers when a read receipt arrives for a hanging steer request", () => {
+    const t1 = Thread.ref("read-receipt-unblocks-hanging-steer");
+    return receipts(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "recorded early")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "recorded early" }),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.when(Thread.steer(t1, "later")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "later" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
     );
   });
 

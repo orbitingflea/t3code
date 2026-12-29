@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -486,6 +487,94 @@ it.effect("controls and replies read only their exact durable targets", () =>
               Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
               layerSessions,
               layerEvents,
+              McpAppModelContext.layerEmpty,
+            ),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect("does not deliver a steer again on retry after markRead commits", () =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const itemId = IdAllocator.derive.userTurnItem({ messageId });
+    yield* eventSink.write({
+      events: [
+        ...fixtureEvents(now),
+        {
+          id: EventId.make("control:steer-turn-item"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId,
+          occurredAt: now,
+          payload: {
+            id: itemId,
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId,
+            providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 200,
+            status: "pending",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "user_message",
+            messageId,
+            inputIntent: "steer",
+            text: "Use the smaller fix.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        },
+      ],
+    });
+    const calls: string[] = [];
+    const controlSession = makeControlSession(now, calls);
+    const layerSessions = Layer.succeed(
+      ProviderSessionManager.ProviderSessionManagerV2,
+      ProviderSessionManager.ProviderSessionManagerV2.of({
+        shutdown: Effect.void,
+        checkCompatible: () => Effect.void,
+        open: () => Effect.die("Unexpected open in ProjectionControlReads"),
+        get: () => Effect.succeedSome(controlSession),
+        isLive: () => Effect.succeed(true),
+        close: () => Effect.void,
+        closeInstance: () => Effect.void,
+        release: () => Effect.void,
+        detach: () => Effect.void,
+        otherWorkingThreads: () => Effect.succeed([]),
+        releaseUnlessBusy: () => Effect.succeed(true),
+        forgetLoadedProviderThread: () => Effect.void,
+        holdForTurnStart: (_input, effect) => effect,
+        subscribePromptSuggestion: () => Stream.empty,
+      }),
+    );
+    yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      const input = { threadId, providerThreadId, providerTurnId, providerSessionId, messageId };
+      assert.equal(yield* control.steer(input), "taken");
+      assert.equal((yield* store.getTurnItem({ threadId, itemId }))?.status, "completed");
+      // Simulates a retry after a post-markRead DB failure.
+      assert.equal(yield* control.steer(input), "taken");
+      assert.deepEqual(calls, ["Use the smaller fix."]);
+    }).pipe(
+      Effect.provide(
+        ProviderTurnControlService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+              layerSessions,
+              Layer.succeed(EventSink.EventSinkV2, eventSink),
               McpAppModelContext.layerEmpty,
             ),
           ),
