@@ -107,6 +107,7 @@ const make = Effect.gen(function* () {
     input: Parameters<typeof jobs.markDelivered>[0],
   ) {
     yield* jobs.markDelivered(input);
+    if (pendingRecovery.has(input.record.threadId)) return;
     yield* recoverThread(input.record.threadId, input.record.id);
   });
 
@@ -280,16 +281,9 @@ const make = Effect.gen(function* () {
           RECOVERY_RETRY_DELAY_MS,
           Math.max(1, earliestRetry - nowMs),
         );
-        delayMs = delayMs === null ? recoveryDelayMs : Math.min(delayMs, recoveryDelayMs);
+        delayMs = Math.min(delayMs, recoveryDelayMs);
       }
-      if (delayMs === null) {
-        yield* jobs.awaitWake(seenVersion);
-      } else {
-        yield* Effect.raceFirst(
-          jobs.awaitWake(seenVersion),
-          Effect.sleep(Duration.millis(delayMs)),
-        );
-      }
+      yield* Effect.raceFirst(jobs.awaitWake(seenVersion), Effect.sleep(Duration.millis(delayMs)));
     }
   });
 

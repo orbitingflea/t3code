@@ -45,7 +45,6 @@ import {
 const STARTUP_GRACE_MS = 2_000;
 const HISTORY_SCAN_INTERVAL_MS = 60 * 60 * 1000;
 const POLL_RETRY_INTERVAL_MS = 2_000;
-const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 const HYDRATION_READ_CONCURRENCY = 16;
 const PRUNE_REMOVE_CONCURRENCY = 8;
 
@@ -176,7 +175,7 @@ interface BackgroundJobServiceShape {
   readonly readLogTail: (id: string) => Effect.Effect<string>;
   readonly wakeVersion: () => Effect.Effect<number>;
   readonly awaitWake: (seenVersion: number) => Effect.Effect<void>;
-  readonly nextSweepDelayMs: (hasRetryableWork: boolean) => Effect.Effect<number | null>;
+  readonly nextSweepDelayMs: (hasRetryableWork: boolean) => Effect.Effect<number>;
 }
 
 export class BackgroundJobService extends Context.Service<
@@ -267,8 +266,10 @@ const makeWithPendingWork = Effect.gen(function* () {
   const index = makeBackgroundJobIndex();
   const stateLock = yield* Semaphore.make(1);
   const hydrationLock = yield* Semaphore.make(1);
-  // Tracks spawns that have not yet published so thread-wide stops cannot race past handoff.
+  // Tracks spawns that have not yet published so thread-wide stops and disk scans cannot race past handoff.
   const inFlightSpawns = new Map<ThreadId, Set<{ cancelled: boolean }>>();
+  const activeSpawnIds = new Set<string>();
+  const orphanSeenAt = new Map<string, number>();
   const stoppingJobs = new Map<string, Deferred.Deferred<void>>();
   const inProcessWaiters = new Map<
     string,
@@ -431,6 +432,35 @@ const makeWithPendingWork = Effect.gen(function* () {
     };
   });
 
+  const upsertAndWake = (record: BackgroundJobRecord, wake = true) => {
+    const { earliestExpiryMovedEarlier, overflowed } = index.upsert(record);
+    if (wake && (earliestExpiryMovedEarlier || overflowed)) signalWake();
+  };
+
+  const removeJobDir = Effect.fnUntraced(function* (id: string) {
+    return yield* fileSystem.remove(store.jobPaths(id)!.dir, { recursive: true, force: true }).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("background-jobs.prune-remove-failed", { jobId: id, cause }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
+  });
+
+  const orphanDirAgeMs = Effect.fnUntraced(function* (id: string, nowMs: number) {
+    const seenAt = orphanSeenAt.get(id);
+    if (seenAt !== undefined) return nowMs - seenAt;
+    const stat = yield* fileSystem.stat(store.jobPaths(id)!.dir).pipe(Effect.option);
+    const mtimeMs =
+      Option.isSome(stat) && Option.isSome(stat.value.mtime)
+        ? stat.value.mtime.value.getTime()
+        : undefined;
+    const observedAt = mtimeMs !== undefined && mtimeMs <= nowMs ? mtimeMs : nowMs;
+    orphanSeenAt.set(id, observedAt);
+    return nowMs - observedAt;
+  });
+
   let hydrated = false;
   let nextHistoryScan = 0;
   let lastPruneAtMs = 0;
@@ -439,41 +469,86 @@ const makeWithPendingWork = Effect.gen(function* () {
     nowMs: number,
     isInitial: boolean,
     pruneOnDisk: boolean,
-  ) {
+  ): Effect.fn.Return<ReadonlySet<string> | undefined> {
     const ids = yield* store.listIds().pipe(Effect.option);
-    if (Option.isNone(ids)) return false;
-    const unknownIds = ids.value.filter((id) => !index.isKnown(id));
+    if (Option.isNone(ids)) {
+      if (!isInitial) nextHistoryScan = nowMs + HISTORY_SCAN_INTERVAL_MS;
+      return undefined;
+    }
+    const idSet = new Set(ids.value);
+    for (const id of orphanSeenAt.keys()) {
+      if (!idSet.has(id) || index.isKnown(id) || activeSpawnIds.has(id)) {
+        orphanSeenAt.delete(id);
+      }
+    }
+    const unknownIds = ids.value.filter((id) => !index.isKnown(id) && !activeSpawnIds.has(id));
+    let failedExpiredIds: Set<string> | undefined;
     if (unknownIds.length > 0) {
-      const expiredIds: Array<string> = [];
+      const expiredRecords: Array<BackgroundJobRecord> = [];
+      const orphanIds: Array<string> = [];
       yield* Effect.forEach(
         unknownIds,
         (id) =>
           Effect.gen(function* () {
-            if (index.isKnown(id)) return;
+            if (index.isKnown(id) || activeSpawnIds.has(id)) return;
             const loaded = yield* store.readRecord(id).pipe(Effect.option);
-            if (index.isKnown(id)) return;
+            if (index.isKnown(id) || activeSpawnIds.has(id)) return;
             if (Option.isNone(loaded)) {
               index.markUnreadable(id);
               return;
             }
             const record = loaded.value;
-            if (record === undefined) return;
-            if (pruneOnDisk && !needsInspection(record) && isExpiredRecord(record, nowMs)) {
-              expiredIds.push(id);
+            if (record === undefined) {
+              if (!pruneOnDisk) return;
+              const ageMs = yield* orphanDirAgeMs(id, nowMs);
+              if (ageMs >= HISTORY_SCAN_INTERVAL_MS) orphanIds.push(id);
               return;
             }
-            const { earliestExpiryMovedEarlier } = index.upsert(record);
-            if (earliestExpiryMovedEarlier && !isInitial) signalWake();
+            orphanSeenAt.delete(id);
+            if (pruneOnDisk && !needsInspection(record) && isExpiredRecord(record, nowMs)) {
+              expiredRecords.push(record);
+              return;
+            }
+            upsertAndWake(record, false);
           }),
         { concurrency: HYDRATION_READ_CONCURRENCY, discard: true },
       );
-      if (expiredIds.length > 0) {
+      if (expiredRecords.length > 0) {
         yield* Effect.forEach(
-          expiredIds,
+          expiredRecords,
+          (record) =>
+            Effect.gen(function* () {
+              const removed = yield* removeJobDir(record.id);
+              if (!removed) {
+                failedExpiredIds ??= new Set();
+                failedExpiredIds.add(record.id);
+                if (!index.hasRecord(record.id)) {
+                  upsertAndWake(record, false);
+                }
+              }
+            }),
+          { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
+        );
+      }
+      if (orphanIds.length > 0) {
+        yield* Effect.forEach(
+          orphanIds,
           (id) =>
-            fileSystem
-              .remove(store.jobPaths(id)!.dir, { recursive: true })
-              .pipe(Effect.ignore({ log: true })),
+            Effect.gen(function* () {
+              if (activeSpawnIds.has(id) || index.isKnown(id)) return;
+              const rechecked = yield* store.readRecord(id).pipe(Effect.option);
+              if (activeSpawnIds.has(id) || index.isKnown(id)) return;
+              if (Option.isNone(rechecked)) {
+                index.markUnreadable(id);
+                return;
+              }
+              if (rechecked.value !== undefined) {
+                orphanSeenAt.delete(id);
+                upsertAndWake(rechecked.value, false);
+                return;
+              }
+              if (yield* removeJobDir(id)) orphanSeenAt.delete(id);
+            }),
           { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
         );
       }
@@ -484,30 +559,35 @@ const makeWithPendingWork = Effect.gen(function* () {
       if (pruneOnDisk) lastPruneAtMs = nowMs;
       else if (index.nextExpiryAtMs() !== undefined) signalWake();
     }
-    return true;
+    return failedExpiredIds;
   });
 
   const ensureHydrated = Effect.fnUntraced(function* (nowMs: number, pruneOnDisk: boolean) {
-    if (hydrated) return;
-    yield* hydrationLock.withPermits(1)(
+    if (hydrated) return undefined;
+    return yield* hydrationLock.withPermits(1)(
       Effect.gen(function* () {
-        if (!hydrated) yield* syncDisk(nowMs, true, pruneOnDisk);
+        if (!hydrated) return yield* syncDisk(nowMs, true, pruneOnDisk);
+        return undefined;
       }),
     );
   });
 
-  const pruneExpired = Effect.fnUntraced(function* (nowMs: number) {
+  const pruneExpired = Effect.fnUntraced(function* (nowMs: number, skipIds?: ReadonlySet<string>) {
     const expiredIds = index.collectExpired(nowMs);
-    if (expiredIds.length === 0) return;
+    const removableIds =
+      skipIds === undefined ? expiredIds : expiredIds.filter((id) => !skipIds.has(id));
+    if (removableIds.length === 0) {
+      if (expiredIds.length > 0) lastPruneAtMs = nowMs;
+      return;
+    }
     lastPruneAtMs = nowMs;
     const removedIds: Array<string> = [];
     yield* Effect.forEach(
-      expiredIds,
+      removableIds,
       (id) =>
-        fileSystem.remove(store.jobPaths(id)!.dir, { recursive: true, force: true }).pipe(
-          Effect.tap(() => Effect.sync(() => void removedIds.push(id))),
-          Effect.ignore({ log: true }),
-        ),
+        Effect.gen(function* () {
+          if (yield* removeJobDir(id)) removedIds.push(id);
+        }),
       { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
     );
     if (removedIds.length > 0) index.evictMany(removedIds);
@@ -523,27 +603,32 @@ const makeWithPendingWork = Effect.gen(function* () {
   const nextSweepDelayMs: BackgroundJobServiceShape["nextSweepDelayMs"] = Effect.fnUntraced(
     function* (hasRetryableWork) {
       if (!hydrated || hasRetryableWork || hasUnwatchedPending()) return POLL_RETRY_INTERVAL_MS;
-      const nextExpiry = index.nextExpiryAtMs();
-      if (nextExpiry === undefined) return null;
       const nowMs = yield* Clock.currentTimeMillis;
-      const targetMs = Math.max(nextExpiry, lastPruneAtMs + HISTORY_SCAN_INTERVAL_MS);
-      return Math.min(MAX_SLEEP_MS, Math.max(1, targetMs - nowMs));
+      let targetMs = nextHistoryScan;
+      const nextExpiry = index.nextExpiryAtMs();
+      if (nextExpiry !== undefined) {
+        const pruneTargetMs = Math.max(nextExpiry, lastPruneAtMs + HISTORY_SCAN_INTERVAL_MS);
+        targetMs = Math.min(targetMs, pruneTargetMs);
+      }
+      return Math.min(HISTORY_SCAN_INTERVAL_MS, Math.max(1, targetMs - nowMs));
     },
   );
 
   // Sweeps are untraced to avoid flooding rotating trace logs.
   const inspectPending = Effect.fnUntraced(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
+    let failedExpiredIds: ReadonlySet<string> | undefined;
     if (!hydrated) {
-      yield* ensureHydrated(nowMs, true);
+      failedExpiredIds = yield* ensureHydrated(nowMs, true);
     } else if (nowMs >= nextHistoryScan) {
-      yield* hydrationLock.withPermits(1)(
+      failedExpiredIds = yield* hydrationLock.withPermits(1)(
         Effect.gen(function* () {
-          if (nowMs >= nextHistoryScan) yield* syncDisk(nowMs, false, true);
+          if (nowMs >= nextHistoryScan) return yield* syncDisk(nowMs, false, true);
+          return undefined;
         }),
       );
     }
-    yield* pruneExpired(nowMs);
+    yield* pruneExpired(nowMs, failedExpiredIds);
 
     const inspected: Array<InspectedBackgroundJob> = [];
     for (const id of index.pendingIds()) {
@@ -559,12 +644,14 @@ const makeWithPendingWork = Effect.gen(function* () {
           index.deletePending(id);
           if (loaded.value) {
             if (isExpiredRecord(loaded.value, nowMs)) {
-              yield* fileSystem
-                .remove(store.jobPaths(id)!.dir, { recursive: true })
-                .pipe(Effect.ignore({ log: true }));
+              const removed = yield* removeJobDir(id);
+              if (!removed) {
+                const { overflowed } = index.upsert(loaded.value);
+                if (overflowed) signalWake();
+              }
             } else {
-              const { earliestExpiryMovedEarlier } = index.upsert(loaded.value);
-              if (earliestExpiryMovedEarlier) signalWake();
+              const { overflowed } = index.upsert(loaded.value);
+              if (overflowed) signalWake();
             }
           }
           continue;
@@ -677,6 +764,29 @@ const makeWithPendingWork = Effect.gen(function* () {
       return yield* new BackgroundJobStartError({
         message: BashOutput.scopeUnavailable(limits.memoryMiB),
       });
+    let handedOff = false;
+    let keepLog = false;
+    let spawned = false;
+    let reaped = false;
+    const reap = Effect.gen(function* () {
+      if (reaped || launch.unit === undefined || !agentScope.reapScope) {
+        return { reaped: true, hadLiveProcesses: false };
+      }
+      const result = yield* agentScope.reapScope(launch.unit);
+      reaped = true;
+      return result;
+    });
+    activeSpawnIds.add(id);
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        if (handedOff) return;
+        if (spawned) {
+          yield* reap;
+          yield* forgetLimitedUnit({ limits, unit: launch.unit });
+        }
+        if (!keepLog) yield* fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore);
+      }).pipe(Effect.ensuring(Effect.sync(() => void activeSpawnIds.delete(id)))),
+    );
     yield* fileSystem.makeDirectory(paths.dir, { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>
@@ -694,29 +804,6 @@ const makeWithPendingWork = Effect.gen(function* () {
             cause,
           }),
       ),
-    );
-
-    let handedOff = false;
-    let keepLog = false;
-    let spawned = false;
-    let reaped = false;
-    const reap = Effect.gen(function* () {
-      if (reaped || launch.unit === undefined || !agentScope.reapScope) {
-        return { reaped: true, hadLiveProcesses: false };
-      }
-      const result = yield* agentScope.reapScope(launch.unit);
-      reaped = true;
-      return result;
-    });
-    yield* Effect.addFinalizer(() =>
-      Effect.gen(function* () {
-        if (handedOff) return;
-        if (spawned) {
-          yield* reap;
-          yield* forgetLimitedUnit({ limits, unit: launch.unit });
-        }
-        if (!keepLog) yield* fileSystem.remove(paths.dir, { recursive: true }).pipe(Effect.ignore);
-      }),
     );
 
     if (spawnToken.cancelled) return yield* Effect.interrupt;
@@ -777,7 +864,8 @@ const makeWithPendingWork = Effect.gen(function* () {
       yield* persist(record);
       yield* handle.unref.pipe(Effect.orDie, Effect.asVoid);
       handedOff = true;
-      if (!index.isKnown(record.id)) index.upsert(record);
+      if (!index.hasRecord(record.id)) index.upsert(record);
+      activeSpawnIds.delete(record.id);
       if (spawnToken.cancelled) {
         yield* stopRecord(record);
         if (index.getPending(record.id) !== undefined) signalWake();
@@ -805,8 +893,8 @@ const makeWithPendingWork = Effect.gen(function* () {
         deliveredAt: finishedAt,
       };
       yield* persist(retained);
-      const { earliestExpiryMovedEarlier } = index.upsert(retained);
-      if (earliestExpiryMovedEarlier) signalWake();
+      upsertAndWake(retained);
+      activeSpawnIds.delete(retained.id);
       keepLog = true;
     });
     return { record, started, publish, retain, reap, exit: handle.exitStatus };
@@ -982,7 +1070,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             return yield* notFoundError(input.id);
           }
           if (latest.stoppedAt !== undefined) {
-            index.upsert(latest);
+            upsertAndWake(latest);
             return {
               kind: "done" as const,
               result: {
@@ -994,7 +1082,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             };
           }
           if (latest.deliveredAt !== undefined) {
-            index.upsert(latest);
+            upsertAndWake(latest);
             return {
               kind: "done" as const,
               result: {
@@ -1062,8 +1150,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             const nowIso = DateTime.formatIso(yield* DateTime.now);
             const stoppedRecord = markStoppedRecord(target, nowIso);
             yield* writeRecord(stoppedRecord).pipe(Effect.mapError(saveMetadataError));
-            const { earliestExpiryMovedEarlier } = index.upsert(stoppedRecord);
-            if (earliestExpiryMovedEarlier) signalWake();
+            upsertAndWake(stoppedRecord);
           }),
         );
       }).pipe(Effect.ensuring(Effect.sync(releaseGate)));
@@ -1127,8 +1214,7 @@ const makeWithPendingWork = Effect.gen(function* () {
               ),
             );
             if (!saved) return { kind: "none" as const };
-            const { earliestExpiryMovedEarlier } = index.upsert(updated);
-            if (earliestExpiryMovedEarlier) signalWake();
+            upsertAndWake(updated);
             return { kind: "exited" as const, record: latest };
           }
 
@@ -1190,8 +1276,7 @@ const makeWithPendingWork = Effect.gen(function* () {
               ),
             );
             if (!saved) return false;
-            const { earliestExpiryMovedEarlier } = index.upsert(updated);
-            if (earliestExpiryMovedEarlier) signalWake();
+            upsertAndWake(updated);
             return true;
           }),
         );
@@ -1279,8 +1364,8 @@ const makeWithPendingWork = Effect.gen(function* () {
         };
         const saved = yield* writeRecord(updated).pipe(Effect.isSuccess);
         if (!saved) return { delivered: false, clearUnit: false };
-        const { earliestExpiryMovedEarlier } = index.upsert(updated);
-        if (earliestExpiryMovedEarlier) signalWake();
+        const { overflowed } = index.upsert(updated);
+        if (overflowed) signalWake();
         return {
           delivered: true,
           clearUnit: Boolean(updated.limits && updated.unit),

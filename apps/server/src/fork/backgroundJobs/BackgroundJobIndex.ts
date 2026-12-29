@@ -8,15 +8,35 @@ import {
 import type { BackgroundJobRecord } from "./BackgroundJobStore.ts";
 
 const DELIVERED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const FOREGROUND_LOG_RETENTION_MS = 24 * 60 * 60 * 1000;
+export const MAX_RETAINED_DELIVERED_JOBS = 1_000;
 const LIST_MAX_JOBS = 100;
 
 const EMPTY_TASKS: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
 const EMPTY_THREADS: ReadonlySet<ThreadId> = new Set();
 
+type SettledRetention = {
+  readonly settledAt: number;
+  readonly expiresAt: number;
+  readonly foregroundLog: boolean;
+};
+
+function settledRetention(record: BackgroundJobRecord): SettledRetention | undefined {
+  const raw =
+    record.deliveredAt ??
+    record.stoppedAt ??
+    (record.foregroundLog ? (record.finishedAt ?? record.startedAt) : undefined);
+  if (raw === undefined) return undefined;
+  const settledAt = Date.parse(raw);
+  if (!Number.isFinite(settledAt)) return undefined;
+  const foregroundLog = record.foregroundLog === true;
+  const retentionMs = foregroundLog ? FOREGROUND_LOG_RETENTION_MS : DELIVERED_RETENTION_MS;
+  return { settledAt, expiresAt: settledAt + retentionMs, foregroundLog };
+}
+
 export function isExpiredRecord(record: BackgroundJobRecord, nowMs: number): boolean {
-  if (record.deliveredAt === undefined) return false;
-  const deliveredMs = Date.parse(record.deliveredAt);
-  return Number.isFinite(deliveredMs) && nowMs - deliveredMs >= DELIVERED_RETENTION_MS;
+  const retention = settledRetention(record);
+  return retention !== undefined && nowMs >= retention.expiresAt;
 }
 
 export function needsInspection(record: BackgroundJobRecord): boolean {
@@ -32,6 +52,7 @@ export interface PendingJobEntry {
 
 export interface BackgroundJobIndex {
   readonly isKnown: (id: string) => boolean;
+  readonly hasRecord: (id: string) => boolean;
   readonly hasExpiration: (id: string) => boolean;
   readonly getRecord: (id: string) => BackgroundJobRecord | undefined;
   readonly getPending: (id: string) => PendingJobEntry | null | undefined;
@@ -40,6 +61,7 @@ export interface BackgroundJobIndex {
   readonly listForThread: (threadId: ThreadId, nowMs: number) => Array<BackgroundJobRecord>;
   readonly upsert: (record: BackgroundJobRecord) => {
     readonly earliestExpiryMovedEarlier: boolean;
+    readonly overflowed: boolean;
   };
   readonly markUnreadable: (id: string) => void;
   readonly deletePending: (id: string) => void;
@@ -49,12 +71,16 @@ export interface BackgroundJobIndex {
   readonly pendingWork: BackgroundJobPendingWorkShape;
 }
 
-export function makeBackgroundJobIndex(): BackgroundJobIndex {
+export function makeBackgroundJobIndex(options?: {
+  readonly maxRetainedDelivered?: number;
+}): BackgroundJobIndex {
+  const maxRetainedDelivered = options?.maxRetainedDelivered ?? MAX_RETAINED_DELIVERED_JOBS;
   // Non-foregroundLog, non-expired job records.
   const recordsById = new Map<string, BackgroundJobRecord>();
   const historyByThread = new Map<ThreadId, Map<string, BackgroundJobRecord>>();
-  // All delivered jobs (including foregroundLog) mapped to their expiry epoch ms.
-  const expirations = new Map<string, number>();
+  // All delivered jobs (including foregroundLog) mapped to their settlement and expiry epoch ms.
+  const expirations = new Map<string, SettledRetention>();
+  let foregroundExpirationCount = 0;
   let earliestExpiry: number | undefined;
 
   // Undelivered background jobs blocking their thread. Null marks an unreadable job.json.
@@ -68,36 +94,33 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
 
   const recomputeEarliestExpiry = () => {
     let min: number | undefined;
-    for (const expiresAt of expirations.values()) {
-      if (min === undefined || expiresAt < min) min = expiresAt;
+    for (const entry of expirations.values()) {
+      if (min === undefined || entry.expiresAt < min) min = entry.expiresAt;
     }
     earliestExpiry = min;
   };
 
-  const setExpiration = (id: string, deliveredAt: string | undefined): boolean => {
+  const setExpiration = (id: string, retention: SettledRetention | undefined): boolean => {
     const previous = expirations.get(id);
-    if (deliveredAt === undefined) {
+    if (previous?.foregroundLog) foregroundExpirationCount -= 1;
+    if (retention === undefined) {
       if (previous !== undefined) {
         expirations.delete(id);
-        if (previous === earliestExpiry) recomputeEarliestExpiry();
+        if (previous.expiresAt === earliestExpiry) recomputeEarliestExpiry();
       }
       return false;
     }
-    const deliveredMs = Date.parse(deliveredAt);
-    if (!Number.isFinite(deliveredMs)) {
-      if (previous !== undefined) {
-        expirations.delete(id);
-        if (previous === earliestExpiry) recomputeEarliestExpiry();
-      }
-      return false;
-    }
-    const expiresAt = deliveredMs + DELIVERED_RETENTION_MS;
-    expirations.set(id, expiresAt);
-    if (earliestExpiry === undefined || expiresAt < earliestExpiry) {
-      earliestExpiry = expiresAt;
+    expirations.set(id, retention);
+    if (retention.foregroundLog) foregroundExpirationCount += 1;
+    if (earliestExpiry === undefined || retention.expiresAt < earliestExpiry) {
+      earliestExpiry = retention.expiresAt;
       return true;
     }
-    if (previous === earliestExpiry && expiresAt > previous) {
+    if (
+      previous !== undefined &&
+      previous.expiresAt === earliestExpiry &&
+      retention.expiresAt > previous.expiresAt
+    ) {
       recomputeEarliestExpiry();
     }
     return false;
@@ -145,8 +168,11 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
     if (record.foregroundLog) {
       removeHistory(record.id);
       deletePending(record.id);
-      const earliestExpiryMovedEarlier = setExpiration(record.id, record.deliveredAt);
-      return { earliestExpiryMovedEarlier };
+      const earliestExpiryMovedEarlier = setExpiration(record.id, settledRetention(record));
+      return {
+        earliestExpiryMovedEarlier,
+        overflowed: foregroundExpirationCount > maxRetainedDelivered,
+      };
     }
 
     const previous = recordsById.get(record.id);
@@ -185,12 +211,15 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
       threadEntries.set(record.id, task);
       syncThreadPending(record.threadId);
       setExpiration(record.id, undefined);
-      return { earliestExpiryMovedEarlier: false };
+      return { earliestExpiryMovedEarlier: false, overflowed: false };
     }
 
     deletePending(record.id);
-    const earliestExpiryMovedEarlier = setExpiration(record.id, record.deliveredAt);
-    return { earliestExpiryMovedEarlier };
+    const earliestExpiryMovedEarlier = setExpiration(record.id, settledRetention(record));
+    return {
+      earliestExpiryMovedEarlier,
+      overflowed: expirations.size - foregroundExpirationCount > maxRetainedDelivered,
+    };
   };
 
   const markUnreadable = (id: string) => {
@@ -206,18 +235,40 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
       deletePending(id);
       const previous = expirations.get(id);
       if (previous !== undefined) {
+        if (previous.foregroundLog) foregroundExpirationCount -= 1;
         expirations.delete(id);
-        if (previous === earliestExpiry) needsRecompute = true;
+        if (previous.expiresAt === earliestExpiry) needsRecompute = true;
       }
     }
     if (needsRecompute) recomputeEarliestExpiry();
   };
 
   const collectExpired = (nowMs: number): Array<string> => {
-    if (earliestExpiry === undefined || nowMs < earliestExpiry) return [];
+    const hasTimeExpired = earliestExpiry !== undefined && nowMs >= earliestExpiry;
+    const hasForegroundOverflow = foregroundExpirationCount > maxRetainedDelivered;
+    const hasBackgroundOverflow =
+      expirations.size - foregroundExpirationCount > maxRetainedDelivered;
+    if (!hasTimeExpired && !hasForegroundOverflow && !hasBackgroundOverflow) return [];
     const expiredIds: Array<string> = [];
-    for (const [id, expiresAt] of expirations) {
-      if (expiresAt <= nowMs) expiredIds.push(id);
+    const retainedForeground: Array<readonly [string, number]> = [];
+    const retainedBackground: Array<readonly [string, number]> = [];
+    for (const [id, entry] of expirations) {
+      if (entry.expiresAt <= nowMs) {
+        expiredIds.push(id);
+      } else if (entry.foregroundLog) {
+        if (hasForegroundOverflow) retainedForeground.push([id, entry.settledAt]);
+      } else if (hasBackgroundOverflow) {
+        retainedBackground.push([id, entry.settledAt]);
+      }
+    }
+    for (const retained of [retainedForeground, retainedBackground]) {
+      const overflowCount = retained.length - maxRetainedDelivered;
+      if (overflowCount > 0) {
+        retained.sort((left, right) => left[1] - right[1]);
+        for (let i = 0; i < overflowCount; i += 1) {
+          expiredIds.push(retained[i]![0]);
+        }
+      }
     }
     return expiredIds;
   };
@@ -249,6 +300,7 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
 
   return {
     isKnown: (id) => recordsById.has(id) || expirations.has(id) || pending.has(id),
+    hasRecord: (id) => recordsById.has(id) || expirations.has(id),
     hasExpiration: (id) => expirations.has(id),
     getRecord: (id) => recordsById.get(id),
     getPending: (id) => pending.get(id),

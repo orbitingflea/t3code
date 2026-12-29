@@ -487,6 +487,38 @@ it.effect(
             5,
           );
         }).pipe(Effect.provide(makeReactorTestLayer(dir, threads.layer)));
+
+        const burstThreadId = ThreadId.make("thread-recover-burst");
+        const burstThreads = makeFakeThreads(
+          new Map([[burstThreadId, makeThreadShell(burstThreadId)]]),
+        );
+        burstThreads.setFailRecover(true);
+        yield* withTempDir((burstDir) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < 5; i += 1) {
+              yield* seedJobOnDisk({
+                record: {
+                  id: `job_burst_${i}`,
+                  threadId: burstThreadId,
+                  command: `echo burst ${i}`,
+                  cwd: burstDir,
+                  startedAt: "2026-12-12T20:00:00.000Z",
+                },
+                exitFile: "0\n",
+              });
+            }
+            const burstReactor = yield* BackgroundJobReactor;
+            yield* burstReactor.sweep;
+            expect(burstThreads.dispatched).toHaveLength(5);
+            expect(burstThreads.recoverAttempts).toEqual([burstThreadId]);
+            expect(burstThreads.settled).toEqual([]);
+
+            burstThreads.setFailRecover(false);
+            yield* burstReactor.sweep;
+            expect(burstThreads.recoverAttempts).toEqual([burstThreadId, burstThreadId]);
+            expect(burstThreads.settled).toEqual([burstThreadId]);
+          }).pipe(Effect.provide(makeReactorTestLayer(burstDir, burstThreads.layer))),
+        );
       }),
     ),
 );
@@ -536,10 +568,11 @@ it.effect("avoids 2s polling when idle and prunes expired jobs without rereading
           inspectPending: () =>
             Effect.sync(() => {
               inspectCount += 1;
-            }).pipe(
-              Effect.andThen(svc.inspectPending()),
-              Effect.tap(() => Effect.sync(() => Deferred.doneUnsafe(sweepDone, Exit.void))),
-            ),
+            }).pipe(Effect.andThen(svc.inspectPending())),
+          nextSweepDelayMs: (hasRetryableWork) =>
+            svc
+              .nextSweepDelayMs(hasRetryableWork)
+              .pipe(Effect.tap(() => Effect.sync(() => Deferred.doneUnsafe(sweepDone, Exit.void)))),
         })),
         Layer.provideMerge(serviceLayer),
         Layer.provide(threads.layer),
@@ -573,8 +606,22 @@ it.effect("avoids 2s polling when idle and prunes expired jobs without rereading
         expect(reads.filter((entry) => entry.endsWith("job.json"))).toEqual([]);
         expect(yield* fs.exists(paths.dir)).toBe(false);
 
-        yield* TestClock.adjust("3 hours");
-        expect(inspectCount).toBe(2);
+        yield* seedJobOnDisk({
+          record: {
+            id: "job_restored_while_idle",
+            threadId,
+            command: "echo restored",
+            cwd: dir,
+            startedAt: deliveredIso,
+          },
+          exitFile: "0\n",
+        });
+        yield* TestClock.adjust("1 hour");
+        yield* waitSweep();
+        expect(inspectCount).toBe(3);
+        expect(threads.dispatched.map((message) => message.commandId)).toEqual([
+          "background-job:wake:job_restored_while_idle",
+        ]);
       }).pipe(Effect.provide(instrumentedLayer));
     }),
   ),
