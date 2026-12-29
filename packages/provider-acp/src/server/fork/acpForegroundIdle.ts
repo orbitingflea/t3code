@@ -406,6 +406,10 @@ export interface AcpForegroundIdleController<Turn extends AcpForegroundIdleTurnV
   >;
   /** Drops what the agent sent on its own, unless a released prompt still owns it. */
   readonly abandonRefusedTurnStart: (sessionId: string) => Effect.Effect<void>;
+  readonly beginRuntimeTeardown: (
+    scope: Scope.Closeable | undefined,
+    runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
+  ) => Effect.Effect<{ readonly handledScope: boolean; readonly needsFinish: boolean }>;
   readonly handleRollback: (sessionId: string | null) => Effect.Effect<void>;
   readonly handleSessionFinalizer: () => Effect.Effect<boolean>;
 }
@@ -1570,6 +1574,29 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           yield* host.cancelPendingRuntimeRequests();
         }),
       ),
+
+    beginRuntimeTeardown: Effect.fnUntraced(function* (scope, runtime) {
+      compactionWakeReleaseOfferSessionId = null;
+      const current = readWireState();
+      if (current._tag === "Idle") {
+        return { handledScope: false, needsFinish: false };
+      }
+      if (current._tag === "Open") {
+        const slot = current.slot;
+        slot.superseded = true;
+        yield* cancelSlotWatchdog(slot);
+        wireState = {
+          _tag: "Stopping",
+          slot,
+          targetScope: scope,
+          targetRuntime: runtime,
+          needsPostContainAbort: false,
+          inFlight: null,
+        };
+        return { handledScope: true, needsFinish: true };
+      }
+      return { handledScope: scope === current.targetScope, needsFinish: true };
+    }),
 
     handleRollback: Effect.fnUntraced(function* (sessionId) {
       if (sessionId !== null) {

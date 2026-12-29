@@ -37,6 +37,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import { T3BashUnavailableError } from "../../fork/backgroundJobs/BashAccess.ts";
 import { makeTurnInput as makeBaseTurnInput } from "../../orchestration-v2/Adapters/AcpAdapter.testkit.ts";
 import { makeStubAcpSessionRuntime } from "./antigravityForegroundIdle.testkit.ts";
 import {
@@ -621,6 +622,83 @@ describe("ACP foreground-idle early release", () => {
         assert.strictEqual(term3.threadDisposition, "broken");
         assert.strictEqual(term3.promptDropped, true);
         assert.strictEqual(h2.prompts.length, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "contains and clears Open prompt slot when refused turn tears down runtime, retrying failed containment before restart",
+    () =>
+      Effect.gen(function* () {
+        let refuseReady = false;
+        let failContain = true;
+        const h = makeHarness({
+          containAfterClose: () =>
+            failContain
+              ? Effect.fail(
+                  new EffectAcpErrors.AcpTransportError({
+                    detail: "containment timed out",
+                    cause: undefined,
+                  }),
+                )
+              : Effect.void,
+          onTurnRuntimeReady: () =>
+            refuseReady
+              ? Effect.fail(
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: DRIVER,
+                    detail: "T3 Bash is unavailable. No command started.",
+                    cause: new T3BashUnavailableError(),
+                  }),
+                )
+              : Effect.void,
+        });
+        const { session, thread, eventQueue, releaseEarly } = yield* h.open();
+
+        yield* releaseEarly(
+          1,
+          "start",
+          { toolCallId: "wf-1", kind: "other", title: "Run run_workflow" },
+          "Workflow running.",
+        );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        refuseReady = true;
+        const clearedEventFiber = yield* Effect.forkChild(
+          Effect.gen(function* () {
+            while (true) {
+              const event = yield* Queue.take(eventQueue);
+              if (event.type === "provider_thread.updated") {
+                return event;
+              }
+            }
+          }),
+        );
+        const p2Exit = yield* Effect.exit(session.startTurn(h.makeTurnInput(thread, 2, "p2")));
+        assert.isTrue(Exit.isFailure(p2Exit));
+        assert.strictEqual(h.getCounts().containCount, 1);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+
+        const clearedEvent = yield* Fiber.join(clearedEventFiber);
+        assert.deepEqual(clearedEvent.providerThread.pendingBackgroundTasks, []);
+
+        yield* Deferred.fail(
+          h.prompts[0]!,
+          new EffectAcpErrors.AcpTransportError({
+            detail: "discarded runtime closed",
+            cause: undefined,
+          }),
+        );
+        yield* TestClock.adjust("16 minutes");
+
+        failContain = false;
+        refuseReady = false;
+        const term3Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
+        yield* session.startTurn(h.makeTurnInput(thread, 3, "", { continuation: true }));
+        const term3 = yield* Fiber.join(term3Fiber);
+        assert.strictEqual(term3.status, "completed");
+        assert.strictEqual(h.getCounts().containCount, 2);
+        assert.strictEqual(h.getCounts().runtimeSpawnCount, 2);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );
 
