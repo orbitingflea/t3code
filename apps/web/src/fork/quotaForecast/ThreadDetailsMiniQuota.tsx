@@ -15,6 +15,8 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   antigravityWindowGroup,
+  collectLimitAccounts,
+  collectLimitPools,
   filterAntigravityHubAccount,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -44,7 +46,7 @@ import {
 } from "./quotaForecastPreferences";
 import {
   requestUsageLimitProviderFocus,
-  useQuotaForecastHistory,
+  useQuotaForecastHistories,
   useQuotaGlobalResets,
 } from "./quotaForecastState";
 
@@ -133,9 +135,15 @@ export function ThreadDetailsMiniQuota({
     ? new Map([[environmentId, currentPresentation]])
     : presentations;
 
+  const pool = target
+    ? collectLimitPools(collectLimitAccounts(scopedPresentations), nowMs).find(
+        (item) => item.driver === target.driver,
+      )
+    : undefined;
   const query = target
     ? selectProviderLimitsQuery({
         presentations: scopedPresentations,
+        pool,
         providerId: target.providerId,
         preferences,
         expanded: false,
@@ -143,8 +151,8 @@ export function ThreadDetailsMiniQuota({
         nowMs,
       })
     : null;
-  const history = useQuotaForecastHistory(
-    query?.environmentId ?? null,
+  const histories = useQuotaForecastHistories(
+    query?.environmentIds ?? [],
     query?.historyInput ?? { lookbackSeconds: 172_800, stepSeconds: 1_800 },
   );
   const resetsEnvIds = connectedServerEnvironments(scopedPresentations);
@@ -156,16 +164,12 @@ export function ThreadDetailsMiniQuota({
       (target.providerId === "claude" || target.providerId === "codex"),
   );
 
-  if (!target) return null;
+  if (!target || !query) return null;
 
   const panel = buildProviderLimitsPanelView({
     presentations: scopedPresentations,
-    providerId: target.providerId,
-    preferences,
-    expanded: false,
-    familyOverride: target.family,
-    history: history.data,
-    historyError: history.error,
+    query,
+    histories,
     globalResets: predictions,
     nowMs,
   });

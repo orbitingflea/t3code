@@ -6,6 +6,7 @@ import {
   QUOTA_FORECAST_WS_METHODS,
   type QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,6 +16,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../../connection/registry.ts";
+import { errorDisplayMessage } from "../../errors/translatable.ts";
 import { request } from "../../rpc/client.ts";
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { persistQuery, type QueryPersistence } from "../../state/queryPersistence.ts";
@@ -32,6 +34,12 @@ const HISTORY_LIMIT = 2_000;
 export interface QuotaForecastHistoryQueryKey {
   readonly lookbackSeconds: number;
   readonly stepSeconds: number;
+}
+
+export interface QuotaForecastHistoryEntry {
+  readonly environmentId: EnvironmentId;
+  readonly data: GetQuotaForecastHistoryResult | null;
+  readonly error: string | null;
 }
 
 export interface QuotaForecastBudgetEntry {
@@ -107,6 +115,33 @@ export function createQuotaForecastQueries<R, ER>(
       .map(([id, s]) => JSON.stringify([id, s.url]));
     return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
   };
+
+  const historiesForKeyAtom = Atom.family((key: string) => {
+    const parsed = JSON.parse(key) as {
+      readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      readonly input: QuotaForecastHistoryQueryKey;
+    };
+    return Atom.make((get): ReadonlyArray<QuotaForecastHistoryEntry> => {
+      const presentations = get(presentationsAtom);
+      return parsed.environmentIds.map((environmentId) => {
+        const result = get(historyAtom(presentations, environmentId, parsed.input));
+        return {
+          environmentId,
+          data: AsyncResult.getOrElse(result, () => null),
+          error:
+            result._tag === "Failure"
+              ? (errorDisplayMessage(Cause.squash(result.cause)) ??
+                "The environment request failed.")
+              : null,
+        };
+      });
+    }).pipe(Atom.withLabel(`quota-forecast:histories:${key}`));
+  });
+
+  const historiesAtom = (
+    environmentIds: ReadonlyArray<EnvironmentId>,
+    input: QuotaForecastHistoryQueryKey,
+  ) => historiesForKeyAtom(JSON.stringify({ environmentIds, input }));
 
   const refreshHistoryAtom = Atom.fnSync(
     (
@@ -197,8 +232,11 @@ export function createQuotaForecastQueries<R, ER>(
     },
   );
 
-  const refreshBudgets = (registry: AtomRegistry.AtomRegistry) => {
-    registry.set(refreshBudgetsAtom, null);
+  const refreshBudgets = (
+    registry: AtomRegistry.AtomRegistry,
+    selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  ) => {
+    registry.set(refreshBudgetsAtom, selectedEnvironmentIds);
   };
 
   const environmentGlobalResetsAtom = createEnvironmentQueryAtomFamily(runtime, {
@@ -236,6 +274,7 @@ export function createQuotaForecastQueries<R, ER>(
 
   return {
     historyAtom,
+    historiesAtom,
     refreshHistory,
     refreshHistoryAtom,
     environmentBudgetsAtom,
