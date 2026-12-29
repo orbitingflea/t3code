@@ -92,7 +92,6 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
-import { FORECAST_TAB, QuotaForecastTab } from "../../fork/quotaForecast/QuotaForecastTab";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -214,8 +213,7 @@ export function UsagePage() {
     ),
   }));
   const metric = preferences.metric;
-  const showingForecast = metric === FORECAST_TAB.value;
-  const showingLimits = metric === "limits" || showingForecast;
+  const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -275,7 +273,7 @@ export function UsagePage() {
     });
   };
   const selectMetric = (nextMetric: string | null | undefined) => {
-    if (nextMetric !== FORECAST_TAB.value && !isUsageMetric(nextMetric)) return;
+    if (!isUsageMetric(nextMetric)) return;
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
@@ -404,12 +402,12 @@ export function UsagePage() {
   const topbarContent = (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
       <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
-        <WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbItem className="sr-only @xl/usage-header:not-sr-only @xl/usage-header:flex">
           <h1>
             <T>Usage</T>
           </h1>
         </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
+        <WorkspaceBreadcrumbSeparator className="hidden @xl/usage-header:flex" />
         <WorkspaceBreadcrumbItem className="min-w-10 shrink">
           <UsageEnvironmentFilter
             environments={environments}
@@ -468,7 +466,6 @@ export function UsagePage() {
               {m(option.label)}
             </Toggle>
           ))}
-          <Toggle value={FORECAST_TAB.value}>{FORECAST_TAB.label}</Toggle>
         </ToggleGroup>
         <Button
           onClick={refreshWindow}
@@ -512,9 +509,7 @@ export function UsagePage() {
             variant="ghost"
             className="w-auto min-w-0"
           >
-            <SelectValue>
-              {metricOptionLabel ? m(metricOptionLabel) : FORECAST_TAB.label}
-            </SelectValue>
+            <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {METRIC_OPTIONS.map((option) => (
@@ -522,7 +517,6 @@ export function UsagePage() {
                 {m(option.label)}
               </SelectItem>
             ))}
-            <SelectItem value={FORECAST_TAB.value}>{FORECAST_TAB.label}</SelectItem>
           </SelectPopup>
         </Select>
         <Button
@@ -561,12 +555,6 @@ export function UsagePage() {
                     ? gt`Select an environment to see limits.`
                     : gt`Select an environment to see usage.`}
               </p>
-            ) : showingForecast ? (
-              <QuotaForecastTab
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                now={limitsNow}
-                refreshRef={forecastRefreshRef}
-              />
             ) : showingLimits ? (
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}

@@ -449,8 +449,9 @@ function buildPoolForecastView(input: {
 function buildBudgetForecastView(
   budget: QuotaForecastBudgetSnapshot,
   nowMs: number,
+  prebuilt?: ReturnType<typeof buildBudgetForecastSeries>,
 ): QuotaForecastView | null {
-  const result = buildBudgetForecastSeries(budget, nowMs);
+  const result = prebuilt ?? buildBudgetForecastSeries(budget, nowMs);
   if (result.accounts.length === 0) return null;
   const { series, nextRefill, totalRemaining, totalReserve } = result;
   const { firstDepletionAtMs } = series;
@@ -883,6 +884,80 @@ export function buildProviderLimitsPanelView(input: {
           ? `Using ${series.drainRatePctPerHour.toFixed(1)}% per hour · ${series.accountCount} ${series.accountCount === 1 ? "account" : "accounts"}`
           : `${series.accountCount} ${series.accountCount === 1 ? "account" : "accounts"}`,
     secondaryAlert,
+    view,
+  };
+}
+
+export interface BudgetLimitsPanelView {
+  readonly key: string;
+  readonly label: string;
+  readonly periodLabel: string | null;
+  readonly headlineValue: string;
+  readonly headlineUnit: string;
+  readonly reserveSummary: string;
+  readonly takeaway: string;
+  readonly takeawayTone: ForecastTone;
+  readonly nextResetText: string | null;
+  readonly staleUpdatedText: string | null;
+  readonly burnSummary: string;
+  readonly error: string | null;
+  readonly view: QuotaForecastView | null;
+}
+
+export function buildBudgetLimitsPanelView(
+  presentations: Presentations,
+  entry: QuotaForecastBudgetEntry,
+  duplicateLabels: ReadonlySet<string>,
+  nowMs: number,
+): BudgetLimitsPanelView {
+  const { budget } = entry;
+  const envLabel = presentations.get(entry.environmentId)?.entry.target.label;
+  const label =
+    duplicateLabels.has(budget.label) && envLabel ? `${budget.label} · ${envLabel}` : budget.label;
+  const result = buildBudgetForecastSeries(budget, nowMs);
+  const view = buildBudgetForecastView(budget, nowMs, result);
+  const money = (value: number) => formatBudgetAmount(value, result.currency);
+  const { series, nextRefill, totalRemaining, totalReserve, totalUsable } = result;
+  const dep = series.firstDepletionAtMs;
+  const resetsMonthly = budget.refills === undefined;
+  const endDate = formatForecastDate(series.endMs);
+  const takeaway =
+    dep === null
+      ? nextRefill?.atMs === series.endMs && resetsMonthly
+        ? `Lasts until ${endDate} reset`
+        : `Lasts until ${endDate}`
+      : dep <= nowMs
+        ? totalReserve > 0
+          ? "At reserve now"
+          : "Empty now"
+        : `${totalReserve > 0 ? "Hits reserve" : "Empty"} ${formatForecastDate(dep)}`;
+  const lastSampleTs = series.historyPoints.at(-1)?.tsMs;
+  const staleUpdatedText =
+    lastSampleTs !== undefined && nowMs - lastSampleTs > 6 * 3_600_000
+      ? `Updated ${formatForecastDate(lastSampleTs)}`
+      : null;
+  return {
+    key: budgetKey(entry),
+    label,
+    periodLabel: budget.periodLabel ?? null,
+    headlineValue: money(totalReserve > 0 ? totalUsable : totalRemaining),
+    headlineUnit: totalReserve > 0 ? "usable" : "left",
+    reserveSummary:
+      totalReserve > 0
+        ? `${money(totalRemaining)} balance · ${money(totalReserve)} reserve`
+        : `of ${money(result.totalCap)} cap`,
+    takeaway,
+    takeawayTone: dep === null ? "muted" : "danger",
+    nextResetText:
+      nextRefill && nextRefill.atMs > nowMs
+        ? `Resets in ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
+        : null,
+    staleUpdatedText,
+    burnSummary:
+      result.burnRatePerDay >= 0.05
+        ? `${money(result.burnRatePerDay)}/d · ${result.burnRateWindowLabel}`
+        : `Idle · ${result.burnRateWindowLabel}`,
+    error: budget.error ?? null,
     view,
   };
 }

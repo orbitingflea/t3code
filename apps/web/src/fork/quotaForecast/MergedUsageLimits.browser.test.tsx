@@ -1,0 +1,354 @@
+import { RegistryContext } from "@effect/atom-react";
+import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GetQuotaForecastBudgetsResult,
+  GetQuotaForecastHistoryResult,
+  GetQuotaGlobalResetsResult,
+} from "@t3tools/contracts/fork/quotaForecast";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { describe, expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { environmentPresentations } from "../../state/presentation";
+import { environmentSession } from "../../state/session";
+import { MergedUsageLimits } from "./MergedUsageLimits";
+import {
+  quotaForecastBudgetsAtom,
+  quotaForecastHistoryAtom,
+  quotaGlobalResetsAtom,
+} from "./quotaForecastState";
+
+const ENV_ID = EnvironmentId.make("env-1");
+const NOW_MS = Date.parse("2030-06-15T12:00:00.000Z");
+const CHECKED_AT = "2030-06-15T11:59:00.000Z";
+const SEVEN_DAY_QUERY = { lookbackSeconds: 172_800, stepSeconds: 1_800 } as const;
+
+function visitGuestPage(): Disposable {
+  const previous = `${window.location.pathname}${window.location.search}`;
+  window.history.replaceState(window.history.state, "", "/guest?share=test");
+  return {
+    [Symbol.dispose]: () => window.history.replaceState(window.history.state, "", previous),
+  };
+}
+
+function makeProvider(
+  driver: "claudeAgent" | "codex" | "antigravity",
+  windows: ServerProviderUsageLimits["windows"],
+): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: {
+      status: "authenticated",
+      type: "subscription",
+      label: "Pro",
+      email: `${driver}@example.com`,
+    },
+    checkedAt: CHECKED_AT,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: { checkedAt: CHECKED_AT, windows },
+  };
+}
+
+function makePresentations(providers: ReadonlyArray<ServerProvider>) {
+  return new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+    [
+      ENV_ID,
+      {
+        entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
+        connection: { phase: "connected" },
+        serverConfig: {
+          providers,
+          usageLimitSources: [
+            {
+              id: UsageLimitSourceId.make("pool-1"),
+              kind: "pool",
+              label: "Pool",
+              checkedAt: CHECKED_AT,
+              accounts: [],
+            },
+          ],
+          settings: { usageLimitSources: {} },
+        },
+        refusedRouteIds: [],
+      } as unknown as EnvironmentPresentationWithProviders,
+    ],
+  ]);
+}
+
+function makeRegistry(
+  presentations: ReturnType<typeof makePresentations>,
+  options: {
+    readonly history: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
+    readonly budgets: AsyncResult.AsyncResult<GetQuotaForecastBudgetsResult, unknown>;
+    readonly globalResets?: AsyncResult.AsyncResult<GetQuotaGlobalResetsResult, unknown>;
+  },
+) {
+  const initialValues = [
+    Atom.initialValue(environmentPresentations.presentationsWithProvidersAtom, presentations),
+    Atom.initialValue(
+      quotaForecastHistoryAtom(presentations, ENV_ID, SEVEN_DAY_QUERY),
+      options.history,
+    ),
+    Atom.initialValue(
+      quotaForecastBudgetsAtom({ environmentId: ENV_ID, input: ENV_ID }),
+      options.budgets,
+    ),
+    Atom.initialValue(
+      environmentSession.sessionStateAtom(ENV_ID),
+      AsyncResult.success({
+        authenticated: true,
+        scopes: ["diagnostics:read"],
+      }) as never,
+    ),
+    ...(options.globalResets !== undefined
+      ? [Atom.initialValue(quotaGlobalResetsAtom(ENV_ID), options.globalResets)]
+      : []),
+  ];
+  const registry = AtomRegistry.make({
+    initialValues,
+    scheduleTask: (task) => {
+      let active = true;
+      queueMicrotask(() => {
+        if (active) task();
+      });
+      return () => {
+        active = false;
+      };
+    },
+  });
+  registry.mount(environmentPresentations.presentationsWithProvidersAtom);
+  registry.mount(environmentSession.sessionStateAtom(ENV_ID));
+  return registry;
+}
+
+describe("MergedUsageLimits", () => {
+  it("stacks Claude, Codex, Antigravity, and monthly cloud budgets with per-provider Details and official reset overlay", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const presentations = makePresentations([
+      makeProvider("claudeAgent", [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          usedPercent: 30,
+          resetsAt: "2030-06-15T15:00:00.000Z",
+        },
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 40,
+          resetsAt: "2030-06-18T12:00:00.000Z",
+        },
+      ]),
+      makeProvider("codex", [
+        {
+          id: "secondary",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 50,
+          resetsAt: "2030-06-19T12:00:00.000Z",
+        },
+      ]),
+      makeProvider("antigravity", [
+        {
+          id: "gemini-weekly",
+          kind: "weekly",
+          label: "Gemini · Weekly",
+          usedPercent: 20,
+          resetsAt: "2030-06-18T12:00:00.000Z",
+        },
+        {
+          id: "3p-weekly",
+          kind: "weekly",
+          label: "Claude & GPT · Weekly",
+          usedPercent: 60,
+          resetsAt: "2030-06-18T12:00:00.000Z",
+        },
+      ]),
+    ]);
+
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry(presentations, {
+        history: AsyncResult.success({
+          now: NOW_MS / 1000,
+          sources: [
+            {
+              sourceId: UsageLimitSourceId.make("pool-1"),
+              label: "Pool",
+              truncated: false,
+              points: [
+                {
+                  ts: (NOW_MS - 3_600_000) / 1000,
+                  accounts: [
+                    {
+                      id: "c1",
+                      provider: "claude",
+                      health: "healthy",
+                      disabled: false,
+                      windows: { sevenDay: { usedFraction: 0.35 } },
+                      families: {},
+                    },
+                    {
+                      id: "x1",
+                      provider: "codex",
+                      health: "healthy",
+                      disabled: false,
+                      windows: { sevenDay: { usedFraction: 0.45 } },
+                      families: {},
+                    },
+                  ],
+                },
+                {
+                  ts: NOW_MS / 1000,
+                  accounts: [
+                    {
+                      id: "c1",
+                      provider: "claude",
+                      health: "healthy",
+                      disabled: false,
+                      windows: { sevenDay: { usedFraction: 0.4 } },
+                      families: {},
+                    },
+                    {
+                      id: "x1",
+                      provider: "codex",
+                      health: "healthy",
+                      disabled: false,
+                      windows: { sevenDay: { usedFraction: 0.5 } },
+                      families: {},
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        budgets: AsyncResult.success({
+          now: NOW_MS / 1000,
+          budgets: [
+            {
+              id: "gcp",
+              label: "GCP",
+              currency: "USD",
+              periodLabel: "2030-06 (PT)",
+              periodStartAt: "2030-06-01T07:00:00Z",
+              periodEndAt: "2030-07-01T07:00:00Z",
+              checkedAt: CHECKED_AT,
+              billingEnabled: true,
+              accounts: [
+                { id: "g1", label: "GCP Main", active: true, spent: 24, cap: 130, reserve: 30 },
+              ],
+              points: [{ ts: NOW_MS / 1000, spent: 24 }],
+            },
+          ],
+        }),
+        globalResets: AsyncResult.success({
+          now: NOW_MS / 1000,
+          predictions: [
+            {
+              provider: "codex",
+              kind: "scheduled",
+              predictedAt: "2030-06-17T08:00:00.000Z",
+              resetType: "regular",
+              sourceUrl: "https://example.com/reset",
+              trackerName: "codex-resets.com",
+              trackerUrl: "https://codex-resets.com/",
+            },
+          ],
+        }),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <MergedUsageLimits presentations={presentations} now={NOW_MS} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+
+    await expect.element(screen.getByRole("heading", { name: "Claude" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Codex" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Antigravity" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "GCP" })).toBeVisible();
+    await expect.element(screen.getByText("$76").first()).toBeVisible();
+    await expect.element(screen.getByText(/Official reset/)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Source" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Details" }).nth(2).click();
+    await expect.element(screen.getByRole("button", { name: "Claude & GPT" })).toBeVisible();
+    await page.getByRole("button", { name: "Claude & GPT" }).click();
+    await expect.element(screen.getByText("Additional limits")).toBeVisible();
+  });
+
+  it("shows loading skeletons while history is pending and surfaces budget errors without accounts", async () => {
+    using _guest = visitGuestPage();
+    window.localStorage.clear();
+    const presentations = makePresentations([
+      makeProvider("claudeAgent", [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 30,
+          resetsAt: "2030-06-18T12:00:00.000Z",
+        },
+      ]),
+    ]);
+    using stack = new DisposableStack();
+    const registry = stack.adopt(
+      makeRegistry(presentations, {
+        history: AsyncResult.initial(true),
+        budgets: AsyncResult.success({
+          now: NOW_MS / 1000,
+          budgets: [
+            {
+              id: "gcp",
+              label: "GCP",
+              currency: "USD",
+              periodLabel: "2030-06 (PT)",
+              periodStartAt: "2030-06-01T07:00:00Z",
+              periodEndAt: "2030-07-01T07:00:00Z",
+              checkedAt: CHECKED_AT,
+              billingEnabled: true,
+              accounts: [],
+              points: [],
+              error: "Billing script timed out",
+            },
+          ],
+        }),
+      }),
+      (value) => value.dispose(),
+    );
+
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <MergedUsageLimits presentations={presentations} now={NOW_MS} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+
+    await expect
+      .element(screen.getByRole("status", { name: "Loading Claude quota forecast" }))
+      .toBeInTheDocument();
+    await expect.element(screen.getByText("Billing script timed out")).toBeVisible();
+  });
+});
