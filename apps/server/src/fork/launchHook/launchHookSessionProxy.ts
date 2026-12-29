@@ -1473,7 +1473,11 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
 
             yield* tearDownCurrentInner(releaseReason);
 
-            if (closed || turn.userInterruptRequested) {
+            if (
+              closed ||
+              turn.userInterruptRequested ||
+              (yield* Deferred.isDone(initialPhase.abort))
+            ) {
               yield* finishWithTerminalAndStop({ status: "interrupted" });
               return false;
             }
@@ -1488,7 +1492,12 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
                 runtimePolicy: turn.turnInput.runtimePolicy,
               }),
             );
-            if (opened === ABORTED || closed || turn.userInterruptRequested) {
+            if (
+              opened === ABORTED ||
+              closed ||
+              turn.userInterruptRequested ||
+              (yield* Deferred.isDone(initialPhase.abort))
+            ) {
               if (opened !== ABORTED && Exit.isSuccess(opened)) {
                 yield* closeScope(opened.value.innerScope, "manual_shutdown");
               }
@@ -1619,7 +1628,12 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
             );
             const polledStep4 = yield* Deferred.poll(step4.signal);
             const step4Outcome = Option.isSome(polledStep4) ? yield* polledStep4.value : undefined;
-            if (continued === ABORTED || closed || turn.userInterruptRequested) {
+            if (
+              continued === ABORTED ||
+              closed ||
+              turn.userInterruptRequested ||
+              (yield* Deferred.isDone(initialPhase.abort))
+            ) {
               if (step4Outcome?._tag === "usage_limit") {
                 yield* options.launchHook.reportFailure(
                   options.providerSessionId,
@@ -1847,7 +1861,14 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
       options.launchHook.observeProviderThread(options.providerSessionId, providerThread).pipe(
         Effect.andThen(start),
         Effect.tap(() => maybeArmSafepointForNewTurn(turn)),
-        Effect.onError(() => clearActiveTurn(turn)),
+        Effect.onError(() =>
+          Effect.suspend(() => {
+            if (turn.rollover._tag !== "idle") {
+              Deferred.doneUnsafe(turn.rollover.abort, Exit.void);
+            }
+            return clearActiveTurn(turn);
+          }),
+        ),
         Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(turn.startSettled, Exit.void))),
       );
 

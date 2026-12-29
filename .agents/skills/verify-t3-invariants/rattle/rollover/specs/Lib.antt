@@ -13,7 +13,7 @@ from Rattle.rollover.types use
     RolloverStoppedStreamClosed, RolloverSucceeded, RolloverTag, RotationStarted, SessionClosed, SigPending,
     SigStreamClosed, SigUsageLimit, StartRotation, Step1Interrupt, Step2Teardown, Step3Open, Step4Continue,
     Step4SignalVal, Step4UsageLimitDeferred, Suppressed, Swapping, TermCompleted, TermFailedNoAvailableAccount,
-    TermFailedOther, TermFailedUsageLimit, TermInterrupted, TerminalKind, TriggerKind, TurnStartMarked, UsageLimit,
+    TermFailedOther, TermFailedUsageLimit, TermInterrupted, TerminalKind, TriggerKind, TurnStartFailed, TurnStartMarked, UsageLimit,
     UserInterrupt, UserInterruptRecorded
 
 abbrev pub is_swapping : RolloverTag → Bool
@@ -88,7 +88,7 @@ WellFormed s =
     × ((g : ℕ) → s.current_gen ≡ Some g → g ≡ s.generation)
     -- 3-4. Active-turn terminal emitted at most once (while `activeTurn !== null`).
     × (s.terminal_emitted ≡ false → s.active_turn_terminals_emitted ≡ 0)
-    × (s.terminal_emitted ≡ true → s.active_turn_terminals_emitted ≡ 1)
+    × (s.terminal_emitted ≡ true → s.active_turn_terminals_emitted ≤ 1)
     -- 5-9. Phase & stage consistency + retire-before-swap discipline.
     × (s.phase ≡ Idle
         → (s.has_step4 ≡ false)
@@ -131,10 +131,19 @@ abbrev pub EffectOf : ProxyState → Event → Reply → ProxyState → Type 0
 EffectOf s MarkTurnStartCompleted rep m =
   (s.has_active_turn ≡ false → (rep ≡ Ignored) × (m ≡ s))
     × (s.has_active_turn ≡ true → (rep ≡ TurnStartMarked) × (m.turn_start_completed ≡ true))
+EffectOf s TurnStartFailed rep m =
+  (((s.has_active_turn ≡ false) ⊎ (s.turn_start_completed ≡ true)) → (rep ≡ Ignored) × (m ≡ s))
+    × ((s.has_active_turn ≡ true) × (s.turn_start_completed ≡ false)
+        → (rep ≡ TurnStartFailed)
+            × (m.has_active_turn ≡ false)
+            × (m.phase ≡ s.phase)
+            × (m.exec_stage ≡ s.exec_stage)
+            × (m.has_step4 ≡ s.has_step4)
+            × (s.phase ≢ Idle → m.rollover_aborted ≡ true))
 EffectOf s (ObserveInnerTurnRunning gen) rep m =
   (((s.closed ≡ true) ⊎ (gen ≢ s.generation) ⊎ (s.has_active_turn ≡ false)) → (rep ≡ DroppedStale) × (m ≡ s))
     × ((s.closed ≡ false) × (gen ≡ s.generation) × (s.has_active_turn ≡ true)
-        → (rep ≡ InnerTurnObserved) × (m.has_inner_turn_id ≡ true))
+        → (rep ≡ InnerTurnObserved) × (m.has_inner_turn_id ≡ true) × (m.has_known_turn_id ≡ true))
 EffectOf s (StartRotation expected_gen _) rep m =
   -- User-stop priority & rollover budget bound: cannot start rotation if user stopped or budget full.
   (s.user_interrupt_requested ≡ true → (rep ≡ Ignored) × (m ≡ s))
@@ -171,6 +180,8 @@ EffectOf s (ForwardTurnTerminal gen kind broken has_native) rep m =
         × (s.terminal_emitted ≡ false)
         × (eligible_usage_limit s kind broken has_native ≡ true)
         → (rep ≡ RotationStarted)
+            × (m.has_active_turn ≡ true)
+            × (m.turn_start_completed ≡ s.turn_start_completed)
             × (m.phase ≡ Swapping)
             × (m.exec_stage ≡ Step2Teardown)
             × (m.from_generation ≡ gen))
@@ -328,6 +339,9 @@ EffectOf s (ExecStep2Teardown can_resume) rep m =
             × (m.current_gen ≡ None)
             × (s.generation < m.generation)
             × (m.from_generation < m.generation))
+    -- Active turn cleared before Step 2 runs (e.g. `TurnStartFailed`): stop rotation cleanly without advancing.
+    × ((s.exec_stage ≡ Step2Teardown) × (s.has_active_turn ≡ false)
+        → (rep ≡ Ignored) × (m.phase ≡ Idle) × (m.exec_stage ≡ ExecIdle))
     -- User-stop priority in Step 2: never advances to Step 3; always tears down, emits terminal, and ends stream.
     × ((s.exec_stage ≡ Step2Teardown)
         × (s.closed ≡ false)
@@ -344,7 +358,7 @@ EffectOf s (ExecStep2Teardown can_resume) rep m =
             × (m.current_gen ≡ None)
             × (m.terminal_emitted ≡ true)
             × (m.proxy_stream_ended ≡ true))
-EffectOf s (ExecStep3Open _) rep m =
+EffectOf s (ExecStep3Open open_ok) rep m =
   (rep ≢ Ignored → rollover_rank m < rollover_rank s)
     × (rep ≡ AdvancedToStep4
         → (s.current_gen ≡ None)
@@ -357,10 +371,24 @@ EffectOf s (ExecStep3Open _) rep m =
             × (m.from_generation < m.generation)
             × (m.rollover_count ≡ s.rollover_count + 1)
             × (m.rollover_count ≤ 3))
-    × ((s.exec_stage ≡ Step3Open) × (s.user_interrupt_requested ≡ true)
+    × ((s.exec_stage ≡ Step3Open) × ((s.rollover_aborted ≡ true) ⊎ (s.user_interrupt_requested ≡ true))
         → (rep ≡ RolloverAbortedInterrupted)
             × (m.phase ≡ Idle)
+            × (m.exec_stage ≡ ExecIdle)
             × (m.terminal_emitted ≡ true)
+            × (m.proxy_stream_ended ≡ true))
+    -- Failed replacement open with no known turn ID does not count a synthetic terminal (lines 491-575).
+    × ((s.exec_stage ≡ Step3Open)
+        × (s.rollover_aborted ≡ false)
+        × (s.closed ≡ false)
+        × (s.user_interrupt_requested ≡ false)
+        × (open_ok ≡ false)
+        × (s.has_known_turn_id ≡ false)
+        × (s.terminal_emitted ≡ false)
+        → (rep ≡ RolloverFailed)
+            × (m.phase ≡ Idle)
+            × (m.terminal_emitted ≡ true)
+            × (m.active_turn_terminals_emitted ≡ 0)
             × (m.proxy_stream_ended ≡ true))
 EffectOf s (ExecStep4Finish _) rep m =
   (rep ≢ Ignored → rollover_rank m < rollover_rank s)
