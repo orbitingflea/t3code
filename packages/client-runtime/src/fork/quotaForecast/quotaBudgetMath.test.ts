@@ -227,11 +227,13 @@ describe("buildBudgetForecastSeries", () => {
       [16, 90, undefined],
     ]);
 
-    // A cached snapshot keeps its refill, as its chart does, after the refill time passes.
+    // A cached snapshot keeps its refill, as its chart does, after the refill time passes,
+    // and clears pre-refill depletion once the due refill restores usable funds.
     const cached = buildBudgetForecastSeries(budget, refillMs + DAY_MS);
     expect(cached.nextRefill).toEqual(result.nextRefill);
     expect(cached.series.forecastPoints[0]?.tsMs).toBe(nowMs);
     expect(cached.series.nowMs).toBe(refillMs + DAY_MS);
+    expect(cached.series.firstDepletionAtMs).toBeNull();
 
     const noRefills = buildBudgetForecastSeries({ ...budget, refills: [] }, nowMs);
     expect(noRefills.nextRefill).toBeNull();

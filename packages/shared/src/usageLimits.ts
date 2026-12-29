@@ -791,7 +791,10 @@ const CODEX_PLAN_CAPACITY: Record<string, number> = {
 // Claude's published plan multipliers describe the session allowance only.
 const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
 
-function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
+function planCapacity(
+  account: { readonly driver: LimitAccount["driver"]; readonly plan?: string | undefined },
+  kind: ServerProviderUsageWindow["kind"],
+) {
   if (!account.plan) return undefined;
   if (account.driver === "codex" && (kind === "session" || kind === "weekly")) {
     return CODEX_PLAN_CAPACITY[account.plan];
@@ -865,6 +868,31 @@ function compensatedSum(values: readonly number[]): number {
   return sum + correction;
 }
 
+export function resolvePoolWindowWeights(
+  accounts: ReadonlyArray<{
+    readonly driver: LimitAccount["driver"];
+    readonly plan?: string | undefined;
+    readonly quotaWeights?: UsageLimitQuotaWeights | undefined;
+  }>,
+  kind: ServerProviderUsageWindow["kind"],
+): ReadonlyArray<number> {
+  const explicit = accounts.map((account) =>
+    kind === "session"
+      ? account.quotaWeights?.fiveHour
+      : kind === "weekly"
+        ? account.quotaWeights?.sevenDay
+        : undefined,
+  );
+  const hasExplicit = explicit.some((w) => typeof w === "number" && Number.isFinite(w) && w > 0);
+  // One unknown plan makes the pool incomparable by plan, so every member then counts once.
+  const capacities = accounts.map((account) => planCapacity(account, kind));
+  return hasExplicit
+    ? explicit.map((w) => (typeof w === "number" && Number.isFinite(w) && w > 0 ? w : 1))
+    : capacities.every((capacity) => capacity !== undefined)
+      ? capacities
+      : accounts.map(() => 1);
+}
+
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
   const byKey = new Map<string, Array<Omit<LimitPoolMember, "weight">>>();
   for (const account of accounts) {
@@ -883,21 +911,10 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   const pools = [...byKey].map(([key, rawMembers]): LimitPoolWindow => {
     const first = rawMembers[0]!.window;
     const id = rawMembers[0]!.account.driver === "codex" ? key : first.id;
-    const explicit = rawMembers.map((m) =>
-      first.kind === "session"
-        ? m.account.quotaWeights?.fiveHour
-        : first.kind === "weekly"
-          ? m.account.quotaWeights?.sevenDay
-          : undefined,
+    const weights = resolvePoolWindowWeights(
+      rawMembers.map((m) => m.account),
+      first.kind,
     );
-    const hasExplicit = explicit.some((w) => typeof w === "number" && Number.isFinite(w) && w > 0);
-    // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = rawMembers.map((m) => planCapacity(m.account, first.kind));
-    const weights = hasExplicit
-      ? explicit.map((w) => (typeof w === "number" && Number.isFinite(w) && w > 0 ? w : 1))
-      : capacities.every((capacity) => capacity !== undefined)
-        ? capacities
-        : rawMembers.map(() => 1);
     const members: LimitPoolMember[] = rawMembers.map((m, index) => ({
       ...m,
       weight: weights[index]!,

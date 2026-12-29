@@ -16,6 +16,7 @@ import {
   type LimitPool,
   type LimitPoolWindow,
   type LimitPresentations,
+  resolvePoolWindowWeights,
 } from "@t3tools/shared/usageLimits";
 import { interpolateTimelineAt } from "./quotaForecastChart.ts";
 
@@ -82,6 +83,7 @@ interface LiveForecastAccount {
   readonly usedFraction: number;
   readonly resetsAtMs: number | null;
   readonly nextResetRemaining?: number;
+  readonly followingResetAtMs?: number;
 }
 
 export interface ResetStepEvent {
@@ -225,14 +227,27 @@ export function extractLiveForecastAccounts(
         !expired && win.usedPercent >= 100 && member.refillPercent > 0 && member.refillPercent < 100
           ? clamp01(member.refillPercent / 100)
           : undefined;
+      const rawResetMs =
+        nextResetRemaining !== undefined
+          ? parseIsoMs(
+              account.limits.windows.find(
+                (reported) => reported.kind === win.kind && reported.id === win.id,
+              )?.resetsAt,
+            )
+          : null;
+      const followingResetAtMs =
+        rawResetMs !== null && resetsAtMs !== null && rawResetMs > resetsAtMs
+          ? rawResetMs
+          : undefined;
       rows.push({
         id: account.key,
         label: account.displayName?.trim() || account.email?.trim() || account.key,
         plan: account.plan,
         weight: positiveWeight(member.weight),
-        usedFraction: expired ? 0 : clamp01(win.usedPercent / 100),
+        usedFraction: clamp01(win.usedPercent / 100),
         resetsAtMs: expired ? null : resetsAtMs,
         ...(nextResetRemaining !== undefined ? { nextResetRemaining } : {}),
+        ...(followingResetAtMs !== undefined ? { followingResetAtMs } : {}),
       });
     }
   }
@@ -307,14 +322,47 @@ export function collectHistoryWeights(
   sources: UsageLimitSourceSnapshots,
   windowKind: ForecastWindowKind,
 ): ReadonlyMap<string, number> {
-  return new Map(
-    sources.flatMap((source) =>
-      source.accounts.map((account) => [
-        `${source.id}:${account.id}`,
-        positiveWeight(account.quotaWeights?.[windowKind]),
-      ]),
-    ),
-  );
+  const kind = windowKind === "fiveHour" ? "session" : "weekly";
+  const weights = new Map<string, number>();
+  const byDriver = new Map<
+    ServerProvider["driver"],
+    Array<{
+      readonly key: string;
+      readonly account: UsageLimitSourceSnapshots[number]["accounts"][number];
+    }>
+  >();
+  for (const source of sources) {
+    for (const account of source.accounts) {
+      const key = `${source.id}:${account.id}`;
+      const hasWindow =
+        !account.usageLimits?.unavailable &&
+        (account.usageLimits?.windows.some(
+          (w) => w.kind === kind && (account.driver !== "codex" || w.id !== "individual"),
+        ) ??
+          false);
+      if (!hasWindow) {
+        const explicit = account.quotaWeights?.[windowKind];
+        if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0) {
+          weights.set(key, explicit);
+        }
+        continue;
+      }
+      const entry = { key, account };
+      const list = byDriver.get(account.driver);
+      if (list) list.push(entry);
+      else byDriver.set(account.driver, [entry]);
+    }
+  }
+  for (const entries of byDriver.values()) {
+    const resolved = resolvePoolWindowWeights(
+      entries.map((entry) => entry.account),
+      kind,
+    );
+    for (let i = 0; i < entries.length; i += 1) {
+      weights.set(entries[i]!.key, positiveWeight(resolved[i]));
+    }
+  }
+  return weights;
 }
 
 function historyWindowForAccount(
@@ -395,6 +443,7 @@ interface SimAccount {
   remaining: number;
   nextResetAtMs: number | null;
   nextResetRemaining?: number | undefined;
+  followingResetAtMs?: number | undefined;
 }
 
 function drainSimAccounts(
@@ -481,7 +530,7 @@ export function buildForecastSeries(input: {
       const expired = win.resetsAtMs !== null && win.resetsAtMs <= tsMs;
       map.set(acct.id, {
         weight: positiveWeight(historyWeights.get(acct.id)),
-        usedFraction: expired ? 0 : win.usedFraction,
+        usedFraction: win.usedFraction,
         resetsAtMs: expired ? null : win.resetsAtMs,
       });
     }
@@ -536,7 +585,12 @@ export function buildForecastSeries(input: {
       remaining: 1 - used,
       nextResetAtMs: hasReset ? acct.resetsAtMs : null,
       ...(hasReset && acct.nextResetRemaining !== undefined
-        ? { nextResetRemaining: acct.nextResetRemaining }
+        ? {
+            nextResetRemaining: acct.nextResetRemaining,
+            ...(acct.followingResetAtMs !== undefined
+              ? { followingResetAtMs: acct.followingResetAtMs }
+              : {}),
+          }
         : {}),
     };
   });
@@ -606,7 +660,7 @@ function simulateForecast(input: {
   let firstDepletionAtMs: number | null = initialRemainingPct <= 0.05 ? startT : null;
   let nextRefill: NextRefillInfo | null = null;
   const spanMs = Math.max(0, endMs - startT);
-  const maxResets = sim.length * Math.max(1, Math.ceil(spanMs / safeWindowMs));
+  const maxResets = sim.length * (Math.max(1, Math.ceil(spanMs / safeWindowMs)) + 1);
   const maxIterations = 2 * (maxResets + 1);
 
   for (let step = 0; step < maxIterations && t < endMs; step += 1) {
@@ -653,7 +707,8 @@ function simulateForecast(input: {
             ? ((acct.weight * Math.max(0, targetRemaining - acct.remaining)) / totalWeight) * 100
             : 0;
         acct.remaining = targetRemaining;
-        acct.nextResetAtMs = null;
+        acct.nextResetAtMs = acct.followingResetAtMs ?? null;
+        acct.followingResetAtMs = undefined;
         acct.nextResetRemaining = undefined;
         if (gain > 0.05) events.push({ accountId: acct.id, accountLabel: acct.label, gain });
       }

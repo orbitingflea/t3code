@@ -170,10 +170,11 @@ function projectBalances(input: {
   readonly refills: ReadonlyArray<ScheduledRefill> | undefined;
   readonly burnRatePerDay: number;
   readonly fromMs: number;
+  readonly nowMs: number;
   readonly resetAtMs: number;
   readonly endMs: number;
 }) {
-  const { refills, burnRatePerDay, fromMs, resetAtMs, endMs } = input;
+  const { refills, burnRatePerDay, fromMs, nowMs, resetAtMs, endMs } = input;
   const balances = input.accounts.map(({ id, label, cap, reserve, remaining }) => ({
     id,
     label,
@@ -232,6 +233,9 @@ function projectBalances(input: {
       });
     }
     if (events.size > 0) addPoint(atMs, [...events.values()]);
+    if (atMs <= nowMs && sumOf(balances, usableAmount) > NEGLIGIBLE_AMOUNT) {
+      firstDepletionAtMs = null;
+    }
   };
 
   let resetGain = 0;
@@ -334,6 +338,7 @@ export function buildBudgetForecastSeries(
     refills,
     burnRatePerDay,
     fromMs: sampledMs,
+    nowMs: effectiveNowMs,
     resetAtMs: periodEndMs,
     endMs,
   });
