@@ -185,7 +185,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const sweepPermit = yield* Semaphore.make(1);
   let scheduleBehind = false;
   let moreSkippedToPrune = false;
-  let pruneSkippedRequested = false;
+  let pruneSkippedVersion = 0;
+  let pruneSkippedHandled = 0;
   const definitionByTag = new Map(
     registered.map(([definition]) => [engineTag(definition), definition] as const),
   );
@@ -1047,8 +1048,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           Effect.orElseSucceed(() => DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT),
         ),
     });
-    pruneSkippedRequested = false;
+    const pruneVersion = pruneSkippedVersion;
     const deleted = yield* store.pruneSkipped(kept, SKIPPED_PRUNE_BATCH);
+    pruneSkippedHandled = Math.max(pruneSkippedHandled, pruneVersion);
     moreSkippedToPrune = deleted >= SKIPPED_PRUNE_BATCH;
   });
 
@@ -1661,7 +1663,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       hints.hasOrphans ||
       hints.hasUntold ||
       moreSkippedToPrune ||
-      pruneSkippedRequested
+      pruneSkippedHandled < pruneSkippedVersion
     ) {
       consider(retryAt());
     }
@@ -1767,8 +1769,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 Effect.as(Effect.logWarning("Workflow schedule check failed", cause), retryAt()),
             ),
           );
-          if (!retryRequested) pendingRetryAtMs = undefined;
           if (rawDueMs === undefined) {
+            pendingRetryAtMs = undefined;
             scheduledTargetMs = undefined;
             yield* options.signal.wait(version);
             continue;
@@ -1784,6 +1786,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             break;
           }
           const targetMs = Math.max(earliestMs, rawDueMs <= nowMs ? retryAt() : rawDueMs);
+          if (!retryRequested) pendingRetryAtMs = undefined;
           scheduledTargetMs = targetMs;
           const delayMs = Math.min(MAX_SLEEP_MS, Math.max(1, Math.ceil(targetMs - nowMs)));
           const outcome = yield* Effect.raceFirst(
@@ -1792,7 +1795,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           );
           if (outcome === "timer") {
             const afterMs = DateTime.toEpochMillis(yield* DateTime.now);
-            if (afterMs >= targetMs) break;
+            if (afterMs >= targetMs || afterMs < nowMs) break;
           }
         }
       }
@@ -1823,7 +1826,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       Stream.runForEach((current) =>
         Effect.sync(() => {
           if (current.workflowSkippedRunsKept < lastSkippedKept) {
-            pruneSkippedRequested = true;
+            pruneSkippedVersion++;
             sweepWake.notify();
           }
           lastSkippedKept = current.workflowSkippedRunsKept;

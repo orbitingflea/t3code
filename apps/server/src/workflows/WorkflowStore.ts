@@ -1286,14 +1286,17 @@ export const make = Effect.gen(function* () {
             () => Effect.undefined,
           ),
           Effect.orDie,
+          // A paused run is not woken, so publish right after commit before any interruptible work.
+          Effect.tap((taken) =>
+            taken !== undefined ? PubSub.publish(changes, runId) : Effect.void,
+          ),
+          Effect.uninterruptible,
           Effect.tap((taken) =>
             taken !== undefined
               ? questionClaimed(runId, name, woke, taken.signalled_at, taken.question_at)
               : Effect.void,
           ),
           Effect.map((taken) => taken !== undefined),
-          // A paused run is not woken, so nothing else would tell a watcher the wait is taken.
-          Effect.tap((taken) => (taken ? PubSub.publish(changes, runId) : Effect.void)),
         ),
     ),
     waitsToWake: Effect.gen(function* () {
@@ -1354,10 +1357,13 @@ export const make = Effect.gen(function* () {
             () => Effect.succeed("gone" as const),
           ),
           Effect.orDie,
+          Effect.tap((delivered) =>
+            typeof delivered === "string" ? Effect.void : PubSub.publish(changes, runId),
+          ),
+          Effect.uninterruptible,
         );
       if (typeof outcome === "string") return outcome;
       yield* questionClaimed(runId, name, woke, outcome.signalled_at, outcome.question_at);
-      yield* PubSub.publish(changes, runId);
       return "delivered" as const;
     }),
     prunable: Effect.fn("WorkflowStore.prunable")(function* (before, limit) {
