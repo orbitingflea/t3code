@@ -12531,7 +12531,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.gen(function* () {
             pendingRefusedRuntimeTeardown = true;
             yield* requireRuntimeRestart;
-            let detached: { readonly scope: Scope.Closeable | undefined } | undefined;
+            let detached:
+              | {
+                  readonly scope: Scope.Closeable | undefined;
+                  readonly finishForegroundIdleTeardown: boolean;
+                }
+              | undefined;
             yield* restore(
               runtimeCallbackPermit.withPermit(
                 Effect.uninterruptible(
@@ -12540,14 +12545,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* advanceRuntimeCallbackGeneration;
                     yield* quarantineNativeTransportAtGeneration(previousGeneration);
                     openAgentRequests.clear();
-                    yield* foregroundIdleController?.discardOpenSlot() ?? Effect.void;
                     const currentScope = runtimeScope;
                     runtimeScope = undefined;
                     pendingRefusedRuntimeTeardown = false;
+                    const foregroundTeardown = yield* (
+                      foregroundIdleController?.beginRuntimeTeardown(currentScope, runtime) ??
+                      Effect.succeed({ handledScope: false, needsFinish: false })
+                    );
                     yield* Ref.set(activeSessionId, null);
                     yield* Ref.set(activeSessionSetup, null);
                     yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
-                    detached = { scope: currentScope };
+                    detached = {
+                      scope: foregroundTeardown.handledScope ? undefined : currentScope,
+                      finishForegroundIdleTeardown: foregroundTeardown.needsFinish,
+                    };
                   }),
                 ),
               ),
@@ -12555,10 +12566,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               Effect.ensuring(
                 Effect.suspend(() => {
                   if (detached === undefined) return Effect.void;
-                  const { scope } = detached;
+                  const { scope, finishForegroundIdleTeardown } = detached;
                   return Effect.gen(function* () {
                     if (scope !== undefined) {
                       yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+                    }
+                    if (finishForegroundIdleTeardown && foregroundIdleController !== undefined) {
+                      yield* foregroundIdleController.awaitStoppingTeardown().pipe(Effect.ignore);
                     }
                     if (clientTerminals !== undefined) {
                       yield* clientTerminals.disposeAll;
@@ -12579,6 +12593,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (pendingRefusedRuntimeTeardown) {
             yield* teardownRefusedRuntime;
           }
+          yield* awaitRuntimeTeardown();
           yield* reportStartupPhase("launch");
           yield* restartAcpRuntime(threadId).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),

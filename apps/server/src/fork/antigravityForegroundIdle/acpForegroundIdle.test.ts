@@ -626,11 +626,21 @@ describe("ACP foreground-idle early release", () => {
   );
 
   it.effect(
-    "clears Open prompt slot when refused turn tears down runtime so pending work clears and continuation does not attach",
+    "contains and clears Open prompt slot when refused turn tears down runtime, retrying failed containment before restart",
     () =>
       Effect.gen(function* () {
         let refuseReady = false;
+        let failContain = true;
         const h = makeHarness({
+          containAfterClose: () =>
+            failContain
+              ? Effect.fail(
+                  new EffectAcpErrors.AcpTransportError({
+                    detail: "containment timed out",
+                    cause: undefined,
+                  }),
+                )
+              : Effect.void,
           onTurnRuntimeReady: () =>
             refuseReady
               ? Effect.fail(
@@ -665,7 +675,8 @@ describe("ACP foreground-idle early release", () => {
         );
         const p2Exit = yield* Effect.exit(session.startTurn(h.makeTurnInput(thread, 2, "p2")));
         assert.isTrue(Exit.isFailure(p2Exit));
-        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        assert.strictEqual(h.getCounts().containCount, 1);
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
 
         const clearedEvent = yield* Fiber.join(clearedEventFiber);
         assert.deepEqual(clearedEvent.providerThread.pendingBackgroundTasks, []);
@@ -678,13 +689,14 @@ describe("ACP foreground-idle early release", () => {
           }),
         );
         yield* TestClock.adjust("16 minutes");
-        assert.isFalse(yield* session.hasPendingBackgroundWork!);
 
+        failContain = false;
         refuseReady = false;
         const term3Fiber = yield* Effect.forkChild(h.takeTerminal(eventQueue));
         yield* session.startTurn(h.makeTurnInput(thread, 3, "", { continuation: true }));
         const term3 = yield* Fiber.join(term3Fiber);
         assert.strictEqual(term3.status, "completed");
+        assert.strictEqual(h.getCounts().containCount, 2);
         assert.strictEqual(h.getCounts().runtimeSpawnCount, 2);
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
