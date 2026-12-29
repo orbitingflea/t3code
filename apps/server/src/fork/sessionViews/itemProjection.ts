@@ -50,10 +50,37 @@ function bareToolName(name: string): string {
   return sepIndex >= 0 ? name.slice(sepIndex + 1) : name;
 }
 
-function redactSecrets(root: unknown): unknown {
-  if (typeof root === "string") return withoutWebhookUrlToken(root);
-  if (typeof root !== "object" || root === null) return root;
+function redactSecretsInner(
+  root: unknown,
+  jsonDepth: number,
+): { readonly value: unknown; readonly secretRedacted: boolean } {
+  const redactString = (
+    text: string,
+  ): { readonly value: string; readonly secretRedacted: boolean } => {
+    if (
+      jsonDepth < MAX_PROXY_UNWRAP_DEPTH &&
+      text.includes("schedule") &&
+      text.includes("signature") &&
+      text.includes("secret")
+    ) {
+      const parsed = parseJsonObjectOrKeep(text);
+      if (parsed !== text && typeof parsed === "object" && parsed !== null) {
+        const inner = redactSecretsInner(parsed, jsonDepth + 1);
+        if (inner.secretRedacted) {
+          return {
+            value: withoutWebhookUrlToken(JSON.stringify(inner.value)),
+            secretRedacted: true,
+          };
+        }
+      }
+    }
+    return { value: withoutWebhookUrlToken(text), secretRedacted: false };
+  };
 
+  if (typeof root === "string") return redactString(root);
+  if (typeof root !== "object" || root === null) return { value: root, secretRedacted: false };
+
+  let secretRedacted = false;
   const clones = new WeakMap<object, unknown>();
   const redactedSignatures = new WeakSet<object>();
   const stack: Array<
@@ -70,7 +97,11 @@ function redactSecrets(root: unknown): unknown {
   > = [];
 
   const cloneValue = (value: unknown): unknown => {
-    if (typeof value === "string") return withoutWebhookUrlToken(value);
+    if (typeof value === "string") {
+      const redacted = redactString(value);
+      if (redacted.secretRedacted) secretRedacted = true;
+      return redacted.value;
+    }
     if (typeof value !== "object" || value === null) return value;
     const existing = clones.get(value);
     if (existing !== undefined) return existing;
@@ -101,6 +132,7 @@ function redactSecrets(root: unknown): unknown {
       const key = withoutWebhookUrlToken(rawKey);
       if (key === "secret" && typeof entry === "string" && redactedSignatures.has(frame.source)) {
         frame.target[key] = WITHHELD;
+        secretRedacted = true;
         continue;
       }
       if (key === "schedule") {
@@ -109,19 +141,25 @@ function redactSecrets(root: unknown): unknown {
         if (
           schedule !== undefined &&
           signature !== undefined &&
-          typeof signature.secret === "string"
+          typeof signature.secret === "string" &&
+          signature.secret !== WITHHELD
         ) {
           redactedSignatures.add(signature);
           const clonedSignature = asRecord(clones.get(signature));
           if (clonedSignature !== undefined) {
             clonedSignature.secret = WITHHELD;
+            secretRedacted = true;
           }
         }
       }
       frame.target[key] = cloneValue(entry);
     }
   }
-  return result;
+  return { value: result, secretRedacted };
+}
+
+export function redactSecrets(root: unknown): unknown {
+  return redactSecretsInner(root, 0).value;
 }
 
 interface UnwrappedToolCall {

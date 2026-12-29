@@ -36,6 +36,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   classifyTurnItemKind,
   formatTraceTurnItemText,
+  redactSecrets,
   sessionViewItemMetadata,
   unwrapProxyToolCall,
 } from "./itemProjection.ts";
@@ -465,6 +466,24 @@ it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits co
   assert.strictEqual(selfSigArgs.secret, "[withheld]");
   assert.strictEqual(selfSigArgs.schedule, selfSigArgs);
   assert.strictEqual(selfSigArgs.signature, selfSigArgs);
+
+  const doubleEncoded = redactSecrets({
+    ServerName: "t3-code",
+    ToolName: "tool_call",
+    Arguments: JSON.stringify({
+      name: "schedule_task",
+      arguments: JSON.stringify({
+        schedule: { type: "webhook", signature: { header: "x-sig", secret: "double-secret" } },
+      }),
+    }),
+    unrelatedJson: '{  "schedule": true, "signature": true, "secret": "not-nested"  }',
+  }) as Record<string, unknown>;
+  assert.notInclude(String(doubleEncoded.Arguments), "double-secret");
+  assert.include(String(doubleEncoded.Arguments), "[withheld]");
+  assert.strictEqual(
+    doubleEncoded.unrelatedJson,
+    '{  "schedule": true, "signature": true, "secret": "not-nested"  }',
+  );
 
   let omittedArgTouched = false;
   const omittedDynamic: OrchestrationV2TurnItem = {
