@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
@@ -61,7 +62,7 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
         if (options.call) {
           callAudio = CallAudio(manager, options.allowBluetooth, end) { onInterrupted.callAndForget(it) }
         }
-        capture = Capture(options, onPcm, end).also { it.start() }
+        capture = Capture(options, onPcm, onInterrupted, end).also { it.start() }
       } catch (error: Throwable) {
         release()
         throw error
@@ -94,21 +95,60 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   private inner class Capture(
     private val options: LiveAudioOptions,
     private val onPcm: Callback<(samples: ArrayBuffer) -> Unit>,
+    private val onInterrupted: Callback<(interrupted: Boolean) -> Unit>,
     private val onFailed: () -> Unit,
   ) {
     @Volatile private var running = true
+    private var lastSilenced = false
+    private var recordingCallbackRegistered = false
     private val recorder = openRecorder(options)
     private val sessionId = recorder.audioSessionId
     private val effects = listOfNotNull(
       if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sessionId) else null,
       if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId) else null,
     ).onEach { runCatching { it.enabled = true } }
+    private val recordingCallback: AudioManager.AudioRecordingCallback? =
+      if (!options.call && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        object : AudioManager.AudioRecordingCallback() {
+          override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            handleRecordingConfigs(configs)
+          }
+        }
+      } else {
+        null
+      }
     private val thread = Thread({ read() }, "t3-live-audio")
 
+    private fun handleRecordingConfigs(configs: List<AudioRecordingConfiguration>) {
+      if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+      val own = configs.firstOrNull { it.clientAudioSessionId == sessionId }
+      val silenced =
+        if (own != null) {
+          own.isClientSilenced
+        } else if (lastSilenced) {
+          configs.any { it.clientAudioSessionId != sessionId && !it.isClientSilenced }
+        } else {
+          false
+        }
+      if (silenced != lastSilenced) {
+        lastSilenced = silenced
+        onInterrupted.callAndForget(silenced)
+      }
+    }
+
     fun start() {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        recordingCallback?.let {
+          manager.registerAudioRecordingCallback(it, main)
+          recordingCallbackRegistered = true
+        }
+      }
       if (!record()) {
         close()
         throw IllegalStateException("Could not start the microphone")
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && recordingCallback != null) {
+        handleRecordingConfigs(manager.activeRecordingConfigurations)
       }
       if (options.call) ActiveCallAudio.sessionId = sessionId
       thread.start()
@@ -162,6 +202,10 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     }
 
     private fun close() {
+      if (recordingCallbackRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        recordingCallbackRegistered = false
+        recordingCallback?.let { runCatching { manager.unregisterAudioRecordingCallback(it) } }
+      }
       if (options.call && ActiveCallAudio.sessionId == sessionId) {
         ActiveCallAudio.sessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
       }
