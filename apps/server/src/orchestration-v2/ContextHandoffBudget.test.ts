@@ -33,6 +33,7 @@ import {
   selectHistory,
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { createLiveVoiceContextRecord } from "@t3tools/shared/fork/liveVoicePrompt";
 import { projectContextHandoffForWire } from "./WireProjection.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 
@@ -176,6 +177,63 @@ describe("handoff budget", () => {
       }),
     );
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
+  });
+
+  it("preserves live-voice chunk utterance IDs in historical user messages for provider handoffs (#1387)", () => {
+    const baseUser = {
+      threadId,
+      runId: RunId.make("run:voice"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      type: "user_message" as const,
+      inputIntent: "turn_start" as const,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      attachments: [],
+    };
+    const preliminary = historicalMessage({
+      ...baseUser,
+      id: TurnItemId.make("item:lv-prelim"),
+      messageId: MessageId.make("msg:lv-prelim"),
+      text: "Check the login code",
+      context: {
+        version: 1,
+        records: [createLiveVoiceContextRecord({ chunkRole: "preliminary", utteranceId: "lv_2" })],
+      },
+    });
+    const final = historicalMessage({
+      ...baseUser,
+      id: TurnItemId.make("item:lv-final"),
+      messageId: MessageId.make("msg:lv-final"),
+      text: "when sessions expire",
+      context: {
+        version: 1,
+        records: [createLiveVoiceContextRecord({ chunkRole: "final", utteranceId: "lv_2" })],
+      },
+    });
+    const single = historicalMessage({
+      ...baseUser,
+      id: TurnItemId.make("item:lv-single"),
+      messageId: MessageId.make("msg:lv-single"),
+      text: "Single clip",
+      context: {
+        version: 1,
+        records: [createLiveVoiceContextRecord()],
+      },
+    });
+
+    assert.include(preliminary!.text, "early part of spoken message lv_2");
+    assert.include(final!.text, "final part of spoken message lv_2");
+    assert.equal(single!.text, "Single clip");
   });
 
   it("keeps dynamic tool calls such as Read and MCP calls in the handoff history", () => {
