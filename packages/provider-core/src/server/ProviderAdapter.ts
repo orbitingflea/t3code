@@ -1231,7 +1231,7 @@ export class ProviderAdapter extends Context.Service<
      */
     readonly needsOwnTurn?: (input: {
       readonly text: string;
-      readonly providerThreadId: ProviderThreadId;
+      readonly providerThreadId: ProviderThreadId | null;
     }) => Effect.Effect<boolean>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,

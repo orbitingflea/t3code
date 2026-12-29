@@ -651,6 +651,70 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect(
+    "[#2343] checks a held steer moved to another provider against that provider's existing thread when another provider is active",
+    () => {
+      let claudeThread: string | null = null;
+      const seenClaudeThreads: Array<string | null> = [];
+      const story = Story.make({
+        name: "held-skill-reused-destination-thread",
+        providers: {
+          codex: { driver: "codex" },
+          claude: {
+            driver: "claudeAgent",
+            needsOwnTurn: ({ text, providerThreadId }) => {
+              seenClaudeThreads.push(providerThreadId);
+              return Effect.succeed(
+                providerThreadId === claudeThread && text.startsWith("$claude"),
+              );
+            },
+          },
+        },
+      });
+      const claudeModel = {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-4-6",
+      };
+      const t1 = Thread.ref("held-skill-reused-destination");
+      const { codex, claude } = story.providers;
+      const edit = (index: number, text: string) =>
+        Story.when(Thread.editQueued(t1, index, { text, modelSelection: claudeModel }));
+      return story(
+        Story.when(Thread.create(t1, { modelSelection: claudeModel })),
+        Story.when(Thread.send(t1, "seed claude")),
+        Story.turnStarts(t1, "seed claude", { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          claudeThread = p.thread.activeProviderThreadId;
+        }),
+        Story.when(Thread.send(t1, "switch to codex", { modelSelection: codexModel })),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.call(codex.startTurn, { threadId: t1, text: /switch to codex$/ }),
+        Story.when(Thread.steer(t1, "parked")),
+        Story.when(Thread.steer(t1, "draft one")),
+        Story.when(Thread.steer(t1, "draft two")),
+        Story.when(Thread.stop(t1)),
+        // Active thread is Codex (and parked stays on Codex), while Claude has an earlier reusable thread.
+        edit(1, "$claude one"),
+        edit(2, "$claude two"),
+        Story.when(Thread.startQueued(t1, 1)),
+        Story.projection(t1, () => {
+          assert.isNotNull(claudeThread);
+          assert.isNotEmpty(seenClaudeThreads);
+          assert.isTrue(seenClaudeThreads.every((id) => id === claudeThread));
+        }),
+        Story.turnStarts(t1, /parked$/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /\$claude one$/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /\$claude two$/, { provider: claude }),
+      );
+    },
+  );
+
   it.effect("Send now releases a held message when it skips an agent's compaction", () => {
     const story = Story.make({ name: "send-now-held-over-compaction" });
     const t1 = Thread.ref("held-over-compaction");

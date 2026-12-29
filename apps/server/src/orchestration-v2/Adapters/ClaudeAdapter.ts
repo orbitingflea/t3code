@@ -7712,11 +7712,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-  // The skills each running turn loaded at its start, so promotion can check a message without disk I/O.
-  const runningTurnSkills = new Map<
+  // Skills loaded per Claude thread, keeping live turns uncapped and retaining recently ended
+  // threads so cross-provider queue checks work without disk I/O.
+  const MAX_CACHED_THREAD_SKILLS = 256;
+  const threadSkills = new Map<
     string,
-    { readonly providerTurnId: string; readonly skills: ReadonlyMap<string, ClaudeSkillTarget> }
+    {
+      readonly runningTurnId: string | null;
+      readonly skills: ReadonlyMap<string, ClaudeSkillTarget>;
+    }
   >();
+  const evictEndedThreadSkills = () => {
+    for (const [id, entry] of threadSkills) {
+      if (threadSkills.size <= MAX_CACHED_THREAD_SKILLS) break;
+      if (entry.runningTurnId === null) threadSkills.delete(id);
+    }
+  };
 
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
@@ -7734,9 +7745,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       providerThreadId,
     }: {
       readonly text: string;
-      readonly providerThreadId: string;
+      readonly providerThreadId: string | null;
     }) {
-      const skills = runningTurnSkills.get(providerThreadId)?.skills;
+      const skills =
+        providerThreadId === null ? undefined : threadSkills.get(providerThreadId)?.skills;
       return Effect.succeed(skills !== undefined && steerInvokesClaudeSkill(text, skills));
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
@@ -12829,10 +12841,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           yield* Deferred.succeed(input.context.canPrepareCompaction, input.status === "completed");
           const providerThreadId = input.context.input.providerThread.id;
-          if (
-            runningTurnSkills.get(providerThreadId)?.providerTurnId === input.context.providerTurnId
-          ) {
-            runningTurnSkills.delete(providerThreadId);
+          const entry = threadSkills.get(providerThreadId);
+          if (entry?.runningTurnId === input.context.providerTurnId) {
+            threadSkills.delete(providerThreadId);
+            threadSkills.set(providerThreadId, { runningTurnId: null, skills: entry.skills });
+            evictEndedThreadSkills();
           }
           const live = yield* Ref.get(queryContext);
           const pendingSelection = live?.pendingSelection;
@@ -18009,10 +18022,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ).pipe(
               Effect.tap((loaded) =>
                 Effect.sync(() => {
-                  runningTurnSkills.set(turnInput.providerThread.id, {
-                    providerTurnId,
+                  threadSkills.delete(turnInput.providerThread.id);
+                  threadSkills.set(turnInput.providerThread.id, {
+                    runningTurnId: providerTurnId,
                     skills: loaded,
                   });
+                  evictEndedThreadSkills();
                 }),
               ),
             );

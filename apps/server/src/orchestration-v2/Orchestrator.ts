@@ -9445,15 +9445,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     providerThreadId: ProviderThreadId | null,
     text: string,
   ) =>
-    providerThreadId === null
-      ? Effect.succeed(false)
-      : providerAdapters.get(providerInstanceId).pipe(
-          Effect.flatMap(
-            (adapter) =>
-              adapter.needsOwnTurn?.({ text, providerThreadId }) ?? Effect.succeed(false),
-          ),
-          Effect.orElseSucceed(() => false),
-        );
+    providerAdapters.get(providerInstanceId).pipe(
+      Effect.flatMap(
+        (adapter) => adapter.needsOwnTurn?.({ text, providerThreadId }) ?? Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
 
   const needsOwnTurn = (
     target: OrchestrationV2Run | undefined,
@@ -21157,23 +21154,83 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           selectedMessage === undefined
             ? []
             : queuedRunsOfMessage(projection, selectedMessage).map((run) => run.userMessageId);
+        const next = nextInLine(released.live, "start");
+        const startsNext = next.type === "started" && next.id === selectedIds[0];
         const threadProviders = new Map(
           providerThreads.map((row) => [row.id, row.providerInstanceId]),
         );
+        const directDestinationThreadId = (
+          instanceId: ProviderInstanceId,
+          runProviderThreadId: ProviderThreadId | null,
+        ) => {
+          if (
+            runProviderThreadId !== null &&
+            threadProviders.get(runProviderThreadId) === instanceId
+          ) {
+            return runProviderThreadId;
+          }
+          if (
+            thread.activeProviderThreadId !== null &&
+            threadProviders.get(thread.activeProviderThreadId) === instanceId
+          ) {
+            return thread.activeProviderThreadId;
+          }
+          return null;
+        };
+        const queuedDestinationTarget = (
+          message: OrchestrationV2ConversationMessage,
+          run: OrchestrationV2Run,
+        ) =>
+          (followsCurrentConversation(message) ? thread.modelSelection : run.modelSelection)
+            .instanceId;
+        const needsDestinationHistory =
+          !startsNext &&
+          selectedRun !== undefined &&
+          selectedMessage !== undefined &&
+          runs.some((run) => {
+            if (run.status !== "queued") return false;
+            const message = messages.find((candidate) => candidate.id === run.userMessageId);
+            if (message === undefined) return false;
+            const instanceId = queuedDestinationTarget(message, run);
+            return directDestinationThreadId(instanceId, run.providerThreadId) === null;
+          });
+        let destinationHistory: Pick<
+          OrchestrationV2ThreadProjection,
+          "thread" | "runs" | "turnItems" | "providerThreads"
+        > | null = null;
+        let retiredByCompaction: ReadonlySet<ProviderThreadId> = new Set();
+        if (needsDestinationHistory) {
+          const history = yield* loadProjectionForCommand(
+            command,
+            ["runs", "turnItems", "providerThreads"],
+            { turnItemTypes: ["user_message"] },
+          );
+          destinationHistory = {
+            thread,
+            runs: history.runs,
+            turnItems: history.turnItems,
+            providerThreads: history.providerThreads,
+          };
+          retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(destinationHistory);
+        }
         const needsTurn = (
           message: OrchestrationV2ConversationMessage,
           run: OrchestrationV2Run,
         ) => {
-          const { instanceId } = followsCurrentConversation(message)
-            ? thread.modelSelection
-            : run.modelSelection;
+          const instanceId = queuedDestinationTarget(message, run);
+          // A message moved to another provider still names the thread it was queued on.
+          const destinationThreadId =
+            directDestinationThreadId(instanceId, run.providerThreadId) ??
+            (destinationHistory === null
+              ? null
+              : (rootProviderThreadsForProvider(
+                  destinationHistory,
+                  instanceId,
+                  retiredByCompaction,
+                )[0]?.id ?? null));
           return providerNeedsOwnTurn(
             instanceId,
-            // A message moved to another provider still names the thread it was queued on.
-            run.providerThreadId !== null &&
-              threadProviders.get(run.providerThreadId) === instanceId
-              ? run.providerThreadId
-              : thread.activeProviderThreadId,
+            destinationThreadId,
             projectComposerContextForProvider({
               text: message.text,
               records: message.context?.records ?? [],
@@ -21181,17 +21238,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         };
         const selectedNeedsOwnTurn =
+          !startsNext &&
           selectedRun !== undefined &&
           selectedMessage !== undefined &&
           (isSlashCommand(selectedMessage) ||
             selectedRun.freshContext === true ||
             selectedRun.outputSchema !== undefined ||
             (yield* needsTurn(selectedMessage, selectedRun)));
-        const next = nextInLine(released.live, "start");
-        const startsNext = next.type === "started" && next.id === selectedIds[0];
         const updates = queueUpdates(
           projection,
-          selectedNeedsOwnTurn && !startsNext
+          selectedNeedsOwnTurn
             ? yield* moveToOwnTurn(projection, released, selectedIds, needsTurn)
             : promoteInLine(released, selectedIds),
           now,
