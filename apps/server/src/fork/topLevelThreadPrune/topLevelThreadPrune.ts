@@ -596,19 +596,19 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
 
   if (deletedGroupIds.length > 0) {
     if (deps.mode === "online" && deps.waitForCleanupEffects !== false) {
-      const nowNanos = yield* Clock.monotonicTimeNanos;
-      const drainDeadline = nowNanos + ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS;
+      const startNanos = yield* Clock.monotonicTimeNanos;
+      const drainDeadline = startNanos + ONLINE_EFFECT_DRAIN_TIMEOUT_NANOS;
       const deadline =
         deps.reclaimDeadlineNanos < drainDeadline ? deps.reclaimDeadlineNanos : drainDeadline;
-      const remainingNanos = deadline - nowNanos;
-      if (remainingNanos > 0n) {
+      if (startNanos < deadline) {
         const pendingEffects = yield* sql<{ readonly effect_id: string }>`
           SELECT effect_id FROM orchestration_v2_effect_outbox
           WHERE thread_id IN ${sql.in(deletedGroupIds)}
             AND status IN ('pending', 'running')
             AND effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
         `.pipe(NodeSqliteClient.readOnly);
-        if (pendingEffects.length > 0) {
+        const remainingNanos = deadline - (yield* Clock.monotonicTimeNanos);
+        if (pendingEffects.length > 0 && remainingNanos > 0n) {
           yield* Effect.forEach(
             pendingEffects,
             ({ effect_id }) => deps.effectOutbox.awaitSettled(effect_id),
@@ -671,10 +671,9 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
       deps.attachmentsDir !== undefined &&
       offlineAttachmentIds.length > 0
     ) {
-      const checkedThreads = [...new Set<string>([...deletedGroupIds, ...runForkSources.values()])];
       const threadsWithRemainingContent = yield* readThreadsWithAttachmentSources(
         sql,
-        checkedThreads,
+        deletedGroupIds,
         new Set(existingTables),
       );
       const referenced = new Set<string>();

@@ -1543,6 +1543,162 @@ describe("topLevelThreadPrune", () => {
   );
 
   it.effect(
+    "offline cleanup removes attachments released from a partially shown deleted fork source",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(NOW));
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-prune-partial-fork-attach-",
+          });
+
+          const srcId = ThreadId.make("t-src-shared");
+          const run1 = RunId.make("run:t-src-shared");
+          const run2 = RunId.make("run:t-src-shared:2");
+          const earlyAtt = createAttachmentId("t-src-shared", ".txt")!;
+          const lateAtt = createAttachmentId("t-src-shared", ".txt")!;
+          const earlyPath = path.join(attachmentsDir, `${earlyAtt}.txt`);
+          const latePath = path.join(attachmentsDir, `${lateAtt}.txt`);
+          yield* fs.writeFileString(earlyPath, "early-run-file");
+          yield* fs.writeFileString(latePath, "late-run-file");
+
+          yield* seedThreads([
+            ["t-src-shared", { lastActivity: OLD, deletedAt: OLD }],
+            [
+              "t-fork-early",
+              {
+                lastActivity: THREE_DAYS_AGO,
+                lineage: childLineage("t-src-shared", "fork"),
+                forkedFrom: { type: "run", threadId: srcId, runId: run1 },
+              },
+            ],
+            [
+              "t-fork-late",
+              {
+                lastActivity: OLD,
+                lineage: childLineage("t-src-shared", "fork"),
+                forkedFrom: { type: "run", threadId: srcId, runId: run2 },
+              },
+            ],
+          ]);
+
+          const eventSink = yield* EventSink.EventSinkV2;
+          yield* eventSink.write({
+            events: [
+              {
+                type: "run.created",
+                id: EventId.make("event:t-src-shared:run2"),
+                threadId: srcId,
+                runId: run2,
+                occurredAt: at(OLD),
+                payload: {
+                  id: run2,
+                  threadId: srcId,
+                  ordinal: 2,
+                  providerInstanceId: provider,
+                  modelSelection: { instanceId: provider, model: "gpt-6.1" },
+                  providerThreadId: null,
+                  userMessageId: MessageId.make("msg:t-src-shared:2"),
+                  rootNodeId: null,
+                  activeAttemptId: null,
+                  status: "completed",
+                  queuePosition: null,
+                  requestedAt: at(OLD),
+                  startedAt: at(OLD),
+                  completedAt: at(OLD),
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+              },
+              {
+                type: "message.updated",
+                id: EventId.make("event:t-src-shared:msg2"),
+                threadId: srcId,
+                providerInstanceId: provider,
+                occurredAt: at(OLD),
+                payload: {
+                  createdBy: "user",
+                  creationSource: "web",
+                  id: MessageId.make("msg:t-src-shared:2"),
+                  threadId: srcId,
+                  runId: run2,
+                  nodeId: null,
+                  role: "user",
+                  text: "Run 2 message",
+                  attachments: [
+                    {
+                      type: "file",
+                      id: lateAtt,
+                      name: "late.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 13,
+                    },
+                  ],
+                  streaming: false,
+                  createdAt: at(OLD),
+                  updatedAt: at(OLD),
+                },
+              },
+            ],
+          });
+
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_context_transfers (
+              context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
+            ) VALUES
+              ('xfer:fork-early', ${srcId}, 't-fork-early', NULL, 'fork', 'consumed', ${THREE_DAYS_AGO}, '{}'),
+              ('xfer:fork-late', ${srcId}, 't-fork-late', NULL, 'fork', 'consumed', ${OLD}, '{}')
+          `;
+          yield* sql`
+            UPDATE orchestration_v2_projection_messages
+            SET run_id = ${run1},
+                payload_json = json_set(
+                  payload_json,
+                  '$.runId', ${run1},
+                  '$.attachments',
+                  json(${JSON.stringify([
+                    {
+                      type: "file",
+                      id: earlyAtt,
+                      name: "early.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 14,
+                    },
+                  ])})
+                )
+            WHERE thread_id = ${srcId} AND message_id = 'msg:t-src-shared'
+          `;
+
+          const plan = yield* planTopLevelThreadPrune();
+          assert.deepEqual([...plan.threadIds], ["t-fork-late"]);
+
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+
+          const result = yield* executeTopLevelThreadPrune(plan, {
+            sql,
+            eventSink,
+            projectionStore,
+            projectionMaintenance,
+            idAllocator,
+            threadCommands,
+            mode: "offline",
+            attachmentsDir,
+          });
+
+          assert.equal(result.prunedThreadCount, 1);
+          assert.isTrue(yield* fs.exists(earlyPath));
+          assert.isFalse(yield* fs.exists(latePath));
+        }),
+      ).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
     "retries a run-fork ancestor when purgeDeletedThread skipped it while cleanup was still running",
     () =>
       Effect.gen(function* () {

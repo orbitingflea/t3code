@@ -477,10 +477,10 @@ export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
     );
     if (deleted === null) {
       skippedThreadCount += 1;
-      continue;
+    } else {
+      prunedThreadCount += 1;
+      for (const table of WORKER_CONTENT_TABLES) rows[table] += deleted[table];
     }
-    prunedThreadCount += 1;
-    for (const table of WORKER_CONTENT_TABLES) rows[table] += deleted[table];
     if (options?.mode !== "offline" && index + 1 < orderedIds.length) {
       yield* Effect.sleep(LOCK_HANDOFF_PAUSE);
     }
