@@ -1662,6 +1662,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       hints.hasUnwokenPlaces ||
       hints.hasOrphans ||
       hints.hasUntold ||
+      hints.hasSkippedToCheck ||
       moreSkippedToPrune ||
       pruneSkippedHandled < pruneSkippedVersion
     ) {

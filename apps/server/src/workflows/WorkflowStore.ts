@@ -609,6 +609,7 @@ export interface SweepHints {
   readonly hasUntold: boolean;
   readonly hasUnheldPaused: boolean;
   readonly hasWatches: boolean;
+  readonly hasSkippedToCheck: boolean;
 }
 
 /**
@@ -636,6 +637,8 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
+  let skippedUnprunedVersion = 0;
+  let skippedPrunedVersion = 0;
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
@@ -1118,6 +1121,7 @@ export const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.orDie);
+      if (ended.ended && status === "skipped") skippedUnprunedVersion++;
       yield* PubSub.publish(changes, runId);
       if (!ended.ended) return false;
       for (const wait of ended.closed) {
@@ -1383,6 +1387,7 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
     }),
     pruneSkipped: Effect.fn("WorkflowStore.pruneSkipped")(function* (kept, limit) {
+      const skippedVersion = skippedUnprunedVersion;
       // Named, or SQLite picks the status index and reads every skipped run's row.
       const workflows = yield* sql<{ workflow: string }>`
         SELECT DISTINCT workflow FROM workflow_runs INDEXED BY workflow_runs_skipped
@@ -1431,6 +1436,7 @@ export const make = Effect.gen(function* () {
           deleted += ids.length;
           last = ids.at(-1);
         }
+        skippedPrunedVersion = Math.max(skippedPrunedVersion, skippedVersion);
         return deleted;
       }).pipe(
         Effect.ensuring(
@@ -1658,6 +1664,7 @@ export const make = Effect.gen(function* () {
           hasUntold: Number(row?.has_untold ?? 0) === 1,
           hasUnheldPaused: Number(row?.has_unheld_paused ?? 0) === 1,
           hasWatches: Number(row?.has_watches ?? 0) === 1,
+          hasSkippedToCheck: skippedPrunedVersion < skippedUnprunedVersion,
         } satisfies SweepHints;
       }),
     ),
