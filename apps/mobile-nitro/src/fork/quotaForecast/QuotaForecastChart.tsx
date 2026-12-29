@@ -92,7 +92,8 @@ export function QuotaForecastChart(props: {
   const nowRule = flattenThemeColor(theme.tertiary, surface);
   const danger = flattenThemeColor(theme.danger, surface);
   const warning = flattenThemeColor(theme.warning, surface);
-  const reserveLabelColor = themeColorWithContrast(theme.warning, surface, 4.5);
+  const reserveSurface = flattenThemeColor(themeColorWithAlpha(color, 0.2), surface);
+  const reserveLabelColor = themeColorWithContrast(theme.warning, reserveSurface, 4.5);
 
   const plotLeft = Math.max(
     MIN_PLOT_LEFT,

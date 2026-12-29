@@ -1371,4 +1371,229 @@ describe("quotaForecastView", () => {
     });
     expect(tinyEarlyPanel.nextResetText).toBe("Resets in 2h");
   });
+
+  it("inverts forecast points and labels for showUsed, warns on same-family secondary windows, and separates pool transport errors", () => {
+    const envId = EnvironmentId.make("env-used");
+    const sourceId = UsageLimitSourceId.make("pool-used");
+    const presentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [], {}, [
+          {
+            id: sourceId,
+            kind: "pool",
+            label: "Shared Pool",
+            checkedAt: CHECKED_AT,
+            accounts: [
+              {
+                id: "codex-1",
+                driver: ProviderDriverKind.make("codex"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    {
+                      ...WEEKLY_WINDOW,
+                      id: "secondary",
+                      usedPercent: 77,
+                      resetsAt: "2026-12-22T18:00:00.000Z",
+                    },
+                  ],
+                },
+              },
+              {
+                id: "agy-1",
+                driver: ProviderDriverKind.make("antigravity"),
+                usageLimits: {
+                  checkedAt: CHECKED_AT,
+                  windows: [
+                    {
+                      id: "3p-session",
+                      kind: "session",
+                      label: "Claude & GPT · Session",
+                      usedPercent: 95,
+                      resetsAt: "2026-12-20T17:00:00.000Z",
+                    },
+                    {
+                      id: "3p-weekly",
+                      kind: "weekly",
+                      label: "Claude & GPT · Weekly",
+                      usedPercent: 40,
+                      resetsAt: "2026-12-25T12:00:00.000Z",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    ]);
+
+    const codexPool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
+      (item) => item.driver === "codex",
+    );
+    const codexQuery = selectProviderLimitsQuery({
+      presentations,
+      pool: codexPool,
+      providerId: "codex",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      nowMs: NOW_MS,
+    });
+    const usedPanel = buildProviderLimitsPanelView({
+      presentations,
+      query: codexQuery,
+      histories: [
+        {
+          environmentId: envId,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId,
+                label: "Shared Pool",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "codex-1",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.7 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "codex-1",
+                        provider: "codex",
+                        health: "healthy",
+                        disabled: false,
+                        windows: { sevenDay: { usedFraction: 0.77 } },
+                        families: {},
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      globalResets: [
+        {
+          provider: "codex",
+          kind: "scheduled",
+          predictedAt: "2026-12-21T12:00:00.000Z",
+          trackerName: "Tracker",
+          trackerUrl: "https://tracker.example.com",
+        },
+      ],
+      showUsed: true,
+      nowMs: NOW_MS,
+    });
+    expect(usedPanel.nextResetText).toBe("Resets -77% in 2d 6h");
+    expect(usedPanel.view?.series.historyPoints[0]?.remaining).toBeCloseTo(70, 1);
+    expect(usedPanel.view?.series.forecastPoints[0]?.remaining).toBeCloseTo(77, 1);
+    expect(usedPanel.view?.globalReset?.postResetPoints[1]?.remaining).toBe(0);
+    expect(usedPanel.view?.formatRemaining(77)).toBe("77% used");
+    expect(usedPanel.view?.formatGain(53)).toBe("-53%");
+
+    const agyPool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
+      (item) => item.driver === "antigravity",
+    );
+    const agyWeeklyQuery = selectProviderLimitsQuery({
+      presentations,
+      pool: agyPool,
+      providerId: "agy",
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, family: "3p" },
+      expanded: true,
+      nowMs: NOW_MS,
+    });
+    const agyPanel = buildProviderLimitsPanelView({
+      presentations,
+      query: agyWeeklyQuery,
+      histories: [
+        {
+          environmentId: envId,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId,
+                label: "Shared Pool",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { "3p": { fiveHour: { usedFraction: 0.75 } } },
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { "3p": { fiveHour: { usedFraction: 0.95 } } },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(agyPanel.secondaryAlert).toMatch(/^5-hour empty /);
+
+    const poolTransportError = buildProviderLimitsPanelView({
+      presentations,
+      query: codexQuery,
+      histories: [
+        {
+          environmentId: envId,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId,
+                label: "Offline Pool",
+                truncated: false,
+                points: [],
+                error: "The quota pool request failed (ECONNREFUSED).",
+              },
+            ],
+          },
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(poolTransportError.view?.note).toEqual({
+      text: "Offline Pool: Could not reach quota pool.",
+      tone: "warning",
+    });
+  });
 });

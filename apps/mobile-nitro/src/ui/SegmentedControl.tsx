@@ -1,6 +1,7 @@
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { SegmentedControlView } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { type Theme, useTheme } from "./theme.ts";
@@ -65,9 +66,10 @@ function segmentedColors(theme: Theme) {
   // elevated charcoal so it doesn't look chalky on OLED black sheets.
   return {
     trackColor: "",
-    selectedColor: dark
-      ? flattenThemeColor(themeColorWithAlpha(theme.foreground, 0.12), theme.groupedCard)
-      : "",
+    selectedColor:
+      dark && Platform.OS !== "android"
+        ? flattenThemeColor(themeColorWithAlpha(theme.foreground, 0.12), theme.groupedCard)
+        : "",
     textColor: theme.foreground,
     mutedColor: themeColorWithAlpha(theme.foreground, dark ? 0.68 : 0.62),
   };
