@@ -1144,16 +1144,26 @@ it("blocks an agent tab's own navigation to the local network, not only what its
 it.effect("renaming the browser keeps its detected appName and stable clientId in hello", () =>
   Effect.gen(function* () {
     const worker = yield* startWorker;
-    const { hello: initial } = yield* pairAndConnect(worker);
+    const { socket: initialSocket, hello: initial } = yield* pairAndConnect(worker);
     assert.strictEqual(initial.appName, initial.browserName);
 
     yield* worker.popup.SetBrowserName({ name: "Work" });
     const reconnected = yield* Queue.take(worker.sockets);
     const renamed = yield* nextMessage(reconnected, "hello");
+    assert.strictEqual(initialSocket.readyState, 1);
     assert.strictEqual(renamed.clientId, initial.clientId);
     assert.strictEqual(renamed.browserName, "Work");
     assert.strictEqual(renamed.named, true);
     assert.strictEqual(renamed.appName, initial.appName);
+
+    reconnected.serverSend({
+      type: "welcome",
+      protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+      environmentId: "env-work",
+      sessionId: "session-1",
+    });
+    yield* nextMessage(reconnected, "state");
+    assert.strictEqual(initialSocket.readyState, 3);
   }),
 );
 
