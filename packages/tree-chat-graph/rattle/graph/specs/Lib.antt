@@ -108,3 +108,15 @@ expand_edited_from edited_from target surviving_root node =
             [ None ↦ None
             | Some r ↦ cond (eqb r node) None (Some r) ])
           (Some e) ]
+
+abbrev pub InPrefix : List ℕ → ℕ → ℕ → Type 0
+InPrefix queue limit u = (i : ℕ) × (i < limit) × (get_elem? queue i ≡ Some u)
+
+abbrev pub AllInMarked : List ℕ → List Bool → ℕ → Type 0
+AllInMarked parents marks limit =
+  (j : ℕ) → j < limit → (p : ℕ) → get_elem? parents j ≡ Some p → get_elem? marks p ≡ Some true
+
+abbrev pub TopoRanks : ℕ → List Edge → List ℕ → Type 0
+TopoRanks n edges ranks =
+  (u v : ℕ) → HasEdge n edges u v → (ru rv : ℕ)
+    → get_elem? ranks u ≡ Some ru → get_elem? ranks v ≡ Some rv → ru < rv

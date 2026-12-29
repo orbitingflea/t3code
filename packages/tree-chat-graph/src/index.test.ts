@@ -463,4 +463,61 @@ describe("tree chat graph core", () => {
       expect(hasCycle(visEdges)).toBe(false);
     }
   });
+
+  it("handles large graphs cleanly for non-cascade delete, cascade delete, consolidation, and expansion", () => {
+    const count = 1000;
+    const chain: Array<GraphNodeInput> = [];
+    for (let i = 0; i < count; i += 1) {
+      chain.push(node(`n${i}`, i + 1, i === 0 ? [] : [`n${i - 1}`]));
+    }
+
+    const leafDelete = planDeletionCore({
+      targetIds: [`n${count - 1}`],
+      cascade: false,
+      nodes: chain,
+    });
+    expect(leafDelete).toEqual({
+      ok: true,
+      value: { deletedIds: [`n${count - 1}`], updatedNodes: [] },
+    });
+
+    const cascadeDelete = planDeletionCore({
+      targetIds: ["n1"],
+      cascade: true,
+      nodes: chain,
+    });
+    expect(cascadeDelete.ok).toBe(true);
+    if (cascadeDelete.ok) {
+      expect(cascadeDelete.value.deletedIds).toHaveLength(count - 1);
+      expect(cascadeDelete.value.updatedNodes).toEqual([]);
+    }
+
+    const cons = planConsolidationCore({ rootNodeId: "n1", nodes: chain });
+    expect(cons.ok).toBe(true);
+    if (cons.ok) {
+      expect(cons.value.summaryParents).toEqual(["n0"]);
+      expect(cons.value.hiddenIds).toHaveLength(count - 1);
+    }
+
+    const consolidatedChain: Array<GraphNodeInput> = [
+      node("n0", 1),
+      ...Array.from({ length: count - 1 }, (_, idx) => {
+        const i = idx + 1;
+        return node(`n${i}`, i + 1, [`n${i - 1}`], i === 1 ? "sum" : null, "sum");
+      }),
+      node(
+        "sum",
+        count + 1,
+        ["n0"],
+        null,
+        null,
+        Array.from({ length: count - 1 }, (_, idx) => `n${idx + 1}`),
+      ),
+    ];
+    const expanded = planExpansionCore({ nodeId: "sum", nodes: consolidatedChain });
+    expect(expanded.ok).toBe(true);
+    if (expanded.ok) {
+      expect(expanded.value.restoredIds).toHaveLength(count - 1);
+    }
+  });
 });

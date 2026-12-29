@@ -13,7 +13,7 @@
 use graph::{
     ConsolidateCheck, Edge, EditOptionCheck, ExpandCheck, build_surviving_raw_edges,
     build_surviving_vis_edges, can_add_parent, collect_exclusive_subtree, compute_deleted,
-    has_usize, push_unique, resolve_expand_edited_from, resolve_restored_root,
+    has_usize, is_acyclic, push_unique, resolve_expand_edited_from, resolve_restored_root,
     surviving_consolidator, top_visible_of, try_add_parent, validate_consolidate,
     validate_edit_options, validate_expand, vec_false,
 };
@@ -242,6 +242,67 @@ fn handle_edit(words: &[&str]) -> Result<String, String> {
     Ok(format!("ok {}\n", show_list(&out)))
 }
 
+fn collect_surviving_edges(
+    n: usize,
+    valid_parents: &[Vec<usize>],
+    deleted: &[bool],
+    cons_by: &[Option<usize>],
+    next_cons_by: &[Option<usize>],
+    top_vis: &[usize],
+) -> (Vec<Edge>, Vec<Edge>, Vec<Vec<usize>>) {
+    let mut all_raw = Vec::new();
+    let mut kept_all = Vec::new();
+    for u in 0..n {
+        let mut kept = Vec::new();
+        if !deleted[u] {
+            for &p in &valid_parents[u] {
+                if !deleted[p] {
+                    kept.push(p);
+                    all_raw.push(Edge { from: p, to: u });
+                }
+            }
+        }
+        kept_all.push(kept);
+    }
+    let all_vis = build_surviving_vis_edges(n, deleted, next_cons_by, top_vis, &all_raw);
+    if is_acyclic(n, &all_raw) && is_acyclic(n, &all_vis) {
+        return (all_raw, all_vis, kept_all);
+    }
+
+    let mut raw_edges = Vec::new();
+    let mut vis_edges = Vec::new();
+    let mut kept_existing = Vec::new();
+    for _ in 0..n {
+        kept_existing.push(Vec::new());
+    }
+    for pass in 0..2 {
+        let want_newly_unhidden = pass == 1;
+        for u in 0..n {
+            if deleted[u] {
+                continue;
+            }
+            let newly_unhidden = cons_by[u].is_some() && next_cons_by[u].is_none();
+            if newly_unhidden != want_newly_unhidden {
+                continue;
+            }
+            for &p in &kept_all[u] {
+                try_add_parent(
+                    n,
+                    &mut raw_edges,
+                    &mut vis_edges,
+                    next_cons_by,
+                    top_vis,
+                    deleted,
+                    p,
+                    u,
+                    &mut kept_existing[u],
+                );
+            }
+        }
+    }
+    (raw_edges, vis_edges, kept_existing)
+}
+
 fn splice_deleted_parent(
     n: usize,
     start: usize,
@@ -253,11 +314,14 @@ fn splice_deleted_parent(
     deleted: &[bool],
     next_cons_by: &[Option<usize>],
     top_vis: &[usize],
+    visited_deleted: &mut [usize],
+    visit_stamp: &mut usize,
     raw_edges: &mut Vec<Edge>,
     vis_edges: &mut Vec<Edge>,
     out_parents: &mut Vec<usize>,
 ) {
-    let mut visited_deleted = vec_false(n);
+    *visit_stamp += 1;
+    let stamp = *visit_stamp;
     let mut stack = Vec::new();
     stack.push(start);
     while let Some(cur) = stack.pop() {
@@ -282,10 +346,10 @@ fn splice_deleted_parent(
             }
             continue;
         }
-        if visited_deleted[cur] {
+        if visited_deleted[cur] == stamp {
             continue;
         }
-        visited_deleted[cur] = true;
+        visited_deleted[cur] = stamp;
         if let Some(restored) = resolve_restored_root(summary_root, deleted, cur) {
             if !allow_summary_restore {
                 continue;
@@ -358,41 +422,11 @@ fn plan_delete_core(
         summary_root.push(cons_from[u].first().copied());
     }
 
-    let mut raw_edges = Vec::new();
-    let mut vis_edges = Vec::new();
-    let mut kept_existing = Vec::new();
-    for _ in 0..n {
-        kept_existing.push(Vec::new());
-    }
+    let (mut raw_edges, mut vis_edges, kept_existing) =
+        collect_surviving_edges(n, &valid_parents, &deleted, cons_by, &next_cons_by, &top_vis);
 
-    for pass in 0..2 {
-        let want_newly_unhidden = pass == 1;
-        for u in 0..n {
-            if deleted[u] {
-                continue;
-            }
-            let newly_unhidden = cons_by[u].is_some() && next_cons_by[u].is_none();
-            if newly_unhidden != want_newly_unhidden {
-                continue;
-            }
-            for &p in &valid_parents[u] {
-                if !deleted[p] {
-                    try_add_parent(
-                        n,
-                        &mut raw_edges,
-                        &mut vis_edges,
-                        &next_cons_by,
-                        &top_vis,
-                        &deleted,
-                        p,
-                        u,
-                        &mut kept_existing[u],
-                    );
-                }
-            }
-        }
-    }
-
+    let mut visited_deleted = vec![0; n];
+    let mut visit_stamp = 0usize;
     let mut ordinary_spliced = Vec::new();
     for _ in 0..n {
         ordinary_spliced.push(Vec::new());
@@ -416,6 +450,8 @@ fn plan_delete_core(
                         &deleted,
                         &next_cons_by,
                         &top_vis,
+                        &mut visited_deleted,
+                        &mut visit_stamp,
                         &mut raw_edges,
                         &mut vis_edges,
                         &mut ordinary_spliced[u],
@@ -451,6 +487,8 @@ fn plan_delete_core(
                     &deleted,
                     &next_cons_by,
                     &top_vis,
+                    &mut visited_deleted,
+                    &mut visit_stamp,
                     &mut raw_edges,
                     &mut vis_edges,
                     &mut next_parents,

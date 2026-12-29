@@ -3,25 +3,27 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from Rattle.graph.crate.given use
-    all_parents_marked-given,
+    advance_all_in_marked-given,
+    build_hidden_adj-given,
+    build_in_adj-given,
+    build_out_adj-given,
     build_surviving_raw_edges-given,
     build_surviving_vis_edges-given,
-    cascade_step-given,
+    check_topo_ranks-given,
     collect_exclusive_subtree-given,
     collect_included_nodes-given,
     compute_deleted-given,
-    exclusive_step-given,
-    has_any_parent-given,
     has_usize-given,
+    is_acyclic-given,
     reachable_from-given,
-    relax_once-given,
     resolve_restored_root-given,
     surviving_consolidator-given,
     top_visible_of-given,
     validate_edit_options-given,
-    vec_false-given
+    vec_false-given,
+    vec_zero-given
 from Rattle.graph.specs use
-    AllReachable, EdgeClosed, HasEdge, Path, all_parents_marked as spec_all_parents_marked, count_true, has,
+    AllInMarked, AllReachable, HasEdge, InPrefix, Path, TopoRanks, count_true, has,
     has_any_parent as spec_has_any_parent, has_edge, surviving_raw, surviving_vis
 from Rattle.graph.types use Edge
 from RattleGenerated.Prelude use
@@ -37,6 +39,88 @@ vec_false = record {
       × (count_true now.out ≡ 0)
       × ((j : ℕ) → j < now.i → get_elem? now.out j ≡ Some false);
   loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub vec_zero {𝓁} : vec_zero-given {𝓁, _}
+vec_zero = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+      × (length now.out ≡ now.i)
+      × ((j : ℕ) → j < now.i → get_elem? now.out j ≡ Some 0);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub build_out_adj {𝓁} : build_out_adj-given {𝓁, _}
+build_out_adj = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+      × (length now.adj ≡ now.i)
+      × ((u : ℕ) → u < now.i → get_elem? now.adj u ≡ Some []);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-e = λ now.
+    (length now.adj ≡ now.n)
+      × ((u v : ℕ) → u < now.n → (xs : List ℕ) → get_elem? now.adj u ≡ Some xs
+          → (has v xs || has_edge now.n now.e-iterator u v) ≡ has_edge now.n now.edges.now u v);
+}
+
+abbrev pub build_in_adj {𝓁} : build_in_adj-given {𝓁, _}
+build_in_adj = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+      × (length now.adj ≡ now.i)
+      × ((u : ℕ) → u < now.i → get_elem? now.adj u ≡ Some []);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-e = λ now.
+    (length now.adj ≡ now.n)
+      × ((p u : ℕ) → u < now.n → (xs : List ℕ) → get_elem? now.adj u ≡ Some xs
+          → (has p xs || has_edge now.n now.e-iterator p u) ≡ has_edge now.n now.edges.now p u);
+}
+
+abbrev pub build_hidden_adj {𝓁} : build_hidden_adj-given {𝓁, _}
+build_hidden_adj = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+      × (length now.adj ≡ now.i)
+      × ((c : ℕ) → c < now.i → get_elem? now.adj c ≡ Some []);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-u = λ now.
+    (now.u ≤ now.n)
+      × (now.u ≤ length now.consolidated_by.now)
+      × (length now.adj ≡ now.n)
+      × ((x c : ℕ) → x < now.u → c < now.n
+          → get_elem? now.consolidated_by.now x ≡ Some (Some c)
+          → (xs : List ℕ) → get_elem? now.adj c ≡ Some xs
+          → has x xs ≡ true)
+      × ((x c : ℕ) → c < now.n → (xs : List ℕ) → get_elem? now.adj c ≡ Some xs
+          → has x xs ≡ true
+          → (x < now.u) × (get_elem? now.consolidated_by.now x ≡ Some (Some c)));
+  loop-u-measure = λ now. now.n - now.u;
+}
+
+abbrev pub advance_all_in_marked {𝓁} : advance_all_in_marked-given {𝓁, _}
+advance_all_in_marked = record {
+  loop-idx = λ now.
+    (now.idx ≤ length now.parents.now)
+      × AllInMarked now.parents.now now.marks.now now.idx;
+  loop-idx-measure = λ now. length now.parents - now.idx;
+}
+
+abbrev pub check_topo_ranks {𝓁} : check_topo_ranks-given {𝓁, _}
+check_topo_ranks = record {
+  loop-e = λ now.
+    (u v : ℕ) → HasEdge now.n now.edges.now u v → has_edge now.n now.e-iterator u v ≡ false
+      → (ru rv : ℕ) → get_elem? now.ranks.now u ≡ Some ru → get_elem? now.ranks.now v ≡ Some rv
+      → ru < rv;
+}
+
+abbrev pub is_acyclic {𝓁} : is_acyclic-given {𝓁, _}
+is_acyclic = record {
+  loop-e = λ now. length now.indeg ≡ now.n;
+  loop-u = λ now. (now.u ≤ now.n) × (length now.indeg ≡ now.n);
+  loop-u-measure = λ now. now.n - now.u;
+  loop-qi = λ now. (now.qi ≤ now.n) × (length now.indeg ≡ now.n) × (length now.ranks ≡ now.n);
+  loop-qi-measure = λ now. now.args.n - now.qi;
+  loop-next = λ now. (length now.indeg ≡ now.n) × (length now.ranks ≡ now.n);
 }
 
 abbrev pub has_usize {𝓁} : has_usize-given {𝓁, _}
@@ -79,118 +163,136 @@ build_surviving_vis_edges = record {
       ≡ surviving_vis now.n now.deleted.now now.next_cons_by.now now.top_vis.now now.edges.now;
 }
 
-abbrev pub relax_once {𝓁} : relax_once-given {𝓁, _}
-relax_once = record {
-  loop-e = λ now.
-    (length now.reached.old ≡ now.n)
-      × ((u v : ℕ) → HasEdge now.n now.e-iterator u v → HasEdge now.n now.edges.now u v)
-      × ((v : ℕ) → get_elem? now.args.reached.old v ≡ Some true → get_elem? now.reached.old v ≡ Some true)
-      × ((now.changed ≡ true) → count_true now.args.reached.old + 1 ≤ count_true now.reached.old)
-      × ((now.changed ≡ false) → (now.reached.old ≡ now.args.reached.old))
-      × ((now.changed ≡ false) → (u v : ℕ) → get_elem? now.reached.old u ≡ Some true
-          → HasEdge now.n now.edges.now u v
-          → has_edge now.n now.e-iterator u v ≡ false
-          → get_elem? now.reached.old v ≡ Some true)
-      × ((start : ℕ) → AllReachable now.n now.edges.now start now.args.reached.old
-          → AllReachable now.n now.edges.now start now.reached.old);
-}
-
 abbrev pub reachable_from {𝓁} : reachable_from-given {𝓁, _}
 reachable_from = record {
-  loop-step = λ now.
-    (now.step ≤ now.n)
-      × (length now.reached ≡ now.n)
+  loop-qi = λ now.
+    (length now.reached ≡ now.n)
+      × (length now.queue ≡ count_true now.reached)
+      × (now.qi ≤ length now.queue)
       × (get_elem? now.reached now.start ≡ Some true)
-      × (now.step + 1 ≤ count_true now.reached)
-      × AllReachable now.n now.edges.now now.start now.reached;
-  loop-step-measure = λ now. now.n - now.step;
-}
-
-abbrev pub has_any_parent {𝓁} : has_any_parent-given {𝓁, _}
-has_any_parent = record {
-  loop-e = λ now. spec_has_any_parent now.n now.e-iterator now.child ≡ spec_has_any_parent now.n now.edges.now now.child;
-}
-
-abbrev pub all_parents_marked {𝓁} : all_parents_marked-given {𝓁, _}
-all_parents_marked = record {
-  loop-e = λ now.
-    spec_all_parents_marked now.n now.e-iterator now.marks.now now.child
-      ≡ spec_all_parents_marked now.n now.edges.now now.marks.now now.child;
-}
-
-abbrev pub cascade_step {𝓁} : cascade_step-given {𝓁, _}
-cascade_step = record {
-  loop-u = λ now.
-    (now.u ≤ now.n)
-      × (length now.deleted.old ≡ now.n)
-      × ((v : ℕ) → get_elem? now.args.deleted.old v ≡ Some true → get_elem? now.deleted.old v ≡ Some true)
-      × ((now.changed ≡ true) → count_true now.args.deleted.old + 1 ≤ count_true now.deleted.old)
-      × ((now.changed ≡ false) → (now.deleted.old ≡ now.args.deleted.old))
-      × ((now.changed ≡ false) → (x c : ℕ) → x < now.u → x < length now.consolidated_by.now → c < now.n
-          → get_elem? now.consolidated_by.now x ≡ Some (Some c)
-          → get_elem? now.deleted.old c ≡ Some true
-          → get_elem? now.deleted.old x ≡ Some true)
-      × ((now.changed ≡ false) → (x : ℕ) → x < now.u
-          → spec_has_any_parent now.n now.edges.now x ≡ true
-          → spec_all_parents_marked now.n now.edges.now now.deleted.old x ≡ true
-          → get_elem? now.deleted.old x ≡ Some true)
-      × ((x : ℕ) → x < now.n
-          → get_elem? now.args.deleted.old x ≡ Some false
-          → ((c : ℕ) → x < length now.consolidated_by.now → get_elem? now.consolidated_by.now x ≡ Some (Some c)
-              → c < now.n → get_elem? now.deleted.old c ≡ Some false)
-          → ((p : ℕ) × HasEdge now.n now.edges.now p x × (get_elem? now.deleted.old p ≡ Some false))
-          → get_elem? now.deleted.old x ≡ Some false);
-  loop-u-measure = λ now. now.n - now.u;
+      × AllReachable now.n now.edges.now now.start now.reached
+      × ((v : ℕ) → get_elem? now.reached v ≡ Some true → has v now.queue ≡ true)
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.reached x ≡ Some true))
+      × ((x v : ℕ) → InPrefix now.queue now.qi x → HasEdge now.n now.edges.now x v
+          → get_elem? now.reached v ≡ Some true);
+  loop-qi-measure = λ now. now.args.n - now.qi;
+  loop-v = λ now.
+    (length now.reached ≡ now.n)
+      × (length now.queue ≡ count_true now.reached)
+      × (now.qi < length now.queue)
+      × (get_elem? now.queue now.qi ≡ Some now.u)
+      × (get_elem? now.reached now.start ≡ Some true)
+      × AllReachable now.n now.edges.now now.start now.reached
+      × ((v : ℕ) → get_elem? now.reached v ≡ Some true → has v now.queue ≡ true)
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.reached x ≡ Some true))
+      × ((x v : ℕ) → InPrefix now.queue now.qi x → HasEdge now.n now.edges.now x v
+          → get_elem? now.reached v ≡ Some true)
+      × ((x : ℕ) → has x now.v-iterator ≡ true → HasEdge now.n now.edges.now now.u x)
+      × ((v : ℕ) → HasEdge now.n now.edges.now now.u v → has v now.v-iterator ≡ false
+          → get_elem? now.reached v ≡ Some true);
 }
 
 abbrev pub compute_deleted {𝓁} : compute_deleted-given {𝓁, _}
 compute_deleted = record {
   loop-t = λ now.
     (length now.deleted ≡ now.n)
+      × (length now.queue ≡ count_true now.deleted)
       × ((x : ℕ) → has x now.t-iterator ≡ true → has x now.targets.now ≡ true)
-      × ((u : ℕ) → u < now.n → get_elem? now.deleted u ≡ Some true → has u now.targets.now ≡ true)
-      × ((u : ℕ) → u < now.n → has u now.targets.now ≡ true → has u now.t-iterator ≡ false → get_elem? now.deleted u ≡ Some true)
-      × ((u : ℕ) → u < now.n → has u now.targets.now ≡ false → get_elem? now.deleted u ≡ Some false);
-  loop-step = λ now.
-    (now.step ≤ now.n)
-      × (length now.deleted ≡ now.n)
-      × (now.step + 1 ≤ count_true now.deleted)
+      × ((u : ℕ) → u < now.n → get_elem? now.deleted u ≡ Some true
+          → (has u now.targets.now ≡ true) × (has u now.queue ≡ true))
+      × ((u : ℕ) → u < now.n → has u now.targets.now ≡ true → has u now.t-iterator ≡ false
+          → get_elem? now.deleted u ≡ Some true)
+      × ((u : ℕ) → u < now.n → has u now.targets.now ≡ false → get_elem? now.deleted u ≡ Some false)
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.deleted x ≡ Some true));
+  loop-qi = λ now.
+    (length now.deleted ≡ now.n)
+      × (length now.queue ≡ count_true now.deleted)
+      × (now.qi ≤ length now.queue)
+      × (length now.next_in ≡ now.n)
+      × ((v : ℕ) → v < now.n → (xs : List ℕ) → get_elem? now.in_adj v ≡ Some xs
+          → (c : ℕ) → get_elem? now.next_in v ≡ Some c
+          → (c ≤ length xs) × AllInMarked xs now.deleted c)
       × ((t : ℕ) → t < now.n → has t now.targets.now ≡ true → get_elem? now.deleted t ≡ Some true)
-      × ((u : ℕ) → u < now.n
-          → has u now.targets.now ≡ false
-          → ((c : ℕ) → u < length now.consolidated_by.now → get_elem? now.consolidated_by.now u ≡ Some (Some c)
+      × ((v : ℕ) → get_elem? now.deleted v ≡ Some true → (v < now.n) × (has v now.queue ≡ true))
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.deleted x ≡ Some true))
+      × ((x : ℕ) → x < now.n → has x now.targets.now ≡ false
+          → ((c : ℕ) → x < length now.consolidated_by.now → get_elem? now.consolidated_by.now x ≡ Some (Some c)
               → c < now.n → get_elem? now.deleted c ≡ Some false)
-          → ((p : ℕ) × HasEdge now.n now.edges.now p u × (get_elem? now.deleted p ≡ Some false))
-          → get_elem? now.deleted u ≡ Some false);
-  loop-step-measure = λ now. now.n - now.step;
-}
-
-abbrev pub exclusive_step {𝓁} : exclusive_step-given {𝓁, _}
-exclusive_step = record {
-  loop-u = λ now.
-    (now.u ≤ now.n)
-      × (length now.included.old ≡ now.n)
-      × ((v : ℕ) → get_elem? now.args.included.old v ≡ Some true → get_elem? now.included.old v ≡ Some true)
-      × ((now.changed ≡ true) → count_true now.args.included.old + 1 ≤ count_true now.included.old)
-      × ((now.changed ≡ false) → (now.included.old ≡ now.args.included.old))
-      × (((v : ℕ) → get_elem? now.args.included.old v ≡ Some true → get_elem? now.visible.now v ≡ Some true)
-          → (v : ℕ) → get_elem? now.included.old v ≡ Some true → get_elem? now.visible.now v ≡ Some true)
-      × ((x : ℕ) → x < now.n
-          → get_elem? now.args.included.old x ≡ Some false
-          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × (get_elem? now.included.old p ≡ Some false))
-          → get_elem? now.included.old x ≡ Some false)
-      × ((now.changed ≡ false) → (x : ℕ) → x < now.u → x < length now.visible.now
-          → get_elem? now.visible.now x ≡ Some true
-          → spec_has_any_parent now.n now.vis_edges.now x ≡ true
-          → spec_all_parents_marked now.n now.vis_edges.now now.included.old x ≡ true
-          → get_elem? now.included.old x ≡ Some true)
-      × ((x : ℕ) → x < now.n
-          → get_elem? now.args.included.old x ≡ Some false
-          → get_elem? now.included.old x ≡ Some true
-          → spec_has_any_parent now.n now.vis_edges.now x ≡ true)
-      × ((root : ℕ) → AllReachable now.n now.vis_edges.now root now.args.included.old
-          → AllReachable now.n now.vis_edges.now root now.included.old);
-  loop-u-measure = λ now. now.n - now.u;
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × (get_elem? now.deleted p ≡ Some false))
+          → get_elem? now.deleted x ≡ Some false)
+      × ((h c : ℕ) → h < now.n → h < length now.consolidated_by.now → c < now.n
+          → get_elem? now.consolidated_by.now h ≡ Some (Some c)
+          → InPrefix now.queue now.qi c
+          → get_elem? now.deleted h ≡ Some true)
+      × ((x : ℕ) → x < now.n → get_elem? now.deleted x ≡ Some false
+          → ((w : ℕ) × HasEdge now.n now.edges.now w x × InPrefix now.queue now.qi w)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × ¬ (InPrefix now.queue now.qi p)));
+  loop-qi-measure = λ now. now.args.n - now.qi;
+  loop-h = λ now.
+    (length now.deleted ≡ now.n)
+      × (length now.queue ≡ count_true now.deleted)
+      × (now.qi < length now.queue)
+      × (get_elem? now.queue now.qi ≡ Some now.u)
+      × (length now.next_in ≡ now.n)
+      × ((v : ℕ) → v < now.n → (xs : List ℕ) → get_elem? now.in_adj v ≡ Some xs
+          → (c : ℕ) → get_elem? now.next_in v ≡ Some c
+          → (c ≤ length xs) × AllInMarked xs now.deleted c)
+      × ((t : ℕ) → t < now.n → has t now.targets.now ≡ true → get_elem? now.deleted t ≡ Some true)
+      × ((v : ℕ) → get_elem? now.deleted v ≡ Some true → (v < now.n) × (has v now.queue ≡ true))
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.deleted x ≡ Some true))
+      × ((x : ℕ) → x < now.n → has x now.targets.now ≡ false
+          → ((c : ℕ) → x < length now.consolidated_by.now → get_elem? now.consolidated_by.now x ≡ Some (Some c)
+              → c < now.n → get_elem? now.deleted c ≡ Some false)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × (get_elem? now.deleted p ≡ Some false))
+          → get_elem? now.deleted x ≡ Some false)
+      × ((h c : ℕ) → h < now.n → h < length now.consolidated_by.now → c < now.n
+          → get_elem? now.consolidated_by.now h ≡ Some (Some c)
+          → InPrefix now.queue now.qi c
+          → get_elem? now.deleted h ≡ Some true)
+      × ((x : ℕ) → x < now.n → get_elem? now.deleted x ≡ Some false
+          → ((w : ℕ) × HasEdge now.n now.edges.now w x × InPrefix now.queue now.qi w)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × ¬ (InPrefix now.queue now.qi p)))
+      × ((h : ℕ) → has h now.h-iterator ≡ true
+          → (h < now.n) × (h < length now.consolidated_by.now)
+            × (get_elem? now.consolidated_by.now h ≡ Some (Some now.u)))
+      × ((h : ℕ) → h < now.n → h < length now.consolidated_by.now
+          → get_elem? now.consolidated_by.now h ≡ Some (Some now.u)
+          → has h now.h-iterator ≡ false
+          → get_elem? now.deleted h ≡ Some true);
+  loop-v = λ now.
+    (length now.deleted ≡ now.n)
+      × (length now.queue ≡ count_true now.deleted)
+      × (now.qi < length now.queue)
+      × (get_elem? now.queue now.qi ≡ Some now.u)
+      × (length now.next_in ≡ now.n)
+      × ((v : ℕ) → v < now.n → (xs : List ℕ) → get_elem? now.in_adj v ≡ Some xs
+          → (c : ℕ) → get_elem? now.next_in v ≡ Some c
+          → (c ≤ length xs) × AllInMarked xs now.deleted c)
+      × ((t : ℕ) → t < now.n → has t now.targets.now ≡ true → get_elem? now.deleted t ≡ Some true)
+      × ((v : ℕ) → get_elem? now.deleted v ≡ Some true → (v < now.n) × (has v now.queue ≡ true))
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.deleted x ≡ Some true))
+      × ((x : ℕ) → x < now.n → has x now.targets.now ≡ false
+          → ((c : ℕ) → x < length now.consolidated_by.now → get_elem? now.consolidated_by.now x ≡ Some (Some c)
+              → c < now.n → get_elem? now.deleted c ≡ Some false)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × (get_elem? now.deleted p ≡ Some false))
+          → get_elem? now.deleted x ≡ Some false)
+      × ((h c : ℕ) → h < now.n → h < length now.consolidated_by.now → c < now.n
+          → get_elem? now.consolidated_by.now h ≡ Some (Some c)
+          → InPrefix now.queue (now.qi + 1) c
+          → get_elem? now.deleted h ≡ Some true)
+      × ((x : ℕ) → x < now.n → get_elem? now.deleted x ≡ Some false
+          → ((w : ℕ) × HasEdge now.n now.edges.now w x × InPrefix now.queue now.qi w)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × ¬ (InPrefix now.queue now.qi p)))
+      × ((x : ℕ) → has x now.v-iterator ≡ true → HasEdge now.n now.edges.now now.u x)
+      × ((x : ℕ) → x < now.n → get_elem? now.deleted x ≡ Some false
+          → HasEdge now.n now.edges.now now.u x → has x now.v-iterator ≡ false
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × ¬ (InPrefix now.queue (now.qi + 1) p)));
 }
 
 abbrev pub collect_included_nodes {𝓁} : collect_included_nodes-given {𝓁, _}
@@ -206,19 +308,59 @@ collect_included_nodes = record {
 
 abbrev pub collect_exclusive_subtree {𝓁} : collect_exclusive_subtree-given {𝓁, _}
 collect_exclusive_subtree = record {
-  loop-step = λ now.
-    (now.step ≤ now.n)
-      × (length now.included ≡ now.n)
+  loop-qi = λ now.
+    (length now.included ≡ now.n)
+      × (length now.queue ≡ count_true now.included)
+      × (now.qi ≤ length now.queue)
+      × (length now.next_in ≡ now.n)
+      × ((v : ℕ) → v < now.n → (xs : List ℕ) → get_elem? now.in_adj v ≡ Some xs
+          → (c : ℕ) → get_elem? now.next_in v ≡ Some c
+          → (c ≤ length xs) × AllInMarked xs now.included c)
       × (get_elem? now.included now.root ≡ Some true)
-      × (now.step + 1 ≤ count_true now.included)
-      × ((v : ℕ) → get_elem? now.included v ≡ Some true → get_elem? now.visible.now v ≡ Some true)
+      × ((v : ℕ) → get_elem? now.included v ≡ Some true
+          → (v < now.n) × (get_elem? now.visible.now v ≡ Some true) × (has v now.queue ≡ true))
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.included x ≡ Some true))
       × AllReachable now.n now.vis_edges.now now.root now.included
       × ((v : ℕ) → v < now.n → v ≢ now.root → get_elem? now.included v ≡ Some true
           → spec_has_any_parent now.n now.vis_edges.now v ≡ true)
-      × ((u : ℕ) → u < now.n → u ≢ now.root
-          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p u × (get_elem? now.included p ≡ Some false))
-          → get_elem? now.included u ≡ Some false);
-  loop-step-measure = λ now. now.n - now.step;
+      × ((x : ℕ) → x < now.n → x ≢ now.root
+          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × (get_elem? now.included p ≡ Some false))
+          → get_elem? now.included x ≡ Some false)
+      × ((x : ℕ) → x < now.n → x < length now.visible.now → get_elem? now.visible.now x ≡ Some true
+          → get_elem? now.included x ≡ Some false
+          → ((w : ℕ) × HasEdge now.n now.vis_edges.now w x × InPrefix now.queue now.qi w)
+          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × ¬ (InPrefix now.queue now.qi p)));
+  loop-qi-measure = λ now. now.args.n - now.qi;
+  loop-v = λ now.
+    (length now.included ≡ now.n)
+      × (length now.queue ≡ count_true now.included)
+      × (now.qi < length now.queue)
+      × (get_elem? now.queue now.qi ≡ Some now.u)
+      × (length now.next_in ≡ now.n)
+      × ((v : ℕ) → v < now.n → (xs : List ℕ) → get_elem? now.in_adj v ≡ Some xs
+          → (c : ℕ) → get_elem? now.next_in v ≡ Some c
+          → (c ≤ length xs) × AllInMarked xs now.included c)
+      × (get_elem? now.included now.root ≡ Some true)
+      × ((v : ℕ) → get_elem? now.included v ≡ Some true
+          → (v < now.n) × (get_elem? now.visible.now v ≡ Some true) × (has v now.queue ≡ true))
+      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.included x ≡ Some true))
+      × AllReachable now.n now.vis_edges.now now.root now.included
+      × ((v : ℕ) → v < now.n → v ≢ now.root → get_elem? now.included v ≡ Some true
+          → spec_has_any_parent now.n now.vis_edges.now v ≡ true)
+      × ((x : ℕ) → x < now.n → x ≢ now.root
+          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × (get_elem? now.included p ≡ Some false))
+          → get_elem? now.included x ≡ Some false)
+      × ((x : ℕ) → x < now.n → x < length now.visible.now → get_elem? now.visible.now x ≡ Some true
+          → get_elem? now.included x ≡ Some false
+          → ((w : ℕ) × HasEdge now.n now.vis_edges.now w x × InPrefix now.queue now.qi w)
+          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × ¬ (InPrefix now.queue now.qi p)))
+      × ((x : ℕ) → has x now.v-iterator ≡ true → HasEdge now.n now.vis_edges.now now.u x)
+      × ((x : ℕ) → x < now.n → x < length now.visible.now → get_elem? now.visible.now x ≡ Some true
+          → get_elem? now.included x ≡ Some false
+          → HasEdge now.n now.vis_edges.now now.u x → has x now.v-iterator ≡ false
+          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × ¬ (InPrefix now.queue (now.qi + 1) p)));
 }
 
 abbrev pub validate_edit_options {𝓁} : validate_edit_options-given {𝓁, _}
