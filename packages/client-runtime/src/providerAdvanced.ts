@@ -3,11 +3,11 @@ import {
   type CompactIdleChoice,
   compactIdleChoice,
   compactIdleChoicePatch,
+  readsCompactWhenIdle,
 } from "@t3tools/contracts/fork/compactIdleChoice";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   type BackgroundActivitySettings,
-  globalIdleCompaction,
   idleCompactionPatch,
   readsIdleCompactionModes,
   type ServerSettings,
@@ -65,16 +65,17 @@ export function backgroundActivityOverrideSettings(
 
 /**
  * Servers store the idle compaction mode differently by version, so selected
- * environments are compared by the mode each resolves to, and "Never" is offered
- * only when every one of them can store it.
+ * environments are compared by the choice each resolves to, and "Never" or
+ * "Compact when idle" is offered only when every one of them can store it.
  */
 export function scopedIdleCompaction(
   targets: ReadonlyArray<{ readonly settings: ServerSettings }>,
 ) {
-  const modes = targets.map((candidate) => globalIdleCompaction(candidate.settings));
+  const modes = targets.map((candidate) => compactIdleChoice(candidate.settings));
   return {
     mixed: modes.some((mode) => mode !== modes[0]),
     neverAvailable: targets.every((candidate) => readsIdleCompactionModes(candidate.settings)),
+    whenIdleAvailable: targets.every((candidate) => readsCompactWhenIdle(candidate.settings)),
   };
 }
 
@@ -190,15 +191,17 @@ export function idleCompactionTargets(
   );
 }
 
-/** "Never" and "Compact when idle" only where every environment can store modes. */
+/** "Never" and "Compact when idle" only where every environment supports each. */
 export function idleCompactionOptions(
   environments: ReadonlyArray<ProvidersEnvironment>,
 ): ReadonlyArray<CompactIdleChoice> {
-  const { neverAvailable } = scopedIdleCompaction(
+  const { neverAvailable, whenIdleAvailable } = scopedIdleCompaction(
     environments.flatMap(({ config }) => (config === null ? [] : [config])),
   );
   return COMPACT_IDLE_CHOICES.flatMap(({ value }) =>
-    (value === "off" || value === "whenIdle") && !neverAvailable ? [] : [value],
+    (value === "off" && !neverAvailable) || (value === "whenIdle" && !whenIdleAvailable)
+      ? []
+      : [value],
   );
 }
 
@@ -207,7 +210,7 @@ export const idleCompactionChoicePatch = (
   choice: CompactIdleChoice,
 ): ServerSettingsPatch => {
   const { idleCompaction, compactWhenIdle } = compactIdleChoicePatch(choice);
-  return readsIdleCompactionModes(settings)
+  return readsCompactWhenIdle(settings)
     ? { ...idleCompactionPatch(settings, idleCompaction), compactWhenIdle }
     : idleCompactionPatch(settings, idleCompaction);
 };

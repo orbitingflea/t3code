@@ -27,6 +27,7 @@ import {
   ServerProviders,
   usageLimitSourceCheckStamps,
 } from "./server.ts";
+import { readsCompactWhenIdle, withCompactWhenIdle } from "./fork/compactIdleChoice.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -843,6 +844,29 @@ describe("sparse ServerSettings wire encoding", () => {
     ).toBe(true);
     expect(decodeSparseServerSettings({}).promptSuggestionsEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled).toBe(true);
+  });
+
+  it("distinguishes servers that send compactWhenIdle from servers that only send idleCompaction modes", () => {
+    const upstreamWire = encodeServerSettingsJson({
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "beforeCacheExpires",
+    }) as Record<string, unknown>;
+    expect(upstreamWire).not.toHaveProperty("compactWhenIdle");
+    const decodedUpstream = decodeServerSettingsUpdateResult(upstreamWire);
+    expect(decodedUpstream.compactWhenIdle).toBeUndefined();
+    expect(readsCompactWhenIdle(decodedUpstream)).toBe(false);
+
+    const forkServerSettings = withCompactWhenIdle({
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+    });
+    const forkFullWire = encodeServerSettingsJson(forkServerSettings) as Record<string, unknown>;
+    expect(forkFullWire.compactWhenIdle).toBe(false);
+    expect(readsCompactWhenIdle(decodeServerSettingsUpdateResult(forkFullWire))).toBe(true);
+
+    const forkSparse = encodeSparseServerSettings(forkServerSettings);
+    expect(forkSparse).toEqual({ idleCompaction: "onReturn", compactWhenIdle: false });
+    expect(readsCompactWhenIdle(decodeSparseServerSettings(forkSparse))).toBe(true);
   });
 
   it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {

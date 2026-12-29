@@ -2149,8 +2149,11 @@ function ScopedCompactIdleThreadsRow() {
                 hideIndicator
                 key={mode.value}
                 value={mode.value}
-                // A server from before modes has only the on/off switch, so it cannot store "Never".
-                disabled={mode.value === "off" && !idleCompaction.neverAvailable}
+                // A server from before modes cannot store "Never", and one without compactWhenIdle cannot store "Compact when idle".
+                disabled={
+                  (mode.value === "off" && !idleCompaction.neverAvailable) ||
+                  (mode.value === "whenIdle" && !idleCompaction.whenIdleAvailable)
+                }
               >
                 {messages(IDLE_COMPACTION_MODE_LABELS[mode.value])}
               </SelectItem>

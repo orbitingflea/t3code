@@ -83,7 +83,7 @@ const Count = TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("")))
  * so "Compact when idle" is "Before the cache expires" plus `compactWhenIdle`.
  */
 export const CompactWhenIdleSettings = {
-  compactWhenIdle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  compactWhenIdle: Schema.optionalKey(Schema.Boolean),
   compactBeforeCacheExpiresTokens: Count,
   compactWhenIdleTokens: Count,
   compactWhenIdleMinutes: Count,

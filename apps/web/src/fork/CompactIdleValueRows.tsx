@@ -62,7 +62,8 @@ const VALUE_ROWS: readonly ValueRow[] = [
 export function CompactIdleValueRows() {
   const settings = useScopedSettings();
   const { targets } = useSettingsScope();
-  if (scopedIdleCompaction(targets.length > 0 ? targets : [{ settings }]).mixed) return null;
+  const idleCompaction = scopedIdleCompaction(targets.length > 0 ? targets : [{ settings }]);
+  if (idleCompaction.mixed || !idleCompaction.whenIdleAvailable) return null;
   const choice = compactIdleChoice(settings);
   return VALUE_ROWS.filter((row) => row.shownFor.includes(choice)).map((row) => (
     <CompactIdleValueRow key={row.key} row={row} />

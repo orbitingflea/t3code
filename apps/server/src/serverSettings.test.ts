@@ -3001,3 +3001,43 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "exposes compactWhenIdle as false without persisting it on unrelated saves so a later managed default applies",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* ServerConfig.ServerConfig;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+
+      const initial = yield* service.getSettings;
+      assert.strictEqual(initial.compactWhenIdle, false);
+
+      const saved = yield* service.updateSettings({ defaultAutoPull: true });
+      assert.strictEqual(saved.compactWhenIdle, false);
+
+      const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath)) as Record<
+        string,
+        unknown
+      >;
+      assert.notProperty(persisted, "compactWhenIdle");
+
+      const policyLayer = ManagedPolicy.layerTest({
+        schemaVersion: 1,
+        organization: "Acme",
+        settings: {
+          compactWhenIdle: { value: true, locked: false },
+        },
+      });
+      const withPolicy = yield* ServerSettingsModule.readServerSettingsFromDisk.pipe(
+        Effect.provide(policyLayer),
+      );
+      assert.strictEqual(withPolicy.compactWhenIdle, true);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(layerServerSettings(), ManagedPolicy.layerTest()).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
