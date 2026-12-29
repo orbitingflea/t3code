@@ -3,6 +3,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  resolveMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -485,5 +486,16 @@ describe("absoluteFilePathMatches", () => {
     ["see file:////host/share/a.md now", []],
   ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+
+  it("resolves extensionless POSIX absolute links under cwd or homeDirectory", () => {
+    expect(resolveMarkdownFileLink("/work/deploy/runbook", "/work")?.targetPath).toBe(
+      "/work/deploy/runbook",
+    );
+    expect(
+      resolveMarkdownFileLink("/work/deploy/runbook", "/other", "/other", "/work")?.targetPath,
+    ).toBe("/work/deploy/runbook");
+    expect(resolveMarkdownFileLink("/pricing", "/work")).toBeNull();
+    expect(resolveMarkdownFileLink("/pricing", "/")).toBeNull();
   });
 });

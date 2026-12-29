@@ -24,10 +24,16 @@ interface FindRunNode {
   readonly domOffsets: readonly number[] | null;
 }
 
+interface SkippedPrefix {
+  readonly offset: number;
+  readonly element: HTMLElement;
+}
+
 /** A stretch of shown text that a phrase can match inside, with the text nodes that hold it. */
 export interface FindRun {
   readonly text: string;
   readonly nodes: readonly FindRunNode[];
+  readonly skippedPrefixes?: readonly SkippedPrefix[];
 }
 
 const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
@@ -79,11 +85,15 @@ export function collectFindRuns(
   let text = "";
   let afterSpace = false;
   let nodes: FindRunNode[] = [];
+  let skippedPrefixes: SkippedPrefix[] = [];
   const flush = () => {
-    if (nodes.length > 0) runs.push({ text, nodes });
+    if (nodes.length > 0) {
+      runs.push(skippedPrefixes.length > 0 ? { text, nodes, skippedPrefixes } : { text, nodes });
+    }
     text = "";
     afterSpace = false;
     nodes = [];
+    skippedPrefixes = [];
   };
   const visit = (node: Node, inPre = false) => {
     const element = node.nodeType === 1 ? (node as Element) : null;
@@ -123,7 +133,11 @@ export function collectFindRuns(
       if (standaloneDisplay) flush();
       return;
     }
-    if (element?.matches("svg, [data-file-link-prefix]")) return;
+    if (element?.matches("[data-file-link-prefix]")) {
+      skippedPrefixes.push({ offset: text.length, element: element as HTMLElement });
+      return;
+    }
+    if (element?.matches("svg")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;
@@ -170,12 +184,27 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   else range.setStart(start.node, domOffset(start, offset));
   if (end.node.nodeType === 1) range.setEndAfter(end.node);
   else range.setEnd(end.node, domOffset(end, offset + length));
-  let math: HTMLElement[] | null = null;
+  const excluded: Array<{ readonly element: HTMLElement; readonly isMath: boolean }> = [];
   for (let index = startIndex; index <= endIndex; index++) {
     const node = nodes[index]!.node;
-    if (node.nodeType === 1) (math ??= []).push(node as HTMLElement);
+    if (node.nodeType === 1) excluded.push({ element: node as HTMLElement, isMath: true });
   }
-  if (math) mathByRange.set(range, math);
+  if (run.skippedPrefixes) {
+    const matchEnd = offset + length;
+    for (const skipped of run.skippedPrefixes) {
+      if (skipped.offset > offset && skipped.offset < matchEnd) {
+        excluded.push({ element: skipped.element, isMath: false });
+      }
+    }
+  }
+  if (excluded.length > 0) {
+    if (excluded.length > 1) {
+      excluded.sort((a, b) =>
+        a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+      );
+    }
+    excludedByRange.set(range, excluded);
+  }
   return range;
 }
 
@@ -515,18 +544,28 @@ function matchesInZone(
   }
 }
 
-const mathByRange = new WeakMap<Range, readonly HTMLElement[]>();
+const excludedByRange = new WeakMap<
+  Range,
+  readonly { readonly element: HTMLElement; readonly isMath: boolean }[]
+>();
 
-// Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs.
-function splitMathRange(range: Range) {
-  const math = mathByRange.get(range);
-  if (!math) return { text: [range], math: [] as readonly HTMLElement[] };
-  if (range.startContainer === range.endContainer && range.endOffset - range.startOffset === 1) {
+// Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs;
+// skipped file-link prefixes are excluded so cross-chip highlights do not paint them.
+export function splitHighlightRange(range: Range) {
+  const excluded = excludedByRange.get(range);
+  if (!excluded) return { text: [range], math: [] as readonly HTMLElement[] };
+  const math = excluded.filter((entry) => entry.isMath).map((entry) => entry.element);
+  if (
+    math.length === 1 &&
+    excluded.length === 1 &&
+    range.startContainer === range.endContainer &&
+    range.endOffset - range.startOffset === 1
+  ) {
     return { text: [] as Range[], math };
   }
   const text: Range[] = [];
   let rest = range.cloneRange();
-  for (const element of math) {
+  for (const { element } of excluded) {
     rest.setEndBefore(element);
     if (!rest.collapsed) text.push(rest);
     rest = range.cloneRange();
@@ -543,7 +582,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
   const zoned = new Set<Range>();
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
-  const inactiveParts = new Map<Range, ReturnType<typeof splitMathRange>>();
+  const inactiveParts = new Map<Range, ReturnType<typeof splitHighlightRange>>();
   const mathCounts = new Map<HTMLElement, number>();
   const activeMath = new Set<HTMLElement>();
   let selected: Range | null = null;
@@ -560,7 +599,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     const parts = on
       ? inactiveParts.has(range)
         ? null
-        : splitMathRange(range)
+        : splitHighlightRange(range)
       : inactiveParts.get(range);
     if (!parts) return;
     if (on) inactiveParts.set(range, parts);
@@ -642,7 +681,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
       selection.onActiveRange(null);
     } else {
       if (next) {
-        const parts = splitMathRange(next);
+        const parts = splitHighlightRange(next);
         for (const part of parts.text) active.add(part);
         for (const element of parts.math) {
           activeMath.add(element);

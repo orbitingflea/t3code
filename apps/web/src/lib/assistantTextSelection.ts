@@ -10,7 +10,7 @@ export {
 } from "@t3tools/shared/assistantCitations";
 import {
   createAssistantTextSelector,
-  findAssistantCitationText,
+  findAssistantCitationTextMatch,
   splitsSurrogatePair,
   type AssistantTextSelector,
 } from "@t3tools/shared/assistantCitations";
@@ -89,9 +89,13 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement) {
+function readAssistantText(
+  root: HTMLElement,
+  options?: { readonly excludeFileLinkPrefix?: boolean },
+) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
+  const fileLinkLabels = new Set<string>();
   let length = 0;
   let separator = false;
 
@@ -115,6 +119,16 @@ function readAssistantText(root: HTMLElement) {
     if (node.nodeType !== 1) return;
     const element = node as Element;
     if (element.matches(EXCLUDED_SELECTOR)) return;
+    if (options?.excludeFileLinkPrefix && element.matches("[data-file-link-prefix]")) return;
+    if (element.matches("[data-file-link-prefix]")) {
+      const label = element.nextElementSibling?.textContent?.trim();
+      if (label) fileLinkLabels.add(label);
+    } else if (element.matches("a[data-markdown-copy]")) {
+      const label =
+        element.querySelector("[data-slot=context-chip-label]")?.textContent?.trim() ??
+        element.textContent?.trim();
+      if (label) fileLinkLabels.add(label);
+    }
     const block = element.matches(BLOCK_SELECTOR);
     if (block || element.tagName === "BR") separator = true;
     if (element.matches("[data-markdown-math]")) {
@@ -126,7 +140,33 @@ function readAssistantText(root: HTMLElement) {
   };
 
   visit(root);
-  return { text: parts.join(""), chunks };
+  return { text: parts.join(""), chunks, fileLinkLabels };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripFileLinkPrefixes(
+  selector: AssistantTextSelector,
+  labels: ReadonlySet<string>,
+): AssistantTextSelector {
+  if (labels.size === 0) return selector;
+  const escaped = [...labels]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
+  const pattern = new RegExp(
+    `(^|[^\\w/\\\\.~:-])(?:~\\/|\\/|[A-Za-z]:\\/)?(?:[^/\\s]+\\/)+(?=(?:${escaped})(?=$|[^\\w.-]))`,
+    "g",
+  );
+  const strip = (value: string) => value.replace(pattern, "$1");
+  return {
+    ...selector,
+    text: strip(selector.text),
+    prefix: strip(selector.prefix),
+    suffix: strip(selector.suffix),
+  };
 }
 
 function excludedAncestor(node: Node): Element | null {
@@ -251,8 +291,29 @@ export function resolveAssistantCitationRange(
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
-  const stream = readAssistantText(root);
-  const match = findAssistantCitationText(stream.text, selector);
+  let stream = readAssistantText(root);
+  let match = findAssistantCitationTextMatch(stream.text, selector);
+
+  if ((!match || !match.matchedContext) && stream.fileLinkLabels.size > 0) {
+    const plainStream = readAssistantText(root, { excludeFileLinkPrefix: true });
+    const plainSelector = stripFileLinkPrefixes(selector, stream.fileLinkLabels);
+    let plainMatch = findAssistantCitationTextMatch(plainStream.text, selector);
+    if (
+      (!plainMatch || !plainMatch.matchedContext) &&
+      (plainSelector.text !== selector.text ||
+        plainSelector.prefix !== selector.prefix ||
+        plainSelector.suffix !== selector.suffix)
+    ) {
+      const strippedMatch = findAssistantCitationTextMatch(plainStream.text, plainSelector);
+      if (strippedMatch && (strippedMatch.matchedContext || !plainMatch)) {
+        plainMatch = strippedMatch;
+      }
+    }
+    if (plainMatch && (plainMatch.matchedContext || !match)) {
+      stream = plainStream;
+      match = plainMatch;
+    }
+  }
   if (match === null) return null;
 
   const start = rawTextOffset(stream.text, match.start);

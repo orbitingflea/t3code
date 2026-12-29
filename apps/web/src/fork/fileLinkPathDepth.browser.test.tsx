@@ -17,6 +17,7 @@ import {
 } from "../lib/assistantTextSelection";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import { FileLinkPathLabel } from "./FileLinkPathPrefix";
+import { fileLinkPathPrefix } from "./fileLinkPathDepth";
 
 const SERVER_HOME_ENVIRONMENT = vi.hoisted(() => "server-home");
 const WINDOWS_ENVIRONMENT = vi.hoisted(() => "windows-d");
@@ -581,4 +582,50 @@ it("draws folders and names left to right, whatever their first character", asyn
     }
     expect(paragraph.querySelector("[data-clipped]")).toBeNull();
   }
+});
+
+it("keeps the folder prefix for a POSIX file whose name contains a backslash", () => {
+  expect(
+    fileLinkPathPrefix(
+      {
+        filePath: "/repo/notes/a\\b.md",
+        workspaceRelativePath: "notes/a\\b.md",
+        workspaceLookupPath: null,
+      },
+      { depth: 2, home: "/home/me", windows: false, repeatedNames: new Set() },
+    ),
+  ).toBe("notes/");
+});
+
+it("resolves saved citations across prefixed file chips without falling back to a duplicate elsewhere", () => {
+  const host = document.createElement("div");
+  host.innerHTML = `<p>See <a data-markdown-copy="[glossary.md](/repo/notes/glossary.md)"><span data-file-link-prefix>notes/</span><span data-slot="context-chip-label">glossary.md</span></a> first. Later: See glossary.md in plain text.</p>`;
+  const preUpgrade = resolveAssistantCitationRange(host, {
+    text: "See glossary.md",
+    start: 0,
+    end: 15,
+    prefix: "",
+    suffix: " first.",
+  });
+  expect(preUpgrade?.toString()).toBe("See notes/glossary.md");
+
+  host.innerHTML = `<p>Open <a data-markdown-copy="[glossary.md](/repo/notes/glossary.md)"><span data-file-link-prefix>~/notes/</span><span data-slot="context-chip-label">glossary.md</span></a> now.</p>`;
+  const updatedHome = resolveAssistantCitationRange(host, {
+    text: "Open notes/glossary.md",
+    start: 0,
+    end: 22,
+    prefix: "",
+    suffix: " now.",
+  });
+  expect(updatedHome?.toString()).toBe("Open ~/notes/glossary.md");
+
+  host.innerHTML = `<p>Open <a data-markdown-copy="[glossary.md](/repo/notes/glossary.md)"><span data-slot="context-chip-label">glossary.md</span></a> now.</p>`;
+  const depthOne = resolveAssistantCitationRange(host, {
+    text: "Open notes/glossary.md",
+    start: 0,
+    end: 22,
+    prefix: "",
+    suffix: " now.",
+  });
+  expect(depthOne?.toString()).toBe("Open glossary.md");
 });

@@ -1,5 +1,9 @@
 import type { FileLinkPathDepth } from "@t3tools/contracts/fork/fileLinkPathDepth";
-import { isWindowsAbsolutePath, stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
+import {
+  fileBasename,
+  isWindowsAbsolutePath,
+  stripSlashPrefixedWindowsDrive,
+} from "@t3tools/shared/path";
 
 import type { MarkdownFileLinkMeta } from "../markdown-links";
 
@@ -90,8 +94,8 @@ export function fileLinkPathPrefix(
   // reaches, so any folders drawn before it would name another path.
   if (name === "." || name === ".." || /^~[\\/]*$/.test(meta.filePath)) return undefined;
   const path = foldPath(hostPath(meta, view));
-  // The label names such a file by its last `\` part, so folders before it would misname the path.
-  if ((path.kind === "posix" || path.kind === "relative") && path.names.at(-1)?.includes("\\")) {
+  // Relative labels split on `\`, so folders before a relative `a\b.md` would misname the path.
+  if (path.kind === "relative" && path.names.at(-1)?.includes("\\")) {
     return undefined;
   }
   const folders = path.names.length - 1;
@@ -121,12 +125,7 @@ export function fileLinkPathPrefix(
 }
 
 function lastName(path: string): string {
-  return (
-    path
-      .split(/[\\/]/)
-      .filter((part) => part !== "")
-      .at(-1) ?? ""
-  );
+  return fileBasename(path);
 }
 
 // The file's path as the server reads it, as far as display needs it.
