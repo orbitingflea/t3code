@@ -1260,6 +1260,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         outputPublished?: boolean;
       }
     >();
+    const runningShells = new Map<string, NonNullable<ReturnType<typeof shells.get>>>();
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -1296,7 +1297,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
       state.scriptJobs.size > 0 ||
-      [...shells.values()].some((shell) => shell.state === state && shell.running) ||
+      runningShells.values().some((shell) => shell.state === state) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
       // OpenCode can park these reports on interrupt or start a wake to deliver them.
@@ -2469,6 +2470,138 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       shell.published = true;
     });
 
+    let activeShellPoll: object | undefined;
+    let shellPollCancel: Deferred.Deferred<void> | undefined;
+
+    const pollRunningShells = (run: object, initialCancel: Deferred.Deferred<void>) =>
+      Effect.suspend(() => {
+        let cancelSleep: Deferred.Deferred<void> | undefined = initialCancel;
+        return Effect.gen(function* () {
+          while (cancelSleep !== undefined) {
+            const currentCancel = cancelSleep;
+            const wokeEarly = yield* Deferred.await(currentCancel).pipe(
+              Effect.as(true),
+              Effect.timeoutOrElse({
+                duration: "2 seconds",
+                orElse: () => Effect.succeed(false),
+              }),
+            );
+            const nextStep = yield* lock.withPermit(
+              Effect.sync(() => {
+                if (shellPollCancel === currentCancel) shellPollCancel = undefined;
+                if (runningShells.size === 0) {
+                  if (activeShellPoll === run) activeShellPoll = undefined;
+                  return undefined;
+                }
+                if (wokeEarly) {
+                  const nextCancel = Deferred.makeUnsafe<void>();
+                  shellPollCancel = nextCancel;
+                  return { kind: "resleep" as const, nextCancel };
+                }
+                const snapshots: Array<{
+                  readonly id: string;
+                  readonly shell: TrackedShell;
+                  readonly cursor: number;
+                  readonly output: string;
+                }> = [];
+                for (const [id, shell] of runningShells) {
+                  snapshots.push({ id, shell, cursor: shell.cursor, output: shell.output });
+                }
+                return { kind: "poll" as const, snapshots };
+              }),
+            );
+            if (nextStep === undefined) return;
+            if (nextStep.kind === "resleep") {
+              cancelSleep = nextStep.nextCancel;
+              continue;
+            }
+            yield* Effect.forEach(
+              nextStep.snapshots,
+              (snapshot) =>
+                fetchShellOutput(snapshot.id, snapshot).pipe(
+                  Effect.flatMap((next) =>
+                    lock.withPermit(
+                      Effect.gen(function* () {
+                        const shell = shells.get(snapshot.id);
+                        // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
+                        if (
+                          shell !== snapshot.shell ||
+                          !shell.running ||
+                          shell.cursor !== snapshot.cursor
+                        )
+                          return;
+                        const delta = commitShellOutput(shell, next);
+                        if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
+                        yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
+                      }),
+                    ),
+                  ),
+                  Effect.ignore({ log: true }),
+                ),
+              { concurrency: 4, discard: true },
+            );
+            cancelSleep = yield* lock.withPermit(
+              Effect.sync(() => {
+                if (runningShells.size === 0) {
+                  if (activeShellPoll === run) activeShellPoll = undefined;
+                  return undefined;
+                }
+                const nextCancel = Deferred.makeUnsafe<void>();
+                shellPollCancel = nextCancel;
+                return nextCancel;
+              }),
+            );
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (activeShellPoll === run) activeShellPoll = undefined;
+              if (cancelSleep !== undefined && shellPollCancel === cancelSleep) {
+                shellPollCancel = undefined;
+              }
+            }),
+          ),
+        );
+      });
+
+    const syncShellPoller = Effect.suspend(() => {
+      if (runningShells.size === 0) {
+        const cancel = shellPollCancel;
+        shellPollCancel = undefined;
+        if (cancel !== undefined) Deferred.doneUnsafe(cancel, Exit.void);
+        return Effect.void;
+      }
+      if (activeShellPoll !== undefined) return Effect.void;
+      const run = {};
+      const initialCancel = Deferred.makeUnsafe<void>();
+      activeShellPoll = run;
+      shellPollCancel = initialCancel;
+      return pollRunningShells(run, initialCancel).pipe(
+        Effect.forkIn(sessionScope, { startImmediately: true }),
+        Effect.asVoid,
+      );
+    });
+
+    const setShell = (id: string, shell: TrackedShell) => {
+      shells.set(id, shell);
+      if (shell.running) runningShells.set(id, shell);
+      else runningShells.delete(id);
+      return syncShellPoller;
+    };
+
+    const setShellRunning = (id: string, shell: TrackedShell, running: boolean) => {
+      shell.running = running;
+      if (running) runningShells.set(id, shell);
+      else runningShells.delete(id);
+      return syncShellPoller;
+    };
+
+    const deleteShell = (id: string) => {
+      shells.delete(id);
+      runningShells.delete(id);
+      return syncShellPoller;
+    };
+
     const stopScript = Effect.fn("OpenCode2Adapter.stopScript")(function* (
       state: ThreadState,
       id: string,
@@ -2505,10 +2638,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         );
       shell.stopping = false;
-      shell.running = false;
+      yield* setShellRunning(id, shell, false);
       shell.state.stoppedChildren.add(id);
       yield* emitShell(id, "interrupted");
-      shells.delete(id);
+      yield* deleteShell(id);
       shellInfo.delete(id);
       yield* syncRosterAncestors(shell.state);
     });
@@ -2559,7 +2692,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const held = wakeLaunchingShell(state, info.id);
             const startedIn =
               shellInfo.get(info.id)?.directory ?? held?.shellDirectories.get(info.id);
-            shells.set(info.id, {
+            yield* setShell(info.id, {
               state: owner,
               directory: startedIn ?? owner.directory,
               directoryUnconfirmed:
@@ -2600,9 +2733,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               const root = rootOf(shell.state);
               const lost = backgroundTasks(root).find((task) => task.taskId === id);
               shellInfo.delete(id);
-              shell.running = false;
+              yield* setShellRunning(id, shell, false);
               yield* emitShell(id, "interrupted");
-              shells.delete(id);
+              yield* deleteShell(id);
               if (shell.serverExited === true && lost !== undefined) root.lostShells.push(lost);
               return;
             }
@@ -2610,7 +2743,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
-            shell.running = info.status === "running";
+            yield* setShellRunning(id, shell, info.status === "running");
             if (!shell.running) {
               if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
               yield* emitShell(
@@ -2618,7 +2751,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed",
                 info.exit,
               );
-              shells.delete(id);
+              yield* deleteShell(id);
             } else {
               if (shell.published !== true || needsOutputRow(shell))
                 yield* emitShell(id, "running");
@@ -3816,7 +3949,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const ended = replaying?.ended.get(shellId);
             const recovered = shells.get(shellId);
             const startedIn = known?.directory ?? replaying?.shellDirectories.get(shellId);
-            shells.set(shellId, {
+            const running =
+              ended === undefined && (known === undefined || known.status === "running");
+            yield* setShell(shellId, {
               state,
               directory: startedIn ?? recovered?.directory ?? ended?.directory ?? state.directory,
               directoryUnconfirmed:
@@ -3831,13 +3966,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...(replaying?.needsUserAction.has(shellId) === true
                 ? { needsUserAction: true }
                 : {}),
-              running: true,
+              running,
               output: "",
               cursor: 0,
             });
             const tracked = shells.get(shellId)!;
-            tracked.running =
-              ended === undefined && (known === undefined || known.status === "running");
             const delta = yield* readShellDelta(shellId, !tracked.running);
             yield* emitShell(
               shellId,
@@ -3852,7 +3985,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-            if (ended !== undefined) shells.delete(shellId);
+            if (ended !== undefined) yield* deleteShell(shellId);
             yield* syncRosterAncestors(state);
             return;
           }
@@ -4158,7 +4291,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (id !== undefined && shell?.stopping !== true) {
           if (shell?.running === true && shell.state === state) {
             yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
-            shell.running = false;
+            yield* setShellRunning(id, shell, false);
             const outcome = reportOutcome(stringField(payload.metadata, "state"));
             yield* emitShell(
               id,
@@ -4169,7 +4302,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   : "completed",
             );
           }
-          shells.delete(id);
+          yield* deleteShell(id);
           shellInfo.delete(id);
         }
         return;
@@ -4504,7 +4637,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (shell === undefined || !shell.running || shell.stopping === true) return;
         if (event.type === "shell.exited")
           yield* readShellOutput(event.data.id, true).pipe(Effect.ignore({ log: true }));
-        shell.running = false;
+        yield* setShellRunning(event.data.id, shell, false);
         yield* emitShell(
           event.data.id,
           event.type === "shell.deleted" || event.data.status === "killed"
@@ -4514,7 +4647,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : "failed",
           "exit" in event.data ? event.data.exit : undefined,
         );
-        shells.delete(event.data.id);
+        yield* deleteShell(event.data.id);
         shellInfo.delete(event.data.id);
         yield* syncRosterAncestors(shell.state);
         return;
@@ -5343,46 +5476,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     yield* follow(
       yield* connection.events.pipe(Effect.provideService(Scope.Scope, currentScope)),
     ).pipe(Effect.forkScoped);
-
-    yield* Effect.gen(function* () {
-      const snapshots = yield* lock.withPermit(
-        Effect.sync(() =>
-          [...shells]
-            .filter(([, shell]) => shell.running)
-            .map(([id, shell]) => ({
-              id,
-              shell,
-              cursor: shell.cursor,
-              output: shell.output,
-            })),
-        ),
-      );
-      yield* Effect.forEach(
-        snapshots,
-        (snapshot) =>
-          fetchShellOutput(snapshot.id, snapshot).pipe(
-            Effect.flatMap((next) =>
-              lock.withPermit(
-                Effect.gen(function* () {
-                  const shell = shells.get(snapshot.id);
-                  // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
-                  if (
-                    shell !== snapshot.shell ||
-                    !shell.running ||
-                    shell.cursor !== snapshot.cursor
-                  )
-                    return;
-                  const delta = commitShellOutput(shell, next);
-                  if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
-                  yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
-                }),
-              ),
-            ),
-            Effect.ignore({ log: true }),
-          ),
-        { concurrency: 4, discard: true },
-      );
-    }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
 
     // External servers outlive T3; stop their turns before losing observation.
     if (connection.external) {
