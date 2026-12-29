@@ -3,7 +3,7 @@ import { Android, iOS, type HybridObject } from "nitro-core";
 export * from "#nitro/T3LiveAudio";
 
 export interface LiveAudioOptions {
-  /** Replies play aloud: cancels their echo from the microphone. */
+  /** Replies play aloud: takes the phone's audio over from other apps, as a phone call does. */
   readonly call: boolean;
   /** The microphone's `VoiceAudioInput.uid`; empty for the system's choice. */
   readonly inputUid: string;
@@ -15,8 +15,8 @@ export interface LiveAudioOptions {
 }
 
 /**
- * The open microphone of a hands-free voice session. It keeps running while the app is in the
- * background or the screen is off.
+ * The open microphone of a hands-free voice session, without the echo of what the phone plays. It
+ * keeps running while the app is in the background or the screen is off.
  */
 @iOS({ language: "swift", implementation: { className: "HybridT3LiveAudio" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3LiveAudio" } })

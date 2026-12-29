@@ -186,15 +186,17 @@ private final class LiveCapture: @unchecked Sendable {
     var category: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
     category.insert(options.allowBluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP)
     if !options.call { category.insert(.mixWithOthers) }
-    try session.setCategory(
-      .playAndRecord, mode: options.call ? .voiceChat : .spokenAudio, options: category)
+    try session.setCategory(.playAndRecord, mode: .voiceChat, options: category)
     try session.setActive(true)
     if let input = session.availableInputs?.first(where: { $0.uid == options.inputUid }) {
       try session.setPreferredInput(input)
     }
+    try engine.inputNode.setVoiceProcessingEnabled(true)
     if options.call {
-      try engine.inputNode.setVoiceProcessingEnabled(true)
       playbackNodes = CallPlaybackNodes(engine: engine)
+    } else {
+      engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(
+        enableAdvancedDucking: false, duckingLevel: .min)
     }
     try listen()
     if let playbackNodes {
