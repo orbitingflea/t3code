@@ -65,11 +65,11 @@ undisturbed c (fails attempt now ∷ reports) others =
 undisturbed c (retry _ ∷ reports) others = grind
 undisturbed c (resume _ _ ∷ reports) others = grind
 
--- 3. A retry of anything unfinished starts an attempt that no earlier report can name.
+-- 3. A retry of anything not yet completed starts an attempt that no earlier report can name.
 abbrev pub unfinished : Clip → Type 0
 unfinished c = elim c.status [ Missing ↦ false | Pending ↦ true | Completed ↦ false | Failed ↦ true ] ≡ true
 
-pub retry-starts : (c : Clip) (now : ℕ) → unfinished c → ((retried c now).status ≡ Pending) × (c.at < (retried c now).at)
+pub retry-starts : (c : Clip) (now : ℕ) → c.status ≢ Completed → ((retried c now).status ≡ Pending) × (c.at < (retried c now).at)
 retry-starts c now open_ = grind
 
 pub never-back : (c : Clip) (reports : List Report) → c.at ≤ (run c reports).at
@@ -122,25 +122,63 @@ waits-only-for-retries c reports from gave-up none = stays c reports (first c ga
     stays c [] calm _ = calm
     stays c (report ∷ reports) calm none = stays (after c report) reports (step c report (grind none) calm) (grind none)
 
--- 6. A resumed run gives every recording that had failed a new attempt, which no earlier report can
--- name. It leaves the others alone.
-pub resume-starts : (c : Clip) (asked now : ℕ) → c.status ≡ Failed → c.at < asked
-    → ((resumed c asked now).status ≡ Pending) × (c.at < (resumed c asked now).at)
-resume-starts c asked now broken before = grind
+-- 6. A resumed run gives every recording that is missing, or whose last attempt started or failed
+-- before `asked`, a new attempt that no earlier report can name. It leaves completed and fresher
+-- recordings alone.
+pub stays-present : (c : Clip) → c.status ≢ Missing → (reports : List Report) → (run c reports).status ≢ Missing
+stays-present c present [] = present
+stays-present c present (report ∷ reports) = stays-present (after c report) (one c present report) reports
+  where
+    one : (c : Clip) → c.status ≢ Missing → (report : Report) → (after c report).status ≢ Missing
+    one c present (succeeds now) = grind
+    one c present (fails attempt now) = grind
+    one c present (retry now) = grind
+    one c present (resume asked now) = grind
 
-pub resume-keeps : (c : Clip) (asked now : ℕ) → c.status ≢ Failed → resumed c asked now ≡ c
-resume-keeps c asked now fine = grind
+pub resume-starts : (c : Clip) (asked now : ℕ) → unfinished c → c.at < asked
+    → ((resumed c asked now).status ≡ Pending) × (c.at < (resumed c asked now).at)
+resume-starts c asked now open_ before = grind
+
+pub resume-missing : (c : Clip) (asked now : ℕ) → c.status ≡ Missing
+    → ((resumed c asked now).status ≡ Pending) × (asked ≤ (resumed c asked now).at)
+resume-missing c asked now absent = grind
+
+pub resume-keeps : (c : Clip) (asked now : ℕ) → c.status ≡ Completed → resumed c asked now ≡ c
+resume-keeps c asked now done = grind
+
+pub resume-keeps-fresh : (c : Clip) (asked now : ℕ) → c.status ≢ Missing → asked ≤ c.at → resumed c asked now ≡ c
+resume-keeps-fresh c asked now present fresh = grind
 
 --    It does so at most once, whatever happens to that attempt, so a start that repeats this ends.
-pub resume-once : (c : Clip) (asked now again : ℕ) (reports : List Report) → c.status ≡ Failed → c.at < asked
+pub resume-once : (c : Clip) (asked now again : ℕ) (reports : List Report) → unfinished c → c.at < asked
     → resumed (run (resumed c asked now) reports) asked again ≡ run (resumed c asked now) reports
-resume-once c asked now again reports broken before =
-  settled (run (resumed c asked now) reports) (omega (first c broken before, never-back (resumed c asked now) reports))
+resume-once c asked now again reports open_ before =
+  resume-keeps-fresh
+    (run (resumed c asked now) reports)
+    asked
+    again
+    (stays-present (resumed c asked now) (present c open_ before) reports)
+    (omega (first c open_ before, never-back (resumed c asked now) reports))
   where
-    first : (c : Clip) → c.status ≡ Failed → c.at < asked → asked ≤ (resumed c asked now).at
-    first c broken before = grind
-    settled : (c : Clip) → asked ≤ c.at → resumed c asked again ≡ c
-    settled c since = grind
+    present : (c : Clip) → unfinished c → c.at < asked → (resumed c asked now).status ≢ Missing
+    present c open_ before = grind
+    first : (c : Clip) → unfinished c → c.at < asked → asked ≤ (resumed c asked now).at
+    first c open_ before = grind
+
+pub resume-missing-once : (c : Clip) (asked now again : ℕ) (reports : List Report) → c.status ≡ Missing
+    → resumed (run (resumed c asked now) reports) asked again ≡ run (resumed c asked now) reports
+resume-missing-once c asked now again reports absent =
+  resume-keeps-fresh
+    (run (resumed c asked now) reports)
+    asked
+    again
+    (stays-present (resumed c asked now) (present c absent) reports)
+    (omega (first c absent, never-back (resumed c asked now) reports))
+  where
+    present : (c : Clip) → c.status ≡ Missing → (resumed c asked now).status ≢ Missing
+    present c absent = grind
+    first : (c : Clip) → c.status ≡ Missing → asked ≤ (resumed c asked now).at
+    first c absent = grind
 
 -- 7. A start goes on only with every transcript, and fails only if nothing is left to wait for. If
 -- its turn has ended, it does neither.

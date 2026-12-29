@@ -44,7 +44,7 @@ it("ends a recording as its newest attempt ended, on any clock", () => {
           }
         } else if (act === "resume") {
           clip = clipResumed(clip, now, now);
-          if (state === "failed" && before < now) {
+          if ((state === "failed" || state === "pending") && before < now) {
             state = "pending";
             if (clip.at < now) wrong.push(`${acts.join()}: one resume may retry twice`);
             attempt = clip.at;
@@ -74,6 +74,18 @@ it("ends a recording as its newest attempt ended, on any clock", () => {
     }
   }
   expect(wrong).toEqual([]);
+});
+
+it("starts missing clips on retry and resume without repeating resume", () => {
+  const missing: Clip = { status: "missing", at: 0 };
+  expect(clipRetried(missing, 0)).toEqual({ status: "pending", at: 1 });
+  expect(clipRetried(missing, 500)).toEqual({ status: "pending", at: 500 });
+  const resumedAtZero = clipResumed(missing, 0, 0);
+  expect(resumedAtZero).toEqual({ status: "pending", at: 0 });
+  expect(clipResumed(resumedAtZero, 0, 50)).toEqual(resumedAtZero);
+  const resumedLater = clipResumed(missing, 200, 250);
+  expect(resumedLater).toEqual({ status: "pending", at: 250 });
+  expect(clipResumed(resumedLater, 200, 300)).toEqual(resumedLater);
 });
 
 it("starts only when every needed recording is ready", () => {

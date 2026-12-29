@@ -22,11 +22,17 @@ abbrev pub failed : Clip → ℕ → ℕ → Clip
 failed c attempt now = cond (running c attempt) (record { status = Failed; at = later c.at now }) c
 
 abbrev pub retried : Clip → ℕ → Clip
-retried c now = cond (settled c.status) c (record { status = Pending; at = later (c.at + 1) now })
+retried c now = elim c.status
+  [ Missing ↦ record { status = Pending; at = later (c.at + 1) now }
+  | Pending ↦ record { status = Pending; at = later (c.at + 1) now }
+  | Completed ↦ c
+  | Failed ↦ record { status = Pending; at = later (c.at + 1) now } ]
 
 abbrev pub resumed : Clip → ℕ → ℕ → Clip
 resumed c asked now = elim c.status
-  [ Missing ↦ c | Pending ↦ c | Completed ↦ c
+  [ Missing ↦ record { status = Pending; at = later (later c.at asked) now }
+  | Pending ↦ cond (ltb c.at asked) (record { status = Pending; at = later asked now }) c
+  | Completed ↦ c
   | Failed ↦ cond (ltb c.at asked) (record { status = Pending; at = later asked now }) c ]
 
 abbrev pub verdict : Clip → ℕ → Verdict

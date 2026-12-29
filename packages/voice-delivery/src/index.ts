@@ -82,7 +82,7 @@ export const clipFailed = (clip: Clip, attempt: number, now: number): Clip =>
 export const clipRetried = (clip: Clip, now: number): Clip =>
   fromWasm(core().retried(...toWasm(clip), BigInt(now)));
 
-/** Starts a new attempt if the last one had failed before `asked`, when the run was resumed. */
+/** Starts a new attempt if missing, or if its last attempt started or failed before `asked`. */
 export const clipResumed = (clip: Clip, asked: number, now: number): Clip =>
   fromWasm(core().resumed(...toWasm(clip), BigInt(asked), BigInt(now)));
 

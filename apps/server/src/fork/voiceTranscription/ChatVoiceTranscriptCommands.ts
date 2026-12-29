@@ -16,12 +16,14 @@ import type { VoiceMessageTranscripts } from "@t3tools/contracts/fork/voiceTrans
 import {
   hasChatVoiceAttachments,
   hasVoiceTranscripts,
+  parseTreeChatVoiceNodeId,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { cancelledBeforeStart } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import { applyVoiceTranscriptOutcome, retryVoiceTranscripts } from "./voiceTranscripts.ts";
 import { loadContinuationVoiceMessages } from "./VoiceTurnDelivery.ts";
 
@@ -43,8 +45,9 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
   function* <EEmit, EProj>(input: {
     readonly threadId: ThreadId;
     readonly messageIds: ReadonlyArray<MessageId>;
+    readonly skipCancelledBeforeStart?: boolean;
     readonly update: (
-      voiceTranscripts: VoiceMessageTranscripts | undefined,
+      message: OrchestrationV2ConversationMessage,
       now: number,
     ) => VoiceMessageTranscripts | null;
     readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
@@ -55,11 +58,42 @@ const updateVoiceTranscripts = Effect.fn("ChatVoiceTranscriptCommands.updateVoic
     const { messages } = yield* input.projectionStore
       .getThreadRecords(threadId, ["messages"], { messageIds: input.messageIds })
       .pipe(Effect.mapError(input.onProjectionError));
+    const runIds =
+      input.skipCancelledBeforeStart === true
+        ? messages.flatMap((message) =>
+            parseTreeChatVoiceNodeId(message.id) === null && message.runId !== null
+              ? [message.runId]
+              : [],
+          )
+        : [];
+    const cancelledRunIds =
+      runIds.length === 0
+        ? new Set<RunId>()
+        : new Set(
+            (yield* input.projectionStore
+              .getThreadRecords(threadId, ["runs"], { runIds })
+              .pipe(Effect.mapError(input.onProjectionError))).runs
+              .filter(cancelledBeforeStart)
+              .map((run) => run.id),
+          );
     const now = yield* DateTime.now;
 
     for (const message of messages) {
-      if (message.role !== "user" || !hasVoiceTranscripts(message.voiceTranscripts)) continue;
-      const updated = input.update(message.voiceTranscripts, DateTime.toEpochMillis(now));
+      if (
+        message.role !== "user" ||
+        (!hasVoiceTranscripts(message.voiceTranscripts) &&
+          !hasChatVoiceAttachments(message.attachments))
+      ) {
+        continue;
+      }
+      if (
+        parseTreeChatVoiceNodeId(message.id) === null &&
+        message.runId !== null &&
+        cancelledRunIds.has(message.runId)
+      ) {
+        continue;
+      }
+      const updated = input.update(message, DateTime.toEpochMillis(now));
       if (updated === null) continue;
 
       yield* emit({
@@ -226,17 +260,19 @@ export const dispatchChatVoiceTranscriptCommand = Effect.fn("ChatVoiceTranscript
       ...rest,
       threadId: command.threadId,
       messageIds: [command.messageId],
-      update: (voiceTranscripts, now) =>
+      skipCancelledBeforeStart: command.type === "thread.voice-transcript.retry",
+      update: (message, now) =>
         command.type === "thread.voice-transcript.apply"
           ? applyVoiceTranscriptOutcome({
-              voiceTranscripts,
+              voiceTranscripts: message.voiceTranscripts,
               attachmentId: command.attachmentId,
               attempt: command.attempt,
               outcome: command.outcome,
               now,
             })
           : retryVoiceTranscripts({
-              voiceTranscripts,
+              attachments: message.attachments,
+              voiceTranscripts: message.voiceTranscripts,
               attachmentId: command.attachmentId,
               now,
             }),
@@ -265,6 +301,12 @@ export const retryVoiceFailedManualContinuation = Effect.fn(
   yield* updateVoiceTranscripts({
     ...rest,
     messageIds: messages.map((message) => message.id),
-    update: (voiceTranscripts, now) => retryVoiceTranscripts({ voiceTranscripts, now }),
+    skipCancelledBeforeStart: true,
+    update: (message, now) =>
+      retryVoiceTranscripts({
+        attachments: message.attachments,
+        voiceTranscripts: message.voiceTranscripts,
+        now,
+      }),
   });
 });
