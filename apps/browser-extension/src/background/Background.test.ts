@@ -260,8 +260,9 @@ interface FakeNetwork {
   readonly refused: Queue.Queue<void>;
 }
 
-const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: FakeNetwork) =>
-  HttpClient.make((request, url) => {
+const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: FakeNetwork) => {
+  let tokenCount = 0;
+  return HttpClient.make((request, url) => {
     requests.push({
       method: request.method,
       path: url.pathname,
@@ -289,7 +290,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: Fake
         });
       case "/oauth/token":
         return respond({
-          access_token: "access-1",
+          access_token: `access-${++tokenCount}`,
           issued_token_type: AuthAccessTokenType,
           token_type: "DPoP",
           expires_in: 3600,
@@ -301,6 +302,7 @@ const makeFakeEnvironmentHttp = (requests: Array<RecordedRequest>, network: Fake
         return respond({ error: "not_found" }, 404);
     }
   });
+};
 
 const startWorkerIn = Effect.fnUntraced(function* (
   browser: ReturnType<typeof makeFakeBrowser>,
@@ -1249,7 +1251,15 @@ it.effect("renaming while retrying during an outage replaces the old retry loop"
     });
     yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
 
-    yield* TestClock.adjust("2 minutes");
+    // Keep the replacement alive with heartbeats while advancing past the 30s max redial backoff.
+    for (let i = 1; i <= 4; i++) {
+      yield* TestClock.adjust("15 seconds");
+      reconnected.serverSend({ type: "ping" });
+      while (reconnected.history.filter((message) => message.type === "pong").length < i) {
+        yield* Queue.take(reconnected.sent);
+      }
+    }
+    assert.strictEqual(reconnected.readyState, 1);
     assert.strictEqual(worker.dials.length, 2);
   }),
 );
@@ -1313,10 +1323,14 @@ it.effect("re-pairing saves the new session and connects without waiting for old
     });
     yield* Deferred.await(creating);
 
-    // Re-pairing finishes saving and starts dialing immediately even while old cleanup is held.
+    // Re-pairing finishes saving and starts dialing with the new access token while old cleanup is held.
     yield* worker.popup.PairFromLink({ link: PAIRING_LINK });
     const repaired = yield* Queue.take(worker.sockets);
     yield* nextMessage(repaired, "hello");
+    const ticketRequests = worker.requests.filter(
+      (sent) => sent.path === "/api/auth/websocket-ticket/browser-host",
+    );
+    assert.strictEqual(ticketRequests.at(-1)?.headers["authorization"], "DPoP access-2");
     repaired.serverSend({
       type: "welcome",
       protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
@@ -1334,6 +1348,49 @@ it.effect("re-pairing saves the new session and connects without waiting for old
     assert.strictEqual(initialSocket.readyState, 3);
     const after = yield* snapshotWhere(worker, () => true);
     assert.strictEqual(connectionOf(after), "connected");
+  }),
+);
+
+it.effect("disconnect marks the environment offline even if cancelled while cleanup waits", () =>
+  Effect.gen(function* () {
+    const worker = yield* startWorker;
+    const { socket: initialSocket } = yield* pairAndConnect(worker);
+    const { tabs } = worker.browser.api;
+    const create = tabs.create;
+    const creating = yield* Deferred.make<void>();
+    let letCreate = () => {};
+    const held = new Promise<void>((resolve) => {
+      letCreate = resolve;
+    });
+    let created = Promise.resolve<unknown>(undefined);
+    tabs.create = (props) => {
+      const made = held.then(() => create(props));
+      created = made;
+      Deferred.doneUnsafe(creating, Effect.void);
+      return made;
+    };
+
+    request(initialSocket, {
+      threadId: "thread-a",
+      operation: "open",
+      input: { url: "about:blank" },
+    });
+    yield* Deferred.await(creating);
+
+    const disableFiber = yield* worker.popup
+      .SetEnvironmentEnabled({ environmentId: EnvironmentId.make("env-work"), enabled: false })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "offline");
+    yield* Fiber.interrupt(disableFiber);
+
+    const closed = yield* Deferred.make<void>();
+    initialSocket.addEventListener("close", () => Deferred.doneUnsafe(closed, Effect.void));
+    letCreate();
+    yield* Effect.promise(() => created);
+    yield* Deferred.await(closed);
+    assert.strictEqual(initialSocket.readyState, 3);
+    const after = yield* snapshotWhere(worker, () => true);
+    assert.strictEqual(connectionOf(after), "offline");
   }),
 );
 

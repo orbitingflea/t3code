@@ -212,6 +212,18 @@ export const layer = Layer.effect(
         return Effect.forEach(others, interruptGeneration, { discard: true }).pipe(Effect.as(true));
       });
 
+    const revoke = (environmentId: EnvironmentId, generation: number) =>
+      claimExclusiveSlot(environmentId, generation, false).pipe(
+        Effect.flatMap((claimed) =>
+          claimed
+            ? patchEnvironment(environmentId, { revoked: true }).pipe(
+                Effect.andThen(setConnection(environmentId, "offline")),
+                Effect.as("revoked" as const),
+              )
+            : Effect.succeed("stopped" as const),
+        ),
+      );
+
     const setConnection = (environmentId: EnvironmentId, connection: PopupConnection) =>
       state.update((current) =>
         current.connections[environmentId] === connection
@@ -381,11 +393,11 @@ export const layer = Layer.effect(
           case "pong":
             return;
           case "request":
-            if (!welcomed || !isLive(environmentId, generation)) return;
+            if (!isCurrent(environmentId, generation)) return;
             yield* answer(message.request).pipe(Effect.ignore, Effect.forkScoped);
             return;
           case "originDecision":
-            if (!welcomed || !isLive(environmentId, generation)) return;
+            if (!isCurrent(environmentId, generation)) return;
             return yield* automation.decide(message.approvalId, message.decision, environmentId);
         }
       });
@@ -406,7 +418,7 @@ export const layer = Layer.effect(
           ended.reason.code === REVOKED_CLOSE_CODE) ||
         (ended._tag === "PairingError" && ended.revoked)
       ) {
-        return "revoked" as const;
+        return yield* revoke(environmentId, generation);
       }
       if (
         ended._tag === "SocketError" &&
@@ -456,11 +468,10 @@ export const layer = Layer.effect(
           () => Effect.succeed("revoked" as const),
         ),
       );
-      return opened === "revoked"
-        ? opened
-        : !isPending(environmentId, generation)
-          ? ("stopped" as const)
-          : yield* serve(opened.socket, opened.environment, generation);
+      if (opened === "revoked") return yield* revoke(environmentId, generation);
+      return !isPending(environmentId, generation)
+        ? ("stopped" as const)
+        : yield* serve(opened.socket, opened.environment, generation);
     }, Effect.scoped);
 
     const run = (environmentId: EnvironmentId, generation: number) =>
@@ -477,18 +488,6 @@ export const layer = Layer.effect(
         }),
         Effect.orElseSucceed(() => "stopped" as const),
         Effect.flatMap((outcome) => {
-          if (outcome === "revoked") {
-            return claimExclusiveSlot(environmentId, generation, false).pipe(
-              Effect.flatMap((claimed) =>
-                claimed
-                  ? patchEnvironment(environmentId, { revoked: true }).pipe(
-                      Effect.andThen(setConnection(environmentId, "offline")),
-                      Effect.as("revoked" as const),
-                    )
-                  : Effect.succeed("stopped" as const),
-              ),
-            );
-          }
           if (outcome === "extensionOutdated" || outcome === "environmentOutdated") {
             return claimExclusiveSlot(environmentId, generation, true).pipe(
               Effect.flatMap((claimed) =>
@@ -561,26 +560,25 @@ export const layer = Layer.effect(
       environmentId: EnvironmentId,
       options?: { readonly wait?: boolean },
     ) {
-      const toStop = yield* Effect.sync(() => {
-        const slot = slots.get(environmentId);
-        if (slot === undefined) return [] as ReadonlyArray<number>;
-        const running = [...slot.running];
-        slot.live = undefined;
-        slot.pending = undefined;
-        pruneSlot(environmentId);
-        return running;
-      });
-      if (options?.wait === false) {
-        yield* Effect.forEach(toStop, interruptGeneration, { discard: true });
-      } else {
+      const toStop = yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const slot = slots.get(environmentId);
+          const running = slot === undefined ? ([] as ReadonlyArray<number>) : [...slot.running];
+          if (slot !== undefined) {
+            slot.live = undefined;
+            slot.pending = undefined;
+            pruneSlot(environmentId);
+          }
+          yield* setConnection(environmentId, "offline");
+          yield* Effect.forEach(running, interruptGeneration, { discard: true });
+          return running;
+        }),
+      );
+      if (options?.wait !== false && toStop.length > 0) {
         yield* Effect.forEach(toStop, (generation) => FiberMap.remove(sockets, generation), {
           concurrency: "unbounded",
           discard: true,
         });
-      }
-      const slot = slots.get(environmentId);
-      if (slot?.live === undefined && slot?.pending === undefined) {
-        yield* setConnection(environmentId, "offline");
       }
     });
 
