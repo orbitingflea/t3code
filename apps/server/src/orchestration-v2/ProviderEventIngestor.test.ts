@@ -2,11 +2,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EventId,
   MessageId,
   NodeId,
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -36,6 +40,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const threadId = ThreadId.make("thread:ingest-plan");
 const instanceId = ProviderInstanceId.make("acp");
@@ -68,6 +73,7 @@ const layer = (() => {
         database,
         stores,
         EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database))),
+        TurnItemPositionStore.layer.pipe(Layer.provide(database)),
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
         ProviderInstanceRegistry.layerEmpty,
@@ -246,6 +252,192 @@ describe("ProviderEventIngestor progress writes", () => {
           .read({ threadId, afterSequence: stored[0]!.sequence - 1 })
           .pipe(Stream.runCollect);
         assert.deepEqual(replayed, stored);
+      }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor steer placement", () => {
+  it.effect(
+    "[#2340][#2339] moves a dispatched steer past reserved streaming positions without reversing an earlier run-2 steer behind a promoted steer",
+    () =>
+      Effect.gen(function* () {
+        yield* createThread;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const driver = ProviderDriverKind.make("acp");
+        const now = DateTime.makeUnsafe("2026-03-01T10:00:00Z");
+        const run1Id = RunId.make("run:steer-place:1");
+        const run2Id = RunId.make("run:steer-place:2");
+        const run2TurnId = ProviderTurnId.make("provider-turn:steer-place:2");
+        const makeRun = (id: RunId, ordinal: number) => ({
+          id,
+          threadId,
+          ordinal,
+          status: ordinal === 1 ? ("interrupted" as const) : ("running" as const),
+          userMessageId: MessageId.make(`message:prompt:${ordinal}`),
+          rootNodeId: NodeId.make(`node:root:${ordinal}`),
+          activeAttemptId: RunAttemptId.make(`attempt:${ordinal}`),
+          providerInstanceId: instanceId,
+          providerThreadId: ProviderThreadId.make("provider-thread:steer-place"),
+          modelSelection: { instanceId, model: "test-model" },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          queuePosition: null,
+          requestedAt: now,
+          startedAt: now,
+          completedAt: ordinal === 1 ? now : null,
+          checkpointId: null,
+          contextHandoffId: null,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:run1"),
+              type: "run.created",
+              threadId,
+              runId: run1Id,
+              occurredAt: now,
+              payload: makeRun(run1Id, 1),
+            },
+            {
+              id: EventId.make("event:run2"),
+              type: "run.created",
+              threadId,
+              runId: run2Id,
+              occurredAt: now,
+              payload: makeRun(run2Id, 2),
+            },
+          ],
+        });
+
+        const earlierSteerMsg = MessageId.make("message:steer-earlier");
+        const promotedSteerMsg = MessageId.make("message:steer-promoted");
+        const makeSteerItem = (
+          messageId: MessageId,
+          runId: RunId,
+          providerTurnId: ProviderTurnId | null,
+          inputIntent: "steer" | "promoted_queued_to_steer" | "queued_turn",
+        ): OrchestrationV2TurnItem => ({
+          type: "user_message",
+          id: idAllocator.derive.userTurnItem({ messageId }),
+          threadId,
+          runId,
+          nodeId: NodeId.make("node:root:2"),
+          providerThreadId: ProviderThreadId.make("provider-thread:steer-place"),
+          providerTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "pending",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          inputIntent,
+          text: String(messageId),
+          attachments: [],
+        });
+
+        // Promoted steer originally lived in run 1, then stayed queued before promotion.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:promoted-run1"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run1Id,
+              occurredAt: now,
+              payload: makeSteerItem(
+                promotedSteerMsg,
+                run1Id,
+                ProviderTurnId.make("turn:1"),
+                "steer",
+              ),
+            },
+            {
+              id: EventId.make("event:earlier-run2"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: now,
+              payload: makeSteerItem(earlierSteerMsg, run2Id, run2TurnId, "steer"),
+            },
+          ],
+        });
+        // Promote the old run-1 steer into run 2 after earlierSteerMsg is already in run 2.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:promoted-run2"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: now,
+              payload: makeSteerItem(
+                promotedSteerMsg,
+                run2Id,
+                run2TurnId,
+                "promoted_queued_to_steer",
+              ),
+            },
+          ],
+        });
+        // Normalization must move the promoted steer into run 2 ahead of any dispatch fallback.
+        const earlierBeforeDispatch = yield* projections.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: earlierSteerMsg }),
+        });
+        const promotedBeforeDispatch = yield* projections.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: promotedSteerMsg }),
+        });
+        assert.isNotNull(earlierBeforeDispatch);
+        assert.isNotNull(promotedBeforeDispatch);
+        assert.isBelow(earlierBeforeDispatch.ordinal, promotedBeforeDispatch.ordinal);
+        // Reserve a streaming-held reasoning position without persisting a turn item row yet.
+        const heldReasoningId = TurnItemId.make("item:held-reasoning");
+        const heldOrdinal = yield* positions.allocate({
+          threadId,
+          turnItemId: heldReasoningId,
+          runId: run2Id,
+        });
+
+        // Dispatch promotedSteerMsg at prompt start: it must move past heldReasoningId without
+        // moving earlierSteerMsg behind it.
+        yield* ingestor.ingestNormalized({
+          providerSessionId: ProviderSessionId.make("provider-session:steer-place"),
+          providerInstanceId: instanceId,
+          threadId,
+          runId: run2Id,
+          event: {
+            type: "steer.updated",
+            driver,
+            threadId,
+            runId: run2Id,
+            messageId: promotedSteerMsg,
+            status: "pending",
+            atPromptStart: true,
+          },
+        });
+
+        const earlierItem = yield* projections.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: earlierSteerMsg }),
+        });
+        const promotedItem = yield* projections.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: promotedSteerMsg }),
+        });
+        assert.isNotNull(earlierItem);
+        assert.isNotNull(promotedItem);
+        assert.isAbove(promotedItem.ordinal, heldOrdinal);
+        assert.isBelow(earlierItem.ordinal, promotedItem.ordinal);
       }).pipe(Effect.provide(layer)),
   );
 });

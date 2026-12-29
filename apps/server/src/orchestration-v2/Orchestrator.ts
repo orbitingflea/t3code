@@ -10841,7 +10841,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunStop === undefined &&
         (yield* limitForbidsParkedSteer)) ||
         (deferredRun !== undefined &&
-          command.deliveryIntent === undefined &&
+          (command.deliveryIntent === undefined || command.deliveryIntent === "auto") &&
           dispatchMode.type === "start_immediately" &&
           steerFollowUpSource === undefined))
     ) {

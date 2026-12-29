@@ -43,6 +43,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { isDelegatedResultItem, isUnreadSteer } from "./NotificationMailbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -296,6 +297,7 @@ export const layer: Layer.Layer<
   | GitVcsDriver.GitVcsDriver
   | IdAllocator.IdAllocatorV2
   | ProjectionStore.ProjectionStoreV2
+  | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ProviderInstanceRegistry.ProviderInstanceRegistry
 > = Layer.effect(
@@ -304,6 +306,7 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const analytics = yield* ProviderTurnAnalytics;
@@ -1069,18 +1072,30 @@ export const layer: Layer.Layer<
       update: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>,
     ) {
       const item = update.payload;
-      const next = yield* projections.getNextTurnItemOrdinal(item.threadId);
+      if (item.runId === null) {
+        return yield* eventSink.write({
+          ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+          events: [update],
+        });
+      }
+      const { inRunRange, afterIds } = yield* turnItemPositions.listAfter({
+        threadId: item.threadId,
+        turnItemId: item.id,
+        runId: item.runId,
+        afterOrdinal: item.ordinal,
+      });
+      const afterSet = new Set(afterIds);
       const later =
-        next > item.ordinal + 1
+        inRunRange && afterIds.length > 0
           ? (yield* projections.getThreadRecords(item.threadId, ["turnItems"], {
               turnItemTypes: ["user_message", "notification"],
               turnItemStatuses: ["pending"],
               turnItemRunIds: [item.runId],
             })).turnItems
-              .filter((other) => other.ordinal > item.ordinal && isUnreadSteer(other))
+              .filter((other) => afterSet.has(other.id) && isUnreadSteer(other))
               .sort((a, b) => a.ordinal - b.ordinal)
           : [];
-      const move = next > item.ordinal + 1 + later.length;
+      const move = !inRunRange || afterIds.length > later.length;
       const stored = yield* eventSink.write({
         ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
         ...(move ? { moveTurnItemToEnd: item.id } : {}),

@@ -76,6 +76,7 @@ import { buildAntigravityModelsFromSession } from "../../provider/AntigravityPro
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
+import * as TurnItemPositionStore from "../../orchestration-v2/TurnItemPositionStore.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ChatVoiceTranscriptCommands from "./ChatVoiceTranscriptCommands.ts";
@@ -1458,6 +1459,7 @@ it.effect(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
+            TurnItemPositionStore.layer,
             ProviderInstanceRegistry.layerEmpty,
             GitVcsDriver.layer,
           ),

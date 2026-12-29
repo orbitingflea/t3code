@@ -220,35 +220,40 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
-  it.effect("drains a prompt sent after Send now while a usage-limited turn rewinds", () => {
-    const story = Story.make({
-      name: "queue-limit-rewind-send-now",
-      defaultModel: codexModel,
-      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
-    });
-    const { codex, claude } = story.providers;
-    const t1 = Thread.ref("limit-rewind-send-now");
-    return story(
-      Story.runningTurn(t1, "limited"),
-      Story.when(Thread.queue(t1, "plain follow-up")),
-      Story.when(Thread.queue(t1, "claude follow-up", { modelSelection: claudeModel })),
-      Story.emit(Provider.turnFailed(t1, usageLimitReached)),
-      Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
-      Story.call(codex.rollbackThread, { threadId: t1 }),
-      Story.when(Thread.startQueued(t1, 1)),
-      Story.when(Thread.send(t1, "fresh prompt")),
-      Story.succeed(codex.rollbackThread),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, "claude follow-up", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-      // Neither waits for a second send or Resume. A message that named no model follows the thread.
-      Story.turnStarts(t1, "plain follow-up", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "fresh prompt", { provider: claude }),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
-  });
+  it.effect.each([undefined, "auto"] as const)(
+    "drains a prompt sent after Send now while a usage-limited turn rewinds (deliveryIntent: %s)",
+    (deliveryIntent) => {
+      const story = Story.make({
+        name: `queue-limit-rewind-send-now-${deliveryIntent ?? "none"}`,
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      });
+      const { codex, claude } = story.providers;
+      const t1 = Thread.ref(`limit-rewind-send-now-${deliveryIntent ?? "none"}`);
+      return story(
+        Story.runningTurn(t1, "limited"),
+        Story.when(Thread.queue(t1, "plain follow-up")),
+        Story.when(Thread.queue(t1, "claude follow-up", { modelSelection: claudeModel })),
+        Story.emit(Provider.turnFailed(t1, usageLimitReached)),
+        Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+        Story.call(codex.rollbackThread, { threadId: t1 }),
+        Story.when(Thread.startQueued(t1, 1)),
+        Story.when(
+          Thread.send(t1, "fresh prompt", deliveryIntent === undefined ? {} : { deliveryIntent }),
+        ),
+        Story.succeed(codex.rollbackThread),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, "claude follow-up", { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+        // Neither waits for a second send or Resume. A message that named no model follows the thread.
+        Story.turnStarts(t1, "plain follow-up", { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "fresh prompt", { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 
   it.effect.each([
     { outcome: "sends the queued message after the limit", name: "once" },

@@ -74,6 +74,7 @@ import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "../../orchestration-v2/ProviderEventIngestor.ts";
+import * as TurnItemPositionStore from "../../orchestration-v2/TurnItemPositionStore.ts";
 import * as ProviderSessionManager from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
@@ -476,6 +477,7 @@ function makeSessionManagerTestLayer(options: {
           getInstance: () => Effect.undefined,
         }),
         layerEventSink,
+        TurnItemPositionStore.layer.pipe(Layer.provide(layerDatabase)),
         IdAllocator.layer,
         layerStores,
         ThreadCommandExecutor.layer,

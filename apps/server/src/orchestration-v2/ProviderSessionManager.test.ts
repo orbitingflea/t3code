@@ -75,6 +75,7 @@ import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -872,6 +873,7 @@ function layerTest(input: {
       Layer.mergeAll(
         ProviderInstanceRegistry.layerEmpty,
         layerConfiguredEventSink,
+        TurnItemPositionStore.layer.pipe(Layer.provide(layerTestDatabase)),
         IdAllocator.layer,
         layerTestStores,
         ThreadCommandExecutor.layer,
