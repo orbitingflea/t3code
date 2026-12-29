@@ -1,5 +1,10 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettingsFullWire,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -9,6 +14,8 @@ import {
   idleCompactionTargets,
 } from "./providerAdvanced.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
+
+const decodeWireSettings = Schema.decodeUnknownSync(ServerSettingsFullWire);
 
 function makeEnvironment(
   id: string,
@@ -59,6 +66,34 @@ describe("idleCompaction mobile choices", () => {
     expect(idleCompactionShortLabel("beforeCacheExpires")).toBe("Before cache expires");
   });
 
+  it("hides Compact when idle and omits compactWhenIdle on servers without compactWhenIdle", () => {
+    const upstream = makeEnvironment(
+      "env-upstream",
+      decodeWireSettings({ idleCompaction: "beforeCacheExpires" }),
+    );
+    const fork = makeEnvironment(
+      "env-fork",
+      decodeWireSettings({ idleCompaction: "beforeCacheExpires", compactWhenIdle: true }),
+    );
+
+    expect(idleCompactionOptions([upstream])).toEqual(["onReturn", "beforeCacheExpires", "off"]);
+    expect(idleCompactionOptions([fork, upstream])).toEqual([
+      "onReturn",
+      "beforeCacheExpires",
+      "off",
+    ]);
+    expect(idleCompactionChoicePatch(upstream.config!.settings, "beforeCacheExpires")).toEqual({
+      idleCompaction: "beforeCacheExpires",
+    });
+    expect(idleCompactionChoicePatch(upstream.config!.settings, "off")).toEqual({
+      idleCompaction: "off",
+    });
+    expect(idleCompactionChoicePatch(fork.config!.settings, "beforeCacheExpires")).toEqual({
+      idleCompaction: "beforeCacheExpires",
+      compactWhenIdle: false,
+    });
+  });
+
   it("locks targets when managedPolicy locks compactWhenIdle", () => {
     const locked = makeEnvironment(
       "env-locked",
@@ -89,11 +124,9 @@ describe("idleCompaction mobile choices", () => {
       compactWhenIdle: false,
     });
 
-    const legacy: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
+    const legacy: ServerSettings = decodeWireSettings({
       compactIdleThreads: true,
-      compactWhenIdle: false,
-    };
+    });
     expect(idleCompactionOptions([makeEnvironment("legacy", legacy)])).toEqual([
       "onReturn",
       "beforeCacheExpires",

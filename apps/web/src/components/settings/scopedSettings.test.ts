@@ -24,6 +24,7 @@ import {
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
+  scopedIdleCompaction,
   scopedSettingsAreMixed,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
@@ -939,5 +940,48 @@ describe("model selection patches at project scope", () => {
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
+  });
+});
+
+describe("idle compaction capability gating", () => {
+  it("reports whenIdleAvailable only when every target supports compactWhenIdle and strips it on older servers", () => {
+    const forkServer = environment("Fork", {
+      settings: { idleCompaction: "beforeCacheExpires", compactWhenIdle: true },
+    });
+    const upstreamServer = environment("Upstream", {
+      settings: { idleCompaction: "beforeCacheExpires" },
+    });
+
+    expect(
+      scopedIdleCompaction([
+        { settings: forkServer.serverConfig!.settings },
+        { settings: upstreamServer.serverConfig!.settings },
+      ]),
+    ).toEqual({
+      mixed: true,
+      neverAvailable: true,
+      whenIdleAvailable: false,
+    });
+    expect(scopedIdleCompaction([{ settings: forkServer.serverConfig!.settings }])).toEqual({
+      mixed: false,
+      neverAvailable: true,
+      whenIdleAvailable: true,
+    });
+
+    const plan = planScopedSettingsPatch(
+      resolveSettingsScope({}, [], [forkServer, upstreamServer]),
+      [forkServer, upstreamServer],
+      { idleCompaction: "beforeCacheExpires", compactWhenIdle: false },
+    );
+    expect(plan.serverWrites.map(({ label, patch }) => ({ label, patch }))).toEqual([
+      {
+        label: "Fork",
+        patch: { idleCompaction: "beforeCacheExpires", compactWhenIdle: false },
+      },
+      {
+        label: "Upstream",
+        patch: { idleCompaction: "beforeCacheExpires" },
+      },
+    ]);
   });
 });

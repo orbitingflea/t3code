@@ -1,4 +1,9 @@
-import { globalIdleCompaction, IDLE_COMPACTION_MODES, type ServerSettings } from "../settings.ts";
+import {
+  globalIdleCompaction,
+  IDLE_COMPACTION_MODES,
+  readsIdleCompactionModes,
+  type ServerSettings,
+} from "../settings.ts";
 
 const [onReturn, beforeCacheExpires, off] = IDLE_COMPACTION_MODES;
 export const COMPACT_IDLE_CHOICES = [
@@ -14,8 +19,18 @@ export const compactIdleChoice = (
   settings: Pick<ServerSettings, "compactIdleThreads" | "idleCompaction" | "compactWhenIdle">,
 ): CompactIdleChoice => {
   const mode = globalIdleCompaction(settings);
-  return mode === "beforeCacheExpires" && settings.compactWhenIdle ? "whenIdle" : mode;
+  return mode === "beforeCacheExpires" && settings.compactWhenIdle === true ? "whenIdle" : mode;
 };
+
+/** Whether a server reads `compactWhenIdle` and therefore supports "Compact when idle". */
+export const readsCompactWhenIdle = (
+  settings: Pick<ServerSettings, "compactIdleThreads" | "idleCompaction" | "compactWhenIdle">,
+): boolean => readsIdleCompactionModes(settings) && settings.compactWhenIdle !== undefined;
+
+/** Sets `compactWhenIdle` on server-owned settings so clients know this server reads it. */
+export const withCompactWhenIdle = <S extends Pick<ServerSettings, "compactWhenIdle">>(
+  settings: S,
+): S => ({ ...settings, compactWhenIdle: settings.compactWhenIdle ?? false });
 
 export const compactIdleChoicePatch = (choice: CompactIdleChoice) =>
   choice === "whenIdle"

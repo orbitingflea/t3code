@@ -1,7 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { scopedIdleCompaction as upstreamScopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { compactIdleChoice } from "@t3tools/contracts/fork/compactIdleChoice";
+import { readsCompactWhenIdle } from "@t3tools/contracts/fork/compactIdleChoice";
 import {
   type ClientSettingsPatch,
   ClientSettingsSchema,
@@ -245,18 +244,7 @@ export function scopedSettingsAreMixed(
   );
 }
 
-/**
- * Servers store the idle compaction mode differently by version, so selected
- * environments are compared by the mode each resolves to, and "Never" is offered
- * only when every one of them can store it.
- */
-export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget, "settings">[]) {
-  const modes = targets.map((candidate) => compactIdleChoice(candidate.settings));
-  return {
-    mixed: modes.some((mode) => mode !== modes[0]),
-    neverAvailable: upstreamScopedIdleCompaction(targets).neverAvailable,
-  };
-}
+export { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
@@ -322,8 +310,12 @@ function projectOverrideWrites(
 /** Puts an idle compaction mode in the form each destination server reads. */
 function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): ServerSettingsPatch {
   if (patch.idleCompaction === undefined) return patch;
-  const { idleCompaction, compactIdleThreads: _legacy, ...rest } = patch;
-  return { ...rest, ...idleCompactionPatch(previous, idleCompaction) };
+  const { idleCompaction, compactIdleThreads: _legacy, compactWhenIdle, ...rest } = patch;
+  return {
+    ...rest,
+    ...idleCompactionPatch(previous, idleCompaction),
+    ...(compactWhenIdle !== undefined && readsCompactWhenIdle(previous) ? { compactWhenIdle } : {}),
+  };
 }
 
 export function planScopedSettingsPatch(

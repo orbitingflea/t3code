@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { withCompactWhenIdle } from "@t3tools/contracts/fork/compactIdleChoice";
 import {
   DEFAULT_SERVER_SETTINGS,
   keepUnknownOverrideKeys,
@@ -165,7 +166,7 @@ const normalizeServerSettings = (
   encodeServerSettings(settings).pipe(
     Effect.flatMap(decodeServerSettings),
     Effect.map(normalizeProviderInstances),
-    Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
+    Effect.map((next) => withCompactWhenIdle(withIdleCompaction(next, globalIdleCompaction(next)))),
     Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
     Effect.mapError(
       (cause) =>
@@ -1357,7 +1358,7 @@ const make = Effect.gen(function* () {
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
-    settings = withIdleCompaction(settings, globalIdleCompaction(settings));
+    settings = withCompactWhenIdle(withIdleCompaction(settings, globalIdleCompaction(settings)));
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);

@@ -161,7 +161,9 @@ function formatValue(
 function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
   return key === "idleCompaction" || key === "compactIdleThreads"
     ? globalIdleCompaction(settings)
-    : settings[key];
+    : key === "compactWhenIdle"
+      ? settings.compactWhenIdle === true
+      : settings[key];
 }
 
 export function isEnvironmentSettingCustomized(
