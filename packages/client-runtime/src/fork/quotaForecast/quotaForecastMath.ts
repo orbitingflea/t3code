@@ -219,11 +219,14 @@ export function extractLiveForecastAccounts(
     const expired = resetsAtMs !== null && resetsAtMs <= nowMs;
     const weeklyWin =
       windowKind === "fiveHour" && (provider === "claude" || provider === "codex")
-        ? liveWindowForAccount(account, provider, "sevenDay", family)
+        ? account.limits.windows.find(
+            (w) =>
+              w.usedPercent >= 100 &&
+              (provider === "claude" ? w.id === "seven_day" : w.kind === "weekly"),
+          )
         : undefined;
     const weeklyResetMs = parseIsoMs(weeklyWin?.resetsAt);
-    const weeklyExpired = weeklyResetMs !== null && weeklyResetMs <= nowMs;
-    const weeklySpent = weeklyWin !== undefined && !weeklyExpired && weeklyWin.usedPercent >= 100;
+    const weeklySpent = weeklyWin !== undefined;
 
     let usedFraction = expired ? 0 : clamp01(win.usedPercent / 100);
     let effectiveResetsAtMs: number | null = expired ? null : resetsAtMs;
@@ -360,6 +363,14 @@ function historyWindowForAccount(
   }
   const win = scoped[windowKind];
   if (!win) return undefined;
+  if (
+    windowKind === "fiveHour" &&
+    (account.provider === "claude" || account.provider === "codex") &&
+    scoped.sevenDay &&
+    clamp01(scoped.sevenDay.usedFraction) >= 1
+  ) {
+    return { usedFraction: 1, resetsAtMs: parseIsoMs(scoped.sevenDay.resetsAt) };
+  }
   return { usedFraction: clamp01(win.usedFraction), resetsAtMs: parseIsoMs(win.resetsAt) };
 }
 
@@ -630,7 +641,10 @@ function simulateForecast(input: {
   let firstDepletionAtMs: number | null = initialRemainingPct <= 0.05 ? startT : null;
   let nextRefill: NextRefillInfo | null = null;
   const spanMs = Math.max(0, endMs - startT);
-  const maxResets = sim.length * Math.max(1, Math.ceil(spanMs / safeWindowMs));
+  const extraUnlocks = sim.filter(
+    (acct) => acct.followingResetAtMs !== undefined && acct.followingResetAtMs !== null,
+  ).length;
+  const maxResets = sim.length * Math.max(1, Math.ceil(spanMs / safeWindowMs)) + extraUnlocks;
   const maxIterations = 2 * (maxResets + 1);
 
   for (let step = 0; step < maxIterations && t < endMs; step += 1) {

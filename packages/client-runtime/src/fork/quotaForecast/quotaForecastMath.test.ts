@@ -598,10 +598,28 @@ describe("quotaForecastMath", () => {
       provider: "claude",
       windowKind: "fiveHour",
       family: undefined,
-      historyPoints: [],
+      historyPoints: [
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "c1",
+              provider: "claude",
+              health: "healthy",
+              disabled: false,
+              windows: {
+                fiveHour: { usedFraction: 0.4, resetsAt: toIso(sessionResetMs) },
+                sevenDay: { usedFraction: 1, resetsAt: toIso(weeklyResetMs) },
+              },
+              families: {},
+            },
+          ],
+        },
+      ],
       historyWeights: new Map(),
       liveAccounts: accounts,
     });
+    expect(series.historyPoints[0]?.remaining).toBe(0);
     const afterWeekly = series.forecastPoints.filter((pt) => pt.tsMs === weeklyResetMs);
     expect(afterWeekly.at(-1)?.remaining).toBeCloseTo(60, 1);
     const afterSession = series.forecastPoints.filter((pt) => pt.tsMs === sessionResetMs);

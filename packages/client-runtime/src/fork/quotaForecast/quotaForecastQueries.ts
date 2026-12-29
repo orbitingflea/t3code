@@ -84,10 +84,6 @@ export function createQuotaForecastQueries<R, ER>(
     execute: Effect.fn("quotaForecastHistory.execute")(function* (
       input: QuotaForecastHistoryQueryKey & { readonly poolSources: ReadonlyArray<string> },
     ) {
-      trackedHistoryInputs.set(`${input.lookbackSeconds}:${input.stepSeconds}`, {
-        lookbackSeconds: input.lookbackSeconds,
-        stepSeconds: input.stepSeconds,
-      });
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       return yield* request(QUOTA_FORECAST_WS_METHODS.getHistory, {
         since: nowSeconds - input.lookbackSeconds,

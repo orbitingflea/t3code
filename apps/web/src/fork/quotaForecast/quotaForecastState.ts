@@ -3,15 +3,14 @@ import {
   createQuotaForecastQueries,
   type QuotaForecastHistoryQueryKey,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
-import { AuthDiagnosticsReadScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentIdsKey } from "../../state/environmentAtomList";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentSessionStatesAtom } from "../../state/session";
+import { environmentSessionStatesAtom, sessionHasScope } from "../../state/session";
 
 const queries = createQuotaForecastQueries(
   connectionAtomRuntime,
@@ -58,8 +57,7 @@ export function useQuotaGlobalResets(
   if (enabled) {
     for (let index = 0; index < environmentIds.length; index += 1) {
       const state = sessionStates[index];
-      const session = state ? AsyncResult.getOrElse(state, () => null) : null;
-      if (session !== null && sessionGrantsScope(session, AuthDiagnosticsReadScope)) {
+      if (state && sessionHasScope(state, AuthDiagnosticsReadScope)) {
         authorizedEnvId = environmentIds[index]!;
         break;
       }
