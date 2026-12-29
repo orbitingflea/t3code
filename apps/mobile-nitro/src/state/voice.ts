@@ -53,6 +53,7 @@ import { randomUUID } from "../platform/native.ts";
 import { environmentPresentations } from "./environments.ts";
 import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { resolveReplyVoiceCatalog } from "./replyVoices.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 import { connectedEnvironmentIdsAtom } from "./threadList.ts";
 import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
@@ -414,15 +415,9 @@ export const replyVoicesAtom = Atom.family(({ provider, environmentId: only }: R
       const connections = (only === null ? get(connectedEnvironmentIdsAtom) : [only])
         .map((environmentId) => get(liveVoiceConnectionAtom(environmentId)))
         .filter((prepared) => prepared !== null);
-      if (connections.length === 0) return Effect.succeed(null);
-      const catalogs = connections.map((prepared) => getSpeechSynthesisModels(prepared, provider));
-      return Effect.firstSuccessOf([
-        ...catalogs.map(
-          Effect.filterOrFail((catalog) => catalog.models.some((model) => model.voices.length > 0)),
-        ),
-        // A catalog without voices still says what is missing, such as an API key.
-        ...catalogs,
-      ]);
+      return resolveReplyVoiceCatalog(connections, (prepared) =>
+        getSpeechSynthesisModels(prepared, provider),
+      );
     })
     .pipe(Atom.withLabel(`nitro:reply-voices:${provider ?? "none"}:${only ?? "any"}`)),
 );
