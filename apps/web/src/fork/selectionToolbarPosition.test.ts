@@ -184,6 +184,49 @@ describe("resolveNonOverlappingSelectionToolbarPosition", () => {
     expect(box.bottom).toBeLessThanOrEqual(narrowViewport.height);
   });
 
+  it("uses space inside the outer window margin rather than overlapping a full-height selection", () => {
+    const tightViewport = { width: 520, height: 600 };
+    const tightBounds = { left: 0, top: 44, right: 520, bottom: 600 };
+    const input: SelectionToolbarPositionInput = {
+      bounds: tightBounds,
+      viewport: tightViewport,
+      selection: { left: 8, top: 44, right: 512, bottom: 600 },
+      anchorLeft: 8,
+      release: { x: 300, y: 200 },
+      size: { width: 220, height: 38 },
+      allowOutsideBounds: true,
+    };
+
+    const pos = resolveNonOverlappingSelectionToolbarPosition(input);
+    const box = toolbarBox(pos, input.size);
+
+    expect(rectsOverlap(box, visibleSelectionRect(input))).toBe(false);
+    expect(rectContainsPoint(box, input.release!)).toBe(false);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(44);
+  });
+
+  it("falls through to the window container when a short bottom pane cannot fit the toolbar height", () => {
+    const shortBounds = { left: 0, top: 756, right: 1200, bottom: 800 };
+    const input: SelectionToolbarPositionInput = {
+      bounds: shortBounds,
+      viewport,
+      selection: { left: 360, top: 764, right: 640, bottom: 786 },
+      anchorLeft: 360,
+      release: { x: 500, y: 776 },
+      size: { width: 220, height: 38 },
+      allowOutsideBounds: true,
+    };
+
+    const pos = resolveNonOverlappingSelectionToolbarPosition(input);
+    const box = toolbarBox(pos, input.size);
+
+    expect(rectsOverlap(box, visibleSelectionRect(input))).toBe(false);
+    expect(rectContainsPoint(box, input.release!)).toBe(false);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(viewport.height);
+  });
+
   it("keeps the release point outside the toolbar across a grid of drag release coordinates", () => {
     const selections: SelectionToolbarRect[] = [
       { left: 320, top: 60, right: 620, bottom: 82 },

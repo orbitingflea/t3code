@@ -248,7 +248,7 @@ export function TreeChatSelectionToolbar(props: {
       size="sm-pill"
       variant="glass"
       data-slot="tree-chat-quote-action"
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
+      className="fixed z-50 max-w-[calc(100vw-1rem)] [-webkit-app-region:no-drag]"
       style={{
         left: `${Math.round(initialCoords.left)}px`,
         top: `${Math.round(initialCoords.top)}px`,

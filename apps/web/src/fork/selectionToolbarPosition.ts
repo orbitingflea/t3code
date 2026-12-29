@@ -44,17 +44,12 @@ function makeBox(
 }
 
 function fitsInside(box: SelectionToolbarRect, container: SelectionToolbarRect): boolean {
-  const width = box.right - box.left;
-  const height = box.bottom - box.top;
-  const fitsX =
-    container.right - container.left < width
-      ? Math.abs(box.left - container.left) <= 1
-      : box.left >= container.left && box.right <= container.right;
-  const fitsY =
-    container.bottom - container.top < height
-      ? Math.abs(box.top - container.top) <= 1
-      : box.top >= container.top && box.bottom <= container.bottom;
-  return fitsX && fitsY;
+  return (
+    box.left >= container.left &&
+    box.right <= container.right &&
+    box.top >= container.top &&
+    box.bottom <= container.bottom
+  );
 }
 
 function disjointFrom(box: SelectionToolbarRect, avoid: SelectionToolbarRect): boolean {
@@ -161,6 +156,13 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     right: Math.floor(viewport.width - TOOLBAR_MARGIN),
     top: TOOLBAR_MARGIN,
     bottom: Math.floor(viewport.height - TOOLBAR_MARGIN),
+  };
+
+  const fullViewport: SelectionToolbarRect = {
+    left: 0,
+    right: Math.floor(viewport.width),
+    top: 0,
+    bottom: Math.floor(viewport.height),
   };
 
   const preferredX = release ? release.x - size.width / 2 : anchorLeft;
@@ -270,7 +272,9 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     return null;
   };
 
-  const containers = allowOutsideBounds ? [innerContainer, windowContainer] : [innerContainer];
+  const containers = allowOutsideBounds
+    ? [innerContainer, windowContainer, fullViewport]
+    : [innerContainer];
 
   for (const cursorPad of [CURSOR_CLEARANCE, MIN_CURSOR_CLEARANCE]) {
     for (const container of containers) {
