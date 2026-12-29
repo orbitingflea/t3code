@@ -353,10 +353,18 @@ const makeWithPendingWork = Effect.gen(function* () {
       return { record, logPath: paths.logPath, state: { kind: "stopped" } };
     }
     if (record.deliveredAt !== undefined) {
+      if (record.exitCode !== undefined && record.exitCode !== null) {
+        return {
+          record,
+          logPath: paths.logPath,
+          state: { kind: "exited", exitCode: record.exitCode },
+        };
+      }
+      const exitFileCode = yield* store.readExitCode(record.id);
       return {
         record,
         logPath: paths.logPath,
-        state: { kind: "exited", exitCode: record.exitCode ?? null },
+        state: { kind: "exited", exitCode: Option.getOrElse(exitFileCode, () => null) },
       };
     }
     if (record.exitCode !== undefined) {
@@ -491,16 +499,18 @@ const makeWithPendingWork = Effect.gen(function* () {
   const pruneExpired = Effect.fnUntraced(function* (nowMs: number) {
     const expiredIds = index.collectExpired(nowMs);
     if (expiredIds.length === 0) return;
-    index.evictMany(expiredIds);
     lastPruneAtMs = nowMs;
+    const removedIds: Array<string> = [];
     yield* Effect.forEach(
       expiredIds,
       (id) =>
-        fileSystem
-          .remove(store.jobPaths(id)!.dir, { recursive: true })
-          .pipe(Effect.ignore({ log: true })),
+        fileSystem.remove(store.jobPaths(id)!.dir, { recursive: true }).pipe(
+          Effect.tap(() => Effect.sync(() => void removedIds.push(id))),
+          Effect.ignore({ log: true }),
+        ),
       { concurrency: PRUNE_REMOVE_CONCURRENCY, discard: true },
     );
+    if (removedIds.length > 0) index.evictMany(removedIds);
   });
 
   const hasUnwatchedPending = (): boolean => {
@@ -759,6 +769,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       index.upsert(record);
       if (spawnToken.cancelled) {
         yield* stopRecord(record);
+        if (index.getPending(record.id) !== undefined) signalWake();
         return false;
       }
       yield* attachExitWaiter(record.id, handle.exitStatus.pipe(Effect.ignore));
@@ -1130,6 +1141,7 @@ const makeWithPendingWork = Effect.gen(function* () {
         if (decision.record.unit !== undefined) {
           yield* agentScope.stop(decision.record.unit).pipe(Effect.ignore({ log: true }));
         }
+        if (index.getPending(decision.record.id) !== undefined) signalWake();
         yield* Effect.logWarning("background-jobs.thread-stop-reap-unconfirmed", {
           jobId: decision.record.id,
           threadId: decision.record.threadId,
@@ -1208,10 +1220,13 @@ const makeWithPendingWork = Effect.gen(function* () {
                 ? entry.record
                 : index.getRecord(id);
           if (!record) {
-            index.deletePending(id);
+            if (index.getPending(id) === entry) index.deletePending(id);
             return;
           }
-          if (entry === null) index.upsert(record);
+          if (entry === null) {
+            if (index.getPending(id) !== null) return;
+            index.upsert(record);
+          }
           if (record.threadId !== threadId) return;
           yield* stopRecord(record);
         }).pipe(
