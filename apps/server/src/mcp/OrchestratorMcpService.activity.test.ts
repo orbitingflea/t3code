@@ -629,6 +629,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const text = "a😀bc";
       const itemId = TurnItemId.make("turn-item-mcp-reasoning");
       const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
+      const proxyWebhookToolItemId = TurnItemId.make("turn-item-mcp-proxy-webhook-tool");
+      const nestedProxyWebhookToolItemId = TurnItemId.make(
+        "turn-item-mcp-nested-proxy-webhook-tool",
+      );
       const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
       const projection = makeProjection(shell, {
@@ -697,6 +701,56 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           runId: activeRunId,
           title: null,
           content: { messageId: MessageId.make("reply"), text: reply },
+        }),
+        makeDynamicToolTimelineRow({
+          position: 14,
+          sourceThreadId: parentThreadId,
+          sourceItemId: proxyWebhookToolItemId,
+          runId: activeRunId,
+          toolName: "tool_call",
+          toolInput: {
+            name: "schedule_task",
+            arguments: {
+              prompt: "Triage {{body.action}}",
+              schedule: {
+                type: "webhook",
+                signature: {
+                  header: "x-hub-signature-256",
+                  encoding: "hex",
+                  prefix: "",
+                  secret: "proxy-secret-1",
+                },
+              },
+            },
+          },
+          toolOutput: { ok: true },
+        }),
+        makeDynamicToolTimelineRow({
+          position: 15,
+          sourceThreadId: parentThreadId,
+          sourceItemId: nestedProxyWebhookToolItemId,
+          runId: activeRunId,
+          toolName: "default_api:call_mcp_tool",
+          toolInput: {
+            ServerName: "t3-code",
+            ToolName: "tool_call",
+            Arguments: JSON.stringify({
+              name: "schedule_task",
+              arguments: {
+                prompt: "Triage {{body.action}}",
+                schedule: {
+                  type: "webhook",
+                  signature: {
+                    header: "x-hub-signature-256",
+                    encoding: "hex",
+                    prefix: "",
+                    secret: "proxy-secret-2",
+                  },
+                },
+              },
+            }),
+          },
+          toolOutput: { ok: true },
         }),
       ];
 
@@ -833,6 +887,29 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(webhookToolText).not.toContain('\n  "');
         expect(webhookTool.recentRuns).toEqual([]);
         expect(webhookTool.earlierPosition).toBeUndefined();
+
+        const clientScope: McpInvocationContext.McpInvocationScope = {
+          ...makeScope(),
+          thread: undefined,
+          client: { sessionId: "session:reader", label: "reader", access: "read-only" },
+        };
+        for (const [scope, targetItemId, secret] of [
+          [makeScope(), proxyWebhookToolItemId, "proxy-secret-1"],
+          [clientScope, proxyWebhookToolItemId, "proxy-secret-1"],
+          [makeScope(), nestedProxyWebhookToolItemId, "proxy-secret-2"],
+          [clientScope, nestedProxyWebhookToolItemId, "proxy-secret-2"],
+        ] as const) {
+          const proxyRead = yield* service.readThread(scope, {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId: targetItemId,
+            maxCharsPerItem: 2_000,
+          });
+          const proxyText = proxyRead.items[0]?.text ?? "";
+          expect(proxyText).toContain("[withheld]");
+          expect(proxyText).toContain("x-hub-signature-256");
+          expect(proxyText).not.toContain(secret);
+        }
       }).pipe(Effect.provide(layer));
     }),
   );
