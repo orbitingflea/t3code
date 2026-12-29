@@ -448,9 +448,11 @@ export const layer = Layer.effect(
             if (pendingGeneration.get(environmentId) === generation) {
               pendingGeneration.delete(environmentId);
             }
-            return activeGeneration.has(environmentId) || pendingGeneration.has(environmentId)
-              ? Effect.void
-              : setConnection(environmentId, "offline");
+            if (activeGeneration.has(environmentId)) return Effect.void;
+            return setConnection(
+              environmentId,
+              pendingGeneration.has(environmentId) ? "connecting" : "offline",
+            );
           }),
         ),
       );
@@ -463,6 +465,7 @@ export const layer = Layer.effect(
       if (previousPending !== undefined) {
         yield* FiberMap.remove(sockets, previousPending);
       }
+      if (pendingGeneration.get(environmentId) !== generation) return;
       yield* FiberMap.run(sockets, generation, run(environmentId, generation));
     });
 

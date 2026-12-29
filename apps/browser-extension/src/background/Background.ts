@@ -184,6 +184,7 @@ const layerPopup = PopupRpcs.toLayer(
               }),
         ),
       );
+      yield* connections.disconnect(paired.environmentId);
       const origin = new URL(paired.httpBaseUrl).origin;
       yield* state.update((current) => ({
         ...current,
