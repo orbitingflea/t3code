@@ -44,8 +44,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { launchHookRetryDelayMs } from "../fork/launchHook/launchHook.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
-const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
-
 export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
   "OrchestrationEffectExecutionError",
   {
@@ -385,61 +383,47 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           }
-          case "provider-turn.steer":
+          case "provider-turn.steer": {
+            const { request } = effect;
             return providerTurnControl
               .steer({
                 threadId: effect.threadId,
-                providerSessionId: effect.request.providerSessionId,
-                providerThreadId: effect.request.providerThreadId,
-                providerTurnId: effect.request.providerTurnId,
-                messageId: effect.request.messageId,
-                ...(effect.request.modelSelection === undefined
+                providerSessionId: request.providerSessionId,
+                providerThreadId: request.providerThreadId,
+                providerTurnId: request.providerTurnId,
+                messageId: request.messageId,
+                ...(request.modelSelection === undefined
                   ? {}
-                  : { modelSelection: effect.request.modelSelection }),
+                  : { modelSelection: request.modelSelection }),
               })
               .pipe(
-                Effect.tap(() =>
+                Effect.flatMap((outcome) =>
                   Effect.gen(function* () {
-                    if (effect.request.type !== "provider-turn.steer") return;
-                    const messageId = effect.request.messageId;
-                    const projection = yield* threads.getThreadRecords(
-                      effect.threadId,
-                      ["messages"],
-                      { messageIds: [effect.request.messageId] },
-                    );
-                    const message = projection.messages.find((row) => row.id === messageId);
-                    if (message?.delegatedCompletion === undefined) return;
-                    yield* threads.dispatch({
-                      type: "notification.delivery.accept",
-                      commandId: CommandId.make(`command:mailbox-accepted:${effect.id}`),
-                      threadId: effect.threadId,
-                      messageId: message.id,
-                    });
-                  }),
-                ),
-                Effect.catch((error) =>
-                  Effect.gen(function* () {
-                    if (
-                      !isProviderTurnControlError(error) ||
-                      (!error.turnCompleted && !error.turnInterrupted && !error.steerDeclined) ||
-                      effect.request.type !== "provider-turn.steer"
-                    ) {
-                      return yield* error;
-                    }
-                    // The end of the interrupted run returns its unread steers to the queue.
-                    if (error.turnInterrupted && effect.request.withoutReceipt !== true) return;
+                    if (outcome === "run-end-returns") return;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages", "runs"],
-                      {
-                        messageIds: [effect.request.messageId],
-                        runForMessageId: effect.request.messageId,
-                      },
+                      { messageIds: [request.messageId], runForMessageId: request.messageId },
                     );
-                    const messageId = effect.request.messageId;
-                    const message = projection.messages.find((item) => item.id === messageId);
+                    const message = projection.messages.find((row) => row.id === request.messageId);
+                    if (outcome === "taken") {
+                      if (message?.delegatedCompletion === undefined) return;
+                      yield* threads.dispatch({
+                        type: "notification.delivery.accept",
+                        commandId: CommandId.make(`command:mailbox-accepted:${effect.id}`),
+                        threadId: effect.threadId,
+                        messageId: message.id,
+                      });
+                      return;
+                    }
                     const run = projection.runs.find((item) => item.id === message?.runId);
-                    if (message === undefined || run === undefined) return yield* error;
+                    if (message === undefined || run === undefined) {
+                      return yield* new OrchestrationEffectExecutionError({
+                        effectId: effect.id,
+                        effectType: request.type,
+                        cause: "The declined steering message or its run is missing.",
+                      });
+                    }
                     // The end of the turn already requeued this steer as its own run.
                     if (run.userMessageId === message.id) return;
                     // A turn can complete while Stop is in flight. Keep the source run so the
@@ -454,9 +438,8 @@ export const layerExecutor: Layer.Layer<
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
-                        ...((error.steerDeclined || error.turnInterrupted) &&
-                        effect.request.modelSelection !== undefined
-                          ? { modelSelection: effect.request.modelSelection }
+                        ...(request.modelSelection !== undefined
+                          ? { modelSelection: request.modelSelection }
                           : message.delegatedCompletion === undefined
                             ? {}
                             : { modelSelection: run.modelSelection }),
@@ -505,6 +488,7 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          }
           case "provider-turn.restart": {
             const { request, threadId } = effect;
             const transition = request.sessionTransition;

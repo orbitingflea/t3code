@@ -134,8 +134,8 @@ Reason l (Refused t) Ignored m = (l.flight ≢ Some t) × (m ≡ l)
 Reason l (Read _) (Delivered ts) m =
   (l.handed ≡ ts ++ m.handed) × (m ≡ record l { handed = m.handed })
 Reason l (Read t) Ignored m = (has t l.handed ≡ false) × (m ≡ l)
-Reason l Ended Done m = (l.flight ≡ None) × (m ≡ record l { handed = []; now = l.handed ++ l.now })
-Reason l Ended Ignored m = (l.flight ≢ None) × (m ≡ l)
+Reason l Ended Done m =
+  m ≡ record l { handed = []; flight = None; now = l.handed ++ flying l.flight ++ l.now }
 Reason _ _ _ _ = ⊥
 
 abbrev pub Rules : Line → Event → Reply → Line → Type 0

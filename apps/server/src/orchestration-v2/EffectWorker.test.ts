@@ -428,7 +428,7 @@ it.effect("a steer never reads every run of the thread", () =>
       lastError: null,
     };
     const readsAfter = Effect.fnUntraced(function* (
-      outcome: Effect.Effect<void, ProviderTurnControlService.ProviderTurnControlError>,
+      outcome: ProviderTurnControlService.SteerOutcome,
     ) {
       const reads = yield* Ref.make<ReadonlyArray<"every run" | "narrowed">>([]);
       yield* Effect.gen(function* () {
@@ -437,7 +437,7 @@ it.effect("a steer never reads every run of the thread", () =>
       }).pipe(
         Effect.provide(
           makeExecutorLayer({
-            steer: () => outcome,
+            steer: () => Effect.succeed(outcome),
             decorateThreads: (threads) => ({
               ...threads,
               getThreadRecords: (id, fields, filter) =>
@@ -456,19 +456,10 @@ it.effect("a steer never reads every run of the thread", () =>
       return yield* Ref.get(reads);
     });
 
-    const accepted = yield* readsAfter(Effect.void);
-    const turnEnded = yield* readsAfter(
-      Effect.fail(
-        new ProviderTurnControlService.ProviderTurnControlError({
-          threadId,
-          operation: "steer",
-          providerTurnId,
-          turnCompleted: true,
-        }),
-      ),
-    );
+    const accepted = yield* readsAfter("taken");
+    const returned = yield* readsAfter("worker-returns");
     assert.notInclude(accepted, "every run");
-    assert.notInclude(turnEnded, "every run");
+    assert.notInclude(returned, "every run");
   }),
 );
 

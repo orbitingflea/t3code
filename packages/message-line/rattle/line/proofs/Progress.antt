@@ -1,0 +1,75 @@
+-- No message waits for ever. Once no turn runs, `Ended` and then `Start` as often as it answers
+-- `Started` deliver every message in the line, in order, whatever state the turn left behind.
+from Rattle.line.crate.proofs.Story use whole
+from Rattle.line.specs use DoesAll, Rules, flying, take, view
+from Rattle.line.types use
+    Delivered, Done, Ended, Full, Ignored, Line, Reply, Sent, Start, Started, Steered, Wait
+from RattleGenerated.Prelude use List, None, [], ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- The tickets that `Start` answers with, one after the other.
+pub data Starts : Line → List ℕ → Line → Type 0 where
+  stop : {l : Line} → Starts l [] l
+  go : {l m n : Line} {t : ℕ} {ts : List ℕ} → Rules l Start (Started t) m → Starts m ts n → Starts l (t ∷ ts) n
+
+ended_frees : {l m : Line} (reply : Reply) → Rules l Ended reply m
+    → (m.flight ≡ None) × (whole (view m) ≡ whole (view l))
+ended_frees Done (_, is) =
+  (ap (λ m. m.flight) is, ap (λ m. whole (view m)) is)
+ended_frees (Sent _) (_, none) = absurd none
+ended_frees Full (_, none) = absurd none
+ended_frees Ignored (_, none) = absurd none
+ended_frees (Steered _) (_, none) = absurd none
+ended_frees (Started _) (_, none) = absurd none
+ended_frees Wait (_, none) = absurd none
+ended_frees (Delivered _) (_, none) = absurd none
+
+started_first : {l m : Line} {t : ℕ} → Rules l Start (Started t) m → whole (view l) ≡ t ∷ whole (view m)
+started_first {l} {m} {t} ((ops, is, does), _) = took (subst (λ ops. DoesAll (view l) ops (view m)) is does)
+  where
+    took : DoesAll (view l) [ take t ] (view m) → whole (view l) ≡ t ∷ whole (view m)
+    took (q, (rest, inl (now, r)), same) =
+      ap (λ now. now ++ l.later) now ∙ ap (λ q. t ∷ whole q) (sym (same ∙ r))
+    took (q, (rest, inr (none, later, r)), same) =
+      ap (λ now. now ++ l.later) none ∙ later ∙ ap (λ q. t ∷ whole q) (sym (same ∙ r))
+
+none_left : {l m : Line} → l.flight ≡ None → Rules l Start Wait m → whole (view l) ≡ []
+none_left free (_, (inl busy, _)) = absurd (busy free)
+none_left {l} free (_, (inr (handed, now, later), _)) =
+  ap (λ h. (h ++ flying l.flight ++ l.now) ++ l.later) handed
+  ∙ ap (λ f. (flying f ++ l.now) ++ l.later) free
+  ∙ ap (λ n. n ++ l.later) now
+  ∙ later
+
+all_start : {l m n : Line} {ts : List ℕ} → l.flight ≡ None → Starts l ts m → Rules m Start Wait n → ts ≡ whole (view l)
+all_start free stop wait = sym (none_left free wait)
+all_start _ (go {t = t} rules rest) wait =
+  ap (λ ts. t ∷ ts) (all_start rules.1.1 rest wait) ∙ sym (started_first rules)
+
+-- When `Start` has no more to answer, every message that was in the line has had its turn.
+pub every_message_starts : {l m n o : Line} {reply : Reply} {ts : List ℕ} → Rules l Ended reply m
+    → Starts m ts n
+    → Rules n Start Wait o
+    → ts ≡ whole (view l)
+every_message_starts {l = l} {reply = reply} ended starts wait =
+  let (free, same) = ended_frees {l = l} reply ended in all_start free starts wait ∙ same
+
+-- While a message is in the line, `Start` answers with the first one, and the rest move up.
+pub first_message_starts : {l m n : Line} {ended reply : Reply} {t : ℕ} {rest : List ℕ} → Rules l Ended ended m
+    → whole (view l) ≡ t ∷ rest
+    → Rules m Start reply n
+    → (reply ≡ Started t) × (whole (view n) ≡ rest)
+first_message_starts {l = l} {m = m} {n = n} {ended = ended} {reply = reply} {t = t} {rest = rest} over is rules =
+  let (free, same) = ended_frees {l = l} ended over in answers reply free (same ∙ is) rules
+  where
+    answers : (reply : Reply) → m.flight ≡ None → whole (view m) ≡ t ∷ rest → Rules m Start reply n
+        → (reply ≡ Started t) × (whole (view n) ≡ rest)
+    answers (Started s) _ all rules = grind only (all, started_first rules)
+    answers Wait free all rules = absurd (grind only (all, none_left free rules))
+    answers (Sent _) _ _ (_, none) = absurd none
+    answers Full _ _ (_, none) = absurd none
+    answers Done _ _ (_, none) = absurd none
+    answers Ignored _ _ (_, none) = absurd none
+    answers (Steered _) _ _ (_, none) = absurd none
+    answers (Delivered _) _ _ (_, none) = absurd none

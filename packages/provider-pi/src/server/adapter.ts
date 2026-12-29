@@ -3068,6 +3068,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (event["success"] !== false) return;
             if (command === "steer" || pendingPrompt?.kind === "steer") {
               // A rejected steer refuses only that message; its target turn keeps running.
+              if (pendingPrompt?.steer !== undefined && responseTurn !== null)
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "cancelled");
               yield* Effect.logWarning("Pi rejected a steer message.", {
                 errorLength: recordString(event, "error")?.length,
               });
@@ -4268,6 +4270,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         },
         canResumeAfterRestart: true,
         idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
+        reportsSteerAcceptance: true,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
@@ -4613,6 +4616,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                   });
+                  // Pi would refuse a refused /compact again, so it is never sent twice.
+                  yield* emitSteerStatus(turn, steerInput.message.messageId, "completed");
                 } else if (payload !== null) {
                   // Only this process holds the prompt until the compaction ends.
                   if (nativeCompacting)

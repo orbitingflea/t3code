@@ -1,13 +1,68 @@
-//! Who sends a message again that a stopped turn never read.
+//! What happens to a message that was given to a turn.
 //!
-//! A turn can stop before the agent read a message that was given to it. Three places can then
-//! send that message again: the mailbox of delegated results, the end of the run, and the worker
-//! that hands messages over. `proofs/Lib.antt` says that exactly one of them does.
+//! A turn can end before it answered for a message, or before the agent read it. The wait for the
+//! answer must then end too, and one place must send the message again: the mailbox of delegated
+//! results, the end of the run, or the worker that hands messages over. `proofs/Lib.antt` says
+//! that the wait ends, and that exactly one of them sends an unread message again.
 
 #![targets("x86_64-linux")]
 #![total]
 
-/// Whether a message given to a turn is unread until a receipt says otherwise. `reports` is
+/// What the turn said so far.
+#[derive(Clone, Copy, Drop)]
+pub enum Answer {
+    Took,
+    Declined,
+    Failed,
+    Silent,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Turn {
+    Running,
+    /// The agent finished, and its run goes on for work in the background.
+    Paused,
+    Over,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum Next {
+    /// The turn may still answer.
+    Wait,
+    /// The worker gives the message to the turn again.
+    Retry,
+    Taken,
+    /// The worker sends the message again.
+    WorkerReturns,
+    /// The message stays with its run, and whoever cleans up after the run sends it again.
+    RunEndReturns,
+}
+
+/// What the worker does with a message that it gave to a turn. `late` is whether the turn has been
+/// over for longer than an answer takes.
+pub fn settle(unread: bool, answer: Answer, turn: Turn, late: bool) -> Next
+    ensures { result ≡ specs.settle unread answer turn late }
+{
+    if !unread {
+        return Next::Taken;
+    }
+    match (answer, turn) {
+        (Answer::Took, _) => Next::Taken,
+        (Answer::Silent, Turn::Over) => {
+            if late {
+                Next::RunEndReturns
+            } else {
+                Next::Wait
+            }
+        }
+        (Answer::Silent, _) => Next::Wait,
+        (_, Turn::Over) => Next::RunEndReturns,
+        (Answer::Failed, Turn::Running) => Next::Retry,
+        _ => Next::WorkerReturns,
+    }
+}
+
+/// Whether a message that the turn took is unread until a receipt says otherwise. `reports` is
 /// whether the agent's session sends such receipts.
 pub fn awaits_receipt(reports: bool) -> bool
     ensures { result ≡ specs.awaits_receipt reports }
@@ -15,17 +70,10 @@ pub fn awaits_receipt(reports: bool) -> bool
     reports
 }
 
-/// Whether the end of the run sends it again. `unread` is whether it still awaits its receipt.
-/// `mailed` is whether the mailbox does, as it offers a delegated result until its parent took it.
+/// Whether the end of the run sends it again. `mailed` is whether the mailbox does instead, as it
+/// offers a delegated result until its parent took it.
 pub fn run_end_returns(mailed: bool, unread: bool) -> bool
     ensures { result ≡ specs.run_end_returns mailed unread }
 {
     !mailed && unread
-}
-
-/// Whether the worker sends it again when the turn stopped before the agent answered.
-pub fn worker_returns(mailed: bool, reports: bool) -> bool
-    ensures { result ≡ specs.worker_returns mailed reports }
-{
-    !mailed && !reports
 }

@@ -185,9 +185,9 @@ export function nextTurnMessages(
 }
 
 interface SteerRules {
+  readonly settle: (unread: number, answer: number, turn: number, late: number) => number;
   readonly awaits_receipt: (reports: number) => number;
   readonly run_end_returns: (mailed: number, unread: number) => number;
-  readonly worker_returns: (mailed: number, reports: number) => number;
 }
 
 let steerRules: SteerRules | undefined;
@@ -213,9 +213,32 @@ export const runEndReturns = (message: {
 }): boolean =>
   steer().run_end_returns(Number(message.delegatedResult), Number(message.unread)) !== 0;
 
-/** Whether the worker sends a message again when the turn stopped before the agent answered. */
-export const workerReturns = (message: {
-  readonly delegatedResult: boolean;
-  readonly reports: boolean;
-}): boolean =>
-  steer().worker_returns(Number(message.delegatedResult), Number(message.reports)) !== 0;
+// In the order of the enums in `../rattle/steer/src/lib.rt`, which WebAssembly passes as numbers.
+const ANSWERS = ["took", "declined", "failed", "silent"] as const;
+const TURNS = ["running", "paused", "over"] as const;
+const SETTLEMENTS = ["wait", "retry", "taken", "worker-returns", "run-end-returns"] as const;
+
+/** What a turn said about a message that it was given. */
+export type SteerAnswer = (typeof ANSWERS)[number];
+/** A paused turn finished, and its run goes on for work in the background. */
+export type SteeredTurn = (typeof TURNS)[number];
+export type SteerSettlement = (typeof SETTLEMENTS)[number];
+
+/**
+ * What becomes of a message that was given to a turn. `late` is whether the turn has been over for
+ * longer than an answer takes.
+ */
+export const settleSteer = (message: {
+  readonly unread: boolean;
+  readonly answer: SteerAnswer;
+  readonly turn: SteeredTurn;
+  readonly late: boolean;
+}): SteerSettlement =>
+  SETTLEMENTS[
+    steer().settle(
+      Number(message.unread),
+      ANSWERS.indexOf(message.answer),
+      TURNS.indexOf(message.turn),
+      Number(message.late),
+    )
+  ]!;

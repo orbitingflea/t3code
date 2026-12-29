@@ -2,6 +2,14 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { appendLiveVoicePromptContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
+  awaitsReceipt,
+  type SteerAnswer,
+  type SteeredTurn,
+  type SteerSettlement,
+  settleSteer,
+} from "@t3tools/message-line";
+import {
+  EventId,
   MessageId,
   ProviderSessionId,
   ProviderThreadId,
@@ -11,18 +19,22 @@ import {
   type NodeId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
-import type * as DateTime from "effect/DateTime";
+import {
+  type OrchestrationV2ConversationMessage,
+  withMessageSenderNote,
+} from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeSteerInterruptGuard } from "../fork/steerInterruptGuard.ts";
+import { isActiveRun } from "./CommandPolicy.ts";
 import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -35,6 +47,8 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
+/** How long after its end a turn can still answer for a message that it was given. */
+const STEER_ANSWER_GRACE = "5 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -42,8 +56,6 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     threadId: ThreadId,
     operation: Schema.Literals(["interrupt", "restart", "steer"]),
     providerTurnId: ProviderTurnId,
-    turnCompleted: Schema.optional(Schema.Boolean),
-    turnInterrupted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
@@ -52,6 +64,21 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 ) {}
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
+
+interface SteerInput {
+  readonly threadId: ThreadId;
+  readonly providerSessionId: ProviderSessionId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly providerTurnId: ProviderTurnId;
+  readonly messageId: MessageId;
+  readonly modelSelection?: ModelSelection;
+}
+
+/** Who has the message now: the turn took it, or the worker or the end of its run returns it. */
+export type SteerOutcome = "taken" | "worker-returns" | "run-end-returns";
+
+const isSteerOutcome = (settlement: SteerSettlement): settlement is SteerOutcome =>
+  settlement !== "wait" && settlement !== "retry";
 
 export interface ProviderTurnControlServiceV2Shape {
   readonly interrupt: (input: {
@@ -68,14 +95,8 @@ export interface ProviderTurnControlServiceV2Shape {
     void | ProviderAdapter.ProviderAdapterSubagentOutcome,
     ProviderTurnControlError
   >;
-  readonly steer: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-    readonly messageId: MessageId;
-    readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void, ProviderTurnControlError>;
+  /** Settles soon after the turn ends, answered or not, and fails only when it is worth a retry. */
+  readonly steer: (input: SteerInput) => Effect.Effect<SteerOutcome, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
@@ -128,7 +149,6 @@ export const layer: Layer.Layer<
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-    const steerInterrupt = makeSteerInterruptGuard(projections, ProviderTurnControlError);
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -176,8 +196,6 @@ export const layer: Layer.Layer<
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-            turnCompleted: providerTurn.status === "completed",
-            turnInterrupted: providerTurn.status === "interrupted",
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -227,28 +245,230 @@ export const layer: Layer.Layer<
     const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
+      settled: (context: ProjectionStore.ProjectionProviderControlContext) => boolean = ({
+        providerTurn,
+        attempt,
+      }) => providerTurn?.status !== "running" && attempt?.status !== "running",
     ) {
       const isSettled = projections
         .getProviderControlContext(threadId, target)
-        .pipe(
-          Effect.map(
-            ({ providerTurn, attempt }) =>
-              providerTurn?.status !== "running" && attempt?.status !== "running",
-          ),
-        );
+        .pipe(Effect.map(settled));
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
       yield* quiescence.waiting(
         eventSink.stream({ threadId, afterSequence }).pipe(
           Stream.filter(
             ({ event }) =>
-              event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+              event.type === "provider-turn.updated" ||
+              event.type === "run-attempt.updated" ||
+              event.type === "run.updated",
           ),
           Stream.mapEffect(() => isSettled),
           Stream.takeUntil((settled) => settled),
           Stream.runDrain,
         ),
       );
+    });
+
+    /** Whether the delegated results that this message carries still wait for their parent. */
+    const isOwed = Effect.fnUntraced(function* (
+      input: SteerInput,
+      ownership: NonNullable<OrchestrationV2ConversationMessage["delegatedCompletion"]>,
+    ) {
+      const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
+        runIds: [ownership.parentRunId],
+      });
+      const cohort = projection.runs.find(
+        (run) => run.id === ownership.parentRunId,
+      )?.delegatedCompletion;
+      return (
+        cohort?.disposition === "open" &&
+        cohort.delivery?.messageId === input.messageId &&
+        cohort.delivery.generation === ownership.generation &&
+        cohort.delivery.taskIds.length > 0
+      );
+    });
+
+    /** The run's Stop drops the delegated results that its turn has not read. */
+    const stopDropsResult = ({ message, run }: ProjectionStore.ProjectionProviderControlContext) =>
+      message?.delegatedCompletion === undefined || run === undefined
+        ? Effect.succeed(false)
+        : projections.hasRunInterruptRequest(run.threadId, run.id);
+
+    /** Its run decides when a turn is over: a lost provider can leave the turn itself open. */
+    const steeredTurn = ({
+      providerTurn,
+      run,
+    }: ProjectionStore.ProjectionProviderControlContext): SteeredTurn => {
+      if (providerTurn === undefined || run === undefined || !isActiveRun(run)) return "over";
+      if (providerTurn.status === "running") return "running";
+      return run.status === "running" && run.activeAttemptId === providerTurn.runAttemptId
+        ? "paused"
+        : "over";
+    };
+
+    const steeredItem = (input: SteerInput) =>
+      projections.getTurnItem({
+        threadId: input.threadId,
+        itemId: IdAllocator.derive.userTurnItem({ messageId: input.messageId }),
+      });
+
+    const settleAnswer = Effect.fn("ProviderTurnControlService.settleAnswer")(function* (
+      input: SteerInput,
+      answer: SteerAnswer,
+      late = false,
+    ) {
+      const item = yield* steeredItem(input);
+      // It was dropped, or offered again, while the turn had it.
+      if (item?.status === "cancelled" || item?.status === "interrupted") return "run-end-returns";
+      const context = yield* projections.getProviderControlContext(input.threadId, input);
+      const stopped = yield* stopDropsResult(context);
+      return settleSteer({
+        unread: item === null || item.status === "pending",
+        answer: stopped && answer === "took" ? "declined" : answer,
+        turn: stopped ? "over" : steeredTurn(context),
+        late,
+      });
+    });
+
+    /** Nothing reports later that the agent read this message, so taking it counts as reading it. */
+    const markRead = Effect.fn("ProviderTurnControlService.markSteerRead")(
+      function* (input: SteerInput) {
+        const item = yield* steeredItem(input);
+        if (item?.status !== "pending") return true;
+        const now = yield* DateTime.now;
+        const { committed } = yield* eventSink.writeIfTurnItemUnchanged({
+          expected: item,
+          events: [
+            {
+              id: EventId.make(`steer-read:${input.messageId}:${input.providerTurnId}`),
+              type: "turn-item.updated",
+              threadId: input.threadId,
+              ...(item.runId === null ? {} : { runId: item.runId }),
+              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+              occurredAt: now,
+              payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+            },
+          ],
+        });
+        return committed;
+      },
+      Effect.repeat({ until: (done) => done }),
+      Effect.asVoid,
+    );
+
+    /** Gives the message to the turn, and returns whether a receipt says later that it was read. */
+    const deliver = Effect.fn("ProviderTurnControlService.deliverSteer")(function* (
+      input: SteerInput,
+    ) {
+      const context = yield* projections.getProviderControlContext(input.threadId, input);
+      if (yield* stopDropsResult(context)) {
+        return yield* new ProviderTurnControlError({
+          threadId: input.threadId,
+          operation: "steer",
+          providerTurnId: input.providerTurnId,
+          cause: "The run was stopped before the steering message was delivered.",
+        });
+      }
+      const steerModelSelections = [context.run?.modelSelection, input.modelSelection].filter(
+        (selection) => selection !== undefined,
+      );
+      let resolvedSteerMessage = context.message;
+      if (resolvedSteerMessage !== undefined && steerModelSelections.length > 0) {
+        const voiceResolution = yield* prepareVoiceMessageForDelivery({
+          threadId: input.threadId,
+          message: resolvedSteerMessage,
+          modelSelections: steerModelSelections,
+          providerRegistry,
+          eventSink,
+          projectionStore: projections,
+          isActive: projections.getProviderControlContext(input.threadId, input).pipe(
+            Effect.map(
+              ({ run, providerTurn }) =>
+                providerTurn?.status === "running" ||
+                (run?.status === "running" && run.activeAttemptId === providerTurn?.runAttemptId),
+            ),
+            Effect.orElseSucceed(() => true),
+          ),
+        });
+        if (voiceResolution._tag === "failed") {
+          return yield* new ProviderTurnControlError({
+            threadId: input.threadId,
+            operation: "steer",
+            providerTurnId: input.providerTurnId,
+            steerDeclined: true,
+            cause: voiceResolution.error,
+          });
+        }
+        // A cancelled wait means the turn ended; `load` below fails for it, which returns the message.
+        if (voiceResolution._tag === "ready") resolvedSteerMessage = voiceResolution.message;
+      }
+      const loaded = yield* load({ ...input, operation: "steer" });
+      const { message: storedMessage, run } = loaded.context;
+      const deliveryMessage = resolvedSteerMessage ?? storedMessage;
+      if (deliveryMessage === undefined || run === undefined || Option.isNone(loaded.session)) {
+        return yield* new ProviderTurnControlError({
+          threadId: input.threadId,
+          operation: "steer",
+          providerTurnId: input.providerTurnId,
+          cause: "The persisted steering message or target run is missing.",
+        });
+      }
+      const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
+      const appContext = yield* McpAppModelContext.forProvider(mcpAppModelContext, input.threadId);
+      yield* loaded.session.value
+        .steerTurn({
+          threadId: input.threadId,
+          runId: run.id,
+          providerThread: loaded.providerThread,
+          providerTurnId: loaded.providerTurn.id,
+          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+          ...(appContext.length === 0 ? {} : { appContext }),
+          placedAt: message.createdAt,
+          message: {
+            messageId: message.id,
+            text: (() => {
+              const projected = projectComposerContextForProvider({
+                text: message.text,
+                records: message.context?.records ?? [],
+              });
+              return withMessageSenderNote(
+                message,
+                isProviderCommand(message) ||
+                  (message.attachments.length === 0 && isSlashCommandMessage(message))
+                  ? projected
+                  : appendLiveVoicePromptContext(projected, message.context, message.id),
+              );
+            })(),
+            attachments: message.attachments,
+            createdBy: message.createdBy,
+            creationSource: message.creationSource,
+            ...(message.delegatedCompletion === undefined
+              ? {}
+              : { delegatedCompletion: message.delegatedCompletion }),
+            ...(message.scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: message.scheduledTaskId }),
+            ...(message.senderThreadId === undefined
+              ? {}
+              : { senderThreadId: message.senderThreadId }),
+          },
+        })
+        .pipe(
+          Effect.catchTags({
+            ProviderAdapterSteerDeclinedError: (cause) =>
+              Effect.fail(
+                new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  steerDeclined: true,
+                  cause,
+                }),
+              ),
+          }),
+        );
+      return awaitsReceipt(loaded.session.value.reportsSteerAcceptance === true);
     });
 
     return ProviderTurnControlServiceV2.of({
@@ -416,11 +636,7 @@ export const layer: Layer.Layer<
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
           const context = yield* projections.getProviderControlContext(input.threadId, input);
-          const steerTurnItem = yield* projections.getTurnItem({
-            threadId: input.threadId,
-            itemId: IdAllocator.derive.userTurnItem({ messageId: input.messageId }),
-          });
-          if (steerTurnItem?.status === "cancelled") return;
+          if ((yield* steeredItem(input))?.status === "cancelled") return "run-end-returns";
           const notification = context.message?.notification;
           if (
             notification?.source.kind === "delegated_task" &&
@@ -442,158 +658,49 @@ export const layer: Layer.Layer<
                       input.messageId === `${remoteQuestionMessagePrefix(task.id)}${requestId}`,
                   )))
             ) {
-              return;
+              return "run-end-returns";
             }
           }
           const ownership = context.message?.delegatedCompletion;
-          if (ownership !== undefined) {
-            const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
-              runIds: [ownership.parentRunId],
-            });
-            const cohort = projection.runs.find(
-              (run) => run.id === ownership.parentRunId,
-            )?.delegatedCompletion;
-            if (
-              cohort?.disposition !== "open" ||
-              cohort.delivery?.messageId !== input.messageId ||
-              cohort.delivery.generation !== ownership.generation ||
-              cohort.delivery.taskIds.length === 0
-            )
-              return;
-            yield* steerInterrupt.failIfInterrupted(input, context.run?.id, "beforeDelivery");
+          if (ownership !== undefined && !(yield* isOwed(input, ownership))) {
+            return "run-end-returns";
           }
-          const steerModelSelections = [context.run?.modelSelection, input.modelSelection].filter(
-            (selection) => selection !== undefined,
-          );
-          let resolvedSteerMessage = context.message;
-          if (resolvedSteerMessage !== undefined && steerModelSelections.length > 0) {
-            const voiceResolution = yield* prepareVoiceMessageForDelivery({
-              threadId: input.threadId,
-              message: resolvedSteerMessage,
-              modelSelections: steerModelSelections,
-              providerRegistry,
-              eventSink,
-              projectionStore: projections,
-              isActive: projections.getProviderControlContext(input.threadId, input).pipe(
-                Effect.map(
-                  ({ run, providerTurn }) =>
-                    providerTurn?.status === "running" ||
-                    (run?.status === "running" &&
-                      run.activeAttemptId === providerTurn?.runAttemptId),
-                ),
-                Effect.orElseSucceed(() => true),
-              ),
-            });
-            if (voiceResolution._tag === "failed") {
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "steer",
-                providerTurnId: input.providerTurnId,
-                steerDeclined: true,
-                cause: voiceResolution.error,
-              });
-            }
-            // A cancelled wait means the turn ended; `load` below fails for it, which requeues the message.
-            if (voiceResolution._tag === "ready") resolvedSteerMessage = voiceResolution.message;
-          }
-          const loaded = yield* load({ ...input, operation: "steer" });
-          if (Option.isNone(loaded.session)) return;
-          const { message: storedMessage, run } = loaded.context;
-          const deliveryMessage = resolvedSteerMessage ?? storedMessage;
-          if (deliveryMessage === undefined || run === undefined) {
-            return yield* new ProviderTurnControlError({
-              threadId: input.threadId,
-              operation: "steer",
-              providerTurnId: input.providerTurnId,
-              cause: "The persisted steering message or target run is missing.",
-            });
-          }
-          const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
-          const appContext = yield* McpAppModelContext.forProvider(
-            mcpAppModelContext,
-            input.threadId,
-          );
-          yield* loaded.session.value
-            .steerTurn({
-              threadId: input.threadId,
-              runId: run.id,
-              providerThread: loaded.providerThread,
-              providerTurnId: loaded.providerTurn.id,
-              ...(input.modelSelection === undefined
-                ? {}
-                : { modelSelection: input.modelSelection }),
-              ...(appContext.length === 0 ? {} : { appContext }),
-              placedAt: message.createdAt,
-              message: {
-                messageId: message.id,
-                text: (() => {
-                  const projected = projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  });
-                  return withMessageSenderNote(
-                    message,
-                    isProviderCommand(message) ||
-                      (message.attachments.length === 0 && isSlashCommandMessage(message))
-                      ? projected
-                      : appendLiveVoicePromptContext(projected, message.context, message.id),
-                  );
-                })(),
-                attachments: message.attachments,
-                createdBy: message.createdBy,
-                creationSource: message.creationSource,
-                ...(message.delegatedCompletion === undefined
-                  ? {}
-                  : { delegatedCompletion: message.delegatedCompletion }),
-                ...(message.scheduledTaskId === undefined
-                  ? {}
-                  : { scheduledTaskId: message.scheduledTaskId }),
-                ...(message.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: message.senderThreadId }),
-              },
-            })
-            .pipe(
-              Effect.catchTags({
-                ProviderAdapterSteerDeclinedError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
-                      threadId: input.threadId,
-                      operation: "steer",
-                      providerTurnId: input.providerTurnId,
-                      steerDeclined: true,
-                      cause,
-                    }),
-                  ),
-              }),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  const status = current.providerTurn?.status;
-                  return yield* new ProviderTurnControlError({
-                    threadId: input.threadId,
-                    operation: "steer",
-                    providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
-                    turnInterrupted: yield* steerInterrupt.isInterrupted(
-                      input.threadId,
-                      status,
-                      ownership ? current.run?.id : undefined,
-                    ),
-                    cause,
-                  });
-                }),
-              ),
+          const answered = Effect.gen(function* () {
+            const answer = yield* Effect.result(deliver(input));
+            const settlement = yield* settleAnswer(
+              input,
+              Result.isSuccess(answer)
+                ? "took"
+                : isProviderTurnControlError(answer.failure) &&
+                    answer.failure.steerDeclined === true
+                  ? "declined"
+                  : "failed",
             );
-          yield* steerInterrupt.failIfInterrupted(
+            if (isSteerOutcome(settlement)) {
+              const receiptFollows = Result.isSuccess(answer) && answer.success;
+              if (settlement === "taken" && !receiptFollows) yield* markRead(input);
+              return settlement;
+            }
+            return yield* Result.isFailure(answer) ? Effect.fail(answer.failure) : Effect.never;
+          });
+          // An agent can end its turn and never answer, and every later message waits for this one.
+          const unanswered = awaitSettled(
+            input.threadId,
             input,
-            ownership ? run.id : undefined,
-            "inFlight",
+            (context) => steeredTurn(context) === "over",
+          ).pipe(
+            Effect.andThen(Effect.sleep(STEER_ANSWER_GRACE)),
+            Effect.andThen(settleAnswer(input, "silent", true)),
+            Effect.repeat({ until: isSteerOutcome }),
+            Effect.tap(() =>
+              Effect.logWarning("orchestration-v2.steer-unanswered", {
+                threadId: input.threadId,
+                messageId: input.messageId,
+                providerTurnId: input.providerTurnId,
+              }),
+            ),
           );
+          return yield* Effect.raceFirst(answered, unanswered);
         },
         (effect, input) =>
           effect.pipe(

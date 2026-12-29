@@ -39,7 +39,7 @@ pub enum Event {
     Refused(u64),
     /// The agent has read this message, and so all that were handed over before it.
     Read(u64),
-    /// No turn is running.
+    /// No turn is running, so none can answer or read a message any more.
     Ended,
 }
 
@@ -269,8 +269,9 @@ fn read(line: &mut Line, ticket: u64) -> Reply
 fn ended(line: &mut Line) -> Reply
     ensures { specs.Rules line.old types.Ended result line.new }
 {
-    if line.flight.is_some() {
-        return Reply::Ignored;
+    if let Some(ticket) = line.flight {
+        line.flight = None;
+        line.now.insert(0, ticket);
     }
     put_before(&mut line.now, &mut line.handed);
     Reply::Done
