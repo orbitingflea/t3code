@@ -406,6 +406,21 @@ describe("Live voice UI", () => {
     ]);
     expect(liveThread()).toBe("d");
 
+    // Falling back to the main thread when switching to a temporarily unavailable side chat must
+    // not outrank that side chat once it becomes available.
+    await screen.rerender([<Pane key="main" id="d" />, <Pane key="side" id="side-a" />]);
+    expect(liveThread()).toBe("side-a");
+    await screen.rerender([
+      <Pane key="main" id="d" />,
+      <Pane key="side" id="side-loading" available={false} />,
+    ]);
+    expect(liveThread()).toBe("d");
+    await screen.rerender([
+      <Pane key="main" id="d" />,
+      <Pane key="side" id="side-loading" available={true} />,
+    ]);
+    expect(liveThread()).toBe("side-loading");
+
     await screen.rerender([
       <Pane key="main" id="d" />,
       <Pane key="side" id="side" />,

@@ -1535,5 +1535,76 @@ describe("LiveVoiceSessionController", () => {
       spokenSentenceCount: 0,
       interruptReason: "hang_up",
     });
+
+    // Microphone failure during assistant playback with buffered speech still reports heard count
+    // before the bridge closes.
+    let heardBeforeInterrupt = 0;
+    const hFail = createHarness({
+      createSpokenPlayback: ({ onStateChange }) => {
+        callbacks.playbackState = onStateChange;
+        return {
+          playUtterance: () =>
+            new Promise((resolve) => {
+              activeResolve = resolve;
+            }),
+          interrupt: (reason) => {
+            onStateChange({ status: "idle", usesSystemVoice: false });
+            const resolve = activeResolve;
+            activeResolve = null;
+            resolve?.({
+              outcome: "interrupted",
+              spokenSentenceCount: heardBeforeInterrupt,
+              interruptReason: reason ?? "manual_stop",
+            });
+            return heardBeforeInterrupt;
+          },
+          notifySettingsChanged: () => {},
+          dispose: () => {},
+        };
+      },
+      connectSpokenCall: ({ onPlay }) => {
+        callbacks.onPlay = onPlay;
+        return {
+          setUserSpeaking: () => {},
+          reportPlayback: (report) => {
+            playbackReports.push(report);
+          },
+          dispose: () => {},
+        };
+      },
+    });
+    const failReportsStart = playbackReports.length;
+    await hFail.controller.start(makeTarget("thread-spoken-mic-fail"), { mode: "spoken" });
+    const failUtteranceId = SpokenCallUtteranceId.make("utt-mic-fail");
+    heardBeforeInterrupt = 2;
+    callbacks.onPlay?.({
+      utteranceId: failUtteranceId,
+      text: "First sentence. Second sentence. Third sentence.",
+      sentences: ["First sentence.", "Second sentence.", "Third sentence."],
+    });
+    callbacks.playbackState?.({ status: "speaking", usesSystemVoice: false });
+    // Two short voiced bursts reach minSpeechMs without crossing continuous barge-in threshold.
+    hFail.emitSpeech(9, 0.9);
+    hFail.emitSpeech(5, 0.05);
+    hFail.emitSpeech(9, 0.9);
+    expect(hFail.controller.getSnapshot().hasBufferedSpeech).toBe(true);
+    expect(hFail.controller.getSnapshot().assistantPlayback).toBe("speaking");
+
+    hFail.emitCaptureError("The microphone disconnected.");
+    await vi.waitFor(() => {
+      expect(hFail.sent).toHaveLength(1);
+    });
+    expect(hFail.controller.getSnapshot()).toMatchObject({
+      phase: "error",
+      assistantPlayback: "idle",
+    });
+    expect(playbackReports.slice(failReportsStart)).toEqual([
+      {
+        utteranceId: failUtteranceId,
+        outcome: "interrupted",
+        spokenSentenceCount: 2,
+        interruptReason: "barge_in",
+      },
+    ]);
   });
 });
