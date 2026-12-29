@@ -241,7 +241,9 @@ function cursorUsageWindowRank(id: string): number {
   return rank < 0 ? CURSOR_USAGE_WINDOWS.length : rank;
 }
 
-function providersWithLimits(providers: readonly ServerProvider[]): readonly ServerProvider[] {
+export function providersWithLimits(
+  providers: readonly ServerProvider[],
+): readonly ServerProvider[] {
   return providers.filter(
     (provider) =>
       provider.enabled &&
@@ -317,7 +319,7 @@ interface AccountReport {
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
 }
 
-const nativeReport = (provider: ServerProvider): AccountReport => ({
+export const nativeReport = (provider: ServerProvider): AccountReport => ({
   driver: provider.driver,
   email: provider.auth.email,
   workspaceId: provider.auth.workspaceId,
@@ -345,15 +347,19 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
 
 const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
 
-function limitAccountKeyResolver(presentations: LimitPresentations) {
-  return accountKeyResolver(
-    [...presentations.values()].flatMap((presentation) => [
+export function limitAccountKeyResolver(
+  presentations: LimitPresentations,
+  extraSources: ReadonlyArray<UsageLimitSourceSnapshot> = [],
+) {
+  return accountKeyResolver([
+    ...[...presentations.values()].flatMap((presentation) => [
       ...(presentation.serverConfig?.providers ?? [])
         .filter((provider) => provider.enabled)
         .map(nativeReport),
       ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
     ]),
-  );
+    ...extraSources.flatMap((source) => source.accounts),
+  ]);
 }
 
 const nativeRowKey = (

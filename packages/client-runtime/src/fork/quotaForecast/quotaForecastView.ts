@@ -28,6 +28,7 @@ import {
   buildForecastSeries,
   buildGlobalResetOverlay,
   collectHistoryWeights,
+  createHistoryAccountCanonicalizer,
   discoverAntigravityFamilies,
   extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
@@ -294,6 +295,7 @@ const remainingTone = (remainingPct: number, low = remainingPct <= 10): Forecast
 const POOL_Y_TICKS = [0, 25, 50, 75, 100].map((value) => ({ value, label: `${value}%` }));
 
 function buildPoolForecastSeries(input: {
+  readonly presentations: Presentations;
   readonly liveAccounts: ReadonlyArray<LiveForecastAccount>;
   readonly provider: (typeof FORECAST_PROVIDERS)[number];
   readonly horizon: (typeof HORIZON_OPTIONS)[number];
@@ -301,10 +303,18 @@ function buildPoolForecastSeries(input: {
   readonly mergedHistory: ReturnType<typeof mergeEnvironmentHistories>;
   readonly nowMs: number;
 }) {
-  const { liveAccounts, provider, horizon, family, mergedHistory, nowMs } = input;
+  const { presentations, liveAccounts, provider, horizon, family, mergedHistory, nowMs } = input;
   const { windowKind } = horizon;
   const windowDurationMs =
     windowKind === "sevenDay" ? SEVEN_DAY_DURATION_MS : FIVE_HOUR_DURATION_MS;
+  const canonicalIdFor = createHistoryAccountCanonicalizer(
+    presentations,
+    mergedHistory.weightSources,
+  );
+  const historyPoints = mergeHistoryPoints(mergedHistory.sources, canonicalIdFor, {
+    windowKind,
+    family,
+  });
   return {
     windowDurationMs,
     series: buildForecastSeries({
@@ -313,8 +323,13 @@ function buildPoolForecastSeries(input: {
       horizonMs: horizon.horizonMs,
       windowDurationMs,
       liveAccounts,
-      historyPoints: mergeHistoryPoints(mergedHistory.sources),
-      historyWeights: collectHistoryWeights(mergedHistory.weightSources, windowKind),
+      historyPoints,
+      historyWeights: collectHistoryWeights(mergedHistory.weightSources, windowKind, {
+        presentations,
+        historyPoints,
+        provider: provider.id,
+        family,
+      }),
       provider: provider.id,
       windowKind,
       family,
@@ -630,6 +645,7 @@ export function buildProviderLimitsPanelView(input: {
     histories,
   });
   const prebuilt = buildPoolForecastSeries({
+    presentations,
     liveAccounts,
     provider,
     horizon,
@@ -688,6 +704,7 @@ export function buildProviderLimitsPanelView(input: {
         );
         if (otherLive.length === 0) continue;
         const otherSeries = buildPoolForecastSeries({
+          presentations,
           liveAccounts: otherLive,
           provider,
           horizon: checkHorizon,

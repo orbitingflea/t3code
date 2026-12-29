@@ -20,9 +20,11 @@ import {
   buildForecastSeries,
   buildGlobalResetOverlay,
   collectHistoryWeights,
+  createHistoryAccountCanonicalizer,
   extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
   formatRelativeDuration,
+  mergeHistoryPoints,
   SEVEN_DAY_DURATION_MS,
 } from "./quotaForecastMath.ts";
 
@@ -718,5 +720,245 @@ describe("quotaForecastMath", () => {
     const readout = narrow.sampleAt(narrow.globalResetMarker!.x);
     expect(readout?.globalReset?.predictedAtMs).toBe(globalResetMs);
     expect(readout?.resetEvents).toEqual([]);
+  });
+
+  it("preserves expired reset timestamps, clears omitted windows, and breaks drain across outages", () => {
+    const expiredReset = toIso(NOW_MS - 90 * 60_000);
+    const nextReset = toIso(NOW_MS + 4 * HOUR_MS);
+    const acctPoint = (
+      id: string,
+      provider: "codex" | "claude",
+      windows: QuotaForecastHistoryPoint["accounts"][number]["windows"],
+      health: "healthy" | "needs_login" = "healthy",
+    ) => ({ id, provider, health, disabled: false, windows, families: {} });
+
+    const postReset = buildForecastSeries({
+      provider: "codex",
+      windowKind: "fiveHour",
+      family: undefined,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      nowMs: NOW_MS,
+      lookbackMs: FIVE_HOUR_DURATION_MS,
+      horizonMs: FIVE_HOUR_DURATION_MS,
+      historyPoints: [
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            acctPoint("a1", "codex", { fiveHour: { usedFraction: 1, resetsAt: expiredReset } }),
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            acctPoint("a1", "codex", { fiveHour: { usedFraction: 0.2, resetsAt: nextReset } }),
+          ],
+        },
+      ],
+      historyWeights: new Map(),
+      liveAccounts: [
+        {
+          id: "a1",
+          label: "Codex A",
+          plan: undefined,
+          weight: 1,
+          usedFraction: 0.2,
+          resetsAtMs: NOW_MS + 4 * HOUR_MS,
+        },
+      ],
+    });
+    expect(postReset.drainRatePctPerHour).toBeCloseTo(20, 1);
+
+    const interrupted = buildForecastSeries({
+      provider: "claude",
+      windowKind: "sevenDay",
+      family: undefined,
+      windowDurationMs: SEVEN_DAY_DURATION_MS,
+      nowMs: NOW_MS,
+      lookbackMs: 6 * HOUR_MS,
+      horizonMs: SEVEN_DAY_DURATION_MS,
+      historyPoints: [
+        {
+          ts: (NOW_MS - 4 * HOUR_MS) / 1000,
+          accounts: [
+            acctPoint("a1", "claude", { sevenDay: { usedFraction: 0.2 } }),
+            acctPoint("a2", "claude", { sevenDay: { usedFraction: 0.8 } }),
+          ],
+        },
+        {
+          ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+          accounts: [acctPoint("a1", "claude", {}, "needs_login"), acctPoint("a2", "claude", {})],
+        },
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [acctPoint("a1", "claude", { sevenDay: { usedFraction: 0.4 } })],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [acctPoint("a1", "claude", { sevenDay: { usedFraction: 0.6 } })],
+        },
+      ],
+      historyWeights: new Map(),
+      liveAccounts: [
+        {
+          id: "a1",
+          label: "Claude A",
+          plan: undefined,
+          weight: 1,
+          usedFraction: 0.6,
+          resetsAtMs: NOW_MS + 24 * HOUR_MS,
+        },
+      ],
+    });
+    expect(interrupted.drainRatePctPerHour).toBeCloseTo(20, 1);
+    expect(
+      interrupted.historyPoints.find((pt) => pt.tsMs === NOW_MS - HOUR_MS)?.remaining,
+    ).toBeCloseTo(60, 1);
+  });
+
+  it("canonicalizes duplicate pool accounts and aligns history weights across unavailable and native accounts", () => {
+    const weeklyWindow = {
+      id: "secondary",
+      label: "Weekly",
+      kind: "weekly" as const,
+      usedPercent: 25,
+      resetsAt: toIso(NOW_MS + 24 * HOUR_MS),
+    };
+    const sources: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("hub-a"),
+        label: "Hub A",
+        kind: "pool",
+        checkedAt: toIso(NOW_MS),
+        accounts: [
+          {
+            id: "pro-ok",
+            driver: ProviderDriverKind.make("codex"),
+            email: "Shared@Example.com",
+            workspaceId: "ws-1",
+            plan: "ChatGPT Pro 200 Subscription",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+          {
+            id: "pro-down",
+            driver: ProviderDriverKind.make("codex"),
+            plan: "ChatGPT Pro 200 Subscription",
+            usageLimits: {
+              checkedAt: toIso(NOW_MS),
+              windows: [],
+              unavailable: { reason: "probeFailed", message: "timeout" },
+            },
+          },
+        ],
+      },
+      {
+        id: UsageLimitSourceId.make("hub-b"),
+        label: "Hub B",
+        kind: "pool",
+        checkedAt: toIso(NOW_MS),
+        accounts: [
+          {
+            id: "dup-acct",
+            driver: ProviderDriverKind.make("codex"),
+            email: "shared@example.com",
+            workspaceId: "ws-1",
+            plan: "ChatGPT Pro 200 Subscription",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [weeklyWindow] },
+          },
+        ],
+      },
+    ];
+
+    const canonicalIdFor = createHistoryAccountCanonicalizer(undefined, sources);
+    const hubASource = {
+      sourceId: UsageLimitSourceId.make("hub-a"),
+      label: "Hub A",
+      truncated: false,
+      points: [
+        {
+          ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "pro-ok",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.25 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            {
+              id: "pro-ok",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.25 } },
+              families: {},
+            },
+          ],
+        },
+      ],
+    };
+    const hubBSource = {
+      sourceId: UsageLimitSourceId.make("hub-b"),
+      label: "Hub B",
+      truncated: false,
+      points: [
+        {
+          ts: (NOW_MS - HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "dup-acct",
+              provider: "codex" as const,
+              health: "healthy",
+              disabled: false,
+              windows: { sevenDay: { usedFraction: 0.1 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            {
+              id: "dup-acct",
+              provider: "codex" as const,
+              health: "error",
+              disabled: false,
+              windows: {},
+              families: {},
+            },
+          ],
+        },
+      ],
+    };
+    const merged = mergeHistoryPoints([hubASource, hubBSource], canonicalIdFor, {
+      windowKind: "sevenDay",
+    });
+    const mergedReversed = mergeHistoryPoints([hubBSource, hubASource], canonicalIdFor, {
+      windowKind: "sevenDay",
+    });
+    expect(merged.map((pt) => pt.ts)).toEqual([(NOW_MS - 2 * HOUR_MS) / 1000, NOW_MS / 1000]);
+    expect(mergedReversed.map((pt) => pt.ts)).toEqual(merged.map((pt) => pt.ts));
+    expect(merged[1]?.accounts).toHaveLength(1);
+    expect(merged[1]?.accounts[0]?.id).toBe("codex:shared@example.com:ws-1");
+    expect(merged[1]?.accounts[0]?.health).toBe("healthy");
+
+    const unavailableWeights = collectHistoryWeights(sources, "sevenDay");
+    expect(unavailableWeights.get("codex:shared@example.com:ws-1")).toBe(20);
+    expect(unavailableWeights.get("hub-a:pro-down")).toBe(20);
+
+    const nativePresentations = makeCodexPresentations({
+      checkedAt: toIso(NOW_MS),
+      windows: [weeklyWindow],
+    });
+    const alignedWeights = collectHistoryWeights(sources, "sevenDay", {
+      presentations: nativePresentations,
+    });
+    expect(alignedWeights.get("codex:shared@example.com:ws-1")).toBe(1);
+    expect(alignedWeights.get("hub-a:pro-down")).toBe(1);
   });
 });
