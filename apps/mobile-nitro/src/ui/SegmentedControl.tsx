@@ -61,13 +61,14 @@ const NativeSegmentedControl = registerView(
 
 function segmentedColors(theme: Theme) {
   const dark = theme.appearance === "dark";
-  // Leave track empty so iOS UISegmentedControl uses native translucent chrome instead of
-  // double-compositing a fill over UIKit's backdrop. In dark mode, tone the thumb to a rich
-  // elevated charcoal so it doesn't look chalky on OLED black sheets.
+  const androidDark = dark && Platform.OS === "android";
+  // Leave track empty on iOS for native translucent chrome; on Android dark mode use softer
+  // translucent whites so the selected pill stands out above cards while keeping >= 4.5:1 text.
   return {
-    trackColor: "",
-    selectedColor:
-      dark && Platform.OS !== "android"
+    trackColor: androidDark ? "#14FFFFFF" : "",
+    selectedColor: androidDark
+      ? "#24FFFFFF"
+      : dark
         ? flattenThemeColor(themeColorWithAlpha(theme.foreground, 0.12), theme.groupedCard)
         : "",
     textColor: theme.foreground,

@@ -1504,11 +1504,25 @@ describe("quotaForecastView", () => {
     expect(usedPanel.view?.series.forecastPoints[0]?.remaining).toBeCloseTo(77, 1);
     expect(usedPanel.view?.globalReset?.postResetPoints[1]?.remaining).toBe(0);
     expect(usedPanel.view?.formatRemaining(77)).toBe("77% used");
+    expect(usedPanel.view?.formatRemaining(12.5)).toBe("12% used");
     expect(usedPanel.view?.formatGain(53)).toBe("-53%");
 
     const agyPool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
       (item) => item.driver === "antigravity",
     );
+    const agyThreeDayQuery = selectProviderLimitsQuery({
+      presentations,
+      pool: agyPool,
+      providerId: "agy",
+      preferences: {
+        ...DEFAULT_QUOTA_FORECAST_PREFERENCES,
+        family: "3p",
+        providerHorizons: { agy: "3d" },
+      },
+      expanded: true,
+      nowMs: NOW_MS,
+    });
+    expect(agyThreeDayQuery.historyInput.lookbackSeconds).toBe(86_400);
     const agyWeeklyQuery = selectProviderLimitsQuery({
       presentations,
       pool: agyPool,

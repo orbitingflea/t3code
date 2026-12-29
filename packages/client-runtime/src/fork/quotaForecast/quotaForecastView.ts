@@ -424,7 +424,8 @@ function buildPoolForecastView(input: {
     yTicks: POOL_Y_TICKS,
     reserve: null,
     globalReset,
-    formatRemaining: (pct) => `${Math.round(pct)}% ${showUsed ? "used" : "left"}`,
+    formatRemaining: (pct) =>
+      `${showUsed ? 100 - Math.round(100 - pct) : Math.round(pct)}% ${showUsed ? "used" : "left"}`,
     formatGain: (pct) => `${showUsed ? "-" : "+"}${Math.round(pct)}%`,
     note: problem
       ? { text: problem, tone: "warning" }
@@ -611,6 +612,7 @@ export function selectProviderLimitsQuery(input: {
     horizon.lookbackMs < SEVEN_DAY_HORIZON.lookbackMs &&
     families.some(
       (other) =>
+        (other.key !== family || horizon.windowKind !== "sevenDay") &&
         extractLiveForecastAccounts(pool, providerId, "sevenDay", other.key, nowMs).length > 0,
     );
   const historyLookbackMs = needsSecondaryWeeklyLookback
