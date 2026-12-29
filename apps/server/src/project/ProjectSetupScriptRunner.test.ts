@@ -12,6 +12,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -53,7 +54,12 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   private readonly writes: Queue.Queue<string>;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
+  private readonly killedDeferred = Deferred.makeUnsafe<void>();
   killed = false;
+  readonly awaitKilled = Deferred.await(this.killedDeferred).pipe(
+    Effect.timeout("5 seconds"),
+    TestClock.withLive,
+  );
 
   constructor(pid: number, writes: Queue.Queue<string>) {
     this.pid = pid;
@@ -69,6 +75,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   kill(): void {
     if (this.killed) return;
     this.killed = true;
+    Deferred.doneUnsafe(this.killedDeferred, Exit.void);
     this.emitExit({ exitCode: 0, signal: 0 });
   }
 
@@ -482,6 +489,7 @@ describe("ProjectSetupScriptRunner", () => {
         expect(yield* rejected.result.commandWritten).toBe(false);
         expect(yield* rejected.completion).toMatchObject({ exitCode: null, skipped: true });
         expect(yield* Queue.size(rejected.writes)).toBe(0);
+        yield* rejected.processes[0]!.awaitKilled;
         expect(rejected.processes[0]?.killed).toBe(true);
 
         const failed = yield* setup({
@@ -506,6 +514,7 @@ describe("ProjectSetupScriptRunner", () => {
         expect(okSentinel).toBeDefined();
         yield* succeeded.emitOutput(`${okSentinel}0\r\n% `);
         expect(yield* succeeded.completion).toMatchObject({ exitCode: 0 });
+        yield* succeeded.processes[0]!.awaitKilled;
         expect(succeeded.processes[0]?.killed).toBe(true);
       }),
   );
