@@ -1,5 +1,11 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
+import {
+  type LocalChange,
+  mergeFlag,
+  recordFlag,
+  resolveEnvironment,
+} from "@t3tools/extension-state";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -107,10 +113,13 @@ const Agents = Schema.Struct({
   allowances: Schema.Array(ThreadAllowance),
   /** T3 Code pages on another machine that offered to pair, waiting for the user's answer. */
   pairingOffers: Schema.Array(PairingOffer),
+  /** Canonical keys of pairing links that already failed during this browser run. */
+  failedLinks: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 type Agents = typeof Agents.Type;
 
-export interface State extends Agents {
+export interface State extends Omit<Agents, "failedLinks"> {
+  readonly failedLinks: ReadonlyArray<string>;
   readonly environments: ReadonlyArray<PairedEnvironment>;
   /** The name the user gave this browser, which agents know it by. */
   readonly browserName: string | null;
@@ -119,7 +128,13 @@ export interface State extends Agents {
   readonly connections: Readonly<Record<string, PopupConnection>>;
 }
 
-const NO_AGENTS: Agents = { tabs: [], approvals: [], allowances: [], pairingOffers: [] };
+const NO_AGENTS: Agents = {
+  tabs: [],
+  approvals: [],
+  allowances: [],
+  pairingOffers: [],
+  failedLinks: [],
+};
 const PAIRED_KEY = "state";
 const AGENTS_KEY = "agents";
 const CLIENT_ID_KEY = "client-id";
@@ -209,27 +224,15 @@ const retryStorageRead = <A, E extends { readonly _tag: string }>(
     }),
   );
 
-const originOf = (url: string) => {
+export const originOf = (url: string) => {
   try {
-    return new URL(url).origin;
+    const parsed = new URL(url);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin !== "null"
+      ? parsed.origin
+      : null;
   } catch {
     return null;
   }
-};
-
-const mergeEnvironment = (
-  stored: PairedEnvironment,
-  inMemory: PairedEnvironment,
-): PairedEnvironment => {
-  const storedOrigin = originOf(stored.httpBaseUrl);
-  if (storedOrigin === null || storedOrigin !== originOf(inMemory.httpBaseUrl)) {
-    return stored;
-  }
-  return {
-    ...inMemory,
-    localNetwork: stored.localNetwork && inMemory.localNetwork,
-    allowedOrigins: [...new Set([...stored.allowedOrigins, ...inMemory.allowedOrigins])],
-  };
 };
 
 export const layer = Layer.effect(
@@ -258,6 +261,78 @@ export const layer = Layer.effect(
       ),
     );
     let canSavePaired = initialCanSavePaired;
+    const removedOrigins = new Map<EnvironmentId, Set<string>>();
+    const dismissedChanges = new Map<string, LocalChange>();
+    const permChanges = new Map<EnvironmentId, Map<string, LocalChange>>();
+
+    const recordFlagIn = (map: Map<string, LocalChange>, key: string, op: "add" | "remove") => {
+      map.set(key, recordFlag(map.get(key) ?? "unchanged", op));
+    };
+
+    const recordPermChange = (envId: EnvironmentId, origin: string, op: "add" | "remove") => {
+      let entries = permChanges.get(envId);
+      if (entries === undefined) {
+        entries = new Map<string, LocalChange>();
+        permChanges.set(envId, entries);
+      }
+      recordFlagIn(entries, origin, op);
+    };
+
+    const recordDegradedTransition = (before: State, after: State) => {
+      if (canSavePaired) return;
+      const beforeDismissed = new Set(before.dismissedOrigins);
+      const afterDismissed = new Set(after.dismissedOrigins);
+      for (const origin of afterDismissed) {
+        if (!beforeDismissed.has(origin)) recordFlagIn(dismissedChanges, origin, "add");
+      }
+      for (const origin of beforeDismissed) {
+        if (!afterDismissed.has(origin)) recordFlagIn(dismissedChanges, origin, "remove");
+      }
+      const beforeById = new Map(before.environments.map((env) => [env.environmentId, env]));
+      const afterById = new Map(after.environments.map((env) => [env.environmentId, env]));
+      for (const [envId, beforeEnv] of beforeById) {
+        if (!afterById.has(envId)) {
+          const origin = originOf(beforeEnv.httpBaseUrl);
+          if (origin !== null) {
+            let origins = removedOrigins.get(envId);
+            if (origins === undefined) {
+              origins = new Set<string>();
+              removedOrigins.set(envId, origins);
+            }
+            origins.add(origin);
+          }
+          permChanges.delete(envId);
+        }
+      }
+      for (const [envId, afterEnv] of afterById) {
+        const afterOrigin = originOf(afterEnv.httpBaseUrl);
+        if (afterOrigin !== null) {
+          removedOrigins.get(envId)?.delete(afterOrigin);
+        }
+        const beforeEnv = beforeById.get(envId);
+        if (!afterEnv.revoked && (beforeEnv === undefined || beforeEnv.revoked)) {
+          if (afterOrigin !== null && !afterDismissed.has(afterOrigin)) {
+            recordFlagIn(dismissedChanges, afterOrigin, "remove");
+          }
+        }
+        const beforeAllowed = new Set(beforeEnv?.allowedOrigins ?? []);
+        const afterAllowed = new Set(afterEnv.allowedOrigins);
+        for (const origin of afterAllowed) {
+          if (!beforeAllowed.has(origin)) recordPermChange(envId, origin, "add");
+        }
+        for (const origin of beforeAllowed) {
+          if (!afterAllowed.has(origin)) recordPermChange(envId, origin, "remove");
+        }
+      }
+    };
+
+    const clearRecoveryJournal = () => {
+      canSavePaired = true;
+      removedOrigins.clear();
+      dismissedChanges.clear();
+      permChanges.clear();
+    };
+
     const recovered = yield* Deferred.make<ReadonlyArray<RecoveredEnvironment>>();
     if (initialCanSavePaired) {
       yield* Deferred.succeed(recovered, []);
@@ -291,6 +366,7 @@ export const layer = Layer.effect(
 
     const ref = yield* SubscriptionRef.make<State>({
       ...restored,
+      failedLinks: restored.failedLinks ?? [],
       environments,
       browserName: browserName ?? null,
       dismissedOrigins,
@@ -347,41 +423,86 @@ export const layer = Layer.effect(
               ),
             );
             if (!probe.ok) return;
-            canSavePaired = true;
             if (Option.isSome(probe.stored)) {
               const existing = probe.stored.value;
               const merged = yield* SubscriptionRef.modify(ref, (current) => {
                 const currentById = new Map(
                   current.environments.map((env) => [env.environmentId, env]),
                 );
-                const existingIds = new Set(existing.environments.map((env) => env.environmentId));
+                const existingById = new Map(
+                  existing.environments.map((env) => [env.environmentId, env]),
+                );
+                const allIds = [...new Set([...existingById.keys(), ...currentById.keys()])];
                 const recoveredEnvironments: Array<RecoveredEnvironment> = [];
-                const mergedEnvironments = [
-                  ...existing.environments.map((stored) => {
-                    const inMemory = currentById.get(stored.environmentId);
-                    if (inMemory === undefined) {
-                      if (stored.enabled && !stored.revoked) {
-                        recoveredEnvironments.push({
-                          environmentId: stored.environmentId,
-                          reconnect: false,
+                const mergedEnvironments: Array<PairedEnvironment> = [];
+                for (const environmentId of allIds) {
+                  const stored = existingById.get(environmentId);
+                  const inMemory = currentById.get(environmentId);
+                  const storedOrigin = stored === undefined ? null : originOf(stored.httpBaseUrl);
+                  const inMemoryOrigin =
+                    inMemory === undefined ? null : originOf(inMemory.httpBaseUrl);
+                  const decision = resolveEnvironment({
+                    storedPresent: stored !== undefined,
+                    storedValidUrl: storedOrigin !== null,
+                    storedActive: stored !== undefined && stored.enabled && !stored.revoked,
+                    storedLocalNetwork: stored?.localNetwork ?? false,
+                    inMemoryPresent: inMemory !== undefined,
+                    inMemoryValidUrl: inMemoryOrigin !== null,
+                    inMemoryLocalNetwork: inMemory?.localNetwork ?? false,
+                    sameOrigin: storedOrigin !== null && storedOrigin === inMemoryOrigin,
+                    removedLocally:
+                      storedOrigin !== null &&
+                      (removedOrigins.get(environmentId)?.has(storedOrigin) ?? false),
+                  });
+                  if (decision.action === "connect") {
+                    recoveredEnvironments.push({ environmentId, reconnect: false });
+                  } else if (decision.action === "reset-and-reconnect") {
+                    recoveredEnvironments.push({ environmentId, reconnect: true });
+                  }
+                  switch (decision.resolution) {
+                    case "drop":
+                      break;
+                    case "keep-stored":
+                      if (stored !== undefined) mergedEnvironments.push(stored);
+                      break;
+                    case "keep-in-memory":
+                      if (inMemory !== undefined) mergedEnvironments.push(inMemory);
+                      break;
+                    case "merge-same-origin":
+                      if (stored !== undefined && inMemory !== undefined) {
+                        const envPerms = permChanges.get(environmentId);
+                        const storedAllowed = new Set(stored.allowedOrigins);
+                        const allAllowed = new Set([
+                          ...stored.allowedOrigins,
+                          ...inMemory.allowedOrigins,
+                        ]);
+                        mergedEnvironments.push({
+                          ...inMemory,
+                          localNetwork: decision.localNetwork,
+                          allowedOrigins: [...allAllowed].filter((origin) =>
+                            mergeFlag(
+                              storedAllowed.has(origin),
+                              envPerms?.get(origin) ?? "unchanged",
+                            ),
+                          ),
                         });
                       }
-                      return stored;
-                    }
-                    const nextEnv = mergeEnvironment(stored, inMemory);
-                    if (nextEnv === stored || nextEnv.localNetwork !== inMemory.localNetwork) {
-                      recoveredEnvironments.push({
-                        environmentId: stored.environmentId,
-                        reconnect: true,
-                      });
-                    }
-                    return nextEnv;
-                  }),
-                  ...current.environments.filter((env) => !existingIds.has(env.environmentId)),
-                ];
-                const mergedDismissed = [
-                  ...new Set([...(existing.dismissedOrigins ?? []), ...current.dismissedOrigins]),
-                ];
+                      break;
+                  }
+                }
+                const storedDismissed = new Set(existing.dismissedOrigins ?? []);
+                const allDismissed = new Set([
+                  ...storedDismissed,
+                  ...current.dismissedOrigins,
+                  ...dismissedChanges.keys(),
+                ]);
+                const mergedDismissed = [...allDismissed].filter((origin) =>
+                  mergeFlag(
+                    storedDismissed.has(origin),
+                    dismissedChanges.get(origin) ?? "unchanged",
+                  ),
+                );
+                clearRecoveryJournal();
                 return [
                   {
                     paired: { environments: mergedEnvironments, dismissedOrigins: mergedDismissed },
@@ -398,6 +519,7 @@ export const layer = Layer.effect(
               yield* savePaired(merged.paired);
               return;
             }
+            clearRecoveryJournal();
             yield* Deferred.succeed(recovered, []);
           }
           yield* savePaired(next);
@@ -406,18 +528,20 @@ export const layer = Layer.effect(
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* SubscriptionRef.changes(ref).pipe(
-      Stream.map(({ tabs, approvals, allowances, pairingOffers }): Agents => ({
+      Stream.map(({ tabs, approvals, allowances, pairingOffers, failedLinks }): Agents => ({
         tabs,
         approvals,
         allowances,
         pairingOffers,
+        failedLinks,
       })),
       Stream.changesWith(
         (left, right) =>
           left.tabs === right.tabs &&
           left.approvals === right.approvals &&
           left.allowances === right.allowances &&
-          left.pairingOffers === right.pairingOffers,
+          left.pairingOffers === right.pairingOffers &&
+          left.failedLinks === right.failedLinks,
       ),
       Stream.drop(1),
       Stream.runForEach((next) =>
@@ -434,15 +558,21 @@ export const layer = Layer.effect(
       clientId,
       get: SubscriptionRef.get(ref),
       changes: SubscriptionRef.changes(ref),
-      recovered: Deferred.isDone(recovered).pipe(
-        Effect.flatMap((done) => (done ? Effect.succeed([]) : Deferred.await(recovered))),
-      ),
+      recovered: Deferred.await(recovered),
       // Untraced: both are called for every tab event and every request.
       update: Effect.fnUntraced(function* (change) {
-        yield* SubscriptionRef.update(ref, change);
+        yield* SubscriptionRef.update(ref, (before) => {
+          const after = change(before);
+          recordDegradedTransition(before, after);
+          return after;
+        });
       }),
       modify: Effect.fnUntraced(function* (change) {
-        return yield* SubscriptionRef.modify(ref, change);
+        return yield* SubscriptionRef.modify(ref, (before) => {
+          const [result, after] = change(before);
+          recordDegradedTransition(before, after);
+          return [result, after] as const;
+        });
       }),
     });
   }),

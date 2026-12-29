@@ -71,6 +71,7 @@ const workspaceFiles = [
   "packages/source-control-tanstack-source/package.json",
   "packages/source-control-testing/package.json",
   "packages/effect-acp/package.json",
+  "packages/extension-state/package.json",
   "packages/message-line/package.json",
   "packages/transcript-order/package.json",
   "packages/voice-delivery/package.json",

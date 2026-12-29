@@ -51,7 +51,7 @@ const manifest = (target: Target) => ({
   host_permissions: ["<all_urls>"],
   // Firefox's default adds upgrade-insecure-requests, which turns the ws:// socket to a plain
   // HTTP environment into wss:// and so never connects.
-  content_security_policy: { extension_pages: "script-src 'self'" },
+  content_security_policy: { extension_pages: "script-src 'self' 'wasm-unsafe-eval'" },
   background:
     target === "firefox"
       ? { scripts: ["background.js"], type: "module" }

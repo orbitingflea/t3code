@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from Rattle.state.types use
+    Add, Added, AutoPairAction, AutoPairInput, AutoPairLocal, BridgeAction, Connect, DropEnv, EnvRecoveryDecision,
+    EnvRecoveryInput, EnvResolution, FailedLinkOffer, FlagOp, KeepInMemory, KeepStored, LocalChange, MergeSameOrigin,
+    NoAction, NoOffer, OfferDecision, OfferKind, OfferLink, OfferPage, PageOffer, PairLocalPage, ProbePage, RecoveryAction,
+    Remove, Removed, ResetAndReconnect, SkipAutoPair, Unchanged, UnusedLinkOffer
+
+abbrev pub record_flag : LocalChange → FlagOp → LocalChange
+record_flag _ op = elim op [ Add ↦ Added | Remove ↦ Removed ]
+
+abbrev pub merge_flag : Bool → LocalChange → Bool
+merge_flag stored local = elim local [ Unchanged ↦ stored | Added ↦ true | Removed ↦ false ]
+
+abbrev pub resolve_environment : EnvRecoveryInput → EnvRecoveryDecision
+resolve_environment i =
+  cond (not i.stored_present || not i.stored_valid_url)
+    (cond (i.in_memory_present && i.in_memory_valid_url)
+      (record { resolution = KeepInMemory; local_network = i.in_memory_local_network; action = NoAction })
+      (record { resolution = DropEnv; local_network = false; action = cond i.in_memory_present ResetAndReconnect NoAction }))
+    (cond (not i.in_memory_present)
+      (cond i.removed_locally
+        (record { resolution = DropEnv; local_network = false; action = NoAction })
+        (record { resolution = KeepStored; local_network = i.stored_local_network; action = cond i.stored_active Connect NoAction }))
+      (cond (i.in_memory_valid_url && i.same_origin)
+        (let ln = i.stored_local_network && i.in_memory_local_network in
+         record { resolution = MergeSameOrigin; local_network = ln; action = cond (i.in_memory_local_network && not ln) ResetAndReconnect NoAction })
+        (record { resolution = KeepStored; local_network = i.stored_local_network; action = ResetAndReconnect })))
+
+abbrev pub offer_link : OfferKind → Bool → OfferDecision
+offer_link current failed =
+  cond failed
+    (elim current
+      [ NoOffer ↦ record { next = FailedLinkOffer; replace = true }
+      | PageOffer ↦ record { next = PageOffer; replace = false }
+      | UnusedLinkOffer ↦ record { next = UnusedLinkOffer; replace = false }
+      | FailedLinkOffer ↦ record { next = FailedLinkOffer; replace = true } ])
+    (record { next = UnusedLinkOffer; replace = true })
+
+abbrev pub offer_page : OfferKind → OfferDecision
+offer_page current =
+  elim current
+    [ NoOffer ↦ record { next = PageOffer; replace = true }
+    | PageOffer ↦ record { next = PageOffer; replace = true }
+    | UnusedLinkOffer ↦ record { next = UnusedLinkOffer; replace = false }
+    | FailedLinkOffer ↦ record { next = PageOffer; replace = true } ]
+
+abbrev pub link_failed : OfferKind → Bool → OfferKind
+link_failed current matches =
+  elim current
+    [ NoOffer ↦ NoOffer
+    | PageOffer ↦ PageOffer
+    | UnusedLinkOffer ↦ cond matches FailedLinkOffer UnusedLinkOffer
+    | FailedLinkOffer ↦ FailedLinkOffer ]
+
+abbrev pub decide_auto_pair : AutoPairInput → AutoPairAction
+decide_auto_pair i =
+  cond (i.is_own_pairing_link && i.is_local_loopback) PairLocalPage
+    (cond i.paired_active SkipAutoPair
+      (cond i.is_own_pairing_link
+        (cond (i.dismissed && i.link_failed) SkipAutoPair OfferLink)
+        (cond (i.is_pair_browser_path || i.attempted || i.dismissed) SkipAutoPair
+          (elim i.current_offer
+            [ NoOffer ↦ ProbePage
+            | PageOffer ↦ ProbePage
+            | UnusedLinkOffer ↦ SkipAutoPair
+            | FailedLinkOffer ↦ ProbePage ]))))
+
+abbrev pub decide_bridge_ready : Bool → Bool → BridgeAction
+decide_bridge_ready local ended = cond (local && not ended) AutoPairLocal OfferPage

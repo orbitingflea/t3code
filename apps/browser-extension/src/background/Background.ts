@@ -1,5 +1,6 @@
 import "./i18n.ts";
 
+import * as ExtensionState from "@t3tools/extension-state";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { PAIR_BROWSER_EXTRA_LINK_PARAM, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
@@ -75,13 +76,7 @@ async function waitForPairingBridge(): Promise<boolean> {
 /** The page T3 Code opens to pair a browser, whose hash carries the link and then the outcome. */
 const PAIR_BROWSER_PATH = "/pair-browser";
 
-const originOf = (href: string) => {
-  try {
-    return new URL(href).origin;
-  } catch {
-    return null;
-  }
-};
+const { originOf } = WorkerState;
 
 const isPairBrowserPage = (href: string) => {
   try {
@@ -102,6 +97,32 @@ const isOwnPairingLink = (url: URL) => {
   }
 };
 
+const MAX_FAILED_LINKS = 64;
+
+const parsePairingLink = (
+  link: string,
+): { readonly key: string; readonly origin: string } | null => {
+  try {
+    const target = resolveRemotePairingTarget({ pairingUrl: link });
+    const origin = originOf(target.httpBaseUrl);
+    return origin === null ? null : { key: `${target.httpBaseUrl}#${target.credential}`, origin };
+  } catch {
+    return null;
+  }
+};
+
+const canonicalPairingLinkKey = (link: string): string | null =>
+  parsePairingLink(link)?.key ?? null;
+
+const offerKindOf = (offer: WorkerState.PairingOffer | undefined): ExtensionState.OfferKind =>
+  offer === undefined
+    ? "none"
+    : offer.link === null
+      ? "page"
+      : offer.failed === true
+        ? "failed-link"
+        : "unused-link";
+
 const refuse = (message: string) => new PopupRequestError({ message });
 
 const layerPopup = PopupRpcs.toLayer(
@@ -120,26 +141,47 @@ const layerPopup = PopupRpcs.toLayer(
     const attempted = new Set<string>();
 
     const pair = Effect.fn("Background.pair")(function* (link: string) {
+      const parsedLink = parsePairingLink(link);
+      const linkKey = parsedLink?.key ?? null;
+      const unreadableFallbackUrl =
+        parsedLink?.origin === "http://unreadable-address.invalid"
+          ? "https://unreadable-address.invalid"
+          : "http://unreadable-address.invalid";
       const paired = yield* Pairing.pair({
         link,
         clientLabel: browser.label,
         os: browser.os,
-        known: (yield* state.get).environments,
+        known: (yield* state.get).environments.map((env) =>
+          originOf(env.httpBaseUrl) !== null ? env : { ...env, httpBaseUrl: unreadableFallbackUrl },
+        ),
       }).pipe(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.mapError((error) => refuse(error.message)),
         Effect.tapError(() =>
-          state.update((current) =>
-            current.pairingOffers.some((offer) => offer.link === link && !offer.failed)
-              ? {
+          linkKey === null
+            ? Effect.void
+            : state.update((current) => {
+                const nextFailedLinks = current.failedLinks.includes(linkKey)
+                  ? current.failedLinks
+                  : [...current.failedLinks, linkKey].slice(-MAX_FAILED_LINKS);
+                let offersChanged = false;
+                const nextOffers = current.pairingOffers.map((offer) => {
+                  const matches =
+                    offer.link !== null && canonicalPairingLinkKey(offer.link) === linkKey;
+                  const beforeKind = offerKindOf(offer);
+                  const afterKind = ExtensionState.linkFailed(beforeKind, matches);
+                  if (afterKind === beforeKind) return offer;
+                  offersChanged = true;
+                  return { ...offer, failed: true };
+                });
+                if (!offersChanged && nextFailedLinks === current.failedLinks) return current;
+                return {
                   ...current,
-                  pairingOffers: current.pairingOffers.map((offer) =>
-                    offer.link === link ? { ...offer, failed: true } : offer,
-                  ),
-                }
-              : current,
-          ),
+                  failedLinks: nextFailedLinks,
+                  pairingOffers: offersChanged ? nextOffers : current.pairingOffers,
+                };
+              }),
         ),
       );
       const origin = new URL(paired.httpBaseUrl).origin;
@@ -226,11 +268,6 @@ const layerPopup = PopupRpcs.toLayer(
         pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
       }));
 
-    const hasUnusedLinkOffer = (current: WorkerState.State, origin: string) =>
-      current.pairingOffers.some(
-        (offer) => offer.origin === origin && offer.link !== null && !offer.failed,
-      );
-
     /** Pairs with the T3 Code an offer came from, by its link or by asking its tab again. */
     const acceptOffer = Effect.fn("Background.acceptOffer")(function* (origin: string) {
       const offer = (yield* state.get).pairingOffers.find((known) => known.origin === origin);
@@ -278,23 +315,39 @@ const layerPopup = PopupRpcs.toLayer(
     ) {
       // One whose session was ended is asked about too, or ending it would last one page load.
       const ended = (yield* state.get).environments.some(
-        (paired) => new URL(paired.httpBaseUrl).origin === origin,
+        (paired) => originOf(paired.httpBaseUrl) === origin,
       );
-      if (isLocalLoopbackHost(new URL(origin).hostname) && !ended) {
+      if (
+        ExtensionState.decideBridgeReady(isLocalLoopbackHost(new URL(origin).hostname), ended) ===
+        "auto-pair-local"
+      ) {
         attempted.add(origin);
         return yield* pair(link ?? (yield* readLinkFromTab(tab)));
       }
+      const linkKey = link === null ? null : canonicalPairingLinkKey(link);
       yield* state.update((current) => {
         const existing = current.pairingOffers.find((offer) => offer.origin === origin);
-        if (link === null && existing !== undefined && existing.link !== null && !existing.failed) {
-          return current;
-        }
-        const failed = link !== null && existing?.link === link && existing.failed === true;
+        const beforeKind = offerKindOf(existing);
+        const decision =
+          link === null
+            ? ExtensionState.offerPage(beforeKind)
+            : ExtensionState.offerLink(
+                beforeKind,
+                (linkKey !== null && current.failedLinks.includes(linkKey)) ||
+                  (existing?.failed === true &&
+                    existing.link !== null &&
+                    canonicalPairingLinkKey(existing.link) === linkKey),
+              );
+        if (!decision.replace) return current;
+        const nextOffer: WorkerState.PairingOffer =
+          decision.next === "failed-link"
+            ? { origin, tabId: tab.id, link, failed: true }
+            : { origin, tabId: tab.id, link: decision.next === "page" ? null : link };
         return {
           ...current,
           pairingOffers: [
             ...current.pairingOffers.filter((offer) => offer.origin !== origin),
-            failed ? { origin, tabId: tab.id, link, failed } : { origin, tabId: tab.id, link },
+            nextOffer,
           ],
         };
       });
@@ -302,7 +355,7 @@ const layerPopup = PopupRpcs.toLayer(
 
     const isPairedAt = (current: WorkerState.State, origin: string) =>
       current.environments.some(
-        (paired) => !paired.revoked && new URL(paired.httpBaseUrl).origin === origin,
+        (paired) => !paired.revoked && originOf(paired.httpBaseUrl) === origin,
       );
 
     /**
@@ -345,30 +398,38 @@ const layerPopup = PopupRpcs.toLayer(
     ) {
       const { origin } = url;
       const pairingPage = isOwnPairingLink(url);
-      // Opened from Set up, so it pairs even an origin the user once said "not now" to.
-      if (pairingPage && isLocalLoopbackHost(url.hostname)) {
-        return yield* pairFromLocalPage(tab, url);
-      }
       const current = yield* state.get;
-      if (isPairedAt(current, origin)) return;
-      if (pairingPage) return yield* pairOrOffer(tab, origin, url.href);
-      if (
-        url.pathname === PAIR_BROWSER_PATH ||
-        attempted.has(origin) ||
-        current.dismissedOrigins.includes(origin) ||
-        hasUnusedLinkOffer(current, origin)
-      ) {
-        return;
+      const existing = current.pairingOffers.find((offer) => offer.origin === origin);
+      const linkKey = pairingPage ? canonicalPairingLinkKey(url.href) : null;
+      const action = ExtensionState.decideAutoPair({
+        isOwnPairingLink: pairingPage,
+        isLocalLoopback: isLocalLoopbackHost(url.hostname),
+        isPairBrowserPath: url.pathname === PAIR_BROWSER_PATH,
+        pairedActive: isPairedAt(current, origin),
+        dismissed: current.dismissedOrigins.includes(origin),
+        attempted: attempted.has(origin),
+        linkFailed: linkKey !== null && current.failedLinks.includes(linkKey),
+        currentOffer: offerKindOf(existing),
+      });
+      switch (action) {
+        case "skip":
+          return;
+        case "pair-local-page":
+          return yield* pairFromLocalPage(tab, url);
+        case "offer-link":
+          return yield* pairOrOffer(tab, origin, url.href);
+        case "probe-page": {
+          const [frame] = yield* call("scripting.executeScript", () =>
+            api.scripting.executeScript({
+              target: { tabId: tab.id },
+              func: waitForPairingBridge,
+              args: [],
+            }),
+          );
+          if (frame?.result !== true) return;
+          yield* pairOrOffer(tab, origin, null);
+        }
       }
-      const [frame] = yield* call("scripting.executeScript", () =>
-        api.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: waitForPairingBridge,
-          args: [],
-        }),
-      );
-      if (frame?.result !== true) return;
-      yield* pairOrOffer(tab, origin, null);
     });
 
     const pageChecks = yield* FiberMap.make<number>();
@@ -438,7 +499,9 @@ const layerPopup = PopupRpcs.toLayer(
         state.update((current) => ({
           ...current,
           pairingOffers: current.pairingOffers.filter((offer) => offer.origin !== origin),
-          dismissedOrigins: [...current.dismissedOrigins, origin],
+          dismissedOrigins: current.dismissedOrigins.includes(origin)
+            ? current.dismissedOrigins
+            : [...current.dismissedOrigins, origin],
         })),
       SetEnvironmentEnabled: ({ environmentId, enabled }) =>
         patchEnvironment(environmentId, (paired) => ({ ...paired, enabled })).pipe(
@@ -476,13 +539,14 @@ const layerPopup = PopupRpcs.toLayer(
               const removed = current.environments.find(
                 (paired) => paired.environmentId === environmentId,
               );
+              const removedOrigin = removed === undefined ? null : originOf(removed.httpBaseUrl);
               return {
                 ...current,
                 // Its T3 Code tab would pair it again on its next load otherwise.
                 dismissedOrigins:
-                  removed === undefined
+                  removedOrigin === null || current.dismissedOrigins.includes(removedOrigin)
                     ? current.dismissedOrigins
-                    : [...current.dismissedOrigins, new URL(removed.httpBaseUrl).origin],
+                    : [...current.dismissedOrigins, removedOrigin],
                 environments: kept(current.environments),
                 tabs: kept(current.tabs),
                 approvals: kept(current.approvals),

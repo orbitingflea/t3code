@@ -1,0 +1,89 @@
+-- Storage-recovery and permission-merge invariants.
+from Rattle.state.specs use merge_flag, record_flag, resolve_environment
+from Rattle.state.types use
+    Add, Added, Connect, DropEnv, EnvRecoveryInput, FlagOp, KeepInMemory, KeepStored, LocalChange, MergeSameOrigin,
+    NoAction, Remove, Removed, ResetAndReconnect, Unchanged
+from RattleGenerated.Prelude use Bool, List, [], false, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌||◌
+from std.Path use refl
+
+abbrev pub run_flags : LocalChange → List FlagOp → LocalChange
+run_flags c [] = c
+run_flags c (op ∷ rest) = run_flags (record_flag c op) rest
+
+-- 1. Any local sequence ending in Remove keeps the flag false on recovery, regardless of stored
+-- state (un-dismissed origins on pair and granted-then-forgotten always-allow sites).
+pub removal_never_undone : (stored : Bool) (start : LocalChange) (before : List FlagOp)
+    → merge_flag stored (run_flags start (before ++ [ Remove ])) ≡ false
+removal_never_undone stored start [] = grind
+removal_never_undone stored start (op ∷ before) = removal_never_undone stored (record_flag start op) before
+
+-- 2. Any local sequence ending in Add keeps the flag true on recovery, regardless of stored state.
+pub addition_never_lost : (stored : Bool) (start : LocalChange) (before : List FlagOp)
+    → merge_flag stored (run_flags start (before ++ [ Add ])) ≡ true
+addition_never_lost stored start [] = grind
+addition_never_lost stored start (op ∷ before) = addition_never_lost stored (record_flag start op) before
+
+-- 3. Untouched stored flags are preserved verbatim.
+pub untouched_preserved : (stored : Bool) → merge_flag stored Unchanged ≡ stored
+untouched_preserved stored = grind
+
+-- 4. Granting and then removing an always-allow origin during unreadable storage stays removed
+-- when storage recovers.
+pub grant_then_remove_stays_removed : (stored : Bool)
+    → merge_flag stored (record_flag (record_flag Unchanged Add) Remove) ≡ false
+grant_then_remove_stays_removed stored = grind
+
+-- 5. An environment removed while storage was unreadable is never restored.
+pub removed_env_stays_removed : (i : EnvRecoveryInput)
+    → i.in_memory_present ≡ false → i.removed_locally ≡ true
+    → ((resolve_environment i).resolution ≡ DropEnv) × ((resolve_environment i).action ≡ NoAction)
+removed_env_stays_removed i absent removed = grind
+
+-- 6. A corrupt/invalid stored URL never discards a valid in-memory pairing, and is never
+-- restored as KeepStored or MergeSameOrigin.
+pub invalid_stored_url_keeps_valid_in_memory : (i : EnvRecoveryInput)
+    → i.stored_valid_url ≡ false → i.in_memory_present ≡ true → i.in_memory_valid_url ≡ true
+    → ((resolve_environment i).resolution ≡ KeepInMemory)
+      × ((resolve_environment i).local_network ≡ i.in_memory_local_network)
+      × ((resolve_environment i).action ≡ NoAction)
+invalid_stored_url_keeps_valid_in_memory i bad_stored present valid_mem = grind
+
+pub invalid_stored_url_never_restored : (i : EnvRecoveryInput)
+    → i.stored_valid_url ≡ false
+    → ((resolve_environment i).resolution ≢ KeepStored) × ((resolve_environment i).resolution ≢ MergeSameOrigin)
+invalid_stored_url_never_restored i bad_stored = grind
+
+-- 7. A conflicting server claiming a stored environment's ID is always replaced by the stored
+-- environment AND triggers ResetAndReconnect so its socket is closed and its tabs swept.
+pub conflict_resets_connection : (i : EnvRecoveryInput)
+    → i.stored_present ≡ true → i.stored_valid_url ≡ true → i.in_memory_present ≡ true → i.same_origin ≡ false
+    → ((resolve_environment i).resolution ≡ KeepStored)
+      × ((resolve_environment i).action ≡ ResetAndReconnect)
+conflict_resets_connection i sp sv mp diff = grind
+
+-- 8. Same-origin merge never widens local-network access, and whenever recovery narrows
+-- local-network access from true to false it triggers ResetAndReconnect to close unrestricted
+-- agent tabs.
+pub same_origin_never_widens_local_network : (i : EnvRecoveryInput)
+    → i.stored_present ≡ true → i.stored_valid_url ≡ true
+    → i.in_memory_present ≡ true → i.in_memory_valid_url ≡ true → i.same_origin ≡ true
+    → ((resolve_environment i).resolution ≡ MergeSameOrigin)
+      × ((resolve_environment i).local_network ≡ (i.stored_local_network && i.in_memory_local_network))
+same_origin_never_widens_local_network i sp sv mp mv same = grind
+
+pub narrowing_local_network_resets_tabs : (i : EnvRecoveryInput)
+    → i.stored_present ≡ true → i.stored_valid_url ≡ true
+    → i.in_memory_present ≡ true → i.in_memory_valid_url ≡ true → i.same_origin ≡ true
+    → i.in_memory_local_network ≡ true → i.stored_local_network ≡ false
+    → ((resolve_environment i).local_network ≡ false)
+      × ((resolve_environment i).action ≡ ResetAndReconnect)
+narrowing_local_network_resets_tabs i sp sv mp mv same was_on stored_off = grind
+
+-- 9. An untouched active stored environment connects on recovery; an inactive one does not.
+pub untouched_stored_connects_iff_active : (i : EnvRecoveryInput)
+    → i.stored_present ≡ true → i.stored_valid_url ≡ true
+    → i.in_memory_present ≡ false → i.removed_locally ≡ false
+    → ((resolve_environment i).resolution ≡ KeepStored)
+      × ((i.stored_active ≡ true → (resolve_environment i).action ≡ Connect)
+         × (i.stored_active ≡ false → (resolve_environment i).action ≡ NoAction))
+untouched_stored_connects_iff_active i sp sv absent not_removed = grind

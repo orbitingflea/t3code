@@ -1,0 +1,131 @@
+-- Pairing-offer and failed-link trace invariants.
+from Rattle.state.specs use decide_auto_pair, decide_bridge_ready, link_failed, offer_link, offer_page
+from Rattle.state.types use
+    AutoPairInput, AutoPairLocal, FailedLinkOffer, NoOffer, OfferKind, OfferLink, OfferPage, PageOffer, PairLocalPage,
+    ProbePage, SkipAutoPair, UnusedLinkOffer
+from RattleGenerated.Prelude use Bool, List, [], cond, false, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌||◌
+from std.Path use refl
+
+-- Session state for one origin with respect to a specific canonical pairing link `L`.
+pub record OriginSession : Type 0 where
+  offer : OfferKind
+  dead_failed : Bool
+
+-- Events that can occur for an origin during a browser run, including worker restarts where
+-- open tabs are scanned again and session storage preserves `offer` and `dead_failed`.
+pub data Event : Type 0 where
+  -- A tab with canonical link `L` (`is_dead = true`) or a different fresh link (`is_dead = false`) arrives.
+  link_arrives : Bool → Event
+  -- An ordinary T3 Code page with an active pairing bridge arrives.
+  page_arrives : Event
+  -- Pairing with a link fails. `is_dead` says it is `L`; `matches_offer` says it matches the active offer.
+  pair_fails : Bool → Bool → Event
+  -- Pairing succeeds for this origin.
+  paired : Event
+  -- The user dismisses the offer.
+  dismissed : Event
+  -- The service worker restarts and restores session storage, then re-scans an open `/pair-browser` tab with `L`.
+  restart_rescan_dead : Event
+
+abbrev pub step : OriginSession → Event → OriginSession
+step s (link_arrives is_dead) =
+  let failed = cond is_dead s.dead_failed false in
+  record { offer = (offer_link s.offer failed).next; dead_failed = s.dead_failed }
+step s page_arrives =
+  record { offer = (offer_page s.offer).next; dead_failed = s.dead_failed }
+step s (pair_fails is_dead matches_offer) =
+  record { offer = link_failed s.offer matches_offer; dead_failed = s.dead_failed || is_dead }
+step s paired =
+  record { offer = NoOffer; dead_failed = s.dead_failed }
+step s dismissed =
+  record { offer = NoOffer; dead_failed = s.dead_failed }
+step s restart_rescan_dead =
+  record { offer = (offer_link s.offer s.dead_failed).next; dead_failed = s.dead_failed }
+
+abbrev pub trace : OriginSession → List Event → OriginSession
+trace s [] = s
+trace s (e ∷ rest) = trace (step s e) rest
+
+-- 1. Once canonical link `L` fails, its failure record is never discarded across any sequence
+-- of page replacements, dismissals, or worker restarts.
+pub failure_record_monotone : (s : OriginSession) (events : List Event)
+    → s.dead_failed ≡ true → (trace s events).dead_failed ≡ true
+failure_record_monotone s [] failed = failed
+failure_record_monotone s (link_arrives is_dead ∷ rest) failed = failure_record_monotone (step s (link_arrives is_dead)) rest failed
+failure_record_monotone s (page_arrives ∷ rest) failed = failure_record_monotone (step s page_arrives) rest failed
+failure_record_monotone s (pair_fails is_dead matches ∷ rest) failed =
+  failure_record_monotone (step s (pair_fails is_dead matches)) rest (one s.dead_failed is_dead failed)
+  where
+    one : (a b : Bool) → a ≡ true → (a || b) ≡ true
+    one a b eq = grind
+failure_record_monotone s (paired ∷ rest) failed = failure_record_monotone (step s paired) rest failed
+failure_record_monotone s (dismissed ∷ rest) failed = failure_record_monotone (step s dismissed) rest failed
+failure_record_monotone s (restart_rescan_dead ∷ rest) failed = failure_record_monotone (step s restart_rescan_dead) rest failed
+
+-- 2. Re-observing a failed link (e.g. when a worker restarts with the failed `/pair-browser` tab
+-- still open) NEVER replaces a PageOffer or UnusedLinkOffer, and NEVER marks it UnusedLinkOffer.
+pub failed_link_keeps_page_offer : (offer : OfferKind) → offer ≡ PageOffer
+    → ((offer_link offer true).next ≡ PageOffer) × ((offer_link offer true).replace ≡ false)
+failed_link_keeps_page_offer offer is_page = grind
+
+pub failed_link_keeps_unused_offer : (offer : OfferKind) → offer ≡ UnusedLinkOffer
+    → ((offer_link offer true).next ≡ UnusedLinkOffer) × ((offer_link offer true).replace ≡ false)
+failed_link_keeps_unused_offer offer is_unused = grind
+
+pub failed_link_never_becomes_unused : (offer : OfferKind)
+    → (offer ≢ UnusedLinkOffer) → (offer_link offer true).next ≢ UnusedLinkOffer
+failed_link_never_becomes_unused offer not_unused = grind
+
+-- 3. End-to-end restart scenario: link fails -> page replaces it -> worker restarts and re-scans
+-- the still-open failed tab -> the page offer survives and subsequent ordinary pages are still probed.
+pub page_offer_survives_restart_rescan : (s : OriginSession)
+    → (trace s [ pair_fails true true, page_arrives, restart_rescan_dead ]).offer ≡ PageOffer
+page_offer_survives_restart_rescan s = grind
+
+-- 4. Failing a matching canonical link turns UnusedLinkOffer into FailedLinkOffer so ordinary
+-- pages are probed and can replace it.
+pub matching_failure_unblocks_page_probe : (i : AutoPairInput)
+    → i.is_own_pairing_link ≡ false → i.is_pair_browser_path ≡ false
+    → i.paired_active ≡ false → i.dismissed ≡ false → i.attempted ≡ false
+    → i.current_offer ≡ link_failed UnusedLinkOffer true
+    → decide_auto_pair i ≡ ProbePage
+matching_failure_unblocks_page_probe i not_link not_path not_paired not_dismissed not_attempted after_fail = grind
+
+pub failed_offer_replaced_by_page :
+    ((offer_page (link_failed UnusedLinkOffer true)).next ≡ PageOffer)
+    × ((offer_page (link_failed UnusedLinkOffer true)).replace ≡ true)
+failed_offer_replaced_by_page = grind
+
+-- 5. An unused link offer is protected from ordinary page probes and page replacements.
+pub unused_link_blocks_page_probe : (i : AutoPairInput)
+    → i.is_own_pairing_link ≡ false → i.current_offer ≡ UnusedLinkOffer
+    → decide_auto_pair i ≡ SkipAutoPair
+unused_link_blocks_page_probe i not_link unused = grind
+
+pub unused_link_protected_from_page :
+    ((offer_page UnusedLinkOffer).next ≡ UnusedLinkOffer)
+    × ((offer_page UnusedLinkOffer).replace ≡ false)
+unused_link_protected_from_page = grind
+
+-- 6. A non-matching failure leaves an UnusedLinkOffer intact.
+pub non_matching_failure_keeps_unused : link_failed UnusedLinkOffer false ≡ UnusedLinkOffer
+non_matching_failure_keeps_unused = refl
+
+-- 7. A revoked local environment never auto-pairs silently; it creates an offer instead.
+pub revoked_local_asks_user : decide_bridge_ready true true ≡ OfferPage
+revoked_local_asks_user = refl
+
+pub fresh_local_auto_pairs : decide_bridge_ready true false ≡ AutoPairLocal
+fresh_local_auto_pairs = refl
+
+-- 8. A local loopback pairing link always pairs its page (even if previously dismissed); an
+-- already-paired remote origin is always skipped.
+pub local_pairing_link_pairs_page : (i : AutoPairInput)
+    → i.is_own_pairing_link ≡ true → i.is_local_loopback ≡ true
+    → decide_auto_pair i ≡ PairLocalPage
+local_pairing_link_pairs_page i link local = grind
+
+pub active_paired_remote_skipped : (i : AutoPairInput)
+    → i.is_local_loopback ≡ false → i.paired_active ≡ true
+    → decide_auto_pair i ≡ SkipAutoPair
+active_paired_remote_skipped i remote active = grind

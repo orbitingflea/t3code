@@ -1,0 +1,277 @@
+//! Storage-recovery, permission-merge, and pairing-offer rules for the browser extension.
+//!
+//! `proofs/Recovery.antt` proves that degraded-storage merges preserve user removals, reject
+//! invalid stored URLs over valid pairings, reset conflicting servers, and close unrestricted
+//! tabs whenever local-network access narrows. `proofs/Pairing.antt` proves that a failed
+//! pairing link stays remembered across page replacements and worker restarts, never overwrites
+//! a fresh page or unused link offer, and never blocks subsequent page offers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Local mutations recorded for a boolean flag (a dismissed origin or an always-allow site)
+/// while persistent storage is unreadable.
+#[derive(Clone, Copy, Drop)]
+pub enum LocalChange {
+    Unchanged,
+    Added,
+    Removed,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum FlagOp {
+    Add,
+    Remove,
+}
+
+/// Applies one local mutation while persistent storage is unreadable.
+pub fn record_flag(current: LocalChange, op: FlagOp) -> LocalChange
+    ensures { result ≡ specs.record_flag current op }
+{
+    let _ = current;
+    match op {
+        FlagOp::Add => LocalChange::Added,
+        FlagOp::Remove => LocalChange::Removed,
+    }
+}
+
+/// Resolves a stored flag against local mutations recorded while persistent storage was unreadable.
+pub fn merge_flag(stored: bool, local: LocalChange) -> bool
+    ensures { result ≡ specs.merge_flag stored local }
+{
+    match local {
+        LocalChange::Unchanged => stored,
+        LocalChange::Added => true,
+        LocalChange::Removed => false,
+    }
+}
+
+/// Facts about one environment ID when persistent storage recovers after a failed startup read.
+#[derive(Clone, Copy, Drop)]
+pub struct EnvRecoveryInput {
+    pub stored_present: bool,
+    pub stored_valid_url: bool,
+    pub stored_active: bool,
+    pub stored_local_network: bool,
+    pub in_memory_present: bool,
+    pub in_memory_valid_url: bool,
+    pub in_memory_local_network: bool,
+    pub same_origin: bool,
+    pub removed_locally: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum EnvResolution {
+    DropEnv,
+    KeepStored,
+    KeepInMemory,
+    MergeSameOrigin,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum RecoveryAction {
+    NoAction,
+    Connect,
+    ResetAndReconnect,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct EnvRecoveryDecision {
+    pub resolution: EnvResolution,
+    pub local_network: bool,
+    pub action: RecoveryAction,
+}
+
+/// Decides which environment record survives recovery, its local-network permission, and whether
+/// existing sockets and agent tabs must be reset.
+pub fn resolve_environment(input: EnvRecoveryInput) -> EnvRecoveryDecision
+    ensures { result ≡ specs.resolve_environment input }
+{
+    if !input.stored_present || !input.stored_valid_url {
+        if input.in_memory_present && input.in_memory_valid_url {
+            return EnvRecoveryDecision {
+                resolution: EnvResolution::KeepInMemory,
+                local_network: input.in_memory_local_network,
+                action: RecoveryAction::NoAction,
+            };
+        }
+        let action = if input.in_memory_present {
+            RecoveryAction::ResetAndReconnect
+        } else {
+            RecoveryAction::NoAction
+        };
+        return EnvRecoveryDecision {
+            resolution: EnvResolution::DropEnv,
+            local_network: false,
+            action,
+        };
+    }
+
+    if !input.in_memory_present {
+        if input.removed_locally {
+            return EnvRecoveryDecision {
+                resolution: EnvResolution::DropEnv,
+                local_network: false,
+                action: RecoveryAction::NoAction,
+            };
+        }
+        let action = if input.stored_active {
+            RecoveryAction::Connect
+        } else {
+            RecoveryAction::NoAction
+        };
+        return EnvRecoveryDecision {
+            resolution: EnvResolution::KeepStored,
+            local_network: input.stored_local_network,
+            action,
+        };
+    }
+
+    if input.in_memory_valid_url && input.same_origin {
+        let local_network = input.stored_local_network && input.in_memory_local_network;
+        let action = if input.in_memory_local_network && !local_network {
+            RecoveryAction::ResetAndReconnect
+        } else {
+            RecoveryAction::NoAction
+        };
+        return EnvRecoveryDecision {
+            resolution: EnvResolution::MergeSameOrigin,
+            local_network,
+            action,
+        };
+    }
+
+    EnvRecoveryDecision {
+        resolution: EnvResolution::KeepStored,
+        local_network: input.stored_local_network,
+        action: RecoveryAction::ResetAndReconnect,
+    }
+}
+
+/// The active pairing offer stored for one origin.
+#[derive(Clone, Copy, Drop)]
+pub enum OfferKind {
+    NoOffer,
+    PageOffer,
+    UnusedLinkOffer,
+    FailedLinkOffer,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct OfferDecision {
+    pub next: OfferKind,
+    pub replace: bool,
+}
+
+/// A pairing link arrived for an origin. `link_failed` says whether this canonical link
+/// (normalized target origin + token) already failed during this browser run.
+pub fn offer_link(current: OfferKind, link_failed: bool) -> OfferDecision
+    ensures { result ≡ specs.offer_link current link_failed }
+{
+    if link_failed {
+        match current {
+            OfferKind::PageOffer => OfferDecision { next: OfferKind::PageOffer, replace: false },
+            OfferKind::UnusedLinkOffer => {
+                OfferDecision { next: OfferKind::UnusedLinkOffer, replace: false }
+            }
+            OfferKind::NoOffer => {
+                OfferDecision { next: OfferKind::FailedLinkOffer, replace: true }
+            }
+            OfferKind::FailedLinkOffer => {
+                OfferDecision { next: OfferKind::FailedLinkOffer, replace: true }
+            }
+        }
+    } else {
+        OfferDecision { next: OfferKind::UnusedLinkOffer, replace: true }
+    }
+}
+
+/// An ordinary T3 Code page with an active pairing bridge offered to pair.
+pub fn offer_page(current: OfferKind) -> OfferDecision
+    ensures { result ≡ specs.offer_page current }
+{
+    match current {
+        OfferKind::UnusedLinkOffer => {
+            OfferDecision { next: OfferKind::UnusedLinkOffer, replace: false }
+        }
+        _ => OfferDecision { next: OfferKind::PageOffer, replace: true },
+    }
+}
+
+/// Pairing with a link failed. `matches_offer` compares canonical link identities.
+pub fn link_failed(current: OfferKind, matches_offer: bool) -> OfferKind
+    ensures { result ≡ specs.link_failed current matches_offer }
+{
+    match current {
+        OfferKind::UnusedLinkOffer => {
+            if matches_offer {
+                OfferKind::FailedLinkOffer
+            } else {
+                OfferKind::UnusedLinkOffer
+            }
+        }
+        _ => current,
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct AutoPairInput {
+    pub is_own_pairing_link: bool,
+    pub is_local_loopback: bool,
+    pub is_pair_browser_path: bool,
+    pub paired_active: bool,
+    pub dismissed: bool,
+    pub attempted: bool,
+    pub link_failed: bool,
+    pub current_offer: OfferKind,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum AutoPairAction {
+    SkipAutoPair,
+    PairLocalPage,
+    OfferLink,
+    ProbePage,
+}
+
+/// Decides what `autoPair` does when a browser tab loads or is scanned at startup.
+pub fn decide_auto_pair(input: AutoPairInput) -> AutoPairAction
+    ensures { result ≡ specs.decide_auto_pair input }
+{
+    if input.is_own_pairing_link && input.is_local_loopback {
+        return AutoPairAction::PairLocalPage;
+    }
+    if input.paired_active {
+        return AutoPairAction::SkipAutoPair;
+    }
+    if input.is_own_pairing_link {
+        if input.dismissed && input.link_failed {
+            return AutoPairAction::SkipAutoPair;
+        }
+        return AutoPairAction::OfferLink;
+    }
+    if input.is_pair_browser_path || input.attempted || input.dismissed {
+        return AutoPairAction::SkipAutoPair;
+    }
+    match input.current_offer {
+        OfferKind::UnusedLinkOffer => AutoPairAction::SkipAutoPair,
+        _ => AutoPairAction::ProbePage,
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum BridgeAction {
+    AutoPairLocal,
+    OfferPage,
+}
+
+/// Decides whether a ready pairing bridge on a tab pairs automatically or creates a popup offer.
+pub fn decide_bridge_ready(is_local_loopback: bool, paired_ended: bool) -> BridgeAction
+    ensures { result ≡ specs.decide_bridge_ready is_local_loopback paired_ended }
+{
+    if is_local_loopback && !paired_ended {
+        BridgeAction::AutoPairLocal
+    } else {
+        BridgeAction::OfferPage
+    }
+}

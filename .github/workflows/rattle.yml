@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/rattle.yml
       - scripts/rattle/**
+      - packages/extension-state/**
       - packages/message-line/**
       - packages/transcript-order/**
       - packages/voice-delivery/**
@@ -14,6 +15,7 @@ on:
     paths:
       - .github/workflows/rattle.yml
       - scripts/rattle/**
+      - packages/extension-state/**
       - packages/message-line/**
       - packages/transcript-order/**
       - packages/voice-delivery/**
@@ -32,6 +34,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - package: extension-state
+            module: extensionStateWasm
           - package: message-line
             module: lineWasm
           - package: transcript-order
@@ -88,7 +92,7 @@ jobs:
           run-install: false
 
       - name: Install
-        run: vp install --filter=@t3tools/shared --filter=@t3tools/message-line... --filter=@t3tools/transcript-order... --filter=@t3tools/voice-delivery...
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/extension-state... --filter=@t3tools/message-line... --filter=@t3tools/transcript-order... --filter=@t3tools/voice-delivery...
 
       - name: Test
-        run: vp run --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" --filter "@t3tools/voice-delivery" test
+        run: vp run --filter "@t3tools/extension-state" --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" --filter "@t3tools/voice-delivery" test
