@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import { isMarkdownFileLinkLabel, knownPosixFileRoots } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
@@ -33,6 +33,7 @@ const ESTIMATED_LINE_PX = 24;
  */
 export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string {
   const chips = markdownFileChips(tree, base);
+  const knownPosixRoots = knownPosixFileRoots(base.cwd, base.dir, base.homeDirectory);
   const parentSuffixByPath = buildFileLinkParentSuffixByPath(
     [...chips.values()].map((meta) => meta.filePath),
   );
@@ -84,7 +85,13 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
       }
       const href = String(node.properties.href);
       // Path, blank, and image-only labels are a chip; any other label is the link itself.
-      if (isMarkdownFileLinkLabel(hastPlainTextDeep(node), normalizeMarkdownLinkHrefKey(href))) {
+      if (
+        isMarkdownFileLinkLabel(
+          hastPlainTextDeep(node),
+          normalizeMarkdownLinkHrefKey(href),
+          knownPosixRoots,
+        )
+      ) {
         text += chipLabel(meta);
       } else {
         for (const child of node.children) visit(child, inPre, true);
