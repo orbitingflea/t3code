@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 export const TREE_CHAT_PANEL_ENV = "T3CODE_TREE_CHAT_PANEL" as const;
 
 function parseTreeChatPanelEnabled(raw: string | undefined): boolean {
-  if (raw === undefined) return false;
+  if (raw === undefined) return true;
   const normalized = raw.trim().toLowerCase();
-  return normalized === "1" || normalized === "true";
+  return normalized !== "0" && normalized !== "false";
 }
 
 /** Synchronous check for `McpSchema.EnabledWhen` callbacks where Effect services are unavailable. */

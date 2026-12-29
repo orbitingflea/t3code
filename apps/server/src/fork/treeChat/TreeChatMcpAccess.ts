@@ -24,7 +24,7 @@ export const CLAUDE_READ_ONLY_TREE_CHAT_MCP_TOOLS: ReadonlyArray<string> =
     (name) => `mcp__t3-code__${name}`,
   );
 
-/** `McpSchema.EnabledWhen` for Tree Chat tools: enabled only for thread callers when `T3CODE_TREE_CHAT_PANEL` is on. */
+/** `McpSchema.EnabledWhen` for Tree Chat tools: enabled for thread callers unless `T3CODE_TREE_CHAT_PANEL` is off. */
 export const treeChatThreadsOnly = (): boolean => {
   if (!isTreeChatPanelEnvEnabled()) return false;
   const fiber = Fiber.getCurrent();
