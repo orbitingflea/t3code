@@ -4,6 +4,7 @@ export const WHILE_IDLE_COMPACTING_LABEL = "Compacting while idle…";
 export const WHILE_IDLE_COMPACTION_TITLE = "Context automatically compacted while idle";
 export const AUTO_WINDOW_COMPACTING_LABEL = "Auto-compacting context…";
 export const AUTO_WINDOW_COMPACTION_TITLE = "Context automatically compacted";
+export const COMPACT_WHEN_IDLE_LABEL = "Compact when idle";
 
 export const SYSTEM_MONITOR_LABEL = "System";
 
