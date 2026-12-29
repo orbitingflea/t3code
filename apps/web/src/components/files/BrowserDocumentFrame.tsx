@@ -631,9 +631,15 @@ export function HtmlRenderDocument(props: {
             // The expanded preview is zoomed; the page reports its own unzoomed pixels.
             const zoom = box.width / frame.offsetWidth || 1;
             const size = menu.getBoundingClientRect();
+            const viewport = { width: view.innerWidth, height: view.innerHeight };
+            const clips = selectionClipRects(frame.parentElement);
             const position = resolveSelectionToolbarPosition({
-              bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
-              viewport: { width: view.innerWidth, height: view.innerHeight },
+              bounds: intersectSelectionRects(box, clips),
+              outerBounds: intersectSelectionRects(
+                { left: 0, top: 0, right: viewport.width, bottom: viewport.height },
+                clips,
+              ),
+              viewport,
               selection: {
                 left: box.left + selection.left * zoom,
                 ...(selection.right !== undefined

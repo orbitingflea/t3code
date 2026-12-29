@@ -1,7 +1,6 @@
 const TOOLBAR_GAP = 6;
 const TOOLBAR_MARGIN = 8;
 const CURSOR_CLEARANCE = 8;
-const MIN_CURSOR_CLEARANCE = 2;
 const MULTILINE_PREFER_BELOW_HEIGHT = 36;
 
 export interface SelectionToolbarPoint {
@@ -18,6 +17,7 @@ export interface SelectionToolbarRect {
 
 export interface SelectionToolbarPositionInput {
   readonly bounds: SelectionToolbarRect;
+  readonly outerBounds?: SelectionToolbarRect;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly selection: {
     readonly top: number;
@@ -35,309 +35,131 @@ function clamp(value: number, min: number, max: number): number {
   return min >= max ? min : Math.max(min, Math.min(value, max));
 }
 
-function makeBox(
-  x: number,
-  y: number,
-  size: { readonly width: number; readonly height: number },
+function clipToViewport(
+  rect: SelectionToolbarRect,
+  viewport: { readonly width: number; readonly height: number },
 ): SelectionToolbarRect {
-  return { left: x, top: y, right: x + size.width, bottom: y + size.height };
+  return {
+    left: Math.max(rect.left, 0),
+    right: Math.min(rect.right, viewport.width),
+    top: Math.max(rect.top, 0),
+    bottom: Math.min(rect.bottom, viewport.height),
+  };
 }
 
-function fitsInside(box: SelectionToolbarRect, container: SelectionToolbarRect): boolean {
-  return (
-    box.left >= container.left &&
-    box.right <= container.right &&
-    box.top >= container.top &&
-    box.bottom <= container.bottom
-  );
-}
-
-function disjointFrom(box: SelectionToolbarRect, avoid: SelectionToolbarRect): boolean {
-  if (avoid.right <= avoid.left || avoid.bottom <= avoid.top) return true;
-  return (
-    box.right <= avoid.left ||
-    box.left >= avoid.right ||
-    box.bottom <= avoid.top ||
-    box.top >= avoid.bottom
-  );
-}
-
-function clearsPoint(
-  box: SelectionToolbarRect,
-  point: SelectionToolbarPoint | null | undefined,
-  pad: number,
-): boolean {
-  if (!point) return true;
-  return (
-    point.x <= box.left - pad ||
-    point.x >= box.right + pad ||
-    point.y <= box.top - pad ||
-    point.y >= box.bottom + pad
-  );
-}
-
-function buildAxisCandidates(
-  preferred: number,
-  minEdge: number,
-  maxEdge: number,
-  span: number,
-  releaseCoord: number | undefined,
-  cursorPad: number,
-): number[] {
-  const minStart = Math.ceil(minEdge);
-  const maxStart = Math.max(minStart, Math.floor(maxEdge - span));
-  const candidates = [Math.round(clamp(preferred, minStart, maxStart))];
-  if (releaseCoord !== undefined) {
-    candidates.push(
-      Math.ceil(releaseCoord + cursorPad),
-      Math.floor(releaseCoord - cursorPad - span),
-      minStart,
-      maxStart,
-    );
+function chooseHorizontalX(preferredX: number, space: SelectionToolbarRect, width: number): number {
+  const paddedMin = Math.ceil(space.left + TOOLBAR_MARGIN);
+  const paddedMax = Math.floor(space.right - TOOLBAR_MARGIN - width);
+  if (paddedMax >= paddedMin) {
+    return Math.round(clamp(preferredX, paddedMin, paddedMax));
   }
-  return candidates;
+  const min = Math.floor(space.left);
+  const max = Math.max(min, Math.floor(space.right - width));
+  return Math.round(clamp(preferredX, min, max));
 }
 
 /**
- * Places a selection toolbar without overlapping visible selected text or the mouse release point.
- * Prefers above/below the selection inside `bounds`, then beside it, then outside `bounds` within
- * `viewport` when `allowOutsideBounds` is enabled.
+ * Places a selection toolbar near the pointer release point without covering the release
+ * coordinate or visible selected text.
  */
 export function resolveNonOverlappingSelectionToolbarPosition(
   options: SelectionToolbarPositionInput,
 ): SelectionToolbarPoint {
   const { bounds, viewport, selection, anchorLeft, release, allowOutsideBounds = false } = options;
-  const size = {
-    width: Math.ceil(options.size.width),
-    height: Math.ceil(options.size.height),
+  const width = Math.ceil(options.size.width);
+  const height = Math.ceil(options.size.height);
+
+  const clip = clipToViewport(bounds, viewport);
+  const container = options.outerBounds
+    ? clipToViewport(options.outerBounds, viewport)
+    : allowOutsideBounds
+      ? { left: 0, top: 0, right: viewport.width, bottom: viewport.height }
+      : clip;
+
+  const avoid: SelectionToolbarRect = {
+    left: Math.floor(Math.max(selection.left ?? clip.left, clip.left)),
+    right: Math.ceil(Math.min(selection.right ?? clip.right, clip.right)),
+    top: Math.floor(Math.max(selection.top, clip.top)),
+    bottom: Math.ceil(Math.min(selection.bottom, clip.bottom)),
   };
 
-  const clipLeft = Math.max(bounds.left, 0);
-  const clipRight = Math.min(bounds.right, viewport.width);
-  const clipTop = Math.max(bounds.top, 0);
-  const clipBottom = Math.min(bounds.bottom, viewport.height);
-
-  const avoidSelection: SelectionToolbarRect = {
-    left: Math.floor(Math.max(selection.left ?? clipLeft, clipLeft)),
-    right: Math.ceil(Math.min(selection.right ?? clipRight, clipRight)),
-    top: Math.floor(Math.max(selection.top, clipTop)),
-    bottom: Math.ceil(Math.min(selection.bottom, clipBottom)),
-  };
-
-  const innerContainer: SelectionToolbarRect = {
-    left: Math.ceil(clipLeft + TOOLBAR_MARGIN),
-    right: Math.floor(clipRight - TOOLBAR_MARGIN),
-    top: Math.ceil(clipTop + TOOLBAR_MARGIN),
-    bottom: Math.floor(clipBottom - TOOLBAR_MARGIN),
-  };
-
-  const fullClip: SelectionToolbarRect = {
-    left: Math.floor(clipLeft),
-    right: Math.ceil(clipRight),
-    top: Math.floor(clipTop),
-    bottom: Math.ceil(clipBottom),
-  };
-
-  const windowContainer: SelectionToolbarRect = {
-    left: TOOLBAR_MARGIN,
-    right: Math.floor(viewport.width - TOOLBAR_MARGIN),
-    top: TOOLBAR_MARGIN,
-    bottom: Math.floor(viewport.height - TOOLBAR_MARGIN),
-  };
-
-  const fullViewport: SelectionToolbarRect = {
-    left: 0,
-    right: Math.floor(viewport.width),
-    top: 0,
-    bottom: Math.floor(viewport.height),
-  };
-
-  const preferredX = release ? release.x - size.width / 2 : anchorLeft;
-  const preferredSideY = release ? release.y - size.height / 2 : avoidSelection.top;
-  const selectionMidY = (avoidSelection.top + avoidSelection.bottom) / 2;
+  const preferredX = release ? release.x - width / 2 : anchorLeft;
   const preferBelow =
     Boolean(release) &&
-    (release!.y > avoidSelection.bottom ||
-      (avoidSelection.bottom - avoidSelection.top > MULTILINE_PREFER_BELOW_HEIGHT &&
-        release!.y > selectionMidY));
-  const preferLeft =
-    Boolean(release) && release!.x < (avoidSelection.left + avoidSelection.right) / 2;
+    (release!.y > avoid.bottom ||
+      (avoid.bottom - avoid.top > MULTILINE_PREFER_BELOW_HEIGHT &&
+        release!.y > (avoid.top + avoid.bottom) / 2));
 
-  const tryVerticalPlacement = (
-    container: SelectionToolbarRect,
-    gap: number,
-    cursorPad: number,
-  ): SelectionToolbarPoint | null => {
-    const aboveY = Math.floor(avoidSelection.top - gap - size.height);
-    const belowY = Math.ceil(avoidSelection.bottom + gap);
-    const primaryY = preferBelow ? belowY : aboveY;
-    const secondaryY = preferBelow ? aboveY : belowY;
+  const aboveY = Math.floor(
+    Math.min(avoid.top - TOOLBAR_GAP, release ? release.y - CURSOR_CLEARANCE : Infinity) - height,
+  );
+  const belowY = Math.ceil(
+    Math.max(avoid.bottom + TOOLBAR_GAP, release ? release.y + CURSOR_CLEARANCE : -Infinity),
+  );
+  const yOrder = preferBelow ? [belowY, aboveY] : [aboveY, belowY];
 
-    const xList = buildAxisCandidates(
-      preferredX,
-      container.left,
-      container.right,
-      size.width,
-      release?.x,
-      cursorPad,
-    );
-    const primaryX = xList[0]!;
+  const verticalSpaces: ReadonlyArray<{ space: SelectionToolbarRect; margin: number }> = [
+    { space: clip, margin: TOOLBAR_MARGIN },
+    ...(container !== clip ? [{ space: container, margin: TOOLBAR_MARGIN }] : []),
+    { space: container, margin: 0 },
+  ];
 
-    const orderedYs = [primaryY];
-    if (release) {
-      orderedYs.push(
-        preferBelow
-          ? Math.ceil(Math.max(belowY, release.y + cursorPad))
-          : Math.floor(Math.min(aboveY, release.y - cursorPad - size.height)),
-      );
-    }
-    orderedYs.push(secondaryY);
-    if (release) {
-      orderedYs.push(
-        preferBelow
-          ? Math.floor(Math.min(aboveY, release.y - cursorPad - size.height))
-          : Math.ceil(Math.max(belowY, release.y + cursorPad)),
-      );
-    }
-
-    for (const y of orderedYs) {
-      const box = makeBox(primaryX, y, size);
-      if (
-        fitsInside(box, container) &&
-        disjointFrom(box, avoidSelection) &&
-        clearsPoint(box, release, cursorPad)
-      ) {
-        return { x: primaryX, y };
-      }
-    }
-
-    for (const y of orderedYs) {
-      for (let i = 1; i < xList.length; i++) {
-        const x = xList[i]!;
-        const box = makeBox(x, y, size);
-        if (
-          fitsInside(box, container) &&
-          disjointFrom(box, avoidSelection) &&
-          clearsPoint(box, release, cursorPad)
-        ) {
-          return { x, y };
-        }
-      }
-    }
-
-    return null;
-  };
-
-  const tryLateralPlacement = (
-    container: SelectionToolbarRect,
-    gap: number,
-    cursorPad: number,
-  ): SelectionToolbarPoint | null => {
-    const rightX = Math.ceil(avoidSelection.right + gap);
-    const leftX = Math.floor(avoidSelection.left - gap - size.width);
-    const orderedXs = preferLeft ? [leftX, rightX] : [rightX, leftX];
-    if (release) {
-      const rightCursorX = Math.ceil(Math.max(rightX, release.x + cursorPad));
-      const leftCursorX = Math.floor(Math.min(leftX, release.x - cursorPad - size.width));
-      orderedXs.push(...(preferLeft ? [leftCursorX, rightCursorX] : [rightCursorX, leftCursorX]));
-    }
-
-    const yList = buildAxisCandidates(
-      preferredSideY,
-      container.top,
-      container.bottom,
-      size.height,
-      release?.y,
-      cursorPad,
-    );
-
-    for (const x of orderedXs) {
-      for (const y of yList) {
-        const box = makeBox(x, y, size);
-        if (
-          fitsInside(box, container) &&
-          disjointFrom(box, avoidSelection) &&
-          clearsPoint(box, release, cursorPad)
-        ) {
-          return { x, y };
-        }
-      }
-    }
-
-    return null;
-  };
-
-  const containers = allowOutsideBounds
-    ? [innerContainer, fullClip, windowContainer, fullViewport]
-    : [innerContainer, fullClip];
-
-  for (const cursorPad of [CURSOR_CLEARANCE, MIN_CURSOR_CLEARANCE]) {
-    for (const container of containers) {
-      for (const gap of [TOOLBAR_GAP, 0]) {
-        const vertical = tryVerticalPlacement(container, gap, cursorPad);
-        if (vertical) return vertical;
-      }
-      for (const gap of [TOOLBAR_GAP, 0]) {
-        const lateral = tryLateralPlacement(container, gap, cursorPad);
-        if (lateral) return lateral;
+  for (const { space, margin } of verticalSpaces) {
+    const minY = Math.ceil(space.top + margin);
+    const maxY = Math.floor(space.bottom - margin - height);
+    for (const y of yOrder) {
+      if (y >= minY && y <= maxY) {
+        return { x: chooseHorizontalX(preferredX, space, width), y };
       }
     }
   }
 
-  const fallbackContainers = allowOutsideBounds
-    ? [windowContainer, fullViewport]
-    : [innerContainer, fullClip];
-  const fallbackPreferredY = (container: SelectionToolbarRect) =>
-    !release || release.y > (container.top + container.bottom) / 2
-      ? container.top
-      : Math.max(container.top, container.bottom - size.height);
+  const rightX = Math.ceil(
+    Math.max(avoid.right + TOOLBAR_GAP, release ? release.x + CURSOR_CLEARANCE : -Infinity),
+  );
+  const leftX = Math.floor(
+    Math.min(avoid.left - TOOLBAR_GAP, release ? release.x - CURSOR_CLEARANCE : Infinity) - width,
+  );
+  const preferLeft = Boolean(release) && release!.x < (avoid.left + avoid.right) / 2;
+  const xOrder = preferLeft ? [leftX, rightX] : [rightX, leftX];
+  const minSideX = Math.floor(container.left);
+  const maxSideX = Math.floor(container.right - width);
 
-  for (const cursorPad of [CURSOR_CLEARANCE, MIN_CURSOR_CLEARANCE, 1]) {
-    for (const fallbackContainer of fallbackContainers) {
-      const fallbackXs = buildAxisCandidates(
-        preferredX,
-        fallbackContainer.left,
-        fallbackContainer.right,
-        size.width,
-        release?.x,
-        cursorPad,
-      );
-      const fallbackYs = buildAxisCandidates(
-        fallbackPreferredY(fallbackContainer),
-        fallbackContainer.top,
-        fallbackContainer.bottom,
-        size.height,
-        release?.y,
-        cursorPad,
-      );
-      for (const y of fallbackYs) {
-        for (const x of fallbackXs) {
-          const box = makeBox(x, y, size);
-          if (fitsInside(box, fallbackContainer) && clearsPoint(box, release, cursorPad)) {
-            return { x, y };
-          }
-        }
-      }
+  for (const x of xOrder) {
+    if (x >= minSideX && x <= maxSideX) {
+      const minY = Math.ceil(container.top + TOOLBAR_MARGIN);
+      const maxY = Math.floor(container.bottom - TOOLBAR_MARGIN - height);
+      const y =
+        maxY >= minY
+          ? Math.round(clamp(release ? release.y - height / 2 : avoid.top, minY, maxY))
+          : Math.round(
+              clamp(
+                release ? release.y - height / 2 : avoid.top,
+                Math.floor(container.top),
+                Math.max(Math.floor(container.top), Math.floor(container.bottom - height)),
+              ),
+            );
+      return { x, y };
     }
   }
 
-  const finalContainer = fallbackContainers[fallbackContainers.length - 1]!;
-  return {
-    x: buildAxisCandidates(
-      preferredX,
-      finalContainer.left,
-      finalContainer.right,
-      size.width,
-      release?.x,
-      1,
-    )[0]!,
-    y: buildAxisCandidates(
-      fallbackPreferredY(finalContainer),
-      finalContainer.top,
-      finalContainer.bottom,
-      size.height,
-      release?.y,
-      1,
-    )[0]!,
-  };
+  const topPaddedY = Math.ceil(container.top + TOOLBAR_MARGIN);
+  const bottomPaddedY = Math.max(
+    topPaddedY,
+    Math.floor(container.bottom - TOOLBAR_MARGIN - height),
+  );
+  const preferTopFallback = !release || release.y > (container.top + container.bottom) / 2;
+  const fallbackYCandidates = preferTopFallback
+    ? [topPaddedY, Math.floor(container.top), bottomPaddedY, Math.floor(container.bottom - height)]
+    : [bottomPaddedY, Math.floor(container.bottom - height), topPaddedY, Math.floor(container.top)];
+  const x = chooseHorizontalX(preferredX, container, width);
+
+  for (const y of fallbackYCandidates) {
+    if (y < Math.floor(container.top) || y + height > Math.ceil(container.bottom)) continue;
+    if (!release || release.y <= y - 2 || release.y >= y + height + 2) {
+      return { x, y };
+    }
+  }
+
+  return { x, y: fallbackYCandidates[0]! };
 }

@@ -1,4 +1,7 @@
-import { resolveNonOverlappingSelectionToolbarPosition } from "~/fork/selectionToolbarPosition";
+import {
+  resolveNonOverlappingSelectionToolbarPosition,
+  type SelectionToolbarPositionInput,
+} from "~/fork/selectionToolbarPosition";
 
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
@@ -20,15 +23,7 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 /**
  * Places a selection toolbar clear of both the visible selected text and the pointer release point.
  */
-export function resolveSelectionToolbarPosition(
-  options: SelectionToolbarSpace & {
-    selection: { top: number; bottom: number; left?: number; right?: number };
-    anchorLeft: number;
-    release?: SelectionPoint | null;
-    size: { width: number; height: number };
-    allowOutsideBounds?: boolean;
-  },
-) {
+export function resolveSelectionToolbarPosition(options: SelectionToolbarPositionInput) {
   return resolveNonOverlappingSelectionToolbarPosition(options);
 }
 
