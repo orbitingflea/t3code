@@ -130,7 +130,7 @@ const makeEvent = <Args extends ReadonlyArray<unknown>>() => {
 
 const notFaked = (api: string) => () => Promise.reject(new Error(`${api} is not faked`));
 
-const makeFakeBrowser = () => {
+const makeFakeBrowser = (options?: { readonly webRequest?: WebExtensionApi["webRequest"] }) => {
   const tabs = new Map<number, FakeTab>();
   /** The pairing link a signed-in T3 Code page mints, by the page's origin. */
   const offering = new Map<string, string>();
@@ -234,6 +234,7 @@ const makeFakeBrowser = () => {
       updateSessionRules: (_options: object) => Promise.resolve(),
       getSessionRules: () => Promise.resolve([]),
     },
+    ...(options?.webRequest === undefined ? {} : { webRequest: options.webRequest }),
   };
 
   return { api, hud, offering, tabs: () => [...tabs.values()].map((tab) => ({ ...tab })) };
@@ -1003,7 +1004,9 @@ it.effect("a T3 Code page keeps an unused pairing link, but replaces one that fa
       snapshot.pairingOffers.some((offer) => offer.origin === origin),
     );
     directFailed.network.up = false;
-    yield* Effect.flip(directFailed.popup.PairFromLink({ link: deadLink }));
+    yield* Effect.flip(
+      directFailed.popup.PairFromLink({ link: `${origin}:443/pair#token=dead-secret` }),
+    );
 
     directFailed.network.up = true;
     yield* loadPage(directFailed, "https://three.example");
@@ -1012,6 +1015,38 @@ it.effect("a T3 Code page keeps an unused pairing link, but replaces one that fa
     assert.include(
       directFailed.requests.findLast((request) => request.path === "/oauth/token")?.body,
       "direct-fresh",
+    );
+
+    const restartBrowser = makeFakeBrowser();
+    const restartSession = Layer.succeed(Storage.SessionStore)(
+      yield* Effect.provide(Storage.SessionStore, Storage.layerSessionMemory),
+    );
+    restartBrowser.offering.set(origin, `${origin}/pair#token=after-restart-fresh`);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const worker = yield* startWorkerIn(restartBrowser, restartSession);
+        yield* Effect.promise(() => restartBrowser.api.tabs.create({ url: deadLink }));
+        yield* snapshotWhere(worker, (snapshot) =>
+          snapshot.pairingOffers.some((offer) => offer.origin === origin),
+        );
+        worker.network.up = false;
+        yield* Effect.flip(worker.popup.PairFromLink({ link: deadLink }));
+        worker.network.up = true;
+        yield* loadPage(worker, "https://four.example");
+      }),
+    );
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const restarted = yield* startWorkerIn(restartBrowser, restartSession);
+        yield* loadPage(restarted, "https://five.example");
+        yield* restarted.popup.AcceptPairingOffer({ origin });
+        yield* snapshotWhere(restarted, (snapshot) => snapshot.environments.length === 1);
+        assert.include(
+          restarted.requests.findLast((request) => request.path === "/oauth/token")?.body,
+          "after-restart-fresh",
+        );
+      }),
     );
   }),
 );
@@ -1427,7 +1462,10 @@ it.effect(
         "https://session.example",
       ]);
 
-      for (const storedUrl of [SERVER, "not-a-url"]) {
+      for (const { storedUrl, expectStored } of [
+        { storedUrl: SERVER, expectStored: true },
+        { storedUrl: "not-a-url", expectStored: false },
+      ]) {
         const conflictingRecovery = yield* makeFlakyStore(
           3,
           JSON.stringify({
@@ -1488,9 +1526,148 @@ it.effect(
             readonly accessToken: string;
           }>;
         };
-        assert.strictEqual(keptStored.environments[0]?.httpBaseUrl, storedUrl);
-        assert.strictEqual(keptStored.environments[0]?.accessToken, "token-1");
+        assert.strictEqual(
+          keptStored.environments[0]?.httpBaseUrl,
+          expectStored ? storedUrl : "https://look-alike.example",
+        );
+        assert.strictEqual(
+          keptStored.environments[0]?.accessToken,
+          expectStored ? "token-1" : "evil-token",
+        );
       }
+
+      const removalRecovery = yield* makeFlakyStore(
+        5,
+        JSON.stringify({
+          environments: [
+            {
+              environmentId: "env-work",
+              label: "Work",
+              httpBaseUrl: SERVER,
+              wsBaseUrl: "ws://127.0.0.1:3773",
+              accessToken: "token-1",
+              expiresAtMs: 9_999_999_999_999,
+              enabled: true,
+              revoked: false,
+              localNetwork: true,
+              allowedOrigins: ["https://keep.example", "https://forget.example"],
+            },
+          ],
+          dismissedOrigins: [SERVER, "https://still-dismissed.example"],
+        }),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            removalRecovery.layer,
+          );
+          const environmentId = EnvironmentId.make("env-work");
+          yield* Queue.clear(removalRecovery.failedReads);
+          yield* worker.popup.PairFromLink({ link: PAIRING_LINK });
+          assert.strictEqual(yield* Queue.take(removalRecovery.failedReads), "state");
+          const socket = yield* Queue.take(worker.sockets);
+          yield* nextMessage(socket, "hello");
+          socket.serverSend({
+            type: "welcome",
+            protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+            environmentId: "env-work",
+            sessionId: "session-1",
+          });
+          yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+          const openId = request(socket, {
+            threadId: "thread-a",
+            operation: "open",
+            input: { url: "https://forget.example/" },
+            autoAllowOrigins: false,
+          });
+          const asked = yield* nextMessage(socket, "state", (message) =>
+            message.pendingApprovals.some((a) => a.origin === "https://forget.example"),
+          );
+          const approval = asked.pendingApprovals.find(
+            (a) => a.origin === "https://forget.example",
+          );
+          yield* worker.popup.DecideOrigin({
+            approvalId: approval?.approvalId ?? "",
+            decision: "allow-always",
+          });
+          assert.strictEqual(yield* Queue.take(removalRecovery.failedReads), "state");
+          assert.isTrue((yield* responseTo(socket, openId)).ok);
+          yield* worker.popup.ForgetAllowedOrigin({
+            environmentId,
+            origin: "https://forget.example",
+          });
+          assert.strictEqual(yield* Queue.take(removalRecovery.written), "state");
+        }),
+      );
+      const afterPermRecovery = JSON.parse(removalRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{ readonly allowedOrigins: ReadonlyArray<string> }>;
+        readonly dismissedOrigins: ReadonlyArray<string>;
+      };
+      assert.deepStrictEqual(afterPermRecovery.environments[0]?.allowedOrigins, [
+        "https://keep.example",
+      ]);
+      assert.deepStrictEqual(afterPermRecovery.dismissedOrigins, [
+        "https://still-dismissed.example",
+      ]);
+
+      const removedEnvRecovery = yield* makeFlakyStore(4);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            removedEnvRecovery.layer,
+          );
+          yield* Queue.clear(removedEnvRecovery.failedReads);
+          yield* worker.popup.PairFromLink({ link: PAIRING_LINK });
+          assert.strictEqual(yield* Queue.take(removedEnvRecovery.failedReads), "state");
+          yield* worker.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
+          assert.strictEqual(yield* Queue.take(removedEnvRecovery.written), "state");
+        }),
+      );
+      const afterEnvRemoval = JSON.parse(removedEnvRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+        readonly dismissedOrigins: ReadonlyArray<string>;
+      };
+      assert.deepStrictEqual(afterEnvRemoval.environments, []);
+      assert.include(afterEnvRemoval.dismissedOrigins, SERVER);
+
+      const narrowedLocalNet = yield* makeFlakyStore(4, overlapStored);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const browser = makeFakeBrowser();
+          const worker = yield* startWorkerIn(
+            browser,
+            Storage.layerSessionMemory,
+            narrowedLocalNet.layer,
+          );
+          yield* Queue.clear(narrowedLocalNet.failedReads);
+          yield* worker.popup.PairFromLink({ link: PAIRING_LINK });
+          assert.strictEqual(yield* Queue.take(narrowedLocalNet.failedReads), "state");
+          const firstSocket = yield* Queue.take(worker.sockets);
+          const firstHello = yield* nextMessage(firstSocket, "hello");
+          assert.isTrue(firstHello.loopbackShared);
+          firstSocket.serverSend({
+            type: "welcome",
+            protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+            environmentId: "env-work",
+            sessionId: "session-1",
+          });
+          yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+          yield* openTab(firstSocket, "thread-a", "https://example.com/");
+          assert.lengthOf(browser.tabs(), 1);
+
+          yield* worker.popup.DismissPairingOffer({ origin: "https://later.example" });
+          assert.strictEqual(yield* Queue.take(narrowedLocalNet.written), "state");
+          const secondSocket = yield* Queue.take(worker.sockets);
+          const secondHello = yield* nextMessage(secondSocket, "hello");
+          assert.isFalse(secondHello.loopbackShared);
+          assert.strictEqual(firstSocket.readyState, 3);
+          assert.deepStrictEqual(browser.tabs(), []);
+        }),
+      );
 
       const recoveredConnections = yield* makeFlakyStore(3);
       yield* Effect.scoped(
@@ -1521,8 +1698,11 @@ it.effect(
       const conflictingConnected = yield* makeFlakyStore(4);
       yield* Effect.scoped(
         Effect.gen(function* () {
+          const browser = makeFakeBrowser({
+            webRequest: { onResponseStarted: makeEvent() },
+          });
           const worker = yield* startWorkerIn(
-            makeFakeBrowser(),
+            browser,
             Storage.layerSessionMemory,
             conflictingConnected.layer,
           );
@@ -1533,12 +1713,23 @@ it.effect(
           assert.strictEqual(yield* Queue.take(conflictingConnected.failedReads), "state");
           const rogue = yield* Queue.take(worker.sockets);
           assert.strictEqual(rogue.url.origin, "wss://look-alike.example");
+          yield* nextMessage(rogue, "hello");
+          rogue.serverSend({
+            type: "welcome",
+            protocolVersion: EXTERNAL_BROWSER_PROTOCOL_VERSION,
+            environmentId: "env-work",
+            sessionId: "session-rogue",
+          });
+          yield* snapshotWhere(worker, (snapshot) => connectionOf(snapshot) === "connected");
+          yield* openTab(rogue, "thread-rogue", "https://example.com/");
+          assert.lengthOf(browser.tabs(), 1);
 
           yield* worker.popup.DismissPairingOffer({ origin: "https://later.example" });
           assert.strictEqual(yield* Queue.take(conflictingConnected.written), "state");
           const real = yield* Queue.take(worker.sockets);
           assert.strictEqual(real.url.origin, "ws://127.0.0.1:3773");
           assert.strictEqual(rogue.readyState, 3);
+          assert.deepStrictEqual(browser.tabs(), []);
         }),
       );
     }),
