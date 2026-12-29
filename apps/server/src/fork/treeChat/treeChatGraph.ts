@@ -6,7 +6,6 @@ import {
   planExpansionCore,
   resolveEditedParentsCore,
   type FullNodeUpdate,
-  type RewiredNodeUpdate,
 } from "@t3tools/tree-chat-graph";
 
 export interface TreeChatGraphNode {
@@ -100,14 +99,13 @@ export function resolveEditedParents(input: {
   }
 }
 
-export function planTreeChatDeletionWithMetadata(input: {
+export function planTreeChatDeletion(input: {
   readonly threadId: ThreadId;
   readonly targetIds: ReadonlyArray<TreeNodeId>;
   readonly cascade: boolean;
   readonly nodes: ReadonlyArray<TreeChatGraphNode>;
 }): TreeChatGraphResult<{
   readonly deletedIds: ReadonlyArray<TreeNodeId>;
-  readonly rewiredNodes: ReadonlyArray<RewiredNodeUpdate<TreeNodeId>>;
   readonly updatedNodes: ReadonlyArray<FullNodeUpdate<TreeNodeId>>;
 }> {
   const result = planDeletionCore({
@@ -130,26 +128,6 @@ export function planTreeChatDeletionWithMetadata(input: {
     error: {
       code: "not_found",
       message: `Tree Chat card ${result.error.id} was not found in thread ${input.threadId}.`,
-    },
-  };
-}
-
-export function planTreeChatDeletion(input: {
-  readonly threadId: ThreadId;
-  readonly targetIds: ReadonlyArray<TreeNodeId>;
-  readonly cascade: boolean;
-  readonly nodes: ReadonlyArray<TreeChatGraphNode>;
-}): TreeChatGraphResult<{
-  readonly deletedIds: ReadonlyArray<TreeNodeId>;
-  readonly rewiredNodes: ReadonlyArray<RewiredNodeUpdate<TreeNodeId>>;
-}> {
-  const result = planTreeChatDeletionWithMetadata(input);
-  if (!result.ok) return result;
-  return {
-    ok: true,
-    value: {
-      deletedIds: result.value.deletedIds,
-      rewiredNodes: result.value.rewiredNodes,
     },
   };
 }

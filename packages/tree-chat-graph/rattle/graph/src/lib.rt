@@ -327,7 +327,7 @@ pub fn can_add_parent(
           → child < length next_cons_by.now
           → item_at next_cons_by.now child ≡ Some None
           → (vp : ℕ) × (parent < length top_vis.now) × (item_at top_vis.now parent ≡ Some vp)
-            × (vp < n) × (vp ≢ child) × ¬ (specs.Path n vis_edges.now child vp)
+            × (vp < n) × ((vp ≢ child) → ¬ (specs.Path n vis_edges.now child vp))
     }
     ensures accept_visible {
         parent < n → child < n → parent ≢ child
@@ -336,7 +336,7 @@ pub fn can_add_parent(
           → ¬ (specs.Path n raw_edges.now child parent)
           → child < length next_cons_by.now → item_at next_cons_by.now child ≡ Some None
           → (vp : ℕ) → parent < length top_vis.now → item_at top_vis.now parent ≡ Some vp
-          → vp < n → vp ≢ child → ¬ (specs.Path n vis_edges.now child vp)
+          → vp < n → ((vp ≢ child) → ¬ (specs.Path n vis_edges.now child vp))
           → result ≡ true
     }
 {
@@ -354,10 +354,10 @@ pub fn can_add_parent(
             return false;
         }
         let vp = top_vis[parent];
-        if vp >= n || vp == child {
+        if vp >= n {
             return false;
         }
-        if is_reachable(n, vis_edges, child, vp) {
+        if vp != child && is_reachable(n, vis_edges, child, vp) {
             return false;
         }
     }
@@ -555,6 +555,23 @@ fn exclusive_step(
           → ((p : ℕ) × specs.HasEdge n vis_edges.now p u × (item_at included.new p ≡ Some false))
           → item_at included.new u ≡ Some false
     }
+    ensures fixed {
+        result ≡ false → (u : ℕ) → u < n → u < length visible.now
+          → item_at visible.now u ≡ Some true
+          → specs.has_any_parent n vis_edges.now u ≡ true
+          → specs.all_parents_marked n vis_edges.now included.new u ≡ true
+          → item_at included.new u ≡ Some true
+    }
+    ensures added_has_parent {
+        (u : ℕ) → u < n
+          → item_at included.old u ≡ Some false
+          → item_at included.new u ≡ Some true
+          → specs.has_any_parent n vis_edges.now u ≡ true
+    }
+    ensures sound_reach {
+        (root : ℕ) → specs.AllReachable n vis_edges.now root included.old
+          → specs.AllReachable n vis_edges.now root included.new
+    }
 {
     let mut changed = false;
     let mut u = 0;
@@ -573,6 +590,24 @@ fn exclusive_step(
     changed
 }
 
+fn collect_included_nodes(n: usize, root: usize, included: &[bool]) -> Vec<usize>
+    requires { (length included.now ≡ n) × (root < n) × (item_at included.now root ≡ Some true) }
+    ensures root_first { item_at result 0 ≡ Some root }
+    ensures mem_to_inc { (v : ℕ) → specs.has v result ≡ true → (v < n) × (item_at included.now v ≡ Some true) }
+    ensures inc_to_mem { (v : ℕ) → v < n → item_at included.now v ≡ Some true → specs.has v result ≡ true }
+{
+    let mut out = Vec::new();
+    out.push(root);
+    let mut u = 0;
+    while u < n {
+        if u != root && included[u] {
+            out.push(u);
+        }
+        u += 1;
+    }
+    out
+}
+
 pub fn collect_exclusive_subtree(
     n: usize,
     vis_edges: &[Edge],
@@ -588,6 +623,26 @@ pub fn collect_exclusive_subtree(
     ensures all_visible {
         (u : ℕ) → specs.has u result ≡ true → (u < n) × (item_at visible.now u ≡ Some true)
     }
+    ensures reachable_from_root {
+        (u : ℕ) → specs.has u result ≡ true → specs.Path n vis_edges.now root u
+    }
+    ensures non_root_has_parent {
+        (u : ℕ) → specs.has u result ≡ true → u ≢ root
+          → specs.has_any_parent n vis_edges.now u ≡ true
+    }
+    ensures excludes_outside_parent {
+        (u p : ℕ) → u < n → u ≢ root
+          → specs.HasEdge n vis_edges.now p u
+          → specs.has p result ≡ false
+          → specs.has u result ≡ false
+    }
+    ensures complete_exclusive {
+        root < n → item_at visible.now root ≡ Some true
+          → (u : ℕ) → u < n → u < length visible.now → item_at visible.now u ≡ Some true
+          → specs.has_any_parent n vis_edges.now u ≡ true
+          → ((p : ℕ) → specs.HasEdge n vis_edges.now p u → specs.has p result ≡ true)
+          → specs.has u result ≡ true
+    }
 {
     if root >= n || root >= visible.len() || !visible[root] {
         return Vec::new();
@@ -597,20 +652,11 @@ pub fn collect_exclusive_subtree(
     let mut step = 0;
     while step < n {
         if !exclusive_step(n, vis_edges, visible, &mut included) {
-            break;
+            return collect_included_nodes(n, root, &included);
         }
         step += 1;
     }
-    let mut out = Vec::new();
-    out.push(root);
-    let mut u = 0;
-    while u < n {
-        if u != root && included[u] {
-            out.push(u);
-        }
-        u += 1;
-    }
-    out
+    collect_included_nodes(n, root, &included)
 }
 
 pub fn resolve_expand_edited_from(

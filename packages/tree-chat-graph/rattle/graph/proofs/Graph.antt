@@ -1,8 +1,9 @@
 -- Formal graph, DAG-preservation, and Tree Chat issue #2262 / #2263 / expand proofs.
 from Prim.Native.Nat use suc, zero
 from Rattle.graph.specs use
-    Acyclic, EdgeClosed, HasEdge, NonEmptyPath, Path, all_parents_marked, count_true, expand_edited_from, has, has_edge,
-    here, is_false_at, is_true_at, is_visible_at, more, one, step, surviving_raw, surviving_vis, vis_parent_of
+    Acyclic, EdgeClosed, HasEdge, NonEmptyPath, Path, all_parents_marked, count_true, expand_edited_from, has,
+    has_any_parent, has_edge, here, is_false_at, is_true_at, is_visible_at, more, one, step, surviving_raw,
+    surviving_vis, vis_parent_of
 from Rattle.graph.types use Edge
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌,
@@ -203,6 +204,63 @@ unmarked_parent_blocks_all_marked n (e ∷ rest) marks p u h unmarked =
   elim hit [
     inl ok ↦ grind only (ok, unmarked)
   | inr nope ↦ grind (unmarked_parent_blocks_all_marked n rest marks p u (grind only (h, nope)) unmarked)
+  ]
+
+pub is_true_at_opt : (o : Option Bool) → (elim o [ None ↦ false | Some b ↦ b ]) ≡ true → o ≡ Some true
+is_true_at_opt None ho = absurd (grind_qf only (ho))
+is_true_at_opt (Some true) _ = refl
+is_true_at_opt (Some false) ho = absurd (grind_qf only (ho))
+
+pub is_true_at_some : (xs : List Bool) (i : ℕ) → is_true_at xs i ≡ true → get_elem? xs i ≡ Some true
+is_true_at_some xs i h = is_true_at_opt (get_elem? xs i) h
+
+pub has_any_parent_witness : (n : ℕ) (edges : List Edge) (u : ℕ)
+    → has_any_parent n edges u ≡ true
+    → (p : ℕ) × HasEdge n edges p u
+has_any_parent_witness n [] u h = absurd (grind_qf only (h))
+has_any_parent_witness n (e ∷ rest) u h =
+  let hit : (ltb e.from n && ltb e.to n && eqb e.to u) ≡ true
+            ⊎ (ltb e.from n && ltb e.to n && eqb e.to u) ≡ false = grind in
+  elim hit [
+    inl ok ↦ (e.from, grind only (ok))
+  | inr nope ↦
+      let rec = has_any_parent_witness n rest u (grind only (h, nope)) in
+      (rec.0, grind only (rec.1))
+  ]
+
+pub all_parents_marked_at : (n : ℕ) (edges : List Edge) (marks : List Bool) (p u : ℕ)
+    → all_parents_marked n edges marks u ≡ true
+    → HasEdge n edges p u
+    → get_elem? marks p ≡ Some true
+all_parents_marked_at n [] marks p u _ he = absurd (grind_qf only (he))
+all_parents_marked_at n (e ∷ rest) marks p u am he =
+  let hit : (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to u) ≡ true
+            ⊎ (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to u) ≡ false = grind in
+  elim hit [
+    inl ok ↦
+      let eq_f : e.from ≡ p = grind only (ok) in
+      let is_t : is_true_at marks e.from ≡ true = grind only (ok, am) in
+      subst (λ x. get_elem? marks x ≡ Some true) eq_f (is_true_at_some marks e.from is_t)
+  | inr nope ↦
+      all_parents_marked_at n rest marks p u (grind only (am)) (grind only (he, nope))
+  ]
+
+pub parents_marked_implies_all : (n : ℕ) (edges : List Edge) (marks : List Bool) (u : ℕ)
+    → ((p : ℕ) → HasEdge n edges p u → get_elem? marks p ≡ Some true)
+    → all_parents_marked n edges marks u ≡ true
+parents_marked_implies_all _ [] _ _ _ = refl
+parents_marked_implies_all n (e ∷ rest) marks u all_m =
+  let hit : (ltb e.from n && ltb e.to n && eqb e.to u) ≡ true
+            ⊎ (ltb e.from n && ltb e.to n && eqb e.to u) ≡ false = grind in
+  elim hit [
+    inl ok ↦
+      let he : HasEdge n (e ∷ rest) e.from u = grind only (ok) in
+      let mp : get_elem? marks e.from ≡ Some true = all_m e.from he in
+      let ih = parents_marked_implies_all n rest marks u (λ p hp. all_m p (grind only (hp))) in
+      grind only (ok, mp, ih)
+  | inr nope ↦
+      let ih = parents_marked_implies_all n rest marks u (λ p hp. all_m p (grind only (hp))) in
+      grind only (nope, ih)
   ]
 
 -- EXPAND EDITED_FROM THEOREMS:
