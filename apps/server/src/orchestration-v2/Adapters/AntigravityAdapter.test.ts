@@ -1670,6 +1670,9 @@ it.effect(
             recordBashMcpListed(sessions, currentMcpSessionId);
             return agyStartResult();
           });
+        let emittedDetached = false;
+        let staleUpdatesAfterRestart = 0;
+        let afterRestart = false;
         const baseAdapter = yield* makeAcpAdapter({
           instanceId,
           selfInvocation,
@@ -1687,13 +1690,43 @@ it.effect(
               makeRuntime: (runtimeInput) =>
                 makeTrackedAgyFake(
                   runtimeInput,
-                  { onStart: connect, onResumeSession: connect },
+                  {
+                    onStart: connect,
+                    onResumeSession: connect,
+                    onPrompt: (_payload, _promptOptions, ctrl) =>
+                      Effect.gen(function* () {
+                        if (outcome === "restart" && !emittedDetached) {
+                          emittedDetached = true;
+                          for (const update of [
+                            u.tc(
+                              "call_interrupt_detached",
+                              "run_command",
+                              "execute",
+                              "in_progress",
+                              {
+                                CommandLine: "sleep 30",
+                                WaitMsBeforeAsync: 10000,
+                              },
+                            ),
+                            u.msg("Running command."),
+                            AGY_USAGE,
+                          ]) {
+                            yield* ctrl.emitSessionUpdate(
+                              normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update })
+                                .update,
+                            );
+                          }
+                        }
+                        return END_TURN;
+                      }),
+                  },
                   controllers,
                   closed,
                 ),
             }),
             onAvailableCommandsUpdate: () =>
               Effect.suspend(() => {
+                if (afterRestart) staleUpdatesAfterRestart += 1;
                 if (!blockCallback) return Effect.void;
                 blockCallback = false;
                 return Deferred.succeed(permitHeld, undefined).pipe(
@@ -1717,7 +1750,20 @@ it.effect(
           }).pipe(Effect.provideService(Scope.Scope, sessionScope));
           const thread = yield* harness.ensureThread();
 
-          yield* thread.turn("prime", fullAccess);
+          const primeTurn = yield* thread.startTurn("prime", fullAccess);
+          if (outcome === "restart") {
+            yield* harness.awaitEventOf(
+              "turn_item.updated",
+              (event) =>
+                event.turnItem.type === "assistant_message" &&
+                event.turnItem.status === "completed",
+            );
+            yield* TestClock.adjust("31 minutes");
+          }
+          assert.equal((yield* primeTurn.awaitTerminal()).status, "completed");
+          if (outcome === "restart") {
+            assert.isTrue(yield* harness.session.hasRunningDetachedCommand!);
+          }
           currentMcpSessionId = `session-interrupt-discard-${outcome}-rotated`;
           yield* setBashMcpSession(sessions, threadId, instanceId, currentMcpSessionId);
 
@@ -1749,6 +1795,19 @@ it.effect(
             yield* thread.turn("recovered after interrupt", fullAccess);
             assert.equal(closed.length, 2);
             assert.isTrue(closed[0]);
+            assert.isFalse(yield* harness.session.hasRunningDetachedCommand!);
+            yield* harness.awaitEventOf(
+              "turn_item.updated",
+              (event) =>
+                event.turnItem.nativeItemRef?.nativeId === "call_interrupt_detached" &&
+                event.turnItem.status === "failed",
+            );
+            afterRestart = true;
+            yield* controllers[0]!.emitSessionUpdate({
+              sessionUpdate: "available_commands_update",
+              availableCommands: [],
+            });
+            assert.equal(staleUpdatesAfterRestart, 0);
           }
         } finally {
           yield* Scope.close(sessionScope, Exit.void).pipe(Effect.ignore);

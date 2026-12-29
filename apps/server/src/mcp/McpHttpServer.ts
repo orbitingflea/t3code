@@ -348,18 +348,24 @@ const recordBashListingOnSuccess = (
   if (response.status !== 200) return response;
   if (response.body._tag === "Stream") {
     const { body } = response;
-    return HttpServerResponse.setBody(
-      response,
-      HttpBody.stream(
-        Stream.onEnd(
-          body.stream,
+    const tracked = Stream.suspend(() => {
+      let sawChunk = false;
+      return body.stream.pipe(
+        Stream.tap(() =>
           Effect.sync(() => {
-            recordBashMcpListed(mcpSessions, providerSessionId);
+            sawChunk = true;
           }),
         ),
-        body.contentType,
-        body.contentLength,
-      ),
+        Stream.onEnd(
+          Effect.sync(() => {
+            if (sawChunk) recordBashMcpListed(mcpSessions, providerSessionId);
+          }),
+        ),
+      );
+    });
+    return HttpServerResponse.setBody(
+      response,
+      HttpBody.stream(tracked, body.contentType, body.contentLength),
     );
   }
   recordBashMcpListed(mcpSessions, providerSessionId);
