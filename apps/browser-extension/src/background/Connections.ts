@@ -144,7 +144,18 @@ export const layer = Layer.effect(
     const httpClient = yield* HttpClient.HttpClient;
     const webSocket = yield* Socket.WebSocketConstructor;
     const browser = yield* describeBrowser;
-    const sockets = yield* FiberMap.make<EnvironmentId>();
+    const sockets = yield* FiberMap.make<number>();
+    let nextGeneration = 0;
+    const activeGeneration = new Map<EnvironmentId, number>();
+    const pendingGeneration = new Map<EnvironmentId, number>();
+
+    const removeOtherActive = (environmentId: EnvironmentId, generation: number) =>
+      Effect.suspend(() => {
+        const previous = activeGeneration.get(environmentId);
+        if (previous === undefined || previous === generation) return Effect.void;
+        activeGeneration.delete(environmentId);
+        return FiberMap.remove(sockets, previous);
+      });
 
     const setConnection = (environmentId: EnvironmentId, connection: PopupConnection) =>
       state.update((current) =>
@@ -214,6 +225,7 @@ export const layer = Layer.effect(
     const serve = Effect.fnUntraced(function* (
       socket: Socket.Socket,
       environment: PairedEnvironment,
+      generation: number,
     ) {
       const { environmentId } = environment;
       const reader = yield* socket.reader;
@@ -274,6 +286,14 @@ export const layer = Layer.effect(
               return yield* new EnvironmentOutdated();
             }
             welcomed = true;
+            if (pendingGeneration.get(environmentId) === generation) {
+              pendingGeneration.delete(environmentId);
+            }
+            const previousActive = activeGeneration.get(environmentId);
+            activeGeneration.set(environmentId, generation);
+            if (previousActive !== undefined && previousActive !== generation) {
+              yield* FiberMap.remove(sockets, previousActive);
+            }
             yield* setConnection(environmentId, "connected");
             // Each state replaces the last, so only a change is worth a frame.
             yield* state.changes.pipe(
@@ -332,13 +352,19 @@ export const layer = Layer.effect(
     });
 
     /** One socket, from dialing to its end. It fails when it never connected. */
-    const dial = Effect.fn("Connections.dial")(function* (environmentId: EnvironmentId) {
+    const dial = Effect.fn("Connections.dial")(function* (
+      environmentId: EnvironmentId,
+      generation: number,
+    ) {
       const find = Effect.map(state.get, (current) =>
         current.environments.find((candidate) => candidate.environmentId === environmentId),
       );
       const paired = yield* find;
       if (paired === undefined || !paired.enabled || paired.revoked) return "stopped" as const;
-      yield* setConnection(environmentId, "connecting");
+      const active = activeGeneration.get(environmentId);
+      if (active === undefined || active === generation) {
+        yield* setConnection(environmentId, "connecting");
+      }
       const open = Effect.fnUntraced(function* (newToken: boolean) {
         const saved = (yield* find) ?? paired;
         const environment = yield* Pairing.renew(saved, newToken);
@@ -361,48 +387,106 @@ export const layer = Layer.effect(
           () => Effect.succeed("revoked" as const),
         ),
       );
-      return opened === "revoked" ? opened : yield* serve(opened.socket, opened.environment);
+      return opened === "revoked"
+        ? opened
+        : yield* serve(opened.socket, opened.environment, generation);
     }, Effect.scoped);
 
-    const run = (environmentId: EnvironmentId) =>
-      dial(environmentId).pipe(
-        Effect.tapError(() => setConnection(environmentId, "offline")),
+    const run = (environmentId: EnvironmentId, generation: number) => {
+      const isCurrent = () =>
+        activeGeneration.get(environmentId) === generation ||
+        pendingGeneration.get(environmentId) === generation;
+      const hasReplacement = () => {
+        const pending = pendingGeneration.get(environmentId);
+        return pending !== undefined && pending !== generation;
+      };
+      return dial(environmentId, generation).pipe(
+        Effect.tapError(() =>
+          !activeGeneration.has(environmentId) || activeGeneration.get(environmentId) === generation
+            ? setConnection(environmentId, "offline")
+            : Effect.void,
+        ),
         // oxlint-disable-next-line t3code/no-unbounded-retry -- connection supervisor: a paired browser redials with capped backoff until it is unpaired, disabled or revoked, which interrupts this fiber or ends the dial
         Effect.retry(REDIAL),
-        Effect.tap((outcome) =>
-          outcome === "revoked"
-            ? patchEnvironment(environmentId, { revoked: true })
-            : setConnection(
-                environmentId,
-                outcome === "extensionOutdated" || outcome === "environmentOutdated"
-                  ? outcome
-                  : "offline",
-              ),
-        ),
+        Effect.tap((outcome) => {
+          if (outcome === "revoked") {
+            return removeOtherActive(environmentId, generation).pipe(
+              Effect.andThen(patchEnvironment(environmentId, { revoked: true })),
+            );
+          }
+          if (outcome === "extensionOutdated" || outcome === "environmentOutdated") {
+            return removeOtherActive(environmentId, generation).pipe(
+              Effect.andThen(setConnection(environmentId, outcome)),
+            );
+          }
+          if (
+            !hasReplacement() &&
+            (!activeGeneration.has(environmentId) ||
+              activeGeneration.get(environmentId) === generation)
+          ) {
+            return setConnection(environmentId, "offline");
+          }
+          return Effect.void;
+        }),
         // A socket that had connected and dropped is dialed again, from a short wait.
         Effect.repeat({
           schedule: Schedule.spaced("1 second"),
-          while: (outcome) => outcome === "closed",
+          while: (outcome) => outcome === "closed" && isCurrent() && !hasReplacement(),
         }),
         Effect.repeat({
           schedule: Schedule.spaced(OUTDATED_RECHECK),
-          while: (outcome) => outcome === "extensionOutdated" || outcome === "environmentOutdated",
+          while: (outcome) =>
+            (outcome === "extensionOutdated" || outcome === "environmentOutdated") &&
+            isCurrent() &&
+            !hasReplacement(),
         }),
-        Effect.ensuring(setConnection(environmentId, "offline")),
+        Effect.ensuring(
+          Effect.suspend(() => {
+            if (activeGeneration.get(environmentId) === generation) {
+              activeGeneration.delete(environmentId);
+            }
+            if (pendingGeneration.get(environmentId) === generation) {
+              pendingGeneration.delete(environmentId);
+            }
+            if (activeGeneration.has(environmentId)) return Effect.void;
+            return setConnection(
+              environmentId,
+              pendingGeneration.has(environmentId) ? "connecting" : "offline",
+            );
+          }),
+        ),
       );
+    };
 
     const connect = Effect.fn("Connections.connect")(function* (environmentId: EnvironmentId) {
-      yield* FiberMap.run(sockets, environmentId, run(environmentId));
+      const previousPending = pendingGeneration.get(environmentId);
+      const generation = ++nextGeneration;
+      pendingGeneration.set(environmentId, generation);
+      if (previousPending !== undefined) {
+        yield* FiberMap.remove(sockets, previousPending);
+      }
+      if (pendingGeneration.get(environmentId) !== generation) return;
+      yield* FiberMap.run(sockets, generation, run(environmentId, generation));
     });
 
     const disconnect = Effect.fn("Connections.disconnect")(function* (
       environmentId: EnvironmentId,
     ) {
-      yield* FiberMap.remove(sockets, environmentId);
+      const pending = pendingGeneration.get(environmentId);
+      const active = activeGeneration.get(environmentId);
+      pendingGeneration.delete(environmentId);
+      activeGeneration.delete(environmentId);
+      if (pending !== undefined) yield* FiberMap.remove(sockets, pending);
+      if (active !== undefined && active !== pending) yield* FiberMap.remove(sockets, active);
+      yield* setConnection(environmentId, "offline");
     });
 
     const connectIfMissing = (environmentId: EnvironmentId) =>
-      FiberMap.run(sockets, environmentId, run(environmentId), { onlyIfMissing: true });
+      Effect.suspend(() =>
+        activeGeneration.has(environmentId) || pendingGeneration.has(environmentId)
+          ? Effect.void
+          : connect(environmentId),
+      );
 
     yield* state.recovered.pipe(
       Effect.flatMap((recovered) =>
