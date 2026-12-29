@@ -211,6 +211,7 @@ import { makeFyiForwarder } from "../fork/threadSend/fyiForwarder.ts";
 import { catchIdleOnlySkipped } from "../fork/threadSend/threadSend.ts";
 import {
   formatTraceTurnItemText,
+  projectTraceTurnItem,
   sessionViewItemMetadata,
 } from "../fork/sessionViews/itemProjection.ts";
 import {
@@ -1673,36 +1674,70 @@ function commandPage(
   };
 }
 
-// A single large item can take many budget probes. Format and redact the full source once.
+// A single large item can take many budget probes. Format, redact, and prepare metadata once.
 function prepareTimelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
   readonly view?: "messages" | "trace" | "activity";
-  readonly omitArgs?: boolean;
+  readonly includeMetadata?: boolean;
   readonly pastedTextSources: string;
-  readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
+  readonly messagesByThreadId: ReadonlyMap<
+    ThreadId,
+    ReadonlyMap<MessageId, OrchestrationV2ThreadProjection["messages"][number]>
+  >;
 }) {
   const { item } = input.row;
   const view = input.view ?? "messages";
+  const includeMetadata = input.includeMetadata ?? true;
   const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
-  const itemText =
-    item.type === "user_message" && hasVoiceTranscripts(voiceTranscripts)
+  const messageId =
+    item.type === "user_message" || item.type === "assistant_message" ? item.messageId : null;
+  const message =
+    messageId === null
+      ? undefined
+      : input.messagesByThreadId.get(input.row.sourceThreadId)?.get(messageId);
+  const fallbackText = (turnItem: OrchestrationV2TurnItem) =>
+    turnItem.type === "user_message" && hasVoiceTranscripts(voiceTranscripts)
       ? expandAssistantCitationsForProvider(
           renderVoiceMessageText({
-            text: item.text,
-            attachments: item.attachments,
-            context: item.context,
+            text: turnItem.text,
+            attachments: turnItem.attachments,
+            context: turnItem.context,
             voiceTranscripts,
             mode: "display",
           }),
         )
-      : view === "trace"
-        ? formatTraceTurnItemText(item, turnItemText)
-        : turnItemText(item);
-  const text =
-    itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
-  const offset = textPageStart(text, input.textOffset ?? 0);
+      : turnItemText(turnItem);
+
+  let itemText: string | null;
+  let meta: ReturnType<typeof sessionViewItemMetadata> | undefined;
+  let text: string | null;
+  let offset: number;
+  if (view === "trace") {
+    if (includeMetadata) {
+      const projected = projectTraceTurnItem(item, message, fallbackText, {
+        maxChars: input.maxChars,
+      });
+      itemText = projected.text;
+      meta = projected.meta;
+    } else {
+      itemText = formatTraceTurnItemText(item, fallbackText);
+    }
+    text = itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
+    offset = textPageStart(text, input.textOffset ?? 0);
+  } else {
+    itemText = fallbackText(item);
+    text = itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
+    offset = textPageStart(text, input.textOffset ?? 0);
+    meta = includeMetadata
+      ? sessionViewItemMetadata(item, message, view, {
+          textOffset: offset,
+          maxChars: input.maxChars,
+        })
+      : undefined;
+  }
+
   const description =
     offset === 0 && item.type === "command_execution" && item.description !== undefined
       ? withoutWebhookUrlToken(item.description)
@@ -1715,53 +1750,49 @@ function prepareTimelineItem(input: {
           hasOutput: item.output !== undefined,
         }
       : undefined;
-  return { input, text, offset, description, command };
-}
-
-function timelineItem(
-  source: ReturnType<typeof prepareTimelineItem>,
-  maxChars = source.input.maxChars,
-  omitArgs = source.input.omitArgs,
-): OrchestratorMcpThreadTimelineItem {
-  const { input, text, offset, description, command } = source;
-  const { item } = input.row;
-  const view = input.view ?? "messages";
-  const voiceTranscripts = item.type === "user_message" ? item.voiceTranscripts : undefined;
-  const end = textPageEnd(text, offset, maxChars);
-  const textTruncated = text !== null && text.length > end;
   const operation = item.type === "file_change" ? fileChangeOperation(item) : undefined;
-  const messageId =
-    item.type === "user_message" || item.type === "assistant_message" ? item.messageId : null;
-  const message =
-    messageId === null
-      ? undefined
-      : input.messagesByThreadId
-          .get(input.row.sourceThreadId)
-          ?.find((candidate) => candidate.id === messageId);
-  const meta = sessionViewItemMetadata(item, message, view, {
-    textOffset: offset,
-    maxChars,
-  });
-  const { args, ...restMeta } = meta;
-  const finalized =
-    isTerminalTaskStatus(item.status) && !hasPendingVoiceTranscripts(voiceTranscripts);
-  const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
-  return {
+  const { args, ...restMeta } = meta ?? {};
+  const base = {
     position: input.row.position,
     visibility: input.row.visibility,
     sourceThreadId: input.row.sourceThreadId,
     itemId: input.row.sourceItemId,
-    ...(input.row.item.type === "subagent" ? { subagentId: input.row.item.subagentId } : {}),
-    runId: input.row.item.runId,
+    ...(item.type === "subagent" ? { subagentId: item.subagentId } : {}),
+    runId: item.runId,
     messageId,
     createdBy:
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
-    type: input.row.item.type,
+    type: item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
-    status: input.row.item.status,
-    title: input.row.item.title,
+    status: item.status,
+    title: item.title,
+    ...restMeta,
+    ...(includeMetadata
+      ? {
+          finalized:
+            isTerminalTaskStatus(item.status) && !hasPendingVoiceTranscripts(voiceTranscripts),
+        }
+      : {}),
+    ...(includeMetadata && hasVoiceTranscripts(voiceTranscripts) ? { fromVoice: true } : {}),
+    updatedAt: DateTime.formatIso(item.updatedAt),
+  };
+  return { input, base, args, text, offset, description, command };
+}
+
+function timelineItem(
+  source: ReturnType<typeof prepareTimelineItem>,
+  maxChars = source.input.maxChars,
+  omitArgs = false,
+): OrchestratorMcpThreadTimelineItem {
+  const { input, base, args, text, offset, description, command } = source;
+  const view = input.view ?? "messages";
+  const end = textPageEnd(text, offset, maxChars);
+  const textTruncated = text !== null && text.length > end;
+  const descriptionEnd = textPageEnd(description ?? null, 0, maxChars);
+  return {
+    ...base,
     ...(description === undefined
       ? {}
       : { commandDescription: description.slice(0, descriptionEnd) }),
@@ -1774,11 +1805,7 @@ function timelineItem(
       : {}),
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),
-    ...restMeta,
-    finalized,
-    ...(hasVoiceTranscripts(voiceTranscripts) ? { fromVoice: true } : {}),
     ...(omitArgs === true || args === undefined ? {} : { args }),
-    updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }
 
@@ -4617,7 +4644,13 @@ const make = Effect.gen(function* () {
         [...messageIdsByThread],
         ([threadId, messageIds]) =>
           threadManagement.getThreadRecords(threadId, ["messages"], { messageIds }).pipe(
-            Effect.map((records) => [threadId, records.messages] as const),
+            Effect.map(
+              (records) =>
+                [
+                  threadId,
+                  new Map(records.messages.map((message) => [message.id, message] as const)),
+                ] as const,
+            ),
             Effect.mapError(threadManagementFailure),
           ),
         { concurrency: 1 },
@@ -4644,6 +4677,7 @@ const make = Effect.gen(function* () {
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit)
               .map((run) => threadRun(target, run));
+      const includeMetadata = scope.thread === undefined || view === "trace";
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
         threadReadPageFor(scope, input, read);
       const { items, start } = timelineItemsWithinBudget(
@@ -4659,6 +4693,7 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           view,
+          includeMetadata,
           messagesByThreadId,
           pastedTextSources:
             exactActivity && row.item.type === "user_message"

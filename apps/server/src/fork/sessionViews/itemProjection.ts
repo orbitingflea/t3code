@@ -50,41 +50,78 @@ function bareToolName(name: string): string {
   return sepIndex >= 0 ? name.slice(sepIndex + 1) : name;
 }
 
-function redactSecrets(value: unknown, clones = new WeakMap<object, unknown>()): unknown {
-  if (typeof value === "string") return withoutWebhookUrlToken(value);
-  if (typeof value !== "object" || value === null) return value;
-  const existing = clones.get(value);
-  if (existing !== undefined) return existing;
-  if (Array.isArray(value)) {
-    const out: Array<unknown> = [];
-    clones.set(value, out);
-    for (const entry of value) out.push(redactSecrets(entry, clones));
-    return out;
-  }
-  const record = asRecord(value);
-  if (record === undefined) return value;
-  const out: Record<string, unknown> = {};
-  clones.set(record, out);
-  for (const [rawKey, entry] of Object.entries(record)) {
-    const key = withoutWebhookUrlToken(rawKey);
-    if (key === "schedule") {
-      const schedule = asRecord(entry);
-      const signature = asRecord(schedule?.signature);
-      if (
-        schedule !== undefined &&
-        signature !== undefined &&
-        typeof signature.secret === "string"
-      ) {
-        out[key] = redactSecrets(
-          { ...schedule, signature: { ...signature, secret: WITHHELD } },
-          clones,
-        );
+function redactSecrets(root: unknown): unknown {
+  if (typeof root === "string") return withoutWebhookUrlToken(root);
+  if (typeof root !== "object" || root === null) return root;
+
+  const clones = new WeakMap<object, unknown>();
+  const redactedSignatures = new WeakSet<object>();
+  const stack: Array<
+    | {
+        readonly kind: "array";
+        readonly source: ReadonlyArray<unknown>;
+        readonly target: Array<unknown>;
+      }
+    | {
+        readonly kind: "record";
+        readonly source: Record<string, unknown>;
+        readonly target: Record<string, unknown>;
+      }
+  > = [];
+
+  const cloneValue = (value: unknown): unknown => {
+    if (typeof value === "string") return withoutWebhookUrlToken(value);
+    if (typeof value !== "object" || value === null) return value;
+    const existing = clones.get(value);
+    if (existing !== undefined) return existing;
+    if (Array.isArray(value)) {
+      const target: Array<unknown> = [];
+      clones.set(value, target);
+      stack.push({ kind: "array", source: value, target });
+      return target;
+    }
+    const record = asRecord(value);
+    if (record === undefined) return value;
+    const target: Record<string, unknown> = {};
+    clones.set(record, target);
+    stack.push({ kind: "record", source: record, target });
+    return target;
+  };
+
+  const result = cloneValue(root);
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.kind === "array") {
+      for (const entry of frame.source) {
+        frame.target.push(cloneValue(entry));
+      }
+      continue;
+    }
+    for (const [rawKey, entry] of Object.entries(frame.source)) {
+      const key = withoutWebhookUrlToken(rawKey);
+      if (key === "secret" && typeof entry === "string" && redactedSignatures.has(frame.source)) {
+        frame.target[key] = WITHHELD;
         continue;
       }
+      if (key === "schedule") {
+        const schedule = asRecord(entry);
+        const signature = asRecord(schedule?.signature);
+        if (
+          schedule !== undefined &&
+          signature !== undefined &&
+          typeof signature.secret === "string"
+        ) {
+          redactedSignatures.add(signature);
+          const clonedSignature = asRecord(clones.get(signature));
+          if (clonedSignature !== undefined) {
+            clonedSignature.secret = WITHHELD;
+          }
+        }
+      }
+      frame.target[key] = cloneValue(entry);
     }
-    out[key] = redactSecrets(entry, clones);
   }
-  return out;
+  return result;
 }
 
 interface UnwrappedToolCall {
@@ -93,7 +130,7 @@ interface UnwrappedToolCall {
   readonly args: unknown;
 }
 
-export function unwrapProxyToolCall(toolName: string | null, rawInput: unknown): UnwrappedToolCall {
+function unwrapProxyToolCallRaw(toolName: string | null, rawInput: unknown): UnwrappedToolCall {
   let currentName = toolName;
   let currentArgs = rawInput;
   let proxyName: string | null = null;
@@ -108,7 +145,8 @@ export function unwrapProxyToolCall(toolName: string | null, rawInput: unknown):
     if (bare === "tool_call" && typeof record.name === "string" && record.name.trim().length > 0) {
       proxyName ??= currentName;
       currentName = record.name.trim();
-      currentArgs = record.arguments === undefined ? {} : parseJsonObjectOrKeep(record.arguments);
+      const rawArgs = record.arguments;
+      currentArgs = rawArgs === undefined ? {} : parseJsonObjectOrKeep(rawArgs);
       continue;
     }
 
@@ -122,13 +160,8 @@ export function unwrapProxyToolCall(toolName: string | null, rawInput: unknown):
       if (innerName !== null) {
         proxyName ??= currentName;
         currentName = innerName;
-        const innerArgs =
-          record.Arguments !== undefined
-            ? record.Arguments
-            : record.arguments !== undefined
-              ? record.arguments
-              : {};
-        currentArgs = parseJsonObjectOrKeep(innerArgs);
+        const rawArgs = record.Arguments !== undefined ? record.Arguments : record.arguments;
+        currentArgs = parseJsonObjectOrKeep(rawArgs === undefined ? {} : rawArgs);
         continue;
       }
     }
@@ -139,7 +172,15 @@ export function unwrapProxyToolCall(toolName: string | null, rawInput: unknown):
   return {
     toolName: currentName,
     proxyName,
-    args: redactSecrets(currentArgs),
+    args: currentArgs,
+  };
+}
+
+export function unwrapProxyToolCall(toolName: string | null, rawInput: unknown): UnwrappedToolCall {
+  const unwrapped = unwrapProxyToolCallRaw(toolName, rawInput);
+  return {
+    ...unwrapped,
+    args: redactSecrets(unwrapped.args),
   };
 }
 
@@ -230,17 +271,19 @@ function extractStructuredErrorText(output: unknown): string | null {
   return serialized ? compactExcerpt(serialized) : null;
 }
 
-function toolErrorInfo(item: OrchestrationV2TurnItem): {
+interface ToolErrorInfo {
   readonly isError: boolean | null;
   readonly errorText: string | null;
-} {
+}
+
+function toolErrorInfo(item: OrchestrationV2TurnItem, includeErrorText = true): ToolErrorInfo {
   switch (item.type) {
     case "command_execution": {
       const isError =
         item.status === "failed" ||
         (item.exitCode !== undefined && item.exitCode !== 0) ||
         item.outputIndicatesFailure === true;
-      if (!isError) return { isError: false, errorText: null };
+      if (!isError || !includeErrorText) return { isError, errorText: null };
       const exitPrefix = item.exitCode !== undefined ? `exit=${item.exitCode}` : "failed";
       const excerpt =
         item.output !== undefined && item.output.trim().length > 0
@@ -253,7 +296,7 @@ function toolErrorInfo(item: OrchestrationV2TurnItem): {
     }
     case "dynamic_tool": {
       const isError = item.status === "failed" || isStructuredToolOutputError(item.output);
-      if (!isError) return { isError: false, errorText: null };
+      if (!isError || !includeErrorText) return { isError, errorText: null };
       return {
         isError: true,
         errorText: extractStructuredErrorText(item.output) ?? "tool failed",
@@ -265,20 +308,25 @@ function toolErrorInfo(item: OrchestrationV2TurnItem): {
       const isError = item.status === "failed";
       return {
         isError,
-        errorText: isError ? compactExcerpt(item.title ?? `${item.type} failed`) : null,
+        errorText:
+          isError && includeErrorText ? compactExcerpt(item.title ?? `${item.type} failed`) : null,
       };
     }
     case "subagent": {
       const isError = item.status === "failed";
       return {
         isError,
-        errorText: isError
-          ? compactExcerpt(item.result ?? item.progress ?? "subagent failed")
-          : null,
+        errorText:
+          isError && includeErrorText
+            ? compactExcerpt(item.result ?? item.progress ?? "subagent failed")
+            : null,
       };
     }
     case "error":
-      return { isError: true, errorText: compactExcerpt(item.failure.message) };
+      return {
+        isError: true,
+        errorText: includeErrorText ? compactExcerpt(item.failure.message) : null,
+      };
     default:
       return { isError: null, errorText: null };
   }
@@ -355,11 +403,12 @@ export function classifyTurnItemKind(
   }
 }
 
-export function formatTraceTurnItemText(
+function formatTraceTurnItemTextWith(
   item: OrchestrationV2TurnItem,
   fallbackText: (item: OrchestrationV2TurnItem) => string | null,
+  { isError, errorText }: ToolErrorInfo,
+  unwrappedDynamicTool?: UnwrappedToolCall,
 ): string | null {
-  const { isError, errorText } = toolErrorInfo(item);
   let head: string;
   switch (item.type) {
     case "command_execution":
@@ -383,7 +432,7 @@ export function formatTraceTurnItemText(
       head = item.prompt;
       break;
     case "dynamic_tool": {
-      const unwrapped = unwrapProxyToolCall(item.toolName, item.input);
+      const unwrapped = unwrappedDynamicTool ?? unwrapProxyToolCall(item.toolName, item.input);
       const args = compactValue(unwrapped.args, null);
       const serializedArgs = JSON.stringify(args) ?? "";
       const name = unwrapped.toolName ?? "dynamic_tool";
@@ -397,6 +446,13 @@ export function formatTraceTurnItemText(
   return isError && errorText !== null ? `${head}\n[error] ${errorText}` : head;
 }
 
+export function formatTraceTurnItemText(
+  item: OrchestrationV2TurnItem,
+  fallbackText: (item: OrchestrationV2TurnItem) => string | null,
+): string | null {
+  return formatTraceTurnItemTextWith(item, fallbackText, toolErrorInfo(item, true));
+}
+
 interface SessionViewItemMetadata {
   readonly kind: SessionViewItemKind;
   readonly toolName?: string | null;
@@ -407,17 +463,25 @@ interface SessionViewItemMetadata {
   readonly output?: string | null;
 }
 
-export function sessionViewItemMetadata(
+interface SessionViewItemMetadataOptions {
+  readonly textOffset?: number | undefined;
+  readonly maxChars?: number | undefined;
+  readonly omitArgs?: boolean | undefined;
+}
+
+function sessionViewItemMetadataWith(
   item: OrchestrationV2TurnItem,
   message: OrchestrationV2ConversationMessage | undefined,
   view: SessionViewMode,
-  options?: { readonly textOffset?: number | undefined; readonly maxChars?: number | undefined },
+  options: SessionViewItemMetadataOptions | undefined,
+  { isError, errorText }: ToolErrorInfo,
+  unwrappedDynamicTool?: UnwrappedToolCall,
 ): SessionViewItemMetadata {
   const kind = classifyTurnItemKind(item, message);
-  const { isError, errorText } = toolErrorInfo(item);
   const callId =
     item.type === "subagent" ? item.subagentId : (item.nativeItemRef?.nativeId ?? null);
-  const omitContinuationArgs = view === "activity" && (options?.textOffset ?? 0) > 0;
+  const omitArgs =
+    options?.omitArgs === true || (view === "activity" && (options?.textOffset ?? 0) > 0);
   const maxArgChars = Math.min(
     options?.maxChars ?? MAX_ARG_UNCLIPPED_CHARS,
     MAX_ARG_UNCLIPPED_CHARS,
@@ -433,13 +497,17 @@ export function sessionViewItemMetadata(
     proxyName,
     callId,
     isError,
-    ...(omitContinuationArgs ? {} : { args: getArgs() }),
+    ...(omitArgs ? {} : { args: getArgs() }),
     ...(view === "trace" ? { output: isError ? errorText : null } : {}),
   });
 
   switch (item.type) {
     case "dynamic_tool": {
-      const unwrapped = unwrapProxyToolCall(item.toolName, item.input);
+      const unwrapped =
+        unwrappedDynamicTool ??
+        (omitArgs
+          ? unwrapProxyToolCallRaw(item.toolName, item.input)
+          : unwrapProxyToolCall(item.toolName, item.input));
       return toolMeta(
         unwrapped.toolName,
         () => compactValue(unwrapped.args, null, maxArgChars),
@@ -476,4 +544,34 @@ export function sessionViewItemMetadata(
     default:
       return { kind };
   }
+}
+
+export function sessionViewItemMetadata(
+  item: OrchestrationV2TurnItem,
+  message: OrchestrationV2ConversationMessage | undefined,
+  view: SessionViewMode,
+  options?: SessionViewItemMetadataOptions,
+): SessionViewItemMetadata {
+  return sessionViewItemMetadataWith(
+    item,
+    message,
+    view,
+    options,
+    toolErrorInfo(item, view === "trace"),
+  );
+}
+
+export function projectTraceTurnItem(
+  item: OrchestrationV2TurnItem,
+  message: OrchestrationV2ConversationMessage | undefined,
+  fallbackText: (item: OrchestrationV2TurnItem) => string | null,
+  options?: SessionViewItemMetadataOptions,
+): { readonly text: string | null; readonly meta: SessionViewItemMetadata } {
+  const errorInfo = toolErrorInfo(item, true);
+  const unwrapped =
+    item.type === "dynamic_tool" ? unwrapProxyToolCall(item.toolName, item.input) : undefined;
+  return {
+    text: formatTraceTurnItemTextWith(item, fallbackText, errorInfo, unwrapped),
+    meta: sessionViewItemMetadataWith(item, message, "trace", options, errorInfo, unwrapped),
+  };
 }

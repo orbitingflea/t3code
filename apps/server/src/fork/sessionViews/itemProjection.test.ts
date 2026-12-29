@@ -207,13 +207,14 @@ it.effect(
         updatedAt: now,
       } as unknown as ProjectionStore.ServerThreadRecords;
 
+      let activeRow = toolRow;
       const serviceLayer = OrchestratorMcpService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getTimelinePage: () =>
                 Effect.succeed({
-                  items: [toolRow],
+                  items: [activeRow],
                   totalItems: 1,
                   hasMore: false,
                   hasEarlier: false,
@@ -282,6 +283,50 @@ it.effect(
       const args = item.args as { readonly task: string; readonly blob: string };
       assert.strictEqual(args.task, longTask);
       assert.include(args.blob, "... [truncated]");
+
+      let argumentReads = 0;
+      const oversizedInput: Record<string, unknown> = { name: "delegate_task" };
+      Object.defineProperty(oversizedInput, "arguments", {
+        enumerable: true,
+        get() {
+          argumentReads += 1;
+          return { task: "p".repeat(6_000), extra: "q".repeat(2_000) };
+        },
+      });
+      activeRow = {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item:oversized-fit"),
+        item: {
+          ...baseTurnItem(threadId, runId, 2, "item:oversized-fit"),
+          type: "dynamic_tool",
+          toolName: "tool_call",
+          input: oversizedInput,
+          output: { hugeOutput: "r".repeat(60_000) },
+        },
+      };
+      const outsideScope: McpInvocationContext.McpInvocationScope = {
+        ...scope,
+        thread: undefined,
+        client: { sessionId: "session:sv-mcp", label: "reader", access: "read-only" },
+      };
+      const fitted = yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.readThread(outsideScope, {
+          threadId,
+          view: "activity",
+          maxCharsPerItem: 50_000,
+        });
+      }).pipe(Effect.provide(serviceLayer));
+      assert.lengthOf(fitted.items, 1);
+      const fittedItem = fitted.items[0]!;
+      assert.strictEqual(fittedItem.toolName, "delegate_task");
+      assert.strictEqual(fittedItem.proxyName, "tool_call");
+      assert.isUndefined(fittedItem.args);
+      assert.isTrue(fittedItem.textTruncated);
+      assert.isBelow(fittedItem.text?.length ?? 0, 50_000);
+      assert.isAtMost(argumentReads, 2);
     }),
 );
 
@@ -389,13 +434,62 @@ it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits co
     url: secretUrl,
     schedule: { signature: { secret: "deep-secret" } },
   };
-  for (let i = 0; i < 12; i += 1) deep = { nested: deep };
+  for (let i = 0; i < 15_000; i += 1) deep = { nested: deep };
   deep.self = deep;
   let cursor = unwrapProxyToolCall("custom_tool", deep).args as Record<string, unknown>;
   assert.strictEqual(cursor.self, cursor);
-  for (let i = 0; i < 12; i += 1) cursor = cursor.nested as Record<string, unknown>;
+  for (let i = 0; i < 15_000; i += 1) cursor = cursor.nested as Record<string, unknown>;
   assert.strictEqual(cursor.url, redactedUrl);
   assert.deepStrictEqual(cursor.schedule, { signature: { secret: "[withheld]" } });
+
+  const cyclicSchedule: Record<string, unknown> = {
+    signature: { secret: "cyclic-secret" },
+  };
+  cyclicSchedule.schedule = cyclicSchedule;
+  cyclicSchedule.self = cyclicSchedule;
+  const cyclicArgs = unwrapProxyToolCall("custom_tool", {
+    alias: cyclicSchedule,
+    schedule: cyclicSchedule,
+  }).args as Record<string, unknown>;
+  const redactedSchedule = cyclicArgs.schedule as Record<string, unknown>;
+  const redactedAlias = cyclicArgs.alias as Record<string, unknown>;
+  assert.strictEqual(redactedSchedule.schedule, redactedSchedule);
+  assert.strictEqual(redactedSchedule.self, redactedSchedule);
+  assert.strictEqual(redactedAlias, redactedSchedule);
+  assert.strictEqual((redactedSchedule.signature as Record<string, unknown>).secret, "[withheld]");
+
+  const selfSig: Record<string, unknown> = { secret: "self-sig-secret" };
+  selfSig.signature = selfSig;
+  selfSig.schedule = selfSig;
+  const selfSigArgs = unwrapProxyToolCall("custom_tool", selfSig).args as Record<string, unknown>;
+  assert.strictEqual(selfSigArgs.secret, "[withheld]");
+  assert.strictEqual(selfSigArgs.schedule, selfSigArgs);
+  assert.strictEqual(selfSigArgs.signature, selfSigArgs);
+
+  let omittedArgTouched = false;
+  const omittedDynamic: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 55, "item:dyn-omit"),
+    type: "dynamic_tool",
+    toolName: "tool_call",
+    input: {
+      name: "delegate_task",
+      arguments: {
+        get secret() {
+          omittedArgTouched = true;
+          return "should-not-read";
+        },
+      },
+    },
+    output: {},
+  };
+  const omittedMeta = sessionViewItemMetadata(omittedDynamic, undefined, "activity", {
+    textOffset: 500,
+    maxChars: 500,
+  });
+  assert.strictEqual(omittedMeta.toolName, "delegate_task");
+  assert.strictEqual(omittedMeta.proxyName, "tool_call");
+  assert.isUndefined(omittedMeta.args);
+  assert.isFalse(omittedArgTouched);
 
   const blankErr: OrchestrationV2TurnItem = {
     ...baseTurnItem(threadId, runId, 6, "item:dyn-blank-err"),
