@@ -145,7 +145,7 @@ export const cases: ReadonlyArray<Case> = [
         expect: {
           reply: "spoken",
           must: [
-            "(?:sign|log)(?:ged|ed)?[- ](?:out|back in|in (?:again|page|screen))|login (?:page|screen)|(?:to|must) (?:sign|log) in",
+            "(?:sign[- ]?in|log[- ]?in|login) (?:page|screen)|(?:sign|log) (?:back in|in again)|\\b(?:must|have to|has to|need to|needs to|asked to|prompted to|required to) (?:sign|log)[- ]?in\\b|\\b(?:back|redirect(?:ed|s|ing)?|sent|send(?:s|ing)?|taken|returned|returns?) to (?:the )?(?:sign[- ]?in|log[- ]?in|login)\\b",
           ],
         },
       },
@@ -257,7 +257,7 @@ export const cases: ReadonlyArray<Case> = [
           reply: "spoken",
           html: false,
           must: [
-            "expired|r[ua]ns? out|require[- ]?session|no (?:live |valid |active )?session|sends? .{0,15}(?:back|to the)",
+            "require[- ]?session|\\blogin\\.ts\\b|\\b(?:auth(?:entication)? )?login (?:module|file|helper|handler)\\b",
           ],
         },
       },

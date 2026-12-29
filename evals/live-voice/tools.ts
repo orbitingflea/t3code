@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
@@ -96,6 +97,30 @@ const speak = (turn: TurnTools, input: unknown) => {
   };
 };
 
+const resolvePageFile = (rawPath: string): string | undefined => {
+  for (const candidate of HtmlRender.filePathCandidatesFor(rawPath)) {
+    if (!NodePath.isAbsolute(candidate)) continue;
+    try {
+      return NodeFS.realpathSync(candidate);
+    } catch {}
+  }
+  return undefined;
+};
+
+/** Keeps only project edits: newly created files that passed a page tool are forgiven. */
+export const projectChanges = (
+  before: ReadonlyMap<string, string>,
+  changed: ReadonlyArray<string>,
+  workspace: string,
+  pageFiles: ReadonlySet<string>,
+) =>
+  changed.filter(
+    (entry) =>
+      before.has(entry) ||
+      (entry.startsWith("deleted ") && before.has(entry.slice("deleted ".length))) ||
+      !pageFiles.has(NodePath.join(workspace, entry)),
+  );
+
 /** Serves T3's page and speech tools over stateless HTTP. `turns` holds the current turn of each
  * conversation, by the id in its URL. */
 export const serveTools = async () => {
@@ -103,19 +128,56 @@ export const serveTools = async () => {
   const { publish } = await runtime.runPromise(HtmlRender.HtmlRender);
   const turns = new Map<string, TurnTools>();
 
-  const showPage = async (
-    turn: TurnTools,
-    source: { readonly html?: string | undefined; readonly path?: string | undefined },
-    { title, height }: { readonly title: string; readonly height: number },
-  ) => {
+  const validateSource = (source: {
+    readonly html?: string | undefined;
+    readonly path?: string | undefined;
+  }) => {
     const { path } = source;
     // As in the server: some models fill the unused html with a space.
     const html = path !== undefined && source.html?.trim() === "" ? undefined : source.html;
     if ((html === undefined) === (path === undefined)) {
       throw new Error("Pass exactly one of html or path.");
     }
-    const file = path === undefined ? undefined : NodeFS.realpathSync(path);
+    return { html, path };
+  };
+
+  const recordPageFile = (turn: TurnTools, path: string | undefined) => {
+    const file = path === undefined ? undefined : resolvePageFile(path);
     if (file !== undefined) turn.pageFiles.add(file);
+    return file;
+  };
+
+  const callTool = async (turn: TurnTools, name: string, input: unknown) => {
+    if (name === VOICE_SPEAK_TOOL_NAME) return speak(turn, input);
+    if (name === "html_preview") {
+      const { width = 720, ...rawSource } = decodePreview(input);
+      const { html, path } = validateSource(rawSource);
+      const missingImages = await runtime.runPromise(
+        publish({
+          ...(path === undefined ? { html: html! } : { path }),
+          threadId: ThreadId.make("live-voice-eval"),
+          title: "Preview",
+          height: 480,
+          localImages: true,
+        }).pipe(
+          Effect.as<ReadonlyArray<string> | undefined>(undefined),
+          Effect.catchTags({
+            HtmlRenderImagesNotFoundError: (error) => Effect.succeed(error.paths),
+          }),
+        ),
+      );
+      recordPageFile(turn, path);
+      return {
+        width: Math.min(1_600, Math.max(240, Math.round(width))),
+        contentHeight: 480,
+        capturedHeight: 480,
+        consoleMessages: [],
+        ...(missingImages === undefined ? {} : { missingImages }),
+      };
+    }
+    if (name !== "html_render") throw new Error(`Unknown tool ${name}.`);
+    const { title, height, ...rawSource } = decodeRender(input);
+    const { html, path } = validateSource(rawSource);
     const htmlRender = await runtime.runPromise(
       publish({
         ...(path === undefined ? { html: html! } : { path }),
@@ -125,20 +187,8 @@ export const serveTools = async () => {
         localImages: true,
       }),
     );
-    return { htmlRender, page: html ?? NodeFS.readFileSync(file!, "utf8") };
-  };
-
-  const callTool = async (turn: TurnTools, name: string, input: unknown) => {
-    if (name === VOICE_SPEAK_TOOL_NAME) return speak(turn, input);
-    if (name === "html_preview") {
-      const { width = 720, ...source } = decodePreview(input);
-      await showPage(turn, source, { title: "Preview", height: 480 });
-      return { width, contentHeight: 480, capturedHeight: 480, consoleMessages: [] };
-    }
-    if (name !== "html_render") throw new Error(`Unknown tool ${name}.`);
-    const { title, height, ...source } = decodeRender(input);
-    const { htmlRender, page } = await showPage(turn, source, { title, height });
-    turn.pages.push(page);
+    const file = recordPageFile(turn, path);
+    turn.pages.push(html ?? NodeFS.readFileSync(file!, "utf8"));
     return { htmlRender, message: HTML_RENDER_SHOWN_MESSAGE };
   };
 

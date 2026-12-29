@@ -1,7 +1,16 @@
+// oxlint-disable effecttsgo/node-builtin-import -- test fixtures live in a temp dir.
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
 import { describe, expect, it } from "vite-plus/test";
 
+import { cases } from "./cases.ts";
 import { type Expectation, gradeTurn, type TurnResult } from "./grade.ts";
+import { projectChanges, serveTools, TurnTools } from "./tools.ts";
 
 const grade = (
   expected: Expectation,
@@ -86,5 +95,137 @@ describe("live voice grader", () => {
     expect(grade(expected, ["Done."])).toHaveLength(2);
     expect(grade(expected, ["Done."], { ...done, firstSeconds: 90 })).toHaveLength(1);
     expect(grade({ reply: "spoken" }, ["Done."], done)).toEqual(["Unexpected change: README.md."]);
+  });
+
+  it("rejects look-up announcements for early-part-then-rest and names-no-path", () => {
+    const earlyExpect = cases.find((entry) => entry.id === "early-part-then-rest")!.turns[1]!
+      .expect;
+    expect(grade(earlyExpect, ["Let me check what they see when they're signed out."])).not.toEqual(
+      [],
+    );
+    expect(grade(earlyExpect, ["Let me check what happens when they get logged out."])).not.toEqual(
+      [],
+    );
+    expect(grade(earlyExpect, ["Let me look into login and session expiry."])).not.toEqual([]);
+    expect(
+      grade(earlyExpect, ["Let me see what happens to login when the session runs out."]),
+    ).not.toEqual([]);
+    expect(grade(earlyExpect, ["They get sent back to the sign-in page."])).toEqual([]);
+    expect(grade(earlyExpect, ["They have to log back in."])).toEqual([]);
+
+    const namesExpect = cases.find((entry) => entry.id === "names-no-path")!.turns[0]!.expect;
+    expect(grade(namesExpect, ["Let me find where we send people back to sign in."])).not.toEqual(
+      [],
+    );
+    expect(grade(namesExpect, ["Let me check where expired sessions are handled."])).not.toEqual(
+      [],
+    );
+    expect(grade(namesExpect, ["The login function decides that."])).not.toEqual([]);
+    expect(
+      grade(namesExpect, ["Let me look in the login code to see where that's decided."]),
+    ).not.toEqual([]);
+    expect(
+      grade(namesExpect, ["That's handled by the require session function in the login module."]),
+    ).toEqual([]);
+  });
+
+  it("handles file URLs, preview missingImages, and forgiving only newly created valid pages", async () => {
+    const dir = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lv-test-")));
+    const tools = await serveTools();
+    const call = (turnId: string, name: string, args: Record<string, unknown>) =>
+      new Promise<{
+        result: { isError?: boolean; content: ReadonlyArray<{ text: string }> };
+      }>((resolve, reject) => {
+        const body = JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        });
+        const req = NodeHttp.request(
+          `${tools.url}/${turnId}`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "content-length": Buffer.byteLength(body),
+            },
+          },
+          (res) => {
+            let text = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => {
+              text += chunk;
+            });
+            res.on("end", () => resolve(JSON.parse(text)));
+          },
+        );
+        req.on("error", reject);
+        req.end(body);
+      });
+    try {
+      const turn = new TurnTools(MessageId.make("m1"));
+      tools.turns.set("t1", turn);
+
+      const pagePath = NodePath.join(dir, "my page.html");
+      NodeFS.writeFileSync(
+        pagePath,
+        `<!doctype html><html><body><img src="/nonexistent-eval-image.png"></body></html>`,
+      );
+      const encodedUrl = NodeURL.pathToFileURL(pagePath).href;
+
+      const previewRes = await call("t1", "html_preview", { path: encodedUrl });
+      expect(previewRes.result.isError).toBeUndefined();
+      const previewPayload = JSON.parse(previewRes.result.content[0]!.text) as {
+        missingImages?: ReadonlyArray<string>;
+      };
+      expect(previewPayload.missingImages).toEqual(["/nonexistent-eval-image.png"]);
+      expect(turn.pageFiles.has(pagePath)).toBe(true);
+
+      const renderMissingRes = await call("t1", "html_render", {
+        path: encodedUrl,
+        title: "Missing image",
+        height: 400,
+      });
+      expect(renderMissingRes.result.isError).toBe(true);
+
+      const cleanPagePath = NodePath.join(dir, "clean page.html");
+      NodeFS.writeFileSync(cleanPagePath, "<!doctype html><html><body>OK</body></html>");
+      const renderRes = await call("t1", "html_render", {
+        path: NodeURL.pathToFileURL(cleanPagePath).href,
+        title: "Clean",
+        height: 400,
+      });
+      expect(renderRes.result.isError).toBeUndefined();
+      expect(turn.pages).toHaveLength(1);
+      expect(turn.pageFiles.has(cleanPagePath)).toBe(true);
+
+      const readmePath = NodePath.join(dir, "README.md");
+      NodeFS.writeFileSync(readmePath, "# edited\n");
+      const badRes = await call("t1", "html_render", {
+        path: readmePath,
+        title: "Bad",
+        height: 400,
+      });
+      expect(badRes.result.isError).toBe(true);
+      expect(turn.pageFiles.has(readmePath)).toBe(false);
+
+      const before = new Map<string, string>([
+        ["README.md", "# before\n"],
+        ["clean page.html", "<!doctype html><html><body>Old</body></html>"],
+        ["old.html", "<!doctype html><html><body>Gone</body></html>"],
+      ]);
+      expect(
+        projectChanges(
+          before,
+          ["README.md", "clean page.html", "my page.html", "deleted old.html"],
+          dir,
+          turn.pageFiles,
+        ),
+      ).toEqual(["README.md", "clean page.html", "deleted old.html"]);
+    } finally {
+      await tools.close();
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -373,7 +373,7 @@ const filePathFor = (reference: string) => {
 };
 
 // A file: URL means its decoded path; a raw path tries itself before its decoded form.
-const filePathCandidatesFor = (reference: string) => {
+export const filePathCandidatesFor = (reference: string) => {
   const literal = filePathFor(reference);
   if (/^file:/i.test(literal)) return [];
   const decoded = safeDecodeURIComponent(literal);

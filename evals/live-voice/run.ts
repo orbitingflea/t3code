@@ -14,7 +14,7 @@ import {
 import { type Agent, models, type Usage } from "./agents.ts";
 import { cases, project } from "./cases.ts";
 import { type Case, gradeTurn, type Turn, type TurnResult } from "./grade.ts";
-import { serveTools, TurnTools } from "./tools.ts";
+import { projectChanges, serveTools, TurnTools } from "./tools.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -116,8 +116,11 @@ const converse = async (entry: Case, model: string, sample: number): Promise<Row
         spoken: used.spoken.map(({ text }) => text),
         refusedSpeech: used.refusedSpeech,
         pages: used.pages,
-        changed: changedFiles(before, snapshot(workspace)).filter(
-          (path) => !used.pageFiles.has(NodePath.join(workspace, path)),
+        changed: projectChanges(
+          before,
+          changedFiles(before, snapshot(workspace)),
+          workspace,
+          used.pageFiles,
         ),
         ...(used.spoken[0] ? { firstSeconds: seconds(used.spoken[0].at) } : {}),
         seconds: seconds(ended),
