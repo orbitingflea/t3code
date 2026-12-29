@@ -636,6 +636,7 @@ export function makeAntigravityAcpAdapterFlavor(
               resolveLiveState,
               makeAntigravitySubagentTranscriptBatch(),
             ),
+<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
           hasPendingReply: (sessionId, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
               readAntigravityPendingReply({ profileDirectory, sessionId }),
@@ -655,6 +656,22 @@ export function makeAntigravityAcpAdapterFlavor(
           foregroundIdleEarlyRelease: makeAntigravityForegroundIdleEarlyRelease({
             resolveLiveState,
           }),
+=======
+          hasPendingReply: (sessionId, promptSentAt) =>
+            readAntigravityPendingReply({
+              profileDirectory,
+              sessionId,
+              promptSentAt,
+            }),
+          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
+            readAntigravityPromptBackgroundActivity({
+              profileDirectory,
+              rootSessionId: sessionId,
+              agentStartedAt,
+            }),
+          executedModel: (sessionId: string) =>
+            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+>>>>>>> cce10d1cf8
         }),
   };
 }

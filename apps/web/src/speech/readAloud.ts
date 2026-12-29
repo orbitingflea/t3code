@@ -31,6 +31,11 @@ async function loadSystemVoices() {
   });
 }
 
+// Chromium's Linux speech engine stays silent after a cancel while paused, fails when a piece ends
+// while paused, and skips the rest of the piece on resume. There a pause cancels the speech instead,
+// and playing speaks again from the current position.
+const pausesByCancelling = () => /Linux(?!; Android)/.test(navigator.userAgent);
+
 async function systemPlayback(
   text: string,
   voice: string,
@@ -65,6 +70,11 @@ async function systemPlayback(
       speechSynthesis.speak(utterance);
     },
   });
+  const silence = () => {
+    speech.interrupt();
+    speechSynthesis.cancel();
+    utterances.length = 0;
+  };
   let started = false;
   return {
     play: async () => {
@@ -73,11 +83,16 @@ async function systemPlayback(
       started = true;
       speech.speak();
     },
-    pause: () => speechSynthesis.pause(),
+    pause: () => {
+      if (!pausesByCancelling()) {
+        speechSynthesis.pause();
+        return;
+      }
+      silence();
+      started = false;
+    },
     stop: () => {
-      speech.interrupt();
-      speechSynthesis.cancel();
-      utterances.length = 0;
+      silence();
       speech.finish();
     },
     finished: speech.finished,

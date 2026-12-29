@@ -3540,6 +3540,222 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       ]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
+=======
+
+  it.effect.each([
+    {
+      name: "a text reply gains each saved image once",
+      reply: "Done.",
+      images: [
+        { savedPath: "/tmp/a.png" },
+        { savedPath: "/tmp/a.png" },
+        { savedPath: "/tmp/failed.png", status: "failed" },
+        {
+          savedPath: "/tmp/limited.png",
+          failure: { type: "usageLimitExceeded", limitId: "image-generation" },
+        },
+        { savedPath: null },
+      ],
+      expected: "Done.\n\n![](</tmp/a.png>)",
+    },
+    {
+      name: "an image-only result becomes the reply",
+      reply: null,
+      images: [{ savedPath: "/tmp/a.png" }],
+      expected: "![](</tmp/a.png>)",
+    },
+  ])("projects generated images: $name", ({ reply, images, expected }) =>
+    Effect.gen(function* () {
+      const secretBytes = "aW1hZ2UtYnl0ZXMtbXVzdC1uZXZlci1yZWFjaC1jbGllbnRz";
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-generated-images",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (reply !== null) {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "answer",
+                    text: reply,
+                    phase: "final_answer",
+                    memoryCitation: null,
+                  },
+                });
+              }
+              for (const [index, image] of images.entries()) {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "imageGeneration",
+                    id: `image-${index}`,
+                    status: "completed",
+                    result: secretBytes,
+                    revisedPrompt: "A tree shaped like T3",
+                    transparentBackground: true,
+                    ...image,
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Generate.");
+      const imageItems = harness
+        .turnItems()
+        .filter((item) => item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen");
+      assert.lengthOf(imageItems, images.length);
+      assert.deepEqual(
+        imageItems.map((item) => item.status),
+        images.map((image) =>
+          ("status" in image && image.status === "failed") || "failure" in image
+            ? "failed"
+            : "completed",
+        ),
+      );
+      assert.equal(assistantMessages(harness).at(-1)?.message.text, expected);
+      assert.notInclude(encodeUnknownJson(harness.events()), secretBytes);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("retains generating images after settlement until all finish", () =>
+    Effect.gen(function* () {
+      const completeFirst = yield* Deferred.make<void>();
+      const completeSecond = yield* Deferred.make<void>();
+      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario: "codex-retained-image",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const emitImage = (id: string, phase: "started" | "completed") =>
+                controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "imageGeneration",
+                    id,
+                    revisedPrompt: "A friendly green tree",
+                    transparentBackground: true,
+                    status: phase === "started" ? "inProgress" : "completed",
+                    result: "",
+                    ...(phase === "completed" ? { savedPath: `/tmp/${id}.png` } : {}),
+                  },
+                });
+              yield* emitImage("first", "started");
+              yield* emitImage("second", "started");
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  type: "agentMessage",
+                  id: "answer",
+                  text: "Done.",
+                  phase: "final_answer",
+                  memoryCitation: null,
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              yield* controller.schedule(
+                Deferred.await(completeFirst).pipe(
+                  Effect.andThen(emitImage("first", "completed")),
+                  Effect.andThen(Deferred.await(completeSecond)),
+                  Effect.andThen(emitImage("second", "completed")),
+                ),
+              );
+            }),
+        },
+      });
+      yield* thread.turn("Generate two.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Deferred.succeed(completeFirst, undefined);
+      yield* harness.awaitEventOf(
+        "message.updated",
+        (e) => e.message.text === "Done.\n\n![](</tmp/first.png>)",
+      );
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* Deferred.succeed(completeSecond, undefined);
+      yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.equal(
+        assistantMessages(harness).at(-1)?.message.text,
+        "Done.\n\n![](</tmp/first.png>)\n\n![](</tmp/second.png>)",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps an unfinished image cancelled after its thread closes", () =>
+    Effect.gen(function* () {
+      const image = (id: string, phase: "started" | "completed") => ({
+        phase,
+        threadId: "fake-codex-thread-1",
+        turnId: "fake-codex-turn-1",
+        item: {
+          type: "imageGeneration" as const,
+          id,
+          revisedPrompt: "A friendly green tree",
+          transparentBackground: true,
+          status: phase === "started" ? "inProgress" : "completed",
+          result: "",
+          ...(phase === "completed" ? { savedPath: `/tmp/${id}.png` } : {}),
+        },
+      });
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "codex-orphaned-image",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (turnId === "fake-codex-turn-1") {
+                yield* controller.emitItem(image("finished", "started"));
+                yield* controller.emitItem(image("finished", "completed"));
+                yield* controller.emitItem(image("unfinished", "started"));
+                // Retains the settled turn, so the late completion below still finds it.
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "dynamicToolCall",
+                    id: "persistent-monitor",
+                    namespace: "grok",
+                    tool: "monitor",
+                    status: "inProgress",
+                    arguments: { persistent: true, command: "tail -f" },
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const statuses = () =>
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen"
+              ? [item.status]
+              : [],
+          );
+
+      yield* thread.turn("Generate two.");
+      assert.deepEqual(statuses(), ["completed", "running"]);
+      yield* controller.emitNotification("thread/closed", { threadId: nativeThreadId() });
+      yield* harness.awaitEventOf("background_work.updated", (e) => !e.pending);
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+      yield* controller.emitItem(image("unfinished", "completed"));
+      yield* thread.turn("Again.");
+      assert.deepEqual(statuses(), ["completed", "cancelled"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+>>>>>>> cce10d1cf8
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
@@ -4507,6 +4723,59 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.isFalse(yield* hasPendingBackgroundWork);
         assert.isEmpty(continuationRequests);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("ends both nodes before an interrupted child's turn can close the stream", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-late-child-interrupted",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: threadId,
+                parentTurnId: turnId,
+                childThreadId,
+                childTurnId: "worker-turn",
+              });
+              yield* controller.completeTurn({ threadId, turnId });
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  type: "subAgentActivity",
+                  id: "worker-interrupted",
+                  kind: "interrupted",
+                  agentThreadId: childThreadId,
+                  agentPath: "/root/worker",
+                },
+              });
+            }),
+        },
+      });
+      yield* thread.turn("Spawn.");
+      const task = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.status === "interrupted",
+      );
+      yield* controller.completeTurn({
+        threadId: childThreadId,
+        turnId: "worker-turn",
+        status: "interrupted",
+      });
+      const terminal = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "interrupted",
+      );
+      const beforeEnd = harness.events().slice(0, harness.events().indexOf(terminal));
+      assert.sameMembers(
+        beforeEnd.flatMap((e) =>
+          e.type === "node.updated" && e.node.status === "interrupted" ? [e.node.id] : [],
+        ),
+        [task.subagent.id, terminal.providerTurn.nodeId],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("keeps an outliving subagent open until Codex confirms Stop", () =>

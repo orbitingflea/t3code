@@ -55,6 +55,7 @@ const STEP_TEXT_CAP = 4_000;
 const TOOL_INPUT_CAP = 1_000;
 const MAX_MESSAGE_FILES = 8_192;
 const MAX_INBOX_DIRECTORY_FILES = 16_384;
+const MAX_REMEMBERED_INBOXES = 16;
 const MAX_DETACHED_CHILDREN = 1_024;
 const INBOX_READ_CONCURRENCY = 32;
 
@@ -1347,32 +1348,47 @@ async function readManagedChildFile(
 
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
-/** Streams a conversation's inbox in bounded batches. Throws past a bound or on an unreadable file. */
+async function listInbox(profileRoot: string, conversationId: string) {
+  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  if (inbox === undefined) return undefined;
+  // `read.json` is the runtime's read receipts, not a message.
+  const names = (await NodeFSP.readdir(inbox.path)).filter(
+    (name) => name.endsWith(".json") && name !== "read.json",
+  );
+  return { path: inbox.path, names };
+}
+
+/** Streams messages in bounded batches. Throws on an unreadable file. */
+async function forEachMessageFile(
+  inboxPath: string,
+  names: ReadonlyArray<string>,
+  onMessage: (message: ChildMessage, name: string) => void,
+): Promise<void> {
+  for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
+    const batch = await Promise.all(
+      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
+        const raw = await readManagedChildFile(inboxPath, name);
+        if (raw === undefined) throw new Error("Unreadable");
+        return { name, message: Option.getOrThrow(decodeChildMessage(raw)) };
+      }),
+    );
+    for (const { name, message } of batch) {
+      onMessage(message, name);
+    }
+  }
+}
+
+/** Streams a conversation's inbox. Throws past a bound or on an unreadable file. */
 async function forEachInboxMessage(
   profileRoot: AntigravityStateLocation,
   conversationId: string,
   onMessage: (message: ChildMessage) => void,
 ): Promise<void> {
-  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  const inbox = await listInbox(profileRoot, conversationId);
   if (inbox === undefined) return;
-  // `read.json` is the runtime's read receipts, not a message.
-  const names = (await NodeFSP.readdir(inbox.path)).filter(
-    (name) => name.endsWith(".json") && name !== "read.json",
-  );
-  if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
-  for (let offset = 0; offset < names.length; offset += INBOX_READ_CONCURRENCY) {
-    const batch = await Promise.all(
-      names.slice(offset, offset + INBOX_READ_CONCURRENCY).map(async (name) => {
-        const raw = await readManagedChildFile(inbox.path, name);
-        if (raw === undefined) throw new Error("Unreadable");
-        return Option.getOrThrow(decodeChildMessage(raw));
-      }),
-    );
-    for (const message of batch) {
-      onMessage(message);
-    }
-  }
+  if (inbox.names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
+  await forEachMessageFile(inbox.path, inbox.names, onMessage);
 }
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
@@ -1415,7 +1431,7 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
     : undefined;
 }
 
-const messageTime = (message: ChildMessage, missing: number) => {
+const messageTime = (message: Pick<ChildMessage, "timestamp">, missing: number) => {
   const time = message.timestamp === undefined ? Number.NaN : Date.parse(message.timestamp);
   return Number.isNaN(time) ? missing : time;
 };
@@ -1434,14 +1450,57 @@ const isStopNotice = (message: ChildMessage) =>
   (message.content ?? "").startsWith("[Notice]") &&
   STOP_NOTICE_REASONS.some((reason) => message.content?.includes(reason));
 
+interface ParentInboxSummary {
+  readonly names: Set<string>;
+  readonly reported: Map<string | undefined, number>;
+  stoppedAt: number | undefined;
+}
+
+const longParentInboxes = new Map<string, ParentInboxSummary>();
+
+/**
+ * Polls reread the parent's inbox, so past `MAX_MESSAGE_FILES` only files not summarized yet are
+ * opened. agy writes a message file once and never edits it; a removed one starts the summary over.
+ */
+function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): ParentInboxSummary {
+  const fresh = (): ParentInboxSummary => ({
+    names: new Set(),
+    reported: new Map(),
+    stoppedAt: undefined,
+  });
+  if (names.length <= MAX_MESSAGE_FILES) return fresh();
+  const known = longParentInboxes.get(inboxPath);
+  const present = known === undefined ? 0 : names.filter((name) => known.names.has(name)).length;
+  const summary = known !== undefined && present === known.names.size ? known : fresh();
+  longParentInboxes.delete(inboxPath);
+  longParentInboxes.set(inboxPath, summary);
+  if (longParentInboxes.size > MAX_REMEMBERED_INBOXES) {
+    const [oldest] = longParentInboxes.keys();
+    if (oldest !== undefined) longParentInboxes.delete(oldest);
+  }
+  return summary;
+}
+
 /**
  * Latest report per child in the parent's inbox (an undated report counts as the latest), and
  * when agy last told the parent that it stopped all of its subagents.
  */
+<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
 async function readParentInbox(profileRoot: AntigravityStateLocation, rootSessionId: string) {
   const reported = new Map<string | undefined, number>();
   let stoppedAt: number | undefined;
   await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
+=======
+async function readParentInbox(profileRoot: string, rootSessionId: string) {
+  const inbox = await listInbox(profileRoot, rootSessionId);
+  if (inbox === undefined) {
+    return { reported: new Map<string | undefined, number>(), stoppedAt: undefined };
+  }
+  const summary = parentInboxSummary(inbox.path, inbox.names);
+  const { reported } = summary;
+  const unread = inbox.names.filter((name) => !summary.names.has(name));
+  await forEachMessageFile(inbox.path, unread, (message, name) => {
+>>>>>>> cce10d1cf8
     // A child that ends its turn without send_message is reported by the runtime's
     // "has gone idle" notice, which names the child only in its metadata.
     const childId =
@@ -1449,9 +1508,13 @@ async function readParentInbox(profileRoot: AntigravityStateLocation, rootSessio
     const time = messageTime(message, Number.POSITIVE_INFINITY);
     reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
     const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
-    if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
+    if (!Number.isNaN(noticeAt)) {
+      summary.stoppedAt = Math.max(summary.stoppedAt ?? noticeAt, noticeAt);
+    }
+    summary.names.add(name);
   });
-  return { reported, stoppedAt };
+  // A copy, because an overlapping read of the same inbox may still add to the summary.
+  return { reported: new Map(reported), stoppedAt: summary.stoppedAt };
 }
 
 type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
@@ -1800,14 +1863,19 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
     Schema.Struct({
       id: Schema.optional(Schema.String),
       priority: Schema.optional(Schema.String),
+      timestamp: Schema.optional(Schema.String),
     }),
   ),
 );
 
-/** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
+/**
+ * Whether a high-priority message no older than `since` waits unread; `undefined` when the inbox
+ * cannot be read in full.
+ */
 async function readUnreadWakingInboxMessage(
   profileRoot: AntigravityStateLocation,
   sessionId: string,
+  since = Number.NEGATIVE_INFINITY,
 ): Promise<boolean | undefined> {
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -1837,11 +1905,17 @@ async function readUnreadWakingInboxMessage(
       continue;
     }
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
-    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) return true;
+    if (
+      decoded.value.priority === HIGH_PRIORITY_MESSAGE &&
+      messageTime(decoded.value, Number.POSITIVE_INFINITY) >= since
+    ) {
+      return true;
+    }
   }
   return unreadable ? undefined : false;
 }
 
+<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
 async function hasUnreadWakingInboxMessage(
   profileRoot: AntigravityStateLocation,
   sessionId: string,
@@ -1849,6 +1923,8 @@ async function hasUnreadWakingInboxMessage(
   return (await readUnreadWakingInboxMessage(profileRoot, sessionId)) === true;
 }
 
+=======
+>>>>>>> cce10d1cf8
 async function readLastTranscriptLine(
   profileRoot: AntigravityStateLocation,
   sessionId: string,
@@ -2010,12 +2086,26 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
  * Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
+<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
   function* (input: { readonly profileDirectory: AntigravityProfile; readonly sessionId: string }) {
+=======
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly promptSentAt?: number | undefined;
+  }) {
+>>>>>>> cce10d1cf8
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
-      if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
+      // agy can leave a wake unread for good; one the latest prompt did not drain owes no reply.
+      if (
+        (await readUnreadWakingInboxMessage(profileRoot, input.sessionId, input.promptSentAt)) ===
+        true
+      ) {
+        return true;
+      }
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId, true);
       if (lastStep === undefined) return false;
       if (lastStep.compacted && !NON_TOOL_RESULT_STEP_TYPES.has(lastStep.type)) {

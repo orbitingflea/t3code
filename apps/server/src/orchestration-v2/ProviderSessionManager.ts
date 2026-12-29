@@ -2262,7 +2262,11 @@ export const layerWithOptions = (
               }),
             ),
           ),
+<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
           // Once removed from the live map, finish closing the scope and recording release before interrupting.
+=======
+          // The session has left the live map, so nothing else would finish an interrupted release.
+>>>>>>> cce10d1cf8
           Effect.uninterruptible,
         );
 
@@ -2437,8 +2441,6 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
-            // The session has left the live map, so a Stop here would leave its process running.
-            Effect.uninterruptible,
           );
         },
       );
@@ -2966,6 +2968,15 @@ export const layerWithOptions = (
             runStatuses: [],
             includeLatestRun: true,
           });
+          // The task record of a child from a linked environment is there, and its result is read
+          // from the projection here, so only its own work decides.
+          if (thread.delegatedFrom != null) {
+            const status = runs.at(-1)?.status;
+            return status === undefined ||
+              (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
+              ? "ready"
+              : undefined;
+          }
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId =
             runs.at(-1)?.delegatedTaskId ??
