@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 interface ScreenUse {
   /** The environment of the thread on screen, or nothing on a page without a thread. */
   readonly viewedEnvironmentId: () => unknown;
-  /** Whether nobody has used the app for a while, or it is in the background. */
+  /** Whether nobody has used the app for a while, or it is in the background or hidden. */
   readonly isUserAway?: () => boolean;
 }
 
