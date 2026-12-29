@@ -27,7 +27,7 @@ export function screenUseChanged(): void {
   for (const listener of Array.from(listeners)) listener();
 }
 
-export function isUserAway(): boolean {
+function isUserAway(): boolean {
   return screenUse.isUserAway?.() === true;
 }
 
