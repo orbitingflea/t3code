@@ -2,16 +2,14 @@ import type {
   LiveVoiceDetector,
   LiveVoiceSessionDeps,
 } from "@t3tools/client-runtime/fork/live-voice-session";
-import {
-  createEnvironmentReadAloud,
-  type SpeechPlayback,
-} from "@t3tools/client-runtime/read-aloud";
+import type { SpokenCallSpeechPlayback } from "@t3tools/client-runtime/fork/spoken-call-playback";
+import { createEnvironmentReadAloud } from "@t3tools/client-runtime/read-aloud";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { T3LiveAudio, T3SpeechDetector, T3SpeechPlayer } from "app-t3voice";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../../i18n/messages.ts";
-import { readLiveVoiceConnection, runSpeech } from "../../state/voice.ts";
+import { getNativeVoice, readLiveVoiceConnection, runSpeech } from "../../state/voice.ts";
 import {
   liveMicrophoneSettled,
   normalizeDecibels,
@@ -96,7 +94,12 @@ export function createLiveMicrophone(
     await liveMicrophoneSettled();
     signal.throwIfAborted();
     const microphone = await selectMicrophone();
-    signal.throwIfAborted();
+    if (signal.aborted) {
+      const release = getNativeVoice().releaseRecording();
+      trackLiveMicrophone(release);
+      await release.catch(() => undefined);
+      signal.throwIfAborted();
+    }
 
     const audio = new T3LiveAudio();
     const opening = audio
@@ -144,7 +147,7 @@ export async function prepareReplyPlayback(
   text: string,
   settings: ReadAloudSettings,
   signal: AbortSignal,
-): Promise<SpeechPlayback> {
+): Promise<SpokenCallSpeechPlayback> {
   const player = new T3SpeechPlayer();
   signal.addEventListener("abort", () => player.stop());
   let rate: (speed: number) => number;
@@ -153,6 +156,7 @@ export async function prepareReplyPlayback(
     await player.loadText(
       text,
       settings.language === "auto" ? "" : settings.language,
+      settings.voice,
       rate(settings.speed),
     );
   } else {
@@ -168,12 +172,27 @@ export async function prepareReplyPlayback(
     resolve = settle;
     reject = fail;
   });
+  const playingListeners = new Set<(playing: boolean) => void>();
+  let playing = false;
+  const notifyPlaying = (next: boolean) => {
+    if (playing === next) return;
+    playing = next;
+    for (const listener of playingListeners) listener(next);
+  };
   return {
     finished,
-    play: async () => void player.play().then(resolve, reject),
+    playingState: (listener) => {
+      playingListeners.add(listener);
+      listener(playing);
+      return () => {
+        playingListeners.delete(listener);
+      };
+    },
+    play: async () => void player.play(notifyPlaying).then(resolve, reject),
     pause: () => player.pause(),
     stop: () => {
       player.stop();
+      notifyPlaying(false);
       resolve();
     },
     setSpeed: (speed) => player.setRate(rate(speed)),

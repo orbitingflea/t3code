@@ -11,12 +11,16 @@ final class HybridT3SpeechPlayer: HybridT3SpeechPlayerSpec {
     return .async { try await self.speech.load(url: parsed, rate: Float(rate)) }
   }
 
-  func loadText(text: String, language: String, rate: Double) throws -> any Promise<Void> {
-    return .async { try await self.speech.load(text: text, language: language, rate: Float(rate)) }
+  func loadText(text: String, language: String, voice: String, rate: Double) throws -> any Promise<Void> {
+    return .async {
+      try await self.speech.load(text: text, language: language, voice: voice, rate: Float(rate))
+    }
   }
 
-  func play() throws -> any Promise<Void> {
-    try MainActor.assumeIsolated { try speech.play() }
+  func play(onPlayingState: any Callback<(Bool), Void>) throws -> any Promise<Void> {
+    try MainActor.assumeIsolated {
+      try speech.play(onPlayingState: { onPlayingState.callAndForget($0) })
+    }
     return .async { try await self.speech.finished() }
   }
 
@@ -53,6 +57,8 @@ private final class SpeechPlayback {
   private var synthesisContinuation: CheckedContinuation<AVAudioPCMBuffer?, any Error>?
   private var result: Result<Void, any Error>?
   private var waiters: [CheckedContinuation<Void, any Error>] = []
+  private var onPlayingState: ((Bool) -> Void)?
+  private var lastPlaying = false
 
   private var activeNodes: CallPlaybackNodes? { sharedNodes ?? standaloneNodes }
 
@@ -78,7 +84,7 @@ private final class SpeechPlayback {
     }
   }
 
-  func load(text: String, language: String, rate: Float) async throws {
+  func load(text: String, language: String, voice: String, rate: Float) async throws {
     guard result == nil else { return }
     self.rate = rate
     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -86,7 +92,14 @@ private final class SpeechPlayback {
       return
     }
     let utterance = AVSpeechUtterance(string: text)
-    if !language.isEmpty { utterance.voice = AVSpeechSynthesisVoice(language: language) }
+    if !voice.isEmpty {
+      utterance.voice =
+        AVSpeechSynthesisVoice(identifier: voice)
+        ?? AVSpeechSynthesisVoice.speechVoices().first(where: { $0.name == voice })
+    }
+    if utterance.voice == nil, !language.isEmpty {
+      utterance.voice = AVSpeechSynthesisVoice(language: language)
+    }
     utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
     let synthesizer = AVSpeechSynthesizer()
@@ -113,9 +126,10 @@ private final class SpeechPlayback {
     buffer = synthesized
   }
 
-  func play() throws {
+  func play(onPlayingState: @escaping (Bool) -> Void) throws {
     guard result == nil else { return }
     guard let buffer else { throw RuntimeError("No speech is loaded") }
+    self.onPlayingState = onPlayingState
     if buffer.frameLength == 0 {
       settle(.success(()))
       return
@@ -124,6 +138,7 @@ private final class SpeechPlayback {
       if paused {
         paused = false
         activeNodes?.playerNode.play()
+        emitPlaying(true)
       }
       return
     }
@@ -134,6 +149,7 @@ private final class SpeechPlayback {
     nodes.timePitch.rate = rate
     schedule(buffer: buffer, fromFrame: 0, on: nodes)
     nodes.playerNode.play()
+    emitPlaying(true)
   }
 
   func finished() async throws {
@@ -151,6 +167,7 @@ private final class SpeechPlayback {
     savedPositionSeconds = currentPositionSeconds()
     paused = true
     nodes.playerNode.pause()
+    emitPlaying(false)
   }
 
   func setRate(_ rate: Float) {
@@ -162,10 +179,18 @@ private final class SpeechPlayback {
     SpeechProgress(positionSeconds: currentPositionSeconds(), durationSeconds: durationSeconds)
   }
 
+  private func emitPlaying(_ playing: Bool) {
+    guard lastPlaying != playing else { return }
+    lastPlaying = playing
+    onPlayingState?(playing)
+  }
+
   func settle(_ outcome: Result<Void, any Error>) {
     guard result == nil else { return }
     savedPositionSeconds = currentPositionSeconds()
     result = outcome
+    emitPlaying(false)
+    onPlayingState = nil
     playToken += 1
     loadTask?.cancel()
     loadTask = nil

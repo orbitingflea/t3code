@@ -16,7 +16,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
 import java.util.Locale
@@ -29,16 +31,22 @@ class HybridT3SpeechPlayer : HybridT3SpeechPlayerSpec() {
   private val finished = CompletableDeferred<Unit>()
   private var source: Source? = null
   private var stopped = false
+  private var onPlayingState: Callback<(playing: Boolean) -> Unit>? = null
+  private var lastPlaying = false
   @Volatile private var latestProgress = SpeechProgress(positionSeconds = 0.0, durationSeconds = 0.0)
 
   override fun loadUrl(url: String, rate: Double): Promise<Unit> =
     load { ExoSource(AndroidHost.context.applicationContext, url, rate.toFloat()) }
 
-  override fun loadText(text: String, language: String, rate: Double): Promise<Unit> =
-    load { TextSource(AndroidHost.context.applicationContext, text, language, rate.toFloat()) }
+  override fun loadText(text: String, language: String, voice: String, rate: Double): Promise<Unit> =
+    load { TextSource(AndroidHost.context.applicationContext, text, language, voice, rate.toFloat()) }
 
-  override fun play(): Promise<Unit> {
-    main.post { source?.play() }
+  override fun play(onPlayingState: Callback<(playing: Boolean) -> Unit>): Promise<Unit> {
+    main.post {
+      if (stopped) return@post
+      this.onPlayingState = onPlayingState
+      source?.play()
+    }
     return Promise.async { finished.await() }
   }
 
@@ -67,9 +75,17 @@ class HybridT3SpeechPlayer : HybridT3SpeechPlayerSpec() {
     return Promise.async { loaded.await() }
   }
 
+  private fun emitPlaying(playing: Boolean) {
+    if (lastPlaying == playing) return
+    lastPlaying = playing
+    onPlayingState?.callAndForget(playing)
+  }
+
   private fun settle(error: Throwable?) {
     if (stopped) return
     stopped = true
+    emitPlaying(false)
+    onPlayingState = null
     source?.let {
       latestProgress = it.progress()
       it.release()
@@ -120,6 +136,10 @@ class HybridT3SpeechPlayer : HybridT3SpeechPlayerSpec() {
           if (state == Player.STATE_ENDED) settle(null)
         }
 
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+          if (!stopped) emitPlaying(isPlaying)
+        }
+
         override fun onPlayerError(error: PlaybackException) = settle(error)
       })
       player.setPlaybackSpeed(rate)
@@ -144,15 +164,16 @@ class HybridT3SpeechPlayer : HybridT3SpeechPlayerSpec() {
     private val context: Context,
     private val text: String,
     language: String,
+    voice: String,
     private var rate: Float,
   ) : Source {
     private var wanted = false
     private var tempFile: File? = null
     private var playback: ExoSource? = null
     private var speech: TextToSpeech? =
-      TextToSpeech(context) { status -> main.post { onReady(status, language) } }
+      TextToSpeech(context) { status -> main.post { onReady(status, language, voice) } }
 
-    private fun onReady(status: Int, language: String) {
+    private fun onReady(status: Int, language: String, voice: String) {
       val tts = speech ?: return
       if (stopped) {
         shutdownTts()
@@ -162,7 +183,17 @@ class HybridT3SpeechPlayer : HybridT3SpeechPlayerSpec() {
         settle(IllegalStateException("The device has no speech engine."))
         return
       }
-      if (language.isNotEmpty()) tts.language = Locale.forLanguageTag(language)
+      val selectedVoice =
+        if (voice.isNotEmpty()) {
+          runCatching { tts.voices?.firstOrNull { it.name == voice } }.getOrNull()
+        } else {
+          null
+        }
+      if (selectedVoice != null) {
+        tts.voice = selectedVoice
+      } else if (language.isNotEmpty()) {
+        tts.language = Locale.forLanguageTag(language)
+      }
       val file = runCatching { File.createTempFile("reply-", ".wav", context.cacheDir) }
         .getOrElse { error ->
           settle(error)

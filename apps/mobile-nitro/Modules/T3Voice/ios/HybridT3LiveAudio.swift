@@ -142,7 +142,7 @@ final class HybridT3LiveAudio: HybridT3LiveAudioSpec {
       self.paused = paused
       return self.capture
     }
-    DispatchQueue.main.async { capture?.setPaused(paused) }
+    capture?.setPaused(paused)
   }
 
   func stop() throws -> any Promise<Void> {
@@ -159,10 +159,11 @@ final class HybridT3LiveAudio: HybridT3LiveAudioSpec {
 
 /** Converts the microphone's own format to 16 kHz mono float samples. */
 private final class LiveCapture: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "t3.live-audio.capture")
   private let engine = AVAudioEngine()
-  private let onSamples: ([Float]) -> Void
-  private let onInterrupted: (Bool) -> Void
-  private let onEnded: () -> Void
+  private let onSamples: @Sendable ([Float]) -> Void
+  private let onInterrupted: @Sendable (Bool) -> Void
+  private let onEnded: @Sendable () -> Void
   private var observers: [NSObjectProtocol] = []
   private var playbackNodes: CallPlaybackNodes?
   private var call = false
@@ -171,9 +172,9 @@ private final class LiveCapture: @unchecked Sendable {
   private var interrupted = false
 
   init(
-    onSamples: @escaping ([Float]) -> Void,
-    onInterrupted: @escaping (Bool) -> Void,
-    onEnded: @escaping () -> Void
+    onSamples: @escaping @Sendable ([Float]) -> Void,
+    onInterrupted: @escaping @Sendable (Bool) -> Void,
+    onEnded: @escaping @Sendable () -> Void
   ) {
     self.onSamples = onSamples
     self.onInterrupted = onInterrupted
@@ -181,44 +182,65 @@ private final class LiveCapture: @unchecked Sendable {
   }
 
   func open(options: LiveAudioOptions) throws {
-    call = options.call
-    let session = AVAudioSession.sharedInstance()
-    var category: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
-    category.insert(options.allowBluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP)
-    if !options.call { category.insert(.mixWithOthers) }
-    try session.setCategory(
-      .playAndRecord, mode: options.call ? .voiceChat : .spokenAudio, options: category)
-    try session.setActive(true)
-    if let input = session.availableInputs?.first(where: { $0.uid == options.inputUid }) {
-      try session.setPreferredInput(input)
-    }
-    if options.call {
-      try engine.inputNode.setVoiceProcessingEnabled(true)
-      playbackNodes = CallPlaybackNodes(engine: engine)
-    }
-    try listen()
-    if let playbackNodes {
-      CallPlaybackHost.setActive(playbackNodes)
-    }
+    try queue.sync {
+      guard !closed else { return }
+      call = options.call
+      let session = AVAudioSession.sharedInstance()
+      var category: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
+      category.insert(options.allowBluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP)
+      if !options.call { category.insert(.mixWithOthers) }
+      // `.voiceChat` implicitly enables Bluetooth HFP; use `.spokenAudio` when HFP is disabled
+      // since VoiceProcessingIO is explicitly enabled below for calls.
+      try session.setCategory(
+        .playAndRecord,
+        mode: options.call && options.allowBluetooth ? .voiceChat : .spokenAudio,
+        options: category)
+      try session.setActive(true)
+      if let input = session.availableInputs?.first(where: { $0.uid == options.inputUid }) {
+        try session.setPreferredInput(input)
+      }
+      if options.call {
+        try engine.inputNode.setVoiceProcessingEnabled(true)
+        playbackNodes = CallPlaybackNodes(engine: engine)
+      }
+      try listenLocked()
+      if let playbackNodes {
+        CallPlaybackHost.setActive(playbackNodes)
+      }
 
-    let center = NotificationCenter.default
-    observers = [
-      center.addObserver(
-        forName: AVAudioSession.interruptionNotification, object: session, queue: .main
-      ) { [weak self] notification in
-        guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-          let type = AVAudioSession.InterruptionType(rawValue: raw)
-        else { return }
-        self?.setInterrupted(type == .began)
-      },
-      // Plugging in a headset stops the engine and can change the microphone's format.
-      center.addObserver(
-        forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-      ) { [weak self] _ in self?.resume() },
-    ]
+      let center = NotificationCenter.default
+      observers = [
+        center.addObserver(
+          forName: AVAudioSession.interruptionNotification, object: session, queue: nil
+        ) { [weak self] notification in
+          guard let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            let type = AVAudioSession.InterruptionType(rawValue: raw)
+          else { return }
+          self?.queue.async { self?.setInterruptedLocked(type == .began) }
+        },
+        // Plugging in a headset stops the engine and can change the microphone's format.
+        center.addObserver(
+          forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in self?.queue.async { self?.resumeLocked() } },
+      ]
+    }
   }
 
   func close() {
+    queue.sync { closeLocked() }
+  }
+
+  /** Only a call keeps its microphone open while paused: that is what keeps the app running. */
+  func setPaused(_ paused: Bool) {
+    queue.async { [weak self] in
+      guard let self, !self.call, !self.closed, paused != self.paused else { return }
+      self.paused = paused
+      if paused { self.engine.pause() } else { self.resumeLocked() }
+    }
+  }
+
+  private func closeLocked() {
+    guard !closed else { return }
     closed = true
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
@@ -233,43 +255,46 @@ private final class LiveCapture: @unchecked Sendable {
     try? session.setActive(false, options: .notifyOthersOnDeactivation)
   }
 
-  /** Only a call keeps its microphone open while paused: that is what keeps the app running. */
-  func setPaused(_ paused: Bool) {
-    guard !call, !closed, paused != self.paused else { return }
-    self.paused = paused
-    if paused { engine.pause() } else { resume() }
-  }
-
-  private func setInterrupted(_ interrupted: Bool) {
+  private func setInterruptedLocked(_ interrupted: Bool) {
+    guard !closed else { return }
     self.interrupted = interrupted
-    resume()
-    if !closed { onInterrupted(interrupted) }
-  }
-
-  private func resume() {
-    guard !closed, !paused, !interrupted else { return }
-    do {
-      try AVAudioSession.sharedInstance().setActive(true)
-      try listen()
-      playbackNodes?.notifyEngineRestarted()
-    } catch {
-      onEnded()
+    resumeLocked()
+    if !closed {
+      let notify = onInterrupted
+      DispatchQueue.main.async { notify(interrupted) }
     }
   }
 
-  private func listen() throws {
+  private func resumeLocked() {
+    guard !closed, !paused, !interrupted else { return }
+    do {
+      try AVAudioSession.sharedInstance().setActive(true)
+      try listenLocked()
+      playbackNodes?.notifyEngineRestarted()
+    } catch {
+      closeLocked()
+      let notifyEnded = onEnded
+      DispatchQueue.main.async { notifyEnded() }
+    }
+  }
+
+  private func listenLocked() throws {
     playbackNodes?.connect()
     let input = engine.inputNode
     input.removeTap(onBus: 0)
     // Voice processing would drop stereo Bluetooth headphones to call quality, and they make no echo.
-    if !input.isVoiceProcessingEnabled,
-      !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: {
+    let wantVoiceProcessing =
+      call
+      || !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: {
         $0.portType == .bluetoothA2DP
       })
-    {
-      try input.setVoiceProcessingEnabled(true)
-      input.voiceProcessingOtherAudioDuckingConfiguration = .init(
-        enableAdvancedDucking: false, duckingLevel: .min)
+    if input.isVoiceProcessingEnabled != wantVoiceProcessing {
+      if engine.isRunning { engine.stop() }
+      try input.setVoiceProcessingEnabled(wantVoiceProcessing)
+      if wantVoiceProcessing {
+        input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+          enableAdvancedDucking: false, duckingLevel: .min)
+      }
     }
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0,

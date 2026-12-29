@@ -16,10 +16,10 @@ export declare class T3SpeechPlayer extends HybridObject {
 
   /** Settles once the audio at `url` can start. */
   loadUrl(url: string, rate: number): Promise<void>;
-  /** Uses the device's voice for `language`, a BCP 47 tag. */
-  loadText(text: string, language: string, rate: number): Promise<void>;
-  /** Settles when the speech ends or stops. */
-  play(): Promise<void>;
+  /** Uses `voice` (platform voice id or name) or the device's voice for `language`, a BCP 47 tag. */
+  loadText(text: string, language: string, voice: string, rate: number): Promise<void>;
+  /** Settles when the speech ends or stops. `onPlayingState` reports audible playback vs buffering/paused. */
+  play(onPlayingState: (playing: boolean) => void): Promise<void>;
   pause(): void;
   setRate(rate: number): void;
   progress(): SpeechProgress;
