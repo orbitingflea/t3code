@@ -1,11 +1,16 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastHistoryPoint } from "@t3tools/contracts/fork/quotaForecast";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { interpolateTimelineAt } from "./quotaForecastChart.ts";
+import { interpolateTimelineAt, layoutForecastChart } from "./quotaForecastChart.ts";
 import {
   buildForecastSeries,
   buildGlobalResetOverlay,
+  collectHistoryWeights,
+  extractLiveForecastAccounts,
   FIVE_HOUR_DURATION_MS,
   formatRelativeDuration,
   SEVEN_DAY_DURATION_MS,
@@ -465,5 +470,195 @@ describe("quotaForecastMath", () => {
       FIVE_HOUR_DURATION_MS,
     );
     expect(banked?.postResetPoints).toEqual([]);
+  });
+
+  it("keeps reported usage for expired windows until fresh data arrives", () => {
+    const presentations = new Map([
+      [
+        "env-1" as EnvironmentId,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              {
+                instanceId: "codex",
+                driver: "codex",
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated", type: "subscription", email: "codex@example.com" },
+                usageLimits: {
+                  checkedAt: toIso(NOW_MS - 2 * HOUR_MS),
+                  windows: [
+                    {
+                      id: "primary",
+                      label: "Session",
+                      kind: "session",
+                      usedPercent: 100,
+                      resetsAt: toIso(NOW_MS - 30 * 60_000),
+                    },
+                  ],
+                },
+              },
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]) as unknown as Parameters<typeof extractLiveForecastAccounts>[0];
+
+    const live = extractLiveForecastAccounts(presentations, "codex", "fiveHour", undefined, NOW_MS);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ usedFraction: 1, resetsAtMs: null });
+  });
+
+  it("weights historical readings with plan capacities when explicit weights are absent", () => {
+    const sources: UsageLimitSourceSnapshots = [
+      {
+        id: "hub" as UsageLimitSourceSnapshots[number]["id"],
+        label: "Hub",
+        kind: "pool",
+        checkedAt: toIso(NOW_MS),
+        accounts: [
+          {
+            id: "plus",
+            driver: ProviderDriverKind.make("codex"),
+            plan: "ChatGPT Plus Subscription",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [] },
+          },
+          {
+            id: "pro200",
+            driver: ProviderDriverKind.make("codex"),
+            plan: "ChatGPT Pro 200 Subscription",
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [] },
+          },
+        ],
+      },
+    ];
+
+    const weights = collectHistoryWeights(sources, "sevenDay");
+    expect(weights.get("hub:plus")).toBe(1);
+    expect(weights.get("hub:pro200")).toBe(20);
+  });
+
+  it("preserves the original session reset after a partial refill following weekly exhaustion", () => {
+    const weeklyResetMs = NOW_MS + 2 * HOUR_MS;
+    const sessionResetMs = NOW_MS + 4 * HOUR_MS;
+    const presentations = new Map([
+      [
+        "env-1" as EnvironmentId,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: {
+            providers: [
+              {
+                instanceId: "codex",
+                driver: "codex",
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated", type: "subscription", email: "codex@example.com" },
+                usageLimits: {
+                  checkedAt: toIso(NOW_MS),
+                  windows: [
+                    {
+                      id: "primary",
+                      label: "Session",
+                      kind: "session",
+                      usedPercent: 40,
+                      resetsAt: toIso(sessionResetMs),
+                    },
+                    {
+                      id: "secondary",
+                      label: "Weekly",
+                      kind: "weekly",
+                      usedPercent: 100,
+                      resetsAt: toIso(weeklyResetMs),
+                    },
+                  ],
+                },
+              },
+            ],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]) as unknown as Parameters<typeof extractLiveForecastAccounts>[0];
+
+    const live = extractLiveForecastAccounts(presentations, "codex", "fiveHour", undefined, NOW_MS);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({
+      usedFraction: 1,
+      resetsAtMs: weeklyResetMs,
+      nextResetRemaining: 0.6,
+      followingResetAtMs: sessionResetMs,
+    });
+
+    const series = buildForecastSeries({
+      provider: "codex",
+      windowKind: "fiveHour",
+      family: undefined,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      nowMs: NOW_MS,
+      lookbackMs: FIVE_HOUR_DURATION_MS,
+      horizonMs: 6 * HOUR_MS,
+      historyPoints: [],
+      historyWeights: new Map(),
+      liveAccounts: live,
+    });
+
+    const resetPoints = series.forecastPoints.filter((pt) => (pt.resetEvents?.length ?? 0) > 0);
+    expect(resetPoints.map((pt) => [pt.tsMs, pt.remaining])).toEqual([
+      [weeklyResetMs, 60],
+      [sessionResetMs, 100],
+    ]);
+  });
+
+  it("matches coincident tooltip refills by timestamp rather than chart pixel width", () => {
+    const dayMs = 24 * HOUR_MS;
+    const startMs = NOW_MS - 2 * dayMs;
+    const endMs = NOW_MS + 14 * dayMs;
+    const globalResetMs = NOW_MS + 3 * dayMs;
+    const nearbyRefillMs = globalResetMs + 20 * 60_000;
+    const series = {
+      historyPoints: [{ tsMs: startMs, remaining: 80, phase: "history" as const }],
+      forecastPoints: [
+        { tsMs: NOW_MS, remaining: 50, phase: "forecast" as const },
+        { tsMs: nearbyRefillMs, remaining: 40, phase: "forecast" as const },
+        {
+          tsMs: nearbyRefillMs,
+          remaining: 75,
+          phase: "forecast" as const,
+          resetEvents: [{ accountId: "a1", accountLabel: "Acct 1", gain: 35 }],
+        },
+        { tsMs: endMs, remaining: 60, phase: "forecast" as const },
+      ],
+      firstDepletionAtMs: null,
+      startMs,
+      nowMs: NOW_MS,
+      endMs,
+    };
+    const globalReset = {
+      provider: "codex" as const,
+      kind: "scheduled" as const,
+      predictedAtMs: globalResetMs,
+      resetType: "regular" as const,
+      trackerName: "codex-resets.com",
+      trackerUrl: "https://codex-resets.com/",
+      postResetPoints: [
+        { tsMs: globalResetMs, remaining: 42, phase: "forecast" as const },
+        { tsMs: globalResetMs, remaining: 100, phase: "forecast" as const },
+      ],
+    };
+
+    const narrow = layoutForecastChart(
+      series,
+      { left: 20, right: 300, top: 10, bottom: 140 },
+      100,
+      globalReset,
+    );
+    const readout = narrow.sampleAt(narrow.globalResetMarker!.x);
+    expect(readout?.globalReset?.predictedAtMs).toBe(globalResetMs);
+    expect(readout?.resetEvents).toEqual([]);
   });
 });

@@ -198,10 +198,11 @@ function sampleSeriesAt(
       globalResetMarker.overlay.postResetPoints[1]?.remaining ??
       globalResetMarker.overlay.postResetPoints[0]?.remaining ??
       null;
-    const coincidentEvents =
-      snappedStep && Math.abs(toX(snappedStep.tsMs) - globalResetMarker.x) < 1
-        ? (snappedStep.resetEvents ?? [])
-        : [];
+    const coincidentEvents = series.forecastPoints.flatMap((pt) =>
+      pt.resetEvents?.length && Math.abs(pt.tsMs - globalResetMarker.overlay.predictedAtMs) <= 1_000
+        ? pt.resetEvents
+        : [],
+    );
     return {
       x: globalResetMarker.x,
       y: afterRemaining !== null ? globalResetMarker.yAfterReset : globalResetMarker.yAtBase,
