@@ -150,7 +150,7 @@ function makeTestLayer(options?: {
           getByCommandId: options?.readReceipt ?? (() => Effect.succeedNone),
         }),
         threadLaunchLayer,
-        ServerConfig.layerTest("/tmp/t3-tree-test", "/tmp/t3-tree-test").pipe(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-tree-test-" }).pipe(
           Layer.provide(NodeServices.layer),
         ),
         DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),

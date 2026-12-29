@@ -16,6 +16,7 @@ import {
   TreeNodeId,
 } from "@t3tools/contracts/fork/treeChat";
 import { TREE_CHAT_DIRECT_TOOLS } from "@t3tools/provider-core/server/fork/directTools";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Context from "effect/Context";
@@ -42,7 +43,7 @@ import { KnownWorkspaces } from "../../workspace/KnownWorkspaces.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
-import { TREE_CHAT_PANEL_ENV } from "./treeChatCapability.ts";
+import { TREE_CHAT_PANEL_ENV, treeChatPanelCapabilities } from "./treeChatCapability.ts";
 import { treeChatThreadsOnly } from "./TreeChatMcpAccess.ts";
 import * as TreeChatService from "./TreeChatService.ts";
 import { ensureTreeChatSchema } from "./TreeChatStore.ts";
@@ -146,7 +147,7 @@ function makeToolkitLayer(
     Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
       getByCommandId: () => Effect.succeedNone,
     }),
-    ServerConfig.layerTest("/tmp/t3-tree-mcp-test", "/tmp/t3-tree-mcp-test").pipe(
+    ServerConfig.layerTest(project, { prefix: "t3-tree-mcp-test-" }).pipe(
       Layer.provide(NodeServices.layer),
     ),
     DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
@@ -173,41 +174,52 @@ function makeToolkitLayer(
   );
 }
 
-it.effect("hides all nine Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is off", () =>
-  withTreeChatEnv(
-    undefined,
-    Effect.gen(function* () {
-      const mcp = yield* McpServer.McpServer;
-      const expectedNames = new Set<string>(TREE_CHAT_DIRECT_TOOLS);
-      const treeTools = mcp.tools.filter(({ tool }) => expectedNames.has(tool.name));
-      expect(treeTools).toHaveLength(9);
-      for (const entry of treeTools) {
-        const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
-        expect(enabledWhen).toBe(treeChatThreadsOnly);
-        expect(
-          yield* Effect.sync(() =>
-            enabledWhen!({
-              protocolVersion: "2025-06-18",
-              capabilities: {},
-              clientInfo: { name: "test", version: "1.0.0" },
+it.effect(
+  "hides all nine Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_PANEL is explicitly off",
+  () =>
+    withTreeChatEnv(
+      "0",
+      Effect.gen(function* () {
+        const mcp = yield* McpServer.McpServer;
+        const expectedNames = new Set<string>(TREE_CHAT_DIRECT_TOOLS);
+        const treeTools = mcp.tools.filter(({ tool }) => expectedNames.has(tool.name));
+        expect(treeTools).toHaveLength(9);
+        for (const entry of treeTools) {
+          const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
+          expect(enabledWhen).toBe(treeChatThreadsOnly);
+          expect(
+            yield* Effect.sync(() =>
+              enabledWhen!({
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                clientInfo: { name: "test", version: "1.0.0" },
+              }),
+            ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope)),
+          ).toBe(false);
+        }
+        const exportTool = treeTools.find(({ tool }) => tool.name === TREE_CHAT_EXPORT_TOOL_NAME);
+        expect(exportTool).toBeDefined();
+        expect(Context.get(exportTool!.annotations, Tool.Readonly)).toBe(false);
+        expect(Context.get(exportTool!.annotations, Tool.Destructive)).toBe(true);
+        expect(Context.get(exportTool!.annotations, Tool.Idempotent)).toBe(false);
+
+        for (const disabledValue of ["0", "false", "no", "off", "n", " OFF "]) {
+          const capsOff = yield* treeChatPanelCapabilities().pipe(
+            Effect.provideService(HostProcess.Environment, {
+              [TREE_CHAT_PANEL_ENV]: disabledValue,
             }),
-          ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope)),
-        ).toBe(false);
-      }
-      const exportTool = treeTools.find(({ tool }) => tool.name === TREE_CHAT_EXPORT_TOOL_NAME);
-      expect(exportTool).toBeDefined();
-      expect(Context.get(exportTool!.annotations, Tool.Readonly)).toBe(false);
-      expect(Context.get(exportTool!.annotations, Tool.Destructive)).toBe(true);
-      expect(Context.get(exportTool!.annotations, Tool.Idempotent)).toBe(false);
-    }),
-  ).pipe(Effect.provide(makeToolkitLayer(false))),
+          );
+          expect(capsOff).toEqual({});
+        }
+      }),
+    ).pipe(Effect.provide(makeToolkitLayer(false))),
 );
 
 it.effect(
-  "enables tree_chat_reply and tree_chat_read when T3CODE_TREE_CHAT_PANEL=1 and supports multiple cards and neighborhood reads",
+  "enables Tree Chat by default when T3CODE_TREE_CHAT_PANEL is unset and supports multiple cards and neighborhood reads",
   () =>
     withTreeChatEnv(
-      "1",
+      undefined,
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
 
@@ -215,6 +227,10 @@ it.effect(
           Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope),
         );
         expect(enabled).toBe(true);
+        const capsDefault = yield* treeChatPanelCapabilities().pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+        );
+        expect(capsDefault).toEqual({ treeChatPanel: true });
 
         const call = (name: string, args: Record<string, unknown>) =>
           mcp
