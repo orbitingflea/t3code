@@ -46,6 +46,25 @@ describe("globalResetsSource", () => {
       announcedAt: "2026-12-29T00:58:05.000Z",
     });
 
+    const fallbackSource = parseTrackerStatus(
+      JSON.stringify({
+        data: {
+          scheduled_reset: {
+            scheduled_for: "2026-12-30T20:00:00.000Z",
+            source: { url: "http://insecure.example/status" },
+            tweet_url: "https://x.com/claude/status/42",
+          },
+        },
+      }),
+      {
+        provider: "claude",
+        trackerName: "Claude Code Resets",
+        trackerUrl: "https://claude-reset.com/",
+      },
+      NOW_MS,
+    );
+    expect(fallbackSource?.sourceUrl).toBe("https://x.com/claude/status/42");
+
     const unsafeSource = parseTrackerStatus(
       JSON.stringify({
         data: {
@@ -188,6 +207,65 @@ describe("globalResetsSource", () => {
       const second = yield* source.getGlobalResets({});
       expect(second.predictions).toHaveLength(1);
       expect(calls).toHaveLength(3);
+    }),
+  );
+
+  it.effect("drops elapsed cached predictions and preserves future ones when refresh fails", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      let failAll = false;
+      const mockClient = HttpClient.make((request) => {
+        if (failAll) {
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error("outage"),
+              }),
+            }),
+          );
+        }
+        if (request.url.includes("codex-resets.com")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: {
+                    scheduled_reset: {
+                      scheduled_for: "2026-12-29T01:32:00.000Z",
+                    },
+                  },
+                }),
+                { status: 200 },
+              ),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
+          ),
+        );
+      });
+
+      const source = yield* makeGlobalResetsSource.pipe(
+        Effect.provideService(HttpClient.HttpClient, mockClient),
+      );
+      const initial = yield* source.getGlobalResets({});
+      expect(initial.predictions).toHaveLength(1);
+
+      failAll = true;
+      yield* TestClock.adjust("30 seconds");
+      const forcedDuringOutage = yield* source.getGlobalResets({ force: true });
+      expect(forcedDuringOutage.predictions).toHaveLength(1);
+      expect(forcedDuringOutage.now).toBe((NOW_MS + 30_000) / 1000);
+
+      yield* TestClock.adjust("2 minutes");
+      const afterResetPassed = yield* source.getGlobalResets({});
+      expect(afterResetPassed.predictions).toHaveLength(0);
+      expect(afterResetPassed.now).toBe((NOW_MS + 150_000) / 1000);
     }),
   );
 });

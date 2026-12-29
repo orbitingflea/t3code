@@ -136,7 +136,8 @@ export function parseTrackerStatus(
   const predictedAt = parseFutureIso(scheduled.scheduled_for, nowMs);
   if (!predictedAt) return null;
 
-  const sourceUrl = sanitizeHttpsUrl(scheduled.source?.url ?? scheduled.tweet_url);
+  const sourceUrl =
+    sanitizeHttpsUrl(scheduled.source?.url) ?? sanitizeHttpsUrl(scheduled.tweet_url);
   const resetType = sanitizeResetType(scheduled.reset_type);
   const summary = sanitizeSummary(scheduled.text);
   const announcedAt = parseOptionalIso(scheduled.announced_at);
@@ -180,7 +181,22 @@ export function pickPreferredPredictions(
 
 interface CachedGlobalResets {
   readonly fetchedAtMs: number;
-  readonly result: GetQuotaGlobalResetsResult;
+  readonly predictions: ReadonlyArray<QuotaGlobalResetPrediction>;
+}
+
+type TrackerFetchOutcome =
+  | {
+      readonly ok: true;
+      readonly trackerUrl: string;
+      readonly prediction: QuotaGlobalResetPrediction | null;
+    }
+  | { readonly ok: false; readonly trackerUrl: string };
+
+function activePredictionsAt(
+  predictions: ReadonlyArray<QuotaGlobalResetPrediction>,
+  nowMs: number,
+): ReadonlyArray<QuotaGlobalResetPrediction> {
+  return predictions.filter((entry) => Date.parse(entry.predictedAt) > nowMs);
 }
 
 export const makeGlobalResetsSource = Effect.gen(function* () {
@@ -191,7 +207,7 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
   const fetchTracker = Effect.fn("GlobalResetsSource.fetchTracker")(function* (
     tracker: ResetTrackerEndpoint,
     nowMs: number,
-  ) {
+  ): Effect.fn.Return<TrackerFetchOutcome> {
     let bytes = 0;
     return yield* HttpClient.filterStatusOk(client)
       .execute(
@@ -210,7 +226,11 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
             }),
             Stream.decodeText(),
             Stream.mkString,
-            Effect.map((text) => parseTrackerStatus(text, tracker, nowMs)),
+            Effect.map((text): TrackerFetchOutcome => ({
+              ok: true,
+              trackerUrl: tracker.trackerUrl,
+              prediction: parseTrackerStatus(text, tracker, nowMs),
+            })),
           ),
         ),
         Effect.provideService(FetchHttpClient.RequestInit, {
@@ -218,7 +238,10 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
           credentials: "omit",
         }),
         Effect.timeout("5 seconds"),
-        Effect.orElseSucceed(() => null),
+        Effect.orElseSucceed((): TrackerFetchOutcome => ({
+          ok: false,
+          trackerUrl: tracker.trackerUrl,
+        })),
       );
   });
 
@@ -231,23 +254,34 @@ export const makeGlobalResetsSource = Effect.gen(function* () {
         const cached = yield* Ref.get(cacheRef);
         const maxAge = input.force ? FORCE_COOLDOWN_MS : CACHE_TTL_MS;
         if (cached !== null && nowMs - cached.fetchedAtMs < maxAge) {
-          return cached.result;
+          return {
+            now: nowMs / 1000,
+            predictions: activePredictionsAt(cached.predictions, nowMs),
+          };
         }
 
-        const raw = yield* Effect.forEach(
+        const outcomes = yield* Effect.forEach(
           RESET_TRACKERS,
           (tracker) => fetchTracker(tracker, nowMs),
           { concurrency: "unbounded" },
         );
-        const predictions = pickPreferredPredictions(
-          raw.filter((entry): entry is QuotaGlobalResetPrediction => entry !== null),
+        const previousByTracker = new Map(
+          activePredictionsAt(cached?.predictions ?? [], nowMs).map((entry) => [
+            entry.trackerUrl,
+            entry,
+          ]),
         );
-        const result: GetQuotaGlobalResetsResult = {
+        const candidates = outcomes
+          .map((outcome) =>
+            outcome.ok ? outcome.prediction : (previousByTracker.get(outcome.trackerUrl) ?? null),
+          )
+          .filter((entry): entry is QuotaGlobalResetPrediction => entry !== null);
+        const predictions = pickPreferredPredictions(candidates);
+        yield* Ref.set(cacheRef, { fetchedAtMs: nowMs, predictions });
+        return {
           now: nowMs / 1000,
           predictions,
         };
-        yield* Ref.set(cacheRef, { fetchedAtMs: nowMs, result });
-        return result;
       }),
     );
   });
