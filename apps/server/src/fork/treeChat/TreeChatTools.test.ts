@@ -203,10 +203,14 @@ it.effect(
         expect(Context.get(exportTool!.annotations, Tool.Destructive)).toBe(true);
         expect(Context.get(exportTool!.annotations, Tool.Idempotent)).toBe(false);
 
-        const capsOff = yield* treeChatPanelCapabilities().pipe(
-          Effect.provideService(HostProcess.Environment, { [TREE_CHAT_PANEL_ENV]: "false" }),
-        );
-        expect(capsOff).toEqual({});
+        for (const disabledValue of ["0", "false", "no", "off", "n", " OFF "]) {
+          const capsOff = yield* treeChatPanelCapabilities().pipe(
+            Effect.provideService(HostProcess.Environment, {
+              [TREE_CHAT_PANEL_ENV]: disabledValue,
+            }),
+          );
+          expect(capsOff).toEqual({});
+        }
       }),
     ).pipe(Effect.provide(makeToolkitLayer(false))),
 );
