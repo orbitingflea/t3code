@@ -11,6 +11,7 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { appendLiveVoiceHandoffNote } from "@t3tools/shared/fork/liveVoicePrompt";
 import {
   hasVoiceTranscripts,
   rewriteVoiceMessageForNonAudioModel,
@@ -219,7 +220,7 @@ export function historicalMessage(
             voiceTranscripts: item.voiceTranscripts!,
           }).text
         : item.text;
-      text = withMessageSenderNote(item, rendered);
+      text = appendLiveVoiceHandoffNote(withMessageSenderNote(item, rendered), item.context);
       break;
     }
     case "assistant_message":

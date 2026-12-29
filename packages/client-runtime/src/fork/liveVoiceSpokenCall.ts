@@ -53,7 +53,10 @@ export class LiveVoiceSpokenCall<Target> {
     NonNullable<LiveVoiceSpokenCallDeps<Target>["createSpokenPlayback"]>
   > | null = null;
   private bridge: SpokenCallBridge | null = null;
-  private activeUtteranceId: SpokenCallUtteranceId | null = null;
+  private activeUtterance: {
+    readonly id: SpokenCallUtteranceId;
+    reported: boolean;
+  } | null = null;
   private usesSystemVoice = false;
   private micGateTimer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
@@ -101,15 +104,19 @@ export class LiveVoiceSpokenCall<Target> {
           return;
         }
         this.deps.stopManualReadAloud?.();
-        this.activeUtteranceId = event.utteranceId;
+        if (this.activeUtterance !== null) this.interruptActive("superseded");
+        const utterance = { id: event.utteranceId, reported: false };
+        this.activeUtterance = utterance;
         void activePlayback.playUtterance(event.sentences).then((report) => {
-          if (this.activeUtteranceId === event.utteranceId) this.activeUtteranceId = null;
-          if (this.bridge === bridge)
+          if (this.activeUtterance === utterance) this.activeUtterance = null;
+          if (!utterance.reported && this.bridge === bridge) {
+            utterance.reported = true;
             bridge.reportPlayback({ utteranceId: event.utteranceId, ...report });
+          }
         });
       },
       onCancel: (event) => {
-        if (gen === this.generation && this.activeUtteranceId === event.utteranceId)
+        if (gen === this.generation && this.activeUtterance?.id === event.utteranceId)
           this.stop("superseded");
       },
     });
@@ -131,9 +138,8 @@ export class LiveVoiceSpokenCall<Target> {
   }
 
   stop(reason: SpokenCallInterruptReason = "manual_stop"): boolean {
-    if (this.status === "idle" && !this.micGated && this.activeUtteranceId === null) return false;
-    this.activeUtteranceId = null;
-    this.playback?.interrupt(reason);
+    if (this.status === "idle" && !this.micGated && this.activeUtterance === null) return false;
+    this.interruptActive(reason);
     this.status = "idle";
     this.usesSystemVoice = false;
     this.clearGateTimer();
@@ -179,23 +185,28 @@ export class LiveVoiceSpokenCall<Target> {
   dispose(): void {
     const hadStatus = this.status !== "idle";
     this.generation += 1;
-    const pendingId = this.activeUtteranceId;
-    this.activeUtteranceId = null;
-    const spokenSentenceCount = this.playback?.interrupt("hang_up");
-    if (pendingId !== null && spokenSentenceCount !== undefined) {
-      this.bridge?.reportPlayback({
-        utteranceId: pendingId,
-        outcome: "interrupted",
-        spokenSentenceCount,
-        interruptReason: "hang_up",
-      });
-    }
+    this.interruptActive("hang_up");
     this.playback?.dispose();
     this.playback = null;
     this.bridge?.dispose();
     this.bridge = null;
     this.resetState();
     if (hadStatus) this.host.onStateChange();
+  }
+
+  private interruptActive(reason: SpokenCallInterruptReason): void {
+    const pending = this.activeUtterance;
+    this.activeUtterance = null;
+    const spokenSentenceCount = this.playback?.interrupt(reason);
+    if (pending !== null && !pending.reported && spokenSentenceCount !== undefined) {
+      pending.reported = true;
+      this.bridge?.reportPlayback({
+        utteranceId: pending.id,
+        outcome: "interrupted",
+        spokenSentenceCount,
+        interruptReason: reason,
+      });
+    }
   }
 
   private resetState(): void {

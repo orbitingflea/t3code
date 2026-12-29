@@ -11,15 +11,30 @@ export function restoreInlineContextReference(
     (reference) => reference.contextId === contextId,
   );
   if (!removed) return prompt;
+  const existing = collectComposerContextReferences(prompt);
+  const canInsertAt = (at: number) =>
+    !existing.some((reference) => reference.start < at && at < reference.end);
   const lead = before.slice(0, removed.start);
   const tail = before.slice(before[removed.end] === " " ? removed.end + 1 : removed.end);
-  const hasLead = prompt.startsWith(lead);
+  const hasLead = prompt.startsWith(lead) && canInsertAt(lead.length);
   let offset = hasLead ? lead.length : prompt.length;
-  if (tail.trim() && prompt.endsWith(tail) && !(hasLead && lead.trim())) {
+  if (
+    tail.trim() &&
+    prompt.endsWith(tail) &&
+    !(hasLead && lead.trim()) &&
+    canInsertAt(prompt.length - tail.length)
+  ) {
     offset = prompt.length - tail.length;
   } else if (!tail && !hasLead) {
     const trimmedLead = lead.trimEnd();
-    if (prompt.startsWith(trimmedLead)) offset = trimmedLead.length;
+    if (
+      trimmedLead.length > 0 &&
+      prompt.startsWith(trimmedLead) &&
+      (trimmedLead.length === prompt.length || /\s/.test(prompt[trimmedLead.length]!)) &&
+      canInsertAt(trimmedLead.length)
+    ) {
+      offset = trimmedLead.length;
+    }
   }
   return insertInlineContextReference(prompt, offset, removed).prompt;
 }

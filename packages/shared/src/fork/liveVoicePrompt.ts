@@ -132,6 +132,36 @@ function escapeSelectedTextForPrompt(text: string): string {
     .replace(/\p{Sc}(?=[\w:-]*[A-Za-z])/gu, "$&\u200b");
 }
 
+function formatLiveVoiceHandoffNote(
+  context: OrchestrationMessageContext | undefined,
+): string | null {
+  const liveVoice = extractLiveVoiceContext(context);
+  if (
+    liveVoice === null ||
+    (liveVoice.chunkRole === undefined && liveVoice.utteranceId === undefined)
+  ) {
+    return null;
+  }
+  const part =
+    liveVoice.chunkRole === "preliminary"
+      ? "early part of spoken message"
+      : liveVoice.chunkRole === "final"
+        ? "final part of spoken message"
+        : "spoken message";
+  return liveVoice.utteranceId === undefined
+    ? `[Live voice: ${part}]`
+    : `[Live voice: ${part} ${liveVoice.utteranceId}]`;
+}
+
+export function appendLiveVoiceHandoffNote(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+): string {
+  const note = formatLiveVoiceHandoffNote(context);
+  if (note === null) return text;
+  return text.length === 0 ? note : `${text}\n${note}`;
+}
+
 export function appendLiveVoicePromptContext(
   text: string,
   context: OrchestrationMessageContext | undefined,

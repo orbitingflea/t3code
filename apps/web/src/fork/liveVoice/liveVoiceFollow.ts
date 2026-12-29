@@ -22,24 +22,43 @@ const shownComposers: ShownComposer[] = [];
 const shownListeners = new Set<() => void>();
 let nextComposerOrder = 0;
 let pendingFollowAll = false;
-const pendingFollowWindows = new Set<Window>();
+const pendingFollowWindows = new Map<Window, number>();
 
-function scheduleFollow(ownerWindow?: Window): void {
+function setComposerOrder(composer: ShownComposer, order: number): void {
+  const index = shownComposers.indexOf(composer);
+  if (index < 0 || (composer.order ?? 0) >= order) return;
+  shownComposers.splice(index, 1);
+  composer.order = order;
+  const insertAt = shownComposers.findIndex((other) => (other.order ?? 0) > order);
+  if (insertAt < 0) shownComposers.push(composer);
+  else shownComposers.splice(insertAt, 0, composer);
+}
+
+function scheduleFollow(ownerWindow?: Window, fallbackOrder?: number): void {
   const alreadyScheduled = pendingFollowAll || pendingFollowWindows.size > 0;
-  if (ownerWindow === undefined) pendingFollowAll = true;
-  else pendingFollowWindows.add(ownerWindow);
+  if (ownerWindow === undefined) {
+    pendingFollowAll = true;
+  } else {
+    const previous = pendingFollowWindows.get(ownerWindow) ?? 0;
+    pendingFollowWindows.set(ownerWindow, Math.max(previous, fallbackOrder ?? 0));
+  }
   if (alreadyScheduled) return;
   queueMicrotask(() => {
     const followAll = pendingFollowAll;
-    const windows = new Set(pendingFollowWindows);
+    const windows = new Map(pendingFollowWindows);
     pendingFollowAll = false;
     pendingFollowWindows.clear();
     if (!followAll && shownComposers.some((composer) => composer.isActive?.())) return;
     for (let index = shownComposers.length - 1; index >= 0; index -= 1) {
       const composer = shownComposers[index];
       if (!composer) continue;
-      if (!followAll && !windows.has(composer.ownerWindow ?? window)) continue;
-      if (composer.follow()) return;
+      const composerWindow = composer.ownerWindow ?? window;
+      if (!followAll && !windows.has(composerWindow)) continue;
+      if (composer.follow()) {
+        const fallback = windows.get(composerWindow);
+        if (!followAll && fallback !== undefined) setComposerOrder(composer, fallback);
+        return;
+      }
     }
   });
 }
@@ -110,7 +129,6 @@ export function useLiveVoiceFollow(input: {
     if (isActive()) return true;
     const target = available ? createLiveVoiceTarget(input.target) : null;
     if (target === null) return false;
-    if (key !== null) raise(key);
     void controller.retarget(target);
     return true;
   });
@@ -121,11 +139,12 @@ export function useLiveVoiceFollow(input: {
     if (composerRef.current?.key !== key || composerRef.current.ownerWindow !== ownerWindow) {
       composerRef.current = { key, ownerWindow, follow, isActive };
     }
-    const hide = showLiveVoiceComposer(composerRef.current);
+    const composer = composerRef.current;
+    const hide = showLiveVoiceComposer(composer);
     return () => {
       hide();
       if (isLiveVoiceActiveIn(controller.getSnapshot(), environmentId, threadId)) {
-        scheduleFollow(ownerWindow);
+        scheduleFollow(ownerWindow, composer.order);
       }
     };
   }, [controller, environmentId, follow, isActive, key, ownerWindow, threadId]);
