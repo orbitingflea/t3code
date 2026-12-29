@@ -8,6 +8,7 @@ import {
   scratchEnvironmentHasReadyProvider,
   selectNewChatEnvironment,
 } from "@t3tools/client-runtime/state/new-thread-project";
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
   EnvironmentProject,
@@ -91,11 +92,12 @@ export function newChatFallbackProject(input: {
 }): EnvironmentProject | null {
   const { environmentId, projects, threads, useLastProject } = input;
   if (environmentId === null) return null;
-  if (!useLastProject) return projects.length === 1 ? (projects[0] ?? null) : null;
+  const pickable = projects.filter(isPickableProjectMember);
+  if (!useLastProject) return pickable.length === 1 ? (pickable[0] ?? null) : null;
   const latest = threads
     .filter((thread) => thread.environmentId === environmentId && thread.archivedAt === null)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  return projects.find((project) => project.id === latest?.projectId) ?? projects[0] ?? null;
+  return pickable.find((project) => project.id === latest?.projectId) ?? pickable[0] ?? null;
 }
 
 interface NewChatSeed {
@@ -196,7 +198,10 @@ export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
     newChatFallbackProject({
       environmentId,
       projects: projects.filter(
-        (entry) => entry.environmentId === environmentId && !isScratchProject(entry, scratchRoot),
+        (entry) =>
+          entry.environmentId === environmentId &&
+          isPickableProjectMember(entry) &&
+          !isScratchProject(entry, scratchRoot),
       ),
       threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
       useLastProject: readPreferences().useLastProjectForNewThreads,

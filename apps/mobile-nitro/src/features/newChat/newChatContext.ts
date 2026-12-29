@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -18,6 +19,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import {
   defaultWorkspaceModeAtom,
+  hasNewChatContent,
   type NewChatDraft,
   projectSettingsOf,
 } from "../../state/newChat.ts";
@@ -118,18 +120,21 @@ export function useNewChatContext(draft: NewChatDraft) {
     (project) => project.environmentId === environmentId,
   );
   const projects = environmentAllProjects.filter(
-    (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
+    (project) =>
+      isPickableProjectMember(project) && !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const fallbackProject =
-    draft.contentEnvironmentId !== undefined
-      ? null
-      : newChatFallbackProject({
-          environmentId,
-          projects,
-          threads,
-          useLastProject,
-        });
+  const hasDeferredContent =
+    draft.contentEnvironmentId !== undefined &&
+    hasNewChatContent(draft.contentEnvironmentId, draft.threadId);
+  const fallbackProject = hasDeferredContent
+    ? null
+    : newChatFallbackProject({
+        environmentId,
+        projects,
+        threads,
+        useLastProject,
+      });
   const hasSavedProject = useAtomValue(
     composerDraftsAtom,
     (drafts) =>

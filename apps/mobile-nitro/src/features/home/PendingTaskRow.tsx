@@ -10,8 +10,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { openUnsentNewChat, type PendingTask } from "../../state/newChat.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
 import { environmentProjects } from "../../state/threads.ts";
@@ -75,7 +74,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
 
 export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
   if ("draft" in task) {
-    appAtomRegistry.set(newChatDraftAtom, task.draft);
+    openUnsentNewChat(task.draft);
     openNewChatWithDraft();
     return;
   }

@@ -121,7 +121,10 @@ export function selectNewChatProject(environmentId: EnvironmentId, projectId: Pr
     updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
     return;
   }
-  if (current.contentEnvironmentId !== undefined) {
+  if (
+    current.contentEnvironmentId !== undefined ||
+    (current.environmentId !== null && current.environmentId !== environmentId)
+  ) {
     retargetNewChatDraft({
       draft: current,
       toEnvironmentId: environmentId,
@@ -792,22 +795,45 @@ const NEW_CHAT_PICKER_ROUTE_NAMES = new Set([
   "NewChatRepositories",
 ]);
 
+/** Reopens an unsent draft, restoring persisted picks if live composer settings were cleared. */
+export function openUnsentNewChat(draft: NewChatDraft): void {
+  if (draft.environmentId !== null) {
+    const key = `${draft.environmentId}:${draft.threadId}`;
+    const picks = readComposerDraft(key).newChatPicks;
+    if (picks !== undefined) {
+      const { attachments: _, ...savedSettings } = picks;
+      const settingsAtom = composerSettingsAtom({
+        environmentId: draft.environmentId,
+        threadId: draft.threadId,
+      });
+      if (
+        Object.keys(appAtomRegistry.get(settingsAtom)).length === 0 &&
+        Object.keys(savedSettings).length > 0
+      ) {
+        appAtomRegistry.set(settingsAtom, savedSettings);
+      }
+    }
+  }
+  appAtomRegistry.set(newChatDraftAtom, draft);
+}
+
 /**
- * When New Chat pickers sit above `routeKey`, returns their count and topmost key so a background
- * send can pop them before replacing or leaving New Chat.
+ * When New Chat pickers sit immediately above `routeKey`, returns their count, topmost picker key,
+ * and whether they reach the top of the stack so a background send can remove them cleanly.
  */
 export function newChatPickerPopTarget(
   routes: ReadonlyArray<{ readonly key: string; readonly name: string }>,
   routeKey: string,
-): { readonly count: number; readonly topKey: string } | null {
+): { readonly count: number; readonly topKey: string; readonly coversTop: boolean } | null {
   const index = routes.findIndex((entry) => entry.key === routeKey);
   if (index < 0) return null;
   const above = routes.slice(index + 1);
-  const top = above.at(-1);
-  if (top === undefined || !above.every((entry) => NEW_CHAT_PICKER_ROUTE_NAMES.has(entry.name))) {
-    return null;
+  let count = 0;
+  while (count < above.length && NEW_CHAT_PICKER_ROUTE_NAMES.has(above[count]!.name)) {
+    count += 1;
   }
-  return { count: above.length, topKey: top.key };
+  if (count === 0) return null;
+  return { count, topKey: above[count - 1]!.key, coversTop: count === above.length };
 }
 
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */

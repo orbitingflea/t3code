@@ -359,9 +359,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const listAsUnsent = () => {
     if (persistedTarget === null) return;
     const key = `${persistedTarget.environmentId}:${persistedTarget.threadId}`;
-    const currentSettings = appAtomRegistry.get(composerSettingsAtom(persistedTarget));
+    const settingsAtom = composerSettingsAtom(persistedTarget);
+    const currentSettings = appAtomRegistry.get(settingsAtom);
+    const picks = Object.keys(currentSettings).length > 0 ? currentSettings : settings;
+    if (Object.keys(currentSettings).length === 0 && Object.keys(picks).length > 0) {
+      appAtomRegistry.set(settingsAtom, picks);
+    }
     setNewChatTarget(persistedTarget, {
-      ...(Object.keys(currentSettings).length > 0 ? currentSettings : settings),
+      ...picks,
       attachments: readDraftAttachments(key),
     });
   };
@@ -414,7 +419,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       if (!shown) {
         setSubmitting(false);
       } else if (result.queued || environmentId === null) {
-        if (navigation.isFocused() || pickersAbove !== null) {
+        if (navigation.isFocused() || pickersAbove?.coversTop === true) {
           if (pickersAbove !== null) {
             navigation.dispatch({
               ...StackActions.pop(pickersAbove.count),
