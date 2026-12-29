@@ -23,6 +23,7 @@ describe("extractTerminalLinks", () => {
     ["[docs](https://example.com/a?b=1#c) more", ["https://example.com/a?b=1#c"]],
     ["on http://[::1]:3000/", ["http://[::1]:3000/"]],
     ["https://example.com/a。次", ["https://example.com/a"]],
+    ["https://example.com/x（已合并）", ["https://example.com/x"]],
   ])("finds the URLs in %j", (line, urls) => {
     const links = extractTerminalLinks(line);
     expect(links.map((link) => link.text)).toEqual(urls);
@@ -42,6 +43,7 @@ describe("extractTerminalLinks", () => {
     ["(.)[id]/page.tsx:3:5", ["(.)[id]/page.tsx:3:5", "/page.tsx:3:5"]],
     ["routes/$id.tsx", ["routes/$id.tsx"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
+    ["dir/报告（含】符号）.md", ["dir/报告（含】符号）.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
   ])("finds the paths in %j", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);

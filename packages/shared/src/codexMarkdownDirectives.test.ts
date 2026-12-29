@@ -182,6 +182,9 @@ describe("native Markdown adapters", () => {
     expect(renderCodexInlineDirectivesAsMarkdown(`\uFEFFStart ${citationA}.\n\nNext.`)).toBe(
       `\uFEFFStart [a.ts](<src/a.ts#L4>).\n\nNext.`,
     );
+
+    const indentedBracketCode = `    # ${"[".repeat(256)} ${citationA}`;
+    expect(renderCodexInlineDirectivesAsMarkdown(indentedBracketCode)).toBe(indentedBracketCode);
   });
 
   it("splits artifact cards from surrounding native Markdown", () => {
