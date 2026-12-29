@@ -708,23 +708,33 @@ export function selectProviderLimitsQuery(input: {
   readonly providerId: QuotaForecastProvider;
   readonly preferences: QuotaForecastPreferences;
   readonly expanded: boolean;
+  readonly familyOverride?: string | undefined;
   readonly nowMs: number;
 }) {
-  const { presentations, providerId, preferences, expanded, nowMs } = input;
+  const { presentations, providerId, preferences, expanded, familyOverride, nowMs } = input;
   const provider =
     FORECAST_PROVIDERS.find((item) => item.id === providerId) ?? FORECAST_PROVIDERS[0]!;
-  const environmentId = poolEnvironment(presentations, provider.driver);
   const families = providerId === "agy" ? discoverAntigravityFamilies(presentations, []) : [];
+  const matchedOverride =
+    providerId === "agy" && familyOverride !== undefined
+      ? families.find((f) => f.key === familyOverride)?.key
+      : undefined;
+  const familyMissing =
+    providerId === "agy" && familyOverride !== undefined && matchedOverride === undefined;
+  const environmentId = familyMissing ? null : poolEnvironment(presentations, provider.driver);
   const family =
-    providerId !== "agy"
+    providerId !== "agy" || familyMissing
       ? undefined
-      : expanded
-        ? (families.find((f) => f.key === preferences.family)?.key ?? families[0]?.key)
-        : (families.find((f) => f.key === "gemini")?.key ?? families[0]?.key);
-  const hasWeekly =
-    extractLiveForecastAccounts(presentations, providerId, "sevenDay", family, nowMs).length > 0;
-  const hasFiveHour =
-    extractLiveForecastAccounts(presentations, providerId, "fiveHour", family, nowMs).length > 0;
+      : (matchedOverride ??
+        (expanded
+          ? (families.find((f) => f.key === preferences.family)?.key ?? families[0]?.key)
+          : (families.find((f) => f.key === "gemini")?.key ?? families[0]?.key)));
+  const hasWeekly = familyMissing
+    ? false
+    : extractLiveForecastAccounts(presentations, providerId, "sevenDay", family, nowMs).length > 0;
+  const hasFiveHour = familyMissing
+    ? false
+    : extractLiveForecastAccounts(presentations, providerId, "fiveHour", family, nowMs).length > 0;
   const savedHorizon = preferences.providerHorizons[providerId];
   const preferred = expanded && savedHorizon ? HORIZON_BY_LABEL[savedHorizon] : SEVEN_DAY_HORIZON;
   const horizon =
@@ -738,6 +748,7 @@ export function selectProviderLimitsQuery(input: {
     environmentId,
     families,
     family,
+    familyMissing,
     hasWeekly,
     hasFiveHour,
     horizon,
@@ -753,6 +764,7 @@ export function buildProviderLimitsPanelView(input: {
   readonly providerId: QuotaForecastProvider;
   readonly preferences: QuotaForecastPreferences;
   readonly expanded: boolean;
+  readonly familyOverride?: string | undefined;
   readonly history: GetQuotaForecastHistoryResult | null;
   readonly historyError: string | null;
   readonly globalResets?: ReadonlyArray<QuotaGlobalResetPrediction>;
@@ -763,6 +775,7 @@ export function buildProviderLimitsPanelView(input: {
     providerId,
     preferences,
     expanded,
+    familyOverride,
     history,
     historyError,
     globalResets = [],
@@ -773,11 +786,46 @@ export function buildProviderLimitsPanelView(input: {
     environmentId,
     families,
     family,
+    familyMissing,
     hasWeekly,
     hasFiveHour,
     horizon,
     historyInput,
-  } = selectProviderLimitsQuery({ presentations, providerId, preferences, expanded, nowMs });
+  } = selectProviderLimitsQuery({
+    presentations,
+    providerId,
+    preferences,
+    expanded,
+    familyOverride,
+    nowMs,
+  });
+  if (familyMissing) {
+    return {
+      providerId,
+      label: provider.label,
+      environmentId: null,
+      historyInput,
+      horizon,
+      horizons: HORIZON_OPTIONS.filter((item) => item.windowKind === horizon.windowKind),
+      windowLabel: horizon.windowKind === "sevenDay" ? "Weekly" : "5-hour",
+      otherWindowHorizon: (horizon.windowKind === "sevenDay"
+        ? FIVE_HOUR_HORIZON
+        : SEVEN_DAY_HORIZON
+      ).label,
+      canSwitchWindow: false,
+      families,
+      family: undefined,
+      familyLabel: null,
+      waitingForHistory: false,
+      remainingPct: null,
+      takeaway: null,
+      takeawayTone: "muted",
+      nextResetText: null,
+      drainSummary: null,
+      secondaryAlert: null,
+      view: null,
+    };
+  }
   const prebuilt = buildPoolForecastSeries({
     presentations,
     provider,

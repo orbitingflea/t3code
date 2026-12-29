@@ -9,7 +9,7 @@ import { useId, useLayoutEffect, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 import { ensureLocalApi } from "../../localApi";
 
-const GLOBAL_RESET_COLOR = "light-dark(#7c3aed,#c084fc)";
+export const GLOBAL_RESET_COLOR = "light-dark(#7c3aed,#c084fc)";
 const MIN_PAD_LEFT = 42;
 const PAD_RIGHT = 14;
 const PAD_TOP = 24;
@@ -20,15 +20,17 @@ export function QuotaForecastChart({
   view,
   color,
   compact = false,
+  mini = false,
 }: {
   readonly view: QuotaForecastView;
   readonly color: string;
   readonly compact?: boolean;
+  readonly mini?: boolean;
 }) {
   const { series, yTicks, reserve, globalReset } = view;
   const gradientPrefix = useId().replace(/:/g, "");
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(640);
+  const [width, setWidth] = useState(mini ? 220 : 640);
   const [activeX, setActiveX] = useState<number | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures chart container width for crisp pixel-aligned SVG typography via ResizeObserver
@@ -42,14 +44,18 @@ export function QuotaForecastChart({
     return observeResize(container, measure);
   }, [container]);
 
-  const height = compact ? (width < 480 ? 168 : 192) : width < 480 ? 224 : 264;
-  const plotLeft = Math.max(
-    MIN_PAD_LEFT,
-    12 + Y_LABEL_CHAR_WIDTH * Math.max(...yTicks.map((tick) => tick.label.length)),
-  );
-  const plotRight = Math.max(plotLeft + 80, width - PAD_RIGHT);
-  const plotTop = PAD_TOP;
-  const plotBottom = height - PAD_BOTTOM;
+  const height = mini ? 54 : compact ? (width < 480 ? 168 : 192) : width < 480 ? 224 : 264;
+  const plotLeft = mini
+    ? 4
+    : Math.max(
+        MIN_PAD_LEFT,
+        12 + Y_LABEL_CHAR_WIDTH * Math.max(...yTicks.map((tick) => tick.label.length)),
+      );
+  const plotRight = mini
+    ? Math.max(plotLeft + 40, width - 4)
+    : Math.max(plotLeft + 80, width - PAD_RIGHT);
+  const plotTop = mini ? 6 : PAD_TOP;
+  const plotBottom = mini ? height - 6 : height - PAD_BOTTOM;
   const {
     nowX,
     toY,
@@ -68,35 +74,51 @@ export function QuotaForecastChart({
     yTicks.at(-1)!.value,
     globalReset,
   );
-  const hover = activeX === null ? null : sampleAt(activeX);
+  const hover = mini || activeX === null ? null : sampleAt(activeX);
   const tooltipLeft = hover
     ? Math.max(8, Math.min(width - 232, hover.x > width * 0.62 ? hover.x - 230 : hover.x + 12))
     : 0;
+  const strokeWidth = mini ? 1.75 : 2;
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div
         ref={setContainer}
         className="relative w-full min-w-0 select-none"
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") setActiveX(null);
-        }}
+        onPointerLeave={
+          mini
+            ? undefined
+            : (event) => {
+                if (event.pointerType === "mouse") setActiveX(null);
+              }
+        }
       >
         <svg
-          role="img"
-          aria-label={`${view.label} pooled quota history and sawtooth forecast`}
+          role={mini ? undefined : "img"}
+          aria-hidden={mini || undefined}
+          aria-label={mini ? undefined : `${view.label} pooled quota history and sawtooth forecast`}
           width={width}
           height={height}
           viewBox={`0 0 ${width} ${height}`}
-          className="block w-full touch-pan-y overflow-visible"
-          onPointerMove={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            setActiveX(event.clientX - rect.left);
-          }}
-          onPointerDown={(event) => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            setActiveX(event.clientX - rect.left);
-          }}
+          className={
+            mini ? "block w-full overflow-visible" : "block w-full touch-pan-y overflow-visible"
+          }
+          onPointerMove={
+            mini
+              ? undefined
+              : (event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setActiveX(event.clientX - rect.left);
+                }
+          }
+          onPointerDown={
+            mini
+              ? undefined
+              : (event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setActiveX(event.clientX - rect.left);
+                }
+          }
         >
           <defs>
             <linearGradient id={`${gradientPrefix}-hist`} x1="0" y1="0" x2="0" y2="1">
@@ -109,66 +131,80 @@ export function QuotaForecastChart({
             </linearGradient>
           </defs>
 
-          {yTicks.map(({ value, label }) => {
-            const y = toY(value);
-            return (
-              <g key={value}>
-                <line
-                  x1={plotLeft}
-                  y1={y}
-                  x2={plotRight}
-                  y2={y}
-                  stroke="var(--border)"
-                  strokeOpacity={value === 0 ? 0.9 : 0.45}
-                  strokeWidth={1}
-                />
-                <text
-                  x={plotLeft - 8}
-                  y={y + 4}
-                  textAnchor="end"
-                  fill="var(--muted-foreground)"
-                  fontSize="12"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
-                >
-                  {label}
-                </text>
-              </g>
-            );
-          })}
+          {mini ? (
+            <line
+              x1={plotLeft}
+              y1={plotBottom}
+              x2={plotRight}
+              y2={plotBottom}
+              stroke="var(--border)"
+              strokeOpacity={0.65}
+              strokeWidth={1}
+            />
+          ) : (
+            yTicks.map(({ value, label }) => {
+              const y = toY(value);
+              return (
+                <g key={value}>
+                  <line
+                    x1={plotLeft}
+                    y1={y}
+                    x2={plotRight}
+                    y2={y}
+                    stroke="var(--border)"
+                    strokeOpacity={value === 0 ? 0.9 : 0.45}
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={plotLeft - 8}
+                    y={y + 4}
+                    textAnchor="end"
+                    fill="var(--muted-foreground)"
+                    fontSize="12"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {label}
+                  </text>
+                </g>
+              );
+            })
+          )}
 
-          {xTicks.map(({ tsMs, x, label }) => {
-            const isNowTick = label === "Now";
-            return (
-              <text
-                key={tsMs}
-                x={x}
-                y={height - 6}
-                textAnchor={x - plotLeft < 24 ? "start" : plotRight - x < 24 ? "end" : "middle"}
-                fill={isNowTick ? "var(--foreground)" : "var(--muted-foreground)"}
-                fontWeight={isNowTick ? 500 : 400}
-                fontSize="12"
-                style={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {label}
-              </text>
-            );
-          })}
+          {mini
+            ? null
+            : xTicks.map(({ tsMs, x, label }) => {
+                const isNowTick = label === "Now";
+                return (
+                  <text
+                    key={tsMs}
+                    x={x}
+                    y={height - 6}
+                    textAnchor={x - plotLeft < 24 ? "start" : plotRight - x < 24 ? "end" : "middle"}
+                    fill={isNowTick ? "var(--foreground)" : "var(--muted-foreground)"}
+                    fontWeight={isNowTick ? 500 : 400}
+                    fontSize="12"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {label}
+                  </text>
+                );
+              })}
 
           <line
             x1={nowX}
-            y1={plotTop - 4}
+            y1={mini ? plotTop : plotTop - 4}
             x2={nowX}
             y2={plotBottom}
             stroke="var(--muted-foreground)"
             strokeOpacity={0.5}
-            strokeDasharray="3 3"
+            strokeDasharray={mini ? "2 2" : "3 3"}
             strokeWidth={1}
           />
 
           {historyArea ? <path d={historyArea} fill={`url(#${gradientPrefix}-hist)`} /> : null}
           {forecastArea ? <path d={forecastArea} fill={`url(#${gradientPrefix}-proj)`} /> : null}
 
-          {reserve ? (
+          {!mini && reserve ? (
             <>
               <line
                 x1={plotLeft}
@@ -195,7 +231,7 @@ export function QuotaForecastChart({
               d={historyLine}
               fill="none"
               stroke={color}
-              strokeWidth={2}
+              strokeWidth={strokeWidth}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -206,8 +242,8 @@ export function QuotaForecastChart({
               d={forecastLine}
               fill="none"
               stroke={color}
-              strokeWidth={2}
-              strokeDasharray="6 4"
+              strokeWidth={strokeWidth}
+              strokeDasharray={mini ? "4 3" : "6 4"}
               strokeLinejoin="miter"
             />
           ) : null}
@@ -222,11 +258,11 @@ export function QuotaForecastChart({
                   y2={globalResetMarker.yAtBase}
                   stroke={GLOBAL_RESET_COLOR}
                   strokeOpacity={0.9}
-                  strokeDasharray="4 3"
-                  strokeWidth={1.75}
+                  strokeDasharray={mini ? "3 2" : "4 3"}
+                  strokeWidth={mini ? 1.5 : 1.75}
                 />
               ) : null}
-              {!globalResetMarker.crowdsNow ? (
+              {!mini && !globalResetMarker.crowdsNow ? (
                 <text
                   x={globalResetMarker.x}
                   y={12}
@@ -243,42 +279,44 @@ export function QuotaForecastChart({
                   d={globalResetMarker.postResetLine}
                   fill="none"
                   stroke={GLOBAL_RESET_COLOR}
-                  strokeWidth={2}
-                  strokeDasharray="5 3"
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={mini ? "4 2" : "5 3"}
                   strokeLinejoin="miter"
                 />
               ) : null}
               <circle
                 cx={globalResetMarker.x}
                 cy={globalResetMarker.yAfterReset}
-                r={3.5}
+                r={mini ? 2.5 : 3.5}
                 fill="var(--background)"
                 stroke={GLOBAL_RESET_COLOR}
-                strokeWidth={2}
+                strokeWidth={mini ? 1.5 : 2}
               />
             </g>
           ) : null}
 
-          {resetMarkers.map(({ x, y }) => (
-            <circle
-              key={`${x}-${y}`}
-              cx={x}
-              cy={y}
-              r={3.2}
-              fill="var(--background)"
-              stroke={color}
-              strokeWidth={1.8}
-            />
-          ))}
+          {mini
+            ? null
+            : resetMarkers.map(({ x, y }) => (
+                <circle
+                  key={`${x}-${y}`}
+                  cx={x}
+                  cy={y}
+                  r={3.2}
+                  fill="var(--background)"
+                  stroke={color}
+                  strokeWidth={1.8}
+                />
+              ))}
 
           {depletion ? (
             <circle
               cx={depletion.x}
               cy={depletion.y}
-              r={4}
+              r={mini ? 3 : 4}
               fill="var(--background)"
               stroke="var(--destructive)"
-              strokeWidth={2}
+              strokeWidth={mini ? 1.75 : 2}
             />
           ) : null}
 
@@ -380,67 +418,69 @@ export function QuotaForecastChart({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 ps-10 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <svg width="16" height="4" aria-hidden>
-            <line x1="0" y1="2" x2="16" y2="2" stroke={color} strokeWidth="2" />
-          </svg>
-          History
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <svg width="16" height="4" aria-hidden>
-            <line
-              x1="0"
-              y1="2"
-              x2="16"
-              y2="2"
-              stroke={color}
-              strokeWidth="2"
-              strokeDasharray="4 3"
-            />
-          </svg>
-          Forecast
-        </span>
-        {globalReset ? (
-          <span className="inline-flex flex-wrap items-center gap-1.5">
+      {mini ? null : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 ps-10 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <svg width="16" height="4" aria-hidden>
+              <line x1="0" y1="2" x2="16" y2="2" stroke={color} strokeWidth="2" />
+            </svg>
+            History
+          </span>
+          <span className="inline-flex items-center gap-1.5">
             <svg width="16" height="4" aria-hidden>
               <line
                 x1="0"
                 y1="2"
                 x2="16"
                 y2="2"
-                stroke={GLOBAL_RESET_COLOR}
+                stroke={color}
                 strokeWidth="2"
-                strokeDasharray="4 2"
+                strokeDasharray="4 3"
               />
             </svg>
-            <span style={{ color: GLOBAL_RESET_COLOR }} className="font-medium tabular-nums">
-              Official reset {formatForecastTime(globalReset.predictedAtMs)}
-            </span>
-            {globalReset.sourceUrl ? (
+            Forecast
+          </span>
+          {globalReset ? (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <svg width="16" height="4" aria-hidden>
+                <line
+                  x1="0"
+                  y1="2"
+                  x2="16"
+                  y2="2"
+                  stroke={GLOBAL_RESET_COLOR}
+                  strokeWidth="2"
+                  strokeDasharray="4 2"
+                />
+              </svg>
+              <span style={{ color: GLOBAL_RESET_COLOR }} className="font-medium tabular-nums">
+                Official reset {formatForecastTime(globalReset.predictedAtMs)}
+              </span>
+              {globalReset.sourceUrl ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void ensureLocalApi().shell.openExternal(globalReset.sourceUrl!);
+                  }}
+                  className="inline-flex items-center gap-0.5 text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground"
+                >
+                  Source
+                  <ExternalLinkIcon aria-hidden className="size-3" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
-                  void ensureLocalApi().shell.openExternal(globalReset.sourceUrl!);
+                  void ensureLocalApi().shell.openExternal(globalReset.trackerUrl);
                 }}
-                className="inline-flex items-center gap-0.5 text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground"
+                className="text-muted-foreground hover:text-foreground"
               >
-                Source
-                <ExternalLinkIcon aria-hidden className="size-3" />
+                via {globalReset.trackerName}
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                void ensureLocalApi().shell.openExternal(globalReset.trackerUrl);
-              }}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              via {globalReset.trackerName}
-            </button>
-          </span>
-        ) : null}
-      </div>
+            </span>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

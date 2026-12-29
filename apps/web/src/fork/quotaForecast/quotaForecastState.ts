@@ -5,6 +5,8 @@ import {
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
+import { useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentIdsKey } from "../../state/environmentAtomList";
@@ -74,4 +76,82 @@ export function useQuotaGlobalResets(
       if (authorizedEnvId !== null) triggerRefresh(authorizedEnvId);
     },
   };
+}
+
+interface UsageLimitProviderFocusState {
+  readonly scrollTarget: QuotaForecastProvider | null;
+  readonly expandTarget: QuotaForecastProvider | null;
+  readonly expandOwnerVisitId: number | null;
+  readonly highlightTarget: QuotaForecastProvider | null;
+}
+
+let focusState: UsageLimitProviderFocusState = {
+  scrollTarget: null,
+  expandTarget: null,
+  expandOwnerVisitId: null,
+  highlightTarget: null,
+};
+let nextFocusVisitId = 1;
+let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+const focusListeners = new Set<() => void>();
+
+function notifyFocusListeners() {
+  for (const listener of focusListeners) listener();
+}
+
+export function allocateUsageLimitFocusVisitId(): number {
+  const id = nextFocusVisitId;
+  nextFocusVisitId += 1;
+  return id;
+}
+
+export function requestUsageLimitProviderFocus(
+  providerId: QuotaForecastProvider,
+  options?: { readonly expand?: boolean },
+) {
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer);
+    highlightTimer = null;
+  }
+  focusState = {
+    scrollTarget: providerId,
+    expandTarget: options?.expand ? providerId : null,
+    expandOwnerVisitId: null,
+    highlightTarget: null,
+  };
+  notifyFocusListeners();
+}
+
+export function consumeUsageLimitProviderScroll(
+  providerId: QuotaForecastProvider,
+  visitId: number,
+) {
+  if (focusState.scrollTarget !== providerId) return;
+  if (highlightTimer !== null) clearTimeout(highlightTimer);
+  focusState = {
+    scrollTarget: null,
+    expandTarget: focusState.expandTarget === providerId ? providerId : null,
+    expandOwnerVisitId: focusState.expandTarget === providerId ? visitId : null,
+    highlightTarget: providerId,
+  };
+  notifyFocusListeners();
+  highlightTimer = setTimeout(() => {
+    highlightTimer = null;
+    if (focusState.highlightTarget !== null) {
+      focusState = { ...focusState, highlightTarget: null };
+      notifyFocusListeners();
+    }
+  }, 1600);
+}
+
+export function useUsageLimitProviderFocus() {
+  return useSyncExternalStore(
+    (listener) => {
+      focusListeners.add(listener);
+      return () => {
+        focusListeners.delete(listener);
+      };
+    },
+    () => focusState,
+  );
 }

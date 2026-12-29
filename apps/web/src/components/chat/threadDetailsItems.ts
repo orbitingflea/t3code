@@ -1,7 +1,11 @@
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { arrayMove } from "@dnd-kit/sortable";
 import { msg } from "gt-react";
-import { applyForkThreadDetailsDefaults } from "../../fork/threadDetails/defaultVisibility";
+import {
+  applyForkThreadDetailsDefaults,
+  FORK_THREAD_DETAILS_TRAILING_BLOCKS,
+  FORK_THREAD_DETAILS_TRAILING_ITEMS,
+} from "../../fork/threadDetails/defaultVisibility";
 import {
   FORK_THREAD_DETAILS_BLOCKS,
   FORK_THREAD_DETAILS_ITEMS,
@@ -42,6 +46,7 @@ export const THREAD_DETAILS_ITEMS = applyForkThreadDetailsDefaults([
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
     defaultVisible: false,
   },
+  ...FORK_THREAD_DETAILS_TRAILING_ITEMS,
 ] as const);
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
@@ -120,6 +125,7 @@ export const THREAD_DETAILS_BLOCKS = [
     group: null,
     label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
   },
+  ...FORK_THREAD_DETAILS_TRAILING_BLOCKS,
 ] as const;
 
 export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];

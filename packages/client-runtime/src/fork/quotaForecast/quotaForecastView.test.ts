@@ -548,4 +548,50 @@ describe("selectQuotaForecast", () => {
     expect(errored.view).toBeNull();
     expect(errored.error).toBe("BigQuery timeout");
   });
+
+  it("keeps explicit Antigravity family overrides exact across Gemini, Carbon, Argon, and 3p", () => {
+    const envId = EnvironmentId.make("env-1");
+    const agyPresentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("antigravity", [
+            {
+              id: "gemini-argon-weekly",
+              kind: "weekly",
+              label: "Gemini Argon · Weekly",
+              usedPercent: 20,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    const exactArgon = buildProviderLimitsPanelView({
+      presentations: agyPresentations,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      familyOverride: "gemini-argon",
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(exactArgon.family).toBe("gemini-argon");
+    expect(exactArgon.remainingPct).toBe(80);
+
+    const missingGemini = buildProviderLimitsPanelView({
+      presentations: agyPresentations,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      familyOverride: "gemini",
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(missingGemini.view).toBeNull();
+    expect(missingGemini.remainingPct).toBeNull();
+    expect(missingGemini.environmentId).toBeNull();
+  });
 });
