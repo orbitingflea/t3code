@@ -132,6 +132,8 @@ describe("live voice grader", () => {
     expect(grade(namesExpect, ["The login handler decides that."])).not.toEqual([]);
     expect(grade(namesExpect, ["Let me check the login handler."])).not.toEqual([]);
     expect(grade(namesExpect, ["Let me check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Sure! Let me check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Okay.  Let me check the login file."])).not.toEqual([]);
     expect(grade(namesExpect, ["Let me check login.ts."])).not.toEqual([]);
     expect(
       grade(namesExpect, ["Let me look in the login code to see where that's decided."]),

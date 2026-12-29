@@ -90,7 +90,7 @@ const REQUEST = "Maintainer request for spoken calls";
 
 /** Matches `pattern` inside a sentence that is not a look-up announcement. */
 const answerSentence = (pattern: string) =>
-  String.raw`(?:^|[!?\n]|\.\s+)\s*(?!(?:(?:sure|okay|alright|hang on|hold on|one sec(?:ond)?)[, ]+)?(?:let me|i(?:'ll| will)|i(?:'m| am) going to|going to)\s+(?:check|look|see|find|take a look)\b)(?:[^.!?\n]|\.(?!\s|$))*(?:${pattern})`;
+  String.raw`(?:^|[!?\n]|\.\s+)\s*(?=\S)(?!(?:(?:sure|okay|alright|hang on|hold on|one sec(?:ond)?)[, ]+)?(?:let me|i(?:'ll| will)|i(?:'m| am) going to|going to)\s+(?:check|look|see|find|take a look)\b)(?:[^.!?\n]|\.(?!\s|$))*(?:${pattern})`;
 
 export const cases: ReadonlyArray<Case> = [
   {
