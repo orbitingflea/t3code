@@ -23,6 +23,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { useUiStateStore } from "../../uiStateStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
@@ -173,6 +174,7 @@ function setup() {
   resources.projects = [];
   resources.projectListeners.clear();
   resources.links.clear();
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [] });
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");
@@ -765,4 +767,60 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     envMode: "worktree",
     branch: "origin/release/next",
   });
+});
+
+it("excludes filtered-out machines from initial automatic routing, rebalance, and send refresh", async () => {
+  const { a, b, draftId, input, store } = setup();
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [a] });
+  store.setProjectDraftThreadId(scopeProjectRef(b, ProjectId.make("project")), draftId, {
+    loadBalancedEnvironmentId: null,
+  });
+  resources.refreshSelection.mockImplementation(async (ids) => ids[0] ?? null);
+
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        loadBalancingSettings: { loadBalancingWeights: { [a]: 100, [b]: 50 } },
+      }}
+    />,
+  );
+
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  await expect
+    .poll(() => store.getDraftSession(draftId))
+    .toMatchObject({ environmentId: b, loadBalancedEnvironmentId: b });
+
+  await screen.rerender(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        loadBalancingSettings: { loadBalancingWeights: { [a]: 100, [b]: 50 } },
+      }}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(resources.refreshSelection).toHaveBeenCalledWith([b]));
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
+});
+
+it("rebalances an auto-selected draft off a machine once the machine filter excludes it", async () => {
+  const { a, b, draftId, input, store } = setup();
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [a] });
+  await using screen = await render(
+    <Harness
+      input={{
+        ...input,
+        draftThread: store.getDraftSession(draftId),
+        loadBalancingSettings: { loadBalancingWeights: { [a]: 100, [b]: 50 } },
+      }}
+    />,
+  );
+
+  await expect.element(screen.getByText(b)).toBeInTheDocument();
+  await expect
+    .poll(() => store.getDraftSession(draftId))
+    .toMatchObject({ environmentId: b, loadBalancedEnvironmentId: b });
 });

@@ -30,6 +30,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
+import { useUiStateStore } from "../../uiStateStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
@@ -125,6 +126,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     projectGroupingSettings,
     sendInFlightRef,
   } = input;
+  const sidebarExcludedEnvironmentIds = useUiStateStore(
+    (store) => store.sidebarExcludedEnvironmentIds,
+  );
+  const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
@@ -142,10 +147,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     (!balancedId ||
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
-        environmentById.get(balancedId)?.connection.phase !== "connected"));
+        (environmentById.get(balancedId)?.connection.phase !== "connected" ||
+          excludedEnvironmentIds.has(balancedId))));
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
+          if (excludedEnvironmentIds.has(candidate.environmentId)) return false;
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
@@ -491,6 +498,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       logicalProjectEnvironments
         .filter(
           ({ environmentId }) =>
+            !excludedEnvironmentIds.has(environmentId) &&
             environmentById.get(environmentId)?.connection.phase === "connected",
         )
         .map(({ environmentId }) => environmentId),
