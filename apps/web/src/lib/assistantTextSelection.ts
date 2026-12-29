@@ -95,7 +95,6 @@ function readAssistantText(
 ) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
-  const chipStarts = new Set<number>();
   let length = 0;
   let separator = false;
 
@@ -110,10 +109,6 @@ function readAssistantText(
     length += text.length;
   };
 
-  const markChipStart = () => {
-    chipStarts.add(separator && length > 0 ? length + 1 : length);
-  };
-
   const visit = (node: Node) => {
     if (node.nodeType === 3) {
       const text = node as Text;
@@ -123,12 +118,7 @@ function readAssistantText(
     if (node.nodeType !== 1) return;
     const element = node as Element;
     if (element.matches(EXCLUDED_SELECTOR)) return;
-    if (element.matches("[data-file-link-prefix]")) {
-      markChipStart();
-      if (options?.excludeFileLinkPrefix) return;
-    } else if (element.matches("a[data-markdown-copy]")) {
-      markChipStart();
-    }
+    if (options?.excludeFileLinkPrefix && element.matches("[data-file-link-prefix]")) return;
     const block = element.matches(BLOCK_SELECTOR);
     if (block || element.tagName === "BR") separator = true;
     if (element.matches("[data-markdown-math]")) {
@@ -140,97 +130,7 @@ function readAssistantText(
   };
 
   visit(root);
-  return { text: parts.join(""), chunks, chipStarts };
-}
-
-function normalizeWithChipStarts(text: string, rawChipStarts: ReadonlySet<number>) {
-  let normalized = "";
-  const chipStarts = new Set<number>();
-  for (const match of text.matchAll(/\s+|\S+/g)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    const isSpace = /\s/.test(match[0][0]!);
-    if (isSpace) {
-      if (rawChipStarts.has(start)) chipStarts.add(normalized.length);
-      normalized += " ";
-    } else {
-      for (let index = start; index < end; index += 1) {
-        if (rawChipStarts.has(index)) chipStarts.add(normalized.length + (index - start));
-      }
-      normalized += match[0];
-    }
-  }
-  if (rawChipStarts.has(text.length)) chipStarts.add(normalized.length);
-  return { normalized, chipStarts };
-}
-
-function findCitationWithOptionalChipPrefixes(
-  plainText: string,
-  rawChipStarts: ReadonlySet<number>,
-  selector: AssistantTextSelector,
-): { start: number; end: number; matchedContext: true } | null {
-  const quote = selector.text.replace(/\s+/g, " ");
-  if (quote.trim().length === 0) return null;
-  const prefix = selector.prefix.replace(/\s+/g, " ");
-  const suffix = selector.suffix.replace(/\s+/g, " ");
-  const windowText = `${prefix}${quote}${suffix}`;
-  const quoteStart = prefix.length;
-  const quoteEnd = quoteStart + quote.length;
-  const { normalized, chipStarts } = normalizeWithChipStarts(plainText, rawChipStarts);
-
-  const matchFrom = (
-    p: number,
-    w: number,
-    matchStart: number,
-    matchEnd: number,
-    skippedChars: number,
-  ): { start: number; end: number; skippedChars: number } | null => {
-    while (w < windowText.length) {
-      if (w === quoteStart && matchStart < 0) matchStart = p;
-      if (w === quoteEnd && matchEnd < 0) matchEnd = p;
-      if (chipStarts.has(p)) {
-        for (
-          let slash = windowText.indexOf("/", w);
-          slash !== -1;
-          slash = windowText.indexOf("/", slash + 1)
-        ) {
-          const nextW = slash + 1;
-          if (nextW < windowText.length && normalized[p] !== windowText[nextW]) continue;
-          const nextStart =
-            matchStart < 0 && w <= quoteStart && nextW >= quoteStart ? p : matchStart;
-          const nextEnd = matchEnd < 0 && w < quoteEnd && nextW >= quoteEnd ? p : matchEnd;
-          const skipped = matchFrom(p, nextW, nextStart, nextEnd, skippedChars + (nextW - w));
-          if (skipped !== null) return skipped;
-        }
-      }
-      if (p >= normalized.length || normalized[p] !== windowText[w]) return null;
-      p += 1;
-      w += 1;
-    }
-    if (w === quoteEnd && matchEnd < 0) matchEnd = p;
-    return matchStart >= 0 && matchEnd > matchStart
-      ? { start: matchStart, end: matchEnd, skippedChars }
-      : null;
-  };
-
-  let best: { start: number; end: number; skippedChars: number } | null = null;
-  let tied = false;
-  const firstChar = windowText[0];
-  for (let p0 = 0; p0 <= normalized.length; p0 += 1) {
-    if (normalized[p0] !== firstChar && !chipStarts.has(p0)) continue;
-    const hit = matchFrom(p0, 0, -1, -1, 0);
-    if (hit === null) continue;
-    if (best === null || hit.skippedChars < best.skippedChars) {
-      best = hit;
-      tied = false;
-    } else if (
-      hit.skippedChars === best.skippedChars &&
-      (hit.start !== best.start || hit.end !== best.end)
-    ) {
-      tied = true;
-    }
-  }
-  return best === null || tied ? null : { start: best.start, end: best.end, matchedContext: true };
+  return { text: parts.join(""), chunks };
 }
 
 function excludedAncestor(node: Node): Element | null {
@@ -358,17 +258,9 @@ export function resolveAssistantCitationRange(
   let stream = readAssistantText(root);
   let match = findAssistantCitationTextMatch(stream.text, selector);
 
-  if ((!match || !match.matchedContext) && stream.chipStarts.size > 0) {
+  if ((!match || !match.matchedContext) && root.querySelector("[data-file-link-prefix]") !== null) {
     const plainStream = readAssistantText(root, { excludeFileLinkPrefix: true });
-    let plainMatch = findAssistantCitationTextMatch(plainStream.text, selector);
-    if (!plainMatch || !plainMatch.matchedContext) {
-      const chipMatch = findCitationWithOptionalChipPrefixes(
-        plainStream.text,
-        plainStream.chipStarts,
-        selector,
-      );
-      if (chipMatch !== null) plainMatch = chipMatch;
-    }
+    const plainMatch = findAssistantCitationTextMatch(plainStream.text, selector);
     if (plainMatch && (plainMatch.matchedContext || !match)) {
       stream = plainStream;
       match = plainMatch;
