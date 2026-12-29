@@ -4,6 +4,7 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -60,6 +61,39 @@ describe("async attachment references", () => {
     expect(collectComposerContextReferences(draft.prompt).map((ref) => ref.contextId)).toEqual(
       draft.files.map((entry) => fileContextReference(entry).contextId),
     );
+  });
+
+  it("counts existing queued-message attachments toward the attachment limit", () => {
+    const store = useComposerDraftStore.getState();
+    const target = DraftId.make("queued-edit-limit");
+    store.setPrompt(target, "queued edit");
+    const blockedAddition = beginAttachmentAddition();
+    onTestFinished(() => endAttachmentAddition(blockedAddition));
+    expect(
+      attachStoredVoiceRecording({
+        target,
+        wav: encodeSpeechWav(Float32Array.of(0.5)),
+        addition: blockedAddition,
+        fileStagingLimit: 1024,
+        pendingImports: new Map(),
+        existingAttachmentCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+      }),
+    ).toBe(false);
+    expect(store.getComposerDraft(target)?.files ?? []).toEqual([]);
+
+    const allowedAddition = beginAttachmentAddition();
+    onTestFinished(() => endAttachmentAddition(allowedAddition));
+    expect(
+      attachStoredVoiceRecording({
+        target,
+        wav: encodeSpeechWav(Float32Array.of(0.5)),
+        addition: allowedAddition,
+        fileStagingLimit: 1024,
+        pendingImports: new Map(),
+        existingAttachmentCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+      }),
+    ).toBe(true);
+    expect(store.getComposerDraft(target)?.files).toHaveLength(1);
   });
 
   it("keeps a deferred image in its original draft after a thread switch", async () => {

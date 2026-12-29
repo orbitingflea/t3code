@@ -714,6 +714,7 @@ describe("RightPanelSplitView", () => {
     const target = center(tabC);
     pointer(tabA, "pointerdown", start);
     pointer(document, "pointermove", { x: start.x + 12, y: start.y });
+    pointer(document, "pointermove", { x: start.x + 20, y: start.y });
     await vi.waitFor(() => {
       expect(document.querySelector("[data-right-panel-drag-shield]")).not.toBeNull();
     });

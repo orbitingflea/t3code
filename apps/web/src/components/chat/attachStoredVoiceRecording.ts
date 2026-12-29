@@ -18,6 +18,7 @@ export function attachStoredVoiceRecording(input: {
   readonly addition: AttachmentAddition;
   readonly fileStagingLimit: number | null;
   readonly pendingImports: ReadonlyMap<string, number>;
+  readonly existingAttachmentCount?: number;
 }): boolean {
   const target = resolveLiveComposerDraftTarget(input.target);
   if (target === null) return false;
@@ -27,6 +28,7 @@ export function attachStoredVoiceRecording(input: {
   const key = composerTargetKey(target);
   const draft = store.getComposerDraft(target);
   const reserved =
+    (input.existingAttachmentCount ?? 0) +
     (draft?.images.length ?? 0) +
     (draft?.files.length ?? 0) +
     countPreparingComposerImages(key) +

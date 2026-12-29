@@ -308,7 +308,7 @@ export function holdTimelineReaderLine({
     }
     const moved = movedSinceRefresh;
     movedSinceRefresh = false;
-    // Skip re-probing while scrolling keeps moving; acquire on the first quiet frame before MOVING_MS elapses.
+    // Skip re-probing while scrolling keeps moving; acquire on scrollend or the first quiet frame before MOVING_MS elapses.
     if (moved && !force && isMoving() && scrollOwner() === "reader" && state.kind === "none") {
       return scheduleRefresh();
     }
@@ -440,9 +440,19 @@ export function holdTimelineReaderLine({
       scheduleRefresh();
     }
   };
+  const handleScrollEnd = () => {
+    if (ownScrollQuiet !== null) {
+      endOwnScroll();
+      return;
+    }
+    if (state.kind === "none" && scrollOwner() === "reader" && !selectionDrag.isDragging()) {
+      movedSinceRefresh = false;
+      runRefresh();
+    }
+  };
   // Registered after the viewport's own listener, so it sees a write's hold before this releases it.
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
-  scrollNode.addEventListener("scrollend", endOwnScroll, { passive: true });
+  scrollNode.addEventListener("scrollend", handleScrollEnd, { passive: true });
   const unsubscribe = viewport.subscribe((navigation) => {
     // A press on content moves nothing, and may open a panel that narrows the chat this turn.
     if (navigation.source === "pointer" && !navigation.onScrollbar) return;
@@ -469,7 +479,7 @@ export function holdTimelineReaderLine({
       observedRow = null;
       unsubscribe();
       scrollNode.removeEventListener("scroll", handleScroll);
-      scrollNode.removeEventListener("scrollend", endOwnScroll);
+      scrollNode.removeEventListener("scrollend", handleScrollEnd);
       state = { kind: "none" };
     },
   };

@@ -922,10 +922,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
   const committedComposerDraftTargetRef = useRef(composerDraftTarget);
+  const editingQueuedAttachmentCountsRef = useRef(new Map<string, number>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed draft target to refs read by async handlers
   useLayoutEffect(() => {
     composerDraftTargetKeyRef.current = composerDraftTargetKey;
     committedComposerDraftTargetRef.current = composerDraftTarget;
+    if (editingQueuedAttachments !== null) {
+      editingQueuedAttachmentCountsRef.current.set(
+        composerDraftTargetKey,
+        editingQueuedAttachments.length,
+      );
+    }
   });
   const questionAttachmentTarget =
     pendingUserInputs[0] && activePendingProgress?.activeQuestion
@@ -2676,6 +2683,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
               }),
               pendingImports: pendingThreadImportsRef.current,
+              existingAttachmentCount:
+                editingQueuedAttachmentCountsRef.current.get(composerDraftTargetKey) ?? 0,
             });
             if (!attached) throw new Error(gt`Could not finish voice recording.`);
           },
