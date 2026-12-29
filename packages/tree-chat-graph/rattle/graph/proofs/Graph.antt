@@ -31,6 +31,13 @@ count_true_set_true (false ∷ xs) zero _ = omega
 count_true_set_true (true ∷ xs) zero found = absurd (grind_qf only (found))
 count_true_set_true (b ∷ xs) (suc i) found = grind (count_true_set_true xs i found)
 
+pub count_true_all_false : (xs : List Bool)
+    → ((i : ℕ) → i < length xs → get_elem? xs i ≡ Some false)
+    → count_true xs ≡ 0
+count_true_all_false [] _ = refl
+count_true_all_false (false ∷ xs) hf = grind (count_true_all_false xs (λ i lt. hf (suc i) (omega lt)))
+count_true_all_false (true ∷ xs) hf = absurd (grind_qf only (hf 0 omega))
+
 -- Any element in `xs ++ [ y ]` is either in `xs` or equal to `y`.
 pub has_append_one : (x y : ℕ) (xs : List ℕ) → has x (xs ++ [ y ]) ≡ (has x xs || eqb y x)
 has_append_one x y [] = grind

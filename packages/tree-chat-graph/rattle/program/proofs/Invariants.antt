@@ -1,0 +1,71 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.graph.specs use AdjMatches, ScratchReady
+from Rattle.program.crate.given use
+    collect_surviving_edges-given,
+    handle_edit-given,
+    plan_delete_core-given,
+    splice_deleted_parent-given
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub handle_edit {𝓁} : handle_edit-given {𝓁, _}
+handle_edit = record {
+  loop-u = λ _. ⊤;
+  loop-p = λ now. ScratchReady now.n now.scratch;
+  loop-p-2 = λ _. ⊤;
+  loop-p-3 = λ _. ⊤;
+}
+
+abbrev pub collect_surviving_edges {𝓁} : collect_surviving_edges-given {𝓁, _}
+collect_surviving_edges = record {
+  loop-u = λ _. ⊤;
+  loop-p = λ _. ⊤;
+  loop-kept_existing = λ _. ⊤;
+  loop-pass = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch.old;
+  loop-u-2 = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch.old;
+  loop-p-2 = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch.old;
+}
+
+abbrev pub splice_deleted_parent {𝓁} : splice_deleted_parent-given {𝓁, _}
+splice_deleted_parent = record {
+  loop-stack = λ now.
+    AdjMatches now.n now.raw_graph.old.edges now.raw_graph.old.out_adj
+      × AdjMatches now.n now.vis_graph.old.edges now.vis_graph.old.out_adj
+      × ScratchReady now.n now.scratch.old;
+  loop-idx = λ _. ⊤;
+}
+
+abbrev pub plan_delete_core {𝓁} : plan_delete_core-given {𝓁, _}
+plan_delete_core = record {
+  loop-u = λ _. ⊤;
+  loop-u-2 = λ _. ⊤;
+  loop-u-3 = λ _. ⊤;
+  loop-ordinary_spliced = λ _. ⊤;
+  loop-u-then-not-cascade = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch;
+  loop-p = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch;
+  loop-u-4 = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch;
+  loop-p-2 = λ now.
+    AdjMatches now.n now.raw_graph.edges now.raw_graph.out_adj
+      × AdjMatches now.n now.vis_graph.edges now.vis_graph.out_adj
+      × ScratchReady now.n now.scratch;
+  loop-u-5 = λ _. ⊤;
+}

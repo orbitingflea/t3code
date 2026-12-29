@@ -11,6 +11,7 @@ from Rattle.graph.crate.needs use
     build_in_adj-loop-e-preserved-goal,
     build_out_adj-loop-e-preserved-goal,
     check_topo_ranks-returns-clause-acyclic-goal,
+    clear_scratch-returns-clause-ready-goal,
     collect_exclusive_subtree-in_bounds-value-4-goal,
     collect_exclusive_subtree-loop-qi-init-goal,
     collect_exclusive_subtree-loop-qi-smaller-goal,
@@ -26,12 +27,12 @@ from Rattle.graph.crate.needs use
     compute_deleted-returns-clause-cascade_exclusive-goal,
     compute_deleted-returns-clause-cascade_hidden-goal,
     is_reachable-returns-then-target-n-clause-miss-goal,
-    reachable_from-in_bounds-value-4-goal,
-    reachable_from-loop-qi-init-goal,
-    reachable_from-loop-qi-smaller-goal,
-    reachable_from-loop-v-preserved-goal,
-    reachable_from-returns-clause-complete-goal,
-    reachable_from-returns-then-start-n-clause-complete-goal,
+    mark_reachable-in_bounds-value-4-goal,
+    mark_reachable-loop-qi-init-goal,
+    mark_reachable-loop-qi-smaller-goal,
+    mark_reachable-loop-v-preserved-goal,
+    mark_reachable-returns-clause-complete-goal,
+    push_edge-returns-clause-matches-goal,
     try_add_parent-returns-clause-raw_acyclic-goal,
     try_add_parent-returns-clause-vis_acyclic-goal
 from Rattle.graph.crate.proofs.Graph use
@@ -39,12 +40,14 @@ from Rattle.graph.crate.proofs.Graph use
     all_parents_marked_at,
     at_append_last,
     closed_complete,
+    count_true_all_false,
     count_true_le_len,
     count_true_push_false,
     count_true_set_true,
     get_elem_has,
     has_any_parent_witness,
     has_append_one,
+    has_edge_append_one,
     has_edge_bounds,
     has_edge_has_any_parent,
     has_index,
@@ -159,83 +162,112 @@ check_topo_ranks-returns-clause-acyclic known _ =
     (λ u v he ru rv hru hrv.
       known.loop-e.invariant u v he (grind (known.next.ensures.value, known.in-None.is)) ru rv hru hrv)
 
-pub reachable_from-returns-then-start-n-clause-complete {𝓁} : reachable_from-returns-then-start-n-clause-complete-goal {𝓁}
-reachable_from-returns-then-start-n-clause-complete known v p =
-  absurd (omega (known.if-start-n.is, path_source_lt p))
+pub push_edge-returns-clause-matches {𝓁} : push_edge-returns-clause-matches-goal {𝓁}
+push_edge-returns-clause-matches known =
+  let eq_adj : known.args.graph.new.out_adj ≡ set known.args.graph.old.out_adj known.args.from known.borrow-push-2.new =
+    grind (known.end-graph, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let eq_edges : known.args.graph.new.edges ≡ known.args.graph.old.edges ++ [ record { from = known.args.from; to = known.args.to } ] =
+    grind (known.end-graph, known.push.ensures.value) in
+  (grind (eq_adj, known.requires.2.0),
+   (λ u v u_lt xs hxs.
+     let cases : (u ≡ known.args.from) ⊎ (u ≢ known.args.from) = omega in
+     elim cases [
+       inl eq_u ↦
+         let eq_xs : xs ≡ known.element-value.value ++ [ known.args.to ] =
+           grind (eq_adj, eq_u, known.requires.0, known.requires.2.0, hxs, known.push-2.ensures.value, at_set_same) in
+         let old_eq = known.requires.2.1 u v u_lt known.element-value.value
+           (grind (eq_u, known.deref_mut.ensures.before, known.element-value.is)) in
+         grind (eq_xs, eq_edges, eq_u, known.requires.0, known.requires.1,
+           has_append_one v known.args.to known.element-value.value,
+           has_edge_append_one known.args.n known.args.graph.old.edges (record { from = known.args.from; to = known.args.to }) u v,
+           old_eq)
+     | inr ne_u ↦
+         let old_xs : get_elem? known.args.graph.old.out_adj u ≡ Some xs =
+           grind (eq_adj, ne_u, hxs, at_set_other) in
+         let old_eq = known.requires.2.1 u v u_lt xs old_xs in
+         grind (eq_edges, ne_u,
+           has_edge_append_one known.args.n known.args.graph.old.edges (record { from = known.args.from; to = known.args.to }) u v,
+           old_eq)
+     ]))
 
-pub reachable_from-loop-qi-init {𝓁} : reachable_from-loop-qi-init-goal {𝓁}
-reachable_from-loop-qi-init known =
-  let eq_r : known.borrow-deref_mut.new ≡ set known.vec_false-reached.result known.args.start true =
+pub mark_reachable-loop-qi-init {𝓁} : mark_reachable-loop-qi-init-goal {𝓁}
+mark_reachable-loop-qi-init known =
+  let eq_r : known.borrow-deref_mut.new ≡ set known.args.scratch.old.reached known.args.start true =
     grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
   let eq_q : known.borrow-push.new ≡ [ known.args.start ] =
-    grind (known.push.ensures.value, known.new-queue.ensures.value) in
+    grind (known.push.ensures.value, known.requires.2.1) in
   let len_q : length known.borrow-push.new ≡ 1 = grind (eq_q, lengths) in
-  let was_false : get_elem? known.vec_false-reached.result known.args.start ≡ Some false =
-    known.vec_false-reached.ensures.all_false known.args.start known.if-start-n.is in
+  let was_false : get_elem? known.args.scratch.old.reached known.args.start ≡ Some false =
+    known.requires.2.0.1 known.args.start known.requires.0 in
+  let old_zero : count_true known.args.scratch.old.reached ≡ 0 =
+    count_true_all_false known.args.scratch.old.reached
+      (λ i lt. known.requires.2.0.1 i (omega (lt, known.requires.2.0.0))) in
   let cnt : count_true known.borrow-deref_mut.new ≡ 1 =
     subst (λ xs. count_true xs ≡ 1) (sym eq_r)
-      (count_true_set_true known.vec_false-reached.result known.args.start was_false
-        ∙ grind (known.vec_false-reached.ensures.zero)) in
+      (count_true_set_true known.args.scratch.old.reached known.args.start was_false
+        ∙ grind old_zero) in
   let only_start : (v : ℕ) → get_elem? known.borrow-deref_mut.new v ≡ Some true → v ≡ known.args.start =
     λ v hv.
       let cases : (v ≡ known.args.start) ⊎ (v ≢ known.args.start) = omega in
       elim cases [
         inl eq ↦ eq
       | inr ne ↦
-          let old_v : get_elem? known.vec_false-reached.result v ≡ Some true =
+          let old_v : get_elem? known.args.scratch.old.reached v ≡ Some true =
             grind (eq_r, ne, hv, at_set_other) in
           let v_lt : v < known.args.n =
-            omega (at_bound known.vec_false-reached.result v old_v, known.vec_false-reached.ensures.len) in
-          absurd (grind (old_v, known.vec_false-reached.ensures.all_false v v_lt))
+            omega (at_bound known.args.scratch.old.reached v old_v, known.requires.2.0.0) in
+          absurd (grind (old_v, known.requires.2.0.1 v v_lt))
       ] in
-  (grind (eq_r, known.vec_false-reached.ensures.len),
+  (grind (eq_r, known.requires.2.0.0),
    omega (len_q, cnt),
    omega,
-   grind (eq_r, known.vec_false-reached.ensures.len, known.if-start-n.is, at_set_same),
+   grind (eq_r, known.requires.2.0.0, known.requires.0, at_set_same),
    (λ v hv.
-     subst (Path known.args.n known.args.edges.now known.args.start) (sym (only_start v hv))
-       (here known.args.n known.args.edges.now known.args.start known.if-start-n.is)),
+     subst (Path known.args.n known.args.graph.now.edges known.args.start) (sym (only_start v hv))
+       (here known.args.n known.args.graph.now.edges known.args.start known.requires.0)),
    (λ v hv. grind (eq_q, only_start v hv)),
    (λ i i_lt x hx.
      let i0 : i ≡ 0 = omega (i_lt, len_q) in
      let eq_x : x ≡ known.args.start = grind (eq_q, i0, hx) in
-     (grind (eq_x, known.if-start-n.is),
-      grind (eq_r, eq_x, known.vec_false-reached.ensures.len, known.if-start-n.is, at_set_same))),
+     (grind (eq_x, known.requires.0),
+      grind (eq_r, eq_x, known.requires.2.0.0, known.requires.0, at_set_same))),
    (λ _ _ ip _. absurd (omega ip.1)))
 
-pub reachable_from-in_bounds-value-4 {𝓁} : reachable_from-in_bounds-value-4-goal {𝓁}
-reachable_from-in_bounds-value-4 known =
+pub mark_reachable-in_bounds-value-4 {𝓁} : mark_reachable-in_bounds-value-4-goal {𝓁}
+mark_reachable-in_bounds-value-4 known =
   let cur_v = known.in-Some.field-0.now in
-  let has_uv : HasEdge known.args.n known.args.edges.now known.element-value-2.value cur_v =
+  let has_uv : HasEdge known.args.n known.args.graph.now.edges known.element-value-2.value cur_v =
     known.loop-v.invariant.9 cur_v (grind (known.next.ensures.value, known.in-Some.is)) in
-  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.edges.now known.element-value-2.value cur_v has_uv).1 in
+  let v_lt : cur_v < known.args.n =
+    (has_edge_bounds known.args.n known.args.graph.now.edges known.element-value-2.value cur_v has_uv).1 in
   let len_eq : length known.deref-2.result.now ≡ known.args.n =
     grind (known.loop-v.invariant.0, known.deref-2.ensures.value) in
   omega (v_lt, len_eq)
 
-pub reachable_from-loop-v-preserved {𝓁} : reachable_from-loop-v-preserved-goal {𝓁}
-reachable_from-loop-v-preserved known =
+pub mark_reachable-loop-v-preserved {𝓁} : mark_reachable-loop-v-preserved-goal {𝓁}
+mark_reachable-loop-v-preserved known =
   let inv = known.loop-v.invariant in
   let cur_v = known.in-Some.field-0.now in
-  let has_uv : HasEdge known.args.n known.args.edges.now known.element-value-2.value cur_v =
+  let has_uv : HasEdge known.args.n known.args.graph.now.edges known.element-value-2.value cur_v =
     inv.9 cur_v (grind (known.next.ensures.value, known.in-Some.is)) in
-  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.edges.now known.element-value-2.value cur_v has_uv).1 in
-  let tail_sub : (x : ℕ) → has x known.borrow-next.new ≡ true → HasEdge known.args.n known.args.edges.now known.element-value-2.value x =
+  let v_lt : cur_v < known.args.n =
+    (has_edge_bounds known.args.n known.args.graph.now.edges known.element-value-2.value cur_v has_uv).1 in
+  let tail_sub : (x : ℕ) → has x known.borrow-next.new ≡ true → HasEdge known.args.n known.args.graph.now.edges known.element-value-2.value x =
     λ x hx. inv.9 x (grind (known.next.ensures.value, known.in-Some.is, hx)) in
   let u_reached = (inv.7 known.loop-qi.qi inv.2 known.element-value-2.value inv.3).1 in
   elim known.if-not-deref.branch [
     inl way ↦
-      let old_f : get_elem? known.loop-v.reached cur_v ≡ Some false =
+      let old_f : get_elem? known.loop-v.scratch-reached cur_v ≡ Some false =
         grind (known.deref-2.ensures.value, known.element-value-4.is, way.if-not-deref.is) in
-      let eq_r : known.if-not-deref.reached ≡ set known.loop-v.reached cur_v true =
-        grind (way.reached-is, way.deref_mut-then-not-deref.ensures.before, way.deref_mut-then-not-deref.ensures.after, way.end-value-2) in
-      let eq_q : known.if-not-deref.queue ≡ known.loop-v.queue ++ [ cur_v ] =
-        grind (way.queue-is, way.push-then-not-deref.ensures.value) in
-      let len_q : length known.if-not-deref.queue ≡ length known.loop-v.queue + 1 = grind (eq_q, lengths) in
-      let cnt : count_true known.if-not-deref.reached ≡ count_true known.loop-v.reached + 1 =
-        subst (λ xs. count_true xs ≡ count_true known.loop-v.reached + 1) (sym eq_r)
-          (count_true_set_true known.loop-v.reached cur_v old_f) in
-      let mono : (x : ℕ) → get_elem? known.loop-v.reached x ≡ Some true → get_elem? known.if-not-deref.reached x ≡ Some true =
+      let eq_r : known.if-not-deref.scratch-reached ≡ set known.loop-v.scratch-reached cur_v true =
+        grind (way.scratch-reached-is, way.deref_mut-then-not-deref.ensures.before, way.deref_mut-then-not-deref.ensures.after, way.end-value-2) in
+      let eq_q : known.if-not-deref.scratch-queue ≡ known.loop-v.scratch-queue ++ [ cur_v ] =
+        grind (way.scratch-queue-is, way.push-then-not-deref.ensures.value) in
+      let len_q : length known.if-not-deref.scratch-queue ≡ length known.loop-v.scratch-queue + 1 = grind (eq_q, lengths) in
+      let cnt : count_true known.if-not-deref.scratch-reached ≡ count_true known.loop-v.scratch-reached + 1 =
+        subst (λ xs. count_true xs ≡ count_true known.loop-v.scratch-reached + 1) (sym eq_r)
+          (count_true_set_true known.loop-v.scratch-reached cur_v old_f) in
+      let mono : (x : ℕ) → get_elem? known.loop-v.scratch-reached x ≡ Some true → get_elem? known.if-not-deref.scratch-reached x ≡ Some true =
         λ x hx.
           let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
           elim xc [
@@ -251,34 +283,34 @@ reachable_from-loop-v-preserved known =
          let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
          elim vc [
            inl eq ↦
-             let pu : Path known.args.n known.args.edges.now known.args.start known.element-value-2.value =
+             let pu : Path known.args.n known.args.graph.now.edges known.args.start known.element-value-2.value =
                inv.5 known.element-value-2.value u_reached in
-             subst (Path known.args.n known.args.edges.now known.args.start) (sym eq)
-               (step known.args.n known.args.edges.now known.args.start known.element-value-2.value cur_v pu has_uv)
+             subst (Path known.args.n known.args.graph.now.edges known.args.start) (sym eq)
+               (step known.args.n known.args.graph.now.edges known.args.start known.element-value-2.value cur_v pu has_uv)
          | inr ne ↦ inv.5 v (grind (eq_r, ne, hv, at_set_other))
          ]),
        (λ v hv.
          let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
          elim vc [
-           inl eq ↦ grind (eq_q, eq, has_append_one v cur_v known.loop-v.queue)
+           inl eq ↦ grind (eq_q, eq, has_append_one v cur_v known.loop-v.scratch-queue)
          | inr ne ↦
              let old = inv.6 v (grind (eq_r, ne, hv, at_set_other)) in
-             grind (eq_q, old, has_append_one v cur_v known.loop-v.queue)
+             grind (eq_q, old, has_append_one v cur_v known.loop-v.scratch-queue)
          ]),
        (λ i i_lt x hx.
-         let ic : (i < length known.loop-v.queue) ⊎ (i ≡ length known.loop-v.queue) =
+         let ic : (i < length known.loop-v.scratch-queue) ⊎ (i ≡ length known.loop-v.scratch-queue) =
            omega (i_lt, len_q) in
          elim ic [
            inl lt ↦
              let old = inv.7 i lt x (grind (eq_q, lt, hx, at_front)) in
              (old.0, mono x old.1)
          | inr eq_i ↦
-             let eq_x : x ≡ cur_v = grind (eq_q, eq_i, hx, at_append_last known.loop-v.queue cur_v) in
+             let eq_x : x ≡ cur_v = grind (eq_q, eq_i, hx, at_append_last known.loop-v.scratch-queue cur_v) in
              (grind (eq_x, v_lt), grind (eq_r, eq_x, inv.0, v_lt, at_set_same))
          ]),
        (λ x v ip he.
-         let ip_old : InPrefix known.loop-v.queue known.loop-qi.qi x =
-           in_prefix_append_rev known.loop-v.queue known.loop-qi.qi x cur_v (omega inv.2)
+         let ip_old : InPrefix known.loop-v.scratch-queue known.loop-qi.qi x =
+           in_prefix_append_rev known.loop-v.scratch-queue known.loop-qi.qi x cur_v (omega inv.2)
              (subst (λ q. InPrefix q known.loop-qi.qi x) eq_q ip) in
          mono v (inv.8 x v ip_old he)),
        tail_sub,
@@ -292,8 +324,8 @@ reachable_from-loop-v-preserved known =
              mono v (inv.10 v he not_iter)
          ]))
   | inr way ↦
-      let eq_r = way.reached-is in
-      let eq_q = way.queue-is in
+      let eq_r = way.scratch-reached-is in
+      let eq_q = way.scratch-queue-is in
       (grind (eq_r, inv.0),
        grind (eq_r, eq_q, inv.1),
        grind (eq_q, inv.2),
@@ -316,21 +348,40 @@ reachable_from-loop-v-preserved known =
          ]))
   ]
 
-pub reachable_from-loop-qi-smaller {𝓁} : reachable_from-loop-qi-smaller-goal {𝓁}
-reachable_from-loop-qi-smaller known =
+pub mark_reachable-loop-qi-smaller {𝓁} : mark_reachable-loop-qi-smaller-goal {𝓁}
+mark_reachable-loop-qi-smaller known =
   omega (known.loop-qi-test.is, known.len.ensures.value, known.loop-qi.invariant.1, known.loop-qi.invariant.0,
-    count_true_le_len known.loop-qi.reached, known.qi.is)
+    count_true_le_len known.loop-qi.scratch-reached, known.qi.is)
 
-pub reachable_from-returns-clause-complete {𝓁} : reachable_from-returns-clause-complete-goal {𝓁}
-reachable_from-returns-clause-complete known v p =
+pub mark_reachable-returns-clause-complete {𝓁} : mark_reachable-returns-clause-complete-goal {𝓁}
+mark_reachable-returns-clause-complete known v p =
   let inv = known.loop-qi.invariant in
-  closed_complete known.args.n known.args.edges.now known.args.start known.loop-qi.reached inv.3
-    (λ x y hx he.
-      let idx = has_index x known.loop-qi.queue (inv.5 x hx) in
-      let ip : InPrefix known.loop-qi.queue known.loop-qi.qi x =
-        (idx.0, omega (idx.1, known.loop-qi-test.is, known.len.ensures.value), idx.2) in
-      inv.7 x y ip he)
-    v p
+  grind (known.end-scratch,
+    closed_complete known.args.n known.args.graph.now.edges known.args.start known.loop-qi.scratch-reached inv.3
+      (λ x y hx he.
+        let idx = has_index x known.loop-qi.scratch-queue (inv.5 x hx) in
+        let ip : InPrefix known.loop-qi.scratch-queue known.loop-qi.qi x =
+          (idx.0, omega (idx.1, known.loop-qi-test.is, known.len.ensures.value), idx.2) in
+        inv.7 x y ip he)
+      v p)
+
+pub clear_scratch-returns-clause-ready {𝓁} : clear_scratch-returns-clause-ready-goal {𝓁}
+clear_scratch-returns-clause-ready known =
+  let inv = known.loop-i.invariant in
+  ((grind (known.end-scratch, inv.1),
+    (λ v v_lt.
+      let got = has_some known.loop-i.scratch-reached v (omega (v_lt, inv.1)) in
+      let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
+      elim split [
+        inl ht ↦
+          let vt : get_elem? known.loop-i.scratch-reached v ≡ Some true = grind (got.1, ht) in
+          let idx = has_index v known.args.scratch.old.queue (inv.3 v vt) in
+          let vf : get_elem? known.loop-i.scratch-reached v ≡ Some false =
+            inv.2 idx.0 (omega (idx.1, known.loop-i-test.is, known.len.ensures.value)) v idx.2 v_lt in
+          absurd (grind_qf only (vt, vf))
+      | inr hf ↦ grind (known.end-scratch, got.1, hf)
+      ])),
+   grind (known.end-scratch, known.clear.ensures.empties))
 
 pub is_reachable-returns-then-target-n-clause-miss {𝓁} : is_reachable-returns-then-target-n-clause-miss-goal {𝓁}
 is_reachable-returns-then-target-n-clause-miss known _ p =
@@ -345,12 +396,10 @@ try_add_parent-returns-clause-raw_acyclic known acyc =
     inl way ↦
       let valid = known.can_add_parent.ensures.valid known.if-not-can_add_parent.is in
       let no_path = known.can_add_parent.ensures.raw_safe known.if-not-can_add_parent.is in
-      let no_path_old : ¬ (Path known.args.n known.args.raw_edges.old known.args.child known.args.parent) =
-        subst (λ es. ¬ (Path known.args.n es known.args.child known.args.parent)) known.deref.ensures.value no_path in
-      subst (Acyclic known.args.n) (sym way.push.ensures.value)
-        (add_edge_preserves_acyclic known.args.n known.args.raw_edges.old known.args.parent known.args.child
-          acyc valid.0 valid.1 no_path_old)
-  | inr way ↦ subst (Acyclic known.args.n) (sym way.end-raw_edges) acyc
+      subst (Acyclic known.args.n) (sym way.push_edge.ensures.edges_push)
+        (add_edge_preserves_acyclic known.args.n known.args.raw_graph.old.edges known.args.parent known.args.child
+          acyc valid.0 valid.1 no_path)
+  | inr way ↦ subst (Acyclic known.args.n) (sym (grind way.end-raw_graph)) acyc
   ]
 
 pub try_add_parent-returns-clause-vis_acyclic {𝓁} : try_add_parent-returns-clause-vis_acyclic-goal {𝓁}
@@ -368,19 +417,17 @@ try_add_parent-returns-clause-vis_acyclic known acyc =
               let vs = known.can_add_parent.ensures.vis_safe known.if-not-can_add_parent.is child_lt child_vis in
               let valid = known.can_add_parent.ensures.valid known.if-not-can_add_parent.is in
               let eq_vp : vs.0 ≡ w1.element-top_vis.value = grind (vs.2, w1.element-top_vis.is) in
-              let no_path_vs : ¬ (Path known.args.n known.deref-2.result.now known.args.child vs.0) =
-                vs.4 (grind (eq_vp, w2.if-vp-child.is)) in
-              let no_path_old : ¬ (Path known.args.n known.args.vis_edges.old known.args.child w1.element-top_vis.value) =
-                subst (λ vp. ¬ (Path known.args.n known.args.vis_edges.old known.args.child vp)) eq_vp
-                  (subst (λ es. ¬ (Path known.args.n es known.args.child vs.0)) known.deref-2.ensures.value no_path_vs) in
-              subst (Acyclic known.args.n) (sym w2.push-then-is_none.ensures.value)
-                (add_edge_preserves_acyclic known.args.n known.args.vis_edges.old w1.element-top_vis.value known.args.child
+              let no_path_old : ¬ (Path known.args.n known.args.vis_graph.old.edges known.args.child w1.element-top_vis.value) =
+                subst (λ vp. ¬ (Path known.args.n known.args.vis_graph.old.edges known.args.child vp)) eq_vp
+                  (vs.4 (grind (eq_vp, w2.if-vp-child.is))) in
+              subst (Acyclic known.args.n) (sym w2.push_edge-then-is_none.ensures.edges_push)
+                (add_edge_preserves_acyclic known.args.n known.args.vis_graph.old.edges w1.element-top_vis.value known.args.child
                   acyc w2.if-vp-n.is valid.1 no_path_old)
-          | inr w2 ↦ subst (Acyclic known.args.n) (sym w2.end-vis_edges) acyc
+          | inr w2 ↦ subst (Acyclic known.args.n) (sym (grind w2.end-vis_graph)) acyc
           ]
-      | inr w1 ↦ subst (Acyclic known.args.n) (sym w1.end-vis_edges) acyc
+      | inr w1 ↦ subst (Acyclic known.args.n) (sym (grind w1.end-vis_graph)) acyc
       ]
-  | inr way ↦ subst (Acyclic known.args.n) (sym way.end-vis_edges) acyc
+  | inr way ↦ subst (Acyclic known.args.n) (sym (grind way.end-vis_graph)) acyc
   ]
 
 pub compute_deleted-loop-t-preserved {𝓁} : compute_deleted-loop-t-preserved-goal {𝓁}

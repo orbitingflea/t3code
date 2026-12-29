@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌
-from Rattle.graph.types use Edge
+from Rattle.graph.types use DirectedGraph, Edge, ReachScratch
 from native.List use get_elem?
 
 abbrev pub has : ℕ → List ℕ → Bool
@@ -120,3 +120,20 @@ abbrev pub TopoRanks : ℕ → List Edge → List ℕ → Type 0
 TopoRanks n edges ranks =
   (u v : ℕ) → HasEdge n edges u v → (ru rv : ℕ)
     → get_elem? ranks u ≡ Some ru → get_elem? ranks v ≡ Some rv → ru < rv
+
+abbrev pub edge : ℕ → ℕ → Edge
+edge u v = record { from = u; to = v }
+
+abbrev pub AdjMatches : ℕ → List Edge → List (List ℕ) → Type 0
+AdjMatches n edges adj =
+  (length adj ≡ n)
+    × ((u v : ℕ) → u < n → (xs : List ℕ) → get_elem? adj u ≡ Some xs
+        → has v xs ≡ has_edge n edges u v)
+
+abbrev pub AllFalse : ℕ → List Bool → Type 0
+AllFalse n flags =
+  (length flags ≡ n)
+    × ((i : ℕ) → i < n → get_elem? flags i ≡ Some false)
+
+abbrev pub ScratchReady : ℕ → ReachScratch → Type 0
+ScratchReady n s = AllFalse n s.reached × (s.queue ≡ [])

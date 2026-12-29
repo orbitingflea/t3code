@@ -519,5 +519,24 @@ describe("tree chat graph core", () => {
     if (expanded.ok) {
       expect(expanded.value.restoredIds).toHaveLength(count - 1);
     }
+
+    const fanout = 500;
+    const starWithDescendants: Array<GraphNodeInput> = [node("root", 1), node("mid", 2, ["root"])];
+    let seq = 3;
+    for (let i = 0; i < fanout; i += 1) {
+      starWithDescendants.push(node(`c${i}`, seq++, ["mid"]));
+      starWithDescendants.push(node(`g${i}`, seq++, [`c${i}`]));
+    }
+    const spliceStar = planDeletionCore({
+      targetIds: ["mid"],
+      cascade: false,
+      nodes: starWithDescendants,
+    });
+    expect(spliceStar.ok).toBe(true);
+    if (spliceStar.ok) {
+      expect(spliceStar.value.deletedIds).toEqual(["mid"]);
+      expect(spliceStar.value.updatedNodes).toHaveLength(fanout);
+      expect(spliceStar.value.updatedNodes.every((u) => u.parents.join(",") === "root")).toBe(true);
+    }
   });
 });

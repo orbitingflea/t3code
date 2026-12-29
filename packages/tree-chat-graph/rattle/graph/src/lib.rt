@@ -22,6 +22,18 @@ pub struct Edge {
     pub to: usize,
 }
 
+#[derive(Drop)]
+pub struct DirectedGraph {
+    pub edges: Vec<Edge>,
+    pub out_adj: Vec<Vec<usize>>,
+}
+
+#[derive(Drop)]
+pub struct ReachScratch {
+    pub reached: Vec<bool>,
+    pub queue: Vec<usize>,
+}
+
 #[derive(Clone, Copy, Drop)]
 pub enum EditOptionCheck {
     Valid,
@@ -193,13 +205,36 @@ fn check_topo_ranks(n: usize, edges: &[Edge], ranks: &[usize]) -> bool
     true
 }
 
-pub fn is_acyclic(n: usize, edges: &[Edge]) -> bool
-    ensures sound { result ≡ true → specs.Acyclic n edges.now }
+pub fn build_graph(n: usize, edges: Vec<Edge>) -> DirectedGraph
+    ensures edges_eq { result.edges ≡ edges }
+    ensures matches { specs.AdjMatches n result.edges result.out_adj }
 {
-    let out_adj = build_out_adj(n, edges);
+    let out_adj = build_out_adj(n, &edges);
+    DirectedGraph { edges, out_adj }
+}
+
+pub fn new_reach_scratch(n: usize) -> ReachScratch
+    ensures ready { specs.ScratchReady n result }
+{
+    ReachScratch { reached: vec_false(n), queue: Vec::new() }
+}
+
+fn push_edge(n: usize, graph: &mut DirectedGraph, from: usize, to: usize)
+    requires { (from < n) × (to < n) × specs.AdjMatches n graph.old.edges graph.old.out_adj }
+    ensures edges_push { graph.new.edges ≡ graph.old.edges ++ [ specs.edge from to ] }
+    ensures matches { specs.AdjMatches n graph.new.edges graph.new.out_adj }
+{
+    graph.edges.push(Edge { from, to });
+    graph.out_adj[from].push(to);
+}
+
+pub fn is_acyclic(n: usize, graph: &DirectedGraph) -> bool
+    requires { specs.AdjMatches n graph.now.edges graph.now.out_adj }
+    ensures sound { result ≡ true → specs.Acyclic n graph.now.edges }
+{
     let mut indeg = vec_zero(n);
-    for &e in edges {
-        if e.from < n && e.to < n && indeg[e.to] < edges.len() {
+    for &e in &graph.edges {
+        if e.from < n && e.to < n && indeg[e.to] < graph.edges.len() {
             indeg[e.to] += 1;
         }
     }
@@ -217,7 +252,7 @@ pub fn is_acyclic(n: usize, edges: &[Edge]) -> bool
         let cur = queue[qi];
         if cur < n {
             ranks[cur] = qi;
-            for &next in &out_adj[cur] {
+            for &next in &graph.out_adj[cur] {
                 if next < n && indeg[next] > 0 {
                     indeg[next] -= 1;
                     if indeg[next] == 0 {
@@ -228,7 +263,7 @@ pub fn is_acyclic(n: usize, edges: &[Edge]) -> bool
         }
         qi += 1;
     }
-    check_topo_ranks(n, edges, &ranks)
+    check_topo_ranks(n, &graph.edges, &ranks)
 }
 
 pub fn has_usize(items: &[usize], x: usize) -> bool
@@ -425,54 +460,95 @@ pub fn build_surviving_vis_edges(
     out
 }
 
-pub fn reachable_from(n: usize, edges: &[Edge], start: usize) -> Vec<bool>
-    ensures len { length result ≡ n }
-    ensures sound { (v : ℕ) → item_at result v ≡ Some true → specs.Path n edges.now start v }
-    ensures complete { (v : ℕ) → specs.Path n edges.now start v → item_at result v ≡ Some true }
-{
-    let mut reached = vec_false(n);
-    if start >= n {
-        return reached;
+fn mark_reachable(
+    n: usize,
+    graph: &DirectedGraph,
+    start: usize,
+    scratch: &mut ReachScratch,
+)
+    requires {
+        (start < n)
+          × specs.AdjMatches n graph.now.edges graph.now.out_adj
+          × specs.ScratchReady n scratch.old
     }
-    let out_adj = build_out_adj(n, edges);
-    let mut queue = Vec::new();
-    reached[start] = true;
-    queue.push(start);
+    ensures len { length scratch.new.reached ≡ n }
+    ensures sound { (v : ℕ) → item_at scratch.new.reached v ≡ Some true → specs.Path n graph.now.edges start v }
+    ensures complete { (v : ℕ) → specs.Path n graph.now.edges start v → item_at scratch.new.reached v ≡ Some true }
+    ensures queue_covers { (v : ℕ) → item_at scratch.new.reached v ≡ Some true → specs.has v scratch.new.queue ≡ true }
+{
+    scratch.reached[start] = true;
+    scratch.queue.push(start);
     let mut qi = 0;
-    while qi < queue.len() {
-        let u = queue[qi];
-        for &v in &out_adj[u] {
-            if !reached[v] {
-                reached[v] = true;
-                queue.push(v);
+    while qi < scratch.queue.len() {
+        let u = scratch.queue[qi];
+        for &v in &graph.out_adj[u] {
+            if !scratch.reached[v] {
+                scratch.reached[v] = true;
+                scratch.queue.push(v);
             }
         }
         qi += 1;
     }
-    reached
 }
 
-pub fn is_reachable(n: usize, edges: &[Edge], start: usize, target: usize) -> bool
-    ensures hit { result ≡ true → specs.Path n edges.now start target }
-    ensures miss { result ≡ false → ¬ (specs.Path n edges.now start target) }
+fn clear_scratch(n: usize, scratch: &mut ReachScratch)
+    requires {
+        (length scratch.old.reached ≡ n)
+          × ((v : ℕ) → item_at scratch.old.reached v ≡ Some true → specs.has v scratch.old.queue ≡ true)
+    }
+    ensures ready { specs.ScratchReady n scratch.new }
+{
+    let mut i = 0;
+    while i < scratch.queue.len() {
+        let x = scratch.queue[i];
+        if x < n {
+            scratch.reached[x] = false;
+        }
+        i += 1;
+    }
+    scratch.queue.clear();
+}
+
+pub fn is_reachable(
+    n: usize,
+    graph: &DirectedGraph,
+    scratch: &mut ReachScratch,
+    start: usize,
+    target: usize,
+) -> bool
+    requires {
+        specs.AdjMatches n graph.now.edges graph.now.out_adj
+          × specs.ScratchReady n scratch.old
+    }
+    ensures hit { result ≡ true → specs.Path n graph.now.edges start target }
+    ensures miss { result ≡ false → ¬ (specs.Path n graph.now.edges start target) }
+    ensures ready { specs.ScratchReady n scratch.new }
 {
     if start >= n || target >= n {
         return false;
     }
-    let reached = reachable_from(n, edges, start);
-    reached[target]
+    mark_reachable(n, graph, start, scratch);
+    let found = scratch.reached[target];
+    clear_scratch(n, scratch);
+    found
 }
 
 pub fn can_add_parent(
     n: usize,
-    raw_edges: &[Edge],
-    vis_edges: &[Edge],
+    raw_graph: &DirectedGraph,
+    vis_graph: &DirectedGraph,
     next_cons_by: &[Option<usize>],
     top_vis: &[usize],
     deleted: &[bool],
     parent: usize,
     child: usize,
+    scratch: &mut ReachScratch,
 ) -> bool
+    requires {
+        specs.AdjMatches n raw_graph.now.edges raw_graph.now.out_adj
+          × specs.AdjMatches n vis_graph.now.edges vis_graph.now.out_adj
+          × specs.ScratchReady n scratch.old
+    }
     ensures valid {
         result ≡ true
           → (parent < n) × (child < n) × (parent ≢ child)
@@ -480,24 +556,25 @@ pub fn can_add_parent(
             × (item_at deleted.now parent ≡ Some false)
             × (item_at deleted.now child ≡ Some false)
     }
-    ensures raw_safe { result ≡ true → ¬ (specs.Path n raw_edges.now child parent) }
+    ensures raw_safe { result ≡ true → ¬ (specs.Path n raw_graph.now.edges child parent) }
     ensures vis_safe {
         result ≡ true
           → child < length next_cons_by.now
           → item_at next_cons_by.now child ≡ Some None
           → (vp : ℕ) × (parent < length top_vis.now) × (item_at top_vis.now parent ≡ Some vp)
-            × (vp < n) × ((vp ≢ child) → ¬ (specs.Path n vis_edges.now child vp))
+            × (vp < n) × ((vp ≢ child) → ¬ (specs.Path n vis_graph.now.edges child vp))
     }
     ensures accept_visible {
         parent < n → child < n → parent ≢ child
           → parent < length deleted.now → child < length deleted.now
           → item_at deleted.now parent ≡ Some false → item_at deleted.now child ≡ Some false
-          → ¬ (specs.Path n raw_edges.now child parent)
+          → ¬ (specs.Path n raw_graph.now.edges child parent)
           → child < length next_cons_by.now → item_at next_cons_by.now child ≡ Some None
           → (vp : ℕ) → parent < length top_vis.now → item_at top_vis.now parent ≡ Some vp
-          → vp < n → ((vp ≢ child) → ¬ (specs.Path n vis_edges.now child vp))
+          → vp < n → ((vp ≢ child) → ¬ (specs.Path n vis_graph.now.edges child vp))
           → result ≡ true
     }
+    ensures ready { specs.ScratchReady n scratch.new }
 {
     if parent >= n || child >= n || parent == child {
         return false;
@@ -505,7 +582,7 @@ pub fn can_add_parent(
     if parent >= deleted.len() || child >= deleted.len() || deleted[parent] || deleted[child] {
         return false;
     }
-    if is_reachable(n, raw_edges, child, parent) {
+    if is_reachable(n, raw_graph, scratch, child, parent) {
         return false;
     }
     if child < next_cons_by.len() && next_cons_by[child].is_none() {
@@ -516,7 +593,7 @@ pub fn can_add_parent(
         if vp >= n {
             return false;
         }
-        if vp != child && is_reachable(n, vis_edges, child, vp) {
+        if vp != child && is_reachable(n, vis_graph, scratch, child, vp) {
             return false;
         }
     }
@@ -525,17 +602,26 @@ pub fn can_add_parent(
 
 pub fn try_add_parent(
     n: usize,
-    raw_edges: &mut Vec<Edge>,
-    vis_edges: &mut Vec<Edge>,
+    raw_graph: &mut DirectedGraph,
+    vis_graph: &mut DirectedGraph,
     next_cons_by: &[Option<usize>],
     top_vis: &[usize],
     deleted: &[bool],
     parent: usize,
     child: usize,
     out_parents: &mut Vec<usize>,
+    scratch: &mut ReachScratch,
 ) -> bool
-    ensures raw_acyclic { specs.Acyclic n raw_edges.old → specs.Acyclic n raw_edges.new }
-    ensures vis_acyclic { specs.Acyclic n vis_edges.old → specs.Acyclic n vis_edges.new }
+    requires {
+        specs.AdjMatches n raw_graph.old.edges raw_graph.old.out_adj
+          × specs.AdjMatches n vis_graph.old.edges vis_graph.old.out_adj
+          × specs.ScratchReady n scratch.old
+    }
+    ensures raw_acyclic { specs.Acyclic n raw_graph.old.edges → specs.Acyclic n raw_graph.new.edges }
+    ensures vis_acyclic { specs.Acyclic n vis_graph.old.edges → specs.Acyclic n vis_graph.new.edges }
+    ensures raw_matches { specs.AdjMatches n raw_graph.new.edges raw_graph.new.out_adj }
+    ensures vis_matches { specs.AdjMatches n vis_graph.new.edges vis_graph.new.out_adj }
+    ensures ready { specs.ScratchReady n scratch.new }
     ensures added_valid {
         result ≡ true
           → (parent < n) × (child < n) × (parent ≢ child)
@@ -543,18 +629,31 @@ pub fn try_add_parent(
             × (specs.has parent out_parents.new ≡ true)
     }
     ensures rejected_noop {
-        result ≡ false → (raw_edges.new ≡ raw_edges.old) × (vis_edges.new ≡ vis_edges.old) × (out_parents.new ≡ out_parents.old)
+        result ≡ false
+          → (raw_graph.new ≡ raw_graph.old)
+            × (vis_graph.new ≡ vis_graph.old)
+            × (out_parents.new ≡ out_parents.old)
     }
 {
-    if !can_add_parent(n, raw_edges, vis_edges, next_cons_by, top_vis, deleted, parent, child) {
+    if !can_add_parent(
+        n,
+        raw_graph,
+        vis_graph,
+        next_cons_by,
+        top_vis,
+        deleted,
+        parent,
+        child,
+        scratch,
+    ) {
         return false;
     }
     if push_unique(out_parents, parent) {
-        raw_edges.push(Edge { from: parent, to: child });
+        push_edge(n, raw_graph, parent, child);
         if child < next_cons_by.len() && next_cons_by[child].is_none() && parent < top_vis.len() {
             let vp = top_vis[parent];
             if vp < n && vp != child && vp < next_cons_by.len() && next_cons_by[vp].is_none() {
-                vis_edges.push(Edge { from: vp, to: child });
+                push_edge(n, vis_graph, vp, child);
             }
         }
     }

@@ -10,12 +10,15 @@
 //! use `-` for None.
 #![dialect(Rust)]
 
+ghost { from Rattle.graph.specs use AdjMatches, ScratchReady };
+
 use graph::{
-    ConsolidateCheck, Edge, EditOptionCheck, ExpandCheck, build_surviving_raw_edges,
-    build_surviving_vis_edges, can_add_parent, collect_exclusive_subtree, compute_deleted,
-    has_usize, is_acyclic, push_unique, resolve_expand_edited_from, resolve_restored_root,
-    surviving_consolidator, top_visible_of, try_add_parent, validate_consolidate,
-    validate_edit_options, validate_expand, vec_false,
+    ConsolidateCheck, DirectedGraph, Edge, EditOptionCheck, ExpandCheck, ReachScratch,
+    build_graph, build_surviving_raw_edges, build_surviving_vis_edges, can_add_parent,
+    collect_exclusive_subtree, compute_deleted, has_usize, is_acyclic, new_reach_scratch,
+    push_unique, resolve_expand_edited_from, resolve_restored_root, surviving_consolidator,
+    top_visible_of, try_add_parent, validate_consolidate, validate_edit_options, validate_expand,
+    vec_false,
 };
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
@@ -218,10 +221,22 @@ fn handle_edit(words: &[&str]) -> Result<String, String> {
         for u in 0..n {
             top_vis.push(top_visible_of(&cons_by, u));
         }
-        let raw_edges = build_surviving_raw_edges(n, &deleted, &edges);
-        let vis_edges = build_surviving_vis_edges(n, &deleted, &cons_by, &top_vis, &edges);
+        let raw_graph = build_graph(n, build_surviving_raw_edges(n, &deleted, &edges));
+        let vis_graph =
+            build_graph(n, build_surviving_vis_edges(n, &deleted, &cons_by, &top_vis, &edges));
+        let mut scratch = new_reach_scratch(n);
         for &p in to_validate {
-            if !can_add_parent(n, &raw_edges, &vis_edges, &cons_by, &top_vis, &deleted, p, node_id) {
+            if !can_add_parent(
+                n,
+                &raw_graph,
+                &vis_graph,
+                &cons_by,
+                &top_vis,
+                &deleted,
+                p,
+                node_id,
+                &mut scratch,
+            ) {
                 return Ok(format!("err cycle {p}\n"));
             }
         }
@@ -249,7 +264,15 @@ fn collect_surviving_edges(
     cons_by: &[Option<usize>],
     next_cons_by: &[Option<usize>],
     top_vis: &[usize],
-) -> (Vec<Edge>, Vec<Edge>, Vec<Vec<usize>>) {
+    scratch: &mut ReachScratch,
+) -> (DirectedGraph, DirectedGraph, Vec<Vec<usize>>)
+    requires { ScratchReady n scratch.old }
+    ensures {
+        AdjMatches n result.0.edges result.0.out_adj
+          × AdjMatches n result.1.edges result.1.out_adj
+          × ScratchReady n scratch.new
+    }
+{
     let mut all_raw = Vec::new();
     let mut kept_all = Vec::new();
     for u in 0..n {
@@ -265,12 +288,14 @@ fn collect_surviving_edges(
         kept_all.push(kept);
     }
     let all_vis = build_surviving_vis_edges(n, deleted, next_cons_by, top_vis, &all_raw);
-    if is_acyclic(n, &all_raw) && is_acyclic(n, &all_vis) {
-        return (all_raw, all_vis, kept_all);
+    let all_raw_graph = build_graph(n, all_raw);
+    let all_vis_graph = build_graph(n, all_vis);
+    if is_acyclic(n, &all_raw_graph) && is_acyclic(n, &all_vis_graph) {
+        return (all_raw_graph, all_vis_graph, kept_all);
     }
 
-    let mut raw_edges = Vec::new();
-    let mut vis_edges = Vec::new();
+    let mut raw_graph = build_graph(n, Vec::new());
+    let mut vis_graph = build_graph(n, Vec::new());
     let mut kept_existing = Vec::new();
     for _ in 0..n {
         kept_existing.push(Vec::new());
@@ -288,19 +313,20 @@ fn collect_surviving_edges(
             for &p in &kept_all[u] {
                 try_add_parent(
                     n,
-                    &mut raw_edges,
-                    &mut vis_edges,
+                    &mut raw_graph,
+                    &mut vis_graph,
                     next_cons_by,
                     top_vis,
                     deleted,
                     p,
                     u,
                     &mut kept_existing[u],
+                    scratch,
                 );
             }
         }
     }
-    (raw_edges, vis_edges, kept_existing)
+    (raw_graph, vis_graph, kept_existing)
 }
 
 fn splice_deleted_parent(
@@ -316,10 +342,22 @@ fn splice_deleted_parent(
     top_vis: &[usize],
     visited_deleted: &mut [usize],
     visit_stamp: &mut usize,
-    raw_edges: &mut Vec<Edge>,
-    vis_edges: &mut Vec<Edge>,
+    raw_graph: &mut DirectedGraph,
+    vis_graph: &mut DirectedGraph,
     out_parents: &mut Vec<usize>,
-) {
+    scratch: &mut ReachScratch,
+)
+    requires {
+        AdjMatches n raw_graph.old.edges raw_graph.old.out_adj
+          × AdjMatches n vis_graph.old.edges vis_graph.old.out_adj
+          × ScratchReady n scratch.old
+    }
+    ensures {
+        AdjMatches n raw_graph.new.edges raw_graph.new.out_adj
+          × AdjMatches n vis_graph.new.edges vis_graph.new.out_adj
+          × ScratchReady n scratch.new
+    }
+{
     *visit_stamp += 1;
     let stamp = *visit_stamp;
     let mut stack = Vec::new();
@@ -334,14 +372,15 @@ fn splice_deleted_parent(
             } else {
                 try_add_parent(
                     n,
-                    raw_edges,
-                    vis_edges,
+                    raw_graph,
+                    vis_graph,
                     next_cons_by,
                     top_vis,
                     deleted,
                     cur,
                     u,
                     out_parents,
+                    scratch,
                 );
             }
             continue;
@@ -360,14 +399,15 @@ fn splice_deleted_parent(
             }
             if try_add_parent(
                 n,
-                raw_edges,
-                vis_edges,
+                raw_graph,
+                vis_graph,
                 next_cons_by,
                 top_vis,
                 deleted,
                 restored,
                 u,
                 out_parents,
+                scratch,
             ) {
                 continue;
             }
@@ -422,8 +462,16 @@ fn plan_delete_core(
         summary_root.push(cons_from[u].first().copied());
     }
 
-    let (mut raw_edges, mut vis_edges, kept_existing) =
-        collect_surviving_edges(n, &valid_parents, &deleted, cons_by, &next_cons_by, &top_vis);
+    let mut scratch = new_reach_scratch(n);
+    let (mut raw_graph, mut vis_graph, kept_existing) = collect_surviving_edges(
+        n,
+        &valid_parents,
+        &deleted,
+        cons_by,
+        &next_cons_by,
+        &top_vis,
+        &mut scratch,
+    );
 
     let mut visited_deleted = vec![0; n];
     let mut visit_stamp = 0usize;
@@ -452,9 +500,10 @@ fn plan_delete_core(
                         &top_vis,
                         &mut visited_deleted,
                         &mut visit_stamp,
-                        &mut raw_edges,
-                        &mut vis_edges,
+                        &mut raw_graph,
+                        &mut vis_graph,
                         &mut ordinary_spliced[u],
+                        &mut scratch,
                     );
                 }
             }
@@ -489,9 +538,10 @@ fn plan_delete_core(
                     &top_vis,
                     &mut visited_deleted,
                     &mut visit_stamp,
-                    &mut raw_edges,
-                    &mut vis_edges,
+                    &mut raw_graph,
+                    &mut vis_graph,
                     &mut next_parents,
+                    &mut scratch,
                 );
             }
         }
