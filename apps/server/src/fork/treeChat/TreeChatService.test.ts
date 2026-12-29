@@ -1517,5 +1517,20 @@ it.effect(
         WHERE thread_id = ${threadId} AND id = ${root.node.id}
       `;
       expect((yield* s.getTree(threadId)).latestSeq).toBe(99);
+
+      // An existing sequence row behind a card's seq or updated_seq must not report stale
+      // latestSeq or reuse a sequence number on the next write.
+      yield* sql`
+        INSERT INTO fork_tree_chat_sequences (thread_id, latest_seq)
+        VALUES (${threadId}, 10)
+        ON CONFLICT(thread_id) DO UPDATE SET latest_seq = 10
+      `;
+      expect((yield* s.getTree(threadId)).latestSeq).toBe(99);
+      const afterStale = yield* postAsst([root.node.id], "After stale seq row");
+      expect(afterStale.node.seq).toBe(100);
+      expect(afterStale.latestSeq).toBe(100);
+      expect((yield* s.getTree(threadId, { afterSeq: 99 })).nodes.map((n) => n.id)).toEqual([
+        afterStale.node.id,
+      ]);
     }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
 );

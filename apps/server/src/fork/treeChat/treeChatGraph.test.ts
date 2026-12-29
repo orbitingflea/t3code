@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   planTreeChatDeletion,
+  planTreeChatExpansion,
   resolveEditedParents,
   type TreeChatGraphNode,
 } from "./treeChatGraph.ts";
@@ -356,6 +357,120 @@ describe("planTreeChatDeletion", () => {
         rewiredNodes: [
           { id: id("f1"), parents: [id("a1")], editedFromId: null },
           { id: id("f2"), parents: [id("r2")], editedFromId: null },
+        ],
+      },
+    });
+  });
+
+  it("drops edges through deleted summaries and prevents visible cycles through hidden parents", () => {
+    // F replies to S1, S1 hides A, A replies to S2, S2 hides B and replies to F.
+    const chain = [
+      node("r", 1),
+      node("b", 2, ["r"], null, "s2"),
+      node("s2", 3, ["f"], null, null, ["b"]),
+      node("a", 4, ["s2"], null, "s1"),
+      node("s1", 5, [], null, null, ["a"]),
+      node("f", 6, ["s1"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s1"), id("s2")],
+        cascade: false,
+        nodes: chain,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s2"), id("s1")],
+        rewiredNodes: [
+          { id: id("a"), parents: [id("b")], editedFromId: null },
+          { id: id("f"), parents: [id("a")], editedFromId: null },
+        ],
+      },
+    });
+
+    // S hides A, A's parent P is hidden by T, and T replies to S.
+    const visibleCycle = [
+      node("root", 1),
+      node("p", 2, ["root"], null, "t"),
+      node("a", 3, ["p"], null, "s"),
+      node("s", 4, ["root"], null, null, ["a"]),
+      node("t", 5, ["s"], null, null, ["p"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s")],
+        cascade: false,
+        nodes: visibleCycle,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s")],
+        rewiredNodes: [{ id: id("t"), parents: [id("root")], editedFromId: null }],
+      },
+    });
+
+    // Editing parents also blocks cycles created through hidden parents mapped to visible summaries.
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("t"),
+        existingParents: [id("root")],
+        nodes: [
+          node("root", 1),
+          node("p", 2, ["root"], null, "t"),
+          node("a", 3, ["p"]),
+          node("t", 4, ["root"], null, null, ["p"]),
+        ],
+        addParentIds: [id("a")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    // Restoring a hidden card whose parent maps to a visible summary must not close a visible cycle
+    // through existing surviving links (U -> T -> A -> U when S is deleted or expanded).
+    const restoredCycle = [
+      node("r", 1),
+      node("p", 2, [], null, "t"),
+      node("a", 3, ["p"], null, "s"),
+      node("u", 4, ["a", "r"]),
+      node("s", 5, ["r"], null, null, ["a"]),
+      node("t", 6, ["u"], null, null, ["p"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s")],
+        cascade: false,
+        nodes: restoredCycle,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s")],
+        rewiredNodes: [{ id: id("a"), parents: [], editedFromId: null }],
+      },
+    });
+    expect(
+      planTreeChatExpansion({
+        threadId,
+        nodeId: id("s"),
+        nodes: restoredCycle,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        restoredIds: [id("a")],
+        updatedNodes: [
+          {
+            id: id("a"),
+            parents: [],
+            editedFromId: null,
+            consolidatedById: null,
+            consolidatedFromIds: [],
+          },
         ],
       },
     });

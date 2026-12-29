@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use Bool, cond, ltb, ℕ, ◌&&◌
+
+abbrev pub MaxU64 : ℕ
+MaxU64 = 18446744073709551615
+
+abbrev pub card_effective_seq : ℕ → Bool → ℕ → ℕ
+card_effective_seq seq has_updated updated_seq =
+  cond (has_updated && ltb seq updated_seq) updated_seq seq
+
+abbrev pub sequence_floor : ℕ → ℕ → ℕ
+sequence_floor stored_seq max_card_seq =
+  cond (ltb stored_seq max_card_seq) max_card_seq stored_seq
+
+abbrev pub can_advance : ℕ → ℕ → Bool
+can_advance stored_seq max_card_seq =
+  ltb (sequence_floor stored_seq max_card_seq) MaxU64
+
+abbrev pub is_after_seq : ℕ → Bool → ℕ → ℕ → Bool
+is_after_seq seq has_updated updated_seq after_seq =
+  ltb after_seq (card_effective_seq seq has_updated updated_seq)

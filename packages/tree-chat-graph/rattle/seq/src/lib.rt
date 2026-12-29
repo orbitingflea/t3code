@@ -1,0 +1,59 @@
+//! Monotonic sequence-floor rules for Tree Chat threads.
+//!
+//! `proofs/Monotonic.antt` proves that the effective thread sequence never drops below either
+//! the stored sequence row or any card's `seq`/`updated_seq` (even when the stored row lags
+//! behind a card), that every new write or update is visible to clients reading after the prior
+//! floor, and that advancing before deleting keeps the floor strictly monotonic even when every
+//! card is deleted.
+
+#![targets("x86_64-linux")]
+#![total]
+
+/// Effective sequence of one card: `updated_seq` when present and above `seq`, otherwise `seq`.
+pub fn card_effective_seq(seq: u64, has_updated: bool, updated_seq: u64) -> u64
+    ensures { result ≡ specs.card_effective_seq seq has_updated updated_seq }
+{
+    if has_updated && updated_seq > seq {
+        updated_seq
+    } else {
+        seq
+    }
+}
+
+/// Effective thread sequence floor: never behind either the stored sequence row or any card.
+pub fn sequence_floor(stored_seq: u64, max_card_seq: u64) -> u64
+    ensures { result ≡ specs.sequence_floor stored_seq max_card_seq }
+{
+    if stored_seq >= max_card_seq {
+        stored_seq
+    } else {
+        max_card_seq
+    }
+}
+
+/// Allocates the next strictly greater sequence above both the stored row and all cards.
+pub fn advance_sequence(stored_seq: u64, max_card_seq: u64) -> (u64, bool)
+    ensures next { specs.sequence_floor stored_seq max_card_seq < specs.MaxU64 → result.0 ≡ specs.sequence_floor stored_seq max_card_seq + 1 }
+    ensures ok { result.1 ≡ specs.can_advance stored_seq max_card_seq }
+    ensures full { specs.sequence_floor stored_seq max_card_seq ≡ specs.MaxU64 → result.0 ≡ specs.MaxU64 }
+{
+    let floor = sequence_floor(stored_seq, max_card_seq);
+    if floor == u64::MAX {
+        return (floor, false);
+    }
+    (floor + 1, true)
+}
+
+/// Upserts a new written sequence into the stored sequence row without moving backward.
+pub fn merge_stored_sequence(existing_stored: u64, written_seq: u64) -> u64
+    ensures { result ≡ specs.sequence_floor existing_stored written_seq }
+{
+    sequence_floor(existing_stored, written_seq)
+}
+
+/// Whether a card changed after `after_seq` and must be returned to incremental readers.
+pub fn is_after_seq(seq: u64, has_updated: bool, updated_seq: u64, after_seq: u64) -> bool
+    ensures { result ≡ specs.is_after_seq seq has_updated updated_seq after_seq }
+{
+    card_effective_seq(seq, has_updated, updated_seq) > after_seq
+}

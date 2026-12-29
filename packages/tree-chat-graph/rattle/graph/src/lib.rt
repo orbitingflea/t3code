@@ -1,0 +1,715 @@
+//! Tree Chat DAG, dual raw/visible cycle checking, cascade deletion, consolidation, and expand core.
+//!
+//! `proofs/Graph.antt` proves that:
+//! - reachability is sound and complete over all directed paths;
+//! - `can_add_parent` preserves acyclicity on both the raw surviving graph and the visible
+//!   summary-projected canvas;
+//! - deleted summary edges are excluded from surviving graphs and never block valid links (#2262);
+//! - hidden parents mapped to visible summaries block visible canvas cycles (#2263);
+//! - cascade deletion removes targets, hidden originals of deleted summaries, and exclusive
+//!   descendants while preserving shared merge cards with a surviving parent;
+//! - exclusive subtree collection excludes shared merge cards with an outside visible parent; and
+//! - expansion clears dangling and self-referencing `edited_from` links.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from native.List use get_elem? as item_at };
+
+#[derive(Clone, Copy, Drop)]
+pub struct Edge {
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum EditOptionCheck {
+    Valid,
+    ConflictReplaceAndDelta,
+    OverlapAddAndRemove(usize),
+    SelfLoop(usize),
+    MissingParent(usize),
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ConsolidateCheck {
+    Valid,
+    NotFound,
+    AlreadyConsolidated,
+    NoExclusiveDescendants,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum ExpandCheck {
+    Valid,
+    NotFound,
+    NestedConsolidated(usize),
+    NotConsolidated,
+}
+
+pub fn vec_false(n: usize) -> Vec<bool>
+    ensures len { length result ≡ n }
+    ensures zero { specs.count_true result ≡ 0 }
+    ensures all_false { (i : ℕ) → i < n → item_at result i ≡ Some false }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push(false);
+        i += 1;
+    }
+    out
+}
+
+pub fn has_usize(items: &[usize], x: usize) -> bool
+    ensures { result ≡ specs.has x items.now }
+{
+    for &other in items {
+        if other == x {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn push_unique(items: &mut Vec<usize>, x: usize) -> bool
+    ensures present { specs.has x items.new ≡ true }
+    ensures added { result ≡ true → (specs.has x items.old ≡ false) × (items.new ≡ items.old ++ [ x ]) }
+    ensures kept { result ≡ false → (specs.has x items.old ≡ true) × (items.new ≡ items.old) }
+{
+    if has_usize(items, x) {
+        return false;
+    }
+    items.push(x);
+    true
+}
+
+pub fn surviving_consolidator(
+    consolidated_by: &[Option<usize>],
+    deleted: &[bool],
+    start: Option<usize>,
+) -> Option<usize>
+    ensures surviving {
+        (c : ℕ) → result ≡ Some c → (c < length deleted.now) × (item_at deleted.now c ≡ Some false)
+    }
+    ensures direct {
+        (c : ℕ) → start ≡ Some c → c < length deleted.now → item_at deleted.now c ≡ Some false → result ≡ Some c
+    }
+{
+    let Some(first) = start else {
+        return None;
+    };
+    if first >= deleted.len() {
+        return None;
+    }
+    if !deleted[first] {
+        return Some(first);
+    }
+    let n = consolidated_by.len();
+    if first >= n {
+        return None;
+    }
+    let mut cur = consolidated_by[first];
+    let mut step = 0;
+    while step < n {
+        let Some(id) = cur else {
+            return None;
+        };
+        if id >= deleted.len() {
+            return None;
+        }
+        if !deleted[id] {
+            return Some(id);
+        }
+        if id >= n {
+            return None;
+        }
+        cur = consolidated_by[id];
+        step += 1;
+    }
+    None
+}
+
+pub fn resolve_restored_root(
+    summary_root: &[Option<usize>],
+    deleted: &[bool],
+    start: usize,
+) -> Option<usize>
+    ensures surviving {
+        (r : ℕ) → result ≡ Some r → (r < length deleted.now) × (item_at deleted.now r ≡ Some false)
+    }
+{
+    let n = summary_root.len();
+    let mut cur = start;
+    let mut step = 0;
+    while step < n {
+        if cur >= n {
+            return None;
+        }
+        let Some(root) = summary_root[cur] else {
+            return None;
+        };
+        if root >= deleted.len() {
+            return None;
+        }
+        if !deleted[root] {
+            return Some(root);
+        }
+        cur = root;
+        step += 1;
+    }
+    None
+}
+
+pub fn top_visible_of(consolidated_by: &[Option<usize>], node: usize) -> usize
+    ensures in_bounds { node < length consolidated_by.now → result < length consolidated_by.now }
+    ensures visible_fixed {
+        node < length consolidated_by.now → item_at consolidated_by.now node ≡ Some None → result ≡ node
+    }
+    ensures one_hop {
+        (c : ℕ) → node < length consolidated_by.now → c < length consolidated_by.now
+          → c ≢ node
+          → item_at consolidated_by.now node ≡ Some (Some c)
+          → item_at consolidated_by.now c ≡ Some None
+          → result ≡ c
+    }
+{
+    let n = consolidated_by.len();
+    if node >= n {
+        return node;
+    }
+    let Some(first) = consolidated_by[node] else {
+        return node;
+    };
+    if first >= n || first == node {
+        return node;
+    }
+    if consolidated_by[first].is_none() {
+        return first;
+    }
+    let mut seen = vec_false(n);
+    seen[node] = true;
+    seen[first] = true;
+    let mut cur = first;
+    let mut step = 0;
+    while step < n {
+        let Some(next) = consolidated_by[cur] else {
+            return cur;
+        };
+        if next >= n || seen[next] {
+            return cur;
+        }
+        seen[next] = true;
+        cur = next;
+        step += 1;
+    }
+    cur
+}
+
+pub fn build_surviving_raw_edges(n: usize, deleted: &[bool], edges: &[Edge]) -> Vec<Edge>
+    ensures { result ≡ specs.surviving_raw n deleted.now edges.now }
+{
+    let mut out = Vec::new();
+    for &e in edges {
+        if e.from < n
+            && e.to < n
+            && e.from != e.to
+            && e.from < deleted.len()
+            && e.to < deleted.len()
+            && !deleted[e.from]
+            && !deleted[e.to]
+        {
+            out.push(e);
+        }
+    }
+    out
+}
+
+pub fn build_surviving_vis_edges(
+    n: usize,
+    deleted: &[bool],
+    next_cons_by: &[Option<usize>],
+    top_vis: &[usize],
+    edges: &[Edge],
+) -> Vec<Edge>
+    ensures { result ≡ specs.surviving_vis n deleted.now next_cons_by.now top_vis.now edges.now }
+{
+    let mut out = Vec::new();
+    for &e in edges {
+        if e.from < n
+            && e.to < n
+            && e.from < deleted.len()
+            && e.to < deleted.len()
+            && !deleted[e.from]
+            && !deleted[e.to]
+            && e.to < next_cons_by.len()
+            && next_cons_by[e.to].is_none()
+            && e.from < top_vis.len()
+        {
+            let vp = top_vis[e.from];
+            if vp < n && vp != e.to && vp < next_cons_by.len() && next_cons_by[vp].is_none() {
+                out.push(Edge { from: vp, to: e.to });
+            }
+        }
+    }
+    out
+}
+
+fn relax_once(n: usize, edges: &[Edge], reached: &mut Vec<bool>) -> bool
+    requires { length reached.old ≡ n }
+    ensures len { length reached.new ≡ n }
+    ensures monotone { (v : ℕ) → item_at reached.old v ≡ Some true → item_at reached.new v ≡ Some true }
+    ensures grow { result ≡ true → specs.count_true reached.old + 1 ≤ specs.count_true reached.new }
+    ensures fixed { result ≡ false → (reached.new ≡ reached.old) × specs.EdgeClosed n edges.now reached.new }
+    ensures sound { (start : ℕ) → specs.AllReachable n edges.now start reached.old → specs.AllReachable n edges.now start reached.new }
+{
+    let mut changed = false;
+    for &e in edges {
+        if e.from < n && e.to < n && reached[e.from] && !reached[e.to] {
+            reached[e.to] = true;
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn reachable_from(n: usize, edges: &[Edge], start: usize) -> Vec<bool>
+    ensures len { length result ≡ n }
+    ensures sound { (v : ℕ) → item_at result v ≡ Some true → specs.Path n edges.now start v }
+    ensures complete { (v : ℕ) → specs.Path n edges.now start v → item_at result v ≡ Some true }
+{
+    let mut reached = vec_false(n);
+    if start >= n {
+        return reached;
+    }
+    reached[start] = true;
+    let mut step = 0;
+    while step < n {
+        if !relax_once(n, edges, &mut reached) {
+            return reached;
+        }
+        step += 1;
+    }
+    reached
+}
+
+pub fn is_reachable(n: usize, edges: &[Edge], start: usize, target: usize) -> bool
+    ensures hit { result ≡ true → specs.Path n edges.now start target }
+    ensures miss { result ≡ false → ¬ (specs.Path n edges.now start target) }
+{
+    if start >= n || target >= n {
+        return false;
+    }
+    let reached = reachable_from(n, edges, start);
+    reached[target]
+}
+
+pub fn can_add_parent(
+    n: usize,
+    raw_edges: &[Edge],
+    vis_edges: &[Edge],
+    next_cons_by: &[Option<usize>],
+    top_vis: &[usize],
+    deleted: &[bool],
+    parent: usize,
+    child: usize,
+) -> bool
+    ensures valid {
+        result ≡ true
+          → (parent < n) × (child < n) × (parent ≢ child)
+            × (parent < length deleted.now) × (child < length deleted.now)
+            × (item_at deleted.now parent ≡ Some false)
+            × (item_at deleted.now child ≡ Some false)
+    }
+    ensures raw_safe { result ≡ true → ¬ (specs.Path n raw_edges.now child parent) }
+    ensures vis_safe {
+        result ≡ true
+          → child < length next_cons_by.now
+          → item_at next_cons_by.now child ≡ Some None
+          → (vp : ℕ) × (parent < length top_vis.now) × (item_at top_vis.now parent ≡ Some vp)
+            × (vp < n) × (vp ≢ child) × ¬ (specs.Path n vis_edges.now child vp)
+    }
+    ensures accept_visible {
+        parent < n → child < n → parent ≢ child
+          → parent < length deleted.now → child < length deleted.now
+          → item_at deleted.now parent ≡ Some false → item_at deleted.now child ≡ Some false
+          → ¬ (specs.Path n raw_edges.now child parent)
+          → child < length next_cons_by.now → item_at next_cons_by.now child ≡ Some None
+          → (vp : ℕ) → parent < length top_vis.now → item_at top_vis.now parent ≡ Some vp
+          → vp < n → vp ≢ child → ¬ (specs.Path n vis_edges.now child vp)
+          → result ≡ true
+    }
+{
+    if parent >= n || child >= n || parent == child {
+        return false;
+    }
+    if parent >= deleted.len() || child >= deleted.len() || deleted[parent] || deleted[child] {
+        return false;
+    }
+    if is_reachable(n, raw_edges, child, parent) {
+        return false;
+    }
+    if child < next_cons_by.len() && next_cons_by[child].is_none() {
+        if parent >= top_vis.len() {
+            return false;
+        }
+        let vp = top_vis[parent];
+        if vp >= n || vp == child {
+            return false;
+        }
+        if is_reachable(n, vis_edges, child, vp) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn try_add_parent(
+    n: usize,
+    raw_edges: &mut Vec<Edge>,
+    vis_edges: &mut Vec<Edge>,
+    next_cons_by: &[Option<usize>],
+    top_vis: &[usize],
+    deleted: &[bool],
+    parent: usize,
+    child: usize,
+    out_parents: &mut Vec<usize>,
+) -> bool
+    ensures raw_acyclic { specs.Acyclic n raw_edges.old → specs.Acyclic n raw_edges.new }
+    ensures vis_acyclic { specs.Acyclic n vis_edges.old → specs.Acyclic n vis_edges.new }
+    ensures added_valid {
+        result ≡ true
+          → (parent < n) × (child < n) × (parent ≢ child)
+            × (parent < length deleted.now) × (item_at deleted.now parent ≡ Some false)
+            × (specs.has parent out_parents.new ≡ true)
+    }
+    ensures rejected_noop {
+        result ≡ false → (raw_edges.new ≡ raw_edges.old) × (vis_edges.new ≡ vis_edges.old) × (out_parents.new ≡ out_parents.old)
+    }
+{
+    if !can_add_parent(n, raw_edges, vis_edges, next_cons_by, top_vis, deleted, parent, child) {
+        return false;
+    }
+    if push_unique(out_parents, parent) {
+        raw_edges.push(Edge { from: parent, to: child });
+        if child < next_cons_by.len() && next_cons_by[child].is_none() && parent < top_vis.len() {
+            let vp = top_vis[parent];
+            if vp < n && vp != child && vp < next_cons_by.len() && next_cons_by[vp].is_none() {
+                vis_edges.push(Edge { from: vp, to: child });
+            }
+        }
+    }
+    true
+}
+
+pub fn has_any_parent(n: usize, edges: &[Edge], child: usize) -> bool
+    ensures { result ≡ specs.has_any_parent n edges.now child }
+{
+    for &e in edges {
+        if e.from < n && e.to < n && e.to == child {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn all_parents_marked(n: usize, edges: &[Edge], marks: &[bool], child: usize) -> bool
+    ensures { result ≡ specs.all_parents_marked n edges.now marks.now child }
+{
+    for &e in edges {
+        if e.from < n && e.to < n && e.to == child {
+            if e.from >= marks.len() || !marks[e.from] {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn cascade_step(
+    n: usize,
+    edges: &[Edge],
+    consolidated_by: &[Option<usize>],
+    deleted: &mut Vec<bool>,
+) -> bool
+    requires { length deleted.old ≡ n }
+    ensures len { length deleted.new ≡ n }
+    ensures monotone { (v : ℕ) → item_at deleted.old v ≡ Some true → item_at deleted.new v ≡ Some true }
+    ensures grow { result ≡ true → specs.count_true deleted.old + 1 ≤ specs.count_true deleted.new }
+    ensures fixed_hidden {
+        result ≡ false → (u c : ℕ) → u < n → u < length consolidated_by.now → c < n
+          → item_at consolidated_by.now u ≡ Some (Some c)
+          → item_at deleted.new c ≡ Some true
+          → item_at deleted.new u ≡ Some true
+    }
+    ensures fixed_exclusive {
+        result ≡ false → (u : ℕ) → u < n
+          → specs.has_any_parent n edges.now u ≡ true
+          → specs.all_parents_marked n edges.now deleted.new u ≡ true
+          → item_at deleted.new u ≡ Some true
+    }
+    ensures preserves_shared {
+        (u : ℕ) → u < n
+          → item_at deleted.old u ≡ Some false
+          → ((c : ℕ) → u < length consolidated_by.now → item_at consolidated_by.now u ≡ Some (Some c) → c < n → item_at deleted.new c ≡ Some false)
+          → ((p : ℕ) × specs.HasEdge n edges.now p u × (item_at deleted.new p ≡ Some false))
+          → item_at deleted.new u ≡ Some false
+    }
+{
+    let mut changed = false;
+    let mut u = 0;
+    while u < n {
+        if !deleted[u] {
+            let mut should_delete = false;
+            if u < consolidated_by.len() {
+                if let Some(c) = consolidated_by[u] {
+                    if c < n && deleted[c] {
+                        should_delete = true;
+                    }
+                }
+            }
+            if !should_delete && has_any_parent(n, edges, u) && all_parents_marked(n, edges, deleted, u) {
+                should_delete = true;
+            }
+            if should_delete {
+                deleted[u] = true;
+                changed = true;
+            }
+        }
+        u += 1;
+    }
+    changed
+}
+
+pub fn compute_deleted(
+    n: usize,
+    targets: &[usize],
+    edges: &[Edge],
+    consolidated_by: &[Option<usize>],
+    cascade: bool,
+) -> Vec<bool>
+    ensures len { length result ≡ n }
+    ensures targets_deleted { (t : ℕ) → t < n → specs.has t targets.now ≡ true → item_at result t ≡ Some true }
+    ensures non_cascade_exact {
+        cascade ≡ false → (u : ℕ) → u < n → item_at result u ≡ Some (specs.has u targets.now)
+    }
+    ensures cascade_hidden {
+        cascade ≡ true → (u c : ℕ) → u < n → u < length consolidated_by.now → c < n
+          → item_at consolidated_by.now u ≡ Some (Some c)
+          → item_at result c ≡ Some true
+          → item_at result u ≡ Some true
+    }
+    ensures cascade_exclusive {
+        cascade ≡ true → (u : ℕ) → u < n
+          → specs.has_any_parent n edges.now u ≡ true
+          → specs.all_parents_marked n edges.now result u ≡ true
+          → item_at result u ≡ Some true
+    }
+    ensures shared_merge_kept {
+        (u : ℕ) → u < n
+          → specs.has u targets.now ≡ false
+          → ((c : ℕ) → u < length consolidated_by.now → item_at consolidated_by.now u ≡ Some (Some c) → c < n → item_at result c ≡ Some false)
+          → ((p : ℕ) × specs.HasEdge n edges.now p u × (item_at result p ≡ Some false))
+          → item_at result u ≡ Some false
+    }
+{
+    let mut deleted = vec_false(n);
+    for &t in targets {
+        if t < n {
+            deleted[t] = true;
+        }
+    }
+    if !cascade {
+        return deleted;
+    }
+    if !cascade_step(n, edges, consolidated_by, &mut deleted) {
+        return deleted;
+    }
+    let mut step = 0;
+    while step < n {
+        if !cascade_step(n, edges, consolidated_by, &mut deleted) {
+            return deleted;
+        }
+        step += 1;
+    }
+    deleted
+}
+
+fn exclusive_step(
+    n: usize,
+    vis_edges: &[Edge],
+    visible: &[bool],
+    included: &mut Vec<bool>,
+) -> bool
+    requires { length included.old ≡ n }
+    ensures len { length included.new ≡ n }
+    ensures monotone { (v : ℕ) → item_at included.old v ≡ Some true → item_at included.new v ≡ Some true }
+    ensures grow { result ≡ true → specs.count_true included.old + 1 ≤ specs.count_true included.new }
+    ensures only_visible {
+        ((v : ℕ) → item_at included.old v ≡ Some true → item_at visible.now v ≡ Some true)
+          → (v : ℕ) → item_at included.new v ≡ Some true → item_at visible.now v ≡ Some true
+    }
+    ensures preserves_outside_merge {
+        (u : ℕ) → u < n
+          → item_at included.old u ≡ Some false
+          → ((p : ℕ) × specs.HasEdge n vis_edges.now p u × (item_at included.new p ≡ Some false))
+          → item_at included.new u ≡ Some false
+    }
+{
+    let mut changed = false;
+    let mut u = 0;
+    while u < n {
+        if !included[u]
+            && u < visible.len()
+            && visible[u]
+            && has_any_parent(n, vis_edges, u)
+            && all_parents_marked(n, vis_edges, included, u)
+        {
+            included[u] = true;
+            changed = true;
+        }
+        u += 1;
+    }
+    changed
+}
+
+pub fn collect_exclusive_subtree(
+    n: usize,
+    vis_edges: &[Edge],
+    visible: &[bool],
+    root: usize,
+) -> Vec<usize>
+    ensures empty_when_hidden {
+        (n ≤ root) ⊎ (item_at visible.now root ≢ Some true) → result ≡ []
+    }
+    ensures root_first {
+        root < n → item_at visible.now root ≡ Some true → item_at result 0 ≡ Some root
+    }
+    ensures all_visible {
+        (u : ℕ) → specs.has u result ≡ true → (u < n) × (item_at visible.now u ≡ Some true)
+    }
+{
+    if root >= n || root >= visible.len() || !visible[root] {
+        return Vec::new();
+    }
+    let mut included = vec_false(n);
+    included[root] = true;
+    let mut step = 0;
+    while step < n {
+        if !exclusive_step(n, vis_edges, visible, &mut included) {
+            break;
+        }
+        step += 1;
+    }
+    let mut out = Vec::new();
+    out.push(root);
+    let mut u = 0;
+    while u < n {
+        if u != root && included[u] {
+            out.push(u);
+        }
+        u += 1;
+    }
+    out
+}
+
+pub fn resolve_expand_edited_from(
+    edited_from: Option<usize>,
+    target: usize,
+    surviving_root: Option<usize>,
+    node: usize,
+) -> Option<usize>
+    ensures { result ≡ specs.expand_edited_from edited_from target surviving_root node }
+{
+    match edited_from {
+        None => None,
+        Some(e) => {
+            if e == target {
+                match surviving_root {
+                    None => None,
+                    Some(r) => {
+                        if r == node {
+                            None
+                        } else {
+                            Some(r)
+                        }
+                    }
+                }
+            } else {
+                Some(e)
+            }
+        }
+    }
+}
+
+pub fn validate_edit_options(
+    n: usize,
+    node_id: usize,
+    has_replace: bool,
+    has_add: bool,
+    has_remove: bool,
+    replace_ids: &[usize],
+    add_ids: &[usize],
+    remove_ids: &[usize],
+) -> EditOptionCheck {
+    if has_replace && (has_add || has_remove) {
+        return EditOptionCheck::ConflictReplaceAndDelta;
+    }
+    if !has_replace {
+        for &p in add_ids {
+            if has_usize(remove_ids, p) {
+                return EditOptionCheck::OverlapAddAndRemove(p);
+            }
+        }
+    }
+    let to_check = if has_replace { replace_ids } else { add_ids };
+    for &p in to_check {
+        if p == node_id {
+            return EditOptionCheck::SelfLoop(p);
+        }
+    }
+    for &p in to_check {
+        if p >= n {
+            return EditOptionCheck::MissingParent(p);
+        }
+    }
+    EditOptionCheck::Valid
+}
+
+pub fn validate_consolidate(
+    n: usize,
+    root_id: usize,
+    consolidated_by: &[Option<usize>],
+    exclusive_len: usize,
+) -> ConsolidateCheck {
+    if root_id >= n {
+        return ConsolidateCheck::NotFound;
+    }
+    if root_id < consolidated_by.len() && consolidated_by[root_id].is_some() {
+        return ConsolidateCheck::AlreadyConsolidated;
+    }
+    if exclusive_len < 2 {
+        return ConsolidateCheck::NoExclusiveDescendants;
+    }
+    ConsolidateCheck::Valid
+}
+
+pub fn validate_expand(
+    n: usize,
+    target_id: usize,
+    consolidated_by: &[Option<usize>],
+    summary_root: &[Option<usize>],
+) -> ExpandCheck {
+    if target_id >= n {
+        return ExpandCheck::NotFound;
+    }
+    if target_id < consolidated_by.len() {
+        if let Some(outer) = consolidated_by[target_id] {
+            return ExpandCheck::NestedConsolidated(outer);
+        }
+    }
+    if target_id >= summary_root.len() || summary_root[target_id].is_none() {
+        return ExpandCheck::NotConsolidated;
+    }
+    ExpandCheck::Valid
+}

@@ -109,6 +109,7 @@
     "@t3tools/ssh": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
     "@t3tools/transcript-order": "workspace:*",
+    "@t3tools/tree-chat-graph": "workspace:*",
     "@t3tools/voice-delivery": "workspace:*",
     "@t3tools/web": "workspace:*",
     "@types/node": "catalog:",

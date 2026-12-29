@@ -608,6 +608,16 @@ it.effect("only exports inside the assigned worktree, including through symlinks
           expect((yield* write(worktree)).isError).toBe(true);
           expect(yield* fs.readFileString(visible)).toBe("Previous export");
           expect(yield* fs.readFileString(config)).toBe("Git config");
+
+          // A symlink whose target traverses a regular file fails realpath with ENOTDIR
+          // and must return invalid_request rather than orchestration_error.
+          const blocker = path.join(worktree, "regular.txt");
+          yield* fs.writeFileString(blocker, "not a directory");
+          yield* fs.remove(appendix);
+          yield* fs.symlink(path.join(blocker, "child.md"), appendix);
+          const enotdirResult = yield* write(worktree);
+          expect(enotdirResult.isError).toBe(true);
+          expect(JSON.stringify(enotdirResult.content)).toContain("invalid_request");
         }
       }),
     true,

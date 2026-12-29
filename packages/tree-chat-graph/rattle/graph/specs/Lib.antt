@@ -1,0 +1,110 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌||◌
+from Rattle.graph.types use Edge
+from native.List use get_elem?
+
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has x (y ∷ rest) = cond (eqb y x) true (has x rest)
+
+abbrev pub count_true : List Bool → ℕ
+count_true [] = 0
+count_true (b ∷ rest) = cond b 1 0 + count_true rest
+
+abbrev pub is_false_at : List Bool → ℕ → Bool
+is_false_at flags i =
+  elim (get_elem? flags i)
+    [ None ↦ false
+    | Some b ↦ not b ]
+
+abbrev pub is_true_at : List Bool → ℕ → Bool
+is_true_at flags i =
+  elim (get_elem? flags i)
+    [ None ↦ false
+    | Some b ↦ b ]
+
+abbrev pub is_visible_at : List (Option ℕ) → ℕ → Bool
+is_visible_at cons_by i =
+  elim (get_elem? cons_by i)
+    [ None ↦ false
+    | Some opt ↦ elim opt [ None ↦ true | Some _ ↦ false ] ]
+
+abbrev pub surviving_raw : ℕ → List Bool → List Edge → List Edge
+surviving_raw _ _ [] = []
+surviving_raw n deleted (e ∷ rest) =
+  cond
+    (ltb e.from n && ltb e.to n && not (eqb e.from e.to) && is_false_at deleted e.from && is_false_at deleted e.to)
+    (e ∷ surviving_raw n deleted rest)
+    (surviving_raw n deleted rest)
+
+abbrev pub vis_parent_of : ℕ → List Bool → List (Option ℕ) → List ℕ → Edge → Option Edge
+vis_parent_of n deleted next_cons_by top_vis e =
+  cond
+    (ltb e.from n && ltb e.to n && is_false_at deleted e.from && is_false_at deleted e.to && is_visible_at next_cons_by e.to)
+    (elim (get_elem? top_vis e.from)
+      [ None ↦ None
+      | Some vp ↦
+          cond (ltb vp n && not (eqb vp e.to) && is_visible_at next_cons_by vp)
+            (Some (record { from = vp; to = e.to }))
+            None ])
+    None
+
+abbrev pub surviving_vis : ℕ → List Bool → List (Option ℕ) → List ℕ → List Edge → List Edge
+surviving_vis _ _ _ _ [] = []
+surviving_vis n deleted next_cons_by top_vis (e ∷ rest) =
+  elim (vis_parent_of n deleted next_cons_by top_vis e)
+    [ None ↦ surviving_vis n deleted next_cons_by top_vis rest
+    | Some ve ↦ ve ∷ surviving_vis n deleted next_cons_by top_vis rest ]
+
+abbrev pub has_edge : ℕ → List Edge → ℕ → ℕ → Bool
+has_edge _ [] _ _ = false
+has_edge n (e ∷ rest) u v =
+  cond (ltb e.from n && ltb e.to n && eqb e.from u && eqb e.to v) true (has_edge n rest u v)
+
+abbrev pub HasEdge : ℕ → List Edge → ℕ → ℕ → Type 0
+HasEdge n edges u v = has_edge n edges u v ≡ true
+
+-- Directed path from `start` to `end` using valid edges in `edges`.
+pub data Path : ℕ → List Edge → ℕ → ℕ → Type 0 where
+  here : (n : ℕ) (edges : List Edge) (u : ℕ) → u < n → Path n edges u u
+  step : (n : ℕ) (edges : List Edge) (start u v : ℕ) → Path n edges start u → HasEdge n edges u v → Path n edges start v
+
+-- Non-empty directed path (length ≥ 1).
+pub data NonEmptyPath : ℕ → List Edge → ℕ → ℕ → Type 0 where
+  one : (n : ℕ) (edges : List Edge) (u v : ℕ) → u < n → HasEdge n edges u v → NonEmptyPath n edges u v
+  more : (n : ℕ) (edges : List Edge) (start u v : ℕ) → NonEmptyPath n edges start u → HasEdge n edges u v → NonEmptyPath n edges start v
+
+-- A directed graph is acyclic iff no node has a non-empty directed path back to itself.
+abbrev pub Acyclic : ℕ → List Edge → Type 0
+Acyclic n edges = (u : ℕ) → ¬ (NonEmptyPath n edges u u)
+
+abbrev pub AllReachable : ℕ → List Edge → ℕ → List Bool → Type 0
+AllReachable n edges start reached =
+  (v : ℕ) → get_elem? reached v ≡ Some true → Path n edges start v
+
+abbrev pub EdgeClosed : ℕ → List Edge → List Bool → Type 0
+EdgeClosed n edges reached =
+  (u v : ℕ) → get_elem? reached u ≡ Some true → HasEdge n edges u v → get_elem? reached v ≡ Some true
+
+abbrev pub has_any_parent : ℕ → List Edge → ℕ → Bool
+has_any_parent _ [] _ = false
+has_any_parent n (e ∷ rest) child =
+  cond (ltb e.from n && ltb e.to n && eqb e.to child) true (has_any_parent n rest child)
+
+abbrev pub all_parents_marked : ℕ → List Edge → List Bool → ℕ → Bool
+all_parents_marked _ [] _ _ = true
+all_parents_marked n (e ∷ rest) marks child =
+  cond (ltb e.from n && ltb e.to n && eqb e.to child)
+    (is_true_at marks e.from && all_parents_marked n rest marks child)
+    (all_parents_marked n rest marks child)
+
+abbrev pub expand_edited_from : Option ℕ → ℕ → Option ℕ → ℕ → Option ℕ
+expand_edited_from edited_from target surviving_root node =
+  elim edited_from
+    [ None ↦ None
+    | Some e ↦
+        cond (eqb e target)
+          (elim surviving_root
+            [ None ↦ None
+            | Some r ↦ cond (eqb r node) None (Some r) ])
+          (Some e) ]
