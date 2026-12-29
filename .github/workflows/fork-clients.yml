@@ -536,12 +536,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      # A rerun keeps its original commit, which main may have left behind.
+      # A rerun keeps its original commit and run number, which a newer build may have left behind.
       - name: Refuse a commit older than the published one
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
+          BUILD_WINDOWS: ${{ needs.plan.outputs.build_windows }}
+          BUILD_ANDROID: ${{ needs.plan.outputs.build_android }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           # A missing update-feed release or deleted feed asset blocks nothing.
@@ -554,11 +558,24 @@ jobs:
             exit 1
           fi
           for feed in $feeds; do
-            published="$(curl -fsSL "$feed" | jq -r '.commit_sha // .commitSha')"
+            feed_name="${feed##*/}"
+            feed_body="$(curl -fsSL "$feed")"
+            published="$(jq -r '.commit_sha // .commitSha' <<< "$feed_body")"
             status="$(gh api "repos/${GH_REPO}/compare/${published}...${HEAD_SHA}" --jq .status)"
             if [[ "$status" != "ahead" && "$status" != "identical" ]]; then
-              echo "::error::${HEAD_SHA} is ${status} compared with ${published}, which ${feed##*/} already publishes."
+              echo "::error::${HEAD_SHA} is ${status} compared with ${published}, which ${feed_name} already publishes."
               exit 1
+            fi
+            if [[ "$status" == "identical" ]] && {
+              [[ "$feed_name" == "nightly.json" && "$BUILD_WINDOWS" == "true" ]] ||
+              [[ "$feed_name" == "android.json" && "$BUILD_ANDROID" == "true" ]];
+            }; then
+              while IFS= read -r published_tag; do
+                if [[ "$published_tag" =~ \.([0-9]+)$ ]] && (( 10#${BASH_REMATCH[1]} > RUN_NUMBER )); then
+                  echo "::error::Run ${RUN_NUMBER} (${RELEASE_TAG}) is older than ${published_tag}, which ${feed_name} already publishes for ${HEAD_SHA}."
+                  exit 1
+                fi
+              done < <(jq -r '[.tag_name?, (.apps // {} | .[].releaseTag?)] | map(select(. != null and . != "")) | unique[]' <<< "$feed_body")
             fi
           done
 
@@ -640,13 +657,14 @@ jobs:
               echo "::error::Release ${RELEASE_TAG} already exists for another build."
               exit 1
             fi
-            echo "Release ${RELEASE_TAG} already exists for ${HEAD_SHA}; verifying assets before updating feeds."
+            echo "Release ${RELEASE_TAG} already exists for ${HEAD_SHA}; verifying all staged assets match without modifying the published release."
             for asset in release-assets/*; do
               name="$(basename "$asset")"
               digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
               if ! jq -e --arg name "$name" --arg digest "$digest" \
                 '.assets | any(.name == $name and .digest == $digest)' <<< "$existing" >/dev/null; then
-                gh release upload "$RELEASE_TAG" "$asset" --clobber
+                echo "::error::Published release ${RELEASE_TAG} does not match staged asset ${name} (${digest}); refusing to modify a published release."
+                exit 1
               fi
             done
           elif grep -qi "Not Found\|404" /tmp/release-view.err; then
