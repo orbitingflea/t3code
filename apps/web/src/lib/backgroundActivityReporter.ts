@@ -1,7 +1,7 @@
 import { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 
-import { focusedThreadPopout } from "../threadPopoutStore";
+import { focusedThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
 import { isPageInView, subscribeInteraction, subscribePageInView } from "./documentActivity";
 import { randomUUID } from "./utils";
 
@@ -66,12 +66,37 @@ const activity = BackgroundActivity.makeBackgroundActivity({
         if (!wasRecent) events.report();
       };
       const stopWatchingView = subscribePageInView(handleVisibilityChange, window);
+      const popoutCleanups = new Map<Window, () => void>();
+      const syncPopoutListeners = () => {
+        const live = new Set(
+          useThreadPopoutStore.getState().popouts.map((popout) => popout.window),
+        );
+        for (const [popoutWindow, cleanup] of popoutCleanups) {
+          if (live.has(popoutWindow)) continue;
+          cleanup();
+          popoutCleanups.delete(popoutWindow);
+        }
+        for (const popoutWindow of live) {
+          if (popoutCleanups.has(popoutWindow)) continue;
+          popoutWindow.addEventListener("focus", report);
+          popoutWindow.addEventListener("blur", report);
+          popoutCleanups.set(popoutWindow, () => {
+            popoutWindow.removeEventListener("focus", report);
+            popoutWindow.removeEventListener("blur", report);
+          });
+        }
+      };
+      syncPopoutListeners();
+      const stopWatchingPopouts = useThreadPopoutStore.subscribe(syncPopoutListeners);
       window.addEventListener("focus", report);
       window.addEventListener("blur", report);
       window.addEventListener("online", handleOnline);
       const stopWatchingInteraction = subscribeInteraction(recordInteraction);
       return () => {
         stopWatchingView();
+        stopWatchingPopouts();
+        for (const cleanup of popoutCleanups.values()) cleanup();
+        popoutCleanups.clear();
         window.removeEventListener("focus", report);
         window.removeEventListener("blur", report);
         window.removeEventListener("online", handleOnline);
