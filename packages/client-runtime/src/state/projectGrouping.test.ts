@@ -614,6 +614,53 @@ describe("buildProjectGroups", () => {
     });
     expect(tried).toEqual([remoteId, localId]);
     expect(outcome).toEqual({ ok: true, project: localScratch });
+
+    // An unavailable explicit machine never silently falls through to another machine.
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: false,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        explicitEnvironmentId: localId,
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [remoteId],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([]);
+
+    // A rejected default machine that is also in fallbacks does not outrank a ready machine.
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: localId,
+        fallbackEnvironmentIds: [localId],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([remoteId]);
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

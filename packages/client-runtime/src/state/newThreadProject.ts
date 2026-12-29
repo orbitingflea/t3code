@@ -140,49 +140,40 @@ export function resolveScratchEnvironmentCandidates(input: {
       hasScratchWorkspaceRoot(entry.config)
     );
   };
-  if (isReady(input.explicitEnvironmentId)) {
-    return [input.explicitEnvironmentId];
+  if (input.explicitEnvironmentId != null) {
+    return isReady(input.explicitEnvironmentId) ? [input.explicitEnvironmentId] : [];
   }
+  const providerState = (id: EnvironmentId) =>
+    scratchEnvironmentHasReadyProvider({
+      environmentId: id,
+      canStart: true,
+      config: byId.get(id)?.config,
+      projects: input.projects,
+    });
   const candidates: EnvironmentId[] = [];
-  const pushUnique = (id: EnvironmentId | null | undefined) => {
-    if (isReady(id) && !candidates.includes(id)) candidates.push(id);
+  const pushUnique = (id: EnvironmentId | null | undefined, requireProvider: boolean) => {
+    if (!isReady(id) || candidates.includes(id)) return;
+    if (requireProvider && providerState(id) === false) return;
+    candidates.push(id);
   };
   const preferred = input.defaultEnvironmentId;
-  if (isReady(preferred)) {
-    const entry = byId.get(preferred)!;
-    if (
-      scratchEnvironmentHasReadyProvider({
-        environmentId: preferred,
-        canStart: true,
-        config: entry.config,
-        projects: input.projects,
-      }) === true
-    ) {
-      candidates.push(preferred);
-    }
-  }
-  for (const fallback of input.fallbackEnvironmentIds ?? []) {
-    pushUnique(fallback);
+  if (isReady(preferred) && providerState(preferred) === true) {
+    candidates.push(preferred);
   }
   const policy = input.fallbackPolicy ?? "none";
-  if (policy === "any") {
-    for (const entry of ready) {
-      if (
-        scratchEnvironmentHasReadyProvider({
-          environmentId: entry.environmentId,
-          canStart: true,
-          config: entry.config,
-          projects: input.projects,
-        }) !== false
-      ) {
-        pushUnique(entry.environmentId);
-      }
+  const addFallbacks = (requireProvider: boolean) => {
+    for (const fallback of input.fallbackEnvironmentIds ?? []) {
+      pushUnique(fallback, requireProvider);
     }
-    if (candidates.length === 0) {
-      for (const entry of ready) pushUnique(entry.environmentId);
+    if (policy === "any") {
+      for (const entry of ready) pushUnique(entry.environmentId, requireProvider);
+    } else if (policy === "sole" && ready.length === 1) {
+      pushUnique(ready[0]?.environmentId, requireProvider);
     }
-  } else if (policy === "sole" && ready.length === 1) {
-    pushUnique(ready[0]?.environmentId);
+  };
+  addFallbacks(true);
+  if (candidates.length === 0) {
+    addFallbacks(false);
   }
   return candidates;
 }
@@ -293,18 +284,22 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
     (isEnvironmentAllowed?.(input.defaultEnvironmentId) ?? true)
       ? input.defaultEnvironmentId
       : null;
-  if (defaultEnvironmentId == null && hasReadyProvider(project) !== false) return project;
+  const originalAllowed = isEnvironmentAllowed?.(project.environmentId) ?? true;
+  if (defaultEnvironmentId == null && originalAllowed && hasReadyProvider(project) !== false) {
+    return project;
+  }
   // A scratch project has a counterpart on the default machine, though the two never share a group.
-  const grouping = { groupScratchProjects: defaultEnvironmentId != null };
+  const grouping = { groupScratchProjects: defaultEnvironmentId != null || !originalAllowed };
   const groupKey = deriveLogicalProjectKeyFromSettings(project, settings, grouping);
   return selectProjectWithProvider(
     project,
     projects.filter(
       (candidate) =>
-        (candidate === project || (isEnvironmentAllowed?.(candidate.environmentId) ?? true)) &&
+        (isEnvironmentAllowed?.(candidate.environmentId) ?? true) &&
         deriveLogicalProjectKeyFromSettings(candidate, settings, grouping) === groupKey,
     ),
-    hasReadyProvider,
+    (candidate) =>
+      candidate === project && !originalAllowed ? false : hasReadyProvider(candidate),
     defaultEnvironmentId,
   );
 }

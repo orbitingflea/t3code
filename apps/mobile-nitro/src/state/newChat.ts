@@ -112,7 +112,21 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
-  if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) {
+    beginNewChat();
+    updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+    return;
+  }
+  if (current.contentEnvironmentId !== undefined) {
+    retargetNewChatDraft({
+      draft: current,
+      toEnvironmentId: environmentId,
+      toProjectId: projectId,
+      patch: { baseBranch: null, repositories: null },
+    });
+    return;
+  }
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
@@ -235,6 +249,7 @@ const sending = new Map<ThreadId, Promise<unknown>>();
 
 /** Marks the draft as sending until `run` (handoff, navigation and reset) settles. */
 export function sendNewChat<T>(threadId: ThreadId, run: () => Promise<T>): Promise<T> {
+  draftMutationGeneration += 1;
   const pending: Promise<T> = run().finally(() => {
     if (sending.get(threadId) === pending) sending.delete(threadId);
   });
@@ -270,7 +285,7 @@ function migrateNewChatComposerSettings(
   const { modelSelection, ...rest } = settings;
   if (modelSelection === undefined) return rest;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(toEnvironmentId));
-  if (config === null) return { ...rest, modelSelection };
+  if (config === null) return rest;
   const models = buildModelOptions(config, null, toProjectId);
   return findModelOption(config, models, modelSelection) ? { ...rest, modelSelection } : rest;
 }
@@ -429,7 +444,7 @@ export function beginNewChat(): void {
     if (draftMutationGeneration !== generation) return;
     if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== draft.threadId) return;
     void openNewThreadProject(pendingScratchProject).then((opened) => {
-      if (opened === pendingScratchProject) return;
+      if (opened === pendingScratchProject || draftMutationGeneration !== generation) return;
       const current = appAtomRegistry.get(newChatDraftAtom);
       if (
         current === null ||
@@ -437,6 +452,7 @@ export function beginNewChat(): void {
         current.explicitEnvironmentId !== undefined ||
         current.environmentId !== pendingScratchProject.environmentId ||
         current.projectId !== pendingScratchProject.id ||
+        sending.has(current.threadId) ||
         newChatStarted({ environmentId: current.environmentId, threadId: current.threadId })
       ) {
         return;

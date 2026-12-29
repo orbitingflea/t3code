@@ -410,13 +410,8 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
     photo,
   ]);
 
-  // Choosing a project on envC migrates content, attachments, model, and runtimeMode from envA.
-  const waiting = appAtomRegistry.get(newChatDraftAtom)!;
-  retargetNewChatDraft({
-    draft: waiting,
-    toEnvironmentId: envC,
-    toProjectId: projC,
-  });
+  // Choosing a project via selectNewChatProject (e.g. Add project) also migrates deferred content.
+  selectNewChatProject(envC, projC);
   expect(appAtomRegistry.get(settingsAtomFor(`${envC}:${threadId}`))).toEqual({
     modelSelection: lastUsed,
     runtimeMode: "approval-required",
@@ -433,6 +428,17 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   });
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat).toBeUndefined();
   expect(appAtomRegistry.get(newChatDraftAtom)?.contentEnvironmentId).toBeUndefined();
+
+  // Retargeting to an environment whose config is unavailable drops unverified modelSelection.
+  saved.config = null;
+  retargetNewChatDraft({
+    draft: appAtomRegistry.get(newChatDraftAtom)!,
+    toEnvironmentId: envB,
+    toProjectId: ProjectId.make("proj-b"),
+  });
+  expect(appAtomRegistry.get(settingsAtomFor(`${envB}:${threadId}`))).toEqual({
+    runtimeMode: "approval-required",
+  });
 });
 
 it("opens a missing default-machine scratch folder when beginNewChat reuses a previous scratch draft", async () => {

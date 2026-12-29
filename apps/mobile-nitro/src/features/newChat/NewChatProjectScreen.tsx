@@ -29,7 +29,8 @@ import type { DetailRoutes } from "../../routes.ts";
 import { type NewChatDraft, newChatDraftAtom, retargetNewChatDraft } from "../../state/newChat.ts";
 import {
   readNewThreadProject,
-  scratchEnvironmentCandidatesAtom,
+  scratchEnvironmentSnapshotAtom,
+  selectNitroScratchCandidates,
 } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -188,11 +189,12 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );
 
-  const scratchCandidates = useAtomValue(
-    scratchEnvironmentCandidatesAtom(
-      `${props.draft.explicitEnvironmentId ?? ""}\u0000${environmentId ?? ""}`,
-    ),
-  );
+  const scratchSnapshot = useAtomValue(scratchEnvironmentSnapshotAtom);
+  const scratchCandidates = selectNitroScratchCandidates(scratchSnapshot, {
+    explicitEnvironmentId: props.draft.explicitEnvironmentId ?? null,
+    fallbackEnvironmentIds: [environmentId],
+    fallbackPolicy: "none",
+  });
   const scratchReady = scratchCandidates.length > 0;
   const scratchOffered = scratchReady || context.scratchOffered;
 

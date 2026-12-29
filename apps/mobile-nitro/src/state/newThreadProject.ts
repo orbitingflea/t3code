@@ -121,10 +121,52 @@ export const newChatEnvironmentAtom = Atom.make((get) => {
           config,
           projects,
         }) === true) ||
-      projects.some((project) => project.environmentId === id && project.archivedAt == null)
+      projects.some(
+        (project) =>
+          project.environmentId === id &&
+          project.archivedAt == null &&
+          !isScratchProject(project, config?.scratchWorkspaceRoot),
+      )
     );
   });
 });
+
+export const scratchEnvironmentSnapshotAtom = Atom.make((get) => {
+  const connected = get(connectedEnvironmentIdsAtom);
+  const operateScopes = get(environmentOperateScopesAtom);
+  const configs = get(environmentServerConfigsAtom);
+  const projects = get(environmentProjects.projectsAtom);
+  const defaultEnvironmentId = get(preferencesAtom).defaultEnvironmentId;
+  const ids = [...get(environmentCatalog.catalogValueAtom).entries.keys()];
+  return {
+    environments: ids.map((environmentId) => ({
+      environmentId,
+      connected: connected.includes(environmentId),
+      canOperate: operateScopes.get(environmentId)?.canOperate === true,
+      config: configs.get(environmentId),
+    })),
+    defaultEnvironmentId,
+    projects,
+  };
+});
+
+export function selectNitroScratchCandidates(
+  snapshot: Atom.Type<typeof scratchEnvironmentSnapshotAtom>,
+  input: {
+    readonly explicitEnvironmentId?: EnvironmentId | null;
+    readonly fallbackEnvironmentIds?: ReadonlyArray<EnvironmentId | null | undefined>;
+    readonly fallbackPolicy?: "any" | "sole" | "none";
+  },
+): ReadonlyArray<EnvironmentId> {
+  return resolveScratchEnvironmentCandidates({
+    environments: snapshot.environments,
+    explicitEnvironmentId: input.explicitEnvironmentId ?? null,
+    defaultEnvironmentId: snapshot.defaultEnvironmentId,
+    fallbackEnvironmentIds: input.fallbackEnvironmentIds,
+    projects: snapshot.projects,
+    fallbackPolicy: input.fallbackPolicy,
+  });
+}
 
 /** Ordered ready environments to try when opening a No project folder on Nitro. */
 export function readScratchEnvironmentCandidates(input: {
@@ -132,53 +174,8 @@ export function readScratchEnvironmentCandidates(input: {
   readonly fallbackEnvironmentIds?: ReadonlyArray<EnvironmentId | null | undefined>;
   readonly fallbackPolicy?: "any" | "sole" | "none";
 }): ReadonlyArray<EnvironmentId> {
-  const connected = appAtomRegistry.get(connectedEnvironmentIdsAtom);
-  const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
-  const configs = appAtomRegistry.get(environmentServerConfigsAtom);
-  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  const ids = [...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys()];
-  return resolveScratchEnvironmentCandidates({
-    environments: ids.map((environmentId) => ({
-      environmentId,
-      connected: connected.includes(environmentId),
-      canOperate: operateScopes.get(environmentId)?.canOperate === true,
-      config: configs.get(environmentId),
-    })),
-    explicitEnvironmentId: input.explicitEnvironmentId ?? null,
-    defaultEnvironmentId: readPreferences().defaultEnvironmentId,
-    fallbackEnvironmentIds: input.fallbackEnvironmentIds,
-    projects,
-    fallbackPolicy: input.fallbackPolicy,
-  });
+  return selectNitroScratchCandidates(appAtomRegistry.get(scratchEnvironmentSnapshotAtom), input);
 }
-
-/** Reactive candidate list for No project in the project picker. */
-export const scratchEnvironmentCandidatesAtom = Atom.family((key: string) => {
-  const [explicitRaw, fallbackRaw] = key.split("\u0000");
-  const explicitEnvironmentId = explicitRaw ? (explicitRaw as EnvironmentId) : null;
-  const fallbackEnvironmentId = fallbackRaw ? (fallbackRaw as EnvironmentId) : null;
-  return Atom.make((get) => {
-    const connected = get(connectedEnvironmentIdsAtom);
-    const operateScopes = get(environmentOperateScopesAtom);
-    const configs = get(environmentServerConfigsAtom);
-    const projects = get(environmentProjects.projectsAtom);
-    const defaultEnvironmentId = get(preferencesAtom).defaultEnvironmentId;
-    const ids = [...get(environmentCatalog.catalogValueAtom).entries.keys()];
-    return resolveScratchEnvironmentCandidates({
-      environments: ids.map((environmentId) => ({
-        environmentId,
-        connected: connected.includes(environmentId),
-        canOperate: operateScopes.get(environmentId)?.canOperate === true,
-        config: configs.get(environmentId),
-      })),
-      explicitEnvironmentId,
-      defaultEnvironmentId,
-      fallbackEnvironmentIds: [fallbackEnvironmentId],
-      projects,
-      fallbackPolicy: "none",
-    });
-  });
-});
 
 /** Resolve the seed against the same initial environment as the project picker. */
 export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
