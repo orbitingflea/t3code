@@ -409,6 +409,28 @@ function putAhead(
   };
 }
 
+function putAfter(
+  draft: ComposerDraft,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): ComposerDraft {
+  return {
+    ...draft,
+    text:
+      text === "" || draft.text === text
+        ? draft.text
+        : draft.text === ""
+          ? text
+          : `${draft.text}\n\n${text}`,
+    records: [
+      ...draft.records,
+      ...records.filter(
+        (record) => !draft.records.some((existing) => existing.contextId === record.contextId),
+      ),
+    ],
+  };
+}
+
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(
   key: string,
@@ -416,6 +438,15 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => putAhead(draft, text, records));
+}
+
+/** Appends text and records after any already present in `key`. */
+export function appendComposerDraft(
+  key: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): void {
+  update(key, (draft) => putAfter(draft, text, records));
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

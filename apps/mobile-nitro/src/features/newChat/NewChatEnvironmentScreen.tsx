@@ -15,6 +15,7 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   retargetNewChatDraft,
+  switchNewChatEnvironmentWithoutProject,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -207,15 +208,10 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           });
         }
       } else {
-        // Keep unsent content and composer choices anchored until a project is chosen on `chosen`.
-        const contentEnvironmentId = props.draft.contentEnvironmentId ?? environmentId ?? undefined;
-        updateNewChat({
-          explicitEnvironmentId: chosen,
-          environmentId: chosen,
-          projectId: null,
-          baseBranch: null,
-          repositories: null,
-          ...(contentEnvironmentId !== undefined ? { contentEnvironmentId } : {}),
+        switchNewChatEnvironmentWithoutProject({
+          draft: props.draft,
+          fromEnvironmentId: environmentId,
+          toEnvironmentId: chosen,
         });
       }
     } else {
