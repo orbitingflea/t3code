@@ -9,6 +9,7 @@ import "~/index.css";
 
 import { render } from "../../test/render";
 import { MessagesTimeline } from "../components/chat/MessagesTimeline";
+import { createPageScrollController } from "../components/chat/pageScrollController";
 import { readTimelinePosition } from "../components/chat/timelineScrollAnchoring";
 
 type TimelineProps = ComponentProps<typeof MessagesTimeline>;
@@ -608,5 +609,54 @@ describe("timeline reader line", () => {
     await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(height));
     await settle(() => `${scroller.scrollTop}|${scroller.scrollHeight}`);
     expect(distanceFromEnd(scroller)).toBeLessThanOrEqual(1);
+  });
+
+  it("skips reader-line probes during PageDown animation and holds after settling", async () => {
+    let controller: ReturnType<typeof createPageScrollController> | null = null;
+    await using screen = await renderTimeline(WIDE, (listRef) => (
+      <MessagesTimeline
+        {...props(listRef)}
+        timelineEntries={rows}
+        onViewportAttach={(viewport) => {
+          controller = createPageScrollController({
+            getContainer: () => viewport.scrollNode,
+            getScrollPaddingBottomPx: () => 0,
+            onScrollStart: () => viewport.navigate({ releasesFollow: true }),
+          });
+          return () => {
+            controller?.dispose();
+            controller = null;
+          };
+        }}
+      />
+    ));
+    const scroller = screen.scroller();
+    await scrollRowTo(screen, "m5", 40);
+    const start = scroller.scrollTop;
+    const probedTops = new Set<number>();
+    {
+      using _caretSpy = vi.spyOn(document, "caretPositionFromPoint").mockImplementation(function (
+        this: Document,
+        x: number,
+        y: number,
+      ) {
+        probedTops.add(Math.round(scroller.scrollTop));
+        return Document.prototype.caretPositionFromPoint.call(this, x, y);
+      });
+      controller!.handleKeyDown("PageDown");
+      controller!.handleKeyUp("PageDown");
+      await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(start + 400));
+      await settle(() => `${scroller.scrollTop}|${scroller.scrollHeight}`);
+    }
+    const end = scroller.scrollTop;
+    const midScrollProbes = [...probedTops].filter((top) => top > start + 1 && top < end - 1);
+    expect(
+      midScrollProbes.length,
+      `mid-animation probes: ${midScrollProbes.join(", ")}`,
+    ).toBeLessThanOrEqual(1);
+    await nextRenderingUpdate();
+    await expectLineHeld(screen, () => {
+      screen.container.style.width = NARROW;
+    });
   });
 });
