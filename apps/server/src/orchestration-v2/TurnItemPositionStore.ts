@@ -35,6 +35,18 @@ export interface TurnItemPositionStoreV2Shape {
     runOrdinal?: number,
     moveToEnd?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
+  readonly listAfter: (input: {
+    readonly threadId: ThreadId;
+    readonly turnItemId: TurnItemId;
+    readonly runId: RunId;
+    readonly afterOrdinal: number;
+  }) => Effect.Effect<
+    {
+      readonly inRunRange: boolean;
+      readonly afterIds: ReadonlyArray<TurnItemId>;
+    },
+    TurnItemPositionStoreError
+  >;
 }
 
 export class TurnItemPositionStoreV2 extends Context.Service<
@@ -126,16 +138,47 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           ),
       );
 
+    const listAfter: TurnItemPositionStoreV2Shape["listAfter"] = Effect.fnUntraced(
+      function* ({ threadId, runId, afterOrdinal }) {
+        const rangeRows = yield* sql<{ readonly base: number | null }>`
+          SELECT ordinal * 1000000 AS base
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId} AND run_id = ${runId}
+          LIMIT 1
+        `;
+        const base = rangeRows[0]?.base ?? 0;
+        const inRunRange = afterOrdinal >= base && afterOrdinal <= base + 999_999;
+        if (!inRunRange) return { inRunRange: false, afterIds: [] };
+        const rows = yield* sql<{ readonly turnItemId: TurnItemId }>`
+          SELECT turn_item_id AS "turnItemId"
+          FROM orchestration_v2_turn_item_positions
+          WHERE thread_id = ${threadId}
+            AND ordinal BETWEEN ${base} AND ${base + 999_999}
+            AND ordinal > ${afterOrdinal}
+        `;
+        return { inRunRange: true, afterIds: rows.map((row) => row.turnItemId) };
+      },
+      (effect, { threadId, turnItemId }) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isTurnItemPositionStoreError(cause)
+              ? cause
+              : new TurnItemPositionStoreError({ threadId, turnItemId, cause }),
+          ),
+        ),
+    );
+
     return TurnItemPositionStoreV2.of({
       allocate,
+      listAfter,
       // Per-event normalization shares the enclosing orchestration span.
       normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
           runId: item.runId,
-          // Queued steers keep their submission order until their run starts (see Orchestrator).
-          keepExisting: item.status === "pending",
+          // Queued steers keep their submission order until their run starts or they steer a turn.
+          keepExisting: item.status === "pending" && item.providerTurnId === null,
           moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
           // A request that belongs to no run, its reply, and a failed delivery of that reply are
