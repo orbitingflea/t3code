@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Function from "effect/Function";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
@@ -613,6 +614,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly readOnly: boolean;
   readonly whileWaiting: WhileWaiting;
   readonly onReply?: () => void;
+  readonly replaySettings?: Map<string, string>;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -625,7 +627,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     | undefined;
   let nextRequestId = 0;
   // Pragmas callers set on the writer, such as foreign_keys; a replacement starts with them.
-  const settings = new Map<string, string>();
+  const settings = options.replaySettings ?? new Map<string, string>();
   let writerClosed = false;
 
   const start = () => {
@@ -994,13 +996,59 @@ const makeReader = Effect.fnUntraced(function* (
 const CHECKPOINT_FRAMES = 4_000;
 // Under synchronous=NORMAL, app crashes lose nothing (WAL stays in the OS page cache), while
 // power loss or a kernel panic can roll back commits since the last completed checkpoint without
-// corruption. This targets a 30 s sync attempt; a pinned reader can delay sync indefinitely.
-const CHECKPOINT_MAX_AGE_MS = 30_000;
+// corruption. Each catch-up checkpoint forces the next foreground COMMIT to run walRestartLog()
+// with a synchronous fsync(-wal), so keep periodic catch-up to 5 minutes during light writes.
+const CHECKPOINT_MAX_AGE_MS = 5 * 60_000;
 const CHECKPOINT_NOTIFY_MS = 50;
-// If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
-// Sized well above CHECKPOINT_FRAMES because PASSIVE runs during active writes leave a tail that
-// grows the WAL across passes until a quiet gap lets it reset.
+// WAL frame threshold at which an unpinned checkpoint pass that still leaves frames behind
+// briefly pauses writers so the WAL can catch up and reset. SQLite's wal_autocheckpoint checks
+// total WAL length on every commit, which stalls foreground writes whenever a reader pins the WAL.
 const WRITER_BACKSTOP_FRAMES = 20_000;
+const WRITER_FALLBACK_AUTOCHECKPOINT_FRAMES = 1_000;
+
+const sqliteWalCheckpointsTotal = Metric.counter("t3_sqlite_wal_checkpoints_total", {
+  description: "Total background SQLite WAL checkpoint passes by trigger and outcome.",
+  incremental: true,
+});
+
+const sqliteWalCheckpointDuration = Metric.timer("t3_sqlite_wal_checkpoint_duration", {
+  description: "Duration of background SQLite WAL checkpoint passes.",
+});
+
+const sqliteWalCheckpointBackstopsTotal = Metric.counter(
+  "t3_sqlite_wal_checkpoint_backstops_total",
+  {
+    description: "Total background SQLite WAL checkpoint backstop engagements.",
+    incremental: true,
+  },
+);
+
+const sqliteWalUncheckpointedFrames = Metric.gauge("t3_sqlite_wal_uncheckpointed_frames", {
+  description: "Uncheckpointed frames remaining in the SQLite WAL after a background check.",
+});
+
+type CheckpointTrigger = "frames" | "max_age" | "backstop";
+
+interface CheckpointPassMessage {
+  readonly type: "checkpoint";
+  readonly trigger: CheckpointTrigger;
+  readonly backstop: boolean;
+  readonly busy: boolean;
+  readonly pinned: boolean;
+  readonly logBefore: number;
+  readonly checkpointedBefore: number;
+  readonly checkpointedDelta: number;
+  readonly log: number;
+  readonly checkpointed: number;
+  readonly startedAtMs: number;
+  readonly durationMs: number;
+}
+
+type CheckpointWorkerMessage =
+  | CheckpointPassMessage
+  | { readonly type: "backstop"; readonly active: boolean }
+  | { readonly type: "checked"; readonly log: number; readonly checkpointed: number }
+  | { readonly type: "failed"; readonly message: string };
 
 const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -1010,26 +1058,52 @@ let frames;
 let passive;
 let deadline;
 let lastAttempt = 0;
-const check = (force) => {
-  if (db === undefined) {
-    db = new DatabaseSync(workerData.filename);
-    db.exec("PRAGMA busy_timeout = 5000;");
-    // macOS requires F_FULLFSYNC to flush the drive cache.
-    db.exec("PRAGMA checkpoint_fullfsync = ON;");
-    frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
-    passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
-  }
-  let state = frames.get();
-  // While a reader pins the WAL, count new frames instead of retrying on every writer reply.
-  if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
-  const added = state.log - Math.max(state.checkpointed, lastAttempt);
-  const attempted = added >= workerData.frames || (force && state.log > state.checkpointed);
-  if (attempted) {
-    lastAttempt = state.log;
-    passive.get();
-    state = frames.get();
-    if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
-  }
+let pinned = false;
+let backstopPending = false;
+let backstopForce = false;
+const ensureOpen = () => {
+  if (db !== undefined) return;
+  db = new DatabaseSync(workerData.filename);
+  db.exec("PRAGMA busy_timeout = 5000;");
+  // macOS requires F_FULLFSYNC to flush the drive cache.
+  db.exec("PRAGMA checkpoint_fullfsync = ON;");
+  frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
+  passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+};
+const runPassive = (before, trigger, backstop) => {
+  lastAttempt = before.log;
+  const startedAtMs = Date.now();
+  const startedAt = performance.now();
+  const result = passive.get();
+  const durationMs = Math.max(0, performance.now() - startedAt);
+  const after = frames.get();
+  if (after.log >= 0 && after.log < lastAttempt) lastAttempt = 0;
+  const target = result.log >= 0 ? Math.min(before.log, result.log) : before.log;
+  // PASSIVE reports busy=0 even when a reader stops it early; compare checkpointed against target.
+  pinned = result.busy !== 0 || (result.log >= 0 && result.checkpointed < target);
+  const checkpointedDelta =
+    result.log < 0
+      ? 0
+      : result.log < before.log
+        ? Math.max(0, result.checkpointed)
+        : Math.max(0, result.checkpointed - Math.max(0, before.checkpointed));
+  parentPort.postMessage({
+    type: "checkpoint",
+    trigger,
+    backstop,
+    busy: result.busy !== 0,
+    pinned,
+    logBefore: before.log,
+    checkpointedBefore: before.checkpointed,
+    checkpointedDelta,
+    log: after.log,
+    checkpointed: after.checkpointed,
+    startedAtMs,
+    durationMs,
+  });
+  return after;
+};
+const finishCheck = (state, force, attempted) => {
   const pending = state.busy || state.log > state.checkpointed;
   if (force || attempted || !pending) {
     clearTimeout(deadline);
@@ -1037,8 +1111,59 @@ const check = (force) => {
   }
   // Retry even if a reader pinned frame zero and writes have stopped.
   if (pending) deadline ??= setTimeout(() => run(true), workerData.maxAgeMs);
-  else lastAttempt = 0;
+  else {
+    lastAttempt = 0;
+    pinned = false;
+  }
   parentPort.postMessage({ type: "checked", log: state.log, checkpointed: state.checkpointed });
+};
+const check = (force) => {
+  if (backstopPending) return;
+  ensureOpen();
+  let state = frames.get();
+  // While a reader pins the WAL, count new frames instead of retrying on every writer reply.
+  if (state.log >= 0 && state.log < lastAttempt) {
+    lastAttempt = 0;
+    pinned = false;
+  }
+  const added = state.log - Math.max(state.checkpointed, lastAttempt);
+  const trigger =
+    added >= workerData.frames
+      ? "frames"
+      : force && state.log > state.checkpointed
+        ? "max_age"
+        : undefined;
+  if (trigger === undefined) {
+    finishCheck(state, force, false);
+    return;
+  }
+  state = runPassive(state, trigger, false);
+  // Pause writers only after an unpinned pass still leaves frames behind at or above the backstop
+  // threshold (either continuous writes kept extending the tail or backlog outpaced the pass).
+  if (!pinned && state.log > state.checkpointed && state.log >= workerData.backstopFrames) {
+    backstopPending = true;
+    backstopForce = force;
+    parentPort.postMessage({ type: "backstop", active: true });
+    return;
+  }
+  finishCheck(state, force, true);
+};
+const runBackstop = () => {
+  if (!backstopPending) return;
+  const force = backstopForce;
+  backstopPending = false;
+  let state;
+  try {
+    ensureOpen();
+    state = frames.get();
+    // A second pass catches one foreground commit that was already in flight when the latch closed.
+    for (let attempt = 0; attempt < 2 && !pinned && state.log > state.checkpointed; attempt++) {
+      state = runPassive(state, "backstop", true);
+    }
+  } finally {
+    parentPort.postMessage({ type: "backstop", active: false });
+  }
+  finishCheck(state, force, true);
 };
 const run = (force) => {
   try {
@@ -1047,7 +1172,17 @@ const run = (force) => {
     parentPort.postMessage({ type: "failed", message: String(error && error.message ? error.message : error) });
   }
 };
-parentPort.on("message", () => run(false));
+parentPort.on("message", (message) => {
+  if (message === "backstop-ready") {
+    try {
+      runBackstop();
+    } catch (error) {
+      parentPort.postMessage({ type: "failed", message: String(error && error.message ? error.message : error) });
+    }
+    return;
+  }
+  run(false);
+});
 `;
 
 const sqliteVersion = () => {
@@ -1059,8 +1194,18 @@ const sqliteVersion = () => {
   }
 };
 
-// Returns the writer's per-statement notification, or undefined when the writer checkpoints alone.
-const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
+interface CheckpointWorkerHandle {
+  readonly notify: () => void;
+  readonly backstop: Latch.Latch;
+  readonly isStopped: () => boolean;
+}
+
+// Returns the background checkpoint worker handle, or undefined when the writer checkpoints alone.
+const startCheckpointWorker = Effect.fnUntraced(function* (options: {
+  readonly filename: string;
+  readonly spanAttributes: Record<string, unknown> | undefined;
+  readonly onUnavailable: Effect.Effect<void>;
+}): Effect.fn.Return<CheckpointWorkerHandle | undefined, never, Scope.Scope> {
   const warn = (reason: string) =>
     Effect.logWarning("SQLite checkpoint worker unavailable; the writer checkpoints its own WAL", {
       reason,
@@ -1077,8 +1222,9 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
       new NodeWorkerThreads.Worker(checkpointWorkerSource, {
         eval: true,
         workerData: {
-          filename,
+          filename: options.filename,
           frames: CHECKPOINT_FRAMES,
+          backstopFrames: WRITER_BACKSTOP_FRAMES,
           maxAgeMs: CHECKPOINT_MAX_AGE_MS,
         },
       }),
@@ -1088,16 +1234,91 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     return undefined;
   }
   const worker = started.success;
-  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const context = yield* Effect.context<never>();
+  const tracer = Context.get(context, Tracer.Tracer);
+  const tracerEnabled = Context.get(context, References.TracerEnabled);
+  const runFork = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context));
+  const backstop = yield* Latch.make(true);
   let stopped = false;
+  const recordCheckpoint = (event: CheckpointPassMessage) => {
+    const remaining =
+      event.log > 0 && event.log > event.checkpointed
+        ? event.log - Math.max(0, event.checkpointed)
+        : 0;
+    const caughtUp = event.log >= 0 && event.log === event.checkpointed;
+    const outcome = event.busy ? "busy" : caughtUp ? "caught_up" : "partial";
+    const durationNanos = BigInt(Math.max(0, Math.round(event.durationMs * 1_000_000)));
+    Metric.withAttributes(sqliteWalCheckpointsTotal, {
+      trigger: event.trigger,
+      outcome,
+    }).updateUnsafe(1, context);
+    Metric.withAttributes(sqliteWalCheckpointDuration, {
+      trigger: event.trigger,
+    }).updateUnsafe(Duration.nanos(durationNanos), context);
+    if (!tracerEnabled) return;
+    const startTime = BigInt(Math.max(0, Math.round(event.startedAtMs))) * 1_000_000n;
+    const endTime = startTime + durationNanos;
+    const span = tracer.span({
+      name: "sqlite.checkpoint",
+      parent: Option.none(),
+      annotations: Context.empty(),
+      links: [],
+      startTime,
+      kind: "internal",
+      root: true,
+      sampled: true,
+    });
+    if (options.spanAttributes !== undefined) {
+      for (const [key, value] of Object.entries(options.spanAttributes)) {
+        span.attribute(key, value);
+      }
+    }
+    span.attribute("sqlite.checkpoint.trigger", event.trigger);
+    span.attribute("sqlite.checkpoint.outcome", outcome);
+    span.attribute("sqlite.checkpoint.backstop", event.backstop);
+    span.attribute("sqlite.checkpoint.busy", event.busy);
+    span.attribute("sqlite.checkpoint.pinned", event.pinned);
+    span.attribute("sqlite.checkpoint.frames_checkpointed", event.checkpointedDelta);
+    span.attribute("sqlite.checkpoint.wal_frames_before", event.logBefore);
+    span.attribute("sqlite.checkpoint.wal_frames", event.log);
+    span.attribute("sqlite.checkpoint.wal_uncheckpointed", remaining);
+    span.attribute("sqlite.checkpoint.caught_up", caughtUp);
+    span.end(endTime, Exit.void);
+  };
   const stop = (reason: string) => {
     if (stopped) return;
     stopped = true;
+    backstop.openUnsafe();
     void worker.terminate();
-    runFork(warn(reason));
+    runFork(warn(reason).pipe(Effect.andThen(options.onUnavailable)));
   };
-  worker.on("message", (message: { readonly type?: unknown; readonly message?: unknown }) => {
-    if (message?.type === "failed") stop(String(message.message));
+  worker.on("message", (message: CheckpointWorkerMessage) => {
+    if (message?.type === "failed") {
+      stop(String(message.message));
+      return;
+    }
+    if (message?.type === "backstop") {
+      if (message.active && !stopped) {
+        backstop.closeUnsafe();
+        sqliteWalCheckpointBackstopsTotal.updateUnsafe(1, context);
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+        worker.postMessage("backstop-ready");
+      } else {
+        backstop.openUnsafe();
+      }
+      return;
+    }
+    if (message?.type === "checkpoint") {
+      recordCheckpoint(message);
+      return;
+    }
+    if (message?.type === "checked") {
+      const remaining =
+        message.log > 0 && message.log > message.checkpointed
+          ? message.log - Math.max(0, message.checkpointed)
+          : 0;
+      sqliteWalUncheckpointedFrames.updateUnsafe(remaining, context);
+    }
   });
   worker.on("error", (cause) => stop(cause.message));
   worker.on("exit", (code) => stop(`exited with code ${code}`));
@@ -1106,11 +1327,12 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       stopped = true;
+      backstop.openUnsafe();
       return worker.terminate();
     }),
   );
   let scheduled = false;
-  return () => {
+  const notify = () => {
     if (stopped || scheduled) return;
     scheduled = true;
     // Writes in the window share one check, which also runs after the last write.
@@ -1121,6 +1343,7 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
       if (!stopped) worker.postMessage(0);
     }, CHECKPOINT_NOTIFY_MS);
   };
+  return { notify, backstop, isStopped: () => stopped };
 });
 
 const make = Effect.fn("makeWithDatabase")(function* (
@@ -1276,6 +1499,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
       ? yield* makeNfsFlusher(options.filename)
       : (effect) => effect;
   let checkpointAfterWrite: (() => void) | undefined;
+  let checkpointBackstop: Latch.Latch | undefined;
+  const writerSettings = new Map<string, string>();
   const writerConnection: Effect.Effect<SqlConnection.Connection, SqlError.SqlError> = writerWorker
     ? yield* makeWorkerConnection({
         filename: options.filename,
@@ -1283,18 +1508,43 @@ const make = Effect.fn("makeWithDatabase")(function* (
         readOnly: options.readonly ?? false,
         whileWaiting,
         onReply: () => checkpointAfterWrite?.(),
+        replaySettings: writerSettings,
       })
     : Effect.succeed(yield* makeConnection);
   // Opening now fails the layer for a file that is not a database, not its first query.
   const opened = yield* writerConnection;
   // Started after the writer, so it stops first and the writer's close can checkpoint.
   if (writerWorker && options.readonly !== true) {
-    checkpointAfterWrite = yield* startCheckpointWorker(options.filename);
-    if (checkpointAfterWrite !== undefined) {
-      yield* opened.executeUnprepared(
-        `PRAGMA wal_autocheckpoint = ${WRITER_BACKSTOP_FRAMES}`,
-        [],
-        undefined,
+    const fallbackPragma = `PRAGMA wal_autocheckpoint = ${WRITER_FALLBACK_AUTOCHECKPOINT_FRAMES}`;
+    const restoreWriterAutocheckpoint = semaphore
+      .withPermits(1)(
+        Effect.sync(() => {
+          // Update replay settings before touching the writer so a restarted writer never replays 0.
+          writerSettings.delete("wal_autocheckpoint");
+          writerSettings.set("wal_autocheckpoint", fallbackPragma);
+        }).pipe(
+          Effect.andThen(
+            Effect.flatMap(writerConnection, (connection) =>
+              connection.executeUnprepared(fallbackPragma, [], undefined),
+            ),
+          ),
+        ),
+      )
+      .pipe(Effect.ignore);
+    const checkpointWorker = yield* startCheckpointWorker({
+      filename: options.filename,
+      spanAttributes: options.spanAttributes,
+      onUnavailable: restoreWriterAutocheckpoint,
+    });
+    if (checkpointWorker !== undefined) {
+      checkpointAfterWrite = checkpointWorker.notify;
+      checkpointBackstop = checkpointWorker.backstop;
+      yield* semaphore.withPermits(1)(
+        Effect.suspend(() =>
+          checkpointWorker.isStopped()
+            ? Effect.void
+            : opened.executeUnprepared("PRAGMA wal_autocheckpoint = 0", [], undefined),
+        ),
       );
     }
   }
@@ -1414,10 +1664,14 @@ const make = Effect.fn("makeWithDatabase")(function* (
       });
       const useOwnedConnection =
         target.name === "writer"
-          ? Effect.onExit(useConnection, () =>
-              Effect.sync(() => {
-                if (activeWriter === owner) activeWriter = undefined;
-              }),
+          ? Effect.onExit(
+              checkpointBackstop !== undefined
+                ? Effect.andThen(checkpointBackstop.await, useConnection)
+                : useConnection,
+              () =>
+                Effect.sync(() => {
+                  if (activeWriter === owner) activeWriter = undefined;
+                }),
             )
           : useConnection;
       return target.lock.withPermits(1)(useOwnedConnection);
@@ -1437,19 +1691,29 @@ const make = Effect.fn("makeWithDatabase")(function* (
         const clock = fiber.getRef(Clock.Clock);
         const ownerAtWaitStart = target.name === "writer" ? activeWriter : undefined;
         const owner = target.name === "writer" ? connectionOwner(fiber) : undefined;
-        const acquire = Effect.tap(restore(target.lock.take(1)), () => {
-          if (target.name === "writer") activeWriter = owner;
-          if (pending !== undefined) {
-            pending.acquired = acquired(target, clock, start);
-            pending.ownerAtWaitStart = ownerAtWaitStart;
-          }
-          return Scope.addFinalizer(
+        const acquire = Effect.tap(restore(target.lock.take(1)), () =>
+          Scope.addFinalizer(
             scope,
             Effect.sync(() => {
               if (target.name === "writer" && activeWriter === owner) activeWriter = undefined;
             }).pipe(Effect.andThen(target.lock.release(1))),
-          );
-        });
+          ),
+        ).pipe(
+          Effect.andThen(
+            target.name === "writer" && checkpointBackstop !== undefined
+              ? restore(checkpointBackstop.await)
+              : Effect.void,
+          ),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (target.name === "writer") activeWriter = owner;
+              if (pending !== undefined) {
+                pending.acquired = acquired(target, clock, start);
+                pending.ownerAtWaitStart = ownerAtWaitStart;
+              }
+            }),
+          ),
+        );
         return Effect.as(
           // A scheduler yield after taking the permit must not precede its release finalizer.
           Effect.provideService(acquire, Scheduler.PreventSchedulerYield, true),

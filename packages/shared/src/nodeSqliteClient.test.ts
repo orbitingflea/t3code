@@ -9,12 +9,13 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
+import * as Metric from "effect/Metric";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
-import type * as Tracer from "effect/Tracer";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 import * as SqliteClient from "./nodeSqliteClient.ts";
@@ -26,6 +27,7 @@ const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefi
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const checkpointWorkerOverrides = vi.hoisted(() => ({
   frames: undefined as number | undefined,
+  backstopFrames: undefined as number | undefined,
   maxAgeMs: undefined as number | undefined,
 }));
 
@@ -37,6 +39,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       const data = args[1]?.workerData;
       if (data?.frames !== undefined) {
         data.frames = checkpointWorkerOverrides.frames ?? data.frames;
+        data.backstopFrames = checkpointWorkerOverrides.backstopFrames ?? data.backstopFrames;
         data.maxAgeMs = checkpointWorkerOverrides.maxAgeMs ?? 25;
       }
       super(
@@ -994,6 +997,198 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       assert.isAtMost(yield* walSize, limit);
       assert.deepEqual(yield* sql`SELECT COUNT(*) FROM blobs`.values, [[23]]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "disables writer wal_autocheckpoint while the checkpoint worker runs and restores it on exit",
+  () =>
+    withLogLines((lines) =>
+      Effect.gen(function* () {
+        const { filename } = yield* makeTempDatabase;
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.deepEqual(yield* sql`PRAGMA wal_autocheckpoint`, [{ wal_autocheckpoint: 0 }]);
+
+          const writer = startedWorkers
+            .filter((candidate) => !checkpointWorkers.includes(candidate))
+            .at(-1)!;
+          const checkpointer = checkpointWorkers.at(-1)!;
+          const restored = yield* Queue.unbounded<string>();
+          const onWriterMessage = (message: { type?: unknown; name?: unknown; sql?: unknown }) => {
+            if (
+              message?.type === "setting" &&
+              message.name === "wal_autocheckpoint" &&
+              typeof message.sql === "string"
+            ) {
+              Queue.offerUnsafe(restored, message.sql);
+            }
+          };
+          writer.on("message", onWriterMessage);
+          try {
+            yield* Effect.promise(() => checkpointer.terminate());
+            const warning = yield* Queue.take(lines);
+            assert.equal(warning[0], "Warn");
+            assert.equal(
+              warning[1],
+              "SQLite checkpoint worker unavailable; the writer checkpoints its own WAL",
+            );
+            assert.equal(yield* Queue.take(restored), "PRAGMA wal_autocheckpoint = 1000");
+          } finally {
+            writer.off("message", onWriterMessage);
+          }
+          assert.deepEqual(yield* sql`PRAGMA wal_autocheckpoint`, [{ wal_autocheckpoint: 1000 }]);
+          // A replacement writer started after the checkpoint worker exited must also keep 1000.
+          yield* Effect.promise(() => writer.terminate());
+          assert.deepEqual(yield* sql`PRAGMA wal_autocheckpoint`, [{ wal_autocheckpoint: 1000 }]);
+        }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    ),
+);
+
+it.effect("records checkpoint spans and metrics without pausing writers on pinned WALs", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    other.exec("CREATE TABLE blobs(data BLOB NOT NULL); PRAGMA wal_checkpoint(TRUNCATE);");
+    yield* fakeCheckpointNotifications;
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        if (options.name === "sqlite.checkpoint") spans.push(span);
+        return span;
+      },
+    });
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        checkpointWorkerOverrides.frames = 4;
+        checkpointWorkerOverrides.backstopFrames = 6;
+        checkpointWorkerOverrides.maxAgeMs = 60_000;
+      }),
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const worker = checkpointWorkers.at(-1)!;
+          const checked = yield* Queue.unbounded<{
+            readonly log: number;
+            readonly checkpointed: number;
+          }>();
+          const backstopEvents: Array<boolean> = [];
+          const onMessage = (message: {
+            type: string;
+            log?: number;
+            checkpointed?: number;
+            active?: boolean;
+          }) => {
+            if (message.type === "backstop" && typeof message.active === "boolean") {
+              backstopEvents.push(message.active);
+            }
+            if (
+              message.type === "checked" &&
+              typeof message.log === "number" &&
+              typeof message.checkpointed === "number"
+            ) {
+              Queue.offerUnsafe(checked, { log: message.log, checkpointed: message.checkpointed });
+            }
+          };
+          worker.on("message", onMessage);
+          try {
+            // A normal unpinned pass catches up without pausing writers.
+            for (let value = 1; value <= 7; value++) {
+              yield* sql`UPDATE counters SET value = ${value}`;
+            }
+            vi.advanceTimersByTime(50);
+            assert.deepEqual(yield* Queue.take(checked), { log: 7, checkpointed: 7 });
+            assert.deepEqual(backstopEvents, []);
+
+            const normalSpan = spans.at(-1)!;
+            assert.equal(normalSpan.attributes.get("db.name"), "state.sqlite");
+            assert.equal(normalSpan.attributes.get("sqlite.checkpoint.trigger"), "frames");
+            assert.equal(normalSpan.attributes.get("sqlite.checkpoint.outcome"), "caught_up");
+            assert.equal(normalSpan.attributes.get("sqlite.checkpoint.backstop"), false);
+            assert.equal(normalSpan.attributes.get("sqlite.checkpoint.pinned"), false);
+            assert.equal(normalSpan.attributes.get("sqlite.checkpoint.caught_up"), true);
+            assert.equal(normalSpan.attributes.get("sqlite.checkpoint.wal_uncheckpointed"), 0);
+
+            // A new reader pinning the WAL past backstopFrames must never trigger a writer pause.
+            other.exec("BEGIN; SELECT * FROM counters");
+            for (let value = 8; value <= 17; value++) {
+              yield* sql`UPDATE counters SET value = ${value}`;
+            }
+            vi.advanceTimersByTime(50);
+            assert.deepEqual(yield* Queue.take(checked), { log: 10, checkpointed: 0 });
+            assert.equal(spans.at(-1)!.attributes.get("sqlite.checkpoint.pinned"), true);
+            assert.equal(spans.at(-1)!.attributes.get("sqlite.checkpoint.outcome"), "partial");
+            assert.deepEqual(backstopEvents, []);
+
+            other.exec("COMMIT");
+            // Continuous writes during a large unpinned pass engage the backstop once to catch up.
+            const payload = new Uint8Array(512 * 1024).fill(9);
+            for (let i = 0; i < 6; i++) {
+              yield* sql`INSERT INTO blobs VALUES (${payload})`;
+            }
+            const firstWrite = yield* Deferred.make<void>();
+            let keepWriting = true;
+            const continuousWrites = yield* Effect.forkChild(
+              Effect.whileLoop({
+                while: () => keepWriting,
+                body: () =>
+                  Effect.all(
+                    [
+                      sql`UPDATE counters SET value = value + 1`,
+                      sql.withTransaction(sql`UPDATE counters SET value = value + 1`),
+                    ],
+                    { concurrency: 2 },
+                  ).pipe(Effect.tap(() => Deferred.succeed(firstWrite, undefined))),
+                step: () => {},
+              }),
+            );
+            yield* Deferred.await(firstWrite);
+            vi.advanceTimersByTime(50);
+            const result = yield* Queue.take(checked);
+            keepWriting = false;
+            yield* Fiber.join(continuousWrites);
+            assert.equal(result.log, result.checkpointed);
+            assert.deepEqual(backstopEvents, [true, false]);
+            const backstopSpan = spans.at(-1)!;
+            assert.equal(backstopSpan.attributes.get("sqlite.checkpoint.trigger"), "backstop");
+            assert.equal(backstopSpan.attributes.get("sqlite.checkpoint.backstop"), true);
+            assert.equal(backstopSpan.attributes.get("sqlite.checkpoint.caught_up"), true);
+
+            const snapshots = yield* Metric.snapshot;
+            const checkpoints = snapshots.filter((s) => s.id === "t3_sqlite_wal_checkpoints_total");
+            assert.isAbove(checkpoints.length, 0);
+            const backstops = snapshots.find(
+              (s) => s.id === "t3_sqlite_wal_checkpoint_backstops_total",
+            );
+            assert.equal(backstops?.type === "Counter" ? backstops.state.count : undefined, 1);
+            const uncheckpointedGauge = snapshots.find(
+              (s) => s.id === "t3_sqlite_wal_uncheckpointed_frames",
+            );
+            assert.equal(
+              uncheckpointedGauge?.type === "Gauge" ? uncheckpointedGauge.state.value : undefined,
+              0,
+            );
+          } finally {
+            worker.off("message", onMessage);
+          }
+        }).pipe(
+          Effect.provide(
+            SqliteClient.layer({
+              filename,
+              writerWorker: true,
+              spanAttributes: { "db.name": "state.sqlite" },
+            }),
+          ),
+          Effect.provideService(Tracer.Tracer, tracer),
+        ),
+      () =>
+        Effect.sync(() => {
+          checkpointWorkerOverrides.frames = undefined;
+          checkpointWorkerOverrides.backstopFrames = undefined;
+          checkpointWorkerOverrides.maxAgeMs = undefined;
+        }),
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
