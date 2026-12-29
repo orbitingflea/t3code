@@ -17,6 +17,7 @@ import {
 import {
   buildContentTableSizeExpressions,
   buildPostOrderThreadDag,
+  emptyContentRows,
   hasCommonActivePayloadHold,
   hasScheduledTaskHold,
   LOCK_HANDOFF_PAUSE,
@@ -93,11 +94,7 @@ interface WorkerThreadPruneResult {
   readonly incrementalVacuum: boolean;
 }
 
-const emptyRows = (): Record<WorkerContentTable, number> =>
-  Object.fromEntries(WORKER_CONTENT_TABLES.map((table) => [table, 0])) as Record<
-    WorkerContentTable,
-    number
-  >;
+const emptyRows = () => emptyContentRows(WORKER_CONTENT_TABLES);
 
 /** Verifies a live Slice-1 server holds the ownership lock and advertises sealedPrunedWorkers: true. */
 export const verifyLiveSlice1Server = Effect.fn("WorkerThreadPrune.verifyLiveSlice1Server")(
@@ -234,8 +231,8 @@ const hasLiveUnsealedDescendant = Effect.fnUntraced(function* (
   const visited = new Set<string>([threadId]);
   const queue: Array<string> = [threadId];
 
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
     const parentChildren = yield* sql<{
       readonly thread_id: string;
       readonly deleted_at: string | null;
@@ -285,8 +282,8 @@ function hasLiveUnsealedDescendantInMemory(
 ): boolean {
   const visited = new Set<string>([threadId]);
   const queue: Array<string> = [threadId];
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
+  for (let head = 0; head < queue.length; head += 1) {
+    const currentId = queue[head]!;
     for (const childId of childrenOf.get(currentId) ?? []) {
       if (visited.has(childId)) continue;
       visited.add(childId);
@@ -424,6 +421,7 @@ export const planWorkerThreadPrune = Effect.fn("WorkerThreadPrune.plan")(functio
 export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
   plan: WorkerThreadPrunePlan,
   beforeEachTransaction: Effect.Effect<void, WorkerThreadPruneOwnershipError, R> = Effect.void,
+  options?: { readonly mode?: "live" | "offline" },
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* ensureSealedWorkerThreadsSchema(sql);
@@ -435,7 +433,8 @@ export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
   let prunedThreadCount = 0;
   let skippedThreadCount = 0;
 
-  for (const threadId of orderedIds) {
+  for (let index = 0; index < orderedIds.length; index += 1) {
+    const threadId = orderedIds[index]!;
     yield* beforeEachTransaction;
     const deleted = yield* sql.withTransaction(
       Effect.gen(function* () {
@@ -476,13 +475,15 @@ export const prunePlannedThreads = Effect.fnUntraced(function* <R = never>(
         return counts;
       }),
     );
-    yield* Effect.sleep(LOCK_HANDOFF_PAUSE);
     if (deleted === null) {
       skippedThreadCount += 1;
       continue;
     }
     prunedThreadCount += 1;
     for (const table of WORKER_CONTENT_TABLES) rows[table] += deleted[table];
+    if (options?.mode !== "offline" && index + 1 < orderedIds.length) {
+      yield* Effect.sleep(LOCK_HANDOFF_PAUSE);
+    }
   }
 
   const [mode] = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;

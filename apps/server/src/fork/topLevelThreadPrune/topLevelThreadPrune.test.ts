@@ -32,19 +32,24 @@ import type {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
+import { createAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
@@ -52,6 +57,11 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { ensureSealedWorkerThreadsSchema } from "../workerThreadPrune/sealedWorkerThreads.ts";
+import {
+  buildPostOrderThreadDag,
+  buildSplitPostOrderThreadDag,
+  type ThreadDagRow,
+} from "../workerThreadPrune/threadPruneCore.ts";
 import {
   planWorkerThreadPrune,
   pruneWorkerThreads,
@@ -72,9 +82,11 @@ const makeMemoryLayer = (dbPath?: string) => {
   const layerDb = persistence.pipe(
     Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
   );
-  const layerStores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-    Layer.provideMerge(layerDb),
-  );
+  const layerStores = Layer.mergeAll(
+    EventStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+  ).pipe(Layer.provideMerge(layerDb));
   return Layer.mergeAll(
     EventSink.layer,
     ProjectionMaintenance.layer,
@@ -1301,6 +1313,7 @@ describe("topLevelThreadPrune", () => {
                 Layer.provide(
                   Layer.mergeAll(
                     Layer.succeed(SqlClient.SqlClient, yield* SqlClient.SqlClient),
+                    Layer.succeed(EffectOutbox.EffectOutboxV2, yield* EffectOutbox.EffectOutboxV2),
                     Layer.succeed(EventSink.EventSinkV2, yield* EventSink.EventSinkV2),
                     Layer.succeed(
                       ProjectionStore.ProjectionStoreV2,
@@ -1443,5 +1456,295 @@ describe("topLevelThreadPrune", () => {
           Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-prune-http-cfg-" })),
         ),
       ).pipe(Effect.provide(NodeServices.layer), TestClock.withLive),
+  );
+
+  it.effect(
+    "offline cleanup removes purged thread attachments after purge while preserving unpurged attachments",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(NOW));
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-prune-attachments-",
+          });
+
+          yield* seedThreads([
+            ["t-attach-purged", { lastActivity: OLD }],
+            ["t-attach-blocked", { lastActivity: OLD }],
+          ]);
+
+          const purgedId = createAttachmentId("t-attach-purged", ".txt")!;
+          const blockedId = createAttachmentId("t-attach-blocked", ".txt")!;
+          const purgedPath = path.join(attachmentsDir, `${purgedId}.txt`);
+          const purgedSidecar = `${purgedPath}.txt`;
+          const blockedPath = path.join(attachmentsDir, `${blockedId}.txt`);
+          yield* fs.writeFileString(purgedPath, "purged-file");
+          yield* fs.writeFileString(purgedSidecar, "purged-sidecar");
+          yield* fs.writeFileString(blockedPath, "blocked-file");
+
+          const sql = yield* SqlClient.SqlClient;
+          for (const [threadId, attachmentId] of [
+            ["t-attach-purged", purgedId],
+            ["t-attach-blocked", blockedId],
+          ] as const) {
+            yield* sql`
+              UPDATE orchestration_v2_projection_messages
+              SET payload_json = json_set(
+                payload_json,
+                '$.attachments',
+                json(${JSON.stringify([
+                  {
+                    type: "file",
+                    id: attachmentId,
+                    name: "notes.txt",
+                    mimeType: "text/plain",
+                    sizeBytes: 11,
+                  },
+                ])})
+              )
+              WHERE thread_id = ${threadId}
+            `;
+          }
+
+          const plan = yield* planTopLevelThreadPrune();
+          assert.deepEqual([...plan.threadIds].sort(), ["t-attach-blocked", "t-attach-purged"]);
+
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+
+          const result = yield* executeTopLevelThreadPrune(plan, {
+            sql,
+            eventSink,
+            projectionStore,
+            projectionMaintenance: {
+              ...projectionMaintenance,
+              purgeDeletedThread: (id) =>
+                id === ThreadId.make("t-attach-blocked")
+                  ? Effect.succeed(0)
+                  : projectionMaintenance.purgeDeletedThread(id),
+            },
+            idAllocator,
+            threadCommands,
+            mode: "offline",
+            attachmentsDir,
+          });
+
+          assert.equal(result.prunedThreadCount, 2);
+          assert.isFalse(yield* fs.exists(purgedPath));
+          assert.isFalse(yield* fs.exists(purgedSidecar));
+          assert.isTrue(yield* fs.exists(blockedPath));
+        }),
+      ).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "retries a run-fork ancestor when purgeDeletedThread skipped it while cleanup was still running",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* seedThreads([
+          ["t-anc-0", { lastActivity: OLD }],
+          [
+            "t-anc-1",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-anc-0", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-anc-0"),
+                runId: RunId.make("run:t-anc-0"),
+              },
+            },
+          ],
+        ]);
+
+        const plan = yield* planTopLevelThreadPrune();
+        assert.deepEqual([...plan.threadIds], ["t-anc-1", "t-anc-0"]);
+
+        const sql = yield* SqlClient.SqlClient;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const purgeCalls: Array<ThreadId> = [];
+
+        const result = yield* executeTopLevelThreadPrune(plan, {
+          sql,
+          eventSink,
+          projectionStore,
+          projectionMaintenance: {
+            ...projectionMaintenance,
+            purgeDeletedThread: (id) =>
+              Effect.gen(function* () {
+                purgeCalls.push(id);
+                if (id === ThreadId.make("t-anc-1")) {
+                  yield* sql`
+                    INSERT INTO orchestration_v2_effect_outbox (
+                      effect_id, command_id, thread_id, effect_type, payload_json,
+                      status, attempt_count, available_at, created_at, updated_at
+                    ) VALUES (
+                      'eff:anc0:cleanup', 'cmd:anc0', 't-anc-0', 'terminal.cleanup', '{}',
+                      'running', 1, ${NOW}, ${NOW}, ${NOW}
+                    )
+                  `.pipe(Effect.orDie);
+                  const count = yield* projectionMaintenance.purgeDeletedThread(id);
+                  yield* sql`
+                    UPDATE orchestration_v2_effect_outbox
+                    SET status = 'succeeded', updated_at = ${NOW}
+                    WHERE effect_id = 'eff:anc0:cleanup'
+                  `.pipe(Effect.orDie);
+                  return count;
+                }
+                return yield* projectionMaintenance.purgeDeletedThread(id);
+              }),
+          },
+          idAllocator,
+          mode: "offline",
+        });
+
+        assert.equal(result.prunedThreadCount, 2);
+        assert.deepEqual(purgeCalls, [ThreadId.make("t-anc-1"), ThreadId.make("t-anc-0")]);
+        assert.equal(yield* countContentRows("t-anc-1"), 0);
+        assert.equal(yield* countContentRows("t-anc-0"), 0);
+      }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "skips WAL checkpointing once deadline expires after reclaiming pages or during retry backoff",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prune-ckpt-deadline-" });
+          const dbPath = path.join(dir, "statev2.sqlite");
+
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`PRAGMA journal_mode = WAL`;
+            yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+            yield* sql`VACUUM`;
+            yield* sql`CREATE TABLE pad (data BLOB)`;
+            yield* sql`INSERT INTO pad VALUES (zeroblob(3 * 1024 * 1024))`;
+            yield* sql`DROP TABLE pad`;
+
+            const clock = yield* TestClock.make();
+            const startNanos = yield* clock.currentTimeNanos;
+            const customClock = {
+              ...clock,
+              sleep: () => clock.adjust(Duration.seconds(10)),
+            };
+            let checkpointStatements = 0;
+            const result = yield* reclaimFreelistPages(sql, {
+              deadlineNanos: startNanos + Duration.toNanosUnsafe(Duration.seconds(5)),
+              pauseBetweenBatches: Duration.millis(25),
+            }).pipe(
+              Effect.provideService(Clock.Clock, customClock),
+              Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                const [text] = statement.compile();
+                if (text.includes("wal_checkpoint")) checkpointStatements += 1;
+                return Effect.succeed(statement);
+              }),
+            );
+            assert.isAbove(result.reclaimedPages, 0);
+            assert.isFalse(result.checkpointed);
+            assert.equal(checkpointStatements, 0);
+          }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("drains online cleanup effects via EffectOutbox.awaitSettled without polling", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      yield* seedThreads([["t-drain-event", { lastActivity: OLD }]]);
+      const plan = yield* planTopLevelThreadPrune();
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
+      const awaitedIds: Array<string> = [];
+      const awaitingStarted = yield* Deferred.make<void>();
+      const trackedOutbox: EffectOutbox.EffectOutboxV2Shape = {
+        ...outbox,
+        awaitSettled: (effectId) => {
+          awaitedIds.push(effectId);
+          return Deferred.succeed(awaitingStarted, undefined).pipe(
+            Effect.andThen(outbox.awaitSettled(effectId)),
+          );
+        },
+      };
+
+      const pruning = yield* executeTopLevelThreadPrune(plan, {
+        sql,
+        effectOutbox: trackedOutbox,
+        eventSink,
+        projectionStore,
+        projectionMaintenance,
+        idAllocator,
+        mode: "online",
+        reclaimDeadlineNanos:
+          (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(Duration.seconds(30)),
+        waitForCleanupEffects: true,
+      }).pipe(Effect.forkScoped);
+
+      yield* Deferred.await(awaitingStarted);
+      assert.isAbove(awaitedIds.length, 0);
+      const cancelled = yield* outbox.cancelUnsettled({
+        threadId: ThreadId.make("t-drain-event"),
+        effectTypes: [
+          "scheduled-tasks.cleanup",
+          "terminal.cleanup",
+          "preview.cleanup",
+          "attachment.cleanup",
+        ],
+        reason: "test settled",
+      });
+      yield* outbox.signalCancellations(cancelled);
+
+      const result = yield* Fiber.join(pruning);
+      assert.equal(result.prunedThreadCount, 1);
+      assert.equal(yield* countContentRows("t-drain-event"), 0);
+    }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "buildPostOrderThreadDag and buildSplitPostOrderThreadDag produce identical post-order",
+    () =>
+      Effect.sync(() => {
+        const makeRow = (id: string, parent: string | null, fork: string | null): ThreadDagRow => ({
+          thread_id: id,
+          deleted_at: null,
+          parent_thread_id: parent,
+          relationship_to_parent: parent === null ? null : fork === null ? "subagent" : "fork",
+          creation_source: "web",
+          fork_source_thread_id: fork,
+          side_chat: null,
+          workflow_step: null,
+          has_delegated_from: 0,
+        });
+        const unsorted: ReadonlyArray<ThreadDagRow> = [
+          makeRow("c-fork", "a-root", "b-mid"),
+          makeRow("a-root", null, null),
+          makeRow("d-same", "a-root", "a-root"),
+          makeRow("b-mid", "a-root", null),
+          makeRow("e-leaf", "c-fork", "d-same"),
+        ];
+        const combined = buildPostOrderThreadDag(unsorted);
+        const split = buildSplitPostOrderThreadDag(unsorted);
+        assert.deepEqual(split.postOrder, combined.postOrder);
+        assert.deepEqual(combined.childrenOf.get("a-root"), ["b-mid", "c-fork", "d-same"]);
+        assert.deepEqual(split.parentChildrenOf.get("a-root"), ["b-mid", "c-fork", "d-same"]);
+        assert.deepEqual(split.forkChildrenOf.get("a-root"), ["d-same"]);
+        assert.deepEqual(split.forkChildrenOf.get("b-mid"), ["c-fork"]);
+      }),
   );
 });

@@ -21,6 +21,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
 import { API_MAX_BODY_BYTES } from "../../http.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "../../orchestration-v2/ProjectionStore.ts";
@@ -177,6 +178,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
     Effect.gen(function* () {
       const pruneLock = yield* Semaphore.make(1);
       const sql = yield* SqlClient.SqlClient;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const projectionStore = yield* ProjectionStoreV2.ProjectionStoreV2;
       const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -238,6 +240,7 @@ export const makeLayer = (options?: { readonly waitForCleanupEffects?: boolean }
                 );
                 const result = yield* executeTopLevelThreadPrune(plan, {
                   sql,
+                  effectOutbox,
                   eventSink,
                   projectionStore,
                   projectionMaintenance,

@@ -1,6 +1,7 @@
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";
 
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
@@ -38,6 +39,7 @@ export const layerRoutes = Layer.mergeAll(
       Layer.mergeAll(
         ProjectionStoreV2.layer,
         RuntimeLayer.layerEventSink,
+        EffectOutbox.layer,
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
       ),

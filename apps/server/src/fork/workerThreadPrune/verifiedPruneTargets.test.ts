@@ -35,6 +35,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";
+import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
@@ -74,9 +75,12 @@ import {
 } from "./workerThreadPrune.testkit.ts";
 
 const makeMemoryLayer = () =>
-  Layer.mergeAll(ProjectionMaintenance.layer, IdAllocator.layer, ThreadCommandExecutor.layer).pipe(
-    Layer.provideMerge(Layer.mergeAll(makePruneBaseLayer(), NodeServices.layer)),
-  );
+  Layer.mergeAll(
+    EffectOutbox.layer,
+    ProjectionMaintenance.layer,
+    IdAllocator.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(Layer.provideMerge(Layer.mergeAll(makePruneBaseLayer(), NodeServices.layer)));
 
 const NOW = "2026-11-10T12:00:00.000Z";
 
@@ -671,6 +675,7 @@ describe("verifiedPruneTargets", () => {
                 Layer.provide(
                   Layer.mergeAll(
                     Layer.succeed(SqlClient.SqlClient, sql),
+                    Layer.succeed(EffectOutbox.EffectOutboxV2, yield* EffectOutbox.EffectOutboxV2),
                     Layer.succeed(EventSink.EventSinkV2, yield* EventSink.EventSinkV2),
                     Layer.succeed(
                       ProjectionStore.ProjectionStoreV2,

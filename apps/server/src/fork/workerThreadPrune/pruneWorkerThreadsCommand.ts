@@ -56,7 +56,7 @@ const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (opti
       serverRuntimeStatePath: options.serverRuntimeStatePath,
       requireLiveServer: options.requireLiveServer,
     },
-    ({ beforeEachTransaction }) =>
+    ({ mode, beforeEachTransaction }) =>
       Effect.gen(function* () {
         const plan = yield* planWorkerThreadPrune(planOptions);
         yield* Console.log(formatPlanSummary(plan));
@@ -64,7 +64,7 @@ const runPruneWorkerThreads = Effect.fn("runPruneWorkerThreads")(function* (opti
           yield* Console.log("Nothing to delete.");
           return;
         }
-        const result = yield* prunePlannedThreads(plan, beforeEachTransaction);
+        const result = yield* prunePlannedThreads(plan, beforeEachTransaction, { mode });
         yield* Console.log(
           `Deleted and sealed the content of ${result.prunedThreadCount} threads${
             result.skippedThreadCount > 0
