@@ -35,7 +35,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -692,6 +692,8 @@ export const Composer = memo(function Composer(props: {
     context: OrchestrationMessageContext | undefined,
     messageId?: MessageId,
   ) => Promise<string | null>;
+  /** Saves this new-chat target as Unsent when an async voice send fails after switching machines. */
+  readonly onPersistUnsentTarget?: () => void;
   readonly placeholder?: string;
   /** True when the thread's workspace folder is missing; blocks sending new messages. */
   readonly workspaceMissing?: boolean;
@@ -1274,8 +1276,12 @@ export const Composer = memo(function Composer(props: {
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Live voice keeps listening after this composer closes, so its first message uses the last `onSend`.
   const latestNewChat = useRef({ environmentId, onSend: props.onSend });
+  const persistUnsentByEnvironment = useRef(new Map<EnvironmentId, () => void>());
   useLayoutEffect(() => {
     latestNewChat.current = { environmentId, onSend: props.onSend };
+    if (props.onPersistUnsentTarget !== undefined) {
+      persistUnsentByEnvironment.current.set(environmentId, props.onPersistUnsentTarget);
+    }
   });
   const isNewChat = props.onSend !== undefined;
   const startThread = useMemo(
@@ -1292,11 +1298,21 @@ export const Composer = memo(function Composer(props: {
         : undefined,
     [environmentId, isNewChat, m],
   );
+  const persistUnsentTarget = useMemo(
+    (): ComposerVoiceTarget["persistUnsentTarget"] =>
+      isNewChat
+        ? () => {
+            persistUnsentByEnvironment.current.get(environmentId)?.();
+          }
+        : undefined,
+    [environmentId, isNewChat],
+  );
   const liveVoiceTarget: ComposerVoiceTarget = {
     ...props.threadRef,
     ownerKey: composerKey,
     label: m(msg("Thread")),
     startThread,
+    persistUnsentTarget,
   };
   const liveModelUnavailable =
     queuedEdit !== null

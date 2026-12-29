@@ -164,6 +164,7 @@ import {
   hasNewChatContent,
   moveUnsentNewChats,
   newChatDraftAtom,
+  newChatPickerPopTarget,
   newChatSent,
   pendingTasksAtom,
   resetNewChat,
@@ -526,4 +527,67 @@ it("opens a missing default-machine scratch folder when beginNewChat reuses a pr
   selectNewChatProject(localId, ProjectId.make("chosen"));
   await Promise.resolve();
   expect(openNewThreadProject).not.toHaveBeenCalled();
+});
+
+it("resetNewChat ignores a draft that moved to another machine and respects reuseProject: false", () => {
+  const envA = EnvironmentId.make("env-reset-a");
+  const envB = EnvironmentId.make("env-reset-b");
+  const projA = ProjectId.make("proj-reset-a");
+  const projB = ProjectId.make("proj-reset-b");
+  const threadId = ThreadId.make("thread-reset-1");
+
+  const moved = {
+    threadId,
+    environmentId: envB,
+    projectId: projB,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, moved);
+
+  resetNewChat({ ...moved, environmentId: envA, projectId: projA });
+  expect(appAtomRegistry.get(newChatDraftAtom)).toBe(moved);
+
+  resetNewChat(moved, { reuseProject: false });
+  const replaced = appAtomRegistry.get(newChatDraftAtom);
+  expect(replaced?.threadId).not.toBe(threadId);
+  expect(replaced?.environmentId).toBeNull();
+  expect(replaced?.projectId).toBeNull();
+});
+
+it("newChatPickerPopTarget identifies New Chat pickers stacked above NewChat without popping other screens", () => {
+  expect(
+    newChatPickerPopTarget(
+      [
+        { key: "sidebar", name: "Home" },
+        { key: "new-chat", name: "NewChat" },
+        { key: "picker-1", name: "NewChatProject" },
+        { key: "picker-2", name: "NewChatEnvironment" },
+      ],
+      "new-chat",
+    ),
+  ).toEqual({ count: 2, topKey: "picker-2" });
+
+  expect(
+    newChatPickerPopTarget(
+      [
+        { key: "sidebar", name: "Home" },
+        { key: "new-chat", name: "NewChat" },
+        { key: "files", name: "ThreadFiles" },
+      ],
+      "new-chat",
+    ),
+  ).toBeNull();
+
+  expect(
+    newChatPickerPopTarget(
+      [
+        { key: "sidebar", name: "Home" },
+        { key: "new-chat", name: "NewChat" },
+      ],
+      "new-chat",
+    ),
+  ).toBeNull();
 });

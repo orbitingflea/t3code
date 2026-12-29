@@ -44,6 +44,8 @@ export interface ComposerVoiceTarget extends LiveVoiceTarget {
         messageId: MessageId,
       ) => Promise<string | null>)
     | undefined;
+  /** Lists this unstarted new chat as Unsent so an attached failed recording stays reachable. */
+  readonly persistUnsentTarget?: (() => void) | undefined;
 }
 
 /** Whether a thread that was just created is still on its way here. */
@@ -155,7 +157,9 @@ async function sendToThread(turn: VoiceTurn): Promise<void> {
 }
 
 /** Keeps an unsent utterance as a voice attachment in the thread's draft. */
-export const saveUtteranceToDraft: LiveVoiceSessionDeps["attachUtteranceToDraft"] = (target, wav) =>
-  trackDraftImport(target.ownerKey, () =>
-    addRecordingToDraft(target.ownerKey, target.environmentId, wav),
-  );
+export const saveUtteranceToDraft: LiveVoiceSessionDeps<ComposerVoiceTarget>["attachUtteranceToDraft"] =
+  (target, wav) =>
+    trackDraftImport(target.ownerKey, async () => {
+      await addRecordingToDraft(target.ownerKey, target.environmentId, wav);
+      if (!newChatStarted(target)) target.persistUnsentTarget?.();
+    });

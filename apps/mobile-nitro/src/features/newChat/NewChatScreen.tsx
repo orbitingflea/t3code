@@ -17,7 +17,12 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { StackActions, type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import {
+  StackActions,
+  type StackNavigationProp,
+  useNavigation,
+  useRoute,
+} from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -27,6 +32,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  readDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
 import {
@@ -38,6 +44,7 @@ import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
   type NewChatDraft,
   newChatDraftAtom,
+  newChatPickerPopTarget,
   newChatReadyAtom,
   persistedNewChatTarget,
   resetNewChat,
@@ -148,6 +155,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const route = useRoute();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
@@ -344,11 +352,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     navigation.push("ThreadFiles", { environmentId, threadId: draft.threadId });
   };
 
+  const persistedTarget =
+    environmentId !== null && projectId !== undefined
+      ? persistedNewChatTarget(draft, environmentId, projectId)
+      : null;
   const listAsUnsent = () => {
-    if (environmentId === null || projectId === undefined) return;
-    setNewChatTarget(persistedNewChatTarget(draft, environmentId, projectId), {
-      ...settings,
-      attachments,
+    if (persistedTarget === null) return;
+    const key = `${persistedTarget.environmentId}:${persistedTarget.threadId}`;
+    const currentSettings = appAtomRegistry.get(composerSettingsAtom(persistedTarget));
+    setNewChatTarget(persistedTarget, {
+      ...(Object.keys(currentSettings).length > 0 ? currentSettings : settings),
+      attachments: readDraftAttachments(key),
     });
   };
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
@@ -381,19 +395,42 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       if (result.failure !== null) {
         setSubmitting(false);
         if (result.discardDraft) {
-          resetNewChat({ ...effective, environmentId: null, projectId: null });
+          resetNewChat(effective, { reuseProject: false });
           return null;
         }
         return result.failure;
       }
       // This screen also shows the next draft, which a message spoken for this one leaves open.
-      const shown = appAtomRegistry.get(newChatDraftAtom)?.threadId === draft.threadId;
-      if (result.queued || environmentId === null) {
-        if (shown && navigation.isFocused()) navigation.goBack();
-        else if (shown) setSubmitting(false);
-      } else if (shown) {
+      const currentDraft = appAtomRegistry.get(newChatDraftAtom);
+      const shown =
+        currentDraft?.threadId === draft.threadId && currentDraft.environmentId === environmentId;
+      const state = navigation.getState();
+      const pickersAbove = shown ? newChatPickerPopTarget(state.routes, route.key) : null;
+      if (!shown) {
+        setSubmitting(false);
+      } else if (result.queued || environmentId === null) {
+        if (navigation.isFocused() || pickersAbove !== null) {
+          if (pickersAbove !== null) {
+            navigation.dispatch({
+              ...StackActions.pop(pickersAbove.count),
+              source: pickersAbove.topKey,
+              target: state.key,
+            });
+          }
+          navigation.goBack();
+        } else {
+          setSubmitting(false);
+        }
+      } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         if (navigation.isFocused()) dismissKeyboard();
+        if (pickersAbove !== null) {
+          navigation.dispatch({
+            ...StackActions.pop(pickersAbove.count),
+            source: pickersAbove.topKey,
+            target: state.key,
+          });
+        }
         // Live voice can send from under another screen; `target` replaces this one, not the top.
         navigation.dispatch({
           ...StackActions.replace("Thread", {
@@ -402,7 +439,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
             subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
           }),
-          target: navigation.getState().key,
+          target: state.key,
         });
       }
       resetNewChat(effective);
@@ -702,6 +739,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           onFocusChange={setFocused}
           onEdit={prepareWorktree}
           onSend={send}
+          onPersistUnsentTarget={listAsUnsent}
         />
       )}
     </KeyboardInset>
