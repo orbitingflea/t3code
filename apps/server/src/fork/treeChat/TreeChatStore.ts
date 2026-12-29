@@ -131,6 +131,11 @@ export const ensureTreeChatSchema = Effect.fn("TreeChatStore.ensureSchema")(func
       ON fork_tree_chat_nodes (thread_id, seq)
   `;
   yield* sql`
+    CREATE INDEX IF NOT EXISTS fork_tree_chat_nodes_thread_updated_seq_idx
+      ON fork_tree_chat_nodes (thread_id, updated_seq)
+      WHERE updated_seq IS NOT NULL
+  `;
+  yield* sql`
     CREATE UNIQUE INDEX IF NOT EXISTS fork_tree_chat_nodes_thread_req_idx
       ON fork_tree_chat_nodes (thread_id, client_request_id)
       WHERE client_request_id IS NOT NULL
@@ -411,9 +416,16 @@ const readTreeChatSequenceParts = Effect.fn("TreeChatStore.readSequenceParts")(f
   }>`
     SELECT
       (SELECT latest_seq FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}) AS stored_seq,
-      (SELECT COALESCE(MAX(CASE WHEN updated_seq IS NOT NULL AND updated_seq > seq THEN updated_seq ELSE seq END), 0)
-       FROM fork_tree_chat_nodes
-       WHERE thread_id = ${threadId}) AS max_card_seq
+      MAX(
+        COALESCE(
+          (SELECT MAX(seq) FROM fork_tree_chat_nodes WHERE thread_id = ${threadId}),
+          0
+        ),
+        COALESCE(
+          (SELECT MAX(updated_seq) FROM fork_tree_chat_nodes WHERE thread_id = ${threadId} AND updated_seq IS NOT NULL),
+          0
+        )
+      ) AS max_card_seq
   `;
   return {
     storedSeq: rows[0]?.stored_seq ?? null,

@@ -4,6 +4,7 @@ import { graphWasm } from "./graphWasm.generated.ts";
 import { seqWasm } from "./seqWasm.generated.ts";
 
 const NONE = "-";
+const MAX_SAFE_SEQ = BigInt(Number.MAX_SAFE_INTEGER);
 
 interface SeqCore {
   readonly card_effective_seq: (seq: bigint, hasUpdated: number, updatedSeq: bigint) => bigint;
@@ -55,8 +56,14 @@ export function sequenceFloor(storedSeq: number | null | undefined, maxCardSeq: 
 
 /** Allocates the next strictly greater sequence above both the stored row and all cards. */
 export function advanceSequence(storedSeq: number | null | undefined, maxCardSeq: number): number {
+  if (
+    (storedSeq !== null && storedSeq !== undefined && storedSeq >= Number.MAX_SAFE_INTEGER) ||
+    maxCardSeq >= Number.MAX_SAFE_INTEGER
+  ) {
+    throw new Error("Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.");
+  }
   const [next, ok] = seq().advance_sequence(toNonNegBigInt(storedSeq), toNonNegBigInt(maxCardSeq));
-  if (ok === 0 || next > BigInt(Number.MAX_SAFE_INTEGER)) {
+  if (ok === 0 || next < 0n || next > MAX_SAFE_SEQ) {
     throw new Error("Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.");
   }
   return Number(next);
