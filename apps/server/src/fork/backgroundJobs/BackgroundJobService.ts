@@ -504,7 +504,7 @@ const makeWithPendingWork = Effect.gen(function* () {
     yield* Effect.forEach(
       expiredIds,
       (id) =>
-        fileSystem.remove(store.jobPaths(id)!.dir, { recursive: true }).pipe(
+        fileSystem.remove(store.jobPaths(id)!.dir, { recursive: true, force: true }).pipe(
           Effect.tap(() => Effect.sync(() => void removedIds.push(id))),
           Effect.ignore({ log: true }),
         ),
@@ -766,7 +766,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       yield* persist(record);
       yield* handle.unref.pipe(Effect.orDie, Effect.asVoid);
       handedOff = true;
-      index.upsert(record);
+      if (!index.isKnown(record.id)) index.upsert(record);
       if (spawnToken.cancelled) {
         yield* stopRecord(record);
         if (index.getPending(record.id) !== undefined) signalWake();
@@ -938,7 +938,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   const loadRecordById = Effect.fnUntraced(function* (id: string) {
     const cached = index.getRecord(id);
     if (cached !== undefined) return cached;
-    if (!index.hasExpiration(id) && index.getPending(id) !== null) return undefined;
+    if (hydrated && !index.hasExpiration(id) && index.getPending(id) !== null) return undefined;
     return yield* store.readRecord(id).pipe(Effect.mapError(readMetadataError));
   });
 

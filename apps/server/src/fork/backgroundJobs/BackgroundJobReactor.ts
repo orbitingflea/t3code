@@ -1,5 +1,6 @@
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -13,6 +14,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { BackgroundJobService, type InspectedBackgroundJob } from "./BackgroundJobService.ts";
 
 const MAX_RECOVERY_ATTEMPTS = 5;
+const RECOVERY_RETRY_DELAY_MS = 2_000;
 const WAKE_COMMAND_MAX_CHARS = 200;
 
 function isMissingThreadError(error: unknown): boolean {
@@ -68,7 +70,10 @@ const make = Effect.gen(function* () {
   const jobs = yield* BackgroundJobService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sweepLock = yield* Semaphore.make(1);
-  const pendingRecovery = new Map<ThreadId, number>();
+  const pendingRecovery = new Map<
+    ThreadId,
+    { readonly attempts: number; readonly nextRetryAtMs: number }
+  >();
 
   const recoverThread = Effect.fn("BackgroundJobReactor.recoverThread")(function* (
     threadId: ThreadId,
@@ -76,11 +81,15 @@ const make = Effect.gen(function* () {
   ) {
     const recovered = yield* threads.recoverDelegatedTask(threadId).pipe(Effect.result);
     if (Result.isFailure(recovered)) {
-      const attempts = (pendingRecovery.get(threadId) ?? 0) + 1;
+      const attempts = (pendingRecovery.get(threadId)?.attempts ?? 0) + 1;
       if (isMissingThreadError(recovered.failure) || attempts >= MAX_RECOVERY_ATTEMPTS) {
         pendingRecovery.delete(threadId);
       } else {
-        pendingRecovery.set(threadId, attempts);
+        const nowMs = yield* Clock.currentTimeMillis;
+        pendingRecovery.set(threadId, {
+          attempts,
+          nextRetryAtMs: nowMs + RECOVERY_RETRY_DELAY_MS,
+        });
       }
       yield* Effect.logWarning("background-jobs.delegated-task-settle-failed", {
         ...(jobId === undefined ? {} : { jobId }),
@@ -216,8 +225,11 @@ const make = Effect.gen(function* () {
   });
 
   // Untraced to avoid flooding rotating trace logs on reactor wakeups.
-  const runSweep = Effect.fnUntraced(function* () {
-    const retryThreads = [...pendingRecovery.keys()];
+  const runSweep = Effect.fnUntraced(function* (respectRetrySpacing: boolean) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const retryThreads = [...pendingRecovery.entries()]
+      .filter(([, entry]) => !respectRetrySpacing || nowMs >= entry.nextRetryAtMs)
+      .map(([threadId]) => threadId);
     if (retryThreads.length > 0) {
       yield* Effect.forEach(retryThreads, (threadId) => recoverThread(threadId), {
         discard: true,
@@ -239,24 +251,37 @@ const make = Effect.gen(function* () {
     return { hasRetryableWork: pendingRecovery.size > 0 || hadTransientFailure };
   });
 
-  const sweepWithStatus = sweepLock.withPermits(1)(
-    runSweep().pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("background-jobs.sweep-failed", { cause }).pipe(
-          Effect.as({ hasRetryableWork: true }),
+  const sweepWithStatus = (respectRetrySpacing: boolean) =>
+    sweepLock.withPermits(1)(
+      runSweep(respectRetrySpacing).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("background-jobs.sweep-failed", { cause }).pipe(
+            Effect.as({ hasRetryableWork: true }),
+          ),
         ),
       ),
-    ),
-  );
+    );
 
-  const sweep = Effect.asVoid(sweepWithStatus);
+  const sweep = Effect.asVoid(sweepWithStatus(false));
 
   const loop = Effect.fnUntraced(function* () {
     while (true) {
       const seenVersion = yield* jobs.wakeVersion();
-      const { hasRetryableWork } = yield* sweepWithStatus;
+      const { hasRetryableWork } = yield* sweepWithStatus(true);
       if ((yield* jobs.wakeVersion()) !== seenVersion) continue;
-      const delayMs = yield* jobs.nextSweepDelayMs(hasRetryableWork);
+      let delayMs = yield* jobs.nextSweepDelayMs(hasRetryableWork);
+      if (pendingRecovery.size > 0) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        let earliestRetry = Number.POSITIVE_INFINITY;
+        for (const entry of pendingRecovery.values()) {
+          if (entry.nextRetryAtMs < earliestRetry) earliestRetry = entry.nextRetryAtMs;
+        }
+        const recoveryDelayMs = Math.min(
+          RECOVERY_RETRY_DELAY_MS,
+          Math.max(1, earliestRetry - nowMs),
+        );
+        delayMs = delayMs === null ? recoveryDelayMs : Math.min(delayMs, recoveryDelayMs);
+      }
       if (delayMs === null) {
         yield* jobs.awaitWake(seenVersion);
       } else {
