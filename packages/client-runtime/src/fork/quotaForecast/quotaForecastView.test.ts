@@ -1060,5 +1060,102 @@ describe("quotaForecastView", () => {
       text: "Primary refresh failed",
       tone: "warning",
     });
+
+    const recentHub = {
+      ...sharedHub,
+      id: UsageLimitSourceId.make("recent-hub"),
+      label: "Recent Hub",
+      endpoint: "https://recent.example.com",
+      accounts: [{ ...sharedHub.accounts[0]!, email: "shared-agy@example.com" }],
+    };
+    const olderHub = {
+      ...sharedHub,
+      id: UsageLimitSourceId.make("older-hub"),
+      label: "Older Hub",
+      endpoint: "https://older.example.com",
+      accounts: [{ ...sharedHub.accounts[0]!, id: "agy-old", email: "shared-agy@example.com" }],
+    };
+    const dualHubPresentations = new Map([
+      [envPrimary, makePresentation("Primary", [], {}, [olderHub, recentHub])],
+    ]);
+    const dualPool = collectLimitPools(collectLimitAccounts(dualHubPresentations), NOW_MS).find(
+      (item) => item.driver === "antigravity",
+    );
+    const dualQuery = selectProviderLimitsQuery({
+      presentations: dualHubPresentations,
+      pool: dualPool,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      nowMs: NOW_MS,
+    });
+    const dualPanel = buildProviderLimitsPanelView({
+      presentations: dualHubPresentations,
+      query: dualQuery,
+      histories: [
+        {
+          environmentId: envPrimary,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: olderHub.id,
+                label: olderHub.label,
+                truncated: false,
+                points: [30, 29, 28, 27].map((hoursAgo, idx) => ({
+                  ts: NOW_MS / 1000 - hoursAgo * 3_600,
+                  accounts: [
+                    {
+                      id: "agy-old",
+                      provider: "agy" as const,
+                      health: "healthy",
+                      disabled: false,
+                      windows: {},
+                      families: { gemini: { fiveHour: { usedFraction: 0.1 * (idx + 1) } } },
+                    },
+                  ],
+                })),
+              },
+              {
+                sourceId: recentHub.id,
+                label: recentHub.label,
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 2 * 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy" as const,
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { gemini: { fiveHour: { usedFraction: 0.1 } } },
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000 - 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy" as const,
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { gemini: { fiveHour: { usedFraction: 0.2 } } },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(dualPanel.drainSummary).toBe("Using 10.0% per hour · 1 account");
   });
 });

@@ -319,7 +319,7 @@ interface AccountReport {
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
 }
 
-export const nativeReport = (provider: ServerProvider): AccountReport => ({
+const nativeReport = (provider: ServerProvider): AccountReport => ({
   driver: provider.driver,
   email: provider.auth.email,
   workspaceId: provider.auth.workspaceId,
@@ -362,15 +362,15 @@ export function limitAccountKeyResolver(
   ]);
 }
 
-const nativeRowKey = (
+export const nativeRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId,
   provider: ServerProvider,
 ) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
 
-const hubRowKey = (
+export const hubRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | undefined,
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
 ) =>
@@ -379,7 +379,7 @@ const hubRowKey = (
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 export function hubIdentity(
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | undefined,
   source: Pick<UsageLimitSourceSnapshot, "id" | "endpoint">,
 ): string {
   // The server supplies canonical endpoints; native URL polyfills can misparse IPv6 hosts.
@@ -387,7 +387,9 @@ export function hubIdentity(
   const host = endpoint?.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:\/|$)/)?.[1];
   return endpoint && host && !isMachineLocalUrlHost(host)
     ? endpoint
-    : `${environmentId}:${source.id}`;
+    : environmentId !== undefined
+      ? `${environmentId}:${source.id}`
+      : source.id;
 }
 
 export interface LimitAccount {

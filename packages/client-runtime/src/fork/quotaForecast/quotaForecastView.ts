@@ -183,7 +183,12 @@ function mergeEnvironmentHistories(input: {
   readonly histories: ReadonlyArray<QuotaForecastHistoryEntry>;
 }): {
   readonly sources: ReadonlyArray<QuotaForecastHistorySource & { readonly scopeKey: string }>;
-  readonly weightSources: ReadonlyArray<UsageLimitSourceSnapshot & { readonly scopeKey: string }>;
+  readonly weightSources: ReadonlyArray<
+    UsageLimitSourceSnapshot & {
+      readonly scopeKey: string;
+      readonly environmentId: EnvironmentId;
+    }
+  >;
   readonly problem: string;
   readonly waitingForHistory: boolean;
 } {
@@ -200,7 +205,12 @@ function mergeEnvironmentHistories(input: {
   const claimed = new Set<string>();
   const staleClaimed = new Set<string>();
   const sources: Array<QuotaForecastHistorySource & { readonly scopeKey: string }> = [];
-  const weightSources: Array<UsageLimitSourceSnapshot & { readonly scopeKey: string }> = [];
+  const weightSources: Array<
+    UsageLimitSourceSnapshot & {
+      readonly scopeKey: string;
+      readonly environmentId: EnvironmentId;
+    }
+  > = [];
   const problems: string[] = [];
   const envErrors: Array<{
     readonly identities: ReadonlyArray<string>;
@@ -250,7 +260,7 @@ function mergeEnvironmentHistories(input: {
       failedProblems.delete(identity);
       const scopeKey = `${environmentId}:${source.sourceId}`;
       sources.push({ ...source, scopeKey });
-      if (snapshot) weightSources.push({ ...snapshot, scopeKey });
+      if (snapshot) weightSources.push({ ...snapshot, scopeKey, environmentId });
       if (source.error) problems.push(`${envPrefix}${source.label}: ${source.error}`);
     }
   }
@@ -275,7 +285,7 @@ function mergeEnvironmentHistories(input: {
       staleClaimed.add(identity);
       const scopeKey = `${environmentId}:${source.sourceId}`;
       sources.push({ ...source, scopeKey });
-      if (snapshot) weightSources.push({ ...snapshot, scopeKey });
+      if (snapshot) weightSources.push({ ...snapshot, scopeKey, environmentId });
     }
   }
   for (const envError of envErrors) {
@@ -320,6 +330,8 @@ function buildPoolForecastSeries(input: {
   const historyPoints = mergeHistoryPoints(mergedHistory.sources, canonicalIdFor, {
     windowKind,
     family,
+    startMs: nowMs - horizon.lookbackMs,
+    endMs: nowMs + 60_000,
   });
   return {
     windowDurationMs,
