@@ -4,8 +4,8 @@ name: Fork Clients
 # AppImage and Android APKs, running on GitHub's standard runners. Pull requests verify
 # packaging without signing or publishing. Main runs (manual or daily when main
 # moved) sign the Android APKs, publish a GitHub Release, and update the
-# `update-feed` release (`nightly.json` for desktop, `android.json` for mobile).
-# Create that release once by hand, empty: `gh release create update-feed --prerelease`.
+# `update-feed` release (`nightly.json` for desktop, `android.json` for mobile),
+# creating `update-feed` automatically on first publish.
 #
 #   gh workflow run fork-clients.yml --ref main -f platform=all
 on:
@@ -110,7 +110,14 @@ jobs:
 
           if [[ "$EVENT_NAME" == "schedule" ]]; then
             current=0
-            feeds="$(gh release view update-feed --json assets --jq '.assets[].url')"
+            if feed_json="$(gh api "repos/${GH_REPO}/releases/tags/update-feed" 2>/tmp/update-feed.err)"; then
+              feeds="$(jq -r '.assets[].browser_download_url' <<< "$feed_json")"
+            elif grep -qi "Not Found\|404" /tmp/update-feed.err; then
+              feeds=""
+            else
+              cat /tmp/update-feed.err >&2
+              exit 1
+            fi
             for feed in $feeds; do
               published="$(curl -fsSL "$feed" | jq -r '.commit_sha // .commitSha')"
               if [[ "$published" == "$HEAD_SHA" ]]; then current=$((current + 1)); fi
@@ -537,8 +544,15 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # A feed that is not there yet, or was deleted to pull a build, blocks nothing.
-          feeds="$(gh release view update-feed --json assets --jq '.assets[].url')"
+          # A missing update-feed release or deleted feed asset blocks nothing.
+          if feed_json="$(gh api "repos/${GH_REPO}/releases/tags/update-feed" 2>/tmp/update-feed.err)"; then
+            feeds="$(jq -r '.assets[].browser_download_url' <<< "$feed_json")"
+          elif grep -qi "Not Found\|404" /tmp/update-feed.err; then
+            feeds=""
+          else
+            cat /tmp/update-feed.err >&2
+            exit 1
+          fi
           for feed in $feeds; do
             published="$(curl -fsSL "$feed" | jq -r '.commit_sha // .commitSha')"
             status="$(gh api "repos/${GH_REPO}/compare/${published}...${HEAD_SHA}" --jq .status)"
@@ -619,15 +633,56 @@ jobs:
           RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          # Publishes only after every asset is uploaded, and fails on a tag that is
-          # already published: installed apps may be downloading that release.
-          gh release create "$RELEASE_TAG" \
-            --target "$HEAD_SHA" \
-            --title "$RELEASE_TAG" \
-            --notes "Automated fork client build from ${HEAD_SHA}." \
-            --prerelease \
-            --latest=false \
-            release-assets/*
+          set -euo pipefail
+          notes="Automated fork client build from ${HEAD_SHA}."
+          if existing="$(gh api "repos/${GH_REPO}/releases/tags/${RELEASE_TAG}" 2>/tmp/release-view.err)"; then
+            if ! jq -e --arg notes "$notes" '.body == $notes' <<< "$existing" >/dev/null; then
+              echo "::error::Release ${RELEASE_TAG} already exists for another build."
+              exit 1
+            fi
+            echo "Release ${RELEASE_TAG} already exists for ${HEAD_SHA}; verifying assets before updating feeds."
+            for asset in release-assets/*; do
+              name="$(basename "$asset")"
+              digest="sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)"
+              if ! jq -e --arg name "$name" --arg digest "$digest" \
+                '.assets | any(.name == $name and .digest == $digest)' <<< "$existing" >/dev/null; then
+                gh release upload "$RELEASE_TAG" "$asset" --clobber
+              fi
+            done
+          elif grep -qi "Not Found\|404" /tmp/release-view.err; then
+            # Publishes only after every asset is uploaded. If main changed a workflow file
+            # during the build, GitHub rejects tagging an older commit with HTTP 403; fall back
+            # to --target main once HEAD_SHA is confirmed to be an ancestor of main.
+            if ! gh release create "$RELEASE_TAG" \
+              --target "$HEAD_SHA" \
+              --title "$RELEASE_TAG" \
+              --notes "$notes" \
+              --prerelease \
+              --latest=false \
+              release-assets/* 2>/tmp/release-create.err; then
+              cat /tmp/release-create.err >&2
+              if grep -qi "Resource not accessible by integration" /tmp/release-create.err; then
+                status="$(gh api "repos/${GH_REPO}/compare/${HEAD_SHA}...main" --jq .status)"
+                if [[ "$status" == "ahead" || "$status" == "identical" ]]; then
+                  echo "Retrying release creation with --target main because main advanced during the build."
+                  gh release create "$RELEASE_TAG" \
+                    --target main \
+                    --title "$RELEASE_TAG" \
+                    --notes "$notes" \
+                    --prerelease \
+                    --latest=false \
+                    release-assets/*
+                else
+                  exit 1
+                fi
+              else
+                exit 1
+              fi
+            fi
+          else
+            cat /tmp/release-view.err >&2
+            exit 1
+          fi
 
       - name: Update feed pointers
         env:
@@ -640,6 +695,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p update-feed-assets
+          if ! gh api "repos/${GH_REPO}/releases/tags/update-feed" >/dev/null 2>/tmp/update-feed-create.err; then
+            if grep -qi "Not Found\|404" /tmp/update-feed-create.err; then
+              gh release create update-feed \
+                --prerelease \
+                --latest=false \
+                --title "Update feed" \
+                --notes "Automated update feed pointers for fork client builds. Do not delete."
+            else
+              cat /tmp/update-feed-create.err >&2
+              exit 1
+            fi
+          fi
           if [[ "$BUILD_WINDOWS" == "true" ]]; then
             gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" | \
               jq --arg sha "$HEAD_SHA" '{tag_name, name, body, commit_sha: $sha}' \
