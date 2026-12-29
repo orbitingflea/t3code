@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { HTML_RENDER_COLUMN_WIDTH } from "@t3tools/shared/htmlRender";
 import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -67,7 +68,7 @@ const layerHtmlRender = HtmlRender.layer.pipe(
       }),
     ),
   ]),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-live-voice-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-live-voice-" })),
   Layer.provide(NodeServices.layer),
 );
 
@@ -110,22 +111,26 @@ const resolvePageFile = (rawPath: string): string | undefined => {
 /** Keeps only project edits: newly created files that passed a page tool are forgiven. */
 export const projectChanges = (
   before: ReadonlyMap<string, string>,
-  changed: ReadonlyArray<string>,
+  after: ReadonlyMap<string, string>,
   workspace: string,
   pageFiles: ReadonlySet<string>,
-) =>
-  changed.filter(
-    (entry) =>
-      before.has(entry) ||
-      (entry.startsWith("deleted ") && before.has(entry.slice("deleted ".length))) ||
-      !pageFiles.has(NodePath.join(workspace, entry)),
-  );
+) => [
+  ...[...before.keys()].filter((path) => !after.has(path)).map((path) => `deleted ${path}`),
+  ...[...after]
+    .filter(
+      ([path, text]) =>
+        before.get(path) !== text &&
+        (before.has(path) || !pageFiles.has(NodePath.join(workspace, path))),
+    )
+    .map(([path]) => path),
+];
 
 /** Serves T3's page and speech tools over stateless HTTP. `turns` holds the current turn of each
  * conversation, by the id in its URL. */
 export const serveTools = async () => {
   const runtime = ManagedRuntime.make(layerHtmlRender);
   const { publish } = await runtime.runPromise(HtmlRender.HtmlRender);
+  const { attachmentsDir } = await runtime.runPromise(ServerConfig.ServerConfig);
   const turns = new Map<string, TurnTools>();
 
   const validateSource = (source: {
@@ -138,20 +143,15 @@ export const serveTools = async () => {
     if ((html === undefined) === (path === undefined)) {
       throw new Error("Pass exactly one of html or path.");
     }
-    return { html, path };
-  };
-
-  const recordPageFile = (turn: TurnTools, path: string | undefined) => {
-    const file = path === undefined ? undefined : resolvePageFile(path);
-    if (file !== undefined) turn.pageFiles.add(file);
-    return file;
+    const resolvedPath = path === undefined ? undefined : resolvePageFile(path);
+    return { html, path: resolvedPath ?? path, resolvedPath };
   };
 
   const callTool = async (turn: TurnTools, name: string, input: unknown) => {
     if (name === VOICE_SPEAK_TOOL_NAME) return speak(turn, input);
     if (name === "html_preview") {
-      const { width = 720, ...rawSource } = decodePreview(input);
-      const { html, path } = validateSource(rawSource);
+      const { width = HTML_RENDER_COLUMN_WIDTH, ...rawSource } = decodePreview(input);
+      const { html, path, resolvedPath } = validateSource(rawSource);
       const missingImages = await runtime.runPromise(
         publish({
           ...(path === undefined ? { html: html! } : { path }),
@@ -166,7 +166,7 @@ export const serveTools = async () => {
           }),
         ),
       );
-      recordPageFile(turn, path);
+      if (resolvedPath !== undefined) turn.pageFiles.add(resolvedPath);
       return {
         width: Math.min(1_600, Math.max(240, Math.round(width))),
         contentHeight: 480,
@@ -177,7 +177,7 @@ export const serveTools = async () => {
     }
     if (name !== "html_render") throw new Error(`Unknown tool ${name}.`);
     const { title, height, ...rawSource } = decodeRender(input);
-    const { html, path } = validateSource(rawSource);
+    const { html, path, resolvedPath } = validateSource(rawSource);
     const htmlRender = await runtime.runPromise(
       publish({
         ...(path === undefined ? { html: html! } : { path }),
@@ -187,8 +187,14 @@ export const serveTools = async () => {
         localImages: true,
       }),
     );
-    const file = recordPageFile(turn, path);
-    turn.pages.push(html ?? NodeFS.readFileSync(file!, "utf8"));
+    if (resolvedPath !== undefined) turn.pageFiles.add(resolvedPath);
+    turn.pages.push(
+      html ??
+        NodeFS.readFileSync(
+          NodePath.join(attachmentsDir, `${htmlRender.attachmentId}.html`),
+          "utf8",
+        ),
+    );
     return { htmlRender, message: HTML_RENDER_SHOWN_MESSAGE };
   };
 
