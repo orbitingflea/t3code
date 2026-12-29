@@ -46,9 +46,6 @@ export const QuotaForecastPreferences = Schema.Struct({
   horizon: HorizonLabelSchema,
   family: Schema.NullOr(Schema.String),
   globalResetsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  providerHorizons: Schema.Record(Schema.String, HorizonLabelSchema).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
 });
 export type QuotaForecastPreferences = typeof QuotaForecastPreferences.Type;
 
@@ -57,7 +54,6 @@ export const DEFAULT_QUOTA_FORECAST_PREFERENCES: QuotaForecastPreferences = {
   horizon: SEVEN_DAY_HORIZON.label,
   family: null,
   globalResetsEnabled: true,
-  providerHorizons: {},
 };
 
 const BUDGET_KEY_PREFIX = "budget:";
@@ -106,13 +102,16 @@ export interface QuotaForecastView {
   readonly accounts: ReadonlyArray<ForecastAccountRow>;
 }
 
-export function connectedServerEnvironment(presentations: Presentations): EnvironmentId | null {
+export function connectedServerEnvironments(
+  presentations: Presentations,
+): ReadonlyArray<EnvironmentId> {
+  const ids: EnvironmentId[] = [];
   for (const [environmentId, presentation] of presentations) {
     if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-      return environmentId;
+      ids.push(environmentId);
     }
   }
-  return null;
+  return ids;
 }
 
 function poolEnvironmentPriority(presentation: EnvironmentPresentationWithProviders): number {
@@ -341,10 +340,16 @@ function buildPoolForecastView(input: {
       },
       {
         label: "Next refill",
-        value: nextRefill ? `+${Math.round(nextRefill.gainPct)}%` : "Full",
+        value: nextRefill
+          ? `+${Math.round(nextRefill.gainPct)}%`
+          : (series.currentRemainingPct ?? 0) >= 99.5
+            ? "Full"
+            : "None",
         detail: nextRefill
           ? `In ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
-          : "No pending reset",
+          : (series.currentRemainingPct ?? 0) >= 99.5
+            ? "No pending reset"
+            : `Within ${horizon.label}`,
         tone: "default",
         needsHistory: true,
       },

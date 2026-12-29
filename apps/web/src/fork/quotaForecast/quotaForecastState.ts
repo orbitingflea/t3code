@@ -3,13 +3,15 @@ import {
   createQuotaForecastQueries,
   type QuotaForecastHistoryQueryKey,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
-import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import { AuthDiagnosticsReadScope, sessionGrantsScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { environmentIdsKey } from "../../state/environmentAtomList";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
-import { useEnvironmentScope } from "../../state/session";
+import { environmentSessionStatesAtom } from "../../state/session";
 
 const queries = createQuotaForecastQueries(
   connectionAtomRuntime,
@@ -45,15 +47,32 @@ export function useRefreshQuotaForecastHistory() {
   return (environmentId: EnvironmentId | null) => triggerRefresh({ presentations, environmentId });
 }
 
-export function useQuotaGlobalResets(environmentId: EnvironmentId | null, enabled: boolean) {
-  const canReadDiagnostics = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
-  const active = enabled && environmentId !== null && canReadDiagnostics;
+export function useQuotaGlobalResets(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  enabled: boolean,
+) {
+  const sessionStates = useAtomValue(
+    environmentSessionStatesAtom(enabled ? environmentIdsKey(environmentIds) : ""),
+  );
+  let authorizedEnvId: EnvironmentId | null = null;
+  if (enabled) {
+    for (let index = 0; index < environmentIds.length; index += 1) {
+      const state = sessionStates[index];
+      const session = state ? AsyncResult.getOrElse(state, () => null) : null;
+      if (session !== null && sessionGrantsScope(session, AuthDiagnosticsReadScope)) {
+        authorizedEnvId = environmentIds[index]!;
+        break;
+      }
+    }
+  }
   const triggerRefresh = useAtomSet(queries.refreshGlobalResetsAtom);
-  const query = useEnvironmentQuery(active ? queries.globalResetsAtom(environmentId) : null);
+  const query = useEnvironmentQuery(
+    authorizedEnvId === null ? null : queries.globalResetsAtom(authorizedEnvId),
+  );
   return {
-    predictions: active ? (query.data?.predictions ?? []) : [],
+    predictions: authorizedEnvId === null ? [] : (query.data?.predictions ?? []),
     refreshGlobalResets: () => {
-      if (active) triggerRefresh(environmentId);
+      if (authorizedEnvId !== null) triggerRefresh(authorizedEnvId);
     },
   };
 }

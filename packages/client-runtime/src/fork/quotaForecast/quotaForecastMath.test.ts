@@ -531,4 +531,80 @@ describe("quotaForecastMath", () => {
     expect(accounts[0]?.usedFraction).toBe(1);
     expect(accounts[0]?.resetsAtMs).toBe(weeklyResetMs);
   });
+
+  it("restores only the unused session share when weekly resets before a partly used session", () => {
+    const weeklyResetMs = NOW_MS + HOUR_MS;
+    const sessionResetMs = NOW_MS + 3 * HOUR_MS;
+    const accounts = extractLiveForecastAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-1"),
+          {
+            entry: { target: { label: "Local" } },
+            serverConfig: {
+              providers: [
+                {
+                  instanceId: ProviderInstanceId.make("claudeAgent"),
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  enabled: true,
+                  installed: true,
+                  version: null,
+                  status: "ready" as const,
+                  auth: {
+                    status: "authenticated" as const,
+                    type: "subscription" as const,
+                    label: "Max 20x",
+                    email: "claude@example.com",
+                  },
+                  checkedAt: toIso(NOW_MS),
+                  models: [],
+                  slashCommands: [],
+                  skills: [],
+                  usageLimits: {
+                    checkedAt: toIso(NOW_MS),
+                    windows: [
+                      {
+                        id: "five_hour",
+                        kind: "session" as const,
+                        label: "Session",
+                        usedPercent: 40,
+                        resetsAt: toIso(sessionResetMs),
+                      },
+                      {
+                        id: "seven_day",
+                        kind: "weekly" as const,
+                        label: "Weekly",
+                        usedPercent: 100,
+                        resetsAt: toIso(weeklyResetMs),
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+      "claude",
+      "fiveHour",
+      undefined,
+      NOW_MS,
+    );
+    const series = buildForecastSeries({
+      nowMs: NOW_MS,
+      lookbackMs: FIVE_HOUR_DURATION_MS,
+      horizonMs: FIVE_HOUR_DURATION_MS,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      provider: "claude",
+      windowKind: "fiveHour",
+      family: undefined,
+      historyPoints: [],
+      historyWeights: new Map(),
+      liveAccounts: accounts,
+    });
+    const afterWeekly = series.forecastPoints.filter((pt) => pt.tsMs === weeklyResetMs);
+    expect(afterWeekly.at(-1)?.remaining).toBeCloseTo(60, 1);
+    const afterSession = series.forecastPoints.filter((pt) => pt.tsMs === sessionResetMs);
+    expect(afterSession.at(-1)?.remaining).toBeCloseTo(100, 1);
+  });
 });

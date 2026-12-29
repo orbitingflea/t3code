@@ -21,7 +21,6 @@ export interface GlobalResetChartMarker {
   readonly yAtBase: number;
   readonly yAfterReset: number;
   readonly postResetLine: string;
-  readonly postResetArea: string;
   readonly crowdsNow: boolean;
   readonly overlay: GlobalResetOverlay;
 }
@@ -165,28 +164,7 @@ function sampleSeriesAt(
     const interpolated = interpolateTimelineAt(pts, tsMs, (pt) => pt.remaining);
     return interpolated ? interpolated.value : null;
   };
-  if (globalResetMarker && Math.abs(globalResetMarker.x - targetX) < 11) {
-    const sample = interpolateTimelineAt(
-      series.forecastPoints,
-      globalResetMarker.overlay.predictedAtMs,
-      (pt) => pt.remaining,
-    );
-    const remaining = sample?.value ?? 0;
-    return {
-      x: globalResetMarker.x,
-      y: toY(remaining),
-      tsMs: globalResetMarker.overlay.predictedAtMs,
-      remaining,
-      phase: "forecast",
-      resetEvents: [],
-      globalReset: globalResetMarker.overlay,
-      globalResetRemaining:
-        globalResetMarker.overlay.postResetPoints[1]?.remaining ??
-        globalResetMarker.overlay.postResetPoints[0]?.remaining ??
-        null,
-    };
-  }
-  // Prefer snapping to an explicit refill step when the pointer is within 10px of one.
+  // Prefer snapping to the closest explicit reset marker (official or ordinary refill) within 10px.
   let snappedStep: ForecastTimelinePoint | null = null;
   let bestStepDist = 11;
   for (const pt of series.forecastPoints) {
@@ -196,6 +174,35 @@ function sampleSeriesAt(
       bestStepDist = dist;
       snappedStep = pt;
     }
+  }
+  const globalResetDist = globalResetMarker
+    ? Math.abs(globalResetMarker.x - targetX)
+    : Number.POSITIVE_INFINITY;
+  if (globalResetMarker && globalResetDist < 11 && globalResetDist <= bestStepDist) {
+    const sample = interpolateTimelineAt(
+      series.forecastPoints,
+      globalResetMarker.overlay.predictedAtMs,
+      (pt) => pt.remaining,
+    );
+    const remaining = sample?.value ?? 0;
+    const afterRemaining =
+      globalResetMarker.overlay.postResetPoints[1]?.remaining ??
+      globalResetMarker.overlay.postResetPoints[0]?.remaining ??
+      null;
+    const coincidentEvents =
+      snappedStep && Math.abs(toX(snappedStep.tsMs) - globalResetMarker.x) < 1
+        ? (snappedStep.resetEvents ?? [])
+        : [];
+    return {
+      x: globalResetMarker.x,
+      y: afterRemaining !== null ? globalResetMarker.yAfterReset : globalResetMarker.yAtBase,
+      tsMs: globalResetMarker.overlay.predictedAtMs,
+      remaining,
+      phase: "forecast",
+      resetEvents: coincidentEvents,
+      globalReset: globalResetMarker.overlay,
+      globalResetRemaining: afterRemaining,
+    };
   }
   if (snappedStep) {
     return {
@@ -268,7 +275,6 @@ export function layoutForecastChart(
       yAtBase,
       yAfterReset,
       postResetLine: buildPolylinePath(postPoints, toX, toY),
-      postResetArea: buildAreaPath(postPoints, toX, toY, bottom),
       crowdsNow: x < left + 18 || right - x < 24,
       overlay: globalReset,
     };

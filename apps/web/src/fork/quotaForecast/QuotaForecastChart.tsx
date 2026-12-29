@@ -327,8 +327,17 @@ export function QuotaForecastChart({
               </span>
             </div>
             <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
-              {view.formatRemaining(hover.remaining)}
+              {hover.globalReset && hover.globalResetRemaining !== null
+                ? view.formatRemaining(hover.globalResetRemaining)
+                : view.formatRemaining(hover.remaining)}
             </div>
+            {hover.globalReset &&
+            hover.globalResetRemaining !== null &&
+            Math.round(hover.remaining) !== Math.round(hover.globalResetRemaining) ? (
+              <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                Before reset: {view.formatRemaining(hover.remaining)}
+              </div>
+            ) : null}
             {hover.globalResetRemaining !== null &&
             !hover.globalReset &&
             globalReset?.kind === "scheduled" ? (

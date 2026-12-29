@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  connectedServerEnvironment,
+  connectedServerEnvironments,
   resolveQuotaForecast,
   selectQuotaForecast,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
@@ -60,10 +60,15 @@ export function QuotaForecastTab({
   const { budget, horizon, waitingForBudget } = selection;
   const history = useQuotaForecastHistory(selection.environmentId, selection.historyInput);
   const refreshHistory = useRefreshQuotaForecastHistory();
-  const resetsEnvId = connectedServerEnvironment(presentations);
+  const resetsEnvIds = connectedServerEnvironments(presentations);
+  const trackGlobalResets =
+    preferences.globalResetsEnabled &&
+    budget === null &&
+    !waitingForBudget &&
+    (selection.provider.id === "claude" || selection.provider.id === "codex");
   const { predictions: globalResets, refreshGlobalResets } = useQuotaGlobalResets(
-    resetsEnvId,
-    preferences.globalResetsEnabled,
+    resetsEnvIds,
+    trackGlobalResets,
   );
   const { families, family, preferencesToSave, waitingForHistory, view, emptyText } =
     resolveQuotaForecast({
