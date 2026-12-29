@@ -810,8 +810,13 @@ it("switchNewChatEnvironmentWithoutProject defers moving shares until a project 
   expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
   expect(saved.attachmentsByKey.get(`${envC}:${threadId}`)).toEqual([photo]);
 
-  // Returning to A and picking a project there also keeps original text ahead of the later share.
+  // Returning to A and picking a project there also keeps original text ahead of the later share
+  // and preserves A's saved composer settings instead of overwriting them with empty B settings.
   const threadIdReturn = ThreadId.make("thread-share-return");
+  appAtomRegistry.set(settingsAtomFor(`${envA}:${threadIdReturn}`), {
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
   drafts.setComposerDraftText(`${envA}:${threadIdReturn}`, "Original on A");
   drafts.setComposerDraftText(`${envB}:${threadIdReturn}`, "Share on B");
   saved.attachmentsByKey.set(`${envB}:${threadIdReturn}`, [photo]);
@@ -832,6 +837,10 @@ it("switchNewChatEnvironmentWithoutProject defers moving shares until a project 
     toEnvironmentId: envC,
   });
   selectNewChatProject(envA, projA);
+  expect(appAtomRegistry.get(settingsAtomFor(`${envA}:${threadIdReturn}`))).toEqual({
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
   expect(drafts.readComposerDraft(`${envA}:${threadIdReturn}`).text).toBe(
     "Original on A\n\nShare on B",
   );
