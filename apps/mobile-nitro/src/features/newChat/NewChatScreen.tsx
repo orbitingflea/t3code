@@ -406,8 +406,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         currentDraft?.threadId === draft.threadId && currentDraft.environmentId === environmentId;
       const state = navigation.getState();
       const pickersAbove = shown ? newChatPickerPopTarget(state.routes, route.key) : null;
-      if (result.queued || environmentId === null) {
-        if (shown && (navigation.isFocused() || pickersAbove !== null)) {
+      if (!shown) {
+        setSubmitting(false);
+      } else if (result.queued || environmentId === null) {
+        if (navigation.isFocused() || pickersAbove !== null) {
           if (pickersAbove !== null) {
             navigation.dispatch({
               ...StackActions.pop(pickersAbove.count),
@@ -416,10 +418,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             });
           }
           navigation.goBack();
-        } else if (shown) {
+        } else {
           setSubmitting(false);
         }
-      } else if (shown) {
+      } else {
         // The stack holds the replace while the draft's editor keeps the keyboard up.
         if (navigation.isFocused()) dismissKeyboard();
         if (pickersAbove !== null) {

@@ -112,9 +112,11 @@ export function useReplySpeechOptions(
       })
     : readAloud;
   const engine = activeSpokenCallEngine(effective);
+  const inheritedEnvironmentId =
+    readAloud.provider === "off" ? (effective.environmentId ?? null) : null;
   const voicesAtom = replyVoicesAtom({
     provider: engine.provider === "system" ? null : engine.provider,
-    environmentId: callEnvironmentId ?? effective.environmentId ?? null,
+    environmentId: callEnvironmentId ?? readAloud.environmentId ?? inheritedEnvironmentId,
   });
   const voiceCatalog = useAtomValue(voicesAtom);
   const catalog = AsyncResult.getOrElse(voiceCatalog, () => null);
