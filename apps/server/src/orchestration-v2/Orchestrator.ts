@@ -21189,10 +21189,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const message = messages.find((candidate) => candidate.id === run.userMessageId);
             if (message === undefined) return false;
             const instanceId = queuedDestinationTarget(message, run);
-            return (
-              directDestinationThreadId(instanceId, run.providerThreadId) === null &&
-              providerThreads.some((row) => row.providerInstanceId === instanceId)
-            );
+            return directDestinationThreadId(instanceId, run.providerThreadId) === null;
           });
         let destinationHistory: Pick<
           OrchestrationV2ThreadProjection,
@@ -21200,14 +21197,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         > | null = null;
         let retiredByCompaction: ReadonlySet<ProviderThreadId> = new Set();
         if (needsDestinationHistory) {
-          const history = yield* loadProjectionForCommand(command, ["runs", "turnItems"], {
-            turnItemTypes: ["user_message"],
-          });
+          const history = yield* loadProjectionForCommand(
+            command,
+            ["runs", "turnItems", "providerThreads"],
+            { turnItemTypes: ["user_message"] },
+          );
           destinationHistory = {
             thread,
             runs: history.runs,
             turnItems: history.turnItems,
-            providerThreads,
+            providerThreads: history.providerThreads,
           };
           retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(destinationHistory);
         }

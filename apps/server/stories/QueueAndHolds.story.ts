@@ -650,14 +650,19 @@ describe("Spec: Queue and Holds", () => {
     "[#2343] checks a held steer moved to another provider against that provider's existing thread when another provider is active",
     () => {
       let claudeThread: string | null = null;
+      const seenClaudeThreads: Array<string | null> = [];
       const story = Story.make({
         name: "held-skill-reused-destination-thread",
         providers: {
           codex: { driver: "codex" },
           claude: {
             driver: "claudeAgent",
-            needsOwnTurn: ({ text, providerThreadId }) =>
-              Effect.succeed(providerThreadId === claudeThread && text.startsWith("$claude")),
+            needsOwnTurn: ({ text, providerThreadId }) => {
+              seenClaudeThreads.push(providerThreadId);
+              return Effect.succeed(
+                providerThreadId === claudeThread && text.startsWith("$claude"),
+              );
+            },
           },
         },
       });
@@ -685,15 +690,19 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.steer(t1, "draft one")),
         Story.when(Thread.steer(t1, "draft two")),
         Story.when(Thread.stop(t1)),
-        // Active thread is Codex, while Claude has an earlier reusable thread.
-        edit(0, "parked"),
+        // Active thread is Codex (and parked stays on Codex), while Claude has an earlier reusable thread.
         edit(1, "$claude one"),
         edit(2, "$claude two"),
         Story.when(Thread.startQueued(t1, 1)),
+        Story.projection(t1, () => {
+          assert.isNotNull(claudeThread);
+          assert.isNotEmpty(seenClaudeThreads);
+          assert.isTrue(seenClaudeThreads.every((id) => id === claudeThread));
+        }),
+        Story.turnStarts(t1, /parked$/, { provider: codex }),
+        Story.emit(Provider.turnCompleted(t1)),
         Story.call(codex.unloadThread, { threadId: t1 }),
         Story.succeed(codex.unloadThread),
-        Story.turnStarts(t1, /parked$/, { provider: claude }),
-        Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, /\$claude one$/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, /\$claude two$/, { provider: claude }),
