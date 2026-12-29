@@ -132,7 +132,7 @@ export interface TreeChatServiceShape {
           readonly dir: string;
           readonly write: (
             entries: ReadonlyArray<readonly [string, string]>,
-          ) => Effect.Effect<void, TreeChatError>;
+          ) => Effect.Effect<ReadonlyArray<number>, TreeChatError>;
         }
       | undefined;
     readonly filePrefix?: string | undefined;
@@ -346,21 +346,24 @@ const makeTreeChatService = Effect.fn("TreeChatService.make")(function* (
       [visiblePath, rendered.visibleMarkdown],
       [appendixPath, rendered.appendixMarkdown],
     ] as const;
-    if (output) yield* output.write(entries);
-    else {
-      yield* fileSystem.makeDirectory(targetDir, { recursive: true }).pipe(
-        Effect.andThen(
-          Effect.forEach(entries, ([file, contents]) => fileSystem.writeFileString(file, contents)),
-        ),
-        Effect.mapError(() => TreeChatThread.internalError("Failed to write export files.")),
-      );
-    }
+    const writtenBytes = output
+      ? yield* output.write(entries)
+      : yield* fileSystem.makeDirectory(targetDir, { recursive: true }).pipe(
+          Effect.andThen(
+            Effect.forEach(entries, ([file, contents]) =>
+              fileSystem
+                .writeFileString(file, contents)
+                .pipe(Effect.as(Buffer.byteLength(contents, "utf8"))),
+            ),
+          ),
+          Effect.mapError(() => TreeChatThread.internalError("Failed to write export files.")),
+        );
     return {
       ...rendered,
       visiblePath,
       appendixPath,
-      visibleBytes: Buffer.byteLength(rendered.visibleMarkdown, "utf8"),
-      appendixBytes: Buffer.byteLength(rendered.appendixMarkdown, "utf8"),
+      visibleBytes: writtenBytes[0] ?? Buffer.byteLength(rendered.visibleMarkdown, "utf8"),
+      appendixBytes: writtenBytes[1] ?? Buffer.byteLength(rendered.appendixMarkdown, "utf8"),
     };
   });
 

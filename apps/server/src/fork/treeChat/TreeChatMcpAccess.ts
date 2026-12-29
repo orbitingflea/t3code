@@ -46,6 +46,7 @@ export function makeTreeChatTool<
     success: S;
     idempotent: boolean;
     readonly?: boolean;
+    destructive?: boolean;
   },
 ) {
   return Tool.make(name, {
@@ -63,7 +64,7 @@ export function makeTreeChatTool<
   })
     .annotate(Tool.Title, options.title)
     .annotate(Tool.Readonly, options.readonly ?? true)
-    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Destructive, options.destructive ?? false)
     .annotate(Tool.Idempotent, options.idempotent)
     .annotate(Tool.OpenWorld, false)
     .annotate(McpSchema.EnabledWhen, treeChatThreadsOnly);
@@ -107,6 +108,10 @@ export const exportOutput = Effect.fn("TreeChatTools.exportOutput")(function* (
     code: "invalid_request",
     message: "Export files must stay inside the thread workspace.",
   });
+  const duplicate = new TreeChatError({
+    code: "invalid_request",
+    message: "Export files must resolve to distinct destinations.",
+  });
   const failed = new TreeChatError({ code: "internal", message: "Failed to write export files." });
   const write = Effect.fn("TreeChatTools.writeExport")(function* (
     entries: ReadonlyArray<readonly [string, string]>,
@@ -116,22 +121,25 @@ export const exportOutput = Effect.fn("TreeChatTools.exportOutput")(function* (
       relativePath: path.relative(cwd, file),
       contents,
     }));
-    yield* files.value
+    const written = yield* files.value
       .writeFiles(inputs)
       .pipe(
         Effect.mapError((error) =>
-          error._tag === "WorkspacePathOutsideRootError" ||
-          error._tag === "WorkspaceFilePathEscapeError" ||
-          (error._tag === "WorkspaceFileSystemOperationError" &&
-            error.operation === "realpath-target" &&
-            Predicate.hasProperty(error.cause, "code") &&
-            (error.cause.code === "ENOENT" ||
-              error.cause.code === "ELOOP" ||
-              error.cause.code === "ENOTDIR"))
-            ? outside
-            : failed,
+          error._tag === "WorkspaceDuplicateWriteTargetError"
+            ? duplicate
+            : error._tag === "WorkspacePathOutsideRootError" ||
+                error._tag === "WorkspaceFilePathEscapeError" ||
+                (error._tag === "WorkspaceFileSystemOperationError" &&
+                  error.operation === "realpath-target" &&
+                  Predicate.hasProperty(error.cause, "code") &&
+                  (error.cause.code === "ENOENT" ||
+                    error.cause.code === "ELOOP" ||
+                    error.cause.code === "ENOTDIR"))
+              ? outside
+              : failed,
         ),
       );
+    return written.map((result) => result.byteLength);
   });
   return { dir, write };
 });

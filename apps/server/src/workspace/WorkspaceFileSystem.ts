@@ -147,6 +147,20 @@ export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileC
   }
 }
 
+export class WorkspaceDuplicateWriteTargetError extends Schema.TaggedError<WorkspaceDuplicateWriteTargetError>()(
+  "WorkspaceDuplicateWriteTargetError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    otherRelativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace files '${this.otherRelativePath}' and '${this.relativePath}' resolve to the same destination: ${this.resolvedPath}`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -181,7 +195,10 @@ export class WorkspaceFileSystem extends Context.Service<
     /** Checks every destination before writing. Later I/O failures do not roll back earlier writes. */
     readonly writeFiles: (
       inputs: ReadonlyArray<ProjectWriteFileInput>,
-    ) => Effect.Effect<void, WorkspaceWriteError>;
+    ) => Effect.Effect<
+      ReadonlyArray<ProjectWriteFileResult & { readonly byteLength: number }>,
+      WorkspaceWriteError | WorkspaceDuplicateWriteTargetError
+    >;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
@@ -239,7 +256,7 @@ async function replaceContents(
   filePath: string,
   contents: string | Uint8Array,
   compared: ProjectReadFileResult | null,
-): Promise<void> {
+): Promise<number> {
   const handle = await NodeFSP.open(
     filePath,
     // No O_TRUNC: a write that fails partway has to leave the old text.
@@ -267,6 +284,7 @@ async function replaceContents(
       });
       throw error;
     }
+    return length;
   } finally {
     await handle.close();
   }
@@ -803,7 +821,7 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Effect.tryPromise({
+    const byteLength = yield* Effect.tryPromise({
       try: () =>
         base64
           ? // `compared` holds base64 text here, not what is in the file.
@@ -826,7 +844,7 @@ export const make = Effect.gen(function* () {
     if (!replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
-    return { relativePath: target.relativePath };
+    return { relativePath: target.relativePath, byteLength };
   });
 
   // One at a time per file: two saves made from the same text must not both replace it. Hard links
@@ -845,9 +863,8 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
     return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
   });
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
+  // Shares the enclosing writeFile or writeFiles span.
+  const writeFileInternal = Effect.fnUntraced(function* (input: ProjectWriteFileInput) {
     const target = yield* resolveWriteTarget(input);
     const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
@@ -863,12 +880,46 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input) {
+    const { relativePath } = yield* writeFileInternal(input);
+    return { relativePath };
+  });
+
   const writeFiles: WorkspaceFileSystem["Service"]["writeFiles"] = Effect.fn(
     "WorkspaceFileSystem.writeFiles",
   )(function* (inputs) {
-    // The first write checks its own path. Recheck later paths at write time in case links changed.
-    for (const input of inputs.slice(1)) yield* resolveWriteTarget(input);
-    for (const input of inputs) yield* writeFile(input);
+    const seenPaths = new Map<string, string>();
+    const seenInodes = new Map<string, string>();
+    for (const input of inputs) {
+      const target = yield* resolveWriteTarget(input);
+      const duplicateByPath = seenPaths.get(target.realTargetPath);
+      if (duplicateByPath !== undefined) {
+        return yield* new WorkspaceDuplicateWriteTargetError({
+          workspaceRoot: input.cwd,
+          relativePath: target.relativePath,
+          otherRelativePath: duplicateByPath,
+          resolvedPath: target.realTargetPath,
+        });
+      }
+      seenPaths.set(target.realTargetPath, target.relativePath);
+      const info = yield* fileSystem.stat(target.realTargetPath).pipe(Effect.option);
+      if (Option.isSome(info) && Option.isSome(info.value.ino) && info.value.ino.value !== 0n) {
+        const inodeKey = `${info.value.dev}:${info.value.ino.value}`;
+        const duplicateByInode = seenInodes.get(inodeKey);
+        if (duplicateByInode !== undefined) {
+          return yield* new WorkspaceDuplicateWriteTargetError({
+            workspaceRoot: input.cwd,
+            relativePath: target.relativePath,
+            otherRelativePath: duplicateByInode,
+            resolvedPath: target.realTargetPath,
+          });
+        }
+        seenInodes.set(inodeKey, target.relativePath);
+      }
+    }
+    return yield* Effect.forEach(inputs, writeFileInternal);
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, writeFiles });
