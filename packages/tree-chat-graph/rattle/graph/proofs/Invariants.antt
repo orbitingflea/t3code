@@ -10,12 +10,13 @@ from Rattle.graph.crate.given use
     build_surviving_raw_edges-given,
     build_surviving_vis_edges-given,
     check_topo_ranks-given,
+    clear_scratch-given,
     collect_exclusive_subtree-given,
     collect_included_nodes-given,
     compute_deleted-given,
     has_usize-given,
     is_acyclic-given,
-    reachable_from-given,
+    mark_reachable-given,
     resolve_restored_root-given,
     surviving_consolidator-given,
     top_visible_of-given,
@@ -163,35 +164,46 @@ build_surviving_vis_edges = record {
       ≡ surviving_vis now.n now.deleted.now now.next_cons_by.now now.top_vis.now now.edges.now;
 }
 
-abbrev pub reachable_from {𝓁} : reachable_from-given {𝓁, _}
-reachable_from = record {
+abbrev pub mark_reachable {𝓁} : mark_reachable-given {𝓁, _}
+mark_reachable = record {
   loop-qi = λ now.
-    (length now.reached ≡ now.n)
-      × (length now.queue ≡ count_true now.reached)
-      × (now.qi ≤ length now.queue)
-      × (get_elem? now.reached now.start ≡ Some true)
-      × AllReachable now.n now.edges.now now.start now.reached
-      × ((v : ℕ) → get_elem? now.reached v ≡ Some true → has v now.queue ≡ true)
-      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
-          → (x < now.n) × (get_elem? now.reached x ≡ Some true))
-      × ((x v : ℕ) → InPrefix now.queue now.qi x → HasEdge now.n now.edges.now x v
-          → get_elem? now.reached v ≡ Some true);
+    (length now.scratch.old.reached ≡ now.n)
+      × (length now.scratch.old.queue ≡ count_true now.scratch.old.reached)
+      × (now.qi ≤ length now.scratch.old.queue)
+      × (get_elem? now.scratch.old.reached now.start ≡ Some true)
+      × AllReachable now.n now.graph.now.edges now.start now.scratch.old.reached
+      × ((v : ℕ) → get_elem? now.scratch.old.reached v ≡ Some true → has v now.scratch.old.queue ≡ true)
+      × ((i : ℕ) → i < length now.scratch.old.queue → (x : ℕ) → get_elem? now.scratch.old.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.scratch.old.reached x ≡ Some true))
+      × ((x v : ℕ) → InPrefix now.scratch.old.queue now.qi x → HasEdge now.n now.graph.now.edges x v
+          → get_elem? now.scratch.old.reached v ≡ Some true);
   loop-qi-measure = λ now. now.args.n - now.qi;
   loop-v = λ now.
-    (length now.reached ≡ now.n)
-      × (length now.queue ≡ count_true now.reached)
-      × (now.qi < length now.queue)
-      × (get_elem? now.queue now.qi ≡ Some now.u)
-      × (get_elem? now.reached now.start ≡ Some true)
-      × AllReachable now.n now.edges.now now.start now.reached
-      × ((v : ℕ) → get_elem? now.reached v ≡ Some true → has v now.queue ≡ true)
-      × ((i : ℕ) → i < length now.queue → (x : ℕ) → get_elem? now.queue i ≡ Some x
-          → (x < now.n) × (get_elem? now.reached x ≡ Some true))
-      × ((x v : ℕ) → InPrefix now.queue now.qi x → HasEdge now.n now.edges.now x v
-          → get_elem? now.reached v ≡ Some true)
-      × ((x : ℕ) → has x now.v-iterator ≡ true → HasEdge now.n now.edges.now now.u x)
-      × ((v : ℕ) → HasEdge now.n now.edges.now now.u v → has v now.v-iterator ≡ false
-          → get_elem? now.reached v ≡ Some true);
+    (length now.scratch.old.reached ≡ now.n)
+      × (length now.scratch.old.queue ≡ count_true now.scratch.old.reached)
+      × (now.qi < length now.scratch.old.queue)
+      × (get_elem? now.scratch.old.queue now.qi ≡ Some now.u)
+      × (get_elem? now.scratch.old.reached now.start ≡ Some true)
+      × AllReachable now.n now.graph.now.edges now.start now.scratch.old.reached
+      × ((v : ℕ) → get_elem? now.scratch.old.reached v ≡ Some true → has v now.scratch.old.queue ≡ true)
+      × ((i : ℕ) → i < length now.scratch.old.queue → (x : ℕ) → get_elem? now.scratch.old.queue i ≡ Some x
+          → (x < now.n) × (get_elem? now.scratch.old.reached x ≡ Some true))
+      × ((x v : ℕ) → InPrefix now.scratch.old.queue now.qi x → HasEdge now.n now.graph.now.edges x v
+          → get_elem? now.scratch.old.reached v ≡ Some true)
+      × ((x : ℕ) → has x now.v-iterator ≡ true → HasEdge now.n now.graph.now.edges now.u x)
+      × ((v : ℕ) → HasEdge now.n now.graph.now.edges now.u v → has v now.v-iterator ≡ false
+          → get_elem? now.scratch.old.reached v ≡ Some true);
+}
+
+abbrev pub clear_scratch {𝓁} : clear_scratch-given {𝓁, _}
+clear_scratch = record {
+  loop-i = λ now.
+    (now.i ≤ length now.scratch.old.queue)
+      × (length now.scratch.old.reached ≡ now.n)
+      × ((j : ℕ) → j < now.i → (x : ℕ) → get_elem? now.scratch.old.queue j ≡ Some x → x < now.n
+          → get_elem? now.scratch.old.reached x ≡ Some false)
+      × ((v : ℕ) → get_elem? now.scratch.old.reached v ≡ Some true → has v now.scratch.old.queue ≡ true);
+  loop-i-measure = λ now. length now.scratch.queue - now.i;
 }
 
 abbrev pub compute_deleted {𝓁} : compute_deleted-given {𝓁, _}
