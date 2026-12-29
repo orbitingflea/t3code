@@ -1,5 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
+import { findMatchingEnvironmentProject } from "@t3tools/client-runtime/state/new-thread-project";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -11,9 +12,9 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
-  moveNewChatContent,
   type NewChatDraft,
   newChatDraftAtom,
+  retargetNewChatDraft,
   updateNewChat,
 } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -168,37 +169,53 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   );
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-      // The same project on the other machine, matched by title as apps/mobile falls back to.
-      const match = allProjects.find(
-        (entry) => entry.environmentId === chosen && entry.title === project?.title,
+      const match = findMatchingEnvironmentProject(
+        allProjects.filter((entry) => entry.environmentId === chosen),
+        project,
       );
-      // A base picked for a new worktree goes along; one the destination lacks falls back below.
-      const base =
-        match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
-          ? props.draft.baseBranch
-          : null;
-      moveNewChatContent(props.draft.threadId, environmentId, chosen);
-      updateNewChat({
-        explicitEnvironmentId: chosen,
-        environmentId: chosen,
-        projectId: match?.id ?? null,
-        baseBranch: base,
-        repositories: null,
-      });
-      if (match !== undefined && base !== null) {
-        void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+      if (match !== null) {
+        // A base picked for a new worktree goes along; one the destination lacks falls back below.
+        const base =
+          match.workspaceRoot !== "" && workspaceMode === "worktree"
+            ? props.draft.baseBranch
+            : null;
+        retargetNewChatDraft({
+          draft: props.draft,
+          fromEnvironmentId: environmentId,
+          toEnvironmentId: chosen,
+          toProjectId: match.id,
+          patch: {
+            explicitEnvironmentId: chosen,
+            baseBranch: base,
+            repositories: null,
+          },
+        });
+        if (base !== null) {
+          void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+            environmentId: chosen,
+            cwd: match.workspaceRoot,
+            name: base,
+          }).then((exists) => {
+            const draft = appAtomRegistry.get(newChatDraftAtom);
+            if (
+              exists === false &&
+              draft?.environmentId === chosen &&
+              draft.projectId === match.id &&
+              draft.baseBranch === base
+            )
+              updateNewChat({ baseBranch: null });
+          });
+        }
+      } else {
+        // Keep unsent content and its saved destination intact until a project is chosen on `chosen`.
+        const contentEnvironmentId = props.draft.contentEnvironmentId ?? environmentId ?? undefined;
+        updateNewChat({
+          explicitEnvironmentId: chosen,
           environmentId: chosen,
-          cwd: match.workspaceRoot,
-          name: base,
-        }).then((exists) => {
-          const draft = appAtomRegistry.get(newChatDraftAtom);
-          if (
-            exists === false &&
-            draft?.environmentId === chosen &&
-            draft.projectId === match.id &&
-            draft.baseBranch === base
-          )
-            updateNewChat({ baseBranch: null });
+          projectId: null,
+          baseBranch: null,
+          repositories: null,
+          ...(contentEnvironmentId !== undefined ? { contentEnvironmentId } : {}),
         });
       }
     } else {

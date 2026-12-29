@@ -221,14 +221,14 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
 }
 
 /** A remote base, or the default base each machine fills in for itself, resolves on any machine,
- * so it keeps Auto balance. Any other branch exists only on this machine and pins it. */
+ * so it keeps the default machine or Auto balance. Any other branch exists only on this machine and pins it. */
 export function resolveEnvironmentSelectionAfterBranchChange(input: {
   automatic: boolean;
   remoteBase: boolean;
-  current: "auto" | "manual" | undefined;
-}): "auto" | "manual" {
+  current: "default" | "auto" | "manual" | undefined;
+}): "default" | "auto" | "manual" {
   const { automatic, remoteBase, current } = input;
-  return automatic || remoteBase ? (current ?? "auto") : "manual";
+  return automatic || remoteBase ? (current ?? "default") : "manual";
 }
 
 export function resolveBranchToolbarValue(input: {

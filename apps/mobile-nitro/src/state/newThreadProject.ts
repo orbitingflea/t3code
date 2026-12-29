@@ -1,8 +1,11 @@
 import * as Atom from "effect/reactivity/Atom";
 import {
-  ensureNewThreadProject,
+  needsDefaultScratchProject,
+  openNewThreadProject as openSharedNewThreadProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
+  resolveScratchEnvironmentCandidates,
+  scratchEnvironmentHasReadyProvider,
   selectNewChatEnvironment,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -49,15 +52,27 @@ export function readNewThreadProject(
 }
 
 /** The checkout for a thread started without picking a machine. */
-export const openNewThreadProject = (project: EnvironmentProject): Promise<EnvironmentProject> =>
-  ensureNewThreadProject({
-    resolved: readNewThreadProject(project),
-    defaultEnvironmentId: readPreferences().defaultEnvironmentId,
+export const openNewThreadProject = (
+  project: EnvironmentProject,
+  options?: { readonly allowedEnvironmentId?: EnvironmentId | null },
+): Promise<EnvironmentProject> => {
+  const preferences = readPreferences();
+  const allowed = options?.allowedEnvironmentId ?? null;
+  return openSharedNewThreadProject({
+    project,
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    settings: {
+      sidebarProjectGroupingMode: preferences.projectGroupingMode,
+      sidebarProjectGroupingOverrides: {},
+    },
+    defaultEnvironmentId: preferences.defaultEnvironmentId,
+    isEnvironmentAllowed: allowed !== null ? (id) => id === allowed : undefined,
     configs: appAtomRegistry.get(environmentServerConfigsAtom),
     canStartThreads,
     registry: appAtomRegistry,
     openScratch: projectEnvironment.openScratch,
   });
+};
 
 /**
  * The project a draft without one opens on, from its environment's `projects`: the one with the
@@ -83,42 +98,92 @@ interface NewChatSeed {
   readonly projectId: EnvironmentProject["id"] | null;
 }
 
+export interface ResolvedNewChatSeed extends NewChatSeed {
+  readonly pendingScratchProject: EnvironmentProject | null;
+}
+
 export const newChatEnvironmentAtom = Atom.make((get) => {
   const connected = get(connectedEnvironmentIdsAtom);
   const ids = [...get(environmentCatalog.catalogValueAtom).entries.keys()].filter((id) =>
     connected.includes(id),
   );
   const preferred = get(preferencesAtom).defaultEnvironmentId;
+  const configs = get(environmentServerConfigsAtom);
+  const projects = get(environmentProjects.projectsAtom);
   return selectNewChatEnvironment(ids, preferred, (id) => {
     if (!get(environmentOperateScopesAtom).get(id)?.canOperate) return false;
+    const config = configs.get(id);
     return (
-      get(environmentServerConfigsAtom).get(id)?.scratchWorkspaceRoot != null ||
-      get(environmentProjects.projectsAtom).some(
-        (project) => project.environmentId === id && project.archivedAt == null,
+      (config?.scratchWorkspaceRoot != null &&
+        scratchEnvironmentHasReadyProvider({
+          environmentId: id,
+          canStart: true,
+          config,
+          projects,
+        }) === true) ||
+      projects.some(
+        (project) =>
+          project.environmentId === id &&
+          project.archivedAt == null &&
+          !isScratchProject(project, config?.scratchWorkspaceRoot),
       )
     );
   });
 });
 
-/** The default machine, while it can start a thread without a project. */
-export const defaultScratchEnvironmentAtom = Atom.make((get) => {
-  const id = get(preferencesAtom).defaultEnvironmentId;
-  return id !== null &&
-    get(connectedEnvironmentIdsAtom).includes(id) &&
-    get(environmentOperateScopesAtom).get(id)?.canOperate === true &&
-    get(environmentServerConfigsAtom).get(id)?.scratchWorkspaceRoot != null
-    ? id
-    : null;
+export const scratchEnvironmentSnapshotAtom = Atom.make((get) => {
+  const connected = get(connectedEnvironmentIdsAtom);
+  const operateScopes = get(environmentOperateScopesAtom);
+  const configs = get(environmentServerConfigsAtom);
+  const projects = get(environmentProjects.projectsAtom);
+  const defaultEnvironmentId = get(preferencesAtom).defaultEnvironmentId;
+  const ids = [...get(environmentCatalog.catalogValueAtom).entries.keys()];
+  return {
+    environments: ids.map((environmentId) => ({
+      environmentId,
+      connected: connected.includes(environmentId),
+      canOperate: operateScopes.get(environmentId)?.canOperate === true,
+      config: configs.get(environmentId),
+    })),
+    defaultEnvironmentId,
+    projects,
+  };
 });
 
+export function selectNitroScratchCandidates(
+  snapshot: Atom.Type<typeof scratchEnvironmentSnapshotAtom>,
+  input: {
+    readonly explicitEnvironmentId?: EnvironmentId | null;
+    readonly fallbackEnvironmentIds?: ReadonlyArray<EnvironmentId | null | undefined>;
+    readonly fallbackPolicy?: "any" | "sole" | "none";
+  },
+): ReadonlyArray<EnvironmentId> {
+  return resolveScratchEnvironmentCandidates({
+    environments: snapshot.environments,
+    explicitEnvironmentId: input.explicitEnvironmentId ?? null,
+    defaultEnvironmentId: snapshot.defaultEnvironmentId,
+    fallbackEnvironmentIds: input.fallbackEnvironmentIds,
+    projects: snapshot.projects,
+    fallbackPolicy: input.fallbackPolicy,
+  });
+}
+
+/** Ordered ready environments to try when opening a No project folder on Nitro. */
+export function readScratchEnvironmentCandidates(input: {
+  readonly explicitEnvironmentId?: EnvironmentId | null;
+  readonly fallbackEnvironmentIds?: ReadonlyArray<EnvironmentId | null | undefined>;
+  readonly fallbackPolicy?: "any" | "sole" | "none";
+}): ReadonlyArray<EnvironmentId> {
+  return selectNitroScratchCandidates(appAtomRegistry.get(scratchEnvironmentSnapshotAtom), input);
+}
+
 /** Resolve the seed against the same initial environment as the project picker. */
-export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
+export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
+  const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const environmentId = seed.environmentId ?? appAtomRegistry.get(newChatEnvironmentAtom);
   const scratchRoot =
-    environmentId === null
-      ? undefined
-      : appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.scratchWorkspaceRoot;
+    environmentId === null ? undefined : configs.get(environmentId)?.scratchWorkspaceRoot;
   const project =
     projects.find(
       (entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId,
@@ -131,7 +196,18 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
       threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
       useLastProject: readPreferences().useLastProjectForNewThreads,
     });
-  if (project === null) return seed;
+  if (project === null) return { ...seed, pendingScratchProject: null };
   const target = readNewThreadProject(project);
-  return target === project ? seed : { environmentId: target.environmentId, projectId: target.id };
+  const pendingScratchProject = needsDefaultScratchProject({
+    resolved: target,
+    projects,
+    defaultEnvironmentId: readPreferences().defaultEnvironmentId,
+    configs,
+    canStartThreads,
+  })
+    ? target
+    : null;
+  return target === project
+    ? { ...seed, pendingScratchProject }
+    : { environmentId: target.environmentId, projectId: target.id, pendingScratchProject };
 }

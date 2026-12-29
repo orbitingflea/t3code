@@ -40,8 +40,10 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
 
 describe("resolveEnvironmentSelectionAfterBranchChange", () => {
   it.each([
-    ["a remote base keeps Auto balance", false, true, undefined, "auto"],
+    ["a remote base preserves default-machine priority", false, true, undefined, "default"],
+    ["a remote base keeps explicit Auto balance", false, true, "auto", "auto"],
     ["a remote base keeps a hand-picked machine", false, true, "manual", "manual"],
+    ["the default base fill preserves default-machine priority", true, false, undefined, "default"],
     ["the default base fill keeps Auto balance", true, false, "auto", "auto"],
     ["a local branch pins its machine", false, false, "auto", "manual"],
   ] as const)("%s", (_label, automatic, remoteBase, current, expected) => {

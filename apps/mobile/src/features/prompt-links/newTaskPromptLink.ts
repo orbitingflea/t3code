@@ -17,12 +17,16 @@ import {
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import {
+  openScratchOnCandidates,
+  resolveScratchEnvironmentCandidates,
+} from "@t3tools/client-runtime/state/new-thread-project";
+import {
   executeAtomQuery,
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type LinkedPrompt,
@@ -43,6 +47,7 @@ import { defaultEnvironmentIdAtom } from "../../state/preferences";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import {
   createNewTaskDraft,
@@ -55,7 +60,6 @@ import { applyLinkedPromptToThreadDraft, showPromptLinkNotice } from "./prompt-l
 import {
   latestThreadEnvironmentIds,
   promptLinkNotice,
-  promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
   withoutPromptLinkParams,
@@ -300,39 +304,38 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 async function openScratchDraft(request: LinkedDraftRequest) {
   const m = await getMessages();
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-  const defaultEnvironmentId = appAtomRegistry.get(defaultEnvironmentIdAtom);
-  const environmentId = promptLinkScratchEnvironmentId(
-    [
-      ...(defaultEnvironmentId === null ? [] : [defaultEnvironmentId]),
-      ...latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
-    ],
-    appAtomRegistry
-      .get(workspaceConnections.environmentsAtom)
-      .filter(
-        (environment) =>
-          availableScratchWorkspaceRoot(
-            environment.connectionState,
-            serverConfigs.get(environment.environmentId),
-          ) !== null,
-      )
-      .map((environment) => environment.environmentId),
-  );
-  if (environmentId === null) {
+  const candidates = resolveScratchEnvironmentCandidates({
+    environments: appAtomRegistry.get(workspaceConnections.environmentsAtom).map((environment) => {
+      const config = serverConfigs.get(environment.environmentId);
+      return {
+        environmentId: environment.environmentId,
+        connected: availableScratchWorkspaceRoot(environment.connectionState, config) !== null,
+        canOperate: readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope),
+        config,
+      };
+    }),
+    defaultEnvironmentId: appAtomRegistry.get(defaultEnvironmentIdAtom),
+    fallbackEnvironmentIds: latestThreadEnvironmentIds(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+    ),
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    fallbackPolicy: "any",
+  });
+  if (candidates.length === 0) {
     Dialog.alert(
       m(msg("Could not start without a project")),
       m(msg("No connected environment offers threads without a project.")),
     );
     return;
   }
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    projectEnvironment.openScratch,
-    { environmentId, input: {} },
-    { reportFailure: false },
-  );
-  if (result._tag === "Failure") {
-    if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
+  const outcome = await openScratchOnCandidates({
+    candidates,
+    registry: appAtomRegistry,
+    openScratch: projectEnvironment.openScratch,
+  });
+  if (!outcome.ok) {
+    if (outcome.result !== null && !isAtomCommandInterrupted(outcome.result)) {
+      const error = squashAtomCommandFailure(outcome.result);
       Dialog.alert(
         m(msg("Could not start without a project")),
         error instanceof Error
@@ -342,7 +345,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     }
     return;
   }
-  await openProjectDraft(result.value, { ...request, pullRequest: null });
+  await openProjectDraft(outcome.project, { ...request, pullRequest: null });
 }
 
 function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftRequest, m: M) {

@@ -10,9 +10,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
-  ensureNewThreadProject,
+  openNewThreadProject,
+  openScratchOnCandidates,
   projectHasReadyProvider,
   resolveNewThreadProject,
+  resolveScratchEnvironmentCandidates,
   selectNewChatEnvironment,
 } from "./newThreadProject.ts";
 import {
@@ -373,7 +375,7 @@ describe("buildProjectGroups", () => {
     expect(opensOn({ ...checked, models: [model], modelsRetained: true })).toBe("local");
   });
 
-  it("opens the scratch project the default machine lacks, only when an implicit start needs it", async () => {
+  it("opens the scratch project the default machine lacks, respecting filters and per-project overrides", async () => {
     const remoteId = EnvironmentId.make("remote");
     const local = makeProject("local", "/home/scratch", { isScratch: true });
     const created = makeProject("created", "/srv/scratch", {
@@ -395,20 +397,45 @@ describe("buildProjectGroups", () => {
     };
     const opened: EnvironmentId[] = [];
     const start = (
-      resolved: EnvironmentProject,
+      project: EnvironmentProject,
       {
+        projects = [project],
         connected = true,
         fails = false,
         defaultEnvironmentId = remoteId as EnvironmentId | null,
+        isEnvironmentAllowed,
+        remoteSettings,
+      }: {
+        projects?: ReadonlyArray<EnvironmentProject>;
+        connected?: boolean;
+        fails?: boolean;
+        defaultEnvironmentId?: EnvironmentId | null;
+        isEnvironmentAllowed?: (id: EnvironmentId) => boolean;
+        remoteSettings?: Parameters<typeof projectHasReadyProvider>[1] extends infer C
+          ? C extends { readonly settings?: infer S }
+            ? S
+            : never
+          : never;
       } = {},
     ) =>
-      ensureNewThreadProject({
-        resolved,
+      openNewThreadProject({
+        project,
+        projects,
+        settings: settings("repository"),
         defaultEnvironmentId,
+        isEnvironmentAllowed,
         configs: new Map([
-          [remoteId, { scratchWorkspaceRoot: "/srv/scratch", providers: [provider] }],
+          [environmentId, { scratchWorkspaceRoot: "/home/scratch", providers: [provider] }],
+          [
+            remoteId,
+            {
+              scratchWorkspaceRoot: "/srv/scratch",
+              providers: [provider],
+              settings: remoteSettings,
+            },
+          ],
         ]),
-        canStartThreads: () => connected,
+        canStartThreads: (id) => (id === remoteId ? connected : true),
         registry: AtomRegistry.make(),
         openScratch: {
           label: "open-scratch",
@@ -425,10 +452,255 @@ describe("buildProjectGroups", () => {
     expect(opened).toEqual([remoteId, remoteId]);
     expect(await start(local, { connected: false })).toBe(local);
     expect(await start(local, { defaultEnvironmentId: null })).toBe(local);
+    expect(await start(local, { isEnvironmentAllowed: (id) => id !== remoteId })).toBe(local);
+    // An existing scratch folder whose project overrides disable every provider must stay rejected.
+    expect(
+      await start(local, {
+        projects: [local, created],
+        remoteSettings: {
+          providerInstances: {
+            [provider.instanceId]: { driver: provider.driver, enabled: true },
+          },
+          projectSettingsOverrides: {
+            [created.id]: {
+              providerInstances: {
+                [provider.instanceId]: { enabled: false },
+              },
+            },
+          },
+        },
+      }),
+    ).toBe(local);
     expect(await start(created)).toBe(created);
     const checkout = makeProject("checkout", "/work/demo");
-    expect(await start(checkout)).toBe(checkout);
+    const remoteCheckout = makeProject("remote-checkout", "/srv/demo", {
+      environmentId: remoteId,
+      repositoryIdentity,
+    });
+    expect(
+      await start(checkout, {
+        projects: [checkout, remoteCheckout],
+        isEnvironmentAllowed: (id) => id !== remoteId,
+      }),
+    ).toBe(checkout);
     expect(opened).toHaveLength(2);
+  });
+
+  it("orders eligible scratch environments and falls back when folder creation fails", async () => {
+    const localId = EnvironmentId.make("local");
+    const remoteId = EnvironmentId.make("remote");
+    const readyProvider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-04-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const disabledProvider: ServerProvider = { ...readyProvider, enabled: false };
+    const localScratch = makeProject("local-scratch", "/local/scratch", {
+      environmentId: localId,
+      isScratch: true,
+    });
+    const remoteScratch = makeProject("remote-scratch", "/srv/scratch", {
+      environmentId: remoteId,
+      isScratch: true,
+    });
+
+    // Skips read-only or providerless default machines in favor of writable fallbacks.
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: false,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [localId],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([localId]);
+
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [disabledProvider] },
+          },
+        ],
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [localId],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([localId]);
+
+    // Eligible default leads with fallback behind it; explicit machine wins alone.
+    const candidates = resolveScratchEnvironmentCandidates({
+      environments: [
+        {
+          environmentId: localId,
+          connected: true,
+          canOperate: true,
+          config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+        },
+        {
+          environmentId: remoteId,
+          connected: true,
+          canOperate: true,
+          config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+        },
+      ],
+      defaultEnvironmentId: remoteId,
+      fallbackEnvironmentIds: [localId],
+      fallbackPolicy: "sole",
+    });
+    expect(candidates).toEqual([remoteId, localId]);
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        explicitEnvironmentId: localId,
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [remoteId],
+      }),
+    ).toEqual([localId]);
+
+    // Falls back to local when creating the scratch folder on remote fails.
+    const tried: EnvironmentId[] = [];
+    const outcome = await openScratchOnCandidates({
+      candidates,
+      registry: AtomRegistry.make(),
+      openScratch: {
+        label: "open-scratch",
+        run: (_registry, input) =>
+          Effect.suspend(() => {
+            tried.push(input.environmentId);
+            return input.environmentId === remoteId
+              ? Effect.fail("disk-full")
+              : Effect.succeed(localScratch);
+          }),
+      },
+    });
+    expect(tried).toEqual([remoteId, localId]);
+    expect(outcome).toEqual({ ok: true, project: localScratch });
+
+    // An unavailable explicit machine never silently falls through to another machine.
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: false,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        explicitEnvironmentId: localId,
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [remoteId],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([]);
+
+    // A rejected default machine that is also in fallbacks does not outrank a ready machine,
+    // whether it has no providers or disables providers only on its scratch project.
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: localId,
+        fallbackEnvironmentIds: [localId],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([remoteId]);
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: {
+              scratchWorkspaceRoot: "/srv/scratch",
+              providers: [readyProvider],
+              settings: {
+                providerInstances: {},
+                projectSettingsOverrides: {
+                  [remoteScratch.id]: {
+                    providerInstances: {
+                      [readyProvider.instanceId]: { enabled: false },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [remoteId],
+        projects: [remoteScratch],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([localId]);
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

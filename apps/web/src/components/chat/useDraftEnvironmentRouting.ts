@@ -264,7 +264,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             environmentSelection:
               !shouldBalance && latestDraft.environmentSelection === "manual"
                 ? "manual"
-                : (originalDraft.environmentSelection ?? "auto"),
+                : originalDraft.environmentSelection === undefined &&
+                    (latestDraft.environmentSelection === "default" ||
+                      latestDraft.environmentSelection === "auto")
+                  ? latestDraft.environmentSelection
+                  : (originalDraft.environmentSelection ?? "default"),
             // A fresh draft lacks this key; any store update writes it as null.
             loadBalancedEnvironmentId: originalDraft.loadBalancedEnvironmentId ?? null,
           }));
@@ -300,7 +304,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           flushSync(() =>
             setDraftThreadContext(draftId, {
               branch,
-              environmentSelection: originalDraft.environmentSelection ?? "auto",
+              environmentSelection: originalDraft.environmentSelection ?? "default",
             }),
           );
         }

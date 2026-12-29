@@ -1,19 +1,46 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } = vi.hoisted(() => ({
+const {
+  enqueueNewChat,
+  moveDraftAttachments,
+  openNewThreadProject,
+  readDraftAttachments,
+  resolveNewChatSeed,
+  restoreDraftAttachments,
+  saved,
+} = vi.hoisted(() => ({
   saved: {
     config: null as object | null,
     preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
+    attachmentsByKey: new Map<string, Array<typeof photo>>(),
   },
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
-  moveDraftAttachments: vi.fn(),
+  moveDraftAttachments: vi.fn((fromKey: string, toKey: string) => {
+    const existing = saved.attachmentsByKey.get(fromKey);
+    if (existing) {
+      saved.attachmentsByKey.delete(fromKey);
+      saved.attachmentsByKey.set(toKey, existing);
+    }
+  }),
+  readDraftAttachments: vi.fn((key: string) => saved.attachmentsByKey.get(key) ?? []),
   restoreDraftAttachments: vi.fn(),
+  resolveNewChatSeed: vi.fn(
+    (seed: {
+      readonly environmentId: EnvironmentId | null;
+      readonly projectId: ProjectId | null;
+    }) => ({
+      ...seed,
+      pendingScratchProject: null as object | null,
+    }),
+  ),
+  openNewThreadProject: vi.fn(async (project: object) => project),
 }));
 
 const photo = {
@@ -62,14 +89,17 @@ vi.mock("../platform/native.ts", () => ({
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
   moveDraftAttachments,
-  readDraftAttachments: () => [],
+  readDraftAttachments,
   restoreDraftAttachments,
 }));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
-vi.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
+vi.mock("./newThreadProject.ts", () => ({
+  resolveNewChatSeed,
+  openNewThreadProject,
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => saved.preferences,
   savePreferences: async (patch: object) => {
@@ -85,19 +115,37 @@ vi.mock("./threadOutbox.ts", () => ({
   startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
   threadPendingMessageAtom: (key: string) => (key === "env:queued" ? queued : Atom.make(null)),
 }));
+const settingsByKey = new Map<string, ReturnType<typeof Atom.make<object>>>();
+const settingsAtomFor = (key: string) => {
+  let atom = settingsByKey.get(key);
+  if (!atom) {
+    atom = Atom.make<object>({}).pipe(Atom.keepAlive);
+    settingsByKey.set(key, atom);
+  }
+  return atom;
+};
+
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
   },
-  composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
+  composerSettingsAtom: ({
+    environmentId,
+    threadId,
+  }: {
+    readonly environmentId: string;
+    readonly threadId: string;
+  }) =>
     threadId === "unsent"
       ? unsentSettings
       : threadId === "unpicked"
         ? Atom.make({})
         : threadId === "picked"
           ? Atom.make({ modelSelection: lastUsed })
-          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+          : threadId === "migrated"
+            ? settingsAtomFor(`${environmentId}:${threadId}`)
+            : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
@@ -106,12 +154,14 @@ vi.mock("./threads.ts", () => ({
 
 import * as drafts from "./composerDrafts.ts";
 import {
+  beginNewChat,
   beginNewChatFromPullRequest,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
   resetNewChat,
+  retargetNewChatDraft,
   selectNewChatProject,
   restoreUnsentNewChats,
   sendNewChat,
@@ -122,7 +172,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const lastUsed = {
-  instanceId: "claudeAgent",
+  instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "fable",
   options: [{ id: "effort", value: "max" }],
 };
@@ -302,4 +352,144 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("preserves permission mode, compatible model, and deferred unsent drafts when retargeting machines", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const envC = EnvironmentId.make("env-c");
+  const projA = ProjectId.make("proj-a");
+  const projC = ProjectId.make("proj-c");
+  const threadId = ThreadId.make("migrated");
+  saved.config = {
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [
+          { slug: "fable", name: "Fable", isCustom: false, isDefault: true, capabilities: null },
+        ],
+      },
+    ],
+  };
+  const draft = {
+    threadId,
+    environmentId: envA,
+    projectId: projA,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  appAtomRegistry.set(settingsAtomFor(`${envA}:${threadId}`), {
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
+  drafts.setComposerDraftText(`${envA}:${threadId}`, "Keep approval required");
+  saved.attachmentsByKey.set(`${envA}:${threadId}`, [photo]);
+  drafts.setNewChatTarget(draft, {
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+    attachments: [photo],
+  });
+
+  // Switching to a machine with no matching project keeps content & saved destination intact.
+  updateNewChat({
+    explicitEnvironmentId: envB,
+    environmentId: envB,
+    projectId: null,
+    contentEnvironmentId: envA,
+  });
+  expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat?.projectId).toBe(projA);
+  expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChatPicks?.attachments).toEqual([
+    photo,
+  ]);
+
+  // Choosing a project via selectNewChatProject (e.g. Add project) also migrates deferred content.
+  selectNewChatProject(envC, projC);
+  expect(appAtomRegistry.get(settingsAtomFor(`${envC}:${threadId}`))).toEqual({
+    modelSelection: lastUsed,
+    runtimeMode: "approval-required",
+  });
+  expect(appAtomRegistry.get(settingsAtomFor(`${envA}:${threadId}`))).toEqual({});
+  expect(drafts.readComposerDraft(`${envC}:${threadId}`)).toMatchObject({
+    text: "Keep approval required",
+    newChat: { environmentId: envC, projectId: projC },
+    newChatPicks: {
+      modelSelection: lastUsed,
+      runtimeMode: "approval-required",
+      attachments: [photo],
+    },
+  });
+  expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat).toBeUndefined();
+  expect(appAtomRegistry.get(newChatDraftAtom)?.contentEnvironmentId).toBeUndefined();
+
+  // Retargeting to an environment whose config is unavailable drops unverified modelSelection.
+  saved.config = null;
+  retargetNewChatDraft({
+    draft: appAtomRegistry.get(newChatDraftAtom)!,
+    toEnvironmentId: envB,
+    toProjectId: ProjectId.make("proj-b"),
+  });
+  expect(appAtomRegistry.get(settingsAtomFor(`${envB}:${threadId}`))).toEqual({
+    runtimeMode: "approval-required",
+  });
+});
+
+it("opens a missing default-machine scratch folder when beginNewChat reuses a previous scratch draft", async () => {
+  const localId = EnvironmentId.make("local");
+  const defaultId = EnvironmentId.make("remote");
+  const localScratch = {
+    environmentId: localId,
+    id: ProjectId.make("scratch-local"),
+    title: "No project",
+    workspaceRoot: "/local/scratch",
+    isScratch: true,
+    scripts: [],
+  };
+  const remoteScratch = {
+    environmentId: defaultId,
+    id: ProjectId.make("scratch-remote"),
+    title: "No project",
+    workspaceRoot: "/remote/scratch",
+    isScratch: true,
+    scripts: [],
+  };
+  saved.preferences = { useLastProjectForNewThreads: true, lastThreadProject: null };
+  resolveNewChatSeed.mockReturnValueOnce({
+    environmentId: localId,
+    projectId: localScratch.id,
+    pendingScratchProject: localScratch,
+  });
+  openNewThreadProject.mockResolvedValueOnce(remoteScratch);
+
+  beginNewChat();
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+    environmentId: localId,
+    projectId: localScratch.id,
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(openNewThreadProject).toHaveBeenCalledWith(localScratch);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+    environmentId: defaultId,
+    projectId: remoteScratch.id,
+  });
+
+  // Immediate selectNewChatProject overrides the pending open without invoking openNewThreadProject.
+  openNewThreadProject.mockClear();
+  resolveNewChatSeed.mockReturnValueOnce({
+    environmentId: localId,
+    projectId: localScratch.id,
+    pendingScratchProject: localScratch,
+  });
+  beginNewChat();
+  selectNewChatProject(localId, ProjectId.make("chosen"));
+  await Promise.resolve();
+  expect(openNewThreadProject).not.toHaveBeenCalled();
 });

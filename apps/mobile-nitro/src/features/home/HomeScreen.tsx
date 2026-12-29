@@ -1385,12 +1385,15 @@ function ChatsContent() {
   }, []);
   const startNewThreadInProject = useCallback(
     async (picked: HomeProjectScope["representative"]) => {
-      const project = await openNewThreadProject(picked);
+      const project = await openNewThreadProject(
+        picked,
+        environmentFilter !== "all" ? { allowedEnvironmentId: environmentFilter } : undefined,
+      );
       beginNewChat();
       selectNewChatProject(project.environmentId, project.id);
       openNewChatWithDraft();
     },
-    [],
+    [environmentFilter],
   );
   const olderSettledState = olderSettledShelf.loading
     ? "loading"

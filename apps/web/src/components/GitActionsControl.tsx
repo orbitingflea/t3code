@@ -2318,7 +2318,7 @@ export default function ThreadGitActionsControl({
       branch,
       environmentSelection: manualSelection
         ? "manual"
-        : (draft.environmentSelection ?? (draft.branch ? "manual" : "auto")),
+        : (draft.environmentSelection ?? (draft.branch ? "manual" : "default")),
     });
   };
   const persistLiveThreadBranch = useEffectEvent((branch: string | null) => {

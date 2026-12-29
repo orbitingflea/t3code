@@ -17,6 +17,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { openScratchOnCandidates } from "@t3tools/client-runtime/state/new-thread-project";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
@@ -37,10 +38,10 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import type { WorkspaceState } from "../../state/workspaceModel";
@@ -239,9 +240,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
-  const openScratch = useAtomCommand(projectEnvironment.openScratch, {
-    reportFailure: false,
-  });
   const defaultEnvironmentId = useAtomValue(defaultEnvironmentIdAtom);
   const writable = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
   const scratchOption =
@@ -250,7 +248,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           environments: connectedEnvironments,
           writable,
           serverConfigs,
-          defaultEnvironmentId: pickedEnvironmentId ?? defaultEnvironmentId,
+          explicitEnvironmentId: pickedEnvironmentId,
+          defaultEnvironmentId,
+          projects,
           selectedEnvironmentId,
         })
       : null;
@@ -324,15 +324,19 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   async function startScratch(): Promise<void> {
     if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
-    const environmentId = scratchOption.environmentId;
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await openScratch({ environmentId, input: {} });
+    const outcome = await openScratchOnCandidates({
+      candidates: scratchOption.candidates,
+      registry: appAtomRegistry,
+      openScratch: projectEnvironment.openScratch,
+      signal: request.signal,
+    });
     if (request.signal.aborted) return;
-    if (result._tag === "Failure") {
+    if (!outcome.ok) {
       pendingScratchRef.current = null;
-      if (!isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
+      if (outcome.result !== null && !isAtomCommandInterrupted(outcome.result)) {
+        const error = squashAtomCommandFailure(outcome.result);
         Dialog.alert(
           gt`Could not start without a project`,
           errorDisplayMessage(error, m) ??
@@ -341,7 +345,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       }
       return;
     }
-    await selectProject(result.value, request.signal);
+    await selectProject(outcome.project, request.signal);
     if (pendingScratchRef.current === request) pendingScratchRef.current = null;
   }
 

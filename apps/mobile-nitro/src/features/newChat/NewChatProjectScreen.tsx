@@ -5,6 +5,7 @@ import {
   type HomeProjectScope,
   sortHomeProjectScopes,
 } from "@t3tools/client-runtime/state/home-project-scopes";
+import { openScratchOnCandidates } from "@t3tools/client-runtime/state/new-thread-project";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
@@ -13,7 +14,6 @@ import {
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
-  runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -26,15 +26,11 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { type NewChatDraft, newChatDraftAtom, retargetNewChatDraft } from "../../state/newChat.ts";
 import {
-  moveNewChatContent,
-  type NewChatDraft,
-  newChatDraftAtom,
-  updateNewChat,
-} from "../../state/newChat.ts";
-import {
-  defaultScratchEnvironmentAtom,
   readNewThreadProject,
+  scratchEnvironmentSnapshotAtom,
+  selectNitroScratchCandidates,
 } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -193,11 +189,14 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );
 
-  const defaultScratchEnvironmentId = useAtomValue(defaultScratchEnvironmentAtom);
-  const opensOnDefault =
-    defaultScratchEnvironmentId !== null && props.draft.explicitEnvironmentId === undefined;
-  const scratchEnvironmentId = opensOnDefault ? defaultScratchEnvironmentId : environmentId;
-  const scratchReady = opensOnDefault || context.scratchReady;
+  const scratchSnapshot = useAtomValue(scratchEnvironmentSnapshotAtom);
+  const scratchCandidates = selectNitroScratchCandidates(scratchSnapshot, {
+    explicitEnvironmentId: props.draft.explicitEnvironmentId ?? null,
+    fallbackEnvironmentIds: [environmentId],
+    fallbackPolicy: "any",
+  });
+  const scratchReady = scratchCandidates.length > 0;
+  const scratchOffered = scratchReady || context.scratchOffered;
 
   const addProject = () => {
     dismissKeyboard();
@@ -208,18 +207,17 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-    moveNewChatContent(props.draft.threadId, environmentId, project.environmentId);
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      baseBranch: null,
-      repositories: null,
+    retargetNewChatDraft({
+      draft: props.draft,
+      fromEnvironmentId: environmentId,
+      toEnvironmentId: project.environmentId,
+      toProjectId: project.id,
+      patch: { baseBranch: null, repositories: null },
     });
     navigation.goBack();
   };
   const startScratch = async () => {
     if (
-      scratchEnvironmentId === null ||
       !scratchReady ||
       !navigation.isFocused() ||
       pendingScratchRef.current !== null ||
@@ -229,32 +227,31 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     }
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.openScratch,
-      { environmentId: scratchEnvironmentId, input: {} },
-      { reportFailure: false, signal: request.signal },
-    );
+    const outcome = await openScratchOnCandidates({
+      candidates: scratchCandidates,
+      registry: appAtomRegistry,
+      openScratch: projectEnvironment.openScratch,
+      signal: request.signal,
+    });
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
     pendingScratchRef.current = null;
     if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
+    if (!outcome.ok) {
+      if (outcome.result !== null && !isAtomCommandInterrupted(outcome.result)) {
         alert(
           mNow(msg("Could not start without a project")),
-          errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          errorDisplayMessage(squashAtomCommandFailure(outcome.result), mNow) ??
             mNow(msg("The folder for threads without a project could not be created.")),
         );
       }
       return;
     }
-    moveNewChatContent(props.draft.threadId, environmentId, result.value.environmentId);
-    updateNewChat({
-      environmentId: result.value.environmentId,
-      projectId: result.value.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
+    retargetNewChatDraft({
+      draft: props.draft,
+      fromEnvironmentId: environmentId,
+      toEnvironmentId: outcome.project.environmentId,
+      toProjectId: outcome.project.id,
+      patch: { workspaceMode: "local", baseBranch: null, repositories: null },
     });
     navigation.goBack();
   };
@@ -274,7 +271,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
             })}
       />
       <ScrollPage gap={12} paddingTop={8} paddingBottom={36} paddingHorizontal={20}>
-        {(opensOnDefault || context.scratchOffered) && listed.length > 0 ? (
+        {scratchOffered && listed.length > 0 ? (
           <GroupedSection key="scratch">
             <PickerRow
               leading={<Icon name="text.bubble" size={18} color={theme.iconMuted} />}
@@ -303,7 +300,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
             {connected.size === 0 ? null : (
               <Button label={m(msg("Add new project"))} tone="primary" onPress={addProject} />
             )}
-            {context.scratchReady ? (
+            {scratchReady ? (
               <Button
                 label={m(msg("Start without a project"))}
                 tone="secondary"
