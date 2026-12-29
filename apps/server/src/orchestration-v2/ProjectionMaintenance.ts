@@ -673,7 +673,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // First, so the head never borrows a prompt from an anchor already deleted below.
         yield* sql`
           UPDATE orchestration_events
-          SET event_type = ${transcriptHead.heldType}, payload_json = ${tombstone}, metadata_json = '{}'
+          SET event_type = ${transcriptHead.heldType(threadId)}, payload_json = ${tombstone}, metadata_json = '{}'
           WHERE sequence IN ${transcriptHead.heldSequences(threadId)}
             AND application_event_version = 2
             AND event_type NOT IN ('thread.created', 'thread.deleted')
@@ -705,7 +705,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND NOT (
                 event_type = 'run.updated' AND ${isRunning}
               )
-              AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
+              AND NOT (
+                sequence IN ${transcriptHead.heldSequences(threadId)}
+                AND ${transcriptHead.isEmptied}
+              )
             -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
             ORDER BY sequence DESC
             LIMIT ${PURGE_BATCH_SIZE}
@@ -782,7 +785,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               UPDATE orchestration_events
-              SET event_type = ${transcriptHead.heldType}, payload_json = ${tombstone}, metadata_json = '{}'
+              SET event_type = ${transcriptHead.heldType(threadId)}, payload_json = ${tombstone}, metadata_json = '{}'
               WHERE sequence IN ${transcriptHead.heldSequences(threadId)}
                 AND application_event_version = 2
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
@@ -803,7 +806,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND NOT (
                   event_type = 'run.updated' AND ${isRunning}
                 )
-                AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
+                AND NOT (
+                sequence IN ${transcriptHead.heldSequences(threadId)}
+                AND ${transcriptHead.isEmptied}
+              )
             `;
             purged += yield* readChanges();
             yield* sql`

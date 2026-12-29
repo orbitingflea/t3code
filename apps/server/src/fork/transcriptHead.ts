@@ -23,9 +23,29 @@ export const makeTranscriptHead = (sql: SqlClient.SqlClient, purgedTitle: string
     SELECT sequence FROM ${sequenceOf(sql`'thread'`, sql`${threadId}`)}
   )`;
 
-  /** The type a held row takes with the tombstone payload, so it stays on its side of the filter. */
-  const heldType = sql`CASE WHEN ${isTranscriptEvent}
-    THEN 'thread.metadata-updated' ELSE 'thread.deleted' END`;
+  /** The type a held row takes with the tombstone payload, keeping a deletion event for replay. */
+  const heldType = (threadId: string) => sql`CASE
+    WHEN ${isTranscriptEvent} AND EXISTS (
+      SELECT 1 FROM orchestration_events AS deletion
+      WHERE deletion.application_event_version = 2
+        AND deletion.aggregate_kind = 'thread'
+        AND deletion.stream_id = ${threadId}
+        AND (
+          deletion.event_type = 'thread.deleted'
+          OR (
+            deletion.event_type = 'provider-session.detached'
+            AND deletion.sequence = (
+              SELECT MAX(sequence) FROM orchestration_events
+              WHERE application_event_version = 2
+                AND aggregate_kind = 'thread'
+                AND stream_id = ${threadId}
+            )
+          )
+        )
+    )
+      THEN 'thread.metadata-updated'
+    ELSE 'thread.deleted'
+  END`;
 
   /** Matches a transcript head that holds only the tombstone. */
   const isEmptied = sql`(

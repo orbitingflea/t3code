@@ -232,6 +232,7 @@ describe("browser API CORS", () => {
           "/api/environment",
           HttpServerResponse.empty({ headers: { vary: "Accept-Encoding" } }),
         );
+        yield* router.add("OPTIONS", "/port/3000/api", HttpServerResponse.empty({ status: 200 }));
       }),
     );
     const layerDevConfig = Layer.effect(
@@ -278,6 +279,35 @@ describe("browser API CORS", () => {
         }),
       );
       expect(disallowed.headers.get("access-control-allow-origin")).toBeNull();
+
+      const proxiedAllowedOptions = await handler(
+        new Request("https://dev.example/port/3000/api", {
+          method: "OPTIONS",
+          headers: {
+            origin: "http://127.0.0.1:5733",
+            authorization: "Bearer test-token",
+          },
+        }),
+      );
+      expect(proxiedAllowedOptions.status).toBe(200);
+      expect(proxiedAllowedOptions.headers.get("access-control-allow-origin")).toBe(
+        "http://127.0.0.1:5733",
+      );
+      expect(proxiedAllowedOptions.headers.get("access-control-allow-credentials")).toBe("true");
+      expect(proxiedAllowedOptions.headers.get("vary")).toBe("Origin");
+
+      const proxiedDisallowedOptions = await handler(
+        new Request("https://dev.example/port/3000/api", {
+          method: "OPTIONS",
+          headers: {
+            origin: "https://evil.example",
+            authorization: "Bearer test-token",
+          },
+        }),
+      );
+      expect(proxiedDisallowedOptions.status).toBe(200);
+      expect(proxiedDisallowedOptions.headers.get("access-control-allow-origin")).toBeNull();
+      expect(proxiedDisallowedOptions.headers.get("vary")).toBe("Origin");
     } finally {
       await dispose();
     }

@@ -174,10 +174,22 @@ const isPatrolRun = (sql: SqlClient.SqlClient, runId: string) => sql`EXISTS (
             ON delegated.child_thread_id = child.thread_id AND delegated.completed_at IS NULL
         )
         SELECT 1 FROM origin
-        JOIN orchestration_v2_projection_runs AS patrol_run ON patrol_run.run_id = origin.run_id
         JOIN orchestration_v2_projection_messages AS prompt
-          ON prompt.message_id = CASE WHEN json_valid(patrol_run.payload_json)
-            THEN json_extract(patrol_run.payload_json, '$.userMessageId') END
+          ON prompt.message_id = COALESCE(
+            (
+              SELECT first_prompt.message_id
+              FROM orchestration_v2_projection_messages AS first_prompt
+              WHERE first_prompt.run_id = origin.run_id AND first_prompt.role = 'user'
+              ORDER BY first_prompt.created_at ASC, first_prompt.rowid ASC
+              LIMIT 1
+            ),
+            (
+              SELECT CASE WHEN json_valid(patrol_run.payload_json)
+                THEN json_extract(patrol_run.payload_json, '$.userMessageId') END
+              FROM orchestration_v2_projection_runs AS patrol_run
+              WHERE patrol_run.run_id = origin.run_id
+            )
+          )
         JOIN scheduled_tasks AS patrol
           ON patrol.task_id = CASE WHEN json_valid(prompt.payload_json)
             THEN json_extract(prompt.payload_json, '$.scheduledTaskId') END

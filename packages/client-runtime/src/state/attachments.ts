@@ -10,9 +10,11 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -148,6 +150,32 @@ export type AttachmentUploadCycleResult =
       readonly error: unknown;
     };
 
+export const ATTACHMENT_UPLOAD_MINT_TIMEOUT = Duration.seconds(30);
+export const ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS = 60_000;
+
+export const attachmentUploadTimedOutError = () =>
+  new ConnectionTransientError({
+    reason: "transport",
+    ...translatableDetail(msg("Upload timed out")),
+  });
+
+function observeLateMint<E, RE>(
+  mint: Fiber.Fiber<AttachmentCreateUploadUrlResult, E>,
+  registry: AtomRegistry.AtomRegistry,
+  remove: AttachmentRemoveCommand<RE>,
+  environmentId: EnvironmentId,
+): void {
+  mint.addObserver((minted) => {
+    if (Exit.isFailure(minted)) return;
+    deletePendingAttachmentUpload({
+      registry,
+      remove,
+      environmentId,
+      attachmentId: minted.value.attachmentId,
+    });
+  });
+}
+
 /**
  * Mints an upload slot and sends the bytes. A failure keeps the minted id in the result so the
  * caller decides between retry and release. Interrupting the cycle ends it at once: a transfer
@@ -162,14 +190,26 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
   readonly resolveUploadUrl: (relativeUrl: string) => string | null;
   /** Sends the bytes; interrupting it aborts the transfer. */
   readonly transport: (url: string) => Effect.Effect<void, TE>;
+  readonly mintTimeout?: Duration.Input;
 }): Effect.Effect<AttachmentUploadCycleResult> {
+  const { registry, remove, environmentId, mintTimeout = ATTACHMENT_UPLOAD_MINT_TIMEOUT } = input;
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const mint = yield* input.createUploadUrl
-        .run(input.registry, { environmentId: input.environmentId, input: input.upload })
+        .run(registry, { environmentId, input: input.upload })
         .pipe(Effect.forkDetach({ startImmediately: true }));
       const cycle = Effect.gen(function* (): Effect.fn.Return<AttachmentUploadCycleResult> {
-        const minted = yield* Fiber.await(mint);
+        const awaited = yield* Fiber.await(mint).pipe(Effect.timeoutOption(mintTimeout));
+        if (Option.isNone(awaited)) {
+          observeLateMint(mint, registry, remove, environmentId);
+          return {
+            status: "failed",
+            step: "mint",
+            attachmentId: null,
+            error: attachmentUploadTimedOutError(),
+          };
+        }
+        const minted = awaited.value;
         if (Exit.isFailure(minted)) {
           return {
             status: "failed",
@@ -197,17 +237,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
       });
       return yield* restore(cycle).pipe(
         Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            mint.addObserver((minted) => {
-              if (Exit.isFailure(minted)) return;
-              deletePendingAttachmentUpload({
-                registry: input.registry,
-                remove: input.remove,
-                environmentId: input.environmentId,
-                attachmentId: minted.value.attachmentId,
-              });
-            });
-          }),
+          Effect.sync(() => observeLateMint(mint, registry, remove, environmentId)),
         ),
       );
     }),

@@ -667,9 +667,38 @@ export const layerBrowserApiCors = Layer.unwrap(
       exposedHeaders: browserApiCorsExposedHeaders,
       maxAge: 600,
     });
-    const devCors = devOrigin
+    const devAllowedOrigins = devOrigin
+      ? new Set([devOrigin, ...DESKTOP_RENDERER_ORIGINS, ...config.devAllowedOrigins])
+      : undefined;
+    const exposedHeaders = browserApiCorsExposedHeaders.join(",");
+    const applyCorsResponseHeaders = (
+      request: HttpServerRequest.HttpServerRequest,
+      response: HttpServerResponse.HttpServerResponse,
+    ): HttpServerResponse.HttpServerResponse => {
+      const origin = request.headers.origin;
+      if (
+        devAllowedOrigins !== undefined &&
+        origin !== undefined &&
+        !EXTENSION_ORIGIN.test(origin)
+      ) {
+        const headers: Record<string, string> = {
+          "access-control-allow-credentials": "true",
+          "access-control-expose-headers": exposedHeaders,
+        };
+        if (devAllowedOrigins.has(origin)) {
+          headers["access-control-allow-origin"] = origin;
+        }
+        return withVaryOrigin(HttpServerResponse.setHeaders(response, headers));
+      }
+      const next = HttpServerResponse.setHeaders(response, {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": exposedHeaders,
+      });
+      return devAllowedOrigins !== undefined ? withVaryOrigin(next) : next;
+    };
+    const devCors = devAllowedOrigins
       ? HttpMiddleware.cors({
-          allowedOrigins: [devOrigin, ...DESKTOP_RENDERER_ORIGINS, ...config.devAllowedOrigins],
+          allowedOrigins: [...devAllowedOrigins],
           credentials: true,
           allowedMethods: browserApiCorsAllowedMethods,
           allowedHeaders: browserApiCorsAllowedHeaders,
@@ -685,7 +714,9 @@ export const layerBrowserApiCors = Layer.unwrap(
           const path = request.url.split("?", 1)[0];
           if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
           if (request.method === "OPTIONS" && shouldProxyOptions(path ?? "", request.headers)) {
-            return httpEffect;
+            return HttpEffect.appendPreResponseHandler((req, response) =>
+              Effect.succeed(applyCorsResponseHeaders(req, response)),
+            ).pipe(Effect.andThen(httpEffect));
           }
           if (!withDevCors) return withWildcardCors;
           // The browser extension authenticates with DPoP, never cookies, so it gets the

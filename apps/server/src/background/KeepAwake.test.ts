@@ -327,6 +327,16 @@ it.effect(
     ) VALUES ('run-2', 'thread-2', 1, 'claudeAgent', 'running', ${at}, '{}')`;
       yield* expectHeldBySchedule;
 
+      // A steering restart replaces userMessageId with the steering message while keeping the original prompt.
+      const steeredAt = "2026-09-01T00:01:00.000Z";
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
+    ) VALUES ('message-steer', 'thread-1', 'run-1', 'user', 0, ${steeredAt}, ${steeredAt}, '{}')`;
+      yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = ${JSON.stringify({ userMessageId: "message-steer" })}
+      WHERE run_id = 'run-1'`;
+      yield* expectHeldBySchedule;
+
       yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
       provider_thread_id, thread_id, provider, status, updated_at, payload_json
@@ -342,6 +352,20 @@ it.effect(
     ) VALUES ('agent', 'thread-1', 'run-1', 'parent', 'claudeAgent', 'provider_native',
       'running', ${at}, '{}')`;
       yield* expectHeldBySchedule;
+
+      // An ordinary run steered by a patrol message still keeps the machine awake.
+      yield* sql`DELETE FROM orchestration_v2_projection_subagents`;
+      yield* setSchedule({ type: "interval", everyMs: 2 * hour });
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json
+    ) VALUES ('message-human', 'thread-1', 'run-human', 'user', 0, ${at}, ${at}, '{}'),
+      ('message-patrol-steer', 'thread-1', 'run-human', 'user', 0, ${steeredAt}, ${steeredAt},
+       ${JSON.stringify({ scheduledTaskId: "task-1" })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (
+      run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+    ) VALUES ('run-human', 'thread-1', 2, 'claudeAgent', 'running', ${at},
+      ${JSON.stringify({ userMessageId: "message-patrol-steer" })})`;
+      expect(yield* KeepAwake.hasActiveWork).toBe(true);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

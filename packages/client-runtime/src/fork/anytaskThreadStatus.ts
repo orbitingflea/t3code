@@ -6,9 +6,9 @@ import {
   rollupAnytaskThreadStatuses,
 } from "@t3tools/contracts/fork/anytaskDashboard";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -91,16 +91,17 @@ export function createAnytaskBoardAtoms<R, ER>(
 ) {
   const boardAtom = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:anytask-board",
-    // A server without this method answers with a defect. The subscription starts again with the
-    // server's next session, which an update replaces.
+    // A server without this method answers with an unknown-tag defect. The subscription starts
+    // again with the server's next session, while decode and transport errors keep retrying.
     subscribe: (subscribeInput: AnytaskSubscribeBoardInput) =>
       Stream.unwrap(
-        Effect.map(Deferred.make<AnytaskSnapshot>(), (unsupported) =>
+        Effect.map(Queue.unbounded<AnytaskSnapshot>(), (fallback) =>
           Stream.merge(
             subscribe(ANYTASK_WS_METHODS.subscribeBoard, subscribeInput, {
-              onDefect: () => Deferred.succeed(unsupported, UNSUPPORTED_BOARD),
+              onUnsupportedMethod: () =>
+                Queue.offer(fallback, UNSUPPORTED_BOARD).pipe(Effect.asVoid),
             }),
-            Stream.fromEffect(Deferred.await(unsupported)),
+            Stream.fromQueue(fallback),
           ),
         ),
       ),

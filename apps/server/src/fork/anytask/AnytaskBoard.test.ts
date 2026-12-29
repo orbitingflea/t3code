@@ -1,21 +1,28 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ANYTASK_WS_METHODS, type AnytaskSnapshot } from "@t3tools/contracts/fork/anytaskDashboard";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { ClientActivityClientId } from "@t3tools/contracts/background";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import { requiredScopeForRpcMethod } from "../../auth/RpcAuthorization.ts";
+import { makeForkWsRpcHandlers } from "../wsRpcHandlers.ts";
 import {
   AnytaskBoard,
   boardChanges,
@@ -146,6 +153,87 @@ describe("AnytaskBoard", () => {
       yield* TestClock.adjust("5 seconds");
       expect({ reads, sent }).toEqual({ reads: 4, sent: ["first", "second"] });
     }),
+  );
+
+  it.effect(
+    "wakes a shared board stream immediately when another subscriber refreshes after unavailable",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeRunner({ listResult: { _tag: "unavailable" } });
+        const now = yield* DateTime.now;
+        const backgroundPolicy = BackgroundPolicy.BackgroundPolicy.of({
+          reportClientActivity: () => Effect.void,
+          removeRpcClient: () => Effect.void,
+          shouldRunScopeWork: () => Effect.succeed(true),
+          shouldRunOpportunisticWork: Effect.succeed(true),
+          shouldRunHostWork: Effect.succeed(true),
+          snapshot: Effect.succeed({
+            hostPower: {
+              source: "unknown",
+              idle: "false",
+              idleSeconds: 0,
+              locked: "false",
+              suspended: false,
+              onBattery: "false",
+              lowPowerMode: "false",
+              thermalState: "nominal",
+              stale: false,
+              updatedAt: now,
+            },
+            leases: [
+              {
+                sessionId: AuthSessionId.make("session-1"),
+                rpcClientId: RpcClientId.make(1),
+                clientId: ClientActivityClientId.make("client-1"),
+                clientKind: "web",
+                visible: true,
+                focused: true,
+                recentlyInteracted: true,
+                scopes: [],
+                updatedAt: now,
+                expiresAt: DateTime.add(now, { minutes: 1 }),
+              },
+            ],
+            activeForegroundLeaseCount: 1,
+            activeScopeKeys: [],
+            shouldRunOpportunisticWork: true,
+            updatedAt: now,
+          }),
+        });
+        const handlers = yield* makeForkWsRpcHandlers.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerFromRunner(fake.runner),
+              Layer.succeed(BackgroundPolicy.BackgroundPolicy, backgroundPolicy),
+            ),
+          ),
+        );
+        const firstUpdates = yield* Queue.unbounded<AnytaskSnapshot>();
+        const secondUpdates = yield* Queue.unbounded<AnytaskSnapshot>();
+        const firstFiber = yield* handlers[ANYTASK_WS_METHODS.subscribeBoard]({}).pipe(
+          Stream.runForEach((snapshot) => Queue.offer(firstUpdates, snapshot)),
+          Effect.forkScoped,
+        );
+        expect((yield* Queue.take(firstUpdates)).status).toBe("unavailable");
+        expect(fake.runCalls.length).toBe(1);
+
+        fake.setListResult({ _tag: "ok", stdout: JSON.stringify([makeRawTask()]) });
+        // A second subscriber (such as Refresh / Check again) triggers a fresh read without waiting 30s.
+        const secondFiber = yield* handlers[ANYTASK_WS_METHODS.subscribeBoard]({}).pipe(
+          Stream.runForEach((snapshot) => Queue.offer(secondUpdates, snapshot)),
+          Effect.forkScoped,
+        );
+        expect((yield* Queue.take(firstUpdates)).status).toBe("ready");
+        let secondSnapshot = yield* Queue.take(secondUpdates);
+        if (secondSnapshot.status === "unavailable") {
+          secondSnapshot = yield* Queue.take(secondUpdates);
+        }
+        expect(secondSnapshot.status).toBe("ready");
+        expect(fake.runCalls.length).toBe(2);
+
+        yield* Fiber.interrupt(firstFiber);
+        yield* Fiber.interrupt(secondFiber);
+      }),
   );
 
   it.live("forces UTF-8 Python stdio and appends ~/.local/bin when no explicit binary is set", () =>

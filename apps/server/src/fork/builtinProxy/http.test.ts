@@ -289,11 +289,16 @@ describe("builtin proxy routes", () => {
 
         const denied = yield* request(path, { method: "OPTIONS" });
         expect(denied.status).toBe(401);
+        expect(denied.headers.get("access-control-allow-origin")).toBe("*");
         const forwarded = yield* request(path, {
           method: "OPTIONS",
           headers: { ...preflight, ...OPERATOR },
         });
         expect(forwarded.status).toBe(200);
+        expect(forwarded.headers.get("access-control-allow-origin")).toBe("*");
+        expect(forwarded.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(
+          "etag",
+        );
         expect(yield* Effect.promise(() => forwarded.json())).toMatchObject({
           method: "OPTIONS",
           url: "/submit",

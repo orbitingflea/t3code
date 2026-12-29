@@ -1,6 +1,8 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
+  ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS,
+  attachmentUploadTimedOutError,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
@@ -238,7 +240,12 @@ async function uploadFileBytes(
       });
     }
     // Native uploads to an origin that stopped accepting connections can hang without rejecting.
+    const transferController = new AbortController();
+    const forwardAbort = () => transferController.abort();
+    signal.addEventListener("abort", forwardAbort, { once: true });
+    let stalled = false;
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    let stallAbortTimer: ReturnType<typeof setTimeout> | undefined;
     const armStallCheck = () => {
       clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
@@ -246,22 +253,40 @@ async function uploadFileBytes(
         armStallCheck();
       }, UPLOAD_STALL_CHECK_MS);
     };
+    let rejectStalled: ((error: unknown) => void) | undefined;
+    const stallPromise = new Promise<never>((_resolve, reject) => {
+      rejectStalled = reject;
+    });
+    const armStallAbort = () => {
+      clearTimeout(stallAbortTimer);
+      stallAbortTimer = setTimeout(() => {
+        stalled = true;
+        onTransportFailure?.();
+        transferController.abort();
+        rejectStalled?.(attachmentUploadTimedOutError());
+      }, ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS);
+    };
     armStallCheck();
+    armStallAbort();
+    const uploadPromise = file.upload(url, {
+      httpMethod: "POST",
+      uploadType: UploadType.BINARY_CONTENT,
+      headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+      signal: transferController.signal,
+      // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+      onProgress: ({ bytesSent, totalBytes }) => {
+        armStallCheck();
+        armStallAbort();
+        const total = Number(totalBytes);
+        if (total > 0) onProgress?.(Number(bytesSent) / total);
+      },
+    });
+    uploadPromise.catch(() => {});
     let result: Awaited<ReturnType<typeof file.upload>>;
     try {
-      result = await file.upload(url, {
-        httpMethod: "POST",
-        uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-        signal,
-        // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-        onProgress: ({ bytesSent, totalBytes }) => {
-          armStallCheck();
-          const total = Number(totalBytes);
-          if (total > 0) onProgress?.(Number(bytesSent) / total);
-        },
-      });
+      result = await Promise.race([uploadPromise, stallPromise]);
     } catch (cause) {
+      if (stalled && !signal.aborted) throw attachmentUploadTimedOutError();
       if (signal.aborted || !file.exists) throw cause;
       // A file that exists but cannot be read fails the same way on every attempt.
       try {
@@ -277,6 +302,8 @@ async function uploadFileBytes(
       });
     } finally {
       clearTimeout(stallTimer);
+      clearTimeout(stallAbortTimer);
+      signal.removeEventListener("abort", forwardAbort);
     }
     if (result.status < 200 || result.status >= 300) {
       const detail = msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`;

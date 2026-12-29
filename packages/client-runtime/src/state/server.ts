@@ -80,6 +80,7 @@ import {
 import {
   currentSession,
   isRpcClientError,
+  isUnknownRequestTag,
   request,
   requestGuarded,
   requestInSession,
@@ -258,18 +259,7 @@ export function mergeIncrementalDiagnosticsBuckets<
   return merged;
 }
 
-/** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
-export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
-  return cause.reasons.some((reason) => {
-    if (!Cause.isDieReason(reason)) return false;
-    const defect = reason.defect;
-    const message =
-      typeof defect === "object" && defect !== null && "message" in defect
-        ? defect.message
-        : defect;
-    return typeof message === "string" && message.startsWith("Unknown request tag");
-  });
-}
+export { isUnknownRequestTag };
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
   if (
