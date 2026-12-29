@@ -555,14 +555,8 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
   Message extends VoiceMessage,
 >(input: VoiceTranscriptWait, messageId: MessageId, message: Message) {
   if (!needsVoiceTranscripts(message)) return { _tag: "ready" as const, message };
-  const missingIds = [
-    ...precedingVoiceMessageIds(message),
-    ...(hasMissingVoiceTranscripts(message) ? [messageId] : []),
-  ];
-  if (missingIds.length > 0) {
-    yield* Effect.forEach(new Set(missingIds), (id) => ensureStoredVoiceTranscripts(input, id), {
-      discard: true,
-    });
+  if (hasMissingVoiceTranscripts(message)) {
+    yield* ensureStoredVoiceTranscripts(input, messageId);
   }
   const settled = yield* awaitVoiceTranscripts(input, messageId, message);
   if (settled._tag !== "completed") return settled;
@@ -636,14 +630,8 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
   }
   const refreshedTextByItemId = new Map<OrchestrationV2TurnItem["id"], string>();
   for (const item of voiceItems) {
-    const missingIds = [
-      ...precedingVoiceMessageIds(item),
-      ...(hasMissingVoiceTranscripts(item) ? [item.messageId] : []),
-    ];
-    if (missingIds.length > 0) {
-      yield* Effect.forEach(new Set(missingIds), (id) => ensureStoredVoiceTranscripts(input, id), {
-        discard: true,
-      });
+    if (hasMissingVoiceTranscripts(item)) {
+      yield* ensureStoredVoiceTranscripts(input, item.messageId);
     }
     const settled = yield* awaitVoiceTranscripts(input, item.messageId, item);
     if (settled._tag === "cancelled") {
@@ -769,10 +757,7 @@ export const prepareVoiceMessageForStart = Effect.fn(
     );
   } else {
     const missingIds = new Set(
-      messages.flatMap((message) => [
-        ...precedingVoiceMessageIds(message),
-        ...(hasMissingVoiceTranscripts(message) ? [message.id] : []),
-      ]),
+      messages.filter(hasMissingVoiceTranscripts).map((message) => message.id),
     );
     if (missingIds.size > 0) {
       yield* Effect.forEach(

@@ -3893,6 +3893,37 @@ it.effect(
         yield* worker.drain();
         yield* waitForRunStatus(resumeThreadId, resumed.id, (run) => run.status === "completed");
         assert.include((yield* Queue.take(nonAudioTurns)).message.text, "Transcribed legacy M4A");
+
+        const cancelledThreadId = ThreadId.make("thread-legacy-m4a-cancelled");
+        const { run: cancelledRun } = yield* seedLegacyM4aRun(cancelledThreadId, "cancelled");
+        const cancelledAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("evt:legacy-m4a-cancel-before-start"),
+              type: "run.updated",
+              threadId: cancelledThreadId,
+              runId: cancelledRun.id,
+              ...(cancelledRun.rootNodeId === null ? {} : { nodeId: cancelledRun.rootNodeId }),
+              occurredAt: cancelledAt,
+              payload: {
+                ...cancelledRun,
+                status: "cancelled",
+                startedAt: null,
+                completedAt: cancelledAt,
+              },
+            },
+          ],
+        });
+        const cancelledRetry = yield* chatVoice.retryMessage({
+          threadId: cancelledThreadId,
+          messageId: cancelledRun.userMessageId,
+        });
+        assert.isFalse(cancelledRetry.retried);
+        const cancelledMessage = (yield* projections.getMessagesById(cancelledThreadId, [
+          cancelledRun.userMessageId,
+        ])).get(cancelledRun.userMessageId);
+        assert.isUndefined(cancelledMessage?.voiceTranscripts);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
