@@ -12,6 +12,7 @@ import * as Logger from "effect/Logger";
 import * as Metric from "effect/Metric";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
@@ -29,7 +30,50 @@ const checkpointWorkerOverrides = vi.hoisted(() => ({
   frames: undefined as number | undefined,
   backstopFrames: undefined as number | undefined,
   maxAgeMs: undefined as number | undefined,
+  passiveHooks: undefined as
+    | Array<{
+        readonly before?: string;
+        readonly after?: string;
+        readonly keepWalTail?: boolean;
+      } | null>
+    | undefined,
+  holdBackstop: undefined as ((resume: () => void) => void) | undefined,
 }));
+
+const passiveHookPrelude = `
+const { DatabaseSync: __TestDb } = require("node:sqlite");
+const { workerData: __testData } = require("node:worker_threads");
+if (Array.isArray(__testData?.__passiveHooks)) {
+  const __origPrepare = __TestDb.prototype.prepare;
+  __TestDb.prototype.prepare = function (sql, ...rest) {
+    const stmt = __origPrepare.call(this, sql, ...rest);
+    if (sql === "PRAGMA wal_checkpoint(PASSIVE)") {
+      const __origGet = stmt.get.bind(stmt);
+      stmt.get = (...getArgs) => {
+        const hook = __testData.__passiveHooks.shift();
+        if (hook?.before) {
+          const extra = new __TestDb(__testData.filename);
+          try { extra.exec(hook.before); } finally { extra.close(); }
+        }
+        const reader = hook?.keepWalTail ? new __TestDb(__testData.filename) : undefined;
+        try {
+          if (reader) reader.exec("BEGIN; SELECT * FROM counters");
+          const result = __origGet(...getArgs);
+          if (hook?.after) {
+            const extra = new __TestDb(__testData.filename);
+            try { extra.exec(hook.after); } finally { extra.close(); }
+          }
+          if (reader) reader.exec("COMMIT");
+          return result;
+        } finally {
+          reader?.close();
+        }
+      };
+    }
+    return stmt;
+  };
+}
+`;
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
@@ -37,21 +81,39 @@ vi.mock("node:worker_threads", async (importOriginal) => {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       // Worker timers run outside the test clock. Shorten the interval and await worker replies.
       const data = args[1]?.workerData;
+      const nextArgs = [...args] as ConstructorParameters<typeof actual.Worker>;
       if (data?.frames !== undefined) {
         data.frames = checkpointWorkerOverrides.frames ?? data.frames;
         data.backstopFrames = checkpointWorkerOverrides.backstopFrames ?? data.backstopFrames;
         data.maxAgeMs = checkpointWorkerOverrides.maxAgeMs ?? 25;
+        if (
+          checkpointWorkerOverrides.passiveHooks !== undefined &&
+          typeof nextArgs[0] === "string" &&
+          nextArgs[1]?.eval === true
+        ) {
+          data.__passiveHooks = [...checkpointWorkerOverrides.passiveHooks];
+          nextArgs[0] = `${passiveHookPrelude}\n${nextArgs[0]}`;
+        }
       }
       super(
         ...((silentWorkers.on
           ? ["setInterval(() => {}, 1 << 30);", { eval: true }]
           : failingWorkers.message !== undefined
             ? [`throw new Error(${JSON.stringify(failingWorkers.message)});`, { eval: true }]
-            : args) as ConstructorParameters<typeof actual.Worker>),
+            : nextArgs) as ConstructorParameters<typeof actual.Worker>),
       );
       startedWorkers.push(this);
       workerExits.set(this, new Promise((resolve) => this.once("exit", () => resolve())));
       if (data?.frames !== undefined) checkpointWorkers.push(this);
+    }
+    override postMessage(...args: Parameters<NodeWorkerThreads.Worker["postMessage"]>) {
+      if (args[0] === "backstop-ready" && checkpointWorkerOverrides.holdBackstop !== undefined) {
+        const hold = checkpointWorkerOverrides.holdBackstop;
+        checkpointWorkerOverrides.holdBackstop = undefined;
+        hold(() => super.postMessage(...args));
+        return;
+      }
+      super.postMessage(...args);
     }
     override terminate() {
       // A "ready" already queued when termination starts reaches the parent before "exit".
@@ -1064,6 +1126,15 @@ it.effect("records checkpoint spans and metrics without pausing writers on pinne
         checkpointWorkerOverrides.frames = 4;
         checkpointWorkerOverrides.backstopFrames = 6;
         checkpointWorkerOverrides.maxAgeMs = 60_000;
+        checkpointWorkerOverrides.passiveHooks = [
+          null,
+          null,
+          { after: "UPDATE counters SET value = value + 1", keepWalTail: true },
+          null,
+          { after: "UPDATE counters SET value = value + 1", keepWalTail: true },
+          { after: "UPDATE counters SET value = value + 1", keepWalTail: true },
+          null,
+        ];
       }),
       () =>
         Effect.gen(function* () {
@@ -1122,32 +1193,22 @@ it.effect("records checkpoint spans and metrics without pausing writers on pinne
             assert.deepEqual(backstopEvents, []);
 
             other.exec("COMMIT");
-            // Continuous writes during a large unpinned pass engage the backstop once to catch up.
-            const payload = new Uint8Array(512 * 1024).fill(9);
-            for (let i = 0; i < 6; i++) {
-              yield* sql`INSERT INTO blobs VALUES (${payload})`;
+            // A stray commit during a long unpinned pass drains in one unpaused tail pass without pausing writers.
+            for (let value = 18; value <= 21; value++) {
+              yield* sql`UPDATE counters SET value = ${value}`;
             }
-            const firstWrite = yield* Deferred.make<void>();
-            let keepWriting = true;
-            const continuousWrites = yield* Effect.forkChild(
-              Effect.whileLoop({
-                while: () => keepWriting,
-                body: () =>
-                  Effect.all(
-                    [
-                      sql`UPDATE counters SET value = value + 1`,
-                      sql.withTransaction(sql`UPDATE counters SET value = value + 1`),
-                    ],
-                    { concurrency: 2 },
-                  ).pipe(Effect.tap(() => Deferred.succeed(firstWrite, undefined))),
-                step: () => {},
-              }),
-            );
-            yield* Deferred.await(firstWrite);
+            vi.advanceTimersByTime(50);
+            const drainedTail = yield* Queue.take(checked);
+            assert.isAtLeast(drainedTail.log, 6);
+            assert.equal(drainedTail.log, drainedTail.checkpointed);
+            assert.deepEqual(backstopEvents, []);
+
+            // Continuous writes leaving frames behind across both unpaused passes engage the backstop once.
+            for (let value = 22; value <= 27; value++) {
+              yield* sql`UPDATE counters SET value = ${value}`;
+            }
             vi.advanceTimersByTime(50);
             const result = yield* Queue.take(checked);
-            keepWriting = false;
-            yield* Fiber.join(continuousWrites);
             assert.equal(result.log, result.checkpointed);
             assert.deepEqual(backstopEvents, [true, false]);
             const backstopSpan = spans.at(-1)!;
@@ -1187,8 +1248,242 @@ it.effect("records checkpoint spans and metrics without pausing writers on pinne
           checkpointWorkerOverrides.frames = undefined;
           checkpointWorkerOverrides.backstopFrames = undefined;
           checkpointWorkerOverrides.maxAgeMs = undefined;
+          checkpointWorkerOverrides.passiveHooks = undefined;
         }),
     );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "treats a reader pinned at before.log as pinned when newer frames arrive before PASSIVE",
+  () =>
+    Effect.gen(function* () {
+      const { filename, other } = yield* makeTempDatabase;
+      other.exec("CREATE TABLE blobs(data BLOB NOT NULL); PRAGMA wal_checkpoint(TRUNCATE);");
+      yield* fakeCheckpointNotifications;
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          if (options.name === "sqlite.checkpoint") spans.push(span);
+          return span;
+        },
+      });
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          checkpointWorkerOverrides.frames = 4;
+          checkpointWorkerOverrides.backstopFrames = 6;
+          checkpointWorkerOverrides.maxAgeMs = 60_000;
+          checkpointWorkerOverrides.passiveHooks = [
+            { before: "INSERT INTO blobs VALUES (zeroblob(32768))" },
+          ];
+        }),
+        () =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const worker = checkpointWorkers.at(-1)!;
+            const checked = yield* Queue.unbounded<{
+              readonly log: number;
+              readonly checkpointed: number;
+            }>();
+            const backstopEvents: Array<boolean> = [];
+            const onMessage = (message: {
+              type: string;
+              log?: number;
+              checkpointed?: number;
+              active?: boolean;
+            }) => {
+              if (message.type === "backstop" && typeof message.active === "boolean") {
+                backstopEvents.push(message.active);
+              }
+              if (
+                message.type === "checked" &&
+                typeof message.log === "number" &&
+                typeof message.checkpointed === "number"
+              ) {
+                Queue.offerUnsafe(checked, {
+                  log: message.log,
+                  checkpointed: message.checkpointed,
+                });
+              }
+            };
+            worker.on("message", onMessage);
+            try {
+              for (let value = 1; value <= 6; value++) {
+                yield* sql`UPDATE counters SET value = ${value}`;
+              }
+              other.exec("BEGIN; SELECT * FROM counters");
+              vi.advanceTimersByTime(50);
+              const result = yield* Queue.take(checked);
+              assert.equal(result.checkpointed, 6);
+              assert.isAbove(result.log, 6);
+              assert.equal(spans.at(-1)!.attributes.get("sqlite.checkpoint.pinned"), true);
+              assert.deepEqual(backstopEvents, []);
+              other.exec("COMMIT");
+            } finally {
+              worker.off("message", onMessage);
+            }
+          }).pipe(
+            Effect.provide(SqliteClient.layer({ filename, writerWorker: true })),
+            Effect.provideService(Tracer.Tracer, tracer),
+          ),
+        () =>
+          Effect.sync(() => {
+            checkpointWorkerOverrides.frames = undefined;
+            checkpointWorkerOverrides.backstopFrames = undefined;
+            checkpointWorkerOverrides.maxAgeMs = undefined;
+            checkpointWorkerOverrides.passiveHooks = undefined;
+          }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "releases the writer permit when sql.reserve is interrupted during checkpoint backstop",
+  () =>
+    Effect.gen(function* () {
+      const { filename, other } = yield* makeTempDatabase;
+      other.exec("CREATE TABLE blobs(data BLOB NOT NULL); PRAGMA wal_checkpoint(TRUNCATE);");
+      yield* fakeCheckpointNotifications;
+      const backstopHeld = yield* Deferred.make<void>();
+      let releaseBackstop: (() => void) | undefined;
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          checkpointWorkerOverrides.frames = 4;
+          checkpointWorkerOverrides.backstopFrames = 6;
+          checkpointWorkerOverrides.maxAgeMs = 60_000;
+          checkpointWorkerOverrides.passiveHooks = [
+            { after: "UPDATE counters SET value = value + 1", keepWalTail: true },
+            { after: "UPDATE counters SET value = value + 1", keepWalTail: true },
+            null,
+          ];
+          checkpointWorkerOverrides.holdBackstop = (resume) => {
+            releaseBackstop = resume;
+            Deferred.doneUnsafe(backstopHeld, Exit.void);
+          };
+        }),
+        () =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const worker = checkpointWorkers.at(-1)!;
+            const checked = yield* Queue.unbounded<{
+              readonly log: number;
+              readonly checkpointed: number;
+            }>();
+            const onMessage = (message: { type: string; log?: number; checkpointed?: number }) => {
+              if (
+                message.type === "checked" &&
+                typeof message.log === "number" &&
+                typeof message.checkpointed === "number"
+              ) {
+                Queue.offerUnsafe(checked, {
+                  log: message.log,
+                  checkpointed: message.checkpointed,
+                });
+              }
+            };
+            worker.on("message", onMessage);
+            try {
+              for (let value = 1; value <= 6; value++) {
+                yield* sql`UPDATE counters SET value = ${value}`;
+              }
+              vi.advanceTimersByTime(50);
+              yield* Deferred.await(backstopHeld);
+
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const waiter = yield* Effect.forkChild(sql.reserve, { startImmediately: true });
+                  yield* eventLoopTurn;
+                  yield* Fiber.interrupt(waiter);
+                  releaseBackstop?.();
+                  yield* Queue.take(checked);
+                  const connection = yield* sql.reserve;
+                  const rows = yield* connection.executeUnprepared(
+                    "SELECT value FROM counters",
+                    [],
+                    undefined,
+                  );
+                  assert.deepEqual(rows, [{ value: 8 }]);
+                }),
+              );
+            } finally {
+              releaseBackstop?.();
+              worker.off("message", onMessage);
+            }
+          }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true }))),
+        () =>
+          Effect.sync(() => {
+            checkpointWorkerOverrides.frames = undefined;
+            checkpointWorkerOverrides.backstopFrames = undefined;
+            checkpointWorkerOverrides.maxAgeMs = undefined;
+            checkpointWorkerOverrides.passiveHooks = undefined;
+            checkpointWorkerOverrides.holdBackstop = undefined;
+          }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("respects MinimumTraceLevel and TracerTimingEnabled for checkpoint spans", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    other.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    yield* fakeCheckpointNotifications;
+    const runPass = (minimumTraceLevel: "None" | "Warn" | "Info", timingEnabled: boolean) =>
+      Effect.gen(function* () {
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "sqlite.checkpoint") spans.push(span);
+            return span;
+          },
+        });
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            checkpointWorkerOverrides.frames = 4;
+            checkpointWorkerOverrides.maxAgeMs = 60_000;
+          }),
+          () =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const worker = checkpointWorkers.at(-1)!;
+              const checked = yield* Queue.unbounded<void>();
+              const onMessage = (message: { type: string }) => {
+                if (message.type === "checked") Queue.offerUnsafe(checked, undefined);
+              };
+              worker.on("message", onMessage);
+              try {
+                for (let value = 1; value <= 5; value++) {
+                  yield* sql`UPDATE counters SET value = ${value}`;
+                }
+                vi.advanceTimersByTime(50);
+                yield* Queue.take(checked);
+              } finally {
+                worker.off("message", onMessage);
+              }
+            }).pipe(
+              Effect.provide(SqliteClient.layer({ filename, writerWorker: true })),
+              Effect.provideService(Tracer.Tracer, tracer),
+              Effect.provideService(Tracer.MinimumTraceLevel, minimumTraceLevel),
+              Effect.provideService(References.TracerTimingEnabled, timingEnabled),
+            ),
+          () =>
+            Effect.sync(() => {
+              checkpointWorkerOverrides.frames = undefined;
+              checkpointWorkerOverrides.maxAgeMs = undefined;
+            }),
+        );
+        return spans;
+      });
+
+    assert.deepEqual(yield* runPass("None", true), []);
+    assert.deepEqual(yield* runPass("Warn", true), []);
+
+    const untimed = yield* runPass("Info", false);
+    assert.equal(untimed.length, 1);
+    assert.equal(untimed[0]!.status._tag, "Ended");
+    assert.equal(untimed[0]!.status.startTime, 0n);
+    assert.equal(untimed[0]!.status._tag === "Ended" ? untimed[0]!.status.endTime : undefined, 0n);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
