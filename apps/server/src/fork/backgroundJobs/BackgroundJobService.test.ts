@@ -34,7 +34,7 @@ import {
 } from "./BackgroundJobStore.ts";
 import { withTempDir } from "./backgroundJobs.testkit.ts";
 import * as BashOutput from "./BashOutput.ts";
-import { makeJobExitReason } from "./BashScope.ts";
+import { makeJobScopeGuard } from "./BashScope.ts";
 
 const caller = {
   environmentId: EnvironmentId.make("env-1"),
@@ -944,9 +944,11 @@ it.live(
         }).pipe(Effect.provide(makeTestLayer(dir, scope)));
 
         const forgotten: Array<string> = [];
+        const testScope = yield* Effect.scope;
         const makeReason = (activeState: string, result: string) =>
-          makeJobExitReason({
+          makeJobScopeGuard({
             systemd: Effect.succeed({ systemctl: "/bin/systemctl" }),
+            layerScope: testScope,
             readScope: () =>
               Effect.succeed({
                 loadState: "loaded",
@@ -957,9 +959,12 @@ it.live(
                 populated: false,
                 controlGroup: "",
               }),
+            readCgroupFile: () => Effect.succeed(""),
+            writeCgroupKill: () => Effect.succeed(false),
+            sendSigkill: () => Effect.succeed(false),
             classifyScope: () => "gone",
             forget: (_systemctl, unit) => Effect.sync(() => void forgotten.push(unit)),
-          });
+          }).exitReason;
 
         expect(yield* makeReason("failed", "signal")("t3code-job-sig.scope", true)).toBeUndefined();
         expect(forgotten).toEqual(["t3code-job-sig.scope"]);

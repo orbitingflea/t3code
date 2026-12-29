@@ -52,8 +52,12 @@ export function formatBashLimitFailure(
   }
 
   const ceiling = input.maxMemoryMiB;
+  const detail =
+    reason === "oom-thrash"
+      ? `${input.memoryMiB} MiB, sustained memory thrashing; host ceiling ${ceiling} MiB`
+      : `${input.memoryMiB} MiB; host ceiling ${ceiling} MiB`;
   if (input.memoryMiB < ceiling) {
-    return `Command killed: exceeded memory limit (${input.memoryMiB} MiB; host ceiling ${ceiling} MiB). Retry with a higher memoryMiB up to ${ceiling}.`;
+    return `Command killed: exceeded memory limit (${detail}). Retry with a higher memoryMiB up to ${ceiling}.`;
   }
-  return `Command killed: exceeded memory limit (${input.memoryMiB} MiB; host ceiling ${ceiling} MiB). Already at host ceiling; memoryMiB cannot exceed ${ceiling}.`;
+  return `Command killed: exceeded memory limit (${detail}). Already at host ceiling; memoryMiB cannot exceed ${ceiling}.`;
 }

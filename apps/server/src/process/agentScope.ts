@@ -24,7 +24,7 @@ import * as ServerConfig from "../config.ts";
 import { readAgentScopeMemoryPolicy } from "../fork/agentScopeMemoryLimits.ts";
 import { prepareAgentParentSliceProperties } from "../fork/agentScopeTasksMax.ts";
 import { reapAgentScope } from "../fork/antigravityForegroundIdle/reapAgentScope.ts";
-import { applyBashLimits, makeJobExitReason } from "../fork/backgroundJobs/BashScope.ts";
+import { applyBashLimits, makeJobScopeGuard } from "../fork/backgroundJobs/BashScope.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as MacProcessEnvironment from "./macProcessEnvironment.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
@@ -888,7 +888,7 @@ export const make = Effect.gen(function* () {
   );
 
   let sliceControlGroup: string | undefined;
-  const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
+  const resolveSliceControlGroup = Effect.gen(function* () {
     const scope = yield* systemd;
     if (scope === undefined) return undefined;
     if (sliceControlGroup === undefined) {
@@ -904,7 +904,12 @@ export const make = Effect.gen(function* () {
       if (controlGroup === undefined || controlGroup.length === 0) return undefined;
       sliceControlGroup = controlGroup;
     }
-    const ownedControlGroup = path.join(sliceControlGroup, ownedSlice);
+    return sliceControlGroup;
+  });
+  const controlGroups: AgentScopeShape["controlGroups"] = Effect.gen(function* () {
+    const resolvedSlice = yield* resolveSliceControlGroup;
+    if (resolvedSlice === undefined) return undefined;
+    const ownedControlGroup = path.join(resolvedSlice, ownedSlice);
     const entries = yield* fileSystem
       .readDirectory(path.join("/sys/fs/cgroup", ownedControlGroup))
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -914,7 +919,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     return {
-      slice: sliceControlGroup,
+      slice: resolvedSlice,
       scopes: entries.flatMap((unit) => {
         const agent = /^t3code-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
         return agent === undefined
@@ -922,6 +927,18 @@ export const make = Effect.gen(function* () {
           : [{ path: path.join(ownedControlGroup, unit), threadId: threadByUnit.get(unit), agent }];
       }),
     } satisfies AgentControlGroups;
+  });
+
+  const jobScopeGuard = makeJobScopeGuard({
+    systemd,
+    layerScope,
+    readScope,
+    readCgroupFile,
+    writeCgroupKill,
+    sendSigkill,
+    classifyScope,
+    forget,
+    resolveSliceControlGroup,
   });
 
   const clear: AgentScopeShape["clear"] = Effect.fn("agentScope.clear")(function* (threadId) {
@@ -992,7 +1009,8 @@ export const make = Effect.gen(function* () {
       };
     }),
     oomKilled,
-    exitReason: makeJobExitReason({ systemd, readScope, classifyScope, forget }),
+    exitReason: jobScopeGuard.exitReason,
+    watchJobLimits: jobScopeGuard.watch,
     stop,
     reapScope,
     hold: (unit, pid) =>

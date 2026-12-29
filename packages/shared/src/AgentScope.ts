@@ -10,7 +10,7 @@ export interface AgentProcess {
   readonly registeredAt: number;
 }
 
-export type AgentScopeExitReason = "oom-kill" | "timeout";
+export type AgentScopeExitReason = "oom-kill" | "oom-thrash" | "timeout";
 
 export interface AgentScopeReapResult {
   readonly reaped: boolean;
@@ -40,6 +40,7 @@ export interface AgentScopeShape {
     unit: string,
     clear: boolean,
   ) => Effect.Effect<AgentScopeExitReason | undefined>;
+  readonly watchJobLimits?: (unit: string, memoryMiB: number) => Effect.Effect<void>;
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
   /**
    * Reaps processes left after the owning agent exits, including setsid
