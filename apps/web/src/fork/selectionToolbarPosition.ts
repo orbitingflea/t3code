@@ -96,7 +96,6 @@ export function resolveNonOverlappingSelectionToolbarPosition(
   const belowY = Math.ceil(
     Math.max(avoid.bottom + TOOLBAR_GAP, release ? release.y + CURSOR_CLEARANCE : -Infinity),
   );
-  const yOrder = preferBelow ? [belowY, aboveY] : [aboveY, belowY];
 
   const verticalSpaces: ReadonlyArray<{ space: SelectionToolbarRect; margin: number }> = [
     { space: clip, margin: TOOLBAR_MARGIN },
@@ -107,6 +106,29 @@ export function resolveNonOverlappingSelectionToolbarPosition(
   for (const { space, margin } of verticalSpaces) {
     const minY = Math.ceil(space.top + margin);
     const maxY = Math.floor(space.bottom - margin - height);
+    if (minY > maxY) continue;
+    const aboveBetweenLo = release
+      ? Math.max(minY, Math.ceil(release.y + CURSOR_CLEARANCE))
+      : Infinity;
+    const aboveBetweenHi = Math.min(maxY, Math.floor(avoid.top - TOOLBAR_GAP - height));
+    const aboveBetweenY =
+      release && release.y < avoid.top && aboveBetweenLo <= aboveBetweenHi ? aboveBetweenLo : null;
+
+    const belowBetweenLo = Math.max(minY, Math.ceil(avoid.bottom + TOOLBAR_GAP));
+    const belowBetweenHi = release
+      ? Math.min(maxY, Math.floor(release.y - CURSOR_CLEARANCE - height))
+      : -Infinity;
+    const belowBetweenY =
+      release && release.y > avoid.bottom && belowBetweenLo <= belowBetweenHi
+        ? belowBetweenHi
+        : null;
+
+    const aboveCandidates = aboveBetweenY !== null ? [aboveY, aboveBetweenY] : [aboveY];
+    const belowCandidates = belowBetweenY !== null ? [belowY, belowBetweenY] : [belowY];
+    const yOrder = preferBelow
+      ? [...belowCandidates, ...aboveCandidates]
+      : [...aboveCandidates, ...belowCandidates];
+
     for (const y of yOrder) {
       if (y >= minY && y <= maxY) {
         return { x: chooseHorizontalX(preferredX, space, width), y };
@@ -153,13 +175,48 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     ? [topPaddedY, Math.floor(container.top), bottomPaddedY, Math.floor(container.bottom - height)]
     : [bottomPaddedY, Math.floor(container.bottom - height), topPaddedY, Math.floor(container.top)];
   const x = chooseHorizontalX(preferredX, container, width);
+  const inBoundsFallbackYs = fallbackYCandidates.filter(
+    (y) => y >= Math.floor(container.top) && y + height <= Math.ceil(container.bottom),
+  );
 
-  for (const y of fallbackYCandidates) {
-    if (y < Math.floor(container.top) || y + height > Math.ceil(container.bottom)) continue;
+  for (const y of inBoundsFallbackYs) {
     if (!release || release.y <= y - 2 || release.y >= y + height + 2) {
       return { x, y };
     }
   }
 
-  return { x, y: fallbackYCandidates[0]! };
+  const fallbackY =
+    inBoundsFallbackYs[0] ??
+    Math.round(
+      clamp(
+        fallbackYCandidates[0]!,
+        Math.floor(container.top),
+        Math.max(Math.floor(container.top), Math.floor(container.bottom - height)),
+      ),
+    );
+
+  if (release) {
+    const paddedMinX = Math.ceil(container.left + TOOLBAR_MARGIN);
+    const paddedMaxX = Math.floor(container.right - TOOLBAR_MARGIN - width);
+    const unpaddedMinX = Math.floor(container.left);
+    const unpaddedMaxX = Math.floor(container.right - width);
+    const horizontalSpaces: ReadonlyArray<readonly [number, number]> = [
+      ...(paddedMaxX >= paddedMinX ? [[paddedMinX, paddedMaxX] as const] : []),
+      [unpaddedMinX, unpaddedMaxX] as const,
+    ];
+    for (const clearance of [CURSOR_CLEARANCE, 2]) {
+      const rightClearX = Math.ceil(release.x + clearance);
+      const leftClearX = Math.floor(release.x - clearance - width);
+      const candidateXs = preferLeft ? [leftClearX, rightClearX] : [rightClearX, leftClearX];
+      for (const [minX, maxX] of horizontalSpaces) {
+        for (const candidateX of candidateXs) {
+          if (candidateX >= minX && candidateX <= maxX) {
+            return { x: candidateX, y: fallbackY };
+          }
+        }
+      }
+    }
+  }
+
+  return { x, y: fallbackY };
 }

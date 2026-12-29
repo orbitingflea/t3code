@@ -4,12 +4,15 @@ if (window.parent !== window || window.ReactNativeWebView) {
   let frameId = 0;
   let shown = false;
   let selecting = false;
+  let selectionChanged = false;
   let release = null;
   function scheduleReport() {
     if (!frameId) frameId = requestAnimationFrame(report);
   }
   function report() {
     frameId = 0;
+    const releasePoint = release;
+    release = null;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -19,7 +22,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
         ? selection.toString().trim().slice(0, 8001)
         : "";
     const rect = text ? range.getBoundingClientRect() : null;
-    send(text, rect, false, text ? release : null);
+    send(text, rect, false, text ? releasePoint : null);
   }
   function send(text, rect, scrolled = false, releasePoint = null) {
     // The host keeps its menu open on other empty reports while the menu has the focus.
@@ -50,7 +53,10 @@ if (window.parent !== window || window.ReactNativeWebView) {
       cancelAnimationFrame(frameId);
       frameId = 0;
     }
-    if (!scrolled) selecting = false;
+    if (!scrolled) {
+      selecting = false;
+      selectionChanged = false;
+    }
     release = null;
     if (shown) send("", null, scrolled);
   }
@@ -62,6 +68,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
     (event) => {
       if (!event.isPrimary) return;
       selecting = event.pointerType !== "touch" && event.button === 0;
+      selectionChanged = false;
       release = null;
     },
     true,
@@ -71,8 +78,11 @@ if (window.parent !== window || window.ReactNativeWebView) {
     (event) => {
       if (event.button !== 0 || !selecting) return;
       selecting = false;
+      const changed = selectionChanged;
+      selectionChanged = false;
+      if (!changed && event.detail <= 1) return;
       release = { x: event.clientX, y: event.clientY };
-      scheduleReport();
+      if (changed) scheduleReport();
     },
     true,
   );
@@ -84,5 +94,8 @@ if (window.parent !== window || window.ReactNativeWebView) {
     },
     true,
   );
-  document.addEventListener("selectionchange", scheduleReport);
+  document.addEventListener("selectionchange", () => {
+    if (selecting) selectionChanged = true;
+    scheduleReport();
+  });
 }
