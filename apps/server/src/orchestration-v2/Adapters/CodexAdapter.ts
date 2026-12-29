@@ -10785,6 +10785,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 );
               }
+              const clientUserMessageId = turnInput.message.messageId;
+              if (activeTurn.recordedSteerIds?.has(clientUserMessageId)) return;
 
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
@@ -10811,11 +10813,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
               const sentContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
+              if (activeTurn.recordedSteerIds?.has(clientUserMessageId)) return;
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
               // Register before sending: Codex can record the steer before it answers the request.
-              const clientUserMessageId = turnInput.message.messageId;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
               const pendingSteer = {
                 type: "steer.updated",
@@ -10834,6 +10836,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                   notes: unsentNotes,
                 });
+              } else {
+                activeTurn.pendingSteerAppContext?.delete(clientUserMessageId);
               }
               yield* emitProviderEvent(pendingSteer);
               yield* client
@@ -10850,14 +10854,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  Effect.onError(() => {
-                    if (!pendingSteers.delete(clientUserMessageId)) return Effect.void;
-                    activeTurn.pendingSteerAppContext?.delete(clientUserMessageId);
-                    return emitProviderEvent({
-                      ...pendingSteer,
-                      status: "cancelled",
-                    });
-                  }),
+                  // Retain pendingSteers and pendingSteerAppContext so a late read receipt can
+                  // still record delivery and sent appContext before any retry.
+                  Effect.onError(() =>
+                    pendingSteers.has(clientUserMessageId)
+                      ? emitProviderEvent({
+                          ...pendingSteer,
+                          status: "cancelled",
+                        })
+                      : Effect.void,
+                  ),
                 );
               yield* recordPendingSteerAppContext(activeTurn, clientUserMessageId);
             },

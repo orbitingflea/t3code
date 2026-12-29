@@ -1398,6 +1398,101 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "retains pending steer and appContext after a failed turn/steer so a later read receipt records both and skips duplicate retries",
+    () =>
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const firstMessageId = MessageId.make("message:failed-steer-late-receipt:1");
+        let failedRequest:
+          | {
+              readonly threadId: string;
+              readonly expectedTurnId: string;
+              readonly clientUserMessageId: string;
+            }
+          | undefined;
+        let steerCount = 0;
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario: "failed-steer-late-receipt-app-context",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* Deferred.await(release);
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "turn/steer" && ++steerCount === 1) {
+                failedRequest = params as {
+                  readonly threadId: string;
+                  readonly expectedTurnId: string;
+                  readonly clientUserMessageId: string;
+                };
+                return Effect.fail(CodexError.CodexAppServerRequestError.overloaded());
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("Work.", {
+          appContext: [{ key: "view", text: "A" }],
+        });
+        yield* turn.awaitStarted();
+
+        const failedAttempt = yield* turn
+          .steer("first steer", {
+            messageId: firstMessageId,
+            appContext: [{ key: "view", text: "B" }],
+          })
+          .pipe(Effect.result);
+        assert.equal(failedAttempt._tag, "Failure");
+        assert.isDefined(failedRequest);
+
+        yield* controller.emitItem({
+          phase: "started",
+          threadId: failedRequest.threadId,
+          turnId: failedRequest.expectedTurnId,
+          item: {
+            type: "userMessage",
+            id: "steer-user-item-late-1",
+            clientId: failedRequest.clientUserMessageId,
+            content: [{ type: "text", text: "first steer" }],
+          },
+        });
+        yield* harness.awaitEventOf(
+          "steer.updated",
+          (event) => event.messageId === firstMessageId && event.status === "completed",
+        );
+
+        // Retrying after Codex already reported reading the message must not send turn/steer again.
+        yield* turn.steer("first steer", {
+          messageId: firstMessageId,
+          appContext: [{ key: "view", text: "B" }],
+        });
+        yield* turn.steer("second steer", { appContext: [{ key: "view", text: "B" }] });
+        yield* turn.steer("third steer", { appContext: [{ key: "view", text: "A" }] });
+
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+
+        const steerInputs = controller
+          .requests()
+          .filter((request) => request.method === "turn/steer")
+          .map(
+            (request) =>
+              (request.params as { readonly input: ReadonlyArray<{ readonly text?: string }> })
+                .input,
+          );
+        assert.lengthOf(steerInputs, 3);
+        assert.isTrue(
+          steerInputs[0]?.some((part) => part.text === "<external_view>B</external_view>"),
+        );
+        assert.isFalse(steerInputs[1]?.some((part) => part.text?.includes("<external_view>")));
+        assert.isTrue(
+          steerInputs[2]?.some((part) => part.text === "<external_view>A</external_view>"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
