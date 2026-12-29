@@ -23,7 +23,6 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "../../cli/config.ts";
 import * as ServerConfig from "../../config.ts";
-import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
@@ -256,11 +255,9 @@ const runOfflinePrune = Effect.fn("TopLevelThreadPrune.runOffline")(function* (i
   readonly verifiedTargets?: VerifiedPruneTargets;
 }) {
   const layerSqlite = NodeSqliteClient.layer({ filename: input.config.dbPath });
-  const layerStores = Layer.mergeAll(
-    EventStore.layer,
-    ProjectionStore.layer,
-    EffectOutbox.layer,
-  ).pipe(Layer.provideMerge(layerSqlite));
+  const layerStores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
+    Layer.provideMerge(layerSqlite),
+  );
   const layerOffline = Layer.mergeAll(
     EventSink.layer,
     ProjectionMaintenance.layer,
@@ -278,14 +275,12 @@ const runOfflinePrune = Effect.fn("TopLevelThreadPrune.runOffline")(function* (i
     if (plan.threadIds.length === 0) {
       return { plan, result: null };
     }
-    const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const result = yield* executeTopLevelThreadPrune(plan, {
       sql,
-      effectOutbox,
       eventSink,
       projectionStore,
       projectionMaintenance,

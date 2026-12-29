@@ -6,7 +6,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
@@ -15,7 +14,7 @@ import {
   removeAttachmentFiles,
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
-import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
+import type * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import type * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as ProjectionMaintenance from "../../orchestration-v2/ProjectionMaintenance.ts";
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -42,6 +41,7 @@ import {
   canPruneTopLevelThreadInTransaction,
   checkCascadedChildren,
   checkSingleThreadEligibility,
+  hasNonOutboxHeldDeletedRunForkAncestor,
   inspectDescendantsInDb,
   inspectDescendantsInMemory,
   isLiveTopLevelThread,
@@ -165,6 +165,10 @@ export const planTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.plan")(fun
 
           const groupIds = [ThreadId.make(threadId), ...descendants.cascadedIds];
           const excludedIds = new Set<string>([...simulatedDeleted, ...groupIds]);
+          if (yield* hasNonOutboxHeldDeletedRunForkAncestor(sql, groupIds, excludedIds)) {
+            keptThreadCount += 1;
+            continue;
+          }
           if (
             !(yield* areDeletedRunForkAncestorsVerified(
               sql,
@@ -375,10 +379,7 @@ type ExecuteTopLevelThreadPruneDeps = {
       readonly reclaimDeadlineNanos: bigint;
       readonly effectOutbox: EffectOutbox.EffectOutboxV2Shape;
     }
-  | {
-      readonly mode: "offline";
-      readonly effectOutbox?: EffectOutbox.EffectOutboxV2Shape;
-    }
+  | { readonly mode: "offline" }
 );
 
 const readUnpurgedThreadIds = Effect.fnUntraced(function* (
@@ -422,54 +423,91 @@ const readUnpurgedThreadIds = Effect.fnUntraced(function* (
   return new Set(rows.map((row) => row.thread_id));
 });
 
-const readHeldDeletedAncestors = Effect.fnUntraced(function* (
+const readOutboxHeldDeletedAncestors = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  ancestorIds: ReadonlyArray<string>,
+  startIds: ReadonlyArray<ThreadId>,
 ) {
-  if (ancestorIds.length === 0) return [] as ReadonlyArray<ThreadId>;
+  if (startIds.length === 0) return [] as ReadonlyArray<ThreadId>;
   const rows = yield* sql<{ readonly thread_id: ThreadId }>`
-    WITH RECURSIVE merge_back_shown(thread_id) AS (
-      SELECT transfer.source_thread_id
-      FROM orchestration_v2_projection_context_transfers AS transfer
-      JOIN orchestration_v2_projection_threads AS target
-        ON target.thread_id = transfer.target_thread_id
-      WHERE transfer.type = 'merge_back'
-        AND transfer.status = 'pending'
-        AND target.deleted_at IS NULL
+    WITH RECURSIVE walk(thread_id) AS (
+      SELECT json_extract(payload_json, '$.forkedFrom.threadId')
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id IN ${sql.in(startIds)}
+        AND json_valid(payload_json)
+        AND json_extract(payload_json, '$.forkedFrom.type') = 'run'
+        AND json_extract(payload_json, '$.forkedFrom.threadId') IS NOT NULL
       UNION
-      SELECT CASE WHEN json_valid(fork.payload_json)
-        THEN CASE WHEN json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-          THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
-        ELSE (
-          SELECT transfer.source_thread_id
-          FROM orchestration_v2_projection_context_transfers AS transfer
-          WHERE transfer.type = 'fork' AND transfer.target_thread_id = fork.thread_id
-        ) END
-      FROM merge_back_shown
-      JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = merge_back_shown.thread_id
+      SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+      FROM walk
+      JOIN orchestration_v2_projection_threads AS t ON t.thread_id = walk.thread_id
+      WHERE t.deleted_at IS NOT NULL
+        AND json_valid(t.payload_json)
+        AND json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+        AND json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
     )
     SELECT thread.thread_id
     FROM orchestration_v2_projection_threads AS thread
-    WHERE thread.thread_id IN ${sql.in(ancestorIds)}
+    WHERE thread.thread_id IN (SELECT thread_id FROM walk WHERE thread_id IS NOT NULL)
+      AND thread.thread_id NOT IN ${sql.in(startIds)}
       AND thread.deleted_at IS NOT NULL
-      AND (
-        thread.thread_id IN (SELECT thread_id FROM merge_back_shown WHERE thread_id IS NOT NULL)
-        OR EXISTS (
-          SELECT 1 FROM orchestration_v2_effect_outbox AS effect
-          WHERE effect.thread_id = thread.thread_id
-            AND effect.status IN ('pending', 'running')
-            AND effect.effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
-        )
-        OR EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_subagents AS task
-          JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
-          WHERE task.child_thread_id = thread.thread_id
-            AND task.status IN ('idle', 'pending', 'running', 'waiting')
-            AND parent.deleted_at IS NULL
-        )
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+        WHERE effect.thread_id = thread.thread_id
+          AND effect.status IN ('pending', 'running')
+          AND effect.effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
       )
   `.pipe(NodeSqliteClient.readOnly);
   return rows.map((row) => row.thread_id);
+});
+
+const buildOfflineDeferredCleanup = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  projectionStore: ProjectionStore.ProjectionStoreV2Shape,
+  groupIds: ReadonlyArray<ThreadId>,
+  attachmentIds: ReadonlyArray<string>,
+  commandId: CommandId,
+) {
+  if (attachmentIds.length === 0) {
+    return {
+      deferredEffects: [] as ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>,
+      immediateAttachmentIds: attachmentIds,
+    };
+  }
+  const heldAncestors = yield* readOutboxHeldDeletedAncestors(sql, groupIds);
+  if (heldAncestors.length === 0) {
+    return {
+      deferredEffects: [] as ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>,
+      immediateAttachmentIds: attachmentIds,
+    };
+  }
+  const releasedSet = new Set(attachmentIds);
+  const deferredSet = new Set<string>();
+  const deferredEffects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
+  for (const ancestorId of heldAncestors) {
+    const retained = (yield* projectionStore.getThreadAttachmentIds(ancestorId, {
+      includeShownByLiveFork: true,
+    })).filter((id) => releasedSet.has(id));
+    if (retained.length === 0) continue;
+    for (const id of retained) deferredSet.add(id);
+    deferredEffects.push(
+      {
+        id: `effect:${commandId}:deferred:${ancestorId}:attachment.cleanup`,
+        commandId,
+        threadId: ancestorId,
+        request: { type: "attachment.cleanup", attachmentIds: retained },
+      },
+      {
+        id: `effect:${commandId}:deferred:${ancestorId}:thread-content.purge`,
+        commandId,
+        threadId: ancestorId,
+        request: { type: "thread-content.purge" },
+      },
+    );
+  }
+  return {
+    deferredEffects,
+    immediateAttachmentIds: attachmentIds.filter((id) => !deferredSet.has(id)),
+  };
 });
 
 const readThreadsWithAttachmentSources = Effect.fnUntraced(function* (
@@ -558,6 +596,16 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
           groupIds,
           now,
         );
+        const offlineDeferred =
+          deps.mode === "offline"
+            ? yield* buildOfflineDeferredCleanup(
+                sql,
+                projectionStore,
+                groupIds,
+                deletion.attachmentIds,
+                commandId,
+              )
+            : null;
 
         const committed = yield* eventSink.commitCommand({
           commandId,
@@ -596,7 +644,7 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
             return true;
           }),
           events: deletion.events,
-          effects: deps.mode === "online" ? deletion.effects : [],
+          effects: deps.mode === "online" ? deletion.effects : offlineDeferred!.deferredEffects,
           cancelUnsettledEffects: {
             threadIds: groupIds,
             effectTypes: DELETION_CANCELLED_EFFECT_TYPES,
@@ -609,7 +657,10 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
               committed: true as const,
               cascadeIds,
               preCounts,
-              attachmentIds: deletion.attachmentIds,
+              attachmentIds:
+                offlineDeferred === null
+                  ? deletion.attachmentIds
+                  : offlineDeferred.immediateAttachmentIds,
             }
           : { committed: false as const };
       });
@@ -726,33 +777,21 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
       deps.attachmentsDir !== undefined &&
       offlineAttachmentIds.length > 0
     ) {
-      const deletedAncestorIds = [...new Set(runForkSources.values())].filter(
-        (id) => !deletedGroupSet.has(id),
-      );
-      const heldDeletedAncestors = yield* readHeldDeletedAncestors(sql, deletedAncestorIds);
       const threadsWithRemainingContent = yield* readThreadsWithAttachmentSources(
         sql,
-        [...deletedGroupIds, ...heldDeletedAncestors],
+        deletedGroupIds,
         new Set(existingTables),
       );
-      const offlineAttachmentIdSet = new Set(offlineAttachmentIds);
       const referenced = new Set<string>();
-      const deferredByThread = new Map<ThreadId, Array<string>>();
       for (const id of threadsWithRemainingContent) {
-        const retainedForThread: Array<string> = [];
         for (const attachmentId of yield* projectionStore.getThreadAttachmentIds(id, {
           includeShownByLiveFork: true,
         })) {
-          if (!offlineAttachmentIdSet.has(attachmentId)) continue;
           referenced.add(attachmentId);
-          retainedForThread.push(attachmentId);
-        }
-        if (retainedForThread.length > 0) {
-          deferredByThread.set(id, retainedForThread);
         }
       }
       const fs = yield* FileSystem.FileSystem;
-      for (const attachmentId of offlineAttachmentIdSet) {
+      for (const attachmentId of new Set(offlineAttachmentIds)) {
         if (referenced.has(attachmentId)) continue;
         const extension = parseAttachmentFileExtension(attachmentId);
         const filePath =
@@ -768,40 +807,6 @@ export const executeTopLevelThreadPrune = Effect.fn("TopLevelThreadPrune.execute
             : null);
         if (filePath === null) continue;
         yield* removeAttachmentFiles(fs, filePath).pipe(Effect.ignore);
-      }
-      if (deferredByThread.size > 0) {
-        const batchMarker = deletedGroupIds[0]!;
-        const deferredEffects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
-        for (const [threadId, attachmentIds] of deferredByThread) {
-          const commandId = CommandId.make(
-            `fork:prune-top-level:deferred-cleanup:${DateTime.toEpochMillis(plan.now)}:${batchMarker}:${threadId}`,
-          );
-          deferredEffects.push(
-            {
-              id: `effect:${commandId}:attachment.cleanup`,
-              commandId,
-              threadId,
-              request: { type: "attachment.cleanup", attachmentIds },
-            },
-            {
-              id: `effect:${commandId}:thread-content.purge`,
-              commandId,
-              threadId,
-              request: { type: "thread-content.purge" },
-            },
-          );
-        }
-        const enqueue = (outbox: EffectOutbox.EffectOutboxV2Shape) =>
-          sql.withTransaction(outbox.enqueue(deferredEffects));
-        if (deps.effectOutbox !== undefined) {
-          yield* enqueue(deps.effectOutbox);
-        } else {
-          yield* Effect.flatMap(EffectOutbox.EffectOutboxV2, enqueue).pipe(
-            Effect.provide(
-              EffectOutbox.layer.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
-            ),
-          );
-        }
       }
     }
   }

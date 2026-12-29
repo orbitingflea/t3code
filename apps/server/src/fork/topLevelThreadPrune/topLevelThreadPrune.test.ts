@@ -1970,7 +1970,6 @@ describe("topLevelThreadPrune", () => {
 
           const result = yield* executeTopLevelThreadPrune(plan, {
             sql,
-            effectOutbox: outbox,
             eventSink,
             projectionStore,
             projectionMaintenance,
@@ -2026,6 +2025,91 @@ describe("topLevelThreadPrune", () => {
           assert.equal(yield* countContentRows(srcId), 0);
         }),
       ).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "holds idle forks whose deleted run-fork ancestor has a pending merge-back or active subagent",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* seedThreads([
+          ["t-live-target", { lastActivity: THREE_DAYS_AGO }],
+          ["t-anc-merge", { lastActivity: OLD, deletedAt: OLD }],
+          [
+            "t-fork-anc-merge",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-anc-merge", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-anc-merge"),
+                runId: RunId.make("run:t-anc-merge"),
+              },
+            },
+          ],
+          ["t-live-parent", { lastActivity: THREE_DAYS_AGO }],
+          ["t-anc-subagent", { lastActivity: OLD, deletedAt: OLD }],
+          [
+            "t-fork-anc-subagent",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-anc-subagent", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-anc-subagent"),
+                runId: RunId.make("run:t-anc-subagent"),
+              },
+            },
+          ],
+        ]);
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_context_transfers (
+            context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
+          ) VALUES (
+            'xfer:anc-merge', 't-anc-merge', 't-live-target', NULL, 'merge_back', 'pending', ${OLD}, '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_subagents (
+            subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id, origin,
+            status, updated_at, payload_json
+          ) VALUES (
+            'sub:anc-subagent', 't-live-parent', 'run:t-live-parent', 'node:t-live-parent',
+            'codex', 't-anc-subagent', 'app_owned', 'running', ${OLD}, '{}'
+          )
+        `;
+
+        const heldPlan = yield* planTopLevelThreadPrune();
+        assert.deepEqual(heldPlan.threadIds, []);
+        assert.equal(heldPlan.keptThreadCount, 2);
+
+        // Executing a stale plan is also rejected atomically inside the transaction.
+        const staleResult = yield* runOfflineExecution({
+          ...heldPlan,
+          threadIds: [ThreadId.make("t-fork-anc-merge"), ThreadId.make("t-fork-anc-subagent")],
+        });
+        assert.equal(staleResult.prunedThreadCount, 0);
+        assert.equal(staleResult.skippedThreadCount, 2);
+
+        // Once both holds clear, both forks become eligible.
+        yield* sql`
+          UPDATE orchestration_v2_projection_context_transfers
+          SET status = 'consumed'
+          WHERE context_transfer_id = 'xfer:anc-merge'
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_subagents
+          SET status = 'completed'
+          WHERE subagent_id = 'sub:anc-subagent'
+        `;
+        const releasedPlan = yield* planTopLevelThreadPrune();
+        assert.deepEqual([...releasedPlan.threadIds].sort(), [
+          "t-fork-anc-merge",
+          "t-fork-anc-subagent",
+        ]);
+      }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
   it.effect(
