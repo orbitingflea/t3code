@@ -1285,7 +1285,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
               yield* endProxyStreamWithStoppedSession();
             });
 
-            if (turn.userInterruptRequested && trigger.kind === "usage_limit") {
+            if (
+              (turn.userInterruptRequested || (yield* Deferred.isDone(initialPhase.abort))) &&
+              trigger.kind === "usage_limit"
+            ) {
               yield* options.launchHook.reportFailure(options.providerSessionId, trigger.failure);
               options.launchHook.noteReleaseReason(options.providerSessionId, "quota_exhausted");
               yield* tearDownCurrentInner("quota_exhausted");
@@ -1863,8 +1866,10 @@ export const openSessionWithLaunchHookRollover = Effect.fn("launchHook.openSessi
         Effect.tap(() => maybeArmSafepointForNewTurn(turn)),
         Effect.onError(() =>
           Effect.suspend(() => {
+            if (activeTurn !== turn) return Effect.void;
             if (turn.rollover._tag !== "idle") {
               Deferred.doneUnsafe(turn.rollover.abort, Exit.void);
+              return Effect.void;
             }
             return clearActiveTurn(turn);
           }),

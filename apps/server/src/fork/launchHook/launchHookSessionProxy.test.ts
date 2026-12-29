@@ -5643,4 +5643,231 @@ rl.on("close", () => process.exit(0));
       yield* Scope.close(sessionScope, Exit.void);
     }),
   );
+
+  it.effect(
+    "emits only one terminal when startTurn fails during Step 4 and the replacement emits a terminal",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const instanceId = ProviderInstanceId.make("codex-default");
+        const threadId = ThreadId.make("thread-step4-start-fail-race");
+        const providerSessionId = ProviderSessionId.make("psess-step4-start-fail-race");
+        const providerThreadId = ProviderThreadId.make("pth-step4-start-fail-race");
+        const attemptId = RunAttemptId.make("attempt-step4-start-fail-race");
+        const turn1Id = ProviderTurnId.make("pturn-step4-start-fail-1");
+        const turn2Id = ProviderTurnId.make("pturn-step4-start-fail-2");
+        const pThread = makeProviderThread({
+          driver,
+          instanceId,
+          threadId,
+          providerSessionId,
+          providerThreadId,
+          nativeId: "native-step4-start-fail-race",
+        });
+        const rig = makeFakeCoordinatorRig();
+        const emit = makeProxyEvents({ driver, threadId, providerThreadId, attemptId });
+        const step4Entered = yield* Deferred.make<void>();
+        const releaseReplacementStart = yield* Deferred.make<void>();
+        const replacementTerminalObserved = yield* Deferred.make<void>();
+
+        const factory = makeFakeInnerFactory({
+          driver,
+          instanceId,
+          providerSessionId,
+          supportsResumeTurn: false,
+          timeline: rig.timeline,
+          onCreated: (handle) => {
+            if (handle.gen === 1) {
+              handle.onStartTurn = () =>
+                Effect.gen(function* () {
+                  emit.terminal(handle, turn1Id, "failed", {
+                    failure: makeProviderFailure({
+                      class: "usage_limit",
+                      message: "rate limited",
+                      retryable: true,
+                    }),
+                  });
+                  yield* Deferred.await(step4Entered);
+                  return yield* Effect.die("startTurn rejected after Step 4 started");
+                });
+            } else {
+              handle.onStartTurn = () =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(step4Entered, undefined);
+                  yield* Deferred.await(releaseReplacementStart);
+                }).pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.gen(function* () {
+                      emit.terminal(handle, turn2Id, "completed");
+                      yield* Deferred.await(replacementTerminalObserved);
+                    }),
+                  ),
+                );
+            }
+          },
+        });
+
+        const sessionScope = yield* Scope.make();
+        const { proxy, observed } = yield* openProxyRig({
+          launchHook: rig.coordinator,
+          sessionScope,
+          providerSessionId,
+          threadId,
+          driver,
+          instanceId,
+          openInnerSession: factory.openInnerSession,
+        });
+        const firstTerminalFiber = yield* collectUntilMatch(observed, (es) =>
+          es.some((e) => e.type === "turn.terminal" && e.status === "completed"),
+        ).pipe(
+          Effect.tap(() => Deferred.succeed(replacementTerminalObserved, undefined)),
+          Effect.forkChild,
+        );
+
+        const startExit = yield* Effect.exit(
+          proxy.startTurn(
+            makeTurnInput({
+              driver,
+              instanceId,
+              threadId,
+              providerThread: pThread,
+              attemptId,
+            }),
+          ),
+        );
+        assert.isTrue(Exit.isFailure(startExit));
+        const firstBatch = yield* Fiber.join(firstTerminalFiber);
+        const restBatch = yield* collectUntilMatch(observed, (es) =>
+          es.some(
+            (e) => e.type === "provider_session.updated" && e.providerSession.status === "stopped",
+          ),
+        );
+        const terminals = [...firstBatch, ...restBatch].filter((e) => e.type === "turn.terminal");
+        assert.strictEqual(terminals.length, 1);
+        assert.strictEqual(terminals[0]!.status, "completed");
+        yield* Scope.close(sessionScope, Exit.void);
+      }),
+  );
+
+  it.effect(
+    "keeps the live replacement session when startTurn fails after a Step 4 replacement terminal already completed the turn",
+    () =>
+      Effect.gen(function* () {
+        const driver = ProviderDriverKind.make("codex");
+        const instanceId = ProviderInstanceId.make("codex-default");
+        const threadId = ThreadId.make("thread-step4-already-done-start-fail");
+        const providerSessionId = ProviderSessionId.make("psess-step4-already-done");
+        const providerThreadId = ProviderThreadId.make("pth-step4-already-done");
+        const attemptId = RunAttemptId.make("attempt-step4-already-done");
+        const turn1Id = ProviderTurnId.make("pturn-step4-done-1");
+        const turn2Id = ProviderTurnId.make("pturn-step4-done-2");
+        const turn3Id = ProviderTurnId.make("pturn-step4-done-3");
+        const pThread = makeProviderThread({
+          driver,
+          instanceId,
+          threadId,
+          providerSessionId,
+          providerThreadId,
+          nativeId: "native-step4-already-done",
+        });
+        const rig = makeFakeCoordinatorRig();
+        const emit = makeProxyEvents({ driver, threadId, providerThreadId, attemptId });
+        const allowOriginalStartFail = yield* Deferred.make<void>();
+        const releaseReplacementStart = yield* Deferred.make<void>();
+        let replacementCalls = 0;
+
+        const factory = makeFakeInnerFactory({
+          driver,
+          instanceId,
+          providerSessionId,
+          supportsResumeTurn: false,
+          timeline: rig.timeline,
+          onCreated: (handle) => {
+            if (handle.gen === 1) {
+              handle.onStartTurn = () =>
+                Effect.gen(function* () {
+                  emit.terminal(handle, turn1Id, "failed", {
+                    failure: makeProviderFailure({
+                      class: "usage_limit",
+                      message: "rate limited",
+                      retryable: true,
+                    }),
+                  });
+                  yield* Deferred.await(allowOriginalStartFail);
+                  return yield* Effect.die("stale gen 1 startTurn failed after gen 2 completed");
+                });
+            } else {
+              handle.onStartTurn = () =>
+                Effect.gen(function* () {
+                  replacementCalls += 1;
+                  if (replacementCalls === 1) {
+                    emit.terminal(handle, turn2Id, "completed");
+                    yield* Deferred.await(releaseReplacementStart);
+                    return;
+                  }
+                  emit.terminal(handle, turn3Id, "completed");
+                });
+            }
+          },
+        });
+
+        const sessionScope = yield* Scope.make();
+        const { proxy, observed } = yield* openProxyRig({
+          launchHook: rig.coordinator,
+          sessionScope,
+          providerSessionId,
+          threadId,
+          driver,
+          instanceId,
+          openInnerSession: factory.openInnerSession,
+        });
+
+        const startFiber = yield* Effect.forkChild(
+          Effect.exit(
+            proxy.startTurn(
+              makeTurnInput({
+                driver,
+                instanceId,
+                threadId,
+                providerThread: pThread,
+                attemptId,
+              }),
+            ),
+          ),
+        );
+        const firstEvents = yield* collectUntilMatch(observed, (es) =>
+          es.some((e) => e.type === "turn.terminal" && e.providerTurnId === turn2Id),
+        );
+        yield* Deferred.succeed(allowOriginalStartFail, undefined);
+        const startExit = yield* Fiber.join(startFiber);
+        assert.isTrue(Exit.isFailure(startExit));
+        yield* Deferred.succeed(releaseReplacementStart, undefined);
+
+        yield* proxy.startTurn(
+          makeTurnInput({
+            driver,
+            instanceId,
+            threadId,
+            providerThread: pThread,
+            attemptId: RunAttemptId.make("attempt-step4-already-done-next"),
+          }),
+        );
+        const followUpEvents = yield* collectUntilMatch(observed, (es) =>
+          es.some((e) => e.type === "turn.terminal" && e.providerTurnId === turn3Id),
+        );
+        const allEvents = [...firstEvents, ...followUpEvents];
+        const firstTurnTerminals = allEvents
+          .filter((e) => e.type === "turn.terminal")
+          .filter((e) => e.providerTurnId !== turn3Id);
+        assert.strictEqual(firstTurnTerminals.length, 1);
+        assert.strictEqual(firstTurnTerminals[0]!.status, "completed");
+        assert.isFalse(
+          allEvents.some(
+            (e) => e.type === "provider_session.updated" && e.providerSession.status === "stopped",
+          ),
+        );
+        assert.strictEqual(factory.handles.length, 2);
+        yield* Scope.close(sessionScope, Exit.void);
+      }),
+  );
 });

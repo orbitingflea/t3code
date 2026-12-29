@@ -6,8 +6,8 @@ from Rattle.rollover.specs use
 from Rattle.rollover.types use
     AdvancedToStep2, ChainedRollover, ContinueOutcome, ContinueRaceWakeup, EmittedTerminal, Event, ExecIdle, ExecStep1Resolve, ExecStep2Teardown, ExecStep3Open, ExecStep4Finish,
     ForwardSessionStopped, ForwardStreamClosed, ForwardTurnTerminal, ForwardedSessionStopped, Idle, Ignored,
-    IntCompleted, IntPending, IntUserInterrupted, NoTrigger, ProxyState, ProxyStreamEnded, Reply,
-    RolloverAbortedInterrupted, RolloverFailed, RolloverKeptLiveSession, RolloverStoppedStreamClosed, RotationStarted,
+    IntCompleted, IntPending, IntUserInterrupted, MAX_GEN, NoTrigger, ObserveRootTurnUpdated, ProxyState, ProxyStreamEnded, Reply,
+    RolloverAbortedInterrupted, RolloverFailed, RolloverKeptLiveSession, RolloverStoppedStreamClosed, RootTurnObserved, RotationStarted,
     SigPending, SigStreamClosed, SigUsageLimit, StartRotation, Step1Interrupt, Step2Teardown, Step3Open,
     Step4Continue, Step4UsageLimitDeferred, Suppressed, Swapping, TermCompleted, TermFailedUsageLimit, TerminalKind,
     TriggerKind, TurnStartFailed, UsageLimit
@@ -240,7 +240,7 @@ pub user_stop_beats_step4_usage_limit : {s m : ProxyState} {rep : Reply} (outcom
 user_stop_beats_step4_usage_limit _ h in_step4 has4 user_int rules =
   let wf = history_well_formed h in
   let eff = (rules wf).2 in
-  let (r, ph, _, none_cur, term, ended) = eff.1 (in_step4, has4, inr (inr user_int)) in
+  let (r, ph, _, _, none_cur, term, ended, _) = eff.1 (in_step4, has4, inr (inr user_int)) in
   (r, ph, none_cur, term, ended)
 
 pub user_stop_blocks_start_rotation : {s m : ProxyState} {rep : Reply} (g : ℕ) (trig : TriggerKind)
@@ -344,16 +344,18 @@ pub early_usage_limit_starts_rotation : {s m : ProxyState} {rep : Reply} {g : �
     → (rep ≡ RotationStarted) × (m.phase ≡ Swapping) × (m.exec_stage ≡ Step2Teardown) × (m.from_generation ≡ g)
 early_usage_limit_starts_rotation h not_cl cur_gen act is_idle not_term elig rules =
   let wf = history_well_formed h in
-  let (rep, _, _, ph, st, from_g) = (rules wf).2.4 (not_cl, cur_gen, act, is_idle, not_term, elig) in
+  let (rep, _, _, ph, st, from_g, _, _, _, _, _, _) = (rules wf).2.4 (not_cl, cur_gen, act, is_idle, not_term, elig) in
   (rep, ph, st, from_g)
 
 -- 11b. If an early `usage_limit` starts rotation before `startTurn`/`resumeTurn` fails,
---      `TurnStartFailed` clears `activeTurn` and aborts rollover so Step 2 exits cleanly to `Idle`.
+--      `TurnStartFailed` aborts rollover without clearing `activeTurn`, so Step 2 tears down
+--      and finishes cleanly as `RolloverAbortedInterrupted`.
 pub early_usage_limit_then_start_fail_stops_step2 : {s m1 m2 m3 : ProxyState} {rep1 rep2 rep3 : Reply}
     → {g : ℕ} {broken has_native can_resume : Bool}
     → History s
     → s.closed ≡ false
     → g ≡ s.generation
+    → s.generation < MAX_GEN
     → s.has_active_turn ≡ true
     → s.turn_start_completed ≡ false
     → s.phase ≡ Idle
@@ -364,18 +366,27 @@ pub early_usage_limit_then_start_fail_stops_step2 : {s m1 m2 m3 : ProxyState} {r
     → Rules m2 (ExecStep2Teardown can_resume) rep3 m3
     → (rep1 ≡ RotationStarted)
         × (rep2 ≡ TurnStartFailed)
-        × (rep3 ≡ Ignored)
+        × (rep3 ≡ RolloverAbortedInterrupted)
         × (m3.phase ≡ Idle)
         × (m3.exec_stage ≡ ExecIdle)
-early_usage_limit_then_start_fail_stops_step2 h not_cl cur_gen act not_done is_idle not_term elig r1 r2 r3 =
+        × (m3.has_active_turn ≡ false)
+early_usage_limit_then_start_fail_stops_step2 {s = s} {m1 = m1} h not_cl cur_gen gen_lt act not_done is_idle not_term elig r1 r2 r3 =
   let wf0 = history_well_formed h in
   let (wf1, _, eff1) = r1 wf0 in
-  let (rep1, act1, not_done1, _, st1, _) = eff1.4 (not_cl, cur_gen, act, is_idle, not_term, elig) in
+  let (rep1, act1, not_done1, ph1, st1, _, cl1, gen1, term1, rc1, exp1, trig1) =
+    eff1.4 (not_cl, cur_gen, act, is_idle, not_term, elig) in
+  let m1_not_idle : m1.phase ≢ Idle = grind only (ph1) in
   let (wf2, _, eff2) = r2 wf1 in
-  let (rep2, cleared2, _, st2, _, _) = eff2.1 (act1, not_done1 ∙ not_done) in
+  let (rep2, act2, _, st2, _, _, cl2, gen2, term2, rc2, exp2, trig2, _, _, _, ab2) =
+    eff2.2 (act1, not_done1 ∙ not_done, m1_not_idle) in
   let (_, _, eff3) = r3 wf2 in
-  let (rep3, ph3, st3) = eff3.2 (st2 ∙ st1, cleared2) in
-  (rep1, rep2, rep3, ph3, st3)
+  let m1_rc_lt : m1.rollover_count < 3 = grind only (elig, rc1) in
+  let (rep3, ph3, st3, cleared3, _, _, _) =
+    eff3.4 (st2 ∙ st1, cl2 ∙ cl1 ∙ not_cl, act2, term2 ∙ term1 ∙ not_term,
+      grind only (exp2, exp1, gen2, gen1, cur_gen),
+      grind only (rc2, m1_rc_lt),
+      grind only (gen2, gen1, gen_lt), ab2, trig2 ∙ trig1) in
+  (rep1, rep2, rep3, ph3, st3, cleared3)
 
 -- 11c. If `TurnStartFailed` fires after rotation already reached Step 3, Step 3 aborts instead of opening.
 pub turn_start_failed_aborts_step3 : {s m1 m2 : ProxyState} {rep1 rep2 : Reply} {open_ok : Bool}
@@ -394,9 +405,9 @@ turn_start_failed_aborts_step3 {s = s} h act not_done in_step3 r1 r2 =
   let (ph_swap, _, _, _) = wf0.8 in_step3 in
   let not_idle : s.phase ≢ Idle = grind only (ph_swap) in
   let (wf1, _, eff1) = r1 wf0 in
-  let (rep1, _, _, st1, _, ab1) = eff1.1 (act, not_done) in
+  let (rep1, _, _, st1, _, _, _, _, _, _, _, _, _, _, _, ab1) = eff1.2 (act, not_done, not_idle) in
   let (_, _, eff2) = r2 wf1 in
-  let (rep2, ph2, st2, _, _) = eff2.2 (st1 ∙ in_step3, inl (ab1 not_idle)) in
+  let (rep2, ph2, st2, _, _) = eff2.2 (st1 ∙ in_step3, inl ab1) in
   (rep1, rep2, ph2, st2)
 
 -- 11d. Failed replacement open when no provider turn ID was ever observed does not count a synthetic terminal.
@@ -417,6 +428,99 @@ pub open_fail_without_known_turn_id_emits_no_terminal : {s m : ProxyState} {rep 
 open_fail_without_known_turn_id_emits_no_terminal h in_step3 not_ab not_cl not_ui no_id not_term rules =
   let wf = history_well_formed h in
   (rules wf).2.3 (in_step3, not_ab, not_cl, not_ui, refl, no_id, not_term)
+
+-- 11e. Non-running root `provider_turn.updated` records `has_known_turn_id` without setting `has_inner_turn_id`.
+pub non_running_root_update_records_known_turn_id : {s m : ProxyState} {rep : Reply} {g : ℕ}
+    → History s
+    → s.closed ≡ false
+    → g ≡ s.generation
+    → s.has_active_turn ≡ true
+    → Rules s (ObserveRootTurnUpdated g false) rep m
+    → (rep ≡ RootTurnObserved) × (m.has_known_turn_id ≡ true) × (m.has_inner_turn_id ≡ s.has_inner_turn_id)
+non_running_root_update_records_known_turn_id h not_cl cur_gen act rules =
+  let wf = history_well_formed h in
+  let (rep, known, _, same_inner) = (rules wf).2.1 (not_cl, cur_gen, act) in
+  (rep, known, same_inner refl)
+
+-- 11f. If `TurnStartFailed` fires in Step 4 and a replacement non-rollover terminal arrives before
+--      `ExecStep4Finish` runs, `activeTurn` is still set so the terminal is emitted through the
+--      active-turn path (`EmittedTerminal`), and `ExecStep4Finish` emits no second terminal.
+pub turn_start_failed_then_step4_terminal_emits_at_most_once :
+    {s m1 m2 m3 : ProxyState} {rep1 rep2 rep3 : Reply}
+    → {g : ℕ} {kind : TerminalKind} {broken has_native : Bool} (outcome : ContinueOutcome)
+    → History s
+    → s.closed ≡ false
+    → g ≡ s.generation
+    → s.has_active_turn ≡ true
+    → s.turn_start_completed ≡ false
+    → s.exec_stage ≡ Step4Continue
+    → eligible_usage_limit s kind broken has_native ≡ false
+    → Rules s TurnStartFailed rep1 m1
+    → Rules m1 (ForwardTurnTerminal g kind broken has_native) rep2 m2
+    → Rules m2 (ExecStep4Finish outcome) rep3 m3
+    → (rep1 ≡ TurnStartFailed)
+        × (rep2 ≡ EmittedTerminal)
+        × (rep3 ≡ RolloverAbortedInterrupted)
+        × (m3.phase ≡ Idle)
+        × (m3.active_turn_terminals_emitted ≡ m2.active_turn_terminals_emitted)
+        × (m3.active_turn_terminals_emitted ≤ 1)
+turn_start_failed_then_step4_terminal_emits_at_most_once {s = s} {m1 = m1} {m2 = m2} {kind = kind} {broken = broken} {has_native = has_native} _ h not_cl cur_gen act not_done in_step4 not_elig r1 r2 r3 =
+  let wf0 = history_well_formed h in
+  let (ph_swap, has4) = wf0.9 in_step4 in
+  let not_idle : s.phase ≢ Idle = grind only (ph_swap) in
+  let (wf1, _, eff1) = r1 wf0 in
+  let (rep1, act1, ph1, st1, h41, _, cl1, gen1, _, rc1, _, _, cmp1, ui1, res1, ab1) =
+    eff1.2 (act, not_done, not_idle) in
+  let m1_not_elig : eligible_usage_limit m1 kind broken has_native ≡ false =
+    grind only (not_elig, rc1, cmp1, ui1, res1) in
+  let (wf2, _, eff2) = r2 wf1 in
+  let (rep2, term2, _, _, _, st2, h42, ab2, _, _, _, _) =
+    eff2.8 (cl1 ∙ not_cl, cur_gen ∙ sym gen1, act1, ph1 ∙ ph_swap, m1_not_elig) in
+  let (wf3, _, eff3) = r3 wf2 in
+  let (rep3, ph3, _, _, _, _, _, same_count) =
+    eff3.1 (st2 ∙ st1 ∙ in_step4, h42 ∙ h41 ∙ has4, inl (ab2 ∙ ab1)) in
+  (rep1, rep2, rep3, ph3, same_count term2, grind (wf3.3, wf3.4))
+
+-- 11g. If a replacement non-rollover terminal already cleared `activeTurn` during Step 4 before
+--      `TurnStartFailed` fires, `TurnStartFailed` is ignored and Step 4 keeps the live session.
+pub step4_terminal_then_turn_start_failed_keeps_live_session :
+    {s m1 m2 m3 : ProxyState} {rep1 rep2 rep3 : Reply}
+    → {g : ℕ} {kind : TerminalKind} {broken has_native : Bool} (outcome : ContinueOutcome)
+    → History s
+    → s.closed ≡ false
+    → g ≡ s.generation
+    → s.has_active_turn ≡ true
+    → s.rollover_aborted ≡ false
+    → s.user_interrupt_requested ≡ false
+    → s.step4_signal ≡ SigPending
+    → s.exec_stage ≡ Step4Continue
+    → eligible_usage_limit s kind broken has_native ≡ false
+    → Rules s (ForwardTurnTerminal g kind broken has_native) rep1 m1
+    → Rules m1 TurnStartFailed rep2 m2
+    → Rules m2 (ExecStep4Finish outcome) rep3 m3
+    → (rep1 ≡ EmittedTerminal)
+        × (rep2 ≡ Ignored)
+        × (rep3 ≡ RolloverKeptLiveSession)
+        × (m3.phase ≡ Idle)
+        × (m3.current_gen ≡ s.current_gen)
+step4_terminal_then_turn_start_failed_keeps_live_session {s = s} {m1 = m1} {m2 = m2} _ h not_cl cur_gen act not_ab not_ui sig_pend in_step4 not_elig r1 r2 r3 =
+  let wf0 = history_well_formed h in
+  let (ph_swap, has4) = wf0.9 in_step4 in
+  let (wf1, _, eff1) = r1 wf0 in
+  let (rep1, term1, cleared1, cur1, _, st1, h41, ab1, cl1, ui1, sig1, _) =
+    eff1.8 (not_cl, cur_gen, act, ph_swap, not_elig) in
+  let (wf2, _, eff2) = r2 wf1 in
+  let (rep2, m2_eq) = eff2.0 (inl cleared1) in
+  let (_, _, eff3) = r3 wf2 in
+  let (rep3, ph3, _, cur3) =
+    eff3.4 (subst (λ x. x.exec_stage ≡ Step4Continue) (sym m2_eq) (st1 ∙ in_step4),
+      subst (λ x. x.has_step4 ≡ true) (sym m2_eq) (h41 ∙ has4),
+      subst (λ x. x.rollover_aborted ≡ false) (sym m2_eq) (ab1 ∙ not_ab),
+      subst (λ x. x.closed ≡ false) (sym m2_eq) (cl1 ∙ not_cl),
+      subst (λ x. x.user_interrupt_requested ≡ false) (sym m2_eq) (ui1 ∙ not_ui),
+      subst (λ x. x.step4_signal ≡ SigPending) (sym m2_eq) (sig1 ∙ sig_pend),
+      subst (λ x. x.terminal_emitted ≡ true) (sym m2_eq) term1) in
+  (rep1, rep2, rep3, ph3, cur3 ∙ subst (λ x. x.current_gen ≡ s.current_gen) (sym m2_eq) cur1)
 
 -- 12. Progress: every non-ignored `ExecStep4Finish` strictly decreases `rollover_rank`.
 pub step4_exec_progress : {s m : ProxyState} {rep : Reply} (outcome : ContinueOutcome)
