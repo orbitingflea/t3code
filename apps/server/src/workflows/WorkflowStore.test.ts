@@ -448,6 +448,21 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
           ? { next: "first", claim: "delivered", waitOpen: false, receipt: true, rowPresent: false }
           : { next: "second", claim: "gone", waitOpen: true, receipt: false, rowPresent: true },
       );
+      if (!live) {
+        // Re-buffering the same id after expiry replaces the stale row before mailExpire runs.
+        yield* store.mailPut({
+          signalId: "first",
+          address,
+          valueJson: "3",
+          expiresAt: "1970-01-01T00:00:05.000Z",
+          sender,
+        });
+        assert.equal((yield* store.mailNext([address], new Set(["second"])))?.valueJson, "3");
+        assert.equal(
+          yield* store.mailDeliver("first", "r1", "go", { expired: false, value: 3 }),
+          "delivered",
+        );
+      }
     }),
   ),
 );

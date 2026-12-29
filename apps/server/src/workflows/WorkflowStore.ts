@@ -1252,10 +1252,14 @@ export const make = Effect.gen(function* () {
         const at = yield* now;
         const [taken] = yield* claimWait(runId, name, woke, at);
         if (taken !== undefined && signalId !== undefined) {
+          yield* sql`
+            DELETE FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until <= ${at}
+          `;
           const receipt = yield* sql`
             INSERT INTO workflow_signals (signal_id, kept_until)
             VALUES (${signalId}, MAX(${yield* idsKeptUntil}, COALESCE(
-              (SELECT expires_at FROM workflow_mail WHERE signal_id = ${signalId}), ''
+              (SELECT expires_at FROM workflow_mail
+                WHERE signal_id = ${signalId} AND expires_at > ${at}), ''
             )))
             ON CONFLICT (signal_id) DO NOTHING
             RETURNING signal_id
@@ -1311,7 +1315,9 @@ export const make = Effect.gen(function* () {
             const at = yield* now;
             // A kept copy of an id that already woke a wait straight is spent: it is dropped, so
             // it wakes no second wait and is not offered again.
-            const seen = yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId}`;
+            const seen = yield* sql`
+              SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until > ${at}
+            `;
             if (seen.length > 0) {
               yield* sql`DELETE FROM workflow_mail WHERE signal_id = ${signalId}`;
               return "gone" as const;
@@ -1326,6 +1332,9 @@ export const make = Effect.gen(function* () {
             const copy = taken[0];
             if (copy === undefined) return yield* Effect.fail("gone" as const);
             const keep = yield* idsKeptUntil;
+            yield* sql`
+              DELETE FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until <= ${at}
+            `;
             const receipt = yield* sql`
               INSERT INTO workflow_signals (signal_id, kept_until)
               VALUES (${signalId}, ${copy.expires_at > keep ? copy.expires_at : keep})
@@ -1444,8 +1453,9 @@ export const make = Effect.gen(function* () {
       );
     }),
     signalSeen: Effect.fn("WorkflowStore.signalSeen")(function* (signalId) {
+      const at = yield* now;
       const rows = yield* sql`
-        SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId}
+        SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until > ${at}
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),
@@ -1775,23 +1785,30 @@ export const make = Effect.gen(function* () {
       WHERE watch_json IS NOT NULL AND signalled_at IS NULL ORDER BY opened_at
     `.pipe(Effect.orDie),
     mailPut: Effect.fn("WorkflowStore.mailPut")(function* (mail) {
+      const at = yield* now;
       yield* sql
         .withTransaction(
-          Effect.andThen(
-            sql`
+          Effect.gen(function* () {
+            yield* sql`
+              DELETE FROM workflow_mail
+              WHERE signal_id = ${mail.signalId} AND expires_at <= ${at}
+            `;
+            yield* sql`
               INSERT INTO workflow_mail (signal_id, address, value_json, expires_at, sender_json)
               VALUES (
                 ${mail.signalId}, ${mailAddress(mail.address)}, ${mail.valueJson},
                 ${mail.expiresAt}, ${senderText(mail.sender)}
               )
               ON CONFLICT (signal_id) DO NOTHING
-            `,
+            `;
             // A copy kept by a retry that raced the first delivery outlives no receipt of it.
-            sql`
+            yield* sql`
               UPDATE workflow_signals SET kept_until = ${mail.expiresAt}
-              WHERE signal_id = ${mail.signalId} AND kept_until < ${mail.expiresAt}
-            `,
-          ),
+              WHERE signal_id = ${mail.signalId}
+                AND kept_until > ${at}
+                AND kept_until < ${mail.expiresAt}
+            `;
+          }),
         )
         .pipe(Effect.orDie);
     }),
