@@ -681,19 +681,29 @@ export const layerBrowserApiCors = Layer.unwrap(
         origin !== undefined &&
         !EXTENSION_ORIGIN.test(origin)
       ) {
-        const headers: Record<string, string> = {
-          "access-control-allow-credentials": "true",
-          "access-control-expose-headers": exposedHeaders,
-        };
-        if (devAllowedOrigins.has(origin)) {
-          headers["access-control-allow-origin"] = origin;
+        if (!devAllowedOrigins.has(origin)) {
+          return withVaryOrigin(
+            HttpServerResponse.removeHeader(
+              HttpServerResponse.removeHeader(response, "access-control-allow-origin"),
+              "access-control-allow-credentials",
+            ),
+          );
         }
-        return withVaryOrigin(HttpServerResponse.setHeaders(response, headers));
+        return withVaryOrigin(
+          HttpServerResponse.setHeaders(response, {
+            "access-control-allow-origin": origin,
+            "access-control-allow-credentials": "true",
+            "access-control-expose-headers": exposedHeaders,
+          }),
+        );
       }
-      const next = HttpServerResponse.setHeaders(response, {
-        "access-control-allow-origin": "*",
-        "access-control-expose-headers": exposedHeaders,
-      });
+      const next = HttpServerResponse.setHeaders(
+        HttpServerResponse.removeHeader(response, "access-control-allow-credentials"),
+        {
+          "access-control-allow-origin": "*",
+          "access-control-expose-headers": exposedHeaders,
+        },
+      );
       return devAllowedOrigins !== undefined ? withVaryOrigin(next) : next;
     };
     const devCors = devAllowedOrigins

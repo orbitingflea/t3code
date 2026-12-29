@@ -55,18 +55,19 @@ export const boardChanges = (
   wake?: Effect.Effect<void>,
 ): Stream.Stream<AnytaskSnapshot> =>
   Stream.unfold(undefined as Duration.Input | undefined, (delay) => {
-    const wait =
-      delay === undefined
-        ? Effect.void
-        : Effect.sleep(delay).pipe(
-            Effect.andThen(isAppOnScreen),
-            Effect.repeat({ until: (onScreen) => onScreen }),
-            Effect.asVoid,
-          );
+    const waitOnScreen = (trigger: Effect.Effect<void>) =>
+      trigger.pipe(
+        Effect.andThen(isAppOnScreen),
+        Effect.repeat({ until: (onScreen) => onScreen }),
+        Effect.asVoid,
+      );
     const nextRead =
       delay === undefined
         ? read
-        : (wake === undefined ? wait : Effect.raceFirst(wait, wake)).pipe(Effect.andThen(read));
+        : (wake === undefined
+            ? waitOnScreen(Effect.sleep(delay))
+            : Effect.raceFirst(waitOnScreen(Effect.sleep(delay)), waitOnScreen(wake))
+          ).pipe(Effect.andThen(read));
     return nextRead.pipe(
       Effect.map(
         (board) =>

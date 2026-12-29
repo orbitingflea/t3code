@@ -130,6 +130,7 @@ describe("AnytaskBoard", () => {
       let onScreen = true;
       let reads = 0;
       const sent: Array<string | null> = [];
+      const wake = yield* Queue.dropping<void>(1);
       yield* boardChanges(
         Effect.sync(() => {
           reads += 1;
@@ -137,6 +138,7 @@ describe("AnytaskBoard", () => {
         }),
         Effect.sync(() => onScreen),
         "5 seconds",
+        Effect.asVoid(Queue.take(wake)),
       ).pipe(
         Stream.runForEach((snapshot) => Effect.sync(() => sent.push(snapshot.message))),
         Effect.forkChild,
@@ -146,6 +148,7 @@ describe("AnytaskBoard", () => {
 
       onScreen = false;
       current = board("second");
+      Queue.offerUnsafe(wake, undefined);
       yield* TestClock.adjust("1 hour");
       expect({ reads, sent }).toEqual({ reads: 3, sent: ["first"] });
 

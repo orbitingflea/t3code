@@ -1057,15 +1057,25 @@ it.effect.each([false, true])(
         ],
       });
 
+      const before = Array.from(
+        yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect),
+      );
+      const originalTranscriptHead = before.at(-1)!.sequence;
+
       assert.isAbove(
         (yield* maintenance.pruneEventStore(Effect.void, { offline })).purgedRowCount,
         0,
       );
-      const stream = yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect);
-      assert.deepEqual(
-        Array.from(stream, (stored) => stored.event.type),
-        ["thread.created", "thread.deleted"],
+      const stream = Array.from(
+        yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect),
       );
+      assert.deepEqual(
+        stream.map((stored) => stored.event.type),
+        ["thread.created", "thread.metadata-updated", "thread.deleted"],
+      );
+      // The transcript head stays at its published sequence; thread.deleted appends after it.
+      assert.equal(stream[1]?.sequence, originalTranscriptHead);
+      assert.isAbove(stream[2]!.sequence, originalTranscriptHead);
       assert.equal(
         (yield* maintenance.pruneEventStore(Effect.void, { offline })).purgedRowCount,
         0,

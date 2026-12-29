@@ -281,7 +281,7 @@ async function transfer(
 ): Promise<void> {
   const id = randomUUID();
   const cancel = () => t3Platform().cancelUpload(id);
-  signal.addEventListener("abort", cancel);
+  if (signal.aborted) throw new Error("Upload cancelled.");
   // Native uploads to an origin that stopped accepting connections can hang without rejecting.
   let stalled = false;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -306,22 +306,23 @@ async function transfer(
       rejectStalled?.(attachmentUploadTimedOutError());
     }, ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS);
   };
-  armStallCheck();
-  armStallAbort();
-  const uploadPromise = t3Platform().uploadCacheFile(
-    id,
-    url,
-    attachment.path,
-    attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
-    (progress) => {
-      armStallCheck();
-      armStallAbort();
-      onProgress(progress);
-    },
-  );
-  uploadPromise.catch(() => {});
   let status: number;
   try {
+    signal.addEventListener("abort", cancel);
+    armStallCheck();
+    armStallAbort();
+    const uploadPromise = t3Platform().uploadCacheFile(
+      id,
+      url,
+      attachment.path,
+      attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
+      (progress) => {
+        armStallCheck();
+        armStallAbort();
+        onProgress(progress);
+      },
+    );
+    uploadPromise.catch(() => {});
     status = await Promise.race([uploadPromise, stallPromise]);
   } catch (cause) {
     if (stalled && !signal.aborted) throw attachmentUploadTimedOutError();

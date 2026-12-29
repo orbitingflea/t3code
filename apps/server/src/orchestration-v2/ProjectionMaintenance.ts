@@ -607,6 +607,25 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                     )
                     AND NOT ${transcriptHead.isEmptied}
                 )`,
+                // Legacy threads imported after deletion lack a thread.deleted event for resuming clients.
+                sql`(
+                  json_valid(thread.payload_json)
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_events
+                      INDEXED BY idx_orchestration_events_agent_stream_sequence
+                    WHERE application_event_version = 2
+                      AND aggregate_kind = 'thread'
+                      AND stream_id = thread.thread_id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_events
+                      INDEXED BY idx_orchestration_events_agent_stream_sequence
+                    WHERE application_event_version = 2
+                      AND aggregate_kind = 'thread'
+                      AND stream_id = thread.thread_id
+                      AND event_type = 'thread.deleted'
+                  )
+                )`,
                 // The purge deletes settled requests and clears a failed one's error.
                 sql`EXISTS (
                   SELECT 1 FROM orchestration_v2_effect_outbox AS effect
@@ -624,6 +643,63 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               ])
         }
     `.pipe(NodeSqliteClient.readOnly);
+
+    const ensureDeletedEvent = Effect.fnUntraced(function* (threadId: string, now: string) {
+      yield* sql`
+        INSERT OR IGNORE INTO orchestration_events (
+          event_id,
+          aggregate_kind,
+          stream_id,
+          stream_version,
+          event_type,
+          occurred_at,
+          command_id,
+          causation_event_id,
+          correlation_id,
+          actor_kind,
+          payload_json,
+          metadata_json,
+          application_event_version
+        )
+        SELECT
+          ${`purge-deleted:${threadId}`},
+          'thread',
+          ${threadId},
+          (
+            SELECT MAX(stream_version) + 1
+            FROM orchestration_events
+            WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
+          ),
+          'thread.deleted',
+          COALESCE(deleted_at, ${now}),
+          NULL,
+          NULL,
+          NULL,
+          'server',
+          json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare'),
+          '{}',
+          2
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+          AND deleted_at IS NOT NULL
+          AND json_valid(payload_json)
+          AND EXISTS (
+            SELECT 1 FROM orchestration_events
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE application_event_version = 2
+              AND aggregate_kind = 'thread'
+              AND stream_id = ${threadId}
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_events
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
+            WHERE application_event_version = 2
+              AND aggregate_kind = 'thread'
+              AND stream_id = ${threadId}
+              AND event_type = 'thread.deleted'
+          )
+      `;
+    });
 
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
@@ -656,6 +732,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
         )`;
+        yield* ensureDeletedEvent(threadId, now);
         yield* sql`
           UPDATE orchestration_events
           SET payload_json = json_remove(
@@ -673,7 +750,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // First, so the head never borrows a prompt from an anchor already deleted below.
         yield* sql`
           UPDATE orchestration_events
-          SET event_type = ${transcriptHead.heldType(threadId)}, payload_json = ${tombstone}, metadata_json = '{}'
+          SET event_type = ${transcriptHead.heldType}, payload_json = ${tombstone}, metadata_json = '{}'
           WHERE sequence IN ${transcriptHead.heldSequences(threadId)}
             AND application_event_version = 2
             AND event_type NOT IN ('thread.created', 'thread.deleted')
@@ -705,10 +782,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND NOT (
                 event_type = 'run.updated' AND ${isRunning}
               )
-              AND NOT (
-                sequence IN ${transcriptHead.heldSequences(threadId)}
-                AND ${transcriptHead.isEmptied}
-              )
+              AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
             -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
             ORDER BY sequence DESC
             LIMIT ${PURGE_BATCH_SIZE}
@@ -771,6 +845,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
               FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
             )`;
+            yield* ensureDeletedEvent(threadId, now);
             yield* sql`
               UPDATE orchestration_events
               SET payload_json = json_remove(
@@ -785,7 +860,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               UPDATE orchestration_events
-              SET event_type = ${transcriptHead.heldType(threadId)}, payload_json = ${tombstone}, metadata_json = '{}'
+              SET event_type = ${transcriptHead.heldType}, payload_json = ${tombstone}, metadata_json = '{}'
               WHERE sequence IN ${transcriptHead.heldSequences(threadId)}
                 AND application_event_version = 2
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
@@ -806,10 +881,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND NOT (
                   event_type = 'run.updated' AND ${isRunning}
                 )
-                AND NOT (
-                sequence IN ${transcriptHead.heldSequences(threadId)}
-                AND ${transcriptHead.isEmptied}
-              )
+                AND sequence NOT IN ${transcriptHead.heldSequences(threadId)}
             `;
             purged += yield* readChanges();
             yield* sql`

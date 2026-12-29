@@ -232,7 +232,17 @@ describe("browser API CORS", () => {
           "/api/environment",
           HttpServerResponse.empty({ headers: { vary: "Accept-Encoding" } }),
         );
-        yield* router.add("OPTIONS", "/port/3000/api", HttpServerResponse.empty({ status: 200 }));
+        yield* router.add(
+          "OPTIONS",
+          "/port/3000/api",
+          HttpServerResponse.empty({
+            status: 200,
+            headers: {
+              "access-control-allow-origin": "https://evil.example",
+              "access-control-allow-credentials": "true",
+            },
+          }),
+        );
       }),
     );
     const layerDevConfig = Layer.effect(
@@ -307,6 +317,7 @@ describe("browser API CORS", () => {
       );
       expect(proxiedDisallowedOptions.status).toBe(200);
       expect(proxiedDisallowedOptions.headers.get("access-control-allow-origin")).toBeNull();
+      expect(proxiedDisallowedOptions.headers.get("access-control-allow-credentials")).toBeNull();
       expect(proxiedDisallowedOptions.headers.get("vary")).toBe("Origin");
     } finally {
       await dispose();
