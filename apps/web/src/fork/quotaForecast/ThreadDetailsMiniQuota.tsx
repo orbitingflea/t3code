@@ -190,32 +190,25 @@ export function ThreadDetailsMiniQuota({
         ? new Set(routedHubs.map((hub) => hub.id))
         : null;
   const pool = buildMiniForecastPool(resolved, target, provider, environmentId, model, nowMs);
-  const routedProviderIds =
-    pool === undefined
-      ? null
-      : new Set(
-          pool.accounts
-            .map((account) => account.namedBy?.instanceId)
-            .filter((id): id is ProviderInstanceId => id !== undefined),
-        );
   const scopedPresentation =
-    currentPresentation && currentPresentation.serverConfig !== null
+    currentPresentation && currentPresentation.serverConfig !== null && routedHubIds !== null
       ? {
           ...currentPresentation,
           serverConfig: {
             ...currentPresentation.serverConfig,
-            ...(routedProviderIds !== null
+            usageLimitSources: (currentPresentation.serverConfig.usageLimitSources ?? []).filter(
+              (source) => routedHubIds.has(source.id),
+            ),
+            ...(currentPresentation.serverConfig.settings
               ? {
-                  providers: currentPresentation.serverConfig.providers.filter((entry) =>
-                    routedProviderIds.has(entry.instanceId),
-                  ),
-                }
-              : {}),
-            ...(routedHubIds !== null
-              ? {
-                  usageLimitSources: (
-                    currentPresentation.serverConfig.usageLimitSources ?? []
-                  ).filter((source) => routedHubIds.has(source.id)),
+                  settings: {
+                    ...currentPresentation.serverConfig.settings,
+                    usageLimitSources: Object.fromEntries(
+                      Object.entries(
+                        currentPresentation.serverConfig.settings.usageLimitSources ?? {},
+                      ).filter(([id]) => routedHubIds.has(id as UsageLimitSourceId)),
+                    ),
+                  },
                 }
               : {}),
           },

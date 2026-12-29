@@ -628,6 +628,15 @@ describe("MergedUsageLimits", () => {
         unavailable: { reason: "unsupported", message: "Routed through hub" },
       },
     };
+    const enabledCodexProvider = makeProvider("codex", [
+      {
+        id: "secondary",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 40,
+        resetsAt: "2030-06-19T12:00:00.000Z",
+      },
+    ]);
     const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
       [
         ENV_ID,
@@ -635,9 +644,14 @@ describe("MergedUsageLimits", () => {
           entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
           connection: { phase: "connected", error: null, traceId: null },
           serverConfig: {
-            providers: [routedAgyProvider],
+            providers: [routedAgyProvider, enabledCodexProvider],
             usageLimitSources: [hub1, hub2],
-            settings: { usageLimitSources: {} },
+            settings: {
+              usageLimitSources: {
+                [hub1.id]: { enabled: true, kind: "pool" },
+                [hub2.id]: { enabled: true, kind: "pool" },
+              },
+            },
           },
           refusedRouteIds: [],
         } as unknown as EnvironmentPresentationWithProviders,
