@@ -195,6 +195,7 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CanRememberProjectApproval,
   CommandPolicyV2,
+  compactionTakesSteers,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
   isActiveRun,
@@ -3357,6 +3358,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /** Whether the running turn is compacting in a way that would lose a steer, so the line waits. */
+  const compactionHoldsLine = Effect.fn("Orchestrator.compactionHoldsLine")(function* (
+    projection: Parameters<typeof compactionTakesSteers>[0] &
+      Pick<OrchestrationV2ThreadProjection, "thread" | "providerTurns">,
+    runId: RunId,
+  ) {
+    const run = projection.runs.find((candidate) => candidate.id === runId);
+    if (run === undefined || compactionTakesSteers(projection, run)) return false;
+    const { turnItems } = yield* projectionStore.getThreadRecords(
+      projection.thread.id,
+      ["turnItems"],
+      {
+        turnItemTypes: ["compaction"],
+        turnItemStatuses: ["running"],
+        turnItemRunIds: [run.id],
+      },
+    );
+    return turnItems.some((item) =>
+      projection.providerTurns.some(
+        (turn) => turn.id === item.providerTurnId && turn.status === "running",
+      ),
+    );
+  });
+
   const nextQueuedRun = Effect.fn("Orchestrator.nextQueuedRun")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
   ) {
@@ -4518,7 +4543,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         { type: "queue_after_active" },
         hasExplicitSteer ? "steer" : "auto",
-      ).type === "queue_after_active"
+      ).type === "queue_after_active" ||
+      (yield* compactionHoldsLine(projection, active.id))
     ) {
       return;
     }
@@ -10693,7 +10719,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         "steer",
       );
       const targetRunId = dispatchMode.targetRunId;
-      const goesNext = next.type === "steered" && next.id === command.messageId;
+      const goesNext =
+        next.type === "steered" &&
+        next.id === command.messageId &&
+        (dispatchMode.type === "restart_active" ||
+          !(yield* compactionHoldsLine(projection, targetRunId).pipe(mapDispatchError(command))));
       if (goesNext) {
         yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       }
@@ -15840,7 +15870,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.targetRunId,
           modelSelection,
           queuedMessage.attachments.length > 0,
-        ))
+        ) ||
+        (yield* compactionHoldsLine(projection, command.targetRunId).pipe(
+          mapDispatchError(command),
+        )))
     ) {
       return yield* unattendedRefusal;
     }
@@ -15981,15 +16014,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       target !== undefined &&
       isActiveRun(target) &&
       !(yield* stopReachedRun(command, command.threadId, target.id));
-    const turnRunning = projection.providerTurns.some(
-      (turn) => turn.runAttemptId === target?.activeAttemptId && turn.status === "running",
-    );
-    if (targetActive && target.status !== "waiting" && !turnRunning) {
+    const turnTakesSteers =
+      projection.providerTurns.some(
+        (turn) => turn.runAttemptId === target?.activeAttemptId && turn.status === "running",
+      ) &&
+      !(yield* compactionHoldsLine(projection, command.targetRunId).pipe(
+        mapDispatchError(command),
+      ));
+    if (targetActive && target.status !== "waiting" && !turnTakesSteers) {
       if (yield* limitForbidsParkedSteer) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The current turn is not running yet. Try again once it is.",
+          cause: "The current turn can't take a message yet. Try again once it can.",
         });
       }
       yield* ensureSteeringMessage(command, queuedMessage);
@@ -22580,13 +22617,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.forkScoped,
     );
 
-  // A steer the provider dropped holds back later ones until a receipt shows it took it after all.
+  // A steer the provider dropped holds back later ones until a receipt shows it took it after all,
+  // and a compaction can hold back every steer until it ends.
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "turn-item.updated" })
     .pipe(
       Stream.filter(({ event }) => {
         if (event.type !== "turn-item.updated") return false;
         const item = event.payload;
+        if (item.type === "compaction") return item.status !== "running";
         return (
           (item.type === "notification" ||
             (item.type === "user_message" &&
@@ -22599,7 +22638,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         advanceLine(event.threadId, { latestRunEnded: true }).pipe(
           (advance) => threadDispatch.withLock(event.threadId, advance),
           Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to move the message line after a steer receipt", {
+            Effect.logWarning("Failed to move the message line after a turn item settled", {
               threadId: event.threadId,
               cause,
             }),

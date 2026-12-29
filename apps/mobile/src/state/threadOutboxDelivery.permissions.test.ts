@@ -563,7 +563,7 @@ describe("compaction before a queued send", () => {
 
   it("queues /compact ahead of the message and resends the same /compact on a retry", async () => {
     setOperateGrant("secondary", true);
-    const queued = message({ compactBeforeSend: true, dispatchMode: "queue" });
+    const queued = message({ compactBeforeSend: true });
     await state.manager.enqueue(queued);
     state.start
       .mockResolvedValueOnce(AsyncResult.success({}))
@@ -576,9 +576,9 @@ describe("compaction before a queued send", () => {
     await runDrain();
     expect(state.start.mock.calls.map(([call]) => call.input)).toEqual([
       expect.objectContaining(compactTurn),
-      expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
+      expect.objectContaining({ commandId: "command", dispatchMode: "auto" }),
       expect.objectContaining(compactTurn),
-      expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
+      expect.objectContaining({ commandId: "command", dispatchMode: "auto" }),
     ]);
     expect(remaining()).toEqual([]);
   });

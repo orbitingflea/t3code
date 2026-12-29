@@ -211,6 +211,26 @@ export function providerTurnCapabilities(
   return providerSession?.capabilities.turns;
 }
 
+/** Whether a steer reaches the agent, and leaves the compaction intact, while the run compacts. */
+export function compactionTakesSteers(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "messages" | "providerThreads" | "providerSessions"
+  >,
+  run: OrchestrationV2Run,
+): boolean {
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return (
+    providerTurnCapabilities(projection, run)?.activeSteeringDuringCompaction === true &&
+    // A turn that `/compact <instructions>` started ends with its compaction.
+    !(
+      message !== undefined &&
+      message.attachments.length === 0 &&
+      /^\/compact(?:\s|$)/i.test(message.text.trim())
+    )
+  );
+}
+
 /**
  * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
  * turn that takes it as is: never one that waits on a request, compacts, would restart or
