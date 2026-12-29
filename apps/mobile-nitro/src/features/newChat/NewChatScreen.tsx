@@ -395,7 +395,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       if (result.failure !== null) {
         setSubmitting(false);
         if (result.discardDraft) {
-          resetNewChat(effective, { reuseProject: false });
+          resetNewChat(effective, {
+            reuseProject: false,
+            storedEnvironmentId: draft.environmentId,
+          });
           return null;
         }
         return result.failure;
@@ -403,7 +406,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       // This screen also shows the next draft, which a message spoken for this one leaves open.
       const currentDraft = appAtomRegistry.get(newChatDraftAtom);
       const shown =
-        currentDraft?.threadId === draft.threadId && currentDraft.environmentId === environmentId;
+        currentDraft?.threadId === draft.threadId &&
+        (currentDraft.environmentId === environmentId ||
+          currentDraft.environmentId === draft.environmentId);
       const state = navigation.getState();
       const pickersAbove = shown ? newChatPickerPopTarget(state.routes, route.key) : null;
       if (!shown) {
@@ -442,7 +447,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           target: state.key,
         });
       }
-      resetNewChat(effective);
+      resetNewChat(effective, { storedEnvironmentId: draft.environmentId });
       return null;
     });
   };
