@@ -13,6 +13,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   exhaustedUsageWindow,
+  nextPoolRefill,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
 
@@ -432,7 +433,7 @@ describe("pools", () => {
     expect(accounts.map((account) => account.key)).toEqual([
       "env-a:business",
       "env-a:personal",
-      "env-a:hub:x.json",
+      "env-a:hub:codex:x.json",
     ]);
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(8);
     expect(accounts[1]?.environments.map((environment) => environment.label)).toEqual([
@@ -546,8 +547,8 @@ describe("pools", () => {
     expect(
       session?.resets.map((reset) => [reset.member.account.key, reset.restoresPercent]),
     ).toEqual([
-      ["env-a:hub:a", 40],
-      ["env-a:hub:b", 20],
+      ["env-a:hub:claudeAgent:a", 40],
+      ["env-a:hub:claudeAgent:b", 20],
     ]);
     expect(week).toMatchObject({ id: "seven_day", remainingPercent: 80, members: [{}] });
   });
@@ -762,5 +763,68 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("anonymous hub keys and simultaneous pool refills", () => {
+  it("keeps anonymous hub accounts separate across providers and sums simultaneous refills", () => {
+    const env = EnvironmentId.make("env-a");
+    const sourceId = UsageLimitSourceId.make("shared-hub");
+    const resetsAt = "2026-09-03T16:00:00.000Z";
+    const presentations = new Map([
+      [
+        env,
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                id: sourceId,
+                kind: "pool" as const,
+                label: "Shared Hub",
+                checkedAt: "2026-09-03T11:55:00.000Z",
+                accounts: [
+                  {
+                    id: "acct-1",
+                    driver: ProviderDriverKind.make("codex"),
+                    usageLimits: {
+                      checkedAt: "2026-09-03T11:55:00.000Z",
+                      windows: [{ ...window, usedPercent: 100, resetsAt }],
+                    },
+                  },
+                  {
+                    id: "acct-1",
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    usageLimits: {
+                      checkedAt: "2026-09-03T11:55:00.000Z",
+                      windows: [{ ...window, usedPercent: 100, resetsAt }],
+                    },
+                  },
+                  {
+                    id: "acct-2",
+                    driver: ProviderDriverKind.make("codex"),
+                    usageLimits: {
+                      checkedAt: "2026-09-03T11:55:00.000Z",
+                      windows: [{ ...window, usedPercent: 100, resetsAt }],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(presentations);
+    expect(accounts).toHaveLength(3);
+    expect(new Set(accounts.map((account) => account.key)).size).toBe(3);
+    const pools = collectLimitPools(accounts, now);
+    expect(pools.map((pool) => pool.driver).sort()).toEqual(["claudeAgent", "codex"]);
+    const codexPool = pools.find((pool) => pool.driver === "codex");
+    const codexWindow = codexPool?.windows[0];
+    expect(codexWindow).toBeDefined();
+    expect(nextPoolRefill(codexWindow!, now)?.restoresPercent).toBe(100);
   });
 });

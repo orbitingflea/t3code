@@ -1198,7 +1198,7 @@ describe("quotaForecastMath", () => {
       `${envA}:${sourceA.id}`,
       "anon-1",
     );
-    expect(anonKey).toBe(`${remoteEndpoint}:anon-1:ws-1`);
+    expect(anonKey).toBe(`${remoteEndpoint}:codex:anon-1:ws-1`);
 
     const weights = collectHistoryWeights(selectedWeightSources, "sevenDay", {
       presentations,
@@ -1243,7 +1243,7 @@ describe("quotaForecastMath", () => {
       presentations: planOnlyPresentations,
       provider: "codex",
     });
-    expect(planWeights.get(`${remoteEndpoint}:anon-1:ws-1`)).toBe(20);
+    expect(planWeights.get(`${remoteEndpoint}:codex:anon-1:ws-1`)).toBe(20);
     expect(planWeights.get("codex:tied@example.com")).toBe(20);
   });
 });

@@ -214,17 +214,38 @@ export function ThreadDetailsMiniQuota({
           ]),
         );
   const pool = buildMiniForecastPool(resolved, target, provider, environmentId, model, nowMs);
-  const scopedPresentation =
+  const scopedSources =
     currentPresentation && currentPresentation.serverConfig !== null && routedHubIds !== null
+      ? (currentPresentation.serverConfig.usageLimitSources ?? [])
+          .filter((source) => routedHubIds.has(source.id))
+          .map((source) =>
+            routes === null ? source : { ...source, accounts: source.accounts.filter(routes) },
+          )
+      : null;
+  const scopedPresentation =
+    currentPresentation && currentPresentation.serverConfig !== null && scopedSources !== null
       ? {
           ...currentPresentation,
           serverConfig: {
             ...currentPresentation.serverConfig,
-            usageLimitSources: (currentPresentation.serverConfig.usageLimitSources ?? [])
-              .filter((source) => routedHubIds.has(source.id))
-              .map((source) =>
-                routes === null ? source : { ...source, accounts: source.accounts.filter(routes) },
-              ),
+            providers:
+              resolved?.kind === "instance"
+                ? provider
+                  ? [provider]
+                  : []
+                : (currentPresentation.serverConfig.providers ?? []).filter((entry) =>
+                    scopedSources.some((source) =>
+                      source.accounts.some(
+                        (account) =>
+                          limitsNotice(account.usageLimits) === null &&
+                          account.driver === entry.driver &&
+                          account.workspaceId === entry.auth.workspaceId &&
+                          account.email !== undefined &&
+                          account.email.toLowerCase() === entry.auth.email?.toLowerCase(),
+                      ),
+                    ),
+                  ),
+            usageLimitSources: scopedSources,
             ...(currentPresentation.serverConfig.settings
               ? {
                   settings: {
@@ -232,7 +253,7 @@ export function ThreadDetailsMiniQuota({
                     usageLimitSources: Object.fromEntries(
                       Object.entries(
                         currentPresentation.serverConfig.settings.usageLimitSources ?? {},
-                      ).filter(([id]) => routedHubIds.has(id as UsageLimitSourceId)),
+                      ).filter(([id]) => routedHubIds!.has(id as UsageLimitSourceId)),
                     ),
                   },
                 }

@@ -26,6 +26,7 @@ import {
   type LimitPresentations,
   limitsNotice,
   nativeRowKey,
+  nextPoolRefill,
   providersWithLimits,
   resolvePoolWindowWeights,
 } from "@t3tools/shared/usageLimits";
@@ -220,24 +221,30 @@ export function nextPoolWindowRefill(
   nowMs: number,
 ): { readonly at: number; readonly restoresPercent: number } | null {
   if (!pool) return null;
-  let earliest: { readonly at: number; readonly restoresPercent: number } | null = null;
-  for (const win of poolWindowsForForecast(pool, provider, windowKind, family)) {
-    const first = win.resets.find((reset) => reset.at > nowMs && reset.member.refillPercent > 0);
-    if (!first || (earliest !== null && first.at >= earliest.at)) continue;
-    const totalWeight = win.members.reduce((sum, member) => sum + member.weight, 0);
-    const weightedRefill = win.resets.reduce(
-      (sum, reset) =>
-        reset.at > nowMs && reset.member.refillPercent > 0 && reset.at - first.at <= 1_000
-          ? sum + reset.member.refillPercent * reset.member.weight
-          : sum,
-      0,
-    );
-    earliest = {
-      at: first.at,
-      restoresPercent: totalWeight > 0 ? Math.round(weightedRefill / totalWeight) : 0,
-    };
+  const windows = poolWindowsForForecast(pool, provider, windowKind, family);
+  if (windows.length === 0) return null;
+  if (windows.length === 1) {
+    const refill = nextPoolRefill(windows[0]!, nowMs, { allowRoundedZero: true });
+    return refill ? { at: refill.at, restoresPercent: refill.restoresPercent } : null;
   }
-  return earliest;
+  const seen = new Set<string>();
+  const members: LimitPoolWindow["members"][number][] = [];
+  const resets: LimitPoolWindow["resets"][number][] = [];
+  for (const win of windows) {
+    const keptKeys = new Set<string>();
+    for (const member of win.members) {
+      if (seen.has(member.account.key)) continue;
+      seen.add(member.account.key);
+      keptKeys.add(member.account.key);
+      members.push(member);
+    }
+    for (const reset of win.resets) {
+      if (keptKeys.has(reset.member.account.key)) resets.push(reset);
+    }
+  }
+  resets.sort((left, right) => left.at - right.at);
+  const refill = nextPoolRefill({ members, resets }, nowMs, { allowRoundedZero: true });
+  return refill ? { at: refill.at, restoresPercent: refill.restoresPercent } : null;
 }
 
 export function extractLiveForecastAccounts(

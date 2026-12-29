@@ -60,7 +60,7 @@ function toAccountRows(
     .map((acct) => {
       const cap = nonNegativeFinite(acct.cap);
       const spent = nonNegativeFinite(acct.spent);
-      const remaining = Math.max(0, cap - spent);
+      const remaining = Math.round(Math.max(0, cap - spent) * 1e6) / 1e6;
       const remainingPct = cap > 0 ? clampPct((remaining * 100) / cap) : 0;
       const reserve = nonNegativeFinite(acct.reserve);
       return {

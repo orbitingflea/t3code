@@ -13,6 +13,7 @@ import {
   filterAntigravityHubAccount,
   hubRoutes,
   instanceHubs,
+  nextPoolRefill,
   sortUsageWindows,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -79,9 +80,7 @@ export function resolveThreadHttpQuotas(
 
 export function nextPoolReset(window: LimitPoolWindow, now: number) {
   const pooled = window.members.length > 1;
-  return (
-    window.resets.find((reset) => reset.at > now && (!pooled || reset.restoresPercent > 0)) ?? null
-  );
+  return nextPoolRefill(window, now, { includeZero: !pooled });
 }
 
 function hubPool(
