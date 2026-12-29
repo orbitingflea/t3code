@@ -426,7 +426,7 @@ function buildPoolForecastView(input: {
     globalReset,
     formatRemaining: (pct) =>
       `${showUsed ? 100 - Math.round(100 - pct) : Math.round(pct)}% ${showUsed ? "used" : "left"}`,
-    formatGain: (pct) => `${showUsed ? "-" : "+"}${Math.round(pct)}%`,
+    formatGain: (pct) => (showUsed ? `+${Math.round(pct)}% restored` : `+${Math.round(pct)}%`),
     note: problem
       ? { text: problem, tone: "warning" }
       : hasMeasuredDrain
@@ -731,14 +731,16 @@ export function buildProviderLimitsPanelView(input: {
   const when = dep === null ? "" : dep <= nowMs ? "now" : formatForecastWeekdayTime(dep);
   const emptyNow = dep !== null && dep <= nowMs;
   const takeaway = emptyNow
-    ? "Empty now"
+    ? showUsed
+      ? "At limit now"
+      : "Empty now"
     : !series.hasMeasuredDrain
       ? null
       : dep === null
         ? `Lasts ${horizon.label}`
         : resetBeforeDepletion
-          ? `Empty ${when} without reset`
-          : `Empty ${when}`;
+          ? `${showUsed ? "Hits limit" : "Empty"} ${when} without reset`
+          : `${showUsed ? "Hits limit" : "Empty"} ${when}`;
   const takeawayTone: ForecastTone =
     takeaway === null || dep === null ? "muted" : resetBeforeDepletion ? "warning" : "danger";
 
@@ -785,10 +787,11 @@ export function buildProviderLimitsPanelView(input: {
     }
     if (earliest !== null) {
       const otherWhen = earliest.atMs <= nowMs ? "now" : formatForecastWeekdayTime(earliest.atMs);
+      const limitVerb = showUsed ? (otherWhen === "now" ? "at limit" : "hits limit") : "empty";
       secondaryAlert =
         earliest.key === family
-          ? `${earliest.windowLabel === "5-hour" ? "5-hour" : "Weekly"} empty ${otherWhen}`
-          : `${earliest.label} (${earliest.windowLabel}) empty ${otherWhen}`;
+          ? `${earliest.windowLabel === "5-hour" ? "5-hour" : "Weekly"} ${limitVerb} ${otherWhen}`
+          : `${earliest.label} (${earliest.windowLabel}) ${limitVerb} ${otherWhen}`;
     }
   }
 
@@ -796,7 +799,7 @@ export function buildProviderLimitsPanelView(input: {
   const nextResetText =
     poolRefill !== null
       ? poolRefill.restoresPercent > 0
-        ? `Resets ${showUsed ? "-" : "+"}${poolRefill.restoresPercent}% in ${formatRelativeDuration(poolRefill.at - nowMs)}`
+        ? `${showUsed ? "Restores" : "Resets"} +${poolRefill.restoresPercent}% in ${formatRelativeDuration(poolRefill.at - nowMs)}`
         : `Resets in ${formatRelativeDuration(poolRefill.at - nowMs)}`
       : series.nextRefill
         ? `Resets in ${formatRelativeDuration(series.nextRefill.atMs - nowMs)}`
@@ -885,7 +888,7 @@ export function buildBudgetLimitsPanelView(
   const lastSampleTs = series.historyPoints.at(-1)?.tsMs;
   const staleUpdatedText =
     lastSampleTs !== undefined && nowMs - lastSampleTs > 6 * 3_600_000
-      ? `Updated ${formatForecastDate(lastSampleTs).replaceAll(" ", "\u00A0")}`
+      ? `Updated\u00A0${formatForecastDate(lastSampleTs).replaceAll(" ", "\u00A0")}`
       : null;
   const nextResetAmount =
     nextRefill !== null && (nextRefill.amount > 0.05 || !resetsMonthly)

@@ -391,7 +391,7 @@ describe("quotaForecastView", () => {
     expect(panel.headlineUnit).toBe("usable");
     expect(panel.reserveSummary).toBe("$106 balance · $30 reserve");
     expect(panel.takeaway).toMatch(/^Lasts until .+ reset$/);
-    expect(panel.staleUpdatedText).toMatch(/^Updated [A-Za-z]+\u00A0\d+$/);
+    expect(panel.staleUpdatedText).toMatch(/^Updated\u00A0[A-Za-z]+\u00A0\d+$/);
 
     const errored = buildBudgetLimitsPanelView(
       presentations,
@@ -1499,13 +1499,14 @@ describe("quotaForecastView", () => {
       showUsed: true,
       nowMs: NOW_MS,
     });
-    expect(usedPanel.nextResetText).toBe("Resets -77% in 2d 6h");
+    expect(usedPanel.nextResetText).toBe("Restores +77% in 2d 6h");
+    expect(usedPanel.takeaway).toMatch(/^Hits limit /);
     expect(usedPanel.view?.series.historyPoints[0]?.remaining).toBeCloseTo(70, 1);
     expect(usedPanel.view?.series.forecastPoints[0]?.remaining).toBeCloseTo(77, 1);
     expect(usedPanel.view?.globalReset?.postResetPoints[1]?.remaining).toBe(0);
     expect(usedPanel.view?.formatRemaining(77)).toBe("77% used");
     expect(usedPanel.view?.formatRemaining(12.5)).toBe("12% used");
-    expect(usedPanel.view?.formatGain(53)).toBe("-53%");
+    expect(usedPanel.view?.formatGain(53)).toBe("+53% restored");
 
     const agyPool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
       (item) => item.driver === "antigravity",
