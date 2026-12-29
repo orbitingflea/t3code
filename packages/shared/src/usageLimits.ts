@@ -375,7 +375,7 @@ export const hubRowKey = (
   account: UsageLimitSourceAccount,
 ) =>
   resolveKey(account) ??
-  `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+  `${hubIdentity(environmentId, source)}:${account.driver}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 export function hubIdentity(
@@ -981,6 +981,35 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   });
   const driver = accounts[0]?.driver;
   return pools.sort((left, right) => compareUsageWindows(driver, left, right));
+}
+
+export function nextPoolRefill(
+  pool: Pick<LimitPoolWindow, "members" | "resets">,
+  now: number,
+  options?: { readonly includeZero?: boolean; readonly allowRoundedZero?: boolean },
+): {
+  readonly member: LimitPoolMember;
+  readonly at: number;
+  readonly restoresPercent: number;
+} | null {
+  const totalWeight = pool.members.reduce((sum, member) => sum + member.weight, 0);
+  for (let index = 0; index < pool.resets.length; index += 1) {
+    const first = pool.resets[index]!;
+    if (first.at <= now) continue;
+    if (!options?.includeZero && first.member.refillPercent <= 0) continue;
+    let weightedRefill = 0;
+    for (let cursor = index; cursor < pool.resets.length; cursor += 1) {
+      const reset = pool.resets[cursor]!;
+      if (reset.at - first.at > 1_000) break;
+      if (reset.member.refillPercent > 0) {
+        weightedRefill += reset.member.refillPercent * reset.member.weight;
+      }
+    }
+    const restoresPercent = totalWeight > 0 ? Math.round(weightedRefill / totalWeight) : 0;
+    if (!options?.includeZero && !options?.allowRoundedZero && restoresPercent <= 0) continue;
+    return { member: first.member, at: first.at, restoresPercent };
+  }
+  return null;
 }
 
 const DEFAULT_LIMIT_NOTICE_COPY = {

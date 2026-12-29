@@ -1261,6 +1261,34 @@ describe("quotaForecastView", () => {
       text: "Could not reach environment for quota history.",
       tone: "warning",
     });
+
+    const poolFailure = buildProviderLimitsPanelView({
+      presentations,
+      query: collapsedQuery,
+      histories: [
+        {
+          environmentId: envPrimary,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: UsageLimitSourceId.make("pool-primary"),
+                label: "Primary Hub",
+                truncated: false,
+                points: [],
+                error: "HttpClientError: Transport error (ECONNREFUSED http://127.0.0.1:8317)",
+              },
+            ],
+          },
+          error: null,
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(poolFailure.view?.note).toEqual({
+      text: "Primary Hub: Could not reach quota pool for history.",
+      tone: "warning",
+    });
   });
 
   it("sums simultaneous pool refills and keeps earlier small refills without skipping", () => {
@@ -1370,6 +1398,29 @@ describe("quotaForecastView", () => {
       providerId: "codex",
     });
     expect(tinyEarlyPanel.nextResetText).toBe("Resets in 2h");
+
+    const floatReserveView = buildBudgetLimitsPanelView(
+      new Map(),
+      {
+        environmentId: envId,
+        budget: {
+          id: "float-reserve",
+          label: "Float Reserve",
+          currency: "USD",
+          checkedAt: CHECKED_AT,
+          periodStartAt: "2026-12-01T00:00:00.000Z",
+          periodEndAt: "2027-01-01T00:00:00.000Z",
+          accounts: [
+            { id: "a", label: "A", cap: 10, spent: 8.65, reserve: 1.35, active: true },
+            { id: "b", label: "B", cap: 20, spent: 0, reserve: 1, active: false },
+          ],
+          points: [],
+        },
+      },
+      new Set(),
+      NOW_MS,
+    );
+    expect(floatReserveView.reserveSummary).toBe("$21.4 balance · $2.4 reserve");
   });
 
   it("inverts forecast points and labels for showUsed, warns on same-family secondary windows, and separates pool transport errors", () => {
