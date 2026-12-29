@@ -117,8 +117,8 @@ export function usageLimitBlockedRun(
 
 const REFUSED_CONTINUATION_BACKOFF_MINUTES = [2, 5, 15] as const;
 
-export const MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS =
-  REFUSED_CONTINUATION_BACKOFF_MINUTES.length + 3;
+// Covers pre-reset retries (including pre-upgrade chains) plus post-reset backoffs while bounding cycles.
+export const MAX_USAGE_LIMIT_CONTINUATION_ANCESTORS = 32;
 
 export interface UsageLimitRecoveryReset {
   readonly resetAt: string;
