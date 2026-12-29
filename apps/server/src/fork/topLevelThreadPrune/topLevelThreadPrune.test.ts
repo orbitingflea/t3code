@@ -1828,13 +1828,26 @@ describe("topLevelThreadPrune", () => {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
 
       const awaitedIds: Array<string> = [];
+      let inFlightAwaits = 0;
+      let maxInFlightAwaits = 0;
       const awaitingStarted = yield* Deferred.make<void>();
       const trackedOutbox: EffectOutbox.EffectOutboxV2Shape = {
         ...outbox,
         awaitSettled: (effectId) => {
           awaitedIds.push(effectId);
-          return Deferred.succeed(awaitingStarted, undefined).pipe(
-            Effect.andThen(outbox.awaitSettled(effectId)),
+          return Effect.acquireUseRelease(
+            Effect.sync(() => {
+              inFlightAwaits += 1;
+              maxInFlightAwaits = Math.max(maxInFlightAwaits, inFlightAwaits);
+            }),
+            () =>
+              Deferred.succeed(awaitingStarted, undefined).pipe(
+                Effect.andThen(outbox.awaitSettled(effectId)),
+              ),
+            () =>
+              Effect.sync(() => {
+                inFlightAwaits -= 1;
+              }),
           );
         },
       };
@@ -1854,6 +1867,7 @@ describe("topLevelThreadPrune", () => {
 
       yield* Deferred.await(awaitingStarted);
       assert.isAbove(awaitedIds.length, 0);
+      assert.equal(maxInFlightAwaits, 1);
       const cancelled = yield* outbox.cancelUnsettled({
         threadId: ThreadId.make("t-drain-event"),
         effectTypes: [
@@ -1868,8 +1882,196 @@ describe("topLevelThreadPrune", () => {
 
       const result = yield* Fiber.join(pruning);
       assert.equal(result.prunedThreadCount, 1);
+      assert.equal(maxInFlightAwaits, 1);
       assert.equal(yield* countContentRows("t-drain-event"), 0);
     }).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "offline cleanup preserves attachments of previously-deleted run-fork ancestors held unpurged",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(NOW));
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-prune-held-ancestor-attach-",
+          });
+
+          const srcId = ThreadId.make("t-src-held");
+          const heldAtt = createAttachmentId("t-src-held", ".txt")!;
+          const heldPath = path.join(attachmentsDir, `${heldAtt}.txt`);
+          yield* fs.writeFileString(heldPath, "held-ancestor-file");
+
+          yield* seedThreads([
+            ["t-src-held", { lastActivity: OLD, deletedAt: OLD }],
+            [
+              "t-fork-only",
+              {
+                lastActivity: OLD,
+                lineage: childLineage("t-src-held", "fork"),
+                forkedFrom: {
+                  type: "run",
+                  threadId: srcId,
+                  runId: RunId.make("run:t-src-held"),
+                },
+              },
+            ],
+          ]);
+
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_context_transfers (
+              context_transfer_id, source_thread_id, target_thread_id, target_run_id, type, status, updated_at, payload_json
+            ) VALUES (
+              'xfer:fork-only', ${srcId}, 't-fork-only', NULL, 'fork', 'consumed', ${OLD}, '{}'
+            )
+          `;
+          yield* sql`
+            UPDATE orchestration_v2_projection_messages
+            SET run_id = ${RunId.make("run:t-src-held")},
+                payload_json = json_set(
+                  payload_json,
+                  '$.runId', ${RunId.make("run:t-src-held")},
+                  '$.attachments',
+                  json(${JSON.stringify([
+                    {
+                      type: "file",
+                      id: heldAtt,
+                      name: "held.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 18,
+                    },
+                  ])})
+                )
+            WHERE thread_id = ${srcId} AND message_id = 'msg:t-src-held'
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_effect_outbox (
+              effect_id, command_id, thread_id, effect_type, payload_json,
+              status, attempt_count, available_at, created_at, updated_at
+            ) VALUES (
+              'eff:src-held:cleanup', 'cmd:src-held', ${srcId}, 'terminal.cleanup', '{}',
+              'pending', 0, ${OLD}, ${OLD}, ${OLD}
+            )
+          `;
+
+          const plan = yield* planTopLevelThreadPrune();
+          assert.deepEqual([...plan.threadIds], ["t-fork-only"]);
+
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+
+          const result = yield* executeTopLevelThreadPrune(plan, {
+            sql,
+            eventSink,
+            projectionStore,
+            projectionMaintenance,
+            idAllocator,
+            threadCommands,
+            mode: "offline",
+            attachmentsDir,
+          });
+
+          assert.equal(result.prunedThreadCount, 1);
+          assert.isTrue(yield* fs.exists(heldPath));
+        }),
+      ).pipe(Effect.provide(makeMemoryLayer())),
+  );
+
+  it.effect(
+    "checks each ancestor once on a stuck run-fork chain instead of re-checking quadratically",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        yield* seedThreads([
+          ["t-stuck-0", { lastActivity: OLD }],
+          [
+            "t-stuck-1",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-stuck-0", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-stuck-0"),
+                runId: RunId.make("run:t-stuck-0"),
+              },
+            },
+          ],
+          [
+            "t-stuck-2",
+            {
+              lastActivity: OLD,
+              lineage: childLineage("t-stuck-1", "fork"),
+              forkedFrom: {
+                type: "run",
+                threadId: ThreadId.make("t-stuck-1"),
+                runId: RunId.make("run:t-stuck-1"),
+              },
+            },
+          ],
+        ]);
+
+        const plan = yield* planTopLevelThreadPrune();
+        assert.deepEqual([...plan.threadIds], ["t-stuck-2", "t-stuck-1", "t-stuck-0"]);
+
+        const sql = yield* SqlClient.SqlClient;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const purgeCalls: Array<ThreadId> = [];
+        let unpurgedCheckQueries = 0;
+
+        const result = yield* executeTopLevelThreadPrune(plan, {
+          sql,
+          eventSink,
+          projectionStore,
+          projectionMaintenance: {
+            ...projectionMaintenance,
+            purgeDeletedThread: (id) =>
+              Effect.gen(function* () {
+                purgeCalls.push(id);
+                if (id === ThreadId.make("t-stuck-2")) {
+                  for (const stuckId of ["t-stuck-0", "t-stuck-1", "t-stuck-2"]) {
+                    yield* sql`
+                      INSERT INTO orchestration_v2_effect_outbox (
+                        effect_id, command_id, thread_id, effect_type, payload_json,
+                        status, attempt_count, available_at, created_at, updated_at
+                      ) VALUES (
+                        ${`eff:${stuckId}:stuck`}, ${`cmd:${stuckId}`}, ${stuckId}, 'terminal.cleanup', '{}',
+                        'running', 1, ${NOW}, ${NOW}, ${NOW}
+                      )
+                    `.pipe(Effect.orDie);
+                  }
+                }
+                return yield* projectionMaintenance.purgeDeletedThread(id);
+              }),
+          },
+          idAllocator,
+          mode: "offline",
+        }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const [text] = statement.compile();
+            if (text.includes("effect.effect_type <> 'thread-title.generate'")) {
+              unpurgedCheckQueries += 1;
+            }
+            return Effect.succeed(statement);
+          }),
+        );
+
+        assert.equal(result.prunedThreadCount, 3);
+        assert.deepEqual(purgeCalls, [
+          ThreadId.make("t-stuck-2"),
+          ThreadId.make("t-stuck-1"),
+          ThreadId.make("t-stuck-0"),
+        ]);
+        assert.equal(unpurgedCheckQueries, 1);
+      }).pipe(Effect.provide(makeMemoryLayer())),
   );
 
   it.effect(
