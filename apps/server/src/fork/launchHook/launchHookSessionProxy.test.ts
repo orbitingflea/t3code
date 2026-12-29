@@ -5554,6 +5554,7 @@ rl.on("close", () => process.exit(0));
       const providerThreadId = ProviderThreadId.make("pth-start-fail-race");
       const attemptId = RunAttemptId.make("attempt-start-fail-race");
       const turn1Id = ProviderTurnId.make("pturn-start-fail-1");
+      const turn2Id = ProviderTurnId.make("pturn-start-fail-2");
       const pThread = makeProviderThread({
         driver,
         instanceId,
@@ -5592,6 +5593,7 @@ rl.on("close", () => process.exit(0));
             handle.onStartTurn = () =>
               Effect.sync(() => {
                 replacementStartTurnCalls += 1;
+                emit.terminal(handle, turn2Id, "completed");
               });
           }
         },
@@ -5609,7 +5611,7 @@ rl.on("close", () => process.exit(0));
         });
 
       const sessionScope = yield* Scope.make();
-      const { proxy } = yield* openProxyRig({
+      const { proxy, observed } = yield* openProxyRig({
         launchHook: rig.coordinator,
         sessionScope,
         providerSessionId,
@@ -5632,8 +5634,13 @@ rl.on("close", () => process.exit(0));
       );
       assert.isTrue(Exit.isFailure(startExit));
       yield* Deferred.succeed(allowOpenFinish, undefined);
-      yield* Scope.close(sessionScope, Exit.void);
+      const events = yield* collectUntilMatch(observed, (es) =>
+        es.some((e) => e.type === "turn.terminal"),
+      );
+      const terminal = events.find((e) => e.type === "turn.terminal");
+      assert.strictEqual(terminal?.status, "interrupted");
       assert.strictEqual(replacementStartTurnCalls, 0);
+      yield* Scope.close(sessionScope, Exit.void);
     }),
   );
 });
