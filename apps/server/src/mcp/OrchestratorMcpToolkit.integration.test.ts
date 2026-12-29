@@ -455,6 +455,7 @@ describe("orchestrator MCP toolkit", () => {
         const progress = yield* invoke("t3_thread_read", {
           threadId: delegated.childThreadId,
           limit: 1,
+          view: "trace",
         });
         const progressPage = yield* decodeThreadRead(progress.structuredContent);
         expect(progressPage.items.map((item) => item.runId)).toEqual([runningFollowup.runId]);

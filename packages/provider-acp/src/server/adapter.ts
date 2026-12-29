@@ -866,6 +866,7 @@ export interface AcpAdapterFlavor {
   readonly backgroundTaskToolCallId?: (
     sessionId: string,
     taskId: string,
+    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<string | undefined>;
   /**
    * A tool that pins an idle ACP session without keeping turns Working or blocking session switches.
@@ -901,11 +902,8 @@ export interface AcpAdapterFlavor {
    */
   readonly hasPendingReply?: (
     sessionId: string,
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
-=======
     promptSentAt: number | undefined,
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
+    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (
@@ -11674,6 +11672,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.hasPendingReply?.(
             context.nativeThreadId,
             turnPromptSentAt.get(context.nativeThreadId),
+            context.runtime,
           ) ?? Effect.succeed(false);
 
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
@@ -11694,11 +11693,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!stillCurrent()) return;
             const pendingReply =
               !replyOpen && flavor.hasPendingReply !== undefined
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-                ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
-=======
                 ? yield* hasPendingReply(context)
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
                 : false;
             if (!stillCurrent()) return;
             if (pendingReply) {
@@ -11879,11 +11874,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const pendingReply =
                   flavor.hasPendingReply === undefined
                     ? false
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-                    : yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime).pipe(
-=======
                     : yield* hasPendingReply(context).pipe(
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
                         Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
                         Effect.orElseSucceed(() => true),
                       );
@@ -12884,11 +12875,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     status === "completed" &&
                     !context.interrupted &&
                     flavor.hasPendingReply !== undefined
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
-=======
                       ? yield* hasPendingReply(context)
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
                       : false;
                   const pendingSteerReply =
                     !pendingReply &&
@@ -12897,11 +12884,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !context.interrupted &&
                     context.pendingPromptSteers.length > 0 &&
                     flavor.hasPendingReply !== undefined
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
-=======
                       ? yield* hasPendingReply(context)
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
@@ -14590,6 +14573,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       const toolCallId = yield* flavor.backgroundTaskToolCallId(
                         context.nativeThreadId,
                         taskId,
+                        context.runtime,
                       );
                       if (toolCallId !== undefined) detachedByTaskId.set(taskId, toolCallId);
                     }

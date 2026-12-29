@@ -68,17 +68,11 @@ import {
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
 import {
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
   type ComposerSettings,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadShells,
-=======
-  composerSettingsAtom,
-  environmentProjects,
-  environmentThreadShells,
   projectHasThreadsAtom,
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 } from "./threads.ts";
 
 /**

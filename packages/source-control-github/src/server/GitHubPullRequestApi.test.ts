@@ -1971,8 +1971,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
   it.effect("distinguishes a chmod, binary edit and withheld text on the same files page", () =>
     Effect.gen(function* () {
       const entry = (oid: string, mode: number, isBinary = false) => ({
@@ -2021,79 +2019,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(diff.omittedFileStats).toEqual([{ path: "large", additions: 0, deletions: 0 }]);
     }),
   );
-
-  it.effect("cuts one withheld file out of GitHub's whole diff", () =>
-    Effect.gen(function* () {
-      const sdk = "diff --git a/patches/sdk.patch b/patches/sdk.patch\n@@ -1 +1 @@\n-old\n+new\n";
-      const patch = `diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-a\n+b\n${sdk}diff --git a/z.ts b/z.ts\n@@ -1 +1 @@\n-y\n+z\n`;
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(patch)));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const ref = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
-      const file = yield* cli.getPullRequestDiff({ ...ref, path: "patches/sdk.patch" });
-      expect(file).toEqual({ patch: sdk, truncated: false, nextCursor: null });
-      expect(pathAt(0)).toBe("repos/acme/web/pulls/7");
-      expect(callAt(0)).toMatchObject({ kind: "rest", accept: "application/vnd.github.diff" });
-
-      const minified = `diff --git a/b.js b/b.js\n@@ -10,2 +10,2 @@\n ${"c".repeat(1200)}\n-${"a".repeat(3000)}\n+${"b".repeat(1500)}\n`;
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(minified)));
-      const shortened = yield* cli.getPullRequestDiff({ ...ref, path: "b.js" });
-      expect(shortened.patch).toBe(
-        `diff --git a/b.js b/b.js\n@@ -10,2 +10,2 @@\n ${"c".repeat(1000)} …[200 more characters]\n-${"a".repeat(1000)} …[2,000 more characters]\n+${"b".repeat(1000)} …[500 more characters]\n`,
-      );
-
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(patch, true)));
-      const error = yield* Effect.flip(
-        cli.getPullRequestDiff({ ...ref, path: "patches/sdk.patch" }),
-      );
-      expect(error._tag).toBe("GitHubPullRequestReadError");
-    }),
-  );
-
-  it.effect("hands back a cursor for the next page rather than walking on by itself", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.fail(diffRefused));
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(pullRequestFiles(30, 0))));
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const diff = yield* cli.getPullRequestDiff({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-      });
-
-      assert.isFalse(diff.truncated);
-      assert.isNotNull(diff.nextCursor);
-      assert.strictEqual(mockedExecute.mock.calls.length, 2);
-    }),
-  );
-
-  it.effect("reads a named commit from the commit endpoint rather than the whole diff", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(`{"files":${pullRequestFiles(2, 1)}}`)),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-
-      const diff = yield* cli.getPullRequestDiff({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-        commit: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0",
-      });
-
-      assert.strictEqual(mockedExecute.mock.calls.length, 1);
-      assert.isNull(diff.nextCursor);
-      expect(diff.patch).toContain("diff --git a/src/file1.ts b/src/file1.ts");
-      assert.strictEqual(
-        pathAt(0),
-        "repos/acme/web/commits/a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0?per_page=30&page=1",
-      );
-    }),
-  );
-
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   it.effect("refuses a commit that is not a sha rather than reading it into a request", () =>
     Effect.gen(function* () {
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;

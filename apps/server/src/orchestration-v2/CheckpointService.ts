@@ -274,9 +274,6 @@ export interface CheckpointServiceV2Shape {
     }>,
     CheckpointServiceV2Error
   >;
-  readonly validateRestoreTargets: (
-    targets: ReadonlyArray<CheckpointRestoreTarget>,
-  ) => Effect.Effect<void, CheckpointRestoreError>;
   /**
    * Checks that every target checkpoint is ready, its ref exists, and its Git index is unlocked,
    * before a rewind mutates the provider conversation.
@@ -1065,11 +1062,7 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
       );
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-    const restoreError = (target: CheckpointRestoreTarget, cause: unknown) =>
-=======
     const restoreTargetFailed = (target: CheckpointRestoreTarget, cause: unknown) =>
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
       isCheckpointRestoreError(cause)
         ? Effect.succeed(cause)
         : Effect.map(
@@ -1081,15 +1074,6 @@ export const layer: Layer.Layer<
               new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
           );
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-    const validateRestoreTargets: CheckpointServiceV2Shape["validateRestoreTargets"] = Effect.fn(
-      "CheckpointService.validateRestoreTargets",
-    )(function* (targets) {
-      for (const target of targets) {
-        if (target.checkpoint.status !== "ready") {
-          return yield* Effect.flip(
-            restoreError(target, `Checkpoint status is ${target.checkpoint.status}.`),
-=======
     const requireSnapshots = Effect.fnUntraced(function* (
       targets: ReadonlyArray<CheckpointRestoreTarget>,
     ) {
@@ -1097,7 +1081,6 @@ export const layer: Layer.Layer<
         if (target.checkpoint.status !== "ready") {
           return yield* Effect.flip(
             restoreTargetFailed(target, `Checkpoint status is ${target.checkpoint.status}.`),
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
           );
         }
       }
@@ -1105,33 +1088,17 @@ export const layer: Layer.Layer<
         targets,
         (target) =>
           checkpointStore
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-            .hasCheckpointRef({
-              cwd: target.scope.cwd,
-              checkpointRef: target.checkpoint.ref,
-            })
-            .pipe(
-              Effect.catch((cause) => Effect.flip(restoreError(target, cause))),
-              Effect.flatMap((exists) =>
-                exists
-                  ? Effect.void
-                  : Effect.flip(restoreError(target, "Checkpoint ref is unavailable.")),
-              ),
-=======
             .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
             .pipe(
               Effect.flatMap((exists) =>
                 exists ? Effect.void : Effect.fail("Checkpoint ref is unavailable."),
               ),
               Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause))),
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
             ),
         { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
       );
     });
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
     const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
       "CheckpointService.validateRestore",
     )(function* (input) {
@@ -1161,17 +1128,11 @@ export const layer: Layer.Layer<
         { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
       );
     });
-
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
         const { nested } = yield* Effect.all(
           {
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-            validated: validateRestoreTargets(input.targets),
-=======
             validated: requireSnapshots(input.targets),
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
             nested: resolveNestedScopePaths(input.scopes),
           },
           { concurrency: "unbounded" },
@@ -1272,11 +1233,7 @@ export const layer: Layer.Layer<
                 });
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
               }),
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-            ).pipe(Effect.catch((cause) => Effect.flip(restoreError(target, cause)))),
-=======
             ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
           { concurrency: restoreConcurrency, discard: true },
         ).pipe(
           Effect.onError(() =>
@@ -1657,11 +1614,7 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       hitSizeLimit: ({ id, scopeId }) => Effect.sync(() => sizeLimitHits.get(scopeId) === id),
       captureRepository,
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-      validateRestoreTargets,
-=======
       validateRestore,
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
       restore,
       deleteStaleRefs,
       discardScopeSnapshots,

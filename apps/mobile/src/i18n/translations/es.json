@@ -7007,11 +7007,6 @@
   "4ae5ac137a95b084": "No se pudo actualizar el objetivo",
   "8464aaadfb90bbfd": "Detener el trabajo en segundo plano",
   "21e816caa15266ba": "Pospuesto",
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-  "c92b6506debbe40f": ["Pospuesto, quedan ", ["time"]],
-=======
-  "26eefc67379c4b39": "Resuelto",
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   "a94e98bb5f6ae323": "Reactivado tras posponer",
   "4a837115df4980bb": "Reactivando...",
   "172c38e93cdcebc6": "Descartando...",

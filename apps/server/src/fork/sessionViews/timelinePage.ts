@@ -34,6 +34,7 @@ interface SessionTimelineIndexRow {
 }
 
 const BATCH_MAX_SIZE = 128;
+const ORDINAL_FINE_BUCKET_SIZE = 1024;
 const CLASSIC_MESSAGE_TYPES = new Set(["user_message", "assistant_message", "proposed_plan"]);
 
 const decodeTurnItem = Schema.decodeUnknownEffect(
@@ -322,6 +323,7 @@ const buildLocalPositionedItems = Effect.fn("SessionViews.buildLocalPositionedIt
   descending: boolean,
   startEdge: number,
   startBoundary: TimelineKey | undefined,
+  visibleBefore?: (ordinal: number, itemId?: string) => Effect.Effect<number, SqlError.SqlError>,
 ) {
   if (selected.length === 0) return [] as ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   const past = sql.literal(descending ? "<" : ">");
@@ -337,28 +339,56 @@ const buildLocalPositionedItems = Effect.fn("SessionViews.buildLocalPositionedIt
       to: { ordinal: to.ordinal, turn_item_id: to.turn_item_id },
     };
   });
-  const distances = yield* sql<{ readonly distance: number }>`
-    WITH bounds AS MATERIALIZED (
-      SELECT
-        gap.key AS gap_key,
-        COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}) AS from_ordinal,
-        json_extract(gap.value, '$.from.turn_item_id') AS from_turn_item_id,
-        json_extract(gap.value, '$.to.ordinal') AS to_ordinal,
-        json_extract(gap.value, '$.to.turn_item_id') AS to_turn_item_id
-      FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
-    )
-    SELECT (
-      SELECT COUNT(*) ${allItems}
-        AND (ordinal, turn_item_id) ${past} (bounds.from_ordinal, bounds.from_turn_item_id)
-        AND (ordinal, turn_item_id) ${through} (bounds.to_ordinal, bounds.to_turn_item_id)
-    ) AS distance
-    FROM bounds
-    ORDER BY bounds.gap_key
-  `;
+  const distances =
+    visibleBefore !== undefined
+      ? yield* sql<{ readonly distance: number }>`
+          WITH bounds AS MATERIALIZED (
+            SELECT
+              gap.key AS gap_key,
+              COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}) AS from_ordinal,
+              json_extract(gap.value, '$.from.turn_item_id') AS from_turn_item_id,
+              json_extract(gap.value, '$.to.ordinal') AS to_ordinal,
+              json_extract(gap.value, '$.to.turn_item_id') AS to_turn_item_id
+            FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
+          )
+          SELECT (
+            SELECT COUNT(*) FROM (
+              SELECT 1 ${allItems}
+                AND (ordinal, turn_item_id) ${past} (bounds.from_ordinal, bounds.from_turn_item_id)
+                AND (ordinal, turn_item_id) ${through} (bounds.to_ordinal, bounds.to_turn_item_id)
+              LIMIT ${ORDINAL_FINE_BUCKET_SIZE}
+            )
+          ) AS distance
+          FROM bounds
+          ORDER BY bounds.gap_key
+        `
+      : yield* sql<{ readonly distance: number }>`
+          WITH bounds AS MATERIALIZED (
+            SELECT
+              gap.key AS gap_key,
+              COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}) AS from_ordinal,
+              json_extract(gap.value, '$.from.turn_item_id') AS from_turn_item_id,
+              json_extract(gap.value, '$.to.ordinal') AS to_ordinal,
+              json_extract(gap.value, '$.to.turn_item_id') AS to_turn_item_id
+            FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
+          )
+          SELECT (
+            SELECT COUNT(*) ${allItems}
+              AND (ordinal, turn_item_id) ${past} (bounds.from_ordinal, bounds.from_turn_item_id)
+              AND (ordinal, turn_item_id) ${through} (bounds.to_ordinal, bounds.to_turn_item_id)
+          ) AS distance
+          FROM bounds
+          ORDER BY bounds.gap_key
+        `;
   let position = startEdge;
   const items: Array<OrchestrationV2ProjectedTurnItem> = [];
   for (const [index, entry] of selected.entries()) {
-    position += (descending ? -1 : 1) * (distances[index]?.distance ?? 1);
+    const distance = distances[index]?.distance ?? 1;
+    // Once a gap fills a bucket, use the rank index instead of scanning the rest.
+    position =
+      visibleBefore !== undefined && distance === ORDINAL_FINE_BUCKET_SIZE
+        ? yield* visibleBefore(entry.ordinal, entry.turn_item_id)
+        : position + (descending ? -distance : distance);
     items.push({
       position,
       visibility: "local",
@@ -378,6 +408,7 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
     options: ProjectionTimelinePageOptions,
     subagent: SubagentOpenerContext,
     hiddenIds: ReadonlyArray<string>,
+    visibleBefore?: (ordinal: number, itemId?: string) => Effect.Effect<number, SqlError.SqlError>,
   ): Effect.fn.Return<ProjectionTimelinePage, SqlError.SqlError | Schema.SchemaError> {
     const hiddenIdsJson = hiddenIds.length === 0 ? null : encodeIdList(hiddenIds);
     const visiblePlain =
@@ -505,6 +536,7 @@ const readLocalClassicMessagesPage = Effect.fn("SessionViews.readLocalClassicMes
         descending,
         startEdge,
         startBoundary,
+        options.runId === undefined ? visibleBefore : undefined,
       );
 
     const after = options.afterPosition ?? -1;
@@ -580,7 +612,13 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
   options: ProjectionTimelinePageOptions,
   readVisible: () => Effect.Effect<ReadonlyArray<SessionTimelineIndexRow>, E>,
   openLocal?: () => Effect.Effect<
-    { readonly hidden: ReadonlyArray<{ readonly turn_item_id: string }> } | null,
+    {
+      readonly hidden: ReadonlyArray<{ readonly turn_item_id: string }>;
+      readonly visibleBefore?: (
+        ordinal: number,
+        itemId?: string,
+      ) => Effect.Effect<number, SqlError.SqlError>;
+    } | null,
     E2
   >,
 ): Effect.fn.Return<
@@ -643,7 +681,14 @@ export const tryTimelinePage = Effect.fn("SessionViews.tryTimelinePage")(functio
     initialOpenerItemId,
   };
   if (hiddenIds !== undefined) {
-    return yield* readLocalClassicMessagesPage(sql, threadId, options, subagent, hiddenIds);
+    return yield* readLocalClassicMessagesPage(
+      sql,
+      threadId,
+      options,
+      subagent,
+      hiddenIds,
+      localTimeline?.visibleBefore,
+    );
   }
   const visibleRows =
     options.runId === undefined

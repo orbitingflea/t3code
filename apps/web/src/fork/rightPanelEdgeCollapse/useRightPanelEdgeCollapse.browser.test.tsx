@@ -172,7 +172,7 @@ describe("useRightPanelEdgeCollapse", () => {
     expect(surfaceVisible()).toBe("true");
     await drag.release(600);
 
-    expect(localStorage.getItem(KEY)).toBe("600");
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ width: 600, overshoot: 40 });
     expectRestingPanel(host, 600);
     expect(surfaceVisible()).toBe("true");
     expect(callbacks.onClosePanel).not.toHaveBeenCalled();

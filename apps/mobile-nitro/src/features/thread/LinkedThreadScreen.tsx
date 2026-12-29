@@ -11,11 +11,8 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
 import { formatSpokenCallMessageDisplay } from "@t3tools/shared/fork/spokenCallSentences";
-=======
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -58,16 +55,13 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       </View>
     );
   }
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-  if (entry.type === "sent-message") return <Markdown text={entry.text} />;
+  if (entry.type === "sent-message") {
+    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
+  }
   if (entry.type === "spoken-message") {
     return (
       <Markdown text={formatSpokenCallMessageDisplay(entry.spokenMessage).inlineDisplayText} />
     );
-=======
-  if (entry.type === "sent-message") {
-    return <Markdown text={markdownWithCodexArtifactTemplateNames(entry.text, m)} />;
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (

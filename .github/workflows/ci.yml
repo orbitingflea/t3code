@@ -381,12 +381,8 @@ jobs:
     name: ${{ matrix.suite == 'mobile' && 'Test Mobile' || 'Test' }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-=======
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 10
     # Mobile's compiler and React transforms compete with the desktop build.
     # Split only when both packages are selected. Match the whole name so
     # @t3tools/mobile-nitro alone never schedules @t3tools/mobile.
@@ -398,7 +394,6 @@ jobs:
             (contains(needs.changes.outputs.test_packages, '@t3tools/desktop') &&
              contains(format(' {0} ', needs.changes.outputs.test_packages), ' @t3tools/mobile ')))
             && '["packages","mobile"]' || '["packages"]') }}
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     steps:
       - name: Checkout
         env:

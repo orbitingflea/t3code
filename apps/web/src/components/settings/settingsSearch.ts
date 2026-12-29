@@ -917,14 +917,10 @@ const SETTINGS_ROWS = [
     id: "auto-settle-inactive-threads",
     title: AUTO_HIDE_COPY.inactive,
     to: "/settings/threads",
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
     searchTerms: [
       msg("sidebar inactivity days no activity automatically"),
       AUTO_HIDE_COPY.searchTerms,
     ],
-=======
-    searchTerms: [msg("sidebar inactivity days no activity automatically")],
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -939,14 +935,10 @@ const SETTINGS_ROWS = [
     id: "auto-settle-merged-threads",
     title: AUTO_HIDE_COPY.merged,
     to: "/settings/threads",
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
     searchTerms: [
       msg("pull request merge closed automatically sidebar"),
       AUTO_HIDE_COPY.searchTerms,
     ],
-=======
-    searchTerms: [msg("pull request merge closed automatically sidebar")],
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -1976,7 +1968,7 @@ const SETTINGS_SUBSECTIONS = {
     rows: ["auto-resume-limited-threads", "snooze-limited-threads"],
   },
   "auto-settle": {
-    title: msg("Auto-settle"),
+    title: AUTO_HIDE_COPY.section,
     rows: [
       "auto-settle-merged-threads",
       "auto-settle-inactive-threads",

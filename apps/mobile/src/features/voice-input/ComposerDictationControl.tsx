@@ -341,12 +341,8 @@ export function ComposerDictationButton(props: {
                   : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
       icon={recording ? "stop.fill" : retriesRecording ? "arrow.clockwise" : "mic"}
-=======
-      icon={recording ? "stop.fill" : "mic"}
       variant={recording ? "secondary" : "ghost"}
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
       loading={busy}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={

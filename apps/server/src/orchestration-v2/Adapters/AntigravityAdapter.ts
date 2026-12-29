@@ -637,10 +637,13 @@ export function makeAntigravityAcpAdapterFlavor(
               resolveLiveState,
               makeAntigravitySubagentTranscriptBatch(),
             ),
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-          hasPendingReply: (sessionId, runtime) =>
+          hasPendingReply: (sessionId, promptSentAt, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
-              readAntigravityPendingReply({ profileDirectory, sessionId }),
+              readAntigravityPendingReply({ profileDirectory, sessionId, promptSentAt }),
+            ),
+          backgroundTaskToolCallId: (sessionId, taskId, runtime) =>
+            Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
+              readAntigravityBackgroundTaskToolCallId({ profileDirectory, sessionId, taskId }),
             ),
           readPromptBackgroundActivity: (sessionId, agentStartedAt, runtime) =>
             Effect.flatMap(resolveLiveState(runtime), (profileDirectory) =>
@@ -657,24 +660,6 @@ export function makeAntigravityAcpAdapterFlavor(
           foregroundIdleEarlyRelease: makeAntigravityForegroundIdleEarlyRelease({
             resolveLiveState,
           }),
-=======
-          hasPendingReply: (sessionId, promptSentAt) =>
-            readAntigravityPendingReply({
-              profileDirectory,
-              sessionId,
-              promptSentAt,
-            }),
-          backgroundTaskToolCallId: (sessionId, taskId) =>
-            readAntigravityBackgroundTaskToolCallId({ profileDirectory, sessionId, taskId }),
-          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
-            readAntigravityPromptBackgroundActivity({
-              profileDirectory,
-              rootSessionId: sessionId,
-              agentStartedAt,
-            }),
-          executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
         }),
   };
 }

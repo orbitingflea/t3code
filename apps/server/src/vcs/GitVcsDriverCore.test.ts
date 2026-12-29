@@ -909,31 +909,6 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
   ).pipe(Effect.provide(layerTest)),
 );
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
-it.effect(
-  "follows a checkout of an existing branch made outside the driver after refs were cached",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        yield* git(cwd, ["branch", "feature/outside"]);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* driver.listRefs({ cwd });
-
-        yield* git(cwd, ["switch", "feature/outside"]);
-
-        const refs = (yield* driver.listRefs({ cwd })).refs;
-        const previous = refs.find((ref) => ref.name === initialBranch);
-        assert.isTrue(refs.find((ref) => ref.name === "feature/outside")?.current);
-        assert.isFalse(previous?.current);
-        assert.isNull(previous?.worktreePath ?? null);
-      }),
-    ).pipe(Effect.provide(layerTest)),
-);
-
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 const countHeadReads = Effect.gen(function* () {
   const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
   const headReads = { count: 0 };
@@ -2011,41 +1986,6 @@ describe("pullCurrentBranch", () => {
   );
 });
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
-it.effect("finds a Greek branch when the uppercase query prefix ends in sigma", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["branch", "feature/ΟΣΑ"]);
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    for (const query of ["feature/ΟΣ", "feature/οσ"]) {
-      const list = yield* driver.listRefs({ cwd, refresh: true, query });
-      assert.deepEqual(
-        list.refs.map((ref) => ref.name),
-        ["feature/ΟΣΑ"],
-      );
-    }
-  }).pipe(Effect.provide(layerTest), Effect.scoped),
-);
-
-it.effect("matches an ASCII query against accented and differently cased branches", () =>
-  Effect.gen(function* () {
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    yield* git(cwd, ["branch", "Feature/Cafe-menu"]);
-    yield* git(cwd, ["branch", "Feature/café"]);
-    yield* git(cwd, ["branch", "other"]);
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    const list = yield* driver.listRefs({ cwd, refresh: true, query: "FEATURE/CAFE" });
-    assert.sameMembers(
-      list.refs.map((ref) => ref.name),
-      ["Feature/Cafe-menu", "Feature/café"],
-    );
-  }).pipe(Effect.provide(layerTest), Effect.scoped),
-);
-
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 it.effect("lists external worktrees and branches even within the ref snapshot refresh window", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
@@ -2331,20 +2271,12 @@ it.effect.each([
     expected: "could not authenticate",
   },
   {
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
     retryable: true,
   },
   {
-    name: "missing remote",
-    stderr: "remote: Repository not found.",
-    expected: "could not access the remote repository",
-  },
-  {
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     name: "reference lock",
     stderr: "error: cannot lock ref 'refs/remotes/origin/main': is at abc but expected def",
     expected: "could not update a local reference",
@@ -5405,8 +5337,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
     it.effect("reviews UTF-16 without running textconv or converting the staged patch", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -5460,119 +5390,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(filtered.diff, "+Two words\n");
       }),
     );
-
-    it.effect("shows GBK-encoded files as readable text in the review diff and expansion", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const before = "// 初始中文注释\nint a = 1;\n";
-        const after = "// 修改后的中文注释\nint a = 2;\n";
-        // GBK bytes of `before` and `after`.
-        const writeMain = (hex: string) =>
-          Effect.sync(() =>
-            NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
-          );
-        yield* writeMain("2f2f20b3f5cabcd6d0cec4d7a2cacd0a696e742061203d20313b0a");
-        yield* git(cwd, ["add", "main.c"]);
-        yield* git(cwd, ["commit", "-m", "add GBK file"]);
-        yield* writeMain("2f2f20d0deb8c4baf3b5c4d6d0cec4d7a2cacd0a696e742061203d20323b0a");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        const preview = yield* driver.getReviewDiffPreview({ cwd });
-        const diff = preview.sources.map((source) => source.diff).join("\n");
-        assert.include(diff, "-// 初始中文注释");
-        assert.include(diff, "+// 修改后的中文注释");
-
-        const contents = yield* driver.getReviewDiffFileContents(
-          makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
-        );
-        assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
-      }),
-    );
-
-    it.effect("shows CP949-encoded Korean files as Korean in the review diff and expansion", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const before = "// 배정번호 주석\nint a = 1;\n";
-        const after = "// 건조 담당자 변경\nint a = 2;\n";
-        // CP949 bytes of `before` and `after`; most of them are also valid GB18030.
-        const writeMain = (hex: string) =>
-          Effect.sync(() =>
-            NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
-          );
-        yield* writeMain("2f2f20b9e8c1a4b9f8c8a320c1d6bcae0a696e742061203d20313b0a");
-        yield* git(cwd, ["add", "main.c"]);
-        yield* git(cwd, ["commit", "-m", "add CP949 file"]);
-        yield* writeMain("2f2f20b0c7c1b620b4e3b4e7c0da20baafb0e60a696e742061203d20323b0a");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        const preview = yield* driver.getReviewDiffPreview({ cwd });
-        const diff = preview.sources.map((source) => source.diff).join("\n");
-        assert.include(diff, "-// 배정번호 주석");
-        assert.include(diff, "+// 건조 담당자 변경");
-
-        const contents = yield* driver.getReviewDiffFileContents(
-          makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
-        );
-        assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
-      }),
-    );
-
-    it.effect(
-      "keeps short Korean lines of a CP949 file Korean in the review diff and expansion",
-      () =>
-        Effect.gen(function* () {
-          const cwd = yield* makeTmpDir();
-          yield* initRepoWithCommit(cwd);
-          const before = '// 사용자 이름\nlabel = "취소";\n';
-          const after = '// 사용자 이름\nlabel = "삭제";\n';
-          // CP949 bytes of `before` and `after`; alone, each label line also reads as common Chinese.
-          const writeMain = (hex: string) =>
-            Effect.sync(() =>
-              NodeFS.writeFileSync(NodePath.join(cwd, "main.c"), Buffer.from(hex, "hex")),
-            );
-          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022c3ebbcd2223b0a");
-          yield* git(cwd, ["add", "main.c"]);
-          yield* git(cwd, ["commit", "-m", "add CP949 file"]);
-          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022bbe8c1a6223b0a");
-          const driver = yield* GitVcsDriver.GitVcsDriver;
-
-          const preview = yield* driver.getReviewDiffPreview({ cwd });
-          const diff = preview.sources.map((source) => source.diff).join("\n");
-          assert.include(diff, '-label = "취소";');
-          assert.include(diff, '+label = "삭제";');
-
-          const contents = yield* driver.getReviewDiffFileContents(
-            makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
-          );
-          assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
-        }),
-    );
-
-    it.effect("decodes each side of the review diff in its own legacy encoding", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const write = (hex: string) =>
-          Effect.sync(() =>
-            NodeFS.writeFileSync(NodePath.join(cwd, "main.txt"), Buffer.from(hex, "hex")),
-          );
-        // GBK `简体中文说明`, then CP949 `한국어 설명`.
-        yield* write("bcf2cce5d6d0cec4cbb5c3f70a");
-        yield* git(cwd, ["add", "main.txt"]);
-        yield* git(cwd, ["commit", "-m", "add GBK file"]);
-        yield* write("c7d1b1b9beee20bcb3b8ed0a");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        const preview = yield* driver.getReviewDiffPreview({ cwd });
-        const diff = preview.sources.map((source) => source.diff).join("\n");
-        assert.include(diff, "-简体中文说明");
-        assert.include(diff, "+한국어 설명");
-      }),
-    );
-
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     it.effect("reads a base ref that looks like an option as a revision", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

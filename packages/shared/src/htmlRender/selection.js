@@ -39,18 +39,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
     const message = {
       jsonrpc: "2.0",
       method: SELECTION_METHOD,
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
       params,
-=======
-      params: {
-        text,
-        left: rect?.left ?? 0,
-        right: rect?.right ?? 0,
-        top: rect?.top ?? 0,
-        bottom: rect?.bottom ?? 0,
-        scrolled,
-      },
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
     };
     if (window.parent !== window) window.parent.postMessage(message, "*");
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- React Native accepts a single serialized message.

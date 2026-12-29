@@ -10147,21 +10147,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "start_immediately" };
       }
     }
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-    // Stop leaves the run reading as running until its provider stops, so a plain
-    // send or user composer steer queues behind the stopped queue and releases the hold.
-=======
-    // Stop leaves the run reading as running until its provider stops. A plain send, user
-    // composer steer or async answer in that window queues behind the stopped queue, or the
-    // agent never receives it. Like any user send it releases the hold, except an answer.
-    // Target-run and agent steers still fail below.
-    const sentByUserFromClient =
-      command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
-    // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
+    // Stop leaves the run reading as running until its provider stops, so a plain send, user
+    // composer steer, or async answer in that window queues behind it (releasing the hold except
+    // for answers); target-run and agent steers still fail below. The thread lock keeps this true
+    // for the whole dispatch, so a steer reads it once.
     let runWithoutStop: RunId | undefined;
     if (
       (command.deliveryIntent === "auto" ||
@@ -10505,15 +10494,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const noticeKind = command.notification?.source.kind;
     const goalNotice =
       command.creationSource === "server" &&
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
       command.notification?.source.kind === "monitor" &&
-      command.notification.source.pullRequest !== undefined;
-=======
-      (noticeKind === "command" ||
-        (command.notification?.source.kind === "monitor" &&
-          command.notification.source.pullRequest !== undefined &&
-          !command.notification.source.failureBatch));
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
+      command.notification.source.pullRequest !== undefined &&
+      !command.notification.source.failureBatch;
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -10960,18 +10943,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has a pending merge-back transfer; queued merge-back consumption is not implemented yet.`,
         });
       }
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
       // An unread steer returns as itself; merged into another message, its item would stay pending.
-      if (
-        command.steerFollowUpOfRunId === undefined &&
-        notification?.source.kind === "monitor" &&
-        notification.source.approvalBatch
-      ) {
-        const combined = extendQueuedApproval(projection, notification.source);
-=======
-      if (notification?.source.kind === "monitor") {
+      if (command.steerFollowUpOfRunId === undefined && notification?.source.kind === "monitor") {
         const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
         if (
           combined &&
           expandAssistantCitationsForProvider(combined.text).length <=

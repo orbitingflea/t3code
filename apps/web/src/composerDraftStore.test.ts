@@ -919,9 +919,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(file?.uploadEnvironmentId).toBeUndefined();
     expect(file && composerFileNeedsReattach(file)).toBe(true);
   });
-<<<<<<< 8b60821670642f244de3499772605a96327948cf
-=======
-
   it("clears stale upload metadata when retargeting a draft to another environment via setProjectDraftThreadId", () => {
     const store = useComposerDraftStore.getState();
     const hydratedFile: ComposerFileAttachment = {
@@ -954,7 +951,6 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(file?.uploadEnvironmentId).toBeUndefined();
     expect(file && composerFileNeedsReattach(file)).toBe(true);
   });
->>>>>>> c1f1e38619912b08e3e3fb4459440cf3a1c78450
 });
 
 function modelReconciliationHarness(

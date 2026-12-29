@@ -670,6 +670,7 @@ const TREE_CHAT_MARKDOWN_COMPONENTS: NonNullable<
         >
           <MarkdownMermaidCodeBlock
             code={codeBlock.code}
+            language={language}
             fenceTitle={fenceTitle}
             theme={scope.resolvedTheme}
             isStreaming={false}
