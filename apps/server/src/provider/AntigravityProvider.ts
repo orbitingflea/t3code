@@ -477,11 +477,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ...state,
       draft: {
         ...state.draft,
-        auth: { ...state.draft.auth, email: undefined },
+        // Always allocate a fresh auth object so in-flight email reads detect this revocation.
+        auth:
+          state.draft.auth.status === "unauthenticated"
+            ? { ...state.draft.auth }
+            : { ...state.draft.auth, email: undefined },
         usageLimits: local ? denied : undefined,
       },
     }));
-    yield* (yield* Deferred.await(applyUsageLimits))(denied);
+    yield* (yield* Deferred.await(applyUsageLimits))(
+      local
+        ? { ...denied, clearEmail: true }
+        : { checkedAt, windows: [], clear: true, clearEmail: true },
+    );
   });
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -512,7 +520,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
-    const checkedEmail = yield* readAccountEmail;
+    const usageAllowed = yield* usageAccess;
+    const checkedEmail =
+      usageAllowed && options.readAccountEmail ? yield* options.readAccountEmail : undefined;
     const accountChanged = isOtherAccount(before.draft, checkedEmail);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
@@ -521,6 +531,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
       const email = draft.auth === before.draft.auth ? checkedEmail : draft.auth.email;
+      const clearDeniedEmail =
+        !usageAllowed &&
+        !options.externalAuth &&
+        draft.auth === before.draft.auth &&
+        !("email" in draft.auth);
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -543,7 +558,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft: {
           ...draft,
           auth:
-            draft.auth.status === "unauthenticated" || email === draft.auth.email
+            draft.auth.status === "unauthenticated" ||
+            (email === draft.auth.email && !clearDeniedEmail)
               ? draft.auth
               : { ...draft.auth, email },
           installed: !missingInstallation,
@@ -594,7 +610,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (initialized && (discarded || !(yield* PublishingUsage))) {
       yield* refreshUsage(!accountChanged);
     }
-    return yield* stampIdentity(next.draft);
+    const current = yield* SubscriptionRef.get(metadata);
+    const draft =
+      current.authRevision !== next.authRevision
+        ? current.draft
+        : current.draft.auth === next.draft.auth &&
+            current.draft.usageLimits === next.draft.usageLimits
+          ? next.draft
+          : {
+              ...next.draft,
+              auth: current.draft.auth,
+              usageLimits: current.draft.usageLimits,
+            };
+    return yield* stampIdentity(draft);
   });
 
   const resolveMaintenance =
@@ -881,22 +909,40 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       : { ...snapshot, skills: resolvedSkills };
   });
 
-  const resolveDenial = Effect.fnUntraced(function* (snapshot: ServerProvider) {
-    if (!snapshot.usageLimits?.needsUsageAccess) return snapshot;
+  const reconcileUsageAccess = Effect.fnUntraced(function* (snapshot: ServerProvider) {
+    const allowed = yield* usageAccess;
+    if (allowed && !snapshot.usageLimits?.needsUsageAccess) return snapshot;
     const { draft } = yield* SubscriptionRef.get(metadata);
-    return {
-      ...snapshot,
-      auth: { ...snapshot.auth, email: draft.auth.email },
-      usageLimits: draft.usageLimits?.needsUsageAccess ? snapshot.usageLimits : undefined,
-    };
+    if (allowed) {
+      const auth =
+        snapshot.auth.status === "unauthenticated"
+          ? snapshot.auth
+          : "email" in draft.auth
+            ? { ...snapshot.auth, email: draft.auth.email }
+            : snapshot.auth;
+      const { usageLimits: _previous, ...rest } = snapshot;
+      return draft.usageLimits
+        ? { ...rest, auth, usageLimits: draft.usageLimits }
+        : { ...rest, auth };
+    }
+    if (options.externalAuth) return snapshot;
+    const auth =
+      snapshot.auth.status === "unauthenticated" ||
+      ("email" in snapshot.auth && snapshot.auth.email === undefined)
+        ? snapshot.auth
+        : { ...snapshot.auth, email: undefined };
+    const usageLimits = draft.usageLimits?.needsUsageAccess ? draft.usageLimits : undefined;
+    if (auth === snapshot.auth && usageLimits === snapshot.usageLimits) return snapshot;
+    const { usageLimits: _previous, ...rest } = snapshot;
+    return usageLimits ? { ...rest, auth, usageLimits } : { ...rest, auth };
   });
 
   return {
     snapshot: {
       ...managed,
       getSnapshot,
-      refresh: Effect.flatMap(managed.refresh, resolveDenial),
-      streamChanges: Stream.mapEffect(managed.streamChanges, resolveDenial),
+      refresh: Effect.flatMap(managed.refresh, reconcileUsageAccess),
+      streamChanges: Stream.mapEffect(managed.streamChanges, reconcileUsageAccess),
       // A revoked grant clears limits without a health check, which can hang. Each read launches
       // agy, so only a user's refresh skips the interval, and it joins a read already running.
       refreshUsage: Effect.fn("AntigravityProvider.requestUsage")(function* ({
@@ -921,6 +967,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           const { usageLimits: _previousAccount, ...draft } = state.draft;
           return { ...state, draft };
         }),
+      ),
+      Effect.andThen(
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            Deferred.await(applyUsageLimits).pipe(
+              Effect.flatMap((apply) =>
+                apply({ checkedAt: DateTime.formatIso(now), windows: [], clear: true }),
+              ),
+            ),
+          ),
+        ),
       ),
       Effect.andThen(
         Deferred.await(republish).pipe(
