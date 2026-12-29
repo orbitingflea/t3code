@@ -1398,6 +1398,92 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect(
+    "skips queued shell output polls when shells exit while earlier concurrent polls are in flight",
+    () =>
+      Effect.gen(function* () {
+        const ids = ["sh_q1", "sh_q2", "sh_q3", "sh_q4", "sh_q5"] as const;
+        const firstFourIds = new Set<string>(ids.slice(0, 4));
+        const fourPollsStarted = yield* Deferred.make<void>();
+        const releasePolls = yield* Deferred.make<void>();
+        const gate = makeProviderReplayGate(["exit-all"]);
+        const outputCalls = new Map<string, number>();
+        let startedPolls = 0;
+        const pollSleepCount = TestClock.testClockWith((clock) =>
+          Effect.sync(() => {
+            const nowMs = clock.currentTimeMillisUnsafe();
+            return clock.stateUnsafe().sleeps.filter(([timestamp]) => timestamp - nowMs <= 2_000)
+              .length;
+          }),
+        );
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...ids.flatMap((id) => [
+              ...toolOk(
+                `call-${id}`,
+                "shell",
+                { command: "sleep 60", background: true },
+                [{ type: "text", text: "Launched" }],
+                { shellID: id },
+              ),
+              ...shellOut(`${id}\n`, 6, 6, { id, cursor: "0" }),
+            ]),
+            ...ids.slice(0, 4).flatMap((id) => shellOut("polled\n", 13, 13, { id, cursor: "6" })),
+            ...ids.flatMap((id, index) => [
+              ev(
+                "shell.exited",
+                { id, exit: 0, status: "exited" },
+                index === 0 ? "exit-all" : undefined,
+              ),
+              ...shellOut("", 6, 6, { id, cursor: "6" }),
+            ]),
+            execOk(),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) => {
+              const match = /^\/api\/shell\/([^/]+)\/output$/.exec(path);
+              if (!match) return Effect.void;
+              const id = match[1]!;
+              const count = (outputCalls.get(id) ?? 0) + 1;
+              outputCalls.set(id, count);
+              if (firstFourIds.has(id) && count === 2) {
+                startedPolls += 1;
+                if (startedPolls === 4) {
+                  return Deferred.succeed(fourPollsStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releasePolls)),
+                  );
+                }
+                return Deferred.await(releasePolls);
+              }
+              return Effect.void;
+            },
+          },
+        );
+
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "sh_q5\n");
+
+        // Start a poll pass; the first 4 shells fill concurrency: 4 while sh_q5 queues.
+        yield* TestClock.adjust("2 seconds");
+        yield* Deferred.await(fourPollsStarted);
+        assert.equal(outputCalls.get("sh_q5"), 1);
+
+        // All 5 shells exit before the first 4 in-flight polls complete.
+        gate.release("exit-all");
+        yield* turn.awaitTerminal();
+        assert.equal(outputCalls.get("sh_q5"), 2);
+
+        // Releasing the 4 in-flight polls must not start a stale poll request for sh_q5.
+        yield* Deferred.succeed(releasePolls, undefined);
+        yield* Effect.yieldNow;
+        assert.equal(outputCalls.get("sh_q5"), 2);
+        assert.equal(yield* pollSleepCount, 0);
+      }),
+  );
+
   it.effect.each(["shell", "job", "fallback", "settled", "exited"] as const)(
     "recovers only owned native shells using %s inventory",
     (discovery) =>

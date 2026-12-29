@@ -2515,26 +2515,40 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               cancelSleep = nextStep.nextCancel;
               continue;
             }
+            const isPollSnapshotCurrent = (snapshot: (typeof nextStep.snapshots)[number]) => {
+              const shell = shells.get(snapshot.id);
+              return (
+                shell === snapshot.shell &&
+                shell.running &&
+                shell.stopping !== true &&
+                shell.cursor === snapshot.cursor
+              );
+            };
             yield* Effect.forEach(
               nextStep.snapshots,
               (snapshot) =>
-                fetchShellOutput(snapshot.id, snapshot).pipe(
-                  Effect.flatMap((next) =>
-                    lock.withPermit(
-                      Effect.gen(function* () {
-                        const shell = shells.get(snapshot.id);
-                        // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
-                        if (
-                          shell !== snapshot.shell ||
-                          !shell.running ||
-                          shell.cursor !== snapshot.cursor
+                lock.withPermit(Effect.sync(() => isPollSnapshotCurrent(snapshot))).pipe(
+                  Effect.flatMap((current) =>
+                    current
+                      ? fetchShellOutput(snapshot.id, snapshot).pipe(
+                          Effect.flatMap((next) =>
+                            lock.withPermit(
+                              Effect.gen(function* () {
+                                // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
+                                if (!isPollSnapshotCurrent(snapshot)) return;
+                                const delta = commitShellOutput(snapshot.shell, next);
+                                if (needsOutputRow(snapshot.shell))
+                                  yield* emitShell(snapshot.id, "running");
+                                yield* emitShellOutputDelta(
+                                  snapshot.id,
+                                  delta,
+                                  snapshot.cursor === 0,
+                                );
+                              }),
+                            ),
+                          ),
                         )
-                          return;
-                        const delta = commitShellOutput(shell, next);
-                        if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
-                        yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
-                      }),
-                    ),
+                      : Effect.void,
                   ),
                   Effect.ignore({ log: true }),
                 ),
