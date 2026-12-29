@@ -36,6 +36,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   classifyTurnItemKind,
   formatTraceTurnItemText,
+  redactSecrets,
   sessionViewItemMetadata,
   unwrapProxyToolCall,
 } from "./itemProjection.ts";
@@ -465,6 +466,37 @@ it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits co
   assert.strictEqual(selfSigArgs.secret, "[withheld]");
   assert.strictEqual(selfSigArgs.schedule, selfSigArgs);
   assert.strictEqual(selfSigArgs.signature, selfSigArgs);
+
+  const doubleEncoded = redactSecrets({
+    ServerName: "t3-code",
+    ToolName: "tool_call",
+    Arguments: JSON.stringify({
+      name: "schedule_task",
+      arguments: JSON.stringify({
+        schedule: { type: "webhook", signature: { header: "x-sig", secret: "double-secret" } },
+      }),
+    }),
+    unicodeEscaped: '{"\\u0073chedule":{"\\u0073ignature":{"\\u0073ecret":"unicode-secret"}}}',
+    unrelatedJson: '{  "schedule": true, "signature": true, "secret": "not-nested"  }',
+  }) as Record<string, unknown>;
+  assert.notInclude(String(doubleEncoded.Arguments), "double-secret");
+  assert.include(String(doubleEncoded.Arguments), "[withheld]");
+  assert.notInclude(String(doubleEncoded.unicodeEscaped), "unicode-secret");
+  assert.include(String(doubleEncoded.unicodeEscaped), "[withheld]");
+  assert.strictEqual(
+    doubleEncoded.unrelatedJson,
+    '{  "schedule": true, "signature": true, "secret": "not-nested"  }',
+  );
+
+  let wrappedFiveDeep: string = JSON.stringify({
+    schedule: { type: "webhook", signature: { header: "x-sig", secret: "five-deep-secret" } },
+  });
+  for (let i = 0; i < 4; i += 1) {
+    wrappedFiveDeep = JSON.stringify({ name: "tool_call", arguments: wrappedFiveDeep });
+  }
+  const redactedFiveDeep = String(redactSecrets(wrappedFiveDeep));
+  assert.notInclude(redactedFiveDeep, "five-deep-secret");
+  assert.include(redactedFiveDeep, "[withheld]");
 
   let omittedArgTouched = false;
   const omittedDynamic: OrchestrationV2TurnItem = {
