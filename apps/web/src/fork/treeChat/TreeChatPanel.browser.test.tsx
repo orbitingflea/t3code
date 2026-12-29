@@ -464,7 +464,7 @@ function selectRangeWithMouse(target: HTMLElement, range: Range) {
 }
 
 describe("TreeChatPanel browser behavior", () => {
-  it("hides Tree from + menu and sanitizes persisted right-panel/closed-view state when disabled", async () => {
+  it("hides Tree Chat from + menu and sanitizes persisted right-panel/closed-view state when disabled", async () => {
     using _scope = useTreeChatTestScope();
     bumpCapability(false);
     expect(threadHasModeSurface(threadRef, "tree-chat")).toBe(false);
@@ -499,7 +499,7 @@ describe("TreeChatPanel browser behavior", () => {
     });
     expect(threadHasModeSurface(threadRef, "tree-chat")).toBe(true);
     const treeAction = screen.container.querySelector('[data-action-id="tree-chat"]');
-    expect(treeAction?.textContent).toBe("Tree");
+    expect(treeAction?.textContent).toBe("Tree Chat");
     expect(treeAction?.getAttribute("data-shortcut")).toBe("G");
   });
 

@@ -1,8 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { GitBranch } from "lucide-react";
-import { useEffect } from "react";
+import { type ComponentProps, useEffect } from "react";
 
 import { useRightPanelPane } from "../rightPanelSplit/tabStrip";
 import { useTreeChatOfferedFor } from "./treeChatCapabilityRead";
@@ -15,6 +14,30 @@ import {
 } from "./treeChatUnread";
 
 const FALLBACK_ENV_ID = EnvironmentId.make("__none__");
+
+export function TreeChatIcon(props: ComponentProps<"svg">) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={24}
+      height={24}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <circle cx="12" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="18" r="3" />
+      <line x1="10.66" y1="8.68" x2="7.34" y2="15.32" />
+      <line x1="13.34" y1="8.68" x2="16.66" y2="15.32" />
+    </svg>
+  );
+}
 
 export function TreeChatTabIcon(props: {
   readonly threadRef?: ScopedThreadRef | null | undefined;
@@ -44,7 +67,7 @@ export function TreeChatTabIcon(props: {
 
   return (
     <>
-      <GitBranch className="size-3 shrink-0" />
+      <TreeChatIcon className="size-3 shrink-0" />
       {hasUnread ? (
         <>
           <span

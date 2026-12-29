@@ -226,7 +226,7 @@ function Panel({
   );
 }
 
-it("hides Add project script by default and shows Whiteboard, Taskboard, Tree, Terminal quick-open buttons in order", async () => {
+it("hides Add project script by default and shows Whiteboard, Taskboard, Tree Chat, Terminal quick-open buttons in order", async () => {
   using fixture = setup({
     whiteboardOffered: true,
     treeChatOffered: true,
@@ -239,15 +239,15 @@ it("hides Add project script by default and shows Whiteboard, Taskboard, Tree, T
     .not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Whiteboard" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Taskboard" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Tree" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Tree Chat" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Terminal" })).toBeVisible();
 
   const section = page.getByRole("region", { name: "Quick open" }).element();
   const labels = Array.from(section.querySelectorAll("button")).map((el) => el.textContent?.trim());
-  expect(labels.slice(0, 4)).toEqual(["Whiteboard", "Taskboard", "Tree", "Terminal"]);
+  expect(labels.slice(0, 4)).toEqual(["Whiteboard", "Taskboard", "Tree Chat", "Terminal"]);
 });
 
-it("opens Whiteboard, Taskboard, Tree, and Terminal in the right panel and focuses an existing Terminal without duplicating it", async () => {
+it("opens Whiteboard, Taskboard, Tree Chat, and Terminal in the right panel and focuses an existing Terminal without duplicating it", async () => {
   using fixture = setup({
     whiteboardOffered: true,
     treeChatOffered: true,
@@ -271,7 +271,7 @@ it("opens Whiteboard, Taskboard, Tree, and Terminal in the right panel and focus
     activeSurfaceId: "taskboard",
   });
 
-  await page.getByRole("button", { name: "Tree" }).click();
+  await page.getByRole("button", { name: "Tree Chat" }).click();
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toMatchObject({
@@ -304,7 +304,7 @@ it("opens Whiteboard, Taskboard, Tree, and Terminal in the right panel and focus
   });
 });
 
-it("omits Whiteboard and Tree when not offered and Terminal when permission is missing and no terminal exists", async () => {
+it("omits Whiteboard and Tree Chat when not offered and Terminal when permission is missing and no terminal exists", async () => {
   using fixture = setup({
     whiteboardOffered: false,
     treeChatOffered: false,
@@ -313,7 +313,7 @@ it("omits Whiteboard and Tree when not offered and Terminal when permission is m
   await using _screen = await render(<Panel fixture={fixture} />);
 
   await expect.element(page.getByRole("button", { name: "Whiteboard" })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Tree" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Tree Chat" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Taskboard" })).toBeVisible();
 
