@@ -339,47 +339,27 @@ const buildLocalPositionedItems = Effect.fn("SessionViews.buildLocalPositionedIt
       to: { ordinal: to.ordinal, turn_item_id: to.turn_item_id },
     };
   });
-  const distances =
+  const intervalFilter = sql`${allItems}
+    AND (ordinal, turn_item_id) ${past} (bounds.from_ordinal, bounds.from_turn_item_id)
+    AND (ordinal, turn_item_id) ${through} (bounds.to_ordinal, bounds.to_turn_item_id)`;
+  const distanceQuery =
     visibleBefore !== undefined
-      ? yield* sql<{ readonly distance: number }>`
-          WITH bounds AS MATERIALIZED (
-            SELECT
-              gap.key AS gap_key,
-              COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}) AS from_ordinal,
-              json_extract(gap.value, '$.from.turn_item_id') AS from_turn_item_id,
-              json_extract(gap.value, '$.to.ordinal') AS to_ordinal,
-              json_extract(gap.value, '$.to.turn_item_id') AS to_turn_item_id
-            FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
-          )
-          SELECT (
-            SELECT COUNT(*) FROM (
-              SELECT 1 ${allItems}
-                AND (ordinal, turn_item_id) ${past} (bounds.from_ordinal, bounds.from_turn_item_id)
-                AND (ordinal, turn_item_id) ${through} (bounds.to_ordinal, bounds.to_turn_item_id)
-              LIMIT ${ORDINAL_FINE_BUCKET_SIZE}
-            )
-          ) AS distance
-          FROM bounds
-          ORDER BY bounds.gap_key
-        `
-      : yield* sql<{ readonly distance: number }>`
-          WITH bounds AS MATERIALIZED (
-            SELECT
-              gap.key AS gap_key,
-              COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}) AS from_ordinal,
-              json_extract(gap.value, '$.from.turn_item_id') AS from_turn_item_id,
-              json_extract(gap.value, '$.to.ordinal') AS to_ordinal,
-              json_extract(gap.value, '$.to.turn_item_id') AS to_turn_item_id
-            FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
-          )
-          SELECT (
-            SELECT COUNT(*) ${allItems}
-              AND (ordinal, turn_item_id) ${past} (bounds.from_ordinal, bounds.from_turn_item_id)
-              AND (ordinal, turn_item_id) ${through} (bounds.to_ordinal, bounds.to_turn_item_id)
-          ) AS distance
-          FROM bounds
-          ORDER BY bounds.gap_key
-        `;
+      ? sql`SELECT COUNT(*) FROM (SELECT 1 ${intervalFilter} LIMIT ${ORDINAL_FINE_BUCKET_SIZE})`
+      : sql`SELECT COUNT(*) ${intervalFilter}`;
+  const distances = yield* sql<{ readonly distance: number }>`
+    WITH bounds AS MATERIALIZED (
+      SELECT
+        gap.key AS gap_key,
+        COALESCE(json_extract(gap.value, '$.from.ordinal'), ${descending ? Number.POSITIVE_INFINITY : -1}) AS from_ordinal,
+        json_extract(gap.value, '$.from.turn_item_id') AS from_turn_item_id,
+        json_extract(gap.value, '$.to.ordinal') AS to_ordinal,
+        json_extract(gap.value, '$.to.turn_item_id') AS to_turn_item_id
+      FROM json_each(${yield* encodeTimelineIntervals(intervals)}) AS gap
+    )
+    SELECT (${distanceQuery}) AS distance
+    FROM bounds
+    ORDER BY bounds.gap_key
+  `;
   let position = startEdge;
   const items: Array<OrchestrationV2ProjectedTurnItem> = [];
   for (const [index, entry] of selected.entries()) {

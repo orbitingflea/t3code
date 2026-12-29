@@ -413,6 +413,28 @@ it.effect(
       assert.strictEqual(stalledOut.items[0]?.text, "part-1\n... [truncated]");
       assert.strictEqual(stalledOut.truncated, true);
 
+      const noOffsetOut = yield* readSessionView(
+        () =>
+          readPage(threadDetail(1), [
+            { ...baseItem, text: "first-only", textTruncated: true, nextTextOffset: null },
+          ]),
+        { threadId, view: "messages", afterPosition: -1, limit: 1 },
+      );
+      assert.strictEqual(noOffsetOut.items[0]?.text, "first-only\n... [truncated]");
+      assert.strictEqual(noOffsetOut.truncated, true);
+
+      const missingContinuationOut = yield* readSessionView(
+        (input) =>
+          input.itemId !== undefined
+            ? readPage(threadDetail(1), [])
+            : readPage(threadDetail(1), [
+                { ...baseItem, text: "head", textTruncated: true, nextTextOffset: 4 },
+              ]),
+        { threadId, view: "messages", afterPosition: -1, limit: 1 },
+      );
+      assert.strictEqual(missingContinuationOut.items[0]?.text, "head\n... [truncated]");
+      assert.strictEqual(missingContinuationOut.truncated, true);
+
       const failedThread = threadDetail(200, { status: "failed", latestRunId: runId });
       const newerRun = RunId.make("run:show-limit-newer");
       let observedErrorRunId: RunId | undefined;
@@ -719,6 +741,27 @@ it.effect(
       assert.isNull(single.error);
       assert.deepStrictEqual(single.items[0]?.args, { bounded: "kept" });
       assert.strictEqual(single.items[0]?.output, '{"ok":true}');
+
+      const oversizedMeta = makeSessionViewTimelineItem({
+        position: 0,
+        itemId: "meta-huge",
+        type: "dynamic_tool",
+        toolName: "t".repeat(500_000),
+        proxyName: "p".repeat(500_000),
+        callId: "c".repeat(500_000),
+        text: "short body",
+      });
+      const metaBounded = yield* readSessionView(
+        () => readPage(threadDetail(1), [oversizedMeta], { earlierPosition: null }),
+        { threadId, view: "trace", afterPosition: -1, limit: 1, maxResponseBytes: oneMiB },
+      );
+      assert.strictEqual(metaBounded.items.length, 1);
+      assert.strictEqual(metaBounded.truncated, true);
+      assert.isNull(metaBounded.items[0]?.toolName);
+      assert.isNull(metaBounded.items[0]?.proxyName);
+      assert.isNull(metaBounded.items[0]?.callId);
+      assert.strictEqual(metaBounded.items[0]?.text, "short body");
+      assert.isAtMost(Buffer.byteLength(JSON.stringify(metaBounded), "utf8"), oneMiB);
     }),
 );
 
