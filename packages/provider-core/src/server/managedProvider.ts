@@ -445,7 +445,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
-        const revoking = update.clear === true || update.needsUsageAccess === true;
+        const revoking =
+          update.clear === true || update.needsUsageAccess === true || update.clearEmail === true;
         const usageRevocationGeneration = revoking
           ? state.usageRevocationGeneration + 1
           : state.usageRevocationGeneration;
@@ -459,11 +460,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? makeUsageLimits(update)
               : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
         const { auth } = state.snapshot;
+        const clearEmail =
+          update.clearEmail === true &&
+          auth.status !== "unauthenticated" &&
+          (!("email" in auth) || auth.email !== undefined);
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
           (label !== undefined || (complete && state.usageAuthLabel !== undefined)) &&
           label !== auth.label;
-        if (usageLimits === state.snapshot.usageLimits && !relabel) {
+        if (usageLimits === state.snapshot.usageLimits && !relabel && !clearEmail) {
           return [
             null,
             usageRevocationGeneration === state.usageRevocationGeneration
@@ -471,8 +476,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : { ...state, usageRevocationGeneration },
           ] as const;
         }
+        const nextAuth =
+          relabel || clearEmail
+            ? {
+                ...auth,
+                ...(relabel ? { label } : {}),
+                ...(clearEmail ? { email: undefined } : {}),
+              }
+            : auth;
         const snapshot = withUsageLimits(
-          relabel ? { ...state.snapshot, auth: { ...auth, label } } : state.snapshot,
+          nextAuth === auth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
           usageLimits,
         );
         return [
@@ -537,14 +550,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimitsProbe = Effect.fn("ManagedServerProvider.applyUsageLimitsProbe")(function* (
     checkUsageLimits: Effect.Effect<UsageLimitsProbeResult>,
   ) {
-    const { snapshot: before } = yield* Ref.get(snapshotStateRef);
+    const { snapshot: before, usageRevocationGeneration } = yield* Ref.get(snapshotStateRef);
     if (!canRefreshUsage(before)) return;
     const { usageLimits: probed, auth: probedAuth } = unpackUsageLimitsProbe(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
-      if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
+      if (
+        !state.snapshot.enabled ||
+        state.snapshot.auth.status === "unauthenticated" ||
+        state.usageRevocationGeneration !== usageRevocationGeneration
+      ) {
         return [null, state] as const;
       }
       const differs = (a: string | undefined, b: string | undefined) =>

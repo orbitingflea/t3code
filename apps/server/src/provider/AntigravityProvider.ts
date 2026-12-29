@@ -477,15 +477,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ...state,
       draft: {
         ...state.draft,
+        // Always allocate a fresh auth object so in-flight email reads detect this revocation.
         auth:
           state.draft.auth.status === "unauthenticated"
-            ? state.draft.auth
+            ? { ...state.draft.auth }
             : { ...state.draft.auth, email: undefined },
         usageLimits: local ? denied : undefined,
       },
     }));
     yield* (yield* Deferred.await(applyUsageLimits))(
-      local ? denied : { checkedAt, windows: [], clear: true },
+      local
+        ? { ...denied, clearEmail: true }
+        : { checkedAt, windows: [], clear: true, clearEmail: true },
     );
   });
 
@@ -609,13 +612,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     const current = yield* SubscriptionRef.get(metadata);
     const draft =
-      current.draft.auth === next.draft.auth && current.draft.usageLimits === next.draft.usageLimits
-        ? next.draft
-        : {
-            ...next.draft,
-            auth: current.draft.auth,
-            usageLimits: current.draft.usageLimits,
-          };
+      current.authRevision !== next.authRevision
+        ? current.draft
+        : current.draft.auth === next.draft.auth &&
+            current.draft.usageLimits === next.draft.usageLimits
+          ? next.draft
+          : {
+              ...next.draft,
+              auth: current.draft.auth,
+              usageLimits: current.draft.usageLimits,
+            };
     return yield* stampIdentity(draft);
   });
 

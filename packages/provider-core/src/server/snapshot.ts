@@ -15,6 +15,8 @@ export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
   readonly needsUsageAccess?: true;
   /** Drop published limits without asking for access (e.g. another source supplies them). */
   readonly clear?: true;
+  /** Explicitly clear the published account email when usage access is revoked. */
+  readonly clearEmail?: true;
 };
 
 export interface ManagedServerProvider {
@@ -33,7 +35,7 @@ export interface ManagedServerProvider {
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**
    * Merge windows by ID and set any authLabel; an update with no window leaves the snapshot
-   * untouched unless it sets `needsUsageAccess` or `clear`.
+   * untouched unless it sets `needsUsageAccess`, `clear`, or `clearEmail`.
    */
   readonly applyUsageLimits: (update: ProviderUsageLimitsReport) => Effect.Effect<void>;
 }

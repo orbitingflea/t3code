@@ -188,13 +188,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(Effect.as(true)),
     },
   );
-  const initialUpdate = yield* Stream.toPull(
-    provider.snapshot.streamChanges.pipe(
-      Stream.filter((snapshot) => snapshot.installed || snapshot.status === "error"),
-    ),
+  const initialUpdate = yield* provider.snapshot.streamChanges.pipe(
+    Stream.filter((snapshot) => snapshot.installed || snapshot.status === "error"),
+    Stream.runHead,
+    Effect.forkChild({ startImmediately: true }),
   );
   const initialize = Deferred.succeed(initialProbe, initializeResult).pipe(
-    Effect.andThen(initialUpdate),
+    Effect.andThen(Fiber.join(initialUpdate)),
     Effect.asVoid,
   );
   // Subscribe before the trigger; yield the returned pull to await the publish.
@@ -1263,6 +1263,43 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           auth: { status: "authenticated", type: "oauth-personal", email: "saved@example.com" },
         } as const;
         expect(mergeProviderSnapshot(saved, checked).auth.email).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "publishes a cleared email during a stalled first health check when hub usage access is revoked",
+    () =>
+      Effect.gen(function* () {
+        let allowed = true;
+        const harness = yield* makeHarness({
+          usageAccess: Effect.sync(() => allowed),
+          shouldProbeUsage: Effect.succeed(false),
+          probeUsage: Effect.die("unexpected local probe"),
+          readAccountEmail: Effect.succeed("saved@example.com"),
+        });
+        const { snapshot } = harness.provider;
+        const updates: ServerProvider[] = [];
+        yield* snapshot.streamChanges.pipe(
+          Stream.runForEach((s) => Effect.sync(() => updates.push(s))),
+          Effect.forkChild({ startImmediately: true }),
+        );
+        allowed = false;
+        yield* snapshot.refreshUsage!({ fresh: true });
+        yield* TestClock.adjust(0);
+        expect(updates.length).toBeGreaterThan(0);
+        const denied = updates.at(-1)!;
+        expect(denied.usageLimits).toBeUndefined();
+        expect(denied.auth).toHaveProperty("email", undefined);
+        const saved = {
+          ...denied,
+          auth: { status: "authenticated", type: "oauth-personal", email: "saved@example.com" },
+        } as const;
+        expect(mergeProviderSnapshot(saved, denied).auth.email).toBeUndefined();
+
+        yield* harness.initialize;
+        const afterInit = yield* snapshot.getSnapshot;
+        expect(afterInit.usageLimits).toBeUndefined();
+        expect(afterInit.auth).toHaveProperty("email", undefined);
       }),
   );
 
