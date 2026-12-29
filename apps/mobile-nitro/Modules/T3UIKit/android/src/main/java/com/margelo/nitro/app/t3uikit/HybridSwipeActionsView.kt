@@ -260,7 +260,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
         }
         v.removeOnAttachStateChangeListener(this)
         animated.removeAll { it.view === v }
-        if (animated.isEmpty() && inserted.isEmpty()) finish()
+        if (animated.isEmpty()) {
+          if (inserted.isEmpty()) finish() else slide?.cancel()
+        }
       }
     }
 
@@ -325,7 +327,14 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
       animating = true
       list.removeCallbacks(giveUp)
       if (list.viewTreeObserver.isAlive) list.viewTreeObserver.removeOnPreDrawListener(this)
-      activeGapCloses[list]?.finish()
+      val previous = activeGapCloses[list]
+      val carriedHidden =
+        if (previous != null && previous.slide != null) {
+          previous.inserted.associate { it.view to it.targetAlpha }
+        } else {
+          emptyMap()
+        }
+      previous?.finish()
       activeGapCloses[list] = this
 
       var topMost: View? = null
@@ -336,6 +345,11 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
       for (i in 0 until list.childCount) {
         val row = list.getChildAt(i)
+        val carriedAlpha = carriedHidden[row]
+        if (carriedAlpha != null) {
+          inserted += InsertedRow(row, carriedAlpha)
+          continue
+        }
         val oldTop = beforeTops[row]
         if (oldTop != null) {
           val offset = (oldTop - row.top).toFloat()
@@ -397,7 +411,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
 
     private fun onSlideEnd() {
-      if (finished) return
+      if (finished || slide == null) return
       slide = null
       for (entry in animated) {
         entry.view.removeOnAttachStateChangeListener(rowDetach)
@@ -449,7 +463,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           entry.view.translationY = entry.offset * remaining
         }
       }
-      if (animated.isEmpty()) finish()
+      if (animated.isEmpty()) {
+        if (inserted.isEmpty()) finish() else slide?.cancel()
+      }
     }
 
     private fun apply(nextProgress: Float) {
@@ -470,7 +486,9 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
           entry.view.translationY = entry.offset * remaining
         }
       }
-      if (animated.isEmpty()) finish()
+      if (animated.isEmpty()) {
+        if (inserted.isEmpty()) finish() else slide?.cancel()
+      }
     }
 
     fun finish() {
