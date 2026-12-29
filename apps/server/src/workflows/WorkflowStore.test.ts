@@ -23,9 +23,10 @@ import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_Workflow
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
+import WorkflowRunningStepIndexMigration from "../persistence/Migrations/156_WorkflowRunningStepIndex.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
-import { ensureWorkflowWaitIndexes } from "../fork/sqliteStartup.ts";
+import { ensureWorkflowIndexes } from "../fork/sqliteStartup.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -55,9 +56,10 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunResultPreviewsMigration),
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
+        Effect.andThen(WorkflowRunningStepIndexMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
         Effect.andThen(WorkflowStepMessageMigration),
-        Effect.andThen(SqlClient.SqlClient.pipe(Effect.flatMap(ensureWorkflowWaitIndexes))),
+        Effect.andThen(SqlClient.SqlClient.pipe(Effect.flatMap(ensureWorkflowIndexes))),
       ),
     );
     return yield* Effect.provide(
@@ -670,6 +672,11 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         unfinished: store.unfinished,
         untold: store.untold,
         waitsToWake: store.waitsToWake,
+        watches: store.watches,
+        runsToEndOne: store.runsToEnd("onEnd", 5, ["intake@1"]),
+        runsToEndMany: store.runsToEnd("onEnd", 5, ["intake@1", "other@1"]),
+        sweepHints: store.sweepHints,
+        hasCancelsCutShort: store.hasCancelsCutShort("onEnd"),
         pruneSkipped: store.pruneSkipped(1, 100),
       };
       const plans: Record<string, ReadonlyArray<string>> = {};
@@ -703,6 +710,36 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       assert.isFalse(
         plans.requests!.some((detail) => detail.includes("TEMP B-TREE")),
         JSON.stringify(plans.requests),
+      );
+      assert.isTrue(
+        plans.waitsToWake!.some((detail) => detail.includes("workflow_waits_claimed")),
+        JSON.stringify(plans.waitsToWake),
+      );
+      assert.isFalse(
+        plans.waitsToWake!.some((detail) => detail.includes("workflow_runs_unfinished")),
+        JSON.stringify(plans.waitsToWake),
+      );
+      assert.isTrue(
+        plans.watches!.some((detail) => detail.includes("workflow_waits_open_watches")),
+        JSON.stringify(plans.watches),
+      );
+      assert.isFalse(
+        plans.watches!.some((detail) => detail.includes("TEMP B-TREE")),
+        JSON.stringify(plans.watches),
+      );
+      for (const name of ["runsToEndOne", "runsToEndMany"] as const) {
+        assert.isTrue(
+          plans[name]!.some(
+            (detail) =>
+              detail.includes("COVERING INDEX workflow_runs_cancelled_tag") &&
+              detail.includes("status=? AND engine_tag=?"),
+          ),
+          `${name}: ${JSON.stringify(plans[name])}`,
+        );
+      }
+      assert.isTrue(
+        plans.hasCancelsCutShort!.some((detail) => detail.includes("workflow_steps_running")),
+        JSON.stringify(plans.hasCancelsCutShort),
       );
       // A list of one status comes in index order, with no sort of every run of that status.
       assert.isFalse(
