@@ -555,6 +555,61 @@ it("resetNewChat ignores a draft that moved to another machine and respects reus
   expect(replaced?.threadId).not.toBe(threadId);
   expect(replaced?.environmentId).toBeNull();
   expect(replaced?.projectId).toBeNull();
+
+  const fallbackDraft = {
+    threadId: ThreadId.make("thread-reset-fallback"),
+    environmentId: envA,
+    projectId: null,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, fallbackDraft);
+  resetNewChat(
+    { ...fallbackDraft, environmentId: envB, projectId: projB },
+    { storedEnvironmentId: envA },
+  );
+  const resetAfterFallback = appAtomRegistry.get(newChatDraftAtom);
+  expect(resetAfterFallback?.threadId).not.toBe(fallbackDraft.threadId);
+  expect(resetAfterFallback?.environmentId).toBe(envB);
+  expect(resetAfterFallback?.projectId).toBe(projB);
+});
+
+it("retargetNewChatDraft allocates a fresh threadId when returning to a machine that already started it", () => {
+  const envA = EnvironmentId.make("env");
+  const envB = EnvironmentId.make("env-b");
+  const projA = ProjectId.make("proj-a");
+  const projB = ProjectId.make("proj-b");
+  const threadId = ThreadId.make("queued");
+  appAtomRegistry.set(queued, { text: "already sent on A" });
+  drafts.restoreComposerDraft(`${envB}:${threadId}`, "follow-up draft on B", []);
+  const draftOnB = {
+    threadId,
+    environmentId: envB,
+    projectId: projB,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draftOnB);
+
+  const movedBack = retargetNewChatDraft({
+    draft: draftOnB,
+    fromEnvironmentId: envB,
+    toEnvironmentId: envA,
+    toProjectId: projA,
+  });
+
+  expect(movedBack.environmentId).toBe(envA);
+  expect(movedBack.projectId).toBe(projA);
+  expect(movedBack.threadId).not.toBe(threadId);
+  expect(appAtomRegistry.get(newChatDraftAtom)).toBe(movedBack);
+  expect(drafts.readComposerDraft(`${envA}:${movedBack.threadId}`).text).toBe(
+    "follow-up draft on B",
+  );
+  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
 });
 
 it("newChatPickerPopTarget identifies New Chat pickers stacked above NewChat without popping other screens", () => {

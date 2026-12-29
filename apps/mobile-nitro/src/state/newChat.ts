@@ -315,10 +315,11 @@ export function moveNewChatContent(
   threadId: ThreadId,
   from: EnvironmentId | null,
   to: EnvironmentId,
+  toThreadId: ThreadId = threadId,
 ): void {
-  if (from === null || from === to) return;
+  if (from === null || (from === to && threadId === toThreadId)) return;
   const fromKey = `${from}:${threadId}`;
-  const toKey = `${to}:${threadId}`;
+  const toKey = `${to}:${toThreadId}`;
   Atom.batch(() => {
     forgetNewChatTarget(fromKey);
     const source = readComposerDraft(fromKey);
@@ -327,7 +328,10 @@ export function moveNewChatContent(
       clearComposerDraft(fromKey);
     }
     moveDraftAttachments(fromKey, toKey, to);
-    moveReviewComments({ environmentId: from, threadId }, { environmentId: to, threadId });
+    moveReviewComments(
+      { environmentId: from, threadId },
+      { environmentId: to, threadId: toThreadId },
+    );
   });
 }
 
@@ -348,39 +352,53 @@ export function retargetNewChatDraft(input: {
   const { draft, toEnvironmentId, toProjectId } = input;
   const sourceEnvironmentId =
     draft.contentEnvironmentId ?? input.fromEnvironmentId ?? draft.environmentId;
+  const targetAlreadyStarted = newChatStarted({
+    environmentId: toEnvironmentId,
+    threadId: draft.threadId,
+  });
+  const nextThreadId = targetAlreadyStarted ? ThreadId.make(randomUUID()) : draft.threadId;
   const { pullRequestReference, contentEnvironmentId: _, explicitEnvironmentId, ...rest } = draft;
-  const sameProject = draft.environmentId === toEnvironmentId && draft.projectId === toProjectId;
+  const sameProject =
+    draft.environmentId === toEnvironmentId &&
+    draft.projectId === toProjectId &&
+    draft.threadId === nextThreadId;
   const nextDraft: NewChatDraft = {
     ...rest,
     ...(explicitEnvironmentId === toEnvironmentId ? { explicitEnvironmentId } : {}),
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...input.patch,
+    threadId: nextThreadId,
     environmentId: toEnvironmentId,
     projectId: toProjectId,
   };
   Atom.batch(() => {
-    const toKey = `${toEnvironmentId}:${draft.threadId}`;
+    const toKey = `${toEnvironmentId}:${nextThreadId}`;
     if (
       draft.environmentId !== null &&
-      draft.environmentId !== toEnvironmentId &&
-      draft.environmentId !== sourceEnvironmentId
+      (draft.environmentId !== toEnvironmentId || draft.threadId !== nextThreadId) &&
+      draft.environmentId !== sourceEnvironmentId &&
+      !newChatStarted({ environmentId: draft.environmentId, threadId: draft.threadId })
     ) {
-      moveNewChatContent(draft.threadId, draft.environmentId, toEnvironmentId);
+      moveNewChatContent(draft.threadId, draft.environmentId, toEnvironmentId, nextThreadId);
     }
     let nextSettings: ComposerSettings;
-    if (sourceEnvironmentId !== null && sourceEnvironmentId !== toEnvironmentId) {
+    if (
+      sourceEnvironmentId !== null &&
+      (sourceEnvironmentId !== toEnvironmentId || draft.threadId !== nextThreadId) &&
+      !newChatStarted({ environmentId: sourceEnvironmentId, threadId: draft.threadId })
+    ) {
       const sourceRef = { environmentId: sourceEnvironmentId, threadId: draft.threadId };
       const sourceSettings = appAtomRegistry.get(composerSettingsAtom(sourceRef));
       nextSettings = migrateNewChatComposerSettings(sourceSettings, toEnvironmentId, toProjectId);
-      moveNewChatContent(draft.threadId, sourceEnvironmentId, toEnvironmentId);
+      moveNewChatContent(draft.threadId, sourceEnvironmentId, toEnvironmentId, nextThreadId);
       appAtomRegistry.set(composerSettingsAtom(sourceRef), {});
       appAtomRegistry.set(
-        composerSettingsAtom({ environmentId: toEnvironmentId, threadId: draft.threadId }),
+        composerSettingsAtom({ environmentId: toEnvironmentId, threadId: nextThreadId }),
         nextSettings,
       );
     } else {
       nextSettings = appAtomRegistry.get(
-        composerSettingsAtom({ environmentId: toEnvironmentId, threadId: draft.threadId }),
+        composerSettingsAtom({ environmentId: toEnvironmentId, threadId: nextThreadId }),
       );
     }
     const movedText = readComposerDraft(toKey).text;
@@ -795,14 +813,26 @@ export function newChatPickerPopTarget(
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
 export function resetNewChat(
   sent: NewChatDraft,
-  options?: { readonly reuseProject?: boolean },
+  options?: {
+    readonly reuseProject?: boolean;
+    readonly storedEnvironmentId?: EnvironmentId | null;
+  },
 ): void {
   forgetNewChatTarget(`${sent.environmentId}:${sent.threadId}`);
   // The outbox already holds the chat; a kill before the delayed save would bring the draft back.
   void flushComposerDrafts();
   // A draft opened since or moved to another machine is the user's next thread; only the one sent is replaced.
   const current = appAtomRegistry.get(newChatDraftAtom);
-  if (current?.threadId !== sent.threadId || current.environmentId !== sent.environmentId) return;
+  const matchesStored =
+    options !== undefined &&
+    "storedEnvironmentId" in options &&
+    current?.environmentId === options.storedEnvironmentId;
+  if (
+    current?.threadId !== sent.threadId ||
+    (current.environmentId !== sent.environmentId && !matchesStored)
+  ) {
+    return;
+  }
   appAtomRegistry.set(
     newChatDraftAtom,
     options?.reuseProject !== false && readPreferences().useLastProjectForNewThreads
