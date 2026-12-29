@@ -1285,6 +1285,119 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect(
+    "polls shell output only while shells are running and hands off across in-flight exit",
+    () =>
+      Effect.gen(function* () {
+        const firstId = "sh_lazy_first";
+        const secondId = "sh_lazy_second";
+        const thirdId = "sh_lazy_third";
+        const pollStarted = yield* Deferred.make<void>();
+        const releasePoll = yield* Deferred.make<void>();
+        const gate = makeProviderReplayGate(["launch-second", "exit-second", "exit-third"]);
+        let firstOutputCalls = 0;
+        const pollSleepCount = TestClock.testClockWith((clock) =>
+          Effect.sync(() => {
+            const nowMs = clock.currentTimeMillisUnsafe();
+            return clock.stateUnsafe().sleeps.filter(([timestamp]) => timestamp - nowMs <= 2_000)
+              .length;
+          }),
+        );
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-first",
+              "shell",
+              { command: "sleep 60", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: firstId },
+            ),
+            ...shellOut("first-0\n", 8, 8, { id: firstId, cursor: "0" }),
+            ...shellOut("first-poll\n", 19, 19, { id: firstId, cursor: "8" }),
+            ev("shell.exited", { id: firstId, exit: 0, status: "exited" }, "launch-second"),
+            ...shellOut("", 8, 8, { id: firstId, cursor: "8" }),
+            ...toolOk(
+              "call-second",
+              "shell",
+              { command: "sleep 60", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: secondId },
+            ),
+            ...shellOut("second-0\n", 9, 9, { id: secondId, cursor: "0" }),
+            ...shellOut("second-poll\n", 21, 21, { id: secondId, cursor: "9" }),
+            ev("shell.exited", { id: secondId, exit: 0, status: "exited" }, "exit-second"),
+            ...shellOut("", 21, 21, { id: secondId, cursor: "21" }),
+            execOk(),
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-third",
+              "shell",
+              { command: "sleep 60", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: thirdId },
+            ),
+            ...shellOut("third-0\n", 8, 8, { id: thirdId, cursor: "0" }),
+            ...shellOut("third-poll\n", 19, 19, { id: thirdId, cursor: "8" }),
+            ev("shell.exited", { id: thirdId, exit: 0, status: "exited" }, "exit-third"),
+            ...shellOut("", 19, 19, { id: thirdId, cursor: "19" }),
+            execOk(),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) => {
+              if (path === `/api/shell/${firstId}/output`) {
+                firstOutputCalls += 1;
+                if (firstOutputCalls === 2) {
+                  return Deferred.succeed(pollStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releasePoll)),
+                  );
+                }
+              }
+              return Effect.void;
+            },
+          },
+        );
+        yield* Effect.yieldNow;
+        assert.equal(yield* pollSleepCount, 0);
+
+        const firstTurn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "first-0\n");
+        assert.equal(yield* pollSleepCount, 1);
+
+        // First poll starts and hangs while first shell exits and second shell launches.
+        yield* TestClock.adjust("2 seconds");
+        yield* Deferred.await(pollStarted);
+        gate.release("launch-second");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "second-0\n");
+
+        // Releasing the stale poll must keep polling alive for the second shell.
+        yield* Deferred.succeed(releasePoll, undefined);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("2 seconds");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "second-poll\n");
+
+        // Exiting the last shell must stop the poller with zero remaining timers.
+        gate.release("exit-second");
+        yield* firstTurn.awaitTerminal();
+        yield* Effect.yieldNow;
+        assert.equal(yield* pollSleepCount, 0);
+
+        // Launching a later shell after idle must restart polling.
+        const secondTurn = yield* thread.startTurn("again");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "third-0\n");
+        assert.equal(yield* pollSleepCount, 1);
+        yield* TestClock.adjust("2 seconds");
+        yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "third-poll\n");
+        gate.release("exit-third");
+        yield* secondTurn.awaitTerminal();
+        yield* Effect.yieldNow;
+        assert.equal(yield* pollSleepCount, 0);
+      }),
+  );
+
   it.effect.each(["shell", "job", "fallback", "settled", "exited"] as const)(
     "recovers only owned native shells using %s inventory",
     (discovery) =>
