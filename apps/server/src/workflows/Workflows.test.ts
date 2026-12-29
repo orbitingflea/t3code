@@ -4531,7 +4531,7 @@ it.effect("an idle engine slows polling and wakes on time for a shorter wait dea
         Effect.flatMap(
           wait("hold", {
             returns: Schema.Null,
-            ...(timed ? { timeout: "2 minutes" } : {}),
+            ...(timed ? { timeout: "5 seconds" } : {}),
           }),
           (answer) => (Option.isNone(answer) ? stop("timed out") : Effect.void),
         ),
@@ -4558,11 +4558,11 @@ it.effect("an idle engine slows polling and wakes on time for a shorter wait dea
         );
         yield* workflows.waitFor(timed.runId, status("waiting"));
         const timedStart = DateTime.toEpochMillis(yield* DateTime.now);
-        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust("5 seconds");
         const stopped = yield* workflows.waitFor(timed.runId, status("stopped"));
         const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - timedStart;
         assert.equal(stopped.detail, "timed out");
-        assert.isBelow(elapsed, 3 * 60 * 1_000);
+        assert.isBelow(elapsed, 10_000);
       }).pipe(Effect.ensuring(clock.open)),
       [parked],
     );

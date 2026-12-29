@@ -135,17 +135,45 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 const makeWakeSignal = () => {
   let version = 0;
+  let deadlineVersion = 0;
+  let earliestMs: number | undefined;
   let gate = Deferred.makeUnsafe<void>();
+  let deadlineGate = Deferred.makeUnsafe<void>();
   return {
     version: () => version,
+    deadlineVersion: () => deadlineVersion,
+    takeEarliestMs: () => {
+      const next = earliestMs;
+      earliestMs = undefined;
+      return next;
+    },
     notify: () => {
       version++;
       const current = gate;
       gate = Deferred.makeUnsafe<void>();
       Deferred.doneUnsafe(current, Exit.void);
     },
-    wait: (sinceVersion: number) =>
-      Effect.suspend(() => (version !== sinceVersion ? Effect.void : Deferred.await(gate))),
+    notifyDeadline: (atMs: number) => {
+      if (!Number.isFinite(atMs)) return;
+      earliestMs = earliestMs === undefined ? atMs : Math.min(earliestMs, atMs);
+      deadlineVersion++;
+      const current = deadlineGate;
+      deadlineGate = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(current, Exit.void);
+      const all = gate;
+      gate = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(all, Exit.void);
+    },
+    wait: (sinceVersion: number, sinceDeadline: number) =>
+      Effect.suspend(() =>
+        version !== sinceVersion || deadlineVersion !== sinceDeadline
+          ? Effect.void
+          : Deferred.await(gate),
+      ),
+    waitDeadline: (sinceDeadline: number) =>
+      Effect.suspend(() =>
+        deadlineVersion !== sinceDeadline ? Effect.void : Deferred.await(deadlineGate),
+      ),
   };
 };
 
@@ -1702,6 +1730,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       );
       while (true) {
         const version = options.signal.version();
+        const deadlineVersion = options.signal.deadlineVersion();
+        options.signal.takeEarliestMs();
         const result = yield* runOnce;
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         const dueMs =
@@ -1710,26 +1740,37 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             : result.nextAtMs <= nowMs
               ? nowMs + options.minIntervalMs
               : Math.min(nowMs + options.idleIntervalMs, result.nextAtMs);
-        let targetMs = result.active ? nowMs + options.minIntervalMs : dueMs;
+        let targetMs = result.active ? Math.min(nowMs + options.minIntervalMs, dueMs) : dueMs;
         if (options.signal.version() !== version) {
           targetMs = Math.min(targetMs, nowMs + options.minIntervalMs);
         }
+        if (options.signal.deadlineVersion() !== deadlineVersion) {
+          const earliestMs = options.signal.takeEarliestMs();
+          if (earliestMs !== undefined) targetMs = Math.min(targetMs, earliestMs);
+        }
         while (true) {
           const waitVersion = options.signal.version();
+          const waitDeadlineVersion = options.signal.deadlineVersion();
           const currentMs = DateTime.toEpochMillis(yield* DateTime.now);
           const delayMs = Math.max(1, Math.ceil(targetMs - currentMs));
-          // Already due within one active interval: sleep directly without waking on bursts.
-          if (delayMs <= options.minIntervalMs) {
-            yield* Effect.sleep(Duration.millis(delayMs));
-            break;
-          }
+          const wake =
+            delayMs <= options.minIntervalMs
+              ? options.signal.waitDeadline(waitDeadlineVersion)
+              : options.signal.wait(waitVersion, waitDeadlineVersion);
           const outcome = yield* Effect.raceFirst(
             Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as("timer" as const)),
-            options.signal.wait(waitVersion).pipe(Effect.as("signal" as const)),
+            wake.pipe(Effect.as("signal" as const)),
           );
           if (outcome === "timer") break;
           const wokenMs = DateTime.toEpochMillis(yield* DateTime.now);
-          targetMs = Math.min(targetMs, wokenMs + options.minIntervalMs);
+          const earliestMs = options.signal.takeEarliestMs();
+          targetMs = Math.min(
+            targetMs,
+            earliestMs ?? Number.POSITIVE_INFINITY,
+            options.signal.version() !== waitVersion
+              ? wokenMs + options.minIntervalMs
+              : Number.POSITIVE_INFINITY,
+          );
         }
       }
     },
@@ -1746,6 +1787,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           cancelWake.notify();
         }),
       ),
+    ),
+  ).pipe(Effect.forkScoped);
+
+  const storeDeadlines = yield* PubSub.subscribe(store.waitDeadlines);
+  yield* Effect.forever(
+    PubSub.take(storeDeadlines).pipe(
+      Effect.tap((deadlineMs) => Effect.sync(() => sweepWake.notifyDeadline(deadlineMs))),
     ),
   ).pipe(Effect.forkScoped);
 

@@ -247,6 +247,7 @@ export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    readonly waitDeadlines: PubSub.PubSub<number>;
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -619,6 +620,7 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
+  const waitDeadlines = yield* PubSub.unbounded<number>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
@@ -938,6 +940,7 @@ export const make = Effect.gen(function* () {
       FROM workflow_pool_places WHERE state = 'back'
     `.pipe(Effect.orDie),
     changes,
+    waitDeadlines,
     runStarted: Effect.fn("WorkflowStore.runStarted")(function* (run) {
       const at = yield* now;
       // A start under a key that already has its run changes nothing, and tells nobody.
@@ -1225,6 +1228,12 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       if (opened.length === 0) return;
       yield* PubSub.publish(changes, wait.runId);
+      if (wait.deadline !== null) {
+        yield* PubSub.publish(
+          waitDeadlines,
+          DateTime.toEpochMillis(DateTime.makeUnsafe(wait.deadline)),
+        );
+      }
       if (wait.requestJson === null) return;
       yield* tell(wait.runId, `${wait.runId}:${wait.name}:${at}`, at, {
         type: "workflow.needs_input",
@@ -1840,8 +1849,10 @@ export const make = Effect.gen(function* () {
       };
     }),
     mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
+      const at = yield* now;
       const rows = yield* sql<{ sender_json: string | null }>`
-        SELECT sender_json FROM workflow_mail WHERE signal_id = ${signalId}
+        SELECT sender_json FROM workflow_mail
+        WHERE signal_id = ${signalId} AND expires_at > ${at}
       `.pipe(Effect.orDie);
       const kept = rows[0]?.sender_json;
       return kept === undefined || kept === null ? undefined : senderOf(kept);
