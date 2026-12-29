@@ -36,6 +36,7 @@ import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import {
   classifyTurnItemKind,
   formatTraceTurnItemText,
+  projectTraceTurnItem,
   redactSecrets,
   sessionViewItemMetadata,
   unwrapProxyToolCall,
@@ -497,6 +498,39 @@ it("redacts webhook tokens in dynamic_tool keys and file_change fields, omits co
   const redactedFiveDeep = String(redactSecrets(wrappedFiveDeep));
   assert.notInclude(redactedFiveDeep, "five-deep-secret");
   assert.include(redactedFiveDeep, "[withheld]");
+
+  // OpenCode serializes the schedule union itself as a JSON string.
+  const openCodeScheduleItem: OrchestrationV2TurnItem = {
+    ...baseTurnItem(threadId, runId, 54, "item:dyn-opencode-schedule"),
+    type: "dynamic_tool",
+    toolName: "schedule_task",
+    input: {
+      title: "Webhook task",
+      schedule: JSON.stringify({
+        type: "webhook",
+        signature: { header: "x-sig", secret: "opencode-schedule-secret" },
+      }),
+    },
+    output: {},
+  };
+  const openCodeActivityMeta = sessionViewItemMetadata(openCodeScheduleItem, undefined, "activity");
+  assert.notInclude(JSON.stringify(openCodeActivityMeta.args), "opencode-schedule-secret");
+  assert.include(JSON.stringify(openCodeActivityMeta.args), "[withheld]");
+  const openCodeTrace = projectTraceTurnItem(openCodeScheduleItem, undefined, () => null);
+  assert.notInclude(openCodeTrace.text ?? "", "opencode-schedule-secret");
+  assert.include(openCodeTrace.text ?? "", "[withheld]");
+  assert.notInclude(JSON.stringify(openCodeTrace.meta.args), "opencode-schedule-secret");
+  const doubleEncodedScheduleString = redactSecrets({
+    name: "schedule_task",
+    arguments: JSON.stringify({
+      schedule: JSON.stringify({
+        type: "webhook",
+        signature: { header: "x-sig", secret: "double-opencode-secret" },
+      }),
+    }),
+  });
+  assert.notInclude(JSON.stringify(doubleEncodedScheduleString), "double-opencode-secret");
+  assert.include(JSON.stringify(doubleEncodedScheduleString), "[withheld]");
 
   let omittedArgTouched = false;
   const omittedDynamic: OrchestrationV2TurnItem = {

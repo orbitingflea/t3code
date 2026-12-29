@@ -1037,6 +1037,52 @@ it.effect("an interrupted purge leaves a stream that still decodes", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([false, true])(
+  "purging a legacy thread imported after deletion leaves a thread.deleted event (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = {
+        ...makeThread(ThreadId.make("thread:purge-legacy-deleted"), now),
+        deletedAt: now,
+      };
+      yield* sink.write({
+        events: [
+          { ...threadCreated(thread, now), id: EventId.make("event:legacy-del:created") },
+          itemEvent(thread.id, now, itemSpecs[0], 0, "event:legacy-del:item-0"),
+          itemEvent(thread.id, now, itemSpecs[1], 1, "event:legacy-del:item-1"),
+        ],
+      });
+
+      const before = Array.from(
+        yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect),
+      );
+      const originalTranscriptHead = before.at(-1)!.sequence;
+
+      assert.isAbove(
+        (yield* maintenance.pruneEventStore(Effect.void, { offline })).purgedRowCount,
+        0,
+      );
+      const stream = Array.from(
+        yield* eventStore.read({ threadId: thread.id }).pipe(Stream.runCollect),
+      );
+      assert.deepEqual(
+        stream.map((stored) => stored.event.type),
+        ["thread.created", "thread.metadata-updated", "thread.deleted"],
+      );
+      // The transcript head stays at its published sequence; thread.deleted appends after it.
+      assert.equal(stream[1]?.sequence, originalTranscriptHead);
+      assert.isAbove(stream[2]!.sequence, originalTranscriptHead);
+      assert.equal(
+        (yield* maintenance.pruneEventStore(Effect.void, { offline })).purgedRowCount,
+        0,
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 const { layerAll: compactionReplayLayer } = makePersistenceLayers();
 
 it.layer(compactionReplayLayer)("ProjectionMaintenanceV2 and ProjectionReplay", (it) => {

@@ -472,6 +472,68 @@ describe("environment RPC", () => {
       expect(yield* Ref.get(retryCount)).toBe(0);
     }),
   );
+
+  it.effect(
+    "calls onUnsupportedMethod only on unknown-tag defects and keeps retrying decode errors",
+    () =>
+      Effect.gen(function* () {
+        const value = { source: "ok" } as unknown as ServerLifecycleStreamEvent;
+        const firstDecodeAttempt = yield* Deferred.make<void>();
+        let unsupportedCalls = 0;
+        let decodeAttempts = 0;
+        const decodeClient = {
+          [WS_METHODS.subscribeServerLifecycle]: () => {
+            decodeAttempts += 1;
+            return decodeAttempts === 1
+              ? Stream.fromEffect(Deferred.succeed(firstDecodeAttempt, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(
+                    Stream.fromEffect(decodeNumber("not a number").pipe(Effect.orDie)).pipe(
+                      Stream.drain,
+                    ),
+                  ),
+                )
+              : Stream.make(value).pipe(Stream.concat(Stream.never));
+          },
+        } as unknown as WsRpcProtocolClient;
+        const unsupportedClient = {
+          [WS_METHODS.subscribeServerLifecycle]: () =>
+            Stream.fromEffect(Effect.die("Unknown request tag: server.subscribeLifecycle")).pipe(
+              Stream.drain,
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const { activeSession, supervisor } = yield* makeHarness();
+
+        yield* SubscriptionRef.set(activeSession, Option.some(session(decodeClient)));
+        const values = yield* Queue.unbounded<ServerLifecycleStreamEvent>();
+        const unsupportedSeen = yield* Deferred.make<void>();
+        const fiber = yield* subscribe(
+          WS_METHODS.subscribeServerLifecycle,
+          {},
+          {
+            onUnsupportedMethod: () =>
+              Effect.sync(() => {
+                unsupportedCalls += 1;
+                Deferred.doneUnsafe(unsupportedSeen, Effect.void);
+              }),
+          },
+        ).pipe(
+          Stream.runForEach((item) => Queue.offer(values, item)),
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.forkChild,
+        );
+
+        yield* Deferred.await(firstDecodeAttempt);
+        yield* TestClock.adjust("2 seconds");
+        expect(yield* Queue.take(values)).toEqual(value);
+        expect(unsupportedCalls).toBe(0);
+
+        yield* SubscriptionRef.set(activeSession, Option.some(session(unsupportedClient)));
+        yield* Deferred.await(unsupportedSeen);
+        expect(unsupportedCalls).toBe(1);
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
 });
 
 it.effect.each([true, false])(

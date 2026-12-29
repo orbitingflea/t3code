@@ -2,6 +2,7 @@ import {
   ANYTASK_WS_METHODS,
   type AnytaskGetBoardInput,
   type AnytaskReadTaskInput,
+  type AnytaskSnapshot,
   type AnytaskSubscribeBoardInput,
 } from "@t3tools/contracts/fork/anytaskDashboard";
 import {
@@ -14,7 +15,9 @@ import {
   type GetQuotaGlobalResetsInput,
   QUOTA_FORECAST_WS_METHODS,
 } from "@t3tools/contracts/fork/quotaForecast";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -32,14 +35,28 @@ export const makeForkWsRpcHandlers = Effect.gen(function* () {
   const isAppOnScreen = Effect.map(backgroundPolicy.snapshot, ({ leases }) =>
     leases.some((lease) => lease.visible),
   );
-  // One reader per board, however many clients follow it.
+  // One reader per board, however many clients follow it; a new subscriber wakes it for a fresh read.
   const shareLatest = Stream.share({ capacity: 1, strategy: "sliding", replay: 1 });
-  const boards = yield* shareLatest(
-    AnytaskBoard.boardChanges(anytaskBoard.getBoard, isAppOnScreen, "5 seconds"),
-  );
-  const threadRollups = yield* shareLatest(
-    AnytaskBoard.boardChanges(anytaskBoard.getThreadRollup(), isAppOnScreen, "15 seconds"),
-  );
+  const shareBoard = Effect.fn("AnytaskBoard.shareBoard")(function* (
+    read: Effect.Effect<AnytaskSnapshot>,
+    refreshInterval: Duration.Input,
+  ) {
+    const refresh = yield* Queue.dropping<void>(1);
+    const shared = yield* shareLatest(
+      AnytaskBoard.boardChanges(
+        Queue.clear(refresh).pipe(Effect.andThen(read)),
+        isAppOnScreen,
+        refreshInterval,
+        Effect.asVoid(Queue.take(refresh)),
+      ),
+    );
+    return Stream.suspend(() => {
+      Queue.offerUnsafe(refresh, undefined);
+      return shared;
+    });
+  });
+  const boards = yield* shareBoard(anytaskBoard.getBoard, "5 seconds");
+  const threadRollups = yield* shareBoard(anytaskBoard.getThreadRollup(), "15 seconds");
   const hostMonitor = yield* HostMonitor.orUnavailable;
   const quotaForecast = yield* QuotaForecast.orUnavailable;
   return {

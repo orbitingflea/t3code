@@ -9,9 +9,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { AtomCommand } from "./runtime.ts";
 import {
+  ATTACHMENT_UPLOAD_MINT_TIMEOUT,
   addedOrderIndex,
   beginAttachmentAddition,
   endAttachmentAddition,
@@ -146,6 +149,45 @@ describe("runAttachmentUploadCycle", () => {
       });
       expect(removeCalls).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "times out a hung upload address request, frees the cycle, and deletes a late mint",
+    () =>
+      Effect.gen(function* () {
+        removeCalls.length = 0;
+        const mint = yield* Deferred.make<void>();
+        const createUploadUrl = makeCreateUploadUrl("pending-hung");
+        const fiber = yield* Effect.forkChild(
+          runAttachmentUploadCycle({
+            registry,
+            createUploadUrl: {
+              ...createUploadUrl,
+              run: (...args) =>
+                Deferred.await(mint).pipe(Effect.andThen(createUploadUrl.run(...args))),
+            },
+            remove,
+            environmentId,
+            upload: uploadInput,
+            resolveUploadUrl: () => "https://environment.test/upload",
+            transport: () => Effect.die("a timed-out mint must not transfer"),
+          }),
+          { startImmediately: true },
+        );
+
+        yield* TestClock.adjust(ATTACHMENT_UPLOAD_MINT_TIMEOUT);
+        const result = yield* Fiber.join(fiber);
+        expect(result.status).toBe("failed");
+        if (result.status !== "failed") return;
+        expect(result.step).toBe("mint");
+        expect(result.attachmentId).toBeNull();
+        expect(result.error).toBeInstanceOf(ConnectionTransientError);
+        expect(removeCalls).toEqual([]);
+
+        yield* Deferred.succeed(mint, undefined);
+        yield* Effect.yieldNow;
+        expect(removeCalls).toEqual(["pending-hung"]);
+      }),
   );
 });
 

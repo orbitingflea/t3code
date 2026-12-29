@@ -99,7 +99,7 @@ vi.mock("expo-file-system", () => ({
     }
     create() {}
     write(bytes: string, options: unknown) {
-      mocks.writeFile(this.uri, bytes, options);
+      return mocks.writeFile(this.uri, bytes, options);
     }
     delete() {
       mocks.deleteFile(this.uri);
@@ -568,6 +568,83 @@ describe("prepareTurnAttachments", () => {
         expect.anything(),
         expect.anything(),
       );
+    }),
+  );
+
+  it.effect(
+    "aborts a stalled native transfer after the stall timeout without waiting for hung cleanup",
+    () =>
+      Effect.gen(function* () {
+        vi.useFakeTimers();
+        try {
+          let aborted = false;
+          const baseRunAtomCommand = mocks.runAtomCommand.getMockImplementation();
+          mocks.runAtomCommand.mockImplementation(
+            (registry: unknown, command: unknown, payload: unknown, options: unknown) => {
+              if (command === mocks.removeUpload) {
+                return new Promise(() => {});
+              }
+              return baseRunAtomCommand!(registry, command, payload, options);
+            },
+          );
+          mocks.upload.mockImplementationOnce(
+            (_uri: string, _url: string, options: { signal: AbortSignal }) =>
+              new Promise((_resolve, reject) => {
+                options.signal.addEventListener(
+                  "abort",
+                  () => {
+                    aborted = true;
+                    reject(new Error("aborted"));
+                  },
+                  { once: true },
+                );
+              }),
+          );
+          const preparing = yield* Effect.forkChild(
+            prepare({ environmentId, attachments: [file] }),
+            {
+              startImmediately: true,
+            },
+          );
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(60_000));
+          const failure = yield* Effect.flip(Fiber.join(preparing));
+          expect(aborted).toBe(true);
+          expect(failure.message).toContain("Upload timed out");
+          expect(shouldRetryThreadOutboxDelivery(failure)).toBe(true);
+          expect(removeCallsFor(MINTED_ID)).toBe(1);
+        } finally {
+          vi.useRealTimers();
+        }
+      }),
+  );
+
+  it.effect("does not start native upload if cancelled while writing an inline image", () =>
+    Effect.gen(function* () {
+      let resolveWrite: (() => void) | undefined;
+      let markWriteStarted: (() => void) | undefined;
+      const writeStarted = new Promise<void>((resolve) => {
+        markWriteStarted = resolve;
+      });
+      mocks.writeFile.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveWrite = resolve;
+            markWriteStarted?.();
+          }),
+      );
+      const fiber = yield* Effect.forkChild(
+        prepare({
+          environmentId,
+          attachments: [image],
+          supportsImageUploads: true,
+        }),
+        { startImmediately: true },
+      );
+      yield* Effect.promise(() => writeStarted);
+      yield* Fiber.interrupt(fiber);
+      resolveWrite?.();
+      yield* Effect.promise(() => Promise.resolve());
+      expect(mocks.upload).not.toHaveBeenCalled();
     }),
   );
 });

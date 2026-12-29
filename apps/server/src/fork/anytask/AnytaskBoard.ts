@@ -52,16 +52,23 @@ export const boardChanges = (
   read: Effect.Effect<AnytaskSnapshot>,
   isAppOnScreen: Effect.Effect<boolean>,
   refreshInterval: Duration.Input,
+  wake?: Effect.Effect<void>,
 ): Stream.Stream<AnytaskSnapshot> =>
-  Stream.unfold(undefined as Duration.Input | undefined, (delay) =>
-    (delay === undefined
-      ? read
-      : Effect.sleep(delay).pipe(
-          Effect.andThen(isAppOnScreen),
-          Effect.repeat({ until: (onScreen) => onScreen }),
-          Effect.andThen(read),
-        )
-    ).pipe(
+  Stream.unfold(undefined as Duration.Input | undefined, (delay) => {
+    const waitOnScreen = (trigger: Effect.Effect<void>) =>
+      trigger.pipe(
+        Effect.andThen(isAppOnScreen),
+        Effect.repeat({ until: (onScreen) => onScreen }),
+        Effect.asVoid,
+      );
+    const nextRead =
+      delay === undefined
+        ? read
+        : (wake === undefined
+            ? waitOnScreen(Effect.sleep(delay))
+            : Effect.raceFirst(waitOnScreen(Effect.sleep(delay)), waitOnScreen(wake))
+          ).pipe(Effect.andThen(read));
+    return nextRead.pipe(
       Effect.map(
         (board) =>
           [
@@ -69,8 +76,8 @@ export const boardChanges = (
             board.status === "unavailable" ? UNAVAILABLE_REFRESH_INTERVAL : refreshInterval,
           ] as const,
       ),
-    ),
-  ).pipe(Stream.changes);
+    );
+  }).pipe(Stream.changes);
 
 const RawAnytaskTask = Schema.Struct({
   id: AnytaskTaskId,

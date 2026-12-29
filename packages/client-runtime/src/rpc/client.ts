@@ -150,6 +150,19 @@ export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuth
   );
 }
 
+/** A server without this RPC method rejects it with an unknown-tag defect (effect RpcServer). */
+export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message =
+      typeof defect === "object" && defect !== null && "message" in defect
+        ? defect.message
+        : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
+}
+
 /** A subscription never retries an authorization failure on its own. */
 export const isAuthorizationFailure = (cause: Cause.Cause<unknown>) =>
   cause.reasons.some(
@@ -318,6 +331,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly onDefect?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
+  /** Called when the server rejects the method as unknown, parking until the next session. */
+  readonly onUnsupportedMethod?: () => Effect.Effect<void, never, never>;
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
@@ -511,6 +526,12 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                             retryAfter(options.retryExpectedFailureAfter, expectedFailureRetries++),
                           ),
                         );
+                      }
+                      if (
+                        options?.onUnsupportedMethod !== undefined &&
+                        isUnknownRequestTag(cause)
+                      ) {
+                        return Stream.fromEffect(options.onUnsupportedMethod()).pipe(Stream.drain);
                       }
                       // A reported defect parks until the next session or resubscribe. Failing would
                       // end the whole subscription, so a mounted screen never syncs again.

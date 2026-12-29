@@ -53,14 +53,16 @@ function bareToolName(name: string): string {
 function redactSecretsInner(
   root: unknown,
   jsonDepth: number,
+  isScheduleRoot = false,
 ): { readonly value: unknown; readonly secretRedacted: boolean } {
   const redactString = (
     text: string,
+    asSchedule = false,
   ): { readonly value: string; readonly secretRedacted: boolean } => {
     if (jsonDepth <= MAX_PROXY_UNWRAP_DEPTH) {
       const parsed = parseJsonObjectOrKeep(text);
       if (parsed !== text && typeof parsed === "object" && parsed !== null) {
-        const inner = redactSecretsInner(parsed, jsonDepth + 1);
+        const inner = redactSecretsInner(parsed, jsonDepth + 1, asSchedule);
         if (inner.secretRedacted) {
           return {
             value: withoutWebhookUrlToken(JSON.stringify(inner.value)),
@@ -72,7 +74,7 @@ function redactSecretsInner(
     return { value: withoutWebhookUrlToken(text), secretRedacted: false };
   };
 
-  if (typeof root === "string") return redactString(root);
+  if (typeof root === "string") return redactString(root, isScheduleRoot);
   if (typeof root !== "object" || root === null) return { value: root, secretRedacted: false };
 
   let secretRedacted = false;
@@ -90,6 +92,24 @@ function redactSecretsInner(
         readonly target: Record<string, unknown>;
       }
   > = [];
+
+  const markScheduleSignature = (candidate: unknown): void => {
+    const schedule = asRecord(candidate);
+    const signature = asRecord(schedule?.signature);
+    if (
+      schedule !== undefined &&
+      signature !== undefined &&
+      typeof signature.secret === "string" &&
+      signature.secret !== WITHHELD
+    ) {
+      redactedSignatures.add(signature);
+      const clonedSignature = asRecord(clones.get(signature));
+      if (clonedSignature !== undefined) {
+        clonedSignature.secret = WITHHELD;
+        secretRedacted = true;
+      }
+    }
+  };
 
   const cloneValue = (value: unknown): unknown => {
     if (typeof value === "string") {
@@ -115,6 +135,7 @@ function redactSecretsInner(
   };
 
   const result = cloneValue(root);
+  if (isScheduleRoot) markScheduleSignature(root);
   while (stack.length > 0) {
     const frame = stack.pop()!;
     if (frame.kind === "array") {
@@ -131,21 +152,13 @@ function redactSecretsInner(
         continue;
       }
       if (key === "schedule") {
-        const schedule = asRecord(entry);
-        const signature = asRecord(schedule?.signature);
-        if (
-          schedule !== undefined &&
-          signature !== undefined &&
-          typeof signature.secret === "string" &&
-          signature.secret !== WITHHELD
-        ) {
-          redactedSignatures.add(signature);
-          const clonedSignature = asRecord(clones.get(signature));
-          if (clonedSignature !== undefined) {
-            clonedSignature.secret = WITHHELD;
-            secretRedacted = true;
-          }
+        if (typeof entry === "string") {
+          const redacted = redactString(entry, true);
+          if (redacted.secretRedacted) secretRedacted = true;
+          frame.target[key] = redacted.value;
+          continue;
         }
+        markScheduleSignature(entry);
       }
       frame.target[key] = cloneValue(entry);
     }

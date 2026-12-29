@@ -9,7 +9,9 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS,
   type AttachmentAddition,
+  attachmentUploadTimedOutError,
   beginAttachmentAddition,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
@@ -279,9 +281,11 @@ async function transfer(
 ): Promise<void> {
   const id = randomUUID();
   const cancel = () => t3Platform().cancelUpload(id);
-  signal.addEventListener("abort", cancel);
+  if (signal.aborted) throw new Error("Upload cancelled.");
   // Native uploads to an origin that stopped accepting connections can hang without rejecting.
+  let stalled = false;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  let stallAbortTimer: ReturnType<typeof setTimeout> | undefined;
   const armStallCheck = () => {
     clearTimeout(stallTimer);
     stallTimer = setTimeout(() => {
@@ -289,20 +293,39 @@ async function transfer(
       armStallCheck();
     }, UPLOAD_STALL_CHECK_MS);
   };
-  armStallCheck();
+  let rejectStalled: ((error: unknown) => void) | undefined;
+  const stallPromise = new Promise<never>((_resolve, reject) => {
+    rejectStalled = reject;
+  });
+  const armStallAbort = () => {
+    clearTimeout(stallAbortTimer);
+    stallAbortTimer = setTimeout(() => {
+      stalled = true;
+      onTransportFailure();
+      cancel();
+      rejectStalled?.(attachmentUploadTimedOutError());
+    }, ATTACHMENT_UPLOAD_STALL_TIMEOUT_MS);
+  };
   let status: number;
   try {
-    status = await t3Platform().uploadCacheFile(
+    signal.addEventListener("abort", cancel);
+    armStallCheck();
+    armStallAbort();
+    const uploadPromise = t3Platform().uploadCacheFile(
       id,
       url,
       attachment.path,
       attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
       (progress) => {
         armStallCheck();
+        armStallAbort();
         onProgress(progress);
       },
     );
+    uploadPromise.catch(() => {});
+    status = await Promise.race([uploadPromise, stallPromise]);
   } catch (cause) {
+    if (stalled && !signal.aborted) throw attachmentUploadTimedOutError();
     if (signal.aborted) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
@@ -312,6 +335,7 @@ async function transfer(
     );
   } finally {
     clearTimeout(stallTimer);
+    clearTimeout(stallAbortTimer);
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
