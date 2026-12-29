@@ -142,7 +142,11 @@ function ProviderLimitsCard(props: {
     expanded,
     nowMs,
   });
-  const histories = useQuotaForecastHistories(query.environmentIds, query.historyInput);
+  const histories = useQuotaForecastHistories(
+    query.environmentIds,
+    query.historyInput,
+    query.fallbackEnvironmentIds,
+  );
   const panel = buildProviderLimitsPanelView({
     presentations,
     query,
@@ -358,7 +362,7 @@ function BudgetLimitsCard(props: {
           </Text>
         )}
         <View layout={{ flex: 1 }} />
-        {panel.view !== null && panel.view.accounts.length > 0 ? (
+        {panel.view !== null && panel.accounts.length > 0 ? (
           <DetailsToggle expanded={expanded} onToggle={() => setExpanded((current) => !current)} />
         ) : null}
       </View>
@@ -412,7 +416,7 @@ function BudgetLimitsCard(props: {
 
           {expanded ? (
             <View layout={{ gap: 12, paddingTop: 4 }}>
-              {panel.view.accounts.map((account) => (
+              {panel.accounts.map((account) => (
                 <View key={account.id} layout={{ gap: 6 }}>
                   <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <Text

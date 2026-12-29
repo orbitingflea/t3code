@@ -42,6 +42,11 @@ export interface QuotaForecastHistoryEntry {
   readonly error: string | null;
 }
 
+export interface QuotaForecastHistoryResultEntry {
+  readonly environmentId: EnvironmentId;
+  readonly result: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
+}
+
 export interface QuotaForecastBudgetEntry {
   readonly environmentId: EnvironmentId;
   readonly budget: QuotaForecastBudgetSnapshot;
@@ -116,32 +121,71 @@ export function createQuotaForecastQueries<R, ER>(
     return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
   };
 
-  const historiesForKeyAtom = Atom.family((key: string) => {
+  const needsHistoryFallback = (
+    result: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>,
+  ): boolean => {
+    if (result._tag === "Failure") return true;
+    if (result._tag !== "Success") return false;
+    return (
+      result.value.sources.length === 0 ||
+      result.value.sources.some(
+        (source) => source.error !== undefined && source.points.length === 0,
+      )
+    );
+  };
+
+  const historyResultsForKeyAtom = Atom.family((key: string) => {
     const parsed = JSON.parse(key) as {
       readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      readonly fallbackEnvironmentIds: ReadonlyArray<EnvironmentId>;
       readonly input: QuotaForecastHistoryQueryKey;
     };
-    return Atom.make((get): ReadonlyArray<QuotaForecastHistoryEntry> => {
+    return Atom.make((get): ReadonlyArray<QuotaForecastHistoryResultEntry> => {
       const presentations = get(presentationsAtom);
-      return parsed.environmentIds.map((environmentId) => {
+      const primary = parsed.environmentIds.map((environmentId) => ({
+        environmentId,
+        result: get(historyAtom(presentations, environmentId, parsed.input)),
+      }));
+      if (
+        parsed.fallbackEnvironmentIds.length === 0 ||
+        !primary.some(({ result }) => needsHistoryFallback(result))
+      ) {
+        return primary;
+      }
+      const entries = [...primary];
+      for (const environmentId of parsed.fallbackEnvironmentIds) {
         const result = get(historyAtom(presentations, environmentId, parsed.input));
-        return {
-          environmentId,
-          data: AsyncResult.getOrElse(result, () => null),
-          error:
-            result._tag === "Failure"
-              ? (errorDisplayMessage(Cause.squash(result.cause)) ??
-                "The environment request failed.")
-              : null,
-        };
-      });
-    }).pipe(Atom.withLabel(`quota-forecast:histories:${key}`));
+        entries.push({ environmentId, result });
+        if (result._tag === "Success" && !needsHistoryFallback(result)) break;
+      }
+      return entries;
+    }).pipe(Atom.withLabel(`quota-forecast:history-results:${key}`));
   });
+
+  const historyResultsAtom = (
+    environmentIds: ReadonlyArray<EnvironmentId>,
+    input: QuotaForecastHistoryQueryKey,
+    fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+  ) => historyResultsForKeyAtom(JSON.stringify({ environmentIds, fallbackEnvironmentIds, input }));
+
+  const historiesForKeyAtom = Atom.family((key: string) =>
+    Atom.map(historyResultsForKeyAtom(key), (entries): ReadonlyArray<QuotaForecastHistoryEntry> =>
+      entries.map(({ environmentId, result }) => ({
+        environmentId,
+        data: AsyncResult.getOrElse(result, () => null),
+        error:
+          result._tag === "Failure"
+            ? (errorDisplayMessage(Cause.squash(result.cause)) ?? "The environment request failed.")
+            : null,
+      })),
+    ).pipe(Atom.withLabel(`quota-forecast:histories:${key}`)),
+  );
 
   const historiesAtom = (
     environmentIds: ReadonlyArray<EnvironmentId>,
     input: QuotaForecastHistoryQueryKey,
-  ) => historiesForKeyAtom(JSON.stringify({ environmentIds, input }));
+    fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+  ) => historiesForKeyAtom(JSON.stringify({ environmentIds, fallbackEnvironmentIds, input }));
 
   const refreshHistoryAtom = Atom.fnSync(
     (
@@ -274,6 +318,7 @@ export function createQuotaForecastQueries<R, ER>(
 
   return {
     historyAtom,
+    historyResultsAtom,
     historiesAtom,
     refreshHistory,
     refreshHistoryAtom,

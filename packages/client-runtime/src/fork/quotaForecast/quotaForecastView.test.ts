@@ -809,7 +809,7 @@ describe("quotaForecastView", () => {
       NOW_MS,
     );
     expect(belowReserve.headlineValue).toBe("$0");
-    expect(belowReserve.reserveSummary).toBe("$5 balance · $5 reserve");
+    expect(belowReserve.reserveSummary).toBe("$5 balance · $5 of $30 reserve");
     expect(belowReserve.nextResetText).toMatch(/^Resets \+\$95 in /);
 
     const dueMonthly = buildBudgetLimitsPanelView(
@@ -847,5 +847,127 @@ describe("quotaForecastView", () => {
       NOW_MS,
     );
     expect(dueRefill.nextResetText).toBe("Refill +$50 due now");
+  });
+
+  it("falls back to preferences.horizon, widens collapsed Antigravity 5h lookback for secondary weekly alerts, and uses fallback shared hub environments", () => {
+    const envPrimary = EnvironmentId.make("env-primary");
+    const envFallback = EnvironmentId.make("env-fallback");
+    const hubId = UsageLimitSourceId.make("shared-hub");
+    const sharedHub = {
+      id: hubId,
+      kind: "pool" as const,
+      label: "Shared Hub",
+      endpoint: "https://pool.example.com",
+      checkedAt: CHECKED_AT,
+      accounts: [
+        {
+          id: "agy-1",
+          driver: ProviderDriverKind.make("antigravity"),
+          usageLimits: {
+            checkedAt: CHECKED_AT,
+            windows: [
+              {
+                id: "gemini-session",
+                kind: "session" as const,
+                label: "Gemini · Session",
+                usedPercent: 20,
+                resetsAt: "2026-12-20T15:00:00.000Z",
+              },
+              {
+                id: "3p-weekly",
+                kind: "weekly" as const,
+                label: "Claude & GPT · Weekly",
+                usedPercent: 60,
+                resetsAt: "2026-12-25T12:00:00.000Z",
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const presentations = new Map([
+      [envPrimary, makePresentation("Primary", [], {}, [sharedHub])],
+      [envFallback, makePresentation("Fallback", [], {}, [sharedHub])],
+    ]);
+    const pool = collectLimitPools(collectLimitAccounts(presentations), NOW_MS).find(
+      (item) => item.driver === "antigravity",
+    );
+
+    const collapsedQuery = selectProviderLimitsQuery({
+      presentations,
+      pool,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      nowMs: NOW_MS,
+    });
+    expect(collapsedQuery.horizon.label).toBe("5h");
+    expect(collapsedQuery.historyInput).toEqual({ lookbackSeconds: 172_800, stepSeconds: 300 });
+    expect(collapsedQuery.environmentIds).toEqual([envPrimary]);
+    expect(collapsedQuery.fallbackEnvironmentIds).toEqual([envFallback]);
+
+    const expandedQuery = selectProviderLimitsQuery({
+      presentations,
+      pool,
+      providerId: "agy",
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, horizon: "14d", providerHorizons: {} },
+      expanded: true,
+      familyOverride: "3p",
+      nowMs: NOW_MS,
+    });
+    expect(expandedQuery.horizon.label).toBe("14d");
+
+    const panel = buildProviderLimitsPanelView({
+      presentations,
+      query: collapsedQuery,
+      histories: [
+        { environmentId: envPrimary, data: null, error: "Primary RPC timeout" },
+        {
+          environmentId: envFallback,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: hubId,
+                label: "Shared Hub",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 30 * 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { "3p": { sevenDay: { usedFraction: 0.2 } } },
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000 - 26 * 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { "3p": { sevenDay: { usedFraction: 0.6 } } },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(panel.view?.note?.tone).not.toBe("warning");
+    expect(panel.secondaryAlert).toMatch(/^Claude & GPT empty /);
   });
 });

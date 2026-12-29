@@ -106,7 +106,6 @@ export interface QuotaForecastView {
   readonly formatRemaining: (remaining: number) => string;
   readonly formatGain: (gain: number) => string;
   readonly note: { readonly text: string; readonly tone: ForecastTone } | null;
-  readonly accounts: ReadonlyArray<ForecastAccountRow>;
 }
 
 export function connectedServerEnvironments(
@@ -197,7 +196,10 @@ function environmentPoolSourceIds(
 function poolEnvironments(
   presentations: Presentations,
   driver?: (typeof FORECAST_PROVIDERS)[number]["driver"],
-): ReadonlyArray<EnvironmentId> {
+): {
+  readonly primary: ReadonlyArray<EnvironmentId>;
+  readonly fallbacks: ReadonlyArray<EnvironmentId>;
+} {
   const candidates = [...presentations]
     .map(([environmentId, presentation]) => ({
       environmentId,
@@ -208,17 +210,20 @@ function poolEnvironments(
     .sort((left, right) => right.priority - left.priority);
 
   const claimed = new Set<string>();
-  const selected: EnvironmentId[] = [];
+  const primary: EnvironmentId[] = [];
+  const fallbacks: EnvironmentId[] = [];
   for (const { environmentId, presentation } of candidates) {
     const identities = environmentPoolSourceIds(presentation, driver).map(
       (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
     );
     if (identities.some((identity) => !claimed.has(identity))) {
-      selected.push(environmentId);
+      primary.push(environmentId);
       for (const identity of identities) claimed.add(identity);
+    } else if (identities.length > 0) {
+      fallbacks.push(environmentId);
     }
   }
-  return selected;
+  return { primary, fallbacks };
 }
 
 function mergeEnvironmentHistories(input: {
@@ -234,14 +239,26 @@ function mergeEnvironmentHistories(input: {
 } {
   const { presentations, driver, environmentIds, histories } = input;
   const byEnv = new Map(histories.map((entry) => [entry.environmentId, entry]));
+  const orderedEnvIds = [...environmentIds];
+  const seenEnvIds = new Set(orderedEnvIds);
+  for (const entry of histories) {
+    if (!seenEnvIds.has(entry.environmentId)) {
+      seenEnvIds.add(entry.environmentId);
+      orderedEnvIds.push(entry.environmentId);
+    }
+  }
   const claimed = new Set<string>();
   const sources: Array<QuotaForecastHistorySource & { readonly scopeKey: string }> = [];
   const weightSources: Array<UsageLimitSourceSnapshot & { readonly scopeKey: string }> = [];
   const problems: string[] = [];
+  const envErrors: Array<{
+    readonly identities: ReadonlyArray<string>;
+    readonly message: string;
+  }> = [];
   const failedProblems = new Map<string, string>();
   let waitingForHistory = false;
 
-  for (const environmentId of environmentIds) {
+  for (const environmentId of orderedEnvIds) {
     const presentation = presentations.get(environmentId);
     const entry = byEnv.get(environmentId) ?? { environmentId, data: null, error: null };
     if (
@@ -252,11 +269,16 @@ function mergeEnvironmentHistories(input: {
       waitingForHistory = true;
     }
     const envPrefix =
-      environmentIds.length > 1 && presentation?.entry.target.label
+      orderedEnvIds.length > 1 && presentation?.entry.target.label
         ? `${presentation.entry.target.label} · `
         : "";
     if (entry.error) {
-      problems.push(`${envPrefix}${entry.error}`);
+      const identities = presentation
+        ? environmentPoolSourceIds(presentation, driver).map(
+            (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
+          )
+        : [];
+      envErrors.push({ identities, message: `${envPrefix}${entry.error}` });
     }
     if (!entry.data) continue;
     for (const source of entry.data.sources) {
@@ -278,6 +300,14 @@ function mergeEnvironmentHistories(input: {
       sources.push({ ...source, scopeKey });
       if (snapshot) weightSources.push({ ...snapshot, scopeKey });
       if (source.error) problems.push(`${envPrefix}${source.label}: ${source.error}`);
+    }
+  }
+  for (const envError of envErrors) {
+    if (
+      envError.identities.length === 0 ||
+      envError.identities.some((identity) => !claimed.has(identity))
+    ) {
+      problems.push(envError.message);
     }
   }
   for (const message of failedProblems.values()) problems.push(message);
@@ -342,23 +372,14 @@ function buildPoolForecastView(input: {
   readonly hasPoolEnvironment: boolean;
   readonly problem: string;
   readonly globalResetPrediction?: QuotaGlobalResetPrediction | null;
-  readonly nowMs: number;
   readonly prebuilt: ReturnType<typeof buildPoolForecastSeries>;
 }): QuotaForecastView | null {
-  const {
-    provider,
-    hasPoolEnvironment,
-    problem,
-    globalResetPrediction = null,
-    nowMs,
-    prebuilt,
-  } = input;
+  const { provider, hasPoolEnvironment, problem, globalResetPrediction = null, prebuilt } = input;
   const { series, windowDurationMs } = prebuilt;
   if (series.accountCount === 0) return null;
 
   const { hasMeasuredDrain } = series;
   const hasHistory = series.historyPoints.length > 0;
-  const showPlans = series.accounts.some((account) => account.plan !== series.accounts[0]?.plan);
   const globalReset =
     provider.id === "claude" || provider.id === "codex"
       ? buildGlobalResetOverlay(
@@ -389,24 +410,6 @@ function buildPoolForecastView(input: {
                 : "No recorded history snapshots in this window yet. Showing live projection.",
             tone: "muted",
           },
-    accounts: series.accounts.map((account) => {
-      const remainingPct = Math.round((1 - account.usedFraction) * 100);
-      return {
-        id: account.id,
-        label: account.label,
-        active: false,
-        detail: showPlans ? (account.plan ?? null) : null,
-        remaining: `${remainingPct}%`,
-        remainingPct,
-        tone: remainingTone(remainingPct),
-        status:
-          account.resetsAtMs !== null && account.resetsAtMs > nowMs
-            ? `Resets in ${formatRelativeDuration(account.resetsAtMs - nowMs)}`
-            : remainingPct >= 100
-              ? "Full"
-              : "Reset time unknown",
-      };
-    }),
   };
 }
 
@@ -414,7 +417,10 @@ function buildBudgetForecastView(
   budget: QuotaForecastBudgetSnapshot,
   nowMs: number,
   prebuilt?: ReturnType<typeof buildBudgetForecastSeries>,
-): QuotaForecastView | null {
+): {
+  readonly view: QuotaForecastView;
+  readonly accounts: ReadonlyArray<ForecastAccountRow>;
+} | null {
   const result = prebuilt ?? buildBudgetForecastSeries(budget, nowMs);
   if (result.accounts.length === 0) return null;
   const { series, totalReserve } = result;
@@ -429,17 +435,19 @@ function buildBudgetForecastView(
   const tickStep = ticks[1] ?? 1;
   const tickDecimals = tickStep < 1 ? Math.min(100, -Math.floor(Math.log10(tickStep) + 1e-9)) : 0;
   return {
-    label: budget.label,
-    warning:
-      budget.billingEnabled === false ? "Billing is currently disabled on this project." : null,
-    series,
-    yTicks: ticks.map((value) => ({ value, label: money(value, tickDecimals) })),
-    reserve:
-      totalReserve > 0 ? { value: totalReserve, label: `${money(totalReserve)} reserve` } : null,
-    globalReset: null,
-    formatRemaining: (amount) => `${money(amount)} left`,
-    formatGain: (amount) => `+${money(amount)}`,
-    note: budget.error ? { text: budget.error, tone: "warning" } : null,
+    view: {
+      label: budget.label,
+      warning:
+        budget.billingEnabled === false ? "Billing is currently disabled on this project." : null,
+      series,
+      yTicks: ticks.map((value) => ({ value, label: money(value, tickDecimals) })),
+      reserve:
+        totalReserve > 0 ? { value: totalReserve, label: `${money(totalReserve)} reserve` } : null,
+      globalReset: null,
+      formatRemaining: (amount) => `${money(amount)} left`,
+      formatGain: (amount) => `+${money(amount)}`,
+      note: budget.error ? { text: budget.error, tone: "warning" } : null,
+    },
     accounts: result.accounts.map((account) => {
       const { remainingPct, reserve, cap } = account;
       return {
@@ -544,7 +552,9 @@ export function selectProviderLimitsQuery(input: {
       : undefined;
   const familyMissing =
     providerId === "agy" && familyOverride !== undefined && matchedOverride === undefined;
-  const environmentIds = familyMissing ? [] : poolEnvironments(presentations, provider.driver);
+  const pools = familyMissing
+    ? { primary: [], fallbacks: [] }
+    : poolEnvironments(presentations, provider.driver);
   const family =
     providerId !== "agy" || familyMissing
       ? undefined
@@ -560,7 +570,7 @@ export function selectProviderLimitsQuery(input: {
     : extractLiveForecastAccounts(pool, providerId, "fiveHour", family, nowMs);
   const hasWeekly = weeklyAccounts.length > 0;
   const hasFiveHour = fiveHourAccounts.length > 0;
-  const savedHorizon = preferences.providerHorizons[providerId];
+  const savedHorizon = preferences.providerHorizons[providerId] ?? preferences.horizon;
   const preferred = expanded && savedHorizon ? HORIZON_BY_LABEL[savedHorizon] : SEVEN_DAY_HORIZON;
   const horizon =
     preferred.windowKind === "sevenDay" && !hasWeekly && hasFiveHour
@@ -568,12 +578,25 @@ export function selectProviderLimitsQuery(input: {
       : preferred.windowKind === "fiveHour" && !hasFiveHour && hasWeekly
         ? SEVEN_DAY_HORIZON
         : preferred;
+  const needsSecondaryWeeklyLookback =
+    providerId === "agy" &&
+    !expanded &&
+    horizon.windowKind === "fiveHour" &&
+    families.some(
+      (other) =>
+        other.key !== family &&
+        extractLiveForecastAccounts(pool, providerId, "sevenDay", other.key, nowMs).length > 0,
+    );
+  const historyLookbackMs = needsSecondaryWeeklyLookback
+    ? Math.max(horizon.lookbackMs, SEVEN_DAY_HORIZON.lookbackMs)
+    : horizon.lookbackMs;
   return {
     provider,
     pool,
     expanded,
     globalResetsEnabled: preferences.globalResetsEnabled,
-    environmentIds,
+    environmentIds: pools.primary,
+    fallbackEnvironmentIds: pools.fallbacks,
     families,
     family,
     familyMissing,
@@ -582,8 +605,10 @@ export function selectProviderLimitsQuery(input: {
     horizon,
     liveAccounts: horizon.windowKind === "sevenDay" ? weeklyAccounts : fiveHourAccounts,
     historyInput: {
-      lookbackSeconds: Math.round(horizon.lookbackMs / 1000),
-      stepSeconds: horizon.stepSeconds,
+      lookbackSeconds: Math.round(historyLookbackMs / 1000),
+      stepSeconds: needsSecondaryWeeklyLookback
+        ? Math.max(horizon.stepSeconds, 300)
+        : horizon.stepSeconds,
     },
   };
 }
@@ -663,7 +688,6 @@ export function buildProviderLimitsPanelView(input: {
     hasPoolEnvironment: environmentIds.length > 0,
     problem: mergedHistory.problem,
     globalResetPrediction,
-    nowMs,
     prebuilt,
   });
   const { series } = prebuilt;
@@ -771,6 +795,7 @@ export interface BudgetLimitsPanelView {
   readonly staleUpdatedText: string | null;
   readonly burnSummary: string;
   readonly error: string | null;
+  readonly accounts: ReadonlyArray<ForecastAccountRow>;
   readonly view: QuotaForecastView | null;
 }
 
@@ -785,9 +810,11 @@ export function buildBudgetLimitsPanelView(
   const label =
     duplicateLabels.has(budget.label) && envLabel ? `${budget.label} · ${envLabel}` : budget.label;
   const result = buildBudgetForecastSeries(budget, nowMs);
-  const view = buildBudgetForecastView(budget, nowMs, result);
+  const built = buildBudgetForecastView(budget, nowMs, result);
   const money = (value: number) => formatBudgetAmount(value, result.currency);
   const { series, nextRefill, totalRemaining, totalReserve, totalUsable } = result;
+  const heldReserveLabel = money(totalRemaining - totalUsable);
+  const configuredReserveLabel = money(totalReserve);
   const dep = series.firstDepletionAtMs;
   const resetsMonthly = budget.refills === undefined;
   const endDate = formatForecastDate(series.endMs);
@@ -828,7 +855,9 @@ export function buildBudgetLimitsPanelView(
     headlineUnit: totalReserve > 0 ? "usable" : "left",
     reserveSummary:
       totalReserve > 0
-        ? `${money(totalRemaining)} balance · ${money(totalRemaining - totalUsable)} reserve`
+        ? heldReserveLabel === configuredReserveLabel
+          ? `${money(totalRemaining)} balance · ${configuredReserveLabel} reserve`
+          : `${money(totalRemaining)} balance · ${heldReserveLabel} of ${configuredReserveLabel} reserve`
         : `of ${money(result.totalCap)} cap`,
     takeaway,
     takeawayTone: dep === null ? "muted" : "danger",
@@ -839,6 +868,7 @@ export function buildBudgetLimitsPanelView(
         ? `${money(result.burnRatePerDay)}/d · ${result.burnRateWindowLabel}`
         : `Idle · ${result.burnRateWindowLabel}`,
     error: budget.error ?? null,
-    view,
+    accounts: built?.accounts ?? [],
+    view: built?.view ?? null,
   };
 }

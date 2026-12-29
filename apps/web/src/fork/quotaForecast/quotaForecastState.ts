@@ -1,17 +1,20 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   createQuotaForecastQueries,
+  type QuotaForecastHistoryEntry,
   type QuotaForecastHistoryQueryKey,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentIdsKey } from "../../state/environmentAtomList";
 import { environmentPresentations } from "../../state/presentation";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { environmentSessionStatesAtom, sessionHasScope } from "../../state/session";
 
 const queries = createQuotaForecastQueries(
@@ -26,8 +29,17 @@ export const quotaGlobalResetsAtom = queries.globalResetsAtom;
 export function useQuotaForecastHistories(
   environmentIds: ReadonlyArray<EnvironmentId>,
   input: QuotaForecastHistoryQueryKey,
-) {
-  return useAtomValue(queries.historiesAtom(environmentIds, input));
+  fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+): ReadonlyArray<QuotaForecastHistoryEntry> {
+  const messages = useMessages();
+  const entries = useAtomValue(
+    queries.historyResultsAtom(environmentIds, input, fallbackEnvironmentIds),
+  );
+  return entries.map(({ environmentId, result }) => ({
+    environmentId,
+    data: AsyncResult.getOrElse(result, () => null),
+    error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, messages) : null,
+  }));
 }
 
 export function useQuotaForecastBudgets(

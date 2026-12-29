@@ -6,6 +6,7 @@ import {
   type GetQuotaForecastHistoryResult,
 } from "@t3tools/contracts/fork/quotaForecast";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -401,6 +402,67 @@ describe("quotaForecastQueries", () => {
       expect(registry.get(queries.budgetsAtom).loading).toBe(false);
     } finally {
       registry.dispose();
+    }
+  });
+
+  it("queries fallback environments only when a primary history query fails or returns an empty errored source", () => {
+    const primaryEnvId = EnvironmentId.make("env-primary");
+    const fallbackEnvId = EnvironmentId.make("env-fallback");
+    const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [primaryEnvId, makePresentations({}).get(ENV_ID)!],
+      [fallbackEnvId, makePresentations({}).get(ENV_ID)!],
+    ]);
+    const presentationsAtom = Atom.make(presentations);
+    const runtime = Atom.runtime(
+      Layer.empty as unknown as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const queries = createQuotaForecastQueries(runtime, presentationsAtom);
+    const primaryAtom = queries.historyAtom(presentations, primaryEnvId, QUERY_INPUT);
+    const fallbackAtom = queries.historyAtom(presentations, fallbackEnvId, QUERY_INPUT);
+    const okResult: GetQuotaForecastHistoryResult = {
+      now: NOW_SECONDS,
+      sources: [
+        {
+          sourceId: UsageLimitSourceId.make("pool-1"),
+          label: "Pool 1",
+          truncated: false,
+          points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+        },
+      ],
+    };
+
+    const okRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(primaryAtom, AsyncResult.success(okResult)),
+        Atom.initialValue(fallbackAtom, AsyncResult.success(okResult)),
+      ],
+    });
+    try {
+      okRegistry.mount(primaryAtom);
+      const entries = okRegistry.get(
+        queries.historyResultsAtom([primaryEnvId], QUERY_INPUT, [fallbackEnvId]),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([primaryEnvId]);
+    } finally {
+      okRegistry.dispose();
+    }
+
+    const failedRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(primaryAtom, AsyncResult.failure(Cause.fail(new Error("RPC failed")))),
+        Atom.initialValue(fallbackAtom, AsyncResult.success(okResult)),
+      ],
+    });
+    try {
+      failedRegistry.mount(primaryAtom);
+      failedRegistry.mount(fallbackAtom);
+      const entries = failedRegistry.get(
+        queries.historyResultsAtom([primaryEnvId], QUERY_INPUT, [fallbackEnvId]),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([primaryEnvId, fallbackEnvId]);
+      expect(entries[1]?.result._tag).toBe("Success");
+    } finally {
+      failedRegistry.dispose();
     }
   });
 });
