@@ -637,7 +637,7 @@ function LegendRow({
   );
 }
 
-function PoolBar({
+export function PoolBar({
   pool,
   color,
   now,
@@ -686,7 +686,7 @@ function PoolBar({
   );
 }
 
-function PoolWindowCard({
+export function PoolWindowCard({
   pool,
   color,
   now,
@@ -742,7 +742,7 @@ function PoolWindowCard({
   );
 }
 
-type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+export type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
@@ -770,7 +770,7 @@ function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
 }
 
 /** A provider that already has limit bars keeps its external usage note behind an info button. */
-function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
+export function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
   return (
     <Popover>
       <PopoverTrigger
@@ -851,9 +851,15 @@ function PoolSection({
 export function UsageLimitsPooled({
   presentations,
   now,
+  renderPool,
 }: {
   readonly presentations: LimitPresentations;
   readonly now: number;
+  readonly renderPool?: (
+    pool: LimitPool,
+    links: readonly ExternalUsageLink[],
+    defaultSection: ReactNode,
+  ) => ReactNode;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
@@ -878,15 +884,15 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
-              now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
-            />
-          </Fragment>
-        ))}
+        {pools.map((pool) => {
+          const poolLinks = externalLinks.filter((link) => link.driver === pool.driver);
+          const defaultSection = <PoolSection pool={pool} now={now} links={poolLinks} />;
+          return (
+            <Fragment key={pool.driver}>
+              {renderPool ? renderPool(pool, poolLinks, defaultSection) : defaultSection}
+            </Fragment>
+          );
+        })}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>

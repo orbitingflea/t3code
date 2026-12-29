@@ -3,12 +3,15 @@ import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaF
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
 import {
+  buildProviderLimitsPanelView,
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
+  partitionProviderLimitWindows,
   resolveQuotaForecast,
   selectQuotaForecast,
 } from "./quotaForecastView.ts";
@@ -307,5 +310,51 @@ describe("selectQuotaForecast", () => {
     );
     expect(Number.isFinite(chart.toY(0))).toBe(true);
     expect(chart.sampleAt(100)?.remaining).toBe(0);
+  });
+
+  it("builds merged provider panel views with session fallback, reset-conditional takeaway, and active family partitioning", () => {
+    const envId = EnvironmentId.make("env-1");
+    const sessionOnly = new Map([
+      [envId, makePresentation("Local", [makeProvider("claudeAgent", [FIVE_HOUR_WINDOW])])],
+    ]);
+    const fallbackPanel = buildProviderLimitsPanelView({
+      presentations: sessionOnly,
+      providerId: "claude",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(fallbackPanel.horizon.label).toBe("5h");
+    expect(fallbackPanel.canSwitchWindow).toBe(false);
+
+    const agyPresentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("antigravity", [
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini · Weekly",
+              usedPercent: 20,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude & GPT · Weekly",
+              usedPercent: 80,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    const pool = collectLimitPools(collectLimitAccounts(agyPresentations), NOW_MS)[0]!;
+    const partitioned = partitionProviderLimitWindows(pool, "3p");
+    expect(partitioned.primary.map((w) => w.id)).toEqual(["3p-weekly"]);
+    expect(partitioned.secondary.map((w) => w.id)).toEqual(["gemini-weekly"]);
   });
 });

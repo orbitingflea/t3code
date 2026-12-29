@@ -19,9 +19,11 @@ const Y_LABEL_CHAR_WIDTH = 7;
 export function QuotaForecastChart({
   view,
   color,
+  compact = false,
 }: {
   readonly view: QuotaForecastView;
   readonly color: string;
+  readonly compact?: boolean;
 }) {
   const { series, yTicks, reserve, globalReset } = view;
   const gradientPrefix = useId().replace(/:/g, "");
@@ -40,7 +42,7 @@ export function QuotaForecastChart({
     return observeResize(container, measure);
   }, [container]);
 
-  const height = width < 480 ? 224 : 264;
+  const height = compact ? (width < 480 ? 168 : 192) : width < 480 ? 224 : 264;
   const plotLeft = Math.max(
     MIN_PAD_LEFT,
     12 + Y_LABEL_CHAR_WIDTH * Math.max(...yTicks.map((tick) => tick.label.length)),
@@ -212,16 +214,18 @@ export function QuotaForecastChart({
 
           {globalResetMarker ? (
             <g>
-              <line
-                x1={globalResetMarker.x}
-                y1={globalResetMarker.yAfterReset}
-                x2={globalResetMarker.x}
-                y2={globalResetMarker.yAtBase}
-                stroke={GLOBAL_RESET_COLOR}
-                strokeOpacity={0.9}
-                strokeDasharray="4 3"
-                strokeWidth={1.75}
-              />
+              {!globalResetMarker.postResetLine ? (
+                <line
+                  x1={globalResetMarker.x}
+                  y1={globalResetMarker.yAfterReset}
+                  x2={globalResetMarker.x}
+                  y2={globalResetMarker.yAtBase}
+                  stroke={GLOBAL_RESET_COLOR}
+                  strokeOpacity={0.9}
+                  strokeDasharray="4 3"
+                  strokeWidth={1.75}
+                />
+              ) : null}
               {!globalResetMarker.crowdsNow ? (
                 <text
                   x={globalResetMarker.x}
