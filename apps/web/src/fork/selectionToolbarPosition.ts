@@ -284,45 +284,60 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     }
   }
 
-  const preferredFallback = allowOutsideBounds ? windowContainer : innerContainer;
-  const fullFallback = allowOutsideBounds ? fullViewport : fullClip;
-  const fallbackContainer =
-    size.width <= preferredFallback.right - preferredFallback.left &&
-    size.height <= preferredFallback.bottom - preferredFallback.top
-      ? preferredFallback
-      : fullFallback;
-  const fallbackXs = buildAxisCandidates(
-    preferredX,
-    fallbackContainer.left,
-    fallbackContainer.right,
-    size.width,
-    release?.x,
-    MIN_CURSOR_CLEARANCE,
-  );
-  const fallbackYs = buildAxisCandidates(
-    !release || release.y > (fallbackContainer.top + fallbackContainer.bottom) / 2
-      ? fallbackContainer.top
-      : Math.max(fallbackContainer.top, fallbackContainer.bottom - size.height),
-    fallbackContainer.top,
-    fallbackContainer.bottom,
-    size.height,
-    release?.y,
-    MIN_CURSOR_CLEARANCE,
-  );
+  const fallbackContainers = allowOutsideBounds
+    ? [windowContainer, fullViewport]
+    : [innerContainer, fullClip];
+  const fallbackPreferredY = (container: SelectionToolbarRect) =>
+    !release || release.y > (container.top + container.bottom) / 2
+      ? container.top
+      : Math.max(container.top, container.bottom - size.height);
 
   for (const cursorPad of [CURSOR_CLEARANCE, MIN_CURSOR_CLEARANCE, 1]) {
-    for (const y of fallbackYs) {
-      for (const x of fallbackXs) {
-        const box = makeBox(x, y, size);
-        if (fitsInside(box, fallbackContainer) && clearsPoint(box, release, cursorPad)) {
-          return { x, y };
+    for (const fallbackContainer of fallbackContainers) {
+      const fallbackXs = buildAxisCandidates(
+        preferredX,
+        fallbackContainer.left,
+        fallbackContainer.right,
+        size.width,
+        release?.x,
+        cursorPad,
+      );
+      const fallbackYs = buildAxisCandidates(
+        fallbackPreferredY(fallbackContainer),
+        fallbackContainer.top,
+        fallbackContainer.bottom,
+        size.height,
+        release?.y,
+        cursorPad,
+      );
+      for (const y of fallbackYs) {
+        for (const x of fallbackXs) {
+          const box = makeBox(x, y, size);
+          if (fitsInside(box, fallbackContainer) && clearsPoint(box, release, cursorPad)) {
+            return { x, y };
+          }
         }
       }
     }
   }
 
+  const finalContainer = fallbackContainers[fallbackContainers.length - 1]!;
   return {
-    x: fallbackXs[0]!,
-    y: fallbackYs[0]!,
+    x: buildAxisCandidates(
+      preferredX,
+      finalContainer.left,
+      finalContainer.right,
+      size.width,
+      release?.x,
+      1,
+    )[0]!,
+    y: buildAxisCandidates(
+      fallbackPreferredY(finalContainer),
+      finalContainer.top,
+      finalContainer.bottom,
+      size.height,
+      release?.y,
+      1,
+    )[0]!,
   };
 }

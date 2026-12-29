@@ -264,6 +264,25 @@ describe("resolveNonOverlappingSelectionToolbarPosition", () => {
     expect(rectContainsPoint(box, input.release!)).toBe(false);
   });
 
+  it("uses edge space in fallback when the 8px margin would force the toolbar over the pointer", () => {
+    const shortBounds = { left: 0, top: 0, right: 320, bottom: 80 };
+    const input: SelectionToolbarPositionInput = {
+      bounds: shortBounds,
+      viewport,
+      selection: { left: 0, right: 320, top: 0, bottom: 80 },
+      anchorLeft: 40,
+      release: { x: 160, y: 40 },
+      size: { width: 220, height: 38 },
+      allowOutsideBounds: false,
+    };
+
+    const pos = resolveNonOverlappingSelectionToolbarPosition(input);
+    const box = toolbarBox(pos, input.size);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(80);
+    expect(rectContainsPoint(box, input.release!)).toBe(false);
+  });
+
   it("keeps the release point outside the toolbar across a grid of drag release coordinates", () => {
     const selections: SelectionToolbarRect[] = [
       { left: 320, top: 60, right: 620, bottom: 82 },

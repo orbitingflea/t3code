@@ -1,16 +1,15 @@
 import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
-  let pending = false;
+  let frameId = 0;
   let shown = false;
   let selecting = false;
   let release = null;
   function scheduleReport() {
-    if (!pending) requestAnimationFrame(report);
-    pending = true;
+    if (!frameId) frameId = requestAnimationFrame(report);
   }
   function report() {
-    pending = false;
+    frameId = 0;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -47,7 +46,11 @@ if (window.parent !== window || window.ReactNativeWebView) {
     else window.ReactNativeWebView.postMessage(JSON.stringify(message));
   }
   function dismiss(scrolled) {
-    selecting = false;
+    if (frameId) {
+      cancelAnimationFrame(frameId);
+      frameId = 0;
+    }
+    if (!scrolled) selecting = false;
     release = null;
     if (shown) send("", null, scrolled);
   }
