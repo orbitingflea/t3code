@@ -298,7 +298,7 @@ export function resolveNonOverlappingSelectionToolbarPosition(
     MIN_CURSOR_CLEARANCE,
   );
   const fallbackYs = buildVerticalCandidates(
-    release && release.y > (fallbackContainer.top + fallbackContainer.bottom) / 2
+    !release || release.y > (fallbackContainer.top + fallbackContainer.bottom) / 2
       ? fallbackContainer.top
       : Math.max(fallbackContainer.top, fallbackContainer.bottom - size.height),
     fallbackContainer,

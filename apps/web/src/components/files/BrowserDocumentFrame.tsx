@@ -635,10 +635,20 @@ export function HtmlRenderDocument(props: {
               bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
               viewport: { width: view.innerWidth, height: view.innerHeight },
               selection: {
+                left: box.left + selection.left * zoom,
+                ...(selection.right !== undefined
+                  ? { right: box.left + selection.right * zoom }
+                  : {}),
                 top: box.top + selection.top * zoom,
                 bottom: box.top + selection.bottom * zoom,
               },
               anchorLeft: box.left + selection.left * zoom,
+              release: selection.release
+                ? {
+                    x: box.left + selection.release.x * zoom,
+                    y: box.top + selection.release.y * zoom,
+                  }
+                : null,
               size,
             });
             menu.style.left = `${(position.x - box.left) / zoom}px`;

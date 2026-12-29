@@ -227,6 +227,22 @@ describe("resolveNonOverlappingSelectionToolbarPosition", () => {
     expect(box.bottom).toBeLessThanOrEqual(viewport.height);
   });
 
+  it("pins to the top rather than the bottom when a full-bounds selection has no release coordinates", () => {
+    const iframeBounds = { left: 100, top: 100, right: 620, bottom: 380 };
+    const input: SelectionToolbarPositionInput = {
+      bounds: iframeBounds,
+      viewport,
+      selection: { top: 100, bottom: 380 },
+      anchorLeft: 120,
+      release: null,
+      size,
+      allowOutsideBounds: false,
+    };
+
+    const pos = resolveNonOverlappingSelectionToolbarPosition(input);
+    expect(pos.y).toBe(iframeBounds.top + 8);
+  });
+
   it("keeps the release point outside the toolbar across a grid of drag release coordinates", () => {
     const selections: SelectionToolbarRect[] = [
       { left: 320, top: 60, right: 620, bottom: 82 },
