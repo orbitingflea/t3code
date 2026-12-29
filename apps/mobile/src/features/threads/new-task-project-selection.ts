@@ -8,7 +8,6 @@ import {
   workspaceFolderName,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import {
-  findSameRepositoryFolderProject,
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -107,7 +106,6 @@ export function resolveNewTaskScratchOption(input: {
       input.writable.has(environment.environmentId) &&
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
   if (offering.length === 0) return null;
   const candidates = resolveScratchEnvironmentCandidates({
     environments: input.environments.map((environment) => {
@@ -132,84 +130,6 @@ export function resolveNewTaskScratchOption(input: {
   const fallback =
     offering.find((candidate) => candidate.environmentId === preferred) ?? offering[0];
   return fallback ? { environmentId: fallback.environmentId, candidates: [], ready: false } : null;
-=======
-  const ready = offering.filter(
-    (environment) =>
-      availableScratchWorkspaceRoot(
-        environment.connectionState,
-        input.serverConfigs.get(environment.environmentId),
-      ) !== null,
-  );
-  const candidates = ready.length > 0 ? ready : offering;
-  const environment =
-    candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
-    candidates[0];
-  return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
-}
-
-/** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
-export function workspaceFolderName(workspaceRoot: string): string | null {
-  return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
-}
-
-export function resolveEnvironmentProjectMatch(
-  projectsOnTarget: ReadonlyArray<EnvironmentProject>,
-  selectedProject: EnvironmentProject | null,
-): EnvironmentProject | null {
-  const repositoryKey = selectedProject?.repositoryIdentity
-    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
-    : null;
-  const workspaceBasename = selectedProject
-    ? workspaceFolderName(selectedProject.workspaceRoot)
-    : null;
-  // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
-  const isKnownMismatch = (project: EnvironmentProject) => {
-    const projectKey = project.repositoryIdentity
-      ? repositoryGroupingKeyOf(project.repositoryIdentity)
-      : null;
-    return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
-  };
-  return (
-    (selectedProject !== null
-      ? findSameRepositoryFolderProject(selectedProject, projectsOnTarget)
-      : undefined) ??
-    (repositoryKey !== null
-      ? projectsOnTarget.find(
-          (project) =>
-            (project.repositoryIdentity
-              ? repositoryGroupingKeyOf(project.repositoryIdentity)
-              : null) === repositoryKey,
-        )
-      : undefined) ??
-    (workspaceBasename !== null
-      ? projectsOnTarget.find(
-          (project) =>
-            !isKnownMismatch(project) &&
-            workspaceFolderName(project.workspaceRoot) === workspaceBasename,
-        )
-      : undefined) ??
-    (selectedProject !== null
-      ? projectsOnTarget.find(
-          (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
-        )
-      : undefined) ??
-    projectsOnTarget[0] ??
-    null
-  );
-}
-
-/** Both projects have a known repository identity, and it is the same one. */
-export function isSameRepository(
-  left: EnvironmentProject | null,
-  right: EnvironmentProject | null,
-): boolean {
-  return (
-    left?.repositoryIdentity != null &&
-    right?.repositoryIdentity != null &&
-    repositoryGroupingKeyOf(left.repositoryIdentity) ===
-      repositoryGroupingKeyOf(right.repositoryIdentity)
-  );
->>>>>>> cce10d1cf8
 }
 
 export function resolveDraftProjectSelection(

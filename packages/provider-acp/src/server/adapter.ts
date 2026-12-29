@@ -896,11 +896,8 @@ export interface AcpAdapterFlavor {
    */
   readonly hasPendingReply?: (
     sessionId: string,
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
-=======
     promptSentAt: number | undefined,
->>>>>>> cce10d1cf8
+    runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (
@@ -11664,6 +11661,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.hasPendingReply?.(
             context.nativeThreadId,
             turnPromptSentAt.get(context.nativeThreadId),
+            context.runtime,
           ) ?? Effect.succeed(false);
 
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
@@ -11684,11 +11682,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!stillCurrent()) return;
             const pendingReply =
               !replyOpen && flavor.hasPendingReply !== undefined
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-                ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
-=======
                 ? yield* hasPendingReply(context)
->>>>>>> cce10d1cf8
                 : false;
             if (!stillCurrent()) return;
             if (pendingReply) {
@@ -11869,11 +11863,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const pendingReply =
                   flavor.hasPendingReply === undefined
                     ? false
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-                    : yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime).pipe(
-=======
                     : yield* hasPendingReply(context).pipe(
->>>>>>> cce10d1cf8
                         Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
                         Effect.orElseSucceed(() => true),
                       );
@@ -12874,11 +12864,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     status === "completed" &&
                     !context.interrupted &&
                     flavor.hasPendingReply !== undefined
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
-=======
                       ? yield* hasPendingReply(context)
->>>>>>> cce10d1cf8
                       : false;
                   const pendingSteerReply =
                     !pendingReply &&
@@ -12887,11 +12873,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !context.interrupted &&
                     context.pendingPromptSteers.length > 0 &&
                     flavor.hasPendingReply !== undefined
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId, context.runtime)
-=======
                       ? yield* hasPendingReply(context)
->>>>>>> cce10d1cf8
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {

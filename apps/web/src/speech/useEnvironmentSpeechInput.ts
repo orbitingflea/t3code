@@ -26,7 +26,6 @@ import {
 import type { ServerModelDictationContext } from "@t3tools/contracts/fork/voiceTranscription";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  isSilentVoiceSamples,
   resolveServerModelDictationStatus,
   scopeServerModelDictationContext,
 } from "@t3tools/shared/fork/voiceTranscription";
@@ -118,11 +117,11 @@ export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
   readonly attachStoredAudio?:
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-    | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
-=======
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void)
->>>>>>> cce10d1cf8
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+        signal: AbortSignal,
+      ) => void | Promise<void>)
     | undefined;
   readonly open: () => void;
 };
@@ -527,60 +526,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       attachOnCancel: rawAudio && latestRef.current.input.attachAudioOnCancel === true,
       retryFailedRecording: rawAudio && latestRef.current.input.retryFailedAudio === true,
       attachRecording: rawAudio
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-        ? (uri, { signal }) => {
-            // The recording has ended: what joins the draft while it is read goes behind it.
-            const addition = beginAttachmentAddition();
-            const attach = async () => {
-              const response = await fetch(uri, { signal });
-              const samples = new Float32Array(await response.arrayBuffer());
-              signal.throwIfAborted();
-              if (isSilentVoiceSamples(samples)) {
-                throw new VoiceTranscriptionError({
-                  code: "no-speech",
-                  ...translatableMessage(msg("No speech was detected.")),
-                });
-              }
-              const wav = encodeSpeechWav(samples);
-              if (live()) {
-                const current = latestRef.current.input;
-                if (current.disabled || !current.attachAudio) {
-                  throw new VoiceTranscriptionError({
-                    code: "unavailable",
-                    ...translatableMessage(msg("This draft is no longer available.")),
-                  });
-                }
-                await current.attachAudio(wav, addition, signal);
-                return;
-              }
-              if (
-                persistent &&
-                persistent.readStoredText() !== null &&
-                persistent.attachStoredAudio
-              ) {
-                await persistent.attachStoredAudio(wav, signal);
-                return;
-              }
-              throw new VoiceTranscriptionError({
-                code: "unavailable",
-                ...translatableMessage(msg("This draft is no longer available.")),
-              });
-            };
-            return attach().finally(() => endAttachmentAddition(addition));
-=======
-        ? async (wav, addition) => {
+        ? async (wav, addition, signal) => {
             const current = latestRef.current.input;
             if (live()) {
               if (!current.disabled && current.attachAudio)
-                return current.attachAudio(wav, addition);
+                return current.attachAudio(wav, addition, signal);
             } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
-              return persistent.attachStoredAudio(wav, addition);
+              return persistent.attachStoredAudio(wav, addition, signal);
             }
             throw new VoiceTranscriptionError({
               code: "unavailable",
               ...translatableMessage(msg("This draft is no longer available.")),
             });
->>>>>>> cce10d1cf8
           }
         : null,
       label: latestRef.current.input.label ?? null,

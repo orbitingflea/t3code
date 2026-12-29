@@ -6525,11 +6525,6 @@
   "4ae5ac137a95b084": "Could not update goal",
   "8464aaadfb90bbfd": "Stop background work",
   "21e816caa15266ba": "Snoozed",
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-  "c92b6506debbe40f": ["Snoozed, ", ["time"], " left"],
-=======
-  "26eefc67379c4b39": "Settled",
->>>>>>> cce10d1cf8
   "a94e98bb5f6ae323": "Woke from snooze",
   "4a837115df4980bb": "Waking...",
   "172c38e93cdcebc6": "Dismissing...",

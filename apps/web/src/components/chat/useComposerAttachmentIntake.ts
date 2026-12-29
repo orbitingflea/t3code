@@ -378,13 +378,8 @@ export function useComposerAttachmentIntake(input: {
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-            beforeFirstChip(later) ?? selection,
-            options?.insertion,
-=======
             before === undefined ? selection : { start: before, end: before, keepsCaret: true },
-            undefined,
->>>>>>> cce10d1cf8
+            options?.insertion,
             options?.focus,
           ) || insertedAny;
       }

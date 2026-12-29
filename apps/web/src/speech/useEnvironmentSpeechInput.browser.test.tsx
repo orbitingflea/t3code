@@ -29,15 +29,11 @@ import { claimVoiceMicrophone } from "../fork/voiceMicrophone";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
-import { backgroundVoiceInput } from "./voiceInputSession";
-=======
 import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
 } from "./useEnvironmentSpeechInput";
->>>>>>> cce10d1cf8
+import { backgroundVoiceInput } from "./voiceInputSession";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -160,13 +156,9 @@ vi.mock("../hooks/useSettings", () => ({
     }),
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: mocks.toast, close: vi.fn() } }));
-=======
-vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
 vi.mock("../lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
->>>>>>> cce10d1cf8
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
@@ -343,13 +335,14 @@ function Probe(props: {
     persistentDraft: props.persistent
       ? {
           readStoredText: () => mocks.storedDraft,
-          attachStoredAudio: props.attachStoredAudio,
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
-          attachStoredAudio: async (wav, signal) => {
-            mocks.storedAudio(wav, signal);
-          },
+          attachStoredAudio:
+            props.attachStoredAudio ??
+            (async (wav, _addition, signal) => {
+              mocks.storedAudio(wav, signal);
+            }),
           open: () => {},
         }
       : undefined,

@@ -205,11 +205,8 @@ import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
   createComposerFileAttachment,
-=======
   environmentFileUploadLimit,
->>>>>>> cce10d1cf8
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -2621,7 +2618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       title: activeThread?.title ?? null,
       branch: activeThread?.branch ?? null,
       worktreePath: activeThread?.worktreePath ?? null,
-      createdAt: activeThread?.createdAt ?? new Date().toISOString(),
+      createdAt: activeThread?.createdAt ?? null,
     },
     openDraftRoute,
     openServerThread: (params) =>
@@ -2686,7 +2683,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             const live = resolveLiveComposerDraftTarget(composerDraftTarget);
             if (live !== null) setComposerDraftPrompt(live, text);
           },
-          attachStoredAudio: (wav) => attachStoredAudio(wav, null),
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },

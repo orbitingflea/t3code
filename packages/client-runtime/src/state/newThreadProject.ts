@@ -11,6 +11,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { EnvironmentProject } from "./models.ts";
 import {
   deriveLogicalProjectKeyFromSettings,
+  findSameRepositoryFolderProject,
   isPickableProjectMember,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
@@ -425,6 +426,7 @@ export function findMatchingEnvironmentProject(
     return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
   };
   return (
+    findSameRepositoryFolderProject(selectedProject, projectsOnTarget) ??
     (repositoryKey !== null
       ? projectsOnTarget.find(
           (project) =>

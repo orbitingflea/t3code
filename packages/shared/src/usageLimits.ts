@@ -24,15 +24,11 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import { isMachineLocalUrlHost } from "./hostClassification.ts";
 import { filterAntigravityHubAccount } from "./fork/antigravityUsageLimits.ts";
 import { createHubAccountOverlay } from "./fork/hubAccountOverlay.ts";
 
 export { filterAntigravityHubAccount };
-=======
-import { isMachineLocalUrlHost } from "./hostClassification.ts";
->>>>>>> cce10d1cf8
 
 const MINUTE = 60_000;
 

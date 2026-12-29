@@ -1074,13 +1074,9 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
       <TerminalDrawerButtonSetting />
 
-      <SettingsSection id="confirmations" title={gt`Confirmations`}>
-=======
       <SettingsSection {...subsection("confirmations")}>
->>>>>>> cce10d1cf8
         <SettingsRow
           {...setting("unpin-confirmation")}
           description={<T>Ask before unpinning a thread from the pinned section.</T>}
@@ -2334,11 +2330,7 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       {hasServerTargets ? (
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-        <SettingsSection id="auto-settle" title={AUTO_HIDE_COPY.section}>
-=======
         <SettingsSection {...subsection("auto-settle")}>
->>>>>>> cce10d1cf8
           <SettingsRow
             serverScoped
             settingKeys={["sidebarAutoSettleOnMerge"]}

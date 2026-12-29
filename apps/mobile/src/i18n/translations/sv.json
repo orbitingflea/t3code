@@ -6777,11 +6777,6 @@
   "4ae5ac137a95b084": "Det gick inte att uppdatera målet",
   "8464aaadfb90bbfd": "Stoppa bakgrundsarbete",
   "21e816caa15266ba": "Snoozad",
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-  "c92b6506debbe40f": ["Snoozad, ", ["time"], " kvar"],
-=======
-  "26eefc67379c4b39": "Klar",
->>>>>>> cce10d1cf8
   "a94e98bb5f6ae323": "Vaknade från snooze",
   "4a837115df4980bb": "Väcker...",
   "172c38e93cdcebc6": "Stänger...",

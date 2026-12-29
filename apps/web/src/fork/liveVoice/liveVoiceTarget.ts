@@ -25,7 +25,7 @@ export interface LiveVoiceDraftSeed {
   readonly title: string | null | undefined;
   readonly branch: string | null;
   readonly worktreePath: string | null;
-  readonly createdAt: string;
+  readonly createdAt: string | null;
 }
 
 export interface LiveVoiceTargetInput {
@@ -151,7 +151,7 @@ export function createLiveVoiceTarget(input: LiveVoiceTargetInput): LiveVoiceTar
       bootstrap: {
         createThread: {
           ...draftCreate.createThread,
-          createdAt: draftSession?.createdAt ?? draftSeed.createdAt,
+          createdAt: draftSession?.createdAt ?? draftSeed.createdAt ?? new Date().toISOString(),
         },
       },
     };

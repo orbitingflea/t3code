@@ -65,11 +65,8 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
   rollbackCalls: number;
-=======
   onRollbackThread?: () => Effect.Effect<void>;
->>>>>>> cce10d1cf8
 }
 
 const layerFor = (state: State) => {
@@ -104,14 +101,10 @@ const layerFor = (state: State) => {
       makeRollbackAdapter({
         instanceId: providerInstanceId,
         driver,
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
         onRollbackThread: () =>
           Effect.sync(() => {
             state.rollbackCalls += 1;
-          }),
-=======
-        onRollbackThread: () => state.onRollbackThread?.() ?? Effect.void,
->>>>>>> cce10d1cf8
+          }).pipe(Effect.andThen(state.onRollbackThread?.() ?? Effect.void)),
       }),
     ]),
     {

@@ -12,11 +12,8 @@ import {
   managedRuntimeModeDenial,
 } from "@t3tools/contracts/managedPolicy";
 import {
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
   isOrchestrationV2TerminalRunStatus,
-=======
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
->>>>>>> cce10d1cf8
   type OrchestrationV2Run,
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
@@ -1289,9 +1286,6 @@ export const layer = Layer.effect(
         const queued = current.status === "queued";
         // A run that already ended is recorded below in one write, so it never reads as
         // succeeded with Queued cleared in between.
-<<<<<<< 7dc9adbb7a945aeefb00482c42fd9f1516479749
-        if (!isOrchestrationV2TerminalRunStatus(current.status)) {
-=======
         // The thread's own Retry prepared the run again before the scheduler did.
         if (
           stillThisRun.retrying === 1 &&
@@ -1305,8 +1299,7 @@ export const layer = Layer.effect(
           `).length > 0
         )
           yield* notifyChanged;
-        if (!ThreadManagementService.isTerminalRunStatus(current.status)) {
->>>>>>> cce10d1cf8
+        if (!isOrchestrationV2TerminalRunStatus(current.status)) {
           const changed = yield* markQueued(queued);
           if ((!queued && (yield* clearHeldWarning(isContinuation))) || changed)
             yield* notifyChanged;
