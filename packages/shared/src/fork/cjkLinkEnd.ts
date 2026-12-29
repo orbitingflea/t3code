@@ -9,40 +9,49 @@ export const CJK_LINK_CHARS = `${BRACKETS}${CONNECTORS}${CLAUSE_MARKS}`;
 /** Letters of scripts that put no space before a quote. `ー` and `ｰ` belong to no single script. */
 export const CJK_LETTERS = String.raw`ーｰ\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}`;
 const CJK_PUNCTUATION = new RegExp(`[${BRACKETS}${CLAUSE_MARKS}]`, "gu");
-const LINK_GOES_ON = /^[-./:?#&=_%+~][\p{L}\p{N}]/u;
+const LINK_GOES_ON = /[-./:?#&=_%+~][\p{L}\p{N}]/uy;
 
-function pairBrackets(run: string): Map<number, number> {
+function pairBrackets(run: string): {
+  readonly closerAt: Map<number, number>;
+  readonly positions: Array<number>;
+} {
   const closerAt = new Map<number, number>();
+  const positions: Array<number> = [];
   const open: { index: number; closer: string }[] = [];
   for (const { 0: char, index } of run.matchAll(CJK_PUNCTUATION)) {
+    positions.push(index);
     const bracket = BRACKETS.indexOf(char);
     if (bracket === -1) continue;
     if (bracket % 2 === 0) open.push({ index, closer: BRACKETS[bracket + 1]! });
     else if (open.at(-1)?.closer === char) closerAt.set(open.pop()!.index, index);
   }
-  return closerAt;
+  return { closerAt, positions };
 }
 
-// `报告（最终版）.md` and `苹果（消歧义）` are names, but `https://example.com/x（已合并）` ends in prose.
-const bracketsInName = (link: string, inside: string, after: string) =>
-  /[\\/]/.test(link) &&
-  !inside.includes("://") &&
-  (/\P{ASCII}$/u.test(link) || LINK_GOES_ON.test(after));
-
 function blankRun(run: string): string {
-  const closerAt = pairBrackets(run);
+  const { closerAt, positions } = pairBrackets(run);
   let prose = "";
   let linkStart = 0;
   let keptUntil = 0;
-  for (const { index } of run.matchAll(CJK_PUNCTUATION)) {
+  let nextForward = run.indexOf("/");
+  let nextBack = run.indexOf("\\");
+  let nextScheme = run.indexOf("://");
+  for (const index of positions) {
     if (index < keptUntil) continue;
     const closer = closerAt.get(index);
-    if (
-      closer !== undefined &&
-      bracketsInName(run.slice(linkStart, index), run.slice(index, closer), run.slice(closer + 1))
-    ) {
-      keptUntil = closer + 1;
-      continue;
+    if (closer !== undefined) {
+      if (nextForward !== -1 && nextForward < linkStart) nextForward = run.indexOf("/", linkStart);
+      if (nextBack !== -1 && nextBack < linkStart) nextBack = run.indexOf("\\", linkStart);
+      if ((nextForward !== -1 && nextForward < index) || (nextBack !== -1 && nextBack < index)) {
+        if (nextScheme !== -1 && nextScheme < index) nextScheme = run.indexOf("://", index);
+        if (nextScheme === -1 || nextScheme + 3 > closer) {
+          LINK_GOES_ON.lastIndex = closer + 1;
+          if ((index > linkStart && run.charCodeAt(index - 1) > 0x7f) || LINK_GOES_ON.test(run)) {
+            keptUntil = closer + 1;
+            continue;
+          }
+        }
+      }
     }
     prose += run.slice(linkStart, index) + "\n";
     linkStart = index + 1;

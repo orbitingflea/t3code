@@ -130,59 +130,44 @@ function charAt(text: string, index: number): string {
   return cp > 0xffff ? text.slice(index, index + 2) : text[index]!;
 }
 
-// Parses `[label](dest)` at `start`. Returns `{ ambiguous: true }` when nested links, images, or
-// raw HTML inside the label could alter parsing; `null` when `[` stays literal text.
-function parseInlineLinkAt(
-  text: string,
-  start: number,
-): { readonly labelEnd: number; readonly end: number } | { readonly ambiguous: true } | null {
-  let pos = start + 1;
-  let bracketDepth = 1;
-  while (pos < text.length && bracketDepth > 0) {
-    const ch = text[pos]!;
-    if (ch === "\\" && pos + 1 < text.length) {
-      pos += 2;
+type BacktickRuns = ReadonlyMap<number, ReadonlyArray<number>>;
+
+function indexBacktickRuns(text: string): BacktickRuns | null {
+  if (!text.includes("`")) return null;
+  const runs = new Map<number, Array<number>>();
+  for (let i = 0; i < text.length;) {
+    if (text[i] !== "`") {
+      i += 1;
       continue;
     }
-    if (ch === "`") {
-      let ticks = 1;
-      while (text[pos + ticks] === "`") ticks += 1;
-      let j = pos + ticks;
-      let close = -1;
-      while (j < text.length) {
-        if (text[j] === "`") {
-          let run = 1;
-          while (text[j + run] === "`") run += 1;
-          if (run === ticks) {
-            close = j + run;
-            break;
-          }
-          j += run;
-          continue;
-        }
-        j += 1;
-      }
-      pos = close !== -1 ? close : pos + ticks;
-      continue;
+    let len = 1;
+    while (text[i + len] === "`") len += 1;
+    let positions = runs.get(len);
+    if (positions === undefined) {
+      positions = [];
+      runs.set(len, positions);
     }
-    if (ch === "<" && pos + 1 < text.length && /[A-Za-z!?/]/.test(text[pos + 1]!)) {
-      return { ambiguous: true };
-    }
-    if (ch === "!" && text[pos + 1] === "[") {
-      return { ambiguous: true };
-    }
-    if (ch === "[") {
-      bracketDepth += 1;
-    } else if (ch === "]") {
-      bracketDepth -= 1;
-      if (bracketDepth > 0 && text[pos + 1] === "(") {
-        return { ambiguous: true };
-      }
-    }
-    pos += 1;
+    positions.push(i);
+    i += len;
   }
-  if (bracketDepth !== 0) return null;
-  const labelEnd = pos - 1;
+  return runs;
+}
+
+function findClosingBackticks(runs: BacktickRuns | null, from: number, ticks: number): number {
+  const positions = runs?.get(ticks);
+  if (positions === undefined) return -1;
+  let lo = 0;
+  let hi = positions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (positions[mid]! < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < positions.length ? positions[lo]! : -1;
+}
+
+function parseLinkDestinationAt(text: string, labelEnd: number): number | null {
+  let pos = labelEnd + 1;
   if (text[pos] !== "(") return null;
   pos += 1;
   while (pos < text.length && isSpaceOrTab(text, pos)) pos += 1;
@@ -247,13 +232,68 @@ function parseInlineLinkAt(
   }
 
   if (text[pos] !== ")") return null;
-  return { labelEnd, end: pos + 1 };
+  return pos + 1;
+}
+
+type InlineLinkMap = ReadonlyMap<number, { readonly labelEnd: number; readonly end: number }>;
+
+function indexInlineLinks(
+  text: string,
+  backtickRuns: BacktickRuns | null,
+): InlineLinkMap | "ambiguous" | null {
+  if (!text.includes("](")) return null;
+  const lastCloseParen = text.lastIndexOf(")");
+  const links = new Map<number, { readonly labelEnd: number; readonly end: number }>();
+  const openBrackets: Array<number> = [];
+  for (let pos = 0; pos < text.length;) {
+    const ch = text[pos]!;
+    if (ch === "\\" && pos + 1 < text.length) {
+      pos += 2;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 1;
+      while (text[pos + ticks] === "`") ticks += 1;
+      const close = findClosingBackticks(backtickRuns, pos + ticks, ticks);
+      pos = close !== -1 ? close + ticks : pos + ticks;
+      continue;
+    }
+    if (openBrackets.length > 0) {
+      if (ch === "<" && pos + 1 < text.length && /[A-Za-z!?/]/.test(text[pos + 1]!)) {
+        return "ambiguous";
+      }
+      if (ch === "!" && text[pos + 1] === "[") {
+        return "ambiguous";
+      }
+    }
+    if (ch === "[") {
+      openBrackets.push(pos);
+    } else if (ch === "]") {
+      const open = openBrackets.pop();
+      if (open !== undefined && text[pos + 1] === "(") {
+        if (openBrackets.length > 0) return "ambiguous";
+        if (pos < lastCloseParen) {
+          const end = parseLinkDestinationAt(text, pos);
+          if (end !== null) {
+            links.set(open, { labelEnd: pos, end });
+            pos = end;
+            continue;
+          }
+        }
+      }
+    }
+    pos += 1;
+  }
+  return links;
 }
 
 // Extracts the rendered plain text that `githubHeadingSlug` sees, or `undefined` when inline syntax
 // (HTML, entities, math, images, directives, or complex `_` emphasis) needs the full renderer.
 function headingPlainText(text: string, allowLinks = true): string | undefined {
   if (!HEADING_SPECIAL_SYNTAX.test(text)) return text;
+  const backtickRuns = indexBacktickRuns(text);
+  const inlineLinks = allowLinks ? indexInlineLinks(text, backtickRuns) : null;
+  if (inlineLinks === "ambiguous") return undefined;
   let out = "";
   let dollarCount = 0;
   let hasUnderscoreRisk = false;
@@ -281,21 +321,7 @@ function headingPlainText(text: string, allowLinks = true): string | undefined {
     if (ch === "`") {
       let ticks = 1;
       while (text[i + ticks] === "`") ticks += 1;
-      let j = i + ticks;
-      let close = -1;
-      while (j < text.length) {
-        if (text[j] === "`") {
-          let run = 1;
-          while (text[j + run] === "`") run += 1;
-          if (run === ticks) {
-            close = j;
-            break;
-          }
-          j += run;
-          continue;
-        }
-        j += 1;
-      }
+      const close = findClosingBackticks(backtickRuns, i + ticks, ticks);
       if (close !== -1) {
         let raw = text.slice(i + ticks, close);
         if (raw.length >= 2 && raw[0] === " " && raw[raw.length - 1] === " " && /[^ ]/.test(raw)) {
@@ -349,10 +375,9 @@ function headingPlainText(text: string, allowLinks = true): string | undefined {
       i += 1;
       continue;
     }
-    if (ch === "[" && allowLinks) {
-      const link = parseInlineLinkAt(text, i);
-      if (link !== null) {
-        if ("ambiguous" in link) return undefined;
+    if (ch === "[" && inlineLinks !== null) {
+      const link = inlineLinks.get(i);
+      if (link !== undefined) {
         const inner = headingPlainText(text.slice(i + 1, link.labelEnd), false);
         if (inner === undefined) return undefined;
         out += inner;

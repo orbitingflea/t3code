@@ -3,76 +3,72 @@ import type {
   UsageLimitSourceAccount,
 } from "@t3tools/contracts/providerUsageLimits";
 
+interface DatedValue<T> {
+  readonly atMs: number;
+  readonly value: T;
+}
+
+interface TrackedQuotaWeights {
+  fiveHour?: DatedValue<number>;
+  sevenDay?: DatedValue<number>;
+}
+
 const parseCheckedAt = (checkedAt: string): number => {
   const parsed = Date.parse(checkedAt);
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
 };
+
+const pickLatest = <T>(current: DatedValue<T> | undefined, atMs: number, value: T): DatedValue<T> =>
+  current === undefined || atMs >= current.atMs ? { atMs, value } : current;
+
+const finiteWeight = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
 /**
  * Collects what hubs say about an account besides its usage reading, and lays it over the merged
  * rows afterwards. A hub states an account's label and quota size even when it cannot read its usage.
  */
 export function createHubAccountOverlay() {
-  const labels = new Map<string, { readonly atMs: number; readonly label: string }>();
-  const weightReports = new Map<
-    string,
-    ReadonlyArray<{ readonly atMs: number; readonly quotaWeights: UsageLimitQuotaWeights }>
-  >();
+  const labels = new Map<string, DatedValue<string>>();
+  const weights = new Map<string, TrackedQuotaWeights>();
   return {
     record(rowKey: string, account: UsageLimitSourceAccount): void {
       const atMs = parseCheckedAt(account.usageLimits.checkedAt);
       if (account.label !== undefined) {
-        const existing = labels.get(rowKey);
-        if (existing === undefined || atMs >= existing.atMs) {
-          labels.set(rowKey, { atMs, label: account.label });
-        }
+        labels.set(rowKey, pickLatest(labels.get(rowKey), atMs, account.label));
       }
       if (account.quotaWeights) {
-        weightReports.set(rowKey, [
-          ...(weightReports.get(rowKey) ?? []),
-          {
-            atMs,
-            quotaWeights: account.quotaWeights,
-          },
-        ]);
+        const fiveHour = finiteWeight(account.quotaWeights.fiveHour);
+        const sevenDay = finiteWeight(account.quotaWeights.sevenDay);
+        if (fiveHour !== undefined || sevenDay !== undefined) {
+          let tracked = weights.get(rowKey);
+          if (tracked === undefined) {
+            tracked = {};
+            weights.set(rowKey, tracked);
+          }
+          if (fiveHour !== undefined) {
+            tracked.fiveHour = pickLatest(tracked.fiveHour, atMs, fiveHour);
+          }
+          if (sevenDay !== undefined) {
+            tracked.sevenDay = pickLatest(tracked.sevenDay, atMs, sevenDay);
+          }
+        }
       }
     },
     apply<T extends { readonly displayName: string | null }>(
       accounts: ReadonlyMap<string, T>,
     ): ReadonlyArray<T & { readonly quotaWeights?: UsageLimitQuotaWeights }> {
       return [...accounts].map(([rowKey, account]) => {
-        const reports = weightReports.get(rowKey);
-        // Each weight comes from the newest report that has it.
-        let fiveHour: number | undefined;
-        let sevenDay: number | undefined;
-        if (reports) {
-          for (const report of [...reports].sort((a, b) =>
-            a.atMs < b.atMs ? -1 : a.atMs > b.atMs ? 1 : 0,
-          )) {
-            if (
-              typeof report.quotaWeights.fiveHour === "number" &&
-              Number.isFinite(report.quotaWeights.fiveHour)
-            ) {
-              fiveHour = report.quotaWeights.fiveHour;
+        const tracked = weights.get(rowKey);
+        const quotaWeights: UsageLimitQuotaWeights | undefined = tracked
+          ? {
+              ...(tracked.fiveHour !== undefined ? { fiveHour: tracked.fiveHour.value } : {}),
+              ...(tracked.sevenDay !== undefined ? { sevenDay: tracked.sevenDay.value } : {}),
             }
-            if (
-              typeof report.quotaWeights.sevenDay === "number" &&
-              Number.isFinite(report.quotaWeights.sevenDay)
-            ) {
-              sevenDay = report.quotaWeights.sevenDay;
-            }
-          }
-        }
-        const quotaWeights: UsageLimitQuotaWeights | undefined =
-          fiveHour !== undefined || sevenDay !== undefined
-            ? {
-                ...(fiveHour !== undefined ? { fiveHour } : {}),
-                ...(sevenDay !== undefined ? { sevenDay } : {}),
-              }
-            : undefined;
+          : undefined;
         return {
           ...account,
-          displayName: labels.get(rowKey)?.label ?? account.displayName,
+          displayName: labels.get(rowKey)?.value ?? account.displayName,
           ...(quotaWeights ? { quotaWeights } : {}),
         };
       });

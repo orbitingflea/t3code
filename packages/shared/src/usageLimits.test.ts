@@ -557,6 +557,53 @@ describe("pools", () => {
     ]);
     expect(week).toMatchObject({ id: "seven_day", remainingPercent: 80, members: [{}] });
   });
+
+  it("selects each quota weight from the newest finite hub report, breaking ties by last recorded", () => {
+    const hub = (
+      id: string,
+      checkedAt: string,
+      quotaWeights: { readonly fiveHour?: number; readonly sevenDay?: number },
+      label?: string,
+    ) => ({
+      ...source,
+      id: UsageLimitSourceId.make(id),
+      accounts: [
+        {
+          id: "same.json",
+          driver: claude,
+          email: "same@example.com",
+          ...(label !== undefined ? { label } : {}),
+          quotaWeights,
+          usageLimits: { checkedAt, windows: [window] },
+        },
+      ],
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              hub(
+                "hub-1",
+                "2026-09-03T11:30:00.000Z",
+                { fiveHour: 2, sevenDay: Number.NaN },
+                "New",
+              ),
+              hub("hub-2", "2026-09-03T11:00:00.000Z", { fiveHour: 9, sevenDay: 4 }, "Old"),
+              hub("hub-3", "2026-09-03T11:30:00.000Z", { fiveHour: 5 }, "TieWinner"),
+              hub("hub-4", "2026-09-03T12:00:00.000Z", { fiveHour: Number.POSITIVE_INFINITY }),
+            ],
+          },
+        },
+      ],
+    ]);
+    const [account] = collectLimitAccounts(input);
+    expect(account?.displayName).toBe("TieWinner");
+    expect(account?.quotaWeights).toEqual({ fiveHour: 5, sevenDay: 4 });
+  });
 });
 
 describe("pooled account columns", () => {

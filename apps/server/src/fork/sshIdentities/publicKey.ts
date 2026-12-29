@@ -63,6 +63,33 @@ function decodeValidKeyBlob(keyType: PublicKeyType, keyData: string): Uint8Array
   return blob.success;
 }
 
+const BASE64_CHUNK = /^[A-Za-z0-9+/=]+$/;
+
+function expectedBlobByteLength(keyType: PublicKeyType, bytes: Uint8Array): number | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const expectedFields = EXPECTED_BLOB_FIELDS[keyType];
+  let offset = 0;
+  for (let field = 0; field < expectedFields; field += 1) {
+    if (offset + 4 > bytes.byteLength) return null;
+    offset += 4 + view.getUint32(offset);
+    if (offset > bytes.byteLength) return null;
+  }
+  return offset;
+}
+
+function decodeBase64Prefix(candidate: string): Uint8Array | null {
+  const padIndex = candidate.indexOf("=");
+  const unpaddedEnd =
+    padIndex === -1 ? candidate.length - (candidate.length % 4) : Math.floor(padIndex / 4) * 4;
+  if (padIndex !== -1 && unpaddedEnd + 4 <= candidate.length) {
+    const withPad = Base64.decode(candidate.slice(0, unpaddedEnd + 4));
+    if (Result.isSuccess(withPad)) return withPad.success;
+  }
+  if (unpaddedEnd === 0) return null;
+  const decoded = Base64.decode(candidate.slice(0, unpaddedEnd));
+  return Result.isSuccess(decoded) ? decoded.success : null;
+}
+
 /** Joins terminal-wrapped base64 lines without gluing a newline-separated comment onto keyData. */
 function splitKeyAndComment(keyType: PublicKeyType, rest: string) {
   const [, joinedKey = "", joinedComment = ""] =
@@ -73,22 +100,35 @@ function splitKeyAndComment(keyType: PublicKeyType, rest: string) {
   }
 
   const lines = rest.split(/\r\n?|\n/);
-  let keyData = "";
+  const parts: Array<string> = [];
+  const boundaries = new Map<number, { readonly index: number; readonly tail: string }>();
+  let totalLength = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     if (line.length === 0) continue;
     const [, part = "", tail = ""] = /^(\S*)([\s\S]*)$/.exec(line) ?? [];
-    if (part.length === 0) break;
-    keyData += part;
+    if (part.length === 0 || !BASE64_CHUNK.test(part)) break;
+    parts.push(part);
+    totalLength += part.length;
+    boundaries.set(totalLength, { index, tail });
+    if (tail.length > 0) break;
+  }
+
+  const candidate = parts.join("");
+  const decoded = decodeBase64Prefix(candidate);
+  const expectedBytes = decoded === null ? null : expectedBlobByteLength(keyType, decoded);
+  const expectedChars = expectedBytes === null ? null : Math.ceil(expectedBytes / 3) * 4;
+  const boundary = expectedChars === null ? undefined : boundaries.get(expectedChars);
+  if (boundary !== undefined && expectedChars !== null) {
+    const keyData = candidate.slice(0, expectedChars);
     const blob = decodeValidKeyBlob(keyType, keyData);
     if (blob !== null) {
       return {
         keyData,
         blob,
-        comment: [tail, ...lines.slice(index + 1)].join("\n"),
+        comment: [boundary.tail, ...lines.slice(boundary.index + 1)].join("\n"),
       };
     }
-    if (tail.length > 0) break;
   }
   return { keyData: joinedKey, blob: null, comment: joinedComment };
 }

@@ -132,16 +132,29 @@ describe("SSH public key validator", () => {
       expect((yield* runParse(`${edKey} ${comment}`)).comment).toBe(comment);
 
       // Newline-separated comment does not concatenate onto keyData.
-      for (const newlineSample of [
-        `${keyType} ${keyData}\nalice@laptop`,
-        `${keyType} ${keyData}\r\nlaptop`,
-        `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)}\nalice@laptop`,
-      ]) {
+      for (const [newlineSample, expectedComment] of [
+        [`${keyType} ${keyData}\nalice@laptop`, "alice@laptop"],
+        [`${keyType} ${keyData}\r\nlaptop`, "laptop"],
+        [
+          `${keyType}\n${keyData!.slice(0, 30)}\n${keyData!.slice(30)}\nalice@laptop`,
+          "alice@laptop",
+        ],
+        [`${keyType} ${keyData}\na=b`, "a=b"],
+        [`${keyType} ${keyData}\naaa=`, "aaa="],
+      ] as const) {
         const parsed = yield* runParse(newlineSample);
         expect(parsed.keyType).toBe("ssh-ed25519");
         expect(parsed.keyData).toBe(keyData);
-        expect(parsed.comment).toMatch(/laptop$/);
+        expect(parsed.comment).toBe(expectedComment);
       }
+
+      const ecKey = makeEcdsaPublicKey("nistp256", 0x33);
+      const [ecType, ecData] = ecKey.split(" ");
+      const splitPad = `${ecType}\n${ecData!.slice(0, -1)}\n${ecData!.slice(-1)}\nlaptop`;
+      const parsedSplitPad = yield* runParse(splitPad);
+      expect(parsedSplitPad.keyType).toBe("ecdsa-sha2-nistp256");
+      expect(parsedSplitPad.keyData).toBe(ecData);
+      expect(parsedSplitPad.comment).toBe("laptop");
     }),
   );
 
