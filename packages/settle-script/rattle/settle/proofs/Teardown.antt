@@ -1,0 +1,125 @@
+-- Direct authorization, persistence, peer-blocking, and shell-disposition invariants.
+from Rattle.settle.specs use
+    decide_event_reaction, decide_pending_row, decide_shell_disposition, decide_teardown, decide_write_outcome,
+    thread_blocks_worktree
+from Rattle.settle.types use
+    Authorize, CloseForce, CloseIdle, DeleteRow, Dequeue, DropStaleClaim, EnqueueIfNewSettlement, EventDeleted,
+    EventPinned, EventSettled, EventUnsettled, ExitedNonZero, ExitedZero, FailedBeforeWrite, HoldForWorktree, KeepOpen,
+    PendingRowInput, RejectedBeforeWrite, RowPinned, RowSettled, SettleTrigger, SetupTrigger, ShellExited, ShellOutcome,
+    TeardownInput, WorktreePeerInput, WriteOutcomeInput
+from RattleGenerated.Prelude use Bool, false, true, ◌≡◌, ◌≢◌
+from std.Path use refl
+
+-- 1. Teardown authorizes ONLY when every safety guard holds on the single atomic snapshot.
+pub authorize_requires_all_guards : (i : TeardownInput) → decide_teardown i ≡ Authorize
+    → (i.claim_valid ≡ true)
+      × (i.read_ok ≡ true)
+      × (i.persisted ≡ true)
+      × (i.self_still_settled_here ≡ true)
+      × (i.parent_in_same_worktree ≡ false)
+      × (i.other_active_thread_in_worktree ≡ false)
+authorize_requires_all_guards i ok = grind
+
+-- 2. An active peer in the worktree snapshot never authorizes teardown (issue #2124).
+pub active_worktree_never_authorizes : (i : TeardownInput)
+    → i.other_active_thread_in_worktree ≡ true
+    → decide_teardown i ≢ Authorize
+active_worktree_never_authorizes i active = grind
+
+-- 3. A failed database or projection read with a live claim always dequeues instead of stranding
+-- the script in pending_settle_scripts (issue #2121).
+pub failed_read_dequeues : (i : TeardownInput)
+    → i.claim_valid ≡ true → i.read_ok ≡ false
+    → decide_teardown i ≡ Dequeue
+failed_read_dequeues i valid failed = grind
+
+-- 4. A child whose parent is live in the same worktree snapshot dequeues instead of tearing down
+-- or holding the worktree.
+pub parent_in_worktree_dequeues : (i : TeardownInput)
+    → i.claim_valid ≡ true → i.parent_in_same_worktree ≡ true
+    → decide_teardown i ≡ Dequeue
+parent_in_worktree_dequeues i valid parent_here = grind
+
+-- 5. A stale claim never authorizes, holds, or dequeues a newer settlement.
+pub stale_claim_drops : (i : TeardownInput)
+    → i.claim_valid ≡ false
+    → decide_teardown i ≡ DropStaleClaim
+stale_claim_drops i stale = grind
+
+-- 6. Pinning, unsettling, or deleting a thread always clears its settle-script state in both the
+-- event reactor and projection persistence (issue #2119).
+pub pin_clears_reactor_state : (decide_event_reaction EventPinned).clear_unsettled_script ≡ true
+pin_clears_reactor_state = refl
+
+pub unsettle_clears_reactor_state : (decide_event_reaction EventUnsettled).clear_unsettled_script ≡ true
+unsettle_clears_reactor_state = refl
+
+pub delete_clears_reactor_state :
+    ((decide_event_reaction EventDeleted).clear_unsettled_script ≡ true)
+    × ((decide_event_reaction EventDeleted).retry_held_scripts ≡ true)
+delete_clears_reactor_state = (refl, refl)
+
+pub unsettled_or_deleted_or_moved_deletes_row : (i : PendingRowInput)
+    → (i.is_settled ≡ false → decide_pending_row i ≡ DeleteRow)
+      × (i.is_deleted ≡ true → decide_pending_row i ≡ DeleteRow)
+      × (i.worktree_changed ≡ true → decide_pending_row i ≡ DeleteRow)
+      × (i.has_worktree ≡ false → decide_pending_row i ≡ DeleteRow)
+unsettled_or_deleted_or_moved_deletes_row i = (grind, grind, grind, grind)
+
+pub pin_reopening_settled_deletes_row : (i : PendingRowInput)
+    → i.event ≡ RowPinned → i.is_settled ≡ false
+    → decide_pending_row i ≡ DeleteRow
+pin_reopening_settled_deletes_row i pinned reopened = grind
+
+pub fresh_settlement_in_worktree_enqueues_row : (i : PendingRowInput)
+    → i.event ≡ RowSettled → i.is_settled ≡ true → i.has_worktree ≡ true
+    → i.has_settled_at ≡ true → i.is_deleted ≡ false → i.worktree_changed ≡ false
+    → decide_pending_row i ≡ EnqueueIfNewSettlement
+fresh_settlement_in_worktree_enqueues_row i ev settled wt ts live same_wt = grind
+
+-- 7. Rejecting or failing a settle command before write always force-closes its shell (issue #2120),
+-- clean exit force-closes it, and non-zero exit leaves it open for inspection.
+pub settle_shell_closes_on_reject_fail_or_zero :
+    (decide_shell_disposition SettleTrigger RejectedBeforeWrite ≡ CloseForce)
+    × (decide_shell_disposition SettleTrigger FailedBeforeWrite ≡ CloseForce)
+    × (decide_shell_disposition SettleTrigger ExitedZero ≡ CloseForce)
+settle_shell_closes_on_reject_fail_or_zero = (refl, refl, refl)
+
+pub settle_shell_keeps_nonzero_failure_open :
+    decide_shell_disposition SettleTrigger ExitedNonZero ≡ KeepOpen
+settle_shell_keeps_nonzero_failure_open = refl
+
+pub setup_shell_closes_idle_only_on_zero : (o : ShellOutcome)
+    → (o ≡ ExitedZero → decide_shell_disposition SetupTrigger o ≡ CloseIdle)
+      × (o ≢ ExitedZero → decide_shell_disposition SetupTrigger o ≡ KeepOpen)
+setup_shell_closes_idle_only_on_zero o = (grind, grind)
+
+-- 8. Peer worktree-occupancy rules: only another live, non-archived, unsettled independent thread
+-- blocks worktree teardown.
+pub active_independent_peer_blocks : (p : WorktreePeerInput)
+    → p.is_self ≡ false → p.is_deleted ≡ false → p.is_archived ≡ false
+    → p.is_settled ≡ false → p.parent_in_same_worktree ≡ false
+    → thread_blocks_worktree p ≡ true
+active_independent_peer_blocks p not_self live not_arch open_ ind = grind
+
+pub non_blocking_peers_never_hold_worktree : (p : WorktreePeerInput)
+    → (p.is_self ≡ true → thread_blocks_worktree p ≡ false)
+      × (p.is_deleted ≡ true → thread_blocks_worktree p ≡ false)
+      × (p.is_archived ≡ true → thread_blocks_worktree p ≡ false)
+      × (p.is_settled ≡ true → thread_blocks_worktree p ≡ false)
+      × (p.parent_in_same_worktree ≡ true → thread_blocks_worktree p ≡ false)
+non_blocking_peers_never_hold_worktree p = (grind, grind, grind, grind, grind)
+
+-- 9. An unwritten command with an active primary claim either stays held or dequeues; it never
+-- strands the queue, and never drops a waiting retry for a held primary.
+pub unwritten_active_claim_either_held_or_dequeued : (i : WriteOutcomeInput)
+    → i.written ≡ false → i.primary_claim_still_active ≡ true
+    → (i.held_for_this_settlement ≡ false → (decide_write_outcome i).dequeue_primary ≡ true)
+      × (i.held_for_this_settlement ≡ true → (decide_write_outcome i).dequeue_primary ≡ false)
+unwritten_active_claim_either_held_or_dequeued i not_written active = (grind, grind)
+
+pub held_waiting_primary_retries_on_unwritten : (i : WriteOutcomeInput)
+    → i.written ≡ false → i.primary_claim_still_active ≡ true
+    → i.held_for_this_settlement ≡ true → i.primary_waiting ≡ true
+    → (decide_write_outcome i).retry_primary ≡ true
+held_waiting_primary_retries_on_unwritten i not_written active held waiting = grind

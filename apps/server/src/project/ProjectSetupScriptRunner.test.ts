@@ -12,6 +12,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -53,7 +54,12 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   private readonly writes: Queue.Queue<string>;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
+  private readonly killedDeferred = Deferred.makeUnsafe<void>();
   killed = false;
+  readonly awaitKilled = Deferred.await(this.killedDeferred).pipe(
+    Effect.timeout("5 seconds"),
+    TestClock.withLive,
+  );
 
   constructor(pid: number, writes: Queue.Queue<string>) {
     this.pid = pid;
@@ -69,6 +75,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   kill(): void {
     if (this.killed) return;
     this.killed = true;
+    Deferred.doneUnsafe(this.killedDeferred, Exit.void);
     this.emitExit({ exitCode: 0, signal: 0 });
   }
 
@@ -105,6 +112,7 @@ const makeHarness = Effect.fn(function* (options: {
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSessionHistory?: string;
   readonly shell?: string;
+  readonly trigger?: "setup" | "settle";
 }) {
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const nodeContext = yield* Layer.build(layerNode);
@@ -287,9 +295,11 @@ const makeHarness = Effect.fn(function* (options: {
     ),
   );
   const runner = Context.get(context, ProjectSetupScriptRunner.ProjectSetupScriptRunner);
+  const trigger = options.trigger ?? "setup";
   const start = runner.runForThread({
     threadId,
     worktreePath,
+    trigger,
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
@@ -297,11 +307,12 @@ const makeHarness = Effect.fn(function* (options: {
       workspaceRoot: projectRoot,
       scripts: [
         {
-          id: "setup",
-          name: "Setup",
+          id: trigger,
+          name: trigger === "settle" ? "Settle" : "Setup",
           command: options.command ?? "vp i",
           icon: "configure",
-          runOnWorktreeCreate: true,
+          runOnWorktreeCreate: trigger === "setup",
+          ...(trigger === "settle" ? { runOnSettle: true } : {}),
         },
       ],
     },
@@ -364,6 +375,7 @@ const setup = Effect.fn(function* (
     readonly command?: string;
     readonly previousSessionHistory?: string;
     readonly shell?: string;
+    readonly trigger?: "setup" | "settle";
   } = {},
 ) {
   const harness = yield* makeHarness(options);
@@ -460,6 +472,51 @@ describe("ProjectSetupScriptRunner", () => {
       expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
       expect(yield* Queue.size(writes)).toBe(0);
     }),
+  );
+
+  it.effect(
+    "closes a settle shell when permission rejects the command or the script succeeds",
+    () =>
+      Effect.gen(function* () {
+        const rejected = yield* setup({
+          trigger: "settle",
+          canWriteCommand: Effect.succeed(false),
+        });
+        if (rejected.result.status !== "started" || rejected.result.commandWritten === undefined) {
+          return yield* Effect.die("rejected settle run reports no command write");
+        }
+        yield* rejected.emitOutput("% \x1b[?2004h");
+        expect(yield* rejected.result.commandWritten).toBe(false);
+        expect(yield* rejected.completion).toMatchObject({ exitCode: null, skipped: true });
+        expect(yield* Queue.size(rejected.writes)).toBe(0);
+        yield* rejected.processes[0]!.awaitKilled;
+        expect(rejected.processes[0]?.killed).toBe(true);
+
+        const failed = yield* setup({
+          trigger: "settle",
+          canWriteCommand: Effect.succeed(true),
+        });
+        yield* failed.emitOutput("% \x1b[?2004h");
+        const failedCmd = yield* Queue.take(failed.writes);
+        const failedSentinel = failedCmd.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        expect(failedSentinel).toBeDefined();
+        yield* failed.emitOutput(`${failedSentinel}1\r\n% `);
+        expect(yield* failed.completion).toMatchObject({ exitCode: 1 });
+        expect(failed.processes[0]?.killed).toBe(false);
+
+        const succeeded = yield* setup({
+          trigger: "settle",
+          canWriteCommand: Effect.succeed(true),
+        });
+        yield* succeeded.emitOutput("% \x1b[?2004h");
+        const okCmd = yield* Queue.take(succeeded.writes);
+        const okSentinel = okCmd.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        expect(okSentinel).toBeDefined();
+        yield* succeeded.emitOutput(`${okSentinel}0\r\n% `);
+        expect(yield* succeeded.completion).toMatchObject({ exitCode: 0 });
+        yield* succeeded.processes[0]!.awaitKilled;
+        expect(succeeded.processes[0]?.killed).toBe(true);
+      }),
   );
 
   it.effect("types into a quiet shell that has no line editor and completes at its prompt", () =>

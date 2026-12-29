@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from Rattle.settle.types use
+    Authorize, CloseForce, CloseIdle, DeleteRow, Dequeue, DropStaleClaim, EnqueueIfNewSettlement, EventArchived,
+    EventDeleted, EventMetadataUpdated, EventPinned, EventReaction, EventSettled, EventUnsettled, ExitedNonZero,
+    ExitedZero, FailedBeforeWrite, HoldForWorktree, KeepOpen, KeepRow, PendingRowAction, PendingRowEvent,
+    PendingRowInput, RejectedBeforeWrite, RowDeleted, RowMetadataUpdated, RowPinned, RowSettled, RowUnsettled,
+    ScriptTrigger, SettleTrigger, SetupTrigger, ShellDisposition, ShellExited, ShellOutcome, TeardownInput,
+    TeardownVerdict, ThreadEventKind, WorktreePeerInput, WriteOutcomeDecision, WriteOutcomeInput
+
+abbrev pub decide_pending_row : PendingRowInput → PendingRowAction
+decide_pending_row i =
+  cond (i.is_deleted || not i.is_settled || not i.has_worktree || not i.has_settled_at || i.worktree_changed)
+    DeleteRow
+    (elim i.event
+      [ RowSettled ↦ EnqueueIfNewSettlement
+      | RowUnsettled ↦ KeepRow
+      | RowPinned ↦ KeepRow
+      | RowDeleted ↦ KeepRow
+      | RowMetadataUpdated ↦ KeepRow ])
+
+abbrev pub decide_event_reaction : ThreadEventKind → EventReaction
+decide_event_reaction k =
+  elim k
+    [ EventSettled ↦ record { run_settle_cleanup = true; clear_unsettled_script = false; retry_held_scripts = true; enqueue_full_sweep = true }
+    | EventUnsettled ↦ record { run_settle_cleanup = false; clear_unsettled_script = true; retry_held_scripts = false; enqueue_full_sweep = false }
+    | EventPinned ↦ record { run_settle_cleanup = false; clear_unsettled_script = true; retry_held_scripts = false; enqueue_full_sweep = false }
+    | EventArchived ↦ record { run_settle_cleanup = false; clear_unsettled_script = false; retry_held_scripts = true; enqueue_full_sweep = true }
+    | EventDeleted ↦ record { run_settle_cleanup = false; clear_unsettled_script = true; retry_held_scripts = true; enqueue_full_sweep = true }
+    | EventMetadataUpdated ↦ record { run_settle_cleanup = false; clear_unsettled_script = false; retry_held_scripts = true; enqueue_full_sweep = false } ]
+
+abbrev pub thread_blocks_worktree : WorktreePeerInput → Bool
+thread_blocks_worktree p =
+  not p.is_self && not p.is_deleted && not p.is_archived && not p.is_settled && not p.parent_in_same_worktree
+
+abbrev pub decide_teardown : TeardownInput → TeardownVerdict
+decide_teardown i =
+  cond (not i.claim_valid) DropStaleClaim
+    (cond (not i.read_ok || not i.persisted || not i.self_still_settled_here || i.parent_in_same_worktree) Dequeue
+      (cond i.other_active_thread_in_worktree HoldForWorktree Authorize))
+
+abbrev pub decide_write_outcome : WriteOutcomeInput → WriteOutcomeDecision
+decide_write_outcome i =
+  cond i.written
+    (record { consume_all_claims = true; release_claims_and_retry_waiting = false; dequeue_primary = false; retry_primary = false })
+    (record
+      { consume_all_claims = false
+      ; release_claims_and_retry_waiting = true
+      ; dequeue_primary = i.primary_claim_still_active && not i.held_for_this_settlement
+      ; retry_primary = i.primary_claim_still_active && i.held_for_this_settlement && i.primary_waiting
+      })
+
+abbrev pub decide_shell_disposition : ScriptTrigger → ShellOutcome → ShellDisposition
+decide_shell_disposition trigger outcome =
+  elim trigger
+    [ SettleTrigger ↦ elim outcome
+        [ ExitedZero ↦ CloseForce
+        | RejectedBeforeWrite ↦ CloseForce
+        | FailedBeforeWrite ↦ CloseForce
+        | ExitedNonZero ↦ KeepOpen
+        | ShellExited ↦ KeepOpen ]
+    | SetupTrigger ↦ elim outcome
+        [ ExitedZero ↦ CloseIdle
+        | ExitedNonZero ↦ KeepOpen
+        | RejectedBeforeWrite ↦ KeepOpen
+        | FailedBeforeWrite ↦ KeepOpen
+        | ShellExited ↦ KeepOpen ] ]

@@ -26,6 +26,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import {
@@ -1068,6 +1069,244 @@ it.effect(
           threadId: forkId,
         });
         assert.equal(yield* Deferred.await(childSettleStarted), forkId);
+      }).pipe(Effect.provide(dependencies), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "pinning clears held settle scripts, read failures dequeue instead of stranding, and authorization uses one atomic snapshot",
+  () =>
+    Effect.gen(function* () {
+      const heldPinnedA = ThreadId.make("thread:pin-held-a");
+      const heldPinnedB = ThreadId.make("thread:pin-held-b");
+      const readFailId = ThreadId.make("thread:read-fail");
+      const atomicChildId = ThreadId.make("thread:atomic-child");
+      const atomicParentId = ThreadId.make("thread:atomic-parent");
+
+      const pinnedHeldParked = yield* Deferred.make<void>();
+      const pinnedHeldCleared = yield* Deferred.make<void>();
+      const readFailShellOpened = yield* Deferred.make<void>();
+      const releaseReadFailPrompt = yield* Deferred.make<void>();
+      const readFailWriteDecision = yield* Deferred.make<boolean>();
+      const readFailDequeued = yield* Deferred.make<void>();
+      const readFailTrackedDone = yield* Deferred.make<void>();
+      const atomicShellOpened = yield* Deferred.make<void>();
+      const releaseAtomicPrompt = yield* Deferred.make<void>();
+      const atomicWriteDecision = yield* Deferred.make<boolean>();
+
+      let failNextIsPersisted = false;
+      let parentLookupsDuringAuth = 0;
+      let trackingParentLookups = false;
+
+      const scriptRunnerLayer = Layer.succeed(
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner,
+        ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+          runForThread: (input) => {
+            if (input.threadId === readFailId) {
+              const commandWritten = Deferred.succeed(readFailShellOpened, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseReadFailPrompt)),
+                Effect.andThen(input.canWriteCommand ?? Effect.succeed(true)),
+                Effect.tap((allowed) => Deferred.succeed(readFailWriteDecision, allowed)),
+              );
+              return Effect.succeed({
+                status: "started" as const,
+                scriptId: "settle",
+                scriptName: "Settle",
+                scriptCommand: "echo teardown",
+                terminalId: "settle-read-fail",
+                cwd: input.worktreePath,
+                async: false,
+                commandWritten,
+              });
+            }
+            if (input.threadId === atomicChildId) {
+              const commandWritten = Deferred.succeed(atomicShellOpened, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseAtomicPrompt)),
+                Effect.tap(() => Effect.sync(() => (trackingParentLookups = true))),
+                Effect.andThen(input.canWriteCommand ?? Effect.succeed(true)),
+                Effect.ensuring(Effect.sync(() => (trackingParentLookups = false))),
+                Effect.tap((allowed) => Deferred.succeed(atomicWriteDecision, allowed)),
+              );
+              return Effect.succeed({
+                status: "started" as const,
+                scriptId: "settle",
+                scriptName: "Settle",
+                scriptCommand: "echo teardown",
+                terminalId: "settle-atomic",
+                cwd: input.worktreePath,
+                async: false,
+                commandWritten,
+              });
+            }
+            return Effect.succeed({ status: "no-script" as const });
+          },
+        }),
+      );
+
+      const observedPendingLayer = Layer.effect(
+        PendingSettleScripts.PendingSettleScripts,
+        Effect.map(PendingSettleScripts.PendingSettleScripts, (real) =>
+          PendingSettleScripts.PendingSettleScripts.of({
+            ...real,
+            track: (threadId) => (effect) =>
+              real
+                .track(threadId)(effect)
+                .pipe(
+                  Effect.ensuring(
+                    threadId === heldPinnedA
+                      ? Deferred.succeed(pinnedHeldParked, undefined)
+                      : threadId === readFailId
+                        ? Deferred.succeed(readFailTrackedDone, undefined)
+                        : Effect.void,
+                  ),
+                ),
+            clearUnsettled: (threadId) =>
+              real
+                .clearUnsettled(threadId)
+                .pipe(
+                  Effect.tap(() =>
+                    threadId === heldPinnedA
+                      ? Deferred.succeed(pinnedHeldCleared, undefined)
+                      : Effect.void,
+                  ),
+                ),
+            isPersisted: (threadId) =>
+              Effect.suspend(() => {
+                if (threadId === readFailId && failNextIsPersisted) {
+                  failNextIsPersisted = false;
+                  return Effect.fail(
+                    new SqlError.SqlError({
+                      reason: new SqlError.UnknownError({
+                        cause: new Error("transient database failure"),
+                      }),
+                    }),
+                  );
+                }
+                return real.isPersisted(threadId);
+              }),
+            settle: (threadId, settledAt) =>
+              real
+                .settle(threadId, settledAt)
+                .pipe(
+                  Effect.tap(() =>
+                    threadId === readFailId
+                      ? Deferred.succeed(readFailDequeued, undefined)
+                      : Effect.void,
+                  ),
+                ),
+          }),
+        ),
+      ).pipe(Layer.provide(PendingSettleScripts.layer));
+
+      const baseLayer = makeMcpTestBaseLayer();
+      const dependencies = Layer.mergeAll(
+        observedPendingLayer,
+        pullRequestServiceTestLayer(),
+        gitManagerTestLayer(),
+        scriptRunnerLayer,
+      ).pipe(Layer.provideMerge(baseLayer));
+
+      yield* Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        const realProjections = yield* ProjectionStore.ProjectionStoreV2;
+        const fs = yield* FileSystem.FileSystem;
+        const workspaceRoot = yield* fs.makeTempDirectoryScoped();
+        const worktreePin = yield* fs.makeTempDirectoryScoped();
+        const worktreeFail = yield* fs.makeTempDirectoryScoped();
+        const worktreeAtomic = yield* fs.makeTempDirectoryScoped();
+
+        yield* projects.create({
+          projectId: ProjectId.make("project:settlement"),
+          commandId: CommandId.make("settlement:rattle:project"),
+          title: "Settle Rattle",
+          workspaceRoot,
+        });
+
+        const wrappedProjections = ProjectionStore.ProjectionStoreV2.of({
+          ...realProjections,
+          getThread: (threadId) => {
+            if (trackingParentLookups && threadId === atomicParentId) {
+              parentLookupsDuringAuth += 1;
+            }
+            return realProjections.getThread(threadId);
+          },
+        });
+        const service = yield* ThreadSettlementService.make.pipe(
+          Effect.provideService(ProjectionStore.ProjectionStoreV2, wrappedProjections),
+        );
+        yield* service.start();
+
+        const createOrchestrated = (id: ThreadId, worktreePath: string) =>
+          orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`cmd:create:${id}`),
+            threadId: id,
+            projectId: ProjectId.make("project:settlement"),
+            title: id,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "feature",
+            worktreePath,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+        yield* createOrchestrated(heldPinnedA, worktreePin);
+        yield* createOrchestrated(heldPinnedB, worktreePin);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:pin-held-a"),
+          threadId: heldPinnedA,
+        });
+        yield* Deferred.await(pinnedHeldParked);
+        assert.isTrue(pending.has(heldPinnedA));
+        assert.isTrue(yield* pending.isPersisted(heldPinnedA));
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("cmd:pin:pin-held-a"),
+          threadId: heldPinnedA,
+        });
+        yield* Deferred.await(pinnedHeldCleared);
+        assert.isFalse(pending.has(heldPinnedA));
+        assert.isFalse(yield* pending.isPersisted(heldPinnedA));
+
+        yield* createOrchestrated(readFailId, worktreeFail);
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:read-fail"),
+          threadId: readFailId,
+        });
+        yield* Deferred.await(readFailShellOpened);
+        failNextIsPersisted = true;
+        yield* Deferred.succeed(releaseReadFailPrompt, undefined);
+        assert.isFalse(yield* Deferred.await(readFailWriteDecision));
+        yield* Deferred.await(readFailDequeued);
+        yield* Deferred.await(readFailTrackedDone);
+        assert.isFalse(pending.has(readFailId));
+        assert.isFalse(yield* pending.isPersisted(readFailId));
+
+        yield* createOrchestrated(atomicParentId, workspaceRoot);
+        yield* createThread("atomic-child", {
+          id: atomicChildId,
+          worktreePath: worktreeAtomic,
+          lineage: {
+            parentThreadId: atomicParentId,
+            relationshipToParent: "fork",
+            rootThreadId: atomicParentId,
+          },
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("cmd:settle:atomic-child"),
+          threadId: atomicChildId,
+        });
+        yield* Deferred.await(atomicShellOpened);
+        yield* Deferred.succeed(releaseAtomicPrompt, undefined);
+        assert.isTrue(yield* Deferred.await(atomicWriteDecision));
+        assert.equal(parentLookupsDuringAuth, 0);
       }).pipe(Effect.provide(dependencies), Effect.scoped);
     }),
 );

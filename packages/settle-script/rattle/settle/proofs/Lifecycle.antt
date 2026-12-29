@@ -1,0 +1,357 @@
+-- Multi-step trace proofs for the settle-script lifecycle across events, teardown checks,
+-- shell outcomes, and write outcomes.
+from Rattle.settle.specs use
+    decide_event_reaction, decide_pending_row, decide_shell_disposition, decide_teardown, decide_write_outcome
+from Rattle.settle.types use
+    Authorize, CloseForce, CloseIdle, DeleteRow, Dequeue, DropStaleClaim, EnqueueIfNewSettlement, EventDeleted,
+    EventMetadataUpdated, EventPinned, EventSettled, EventUnsettled, ExitedNonZero, ExitedZero, FailedBeforeWrite,
+    HoldForWorktree, KeepOpen, KeepRow, PendingRowAction, RejectedBeforeWrite, RowDeleted, RowMetadataUpdated,
+    RowPinned, RowSettled, RowUnsettled, SettleTrigger, ShellDisposition, ShellExited, TeardownVerdict
+from RattleGenerated.Prelude use Bool, List, [], cond, false, not, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌||◌
+from std.Path use refl
+
+-- Abstract state for one settled thread's settle script.
+pub record ScriptState : Type 0 where
+  -- Thread is currently settled in its worktree (false when reopened, pinned, deleted, or moved).
+  settled_in_worktree : Bool
+  -- Row exists in `pending_settle_scripts` and `PendingSettleScripts.queued`.
+  queued : Bool
+  -- Parked in `heldSettleScripts` waiting for another active thread to leave the worktree.
+  held : Bool
+  -- Active `settleActions` primary claim while a shell is waiting to write.
+  claim_active : Bool
+  -- A concurrent retry arrived while `claim_active = true`.
+  claim_waiting : Bool
+  -- A settle shell is currently open for this attempt.
+  shell_open : Bool
+  -- Last step actually executed teardown in the shell.
+  ran_teardown : Bool
+  -- Last step scheduled a retry of this primary thread.
+  scheduled_retry : Bool
+
+abbrev pub shell_stays_open : ShellDisposition → Bool
+shell_stays_open d = elim d [ KeepOpen ↦ true | CloseIdle ↦ false | CloseForce ↦ false ]
+
+abbrev pub apply_row : PendingRowAction → Bool → Bool
+apply_row r current = elim r [ EnqueueIfNewSettlement ↦ true | KeepRow ↦ current | DeleteRow ↦ false ]
+
+abbrev pub verdict_authorized : TeardownVerdict → Bool
+verdict_authorized v = elim v [ Authorize ↦ true | HoldForWorktree ↦ false | Dequeue ↦ false | DropStaleClaim ↦ false ]
+
+abbrev pub verdict_held : TeardownVerdict → Bool → Bool
+verdict_held v current = elim v [ Authorize ↦ current | HoldForWorktree ↦ true | Dequeue ↦ false | DropStaleClaim ↦ current ]
+
+abbrev pub verdict_queued : TeardownVerdict → Bool → Bool
+verdict_queued v current = elim v [ Authorize ↦ current | HoldForWorktree ↦ current | Dequeue ↦ false | DropStaleClaim ↦ current ]
+
+pub data Step : Type 0 where
+  -- Thread settles in a worktree.
+  ev_settled : Step
+  -- Thread is pinned (which reopens a settled thread).
+  ev_pinned : Step
+  -- Thread is explicitly unsettled.
+  ev_unsettled : Step
+  -- Thread is deleted.
+  ev_deleted : Step
+  -- Thread moves to a different worktree.
+  ev_moved : Step
+  -- A settle shell is opened for a queued settlement (starts claim and opens shell).
+  open_shell : Step
+  -- Another event retries this thread while its shell claim is still active.
+  retry_while_claimed : Step
+  -- Shell prompt becomes ready; `canWriteCommand` runs `decide_teardown` on one atomic snapshot,
+  -- shell closes per `decide_shell_disposition`, and `commandWritten` runs `decide_write_outcome`.
+  -- Args: read_ok, parent_in_wt, other_active, write_ok, exit_zero.
+  authorize_and_finish : Bool → Bool → Bool → Bool → Bool → Step
+  -- Shell fails before `canWriteCommand` runs (e.g. writeAuthorized error).
+  fail_before_check : Step
+
+abbrev pub step : ScriptState → Step → ScriptState
+step s ev_settled =
+  let row = decide_pending_row (record
+        { event = RowSettled
+        ; is_settled = true
+        ; has_worktree = true
+        ; has_settled_at = true
+        ; is_deleted = false
+        ; worktree_changed = false
+        }) in
+  let next_queued = apply_row row s.queued in
+  record
+    { settled_in_worktree = true
+    ; queued = next_queued
+    ; held = s.held
+    ; claim_active = s.claim_active
+    ; claim_waiting = s.claim_waiting
+    ; shell_open = s.shell_open
+    ; ran_teardown = false
+    ; scheduled_retry = false
+    }
+step s ev_pinned =
+  let row = decide_pending_row (record
+        { event = RowPinned
+        ; is_settled = false
+        ; has_worktree = true
+        ; has_settled_at = false
+        ; is_deleted = false
+        ; worktree_changed = false
+        }) in
+  let react = decide_event_reaction EventPinned in
+  let row_queued = apply_row row s.queued in
+  record
+    { settled_in_worktree = false
+    ; queued = cond react.clear_unsettled_script false row_queued
+    ; held = cond react.clear_unsettled_script false s.held
+    ; claim_active = cond react.clear_unsettled_script false s.claim_active
+    ; claim_waiting = cond react.clear_unsettled_script false s.claim_waiting
+    ; shell_open = s.shell_open
+    ; ran_teardown = false
+    ; scheduled_retry = false
+    }
+step s ev_unsettled =
+  let row = decide_pending_row (record
+        { event = RowUnsettled
+        ; is_settled = false
+        ; has_worktree = true
+        ; has_settled_at = false
+        ; is_deleted = false
+        ; worktree_changed = false
+        }) in
+  let react = decide_event_reaction EventUnsettled in
+  let row_queued = apply_row row s.queued in
+  record
+    { settled_in_worktree = false
+    ; queued = cond react.clear_unsettled_script false row_queued
+    ; held = cond react.clear_unsettled_script false s.held
+    ; claim_active = cond react.clear_unsettled_script false s.claim_active
+    ; claim_waiting = cond react.clear_unsettled_script false s.claim_waiting
+    ; shell_open = s.shell_open
+    ; ran_teardown = false
+    ; scheduled_retry = false
+    }
+step s ev_deleted =
+  let row = decide_pending_row (record
+        { event = RowDeleted
+        ; is_settled = s.settled_in_worktree
+        ; has_worktree = true
+        ; has_settled_at = s.settled_in_worktree
+        ; is_deleted = true
+        ; worktree_changed = false
+        }) in
+  let react = decide_event_reaction EventDeleted in
+  let row_queued = apply_row row s.queued in
+  record
+    { settled_in_worktree = false
+    ; queued = cond react.clear_unsettled_script false row_queued
+    ; held = cond react.clear_unsettled_script false s.held
+    ; claim_active = cond react.clear_unsettled_script false s.claim_active
+    ; claim_waiting = cond react.clear_unsettled_script false s.claim_waiting
+    ; shell_open = s.shell_open
+    ; ran_teardown = false
+    ; scheduled_retry = false
+    }
+step s ev_moved =
+  let row = decide_pending_row (record
+        { event = RowMetadataUpdated
+        ; is_settled = s.settled_in_worktree
+        ; has_worktree = true
+        ; has_settled_at = s.settled_in_worktree
+        ; is_deleted = false
+        ; worktree_changed = true
+        }) in
+  let row_queued = apply_row row s.queued in
+  record
+    { settled_in_worktree = false
+    ; queued = row_queued
+    ; held = s.held
+    ; claim_active = s.claim_active
+    ; claim_waiting = s.claim_waiting
+    ; shell_open = s.shell_open
+    ; ran_teardown = false
+    ; scheduled_retry = false
+    }
+step s open_shell =
+  cond (s.settled_in_worktree && s.queued && not s.claim_active)
+    (record
+      { settled_in_worktree = s.settled_in_worktree
+      ; queued = s.queued
+      ; held = false
+      ; claim_active = true
+      ; claim_waiting = false
+      ; shell_open = true
+      ; ran_teardown = false
+      ; scheduled_retry = false
+      })
+    s
+step s retry_while_claimed =
+  cond s.claim_active
+    (record
+      { settled_in_worktree = s.settled_in_worktree
+      ; queued = s.queued
+      ; held = s.held
+      ; claim_active = true
+      ; claim_waiting = true
+      ; shell_open = s.shell_open
+      ; ran_teardown = false
+      ; scheduled_retry = false
+      })
+    s
+step s (authorize_and_finish read_ok parent_in_wt other_active write_ok exit_zero) =
+  let verdict = decide_teardown (record
+        { claim_valid = s.claim_active && s.queued
+        ; read_ok = read_ok
+        ; persisted = s.queued
+        ; self_still_settled_here = s.settled_in_worktree
+        ; parent_in_same_worktree = parent_in_wt
+        ; other_active_thread_in_worktree = other_active
+        }) in
+  let authorized = verdict_authorized verdict in
+  let held_after_check = verdict_held verdict s.held in
+  let queued_after_check = verdict_queued verdict s.queued in
+  let written = authorized && write_ok in
+  let shell_outcome = cond (not authorized) RejectedBeforeWrite
+        (cond (not write_ok) FailedBeforeWrite
+          (cond exit_zero ExitedZero ExitedNonZero)) in
+  let disp = decide_shell_disposition SettleTrigger shell_outcome in
+  let outcome = decide_write_outcome (record
+        { written = written
+        ; primary_claim_still_active = s.claim_active
+        ; primary_waiting = s.claim_waiting
+        ; held_for_this_settlement = held_after_check
+        }) in
+  let final_queued = cond outcome.consume_all_claims false (cond outcome.dequeue_primary false queued_after_check) in
+  let final_held = cond outcome.consume_all_claims false held_after_check in
+  record
+    { settled_in_worktree = s.settled_in_worktree
+    ; queued = final_queued
+    ; held = final_held
+    ; claim_active = false
+    ; claim_waiting = false
+    ; shell_open = cond s.shell_open (shell_stays_open disp) false
+    ; ran_teardown = written
+    ; scheduled_retry = outcome.retry_primary
+    }
+step s fail_before_check =
+  let disp = decide_shell_disposition SettleTrigger FailedBeforeWrite in
+  let outcome = decide_write_outcome (record
+        { written = false
+        ; primary_claim_still_active = s.claim_active
+        ; primary_waiting = s.claim_waiting
+        ; held_for_this_settlement = s.held
+        }) in
+  let final_queued = cond outcome.dequeue_primary false s.queued in
+  record
+    { settled_in_worktree = s.settled_in_worktree
+    ; queued = final_queued
+    ; held = s.held
+    ; claim_active = false
+    ; claim_waiting = false
+    ; shell_open = cond s.shell_open (shell_stays_open disp) false
+    ; ran_teardown = false
+    ; scheduled_retry = outcome.retry_primary
+    }
+
+abbrev pub trace : ScriptState → List Step → ScriptState
+trace s [] = s
+trace s (e ∷ rest) = trace (step s e) rest
+
+abbrev pub initial : ScriptState
+initial = record
+  { settled_in_worktree = false
+  ; queued = false
+  ; held = false
+  ; claim_active = false
+  ; claim_waiting = false
+  ; shell_open = false
+  ; ran_teardown = false
+  ; scheduled_retry = false
+  }
+
+-- 1. Issue #2119: Pinning a settled thread (even after its script was held in a shared worktree)
+-- clears both in-memory held state and persistent queued state.
+pub pin_clears_held_and_queued : (s : ScriptState)
+    → ((step s ev_pinned).queued ≡ false)
+      × ((step s ev_pinned).held ≡ false)
+      × ((step s ev_pinned).claim_active ≡ false)
+pin_clears_held_and_queued s = grind
+
+pub end_to_end_settle_hold_then_pin_clears :
+    let after = trace initial [ ev_settled, open_shell, authorize_and_finish true false true true true, ev_pinned ] in
+    (after.queued ≡ false) × (after.held ≡ false) × (after.shell_open ≡ false) × (after.ran_teardown ≡ false)
+end_to_end_settle_hold_then_pin_clears = (refl, refl, refl, refl)
+
+-- 2. Issue #2119 class: Unsettling or deleting a thread also clears held and queued state.
+pub unsettle_and_delete_clear_state : (s : ScriptState)
+    → ((step s ev_unsettled).queued ≡ false)
+      × ((step s ev_unsettled).held ≡ false)
+      × ((step s ev_deleted).queued ≡ false)
+      × ((step s ev_deleted).held ≡ false)
+unsettle_and_delete_clear_state s = grind
+
+-- 3. Issue #2120: Rejecting a settle command (for any reason) or failing before write NEVER leaves
+-- an opened settle shell running.
+pub rejected_or_failed_write_closes_shell : (s : ScriptState) (read_ok parent_in_wt other_active write_ok exit_zero : Bool)
+    → (step s (authorize_and_finish read_ok parent_in_wt other_active write_ok exit_zero)).ran_teardown ≡ false
+    → (step s (authorize_and_finish read_ok parent_in_wt other_active write_ok exit_zero)).shell_open ≡ false
+rejected_or_failed_write_closes_shell s read_ok parent_in_wt other_active write_ok exit_zero no_run = grind
+
+pub fail_before_check_closes_shell : (s : ScriptState)
+    → (step s fail_before_check).shell_open ≡ false
+fail_before_check_closes_shell s = grind
+
+-- 4. Issue #2121: A failed database or projection read during authorization on a live queued claim
+-- clears the queue, clears the held flag, closes the shell, and never runs teardown.
+pub failed_read_never_strands_queue_or_shell : (s : ScriptState) (parent_in_wt other_active write_ok exit_zero : Bool)
+    → s.claim_active ≡ true → s.queued ≡ true
+    → let after = step s (authorize_and_finish false parent_in_wt other_active write_ok exit_zero) in
+      (after.queued ≡ false) × (after.held ≡ false) × (after.shell_open ≡ false) × (after.ran_teardown ≡ false)
+failed_read_never_strands_queue_or_shell s parent_in_wt other_active write_ok exit_zero claimed queued = grind
+
+pub end_to_end_settle_then_failed_read_clears : (parent_in_wt other_active write_ok exit_zero : Bool)
+    → let after = trace initial [ ev_settled, open_shell, authorize_and_finish false parent_in_wt other_active write_ok exit_zero ] in
+      (after.queued ≡ false) × (after.held ≡ false) × (after.shell_open ≡ false) × (after.ran_teardown ≡ false)
+end_to_end_settle_then_failed_read_clears parent_in_wt other_active write_ok exit_zero = grind
+
+-- 5. Issue #2121 class: Failing before `canWriteCommand` runs (with an unheld active claim) also
+-- dequeues the pending script and closes the shell so worktree cleanup is never blocked.
+pub fail_before_check_never_strands_queue : (s : ScriptState)
+    → s.claim_active ≡ true → s.held ≡ false
+    → let after = step s fail_before_check in
+      (after.queued ≡ false) × (after.shell_open ≡ false)
+fail_before_check_never_strands_queue s claimed not_held = grind
+
+-- 6. Issue #2124: Whenever another active thread is in the atomic worktree snapshot, teardown NEVER
+-- runs and the settle shell closes cleanly.
+pub active_worktree_never_tears_down : (s : ScriptState) (read_ok parent_in_wt write_ok exit_zero : Bool)
+    → let after = step s (authorize_and_finish read_ok parent_in_wt true write_ok exit_zero) in
+      (after.ran_teardown ≡ false) × (after.shell_open ≡ false)
+active_worktree_never_tears_down s read_ok parent_in_wt write_ok exit_zero = grind
+
+-- 7. After `authorize_and_finish` with an active claim, the script remains queued ONLY if it is
+-- explicitly held in `heldSettleScripts` (never stranded queued-but-unheld).
+pub post_authorize_queued_implies_held : (s : ScriptState) (read_ok parent_in_wt other_active write_ok exit_zero : Bool)
+    → s.claim_active ≡ true
+    → let after = step s (authorize_and_finish read_ok parent_in_wt other_active write_ok exit_zero) in
+      after.queued ≡ true → after.held ≡ true
+post_authorize_queued_implies_held s read_ok parent_in_wt other_active write_ok exit_zero claimed still_queued = grind
+
+-- 8. Concurrent retry arriving before a held `commandWritten(false)` releases the primary claim is
+-- never lost: it schedules a retry of the primary while keeping it queued and held.
+pub held_retry_race_never_lost :
+    let after = trace initial [ ev_settled, open_shell, retry_while_claimed, authorize_and_finish true false true true true ] in
+    (after.queued ≡ true) × (after.held ≡ true) × (after.scheduled_retry ≡ true) × (after.shell_open ≡ false)
+held_retry_race_never_lost = (refl, refl, refl, refl)
+
+-- 9. Reopening via pin while a shell is waiting for prompt blocks teardown, closes the shell,
+-- and leaves neither queued nor held state behind.
+pub pin_during_shell_startup_blocks_and_closes :
+    let after = trace initial [ ev_settled, open_shell, ev_pinned, authorize_and_finish true false false true true ] in
+    (after.ran_teardown ≡ false) × (after.shell_open ≡ false) × (after.queued ≡ false) × (after.held ≡ false)
+pin_during_shell_startup_blocks_and_closes = (refl, refl, refl, refl)
+
+-- 10. Moving worktree while a shell is waiting for prompt blocks teardown, closes the shell,
+-- and leaves no queued row behind.
+pub move_during_shell_startup_blocks_and_closes :
+    let after = trace initial [ ev_settled, open_shell, ev_moved, authorize_and_finish true false false true true ] in
+    (after.ran_teardown ≡ false) × (after.shell_open ≡ false) × (after.queued ≡ false)
+move_during_shell_startup_blocks_and_closes = (refl, refl, refl)

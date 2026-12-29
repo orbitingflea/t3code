@@ -1,4 +1,5 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import { decidePendingRow, type PendingRowEvent } from "@t3tools/settle-script";
 import {
   type PlanId,
   GuestShareId,
@@ -3650,37 +3651,61 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payloadJson = yield* encodeThreadPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               const settledAt = nullableStringField(payload, "settledAt");
-              if (
-                event.type === "thread.settled" &&
-                event.payload.settledOverride === "settled" &&
-                event.payload.worktreePath !== null &&
-                settledAt !== null
-              ) {
-                // Queued with the settlement so a stop before its event is handled still runs the
-                // settle script on restart. A re-emitted settlement keeps its settledAt and is skipped.
-                writes.push(sql`
-                  INSERT INTO pending_settle_scripts (thread_id, settled_at)
-                  SELECT ${event.threadId}, ${settledAt}
-                  WHERE NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_threads
-                    WHERE thread_id = ${event.threadId}
-                      AND json_extract(payload_json, '$.settledAt') = ${settledAt}
-                  )
-                  ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
-                `);
-              }
-              if (event.type === "thread.metadata-updated") {
-                // A queued settle script tears down the worktree it was settled in. Dropped with
-                // the move, so neither a restart nor a held retry runs it in the new folder.
-                writes.push(sql`
-                  DELETE FROM pending_settle_scripts
-                  WHERE thread_id = ${event.threadId}
-                    AND EXISTS (
+              const pendingRowEvent: PendingRowEvent | null =
+                event.type === "thread.settled"
+                  ? "settled"
+                  : event.type === "thread.unsettled"
+                    ? "unsettled"
+                    : event.type === "thread.pinned"
+                      ? "pinned"
+                      : event.type === "thread.deleted"
+                        ? "deleted"
+                        : event.type === "thread.metadata-updated"
+                          ? "metadata-updated"
+                          : null;
+              if (pendingRowEvent !== null) {
+                const baseInput = {
+                  event: pendingRowEvent,
+                  isSettled: event.payload.settledOverride === "settled",
+                  hasWorktree: event.payload.worktreePath !== null,
+                  hasSettledAt: settledAt !== null,
+                  isDeleted: event.payload.deletedAt !== null,
+                };
+                const sameWorktreeAction = decidePendingRow({
+                  ...baseInput,
+                  worktreeChanged: false,
+                });
+                const movedWorktreeAction =
+                  pendingRowEvent === "metadata-updated"
+                    ? decidePendingRow({ ...baseInput, worktreeChanged: true })
+                    : sameWorktreeAction;
+                if (sameWorktreeAction === "enqueue-if-new-settlement" && settledAt !== null) {
+                  writes.push(sql`
+                    INSERT INTO pending_settle_scripts (thread_id, settled_at)
+                    SELECT ${event.threadId}, ${settledAt}
+                    WHERE NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_threads
                       WHERE thread_id = ${event.threadId}
-                        AND json_extract(payload_json, '$.worktreePath') IS NOT ${event.payload.worktreePath}
+                        AND json_extract(payload_json, '$.settledAt') = ${settledAt}
                     )
-                `);
+                    ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
+                  `);
+                } else if (sameWorktreeAction === "delete") {
+                  writes.push(sql`
+                    DELETE FROM pending_settle_scripts
+                    WHERE thread_id = ${event.threadId}
+                  `);
+                } else if (movedWorktreeAction === "delete") {
+                  writes.push(sql`
+                    DELETE FROM pending_settle_scripts
+                    WHERE thread_id = ${event.threadId}
+                      AND EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_threads
+                        WHERE thread_id = ${event.threadId}
+                          AND json_extract(payload_json, '$.worktreePath') IS NOT ${event.payload.worktreePath}
+                      )
+                  `);
+                }
               }
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_threads (

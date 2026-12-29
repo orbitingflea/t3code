@@ -7,6 +7,7 @@ on:
       - scripts/rattle/**
       - packages/extension-state/**
       - packages/message-line/**
+      - packages/settle-script/**
       - packages/transcript-order/**
       - packages/tree-chat-graph/**
       - packages/voice-delivery/**
@@ -18,6 +19,7 @@ on:
       - scripts/rattle/**
       - packages/extension-state/**
       - packages/message-line/**
+      - packages/settle-script/**
       - packages/transcript-order/**
       - packages/tree-chat-graph/**
       - packages/voice-delivery/**
@@ -40,6 +42,8 @@ jobs:
             module: extensionStateWasm
           - package: message-line
             module: lineWasm
+          - package: settle-script
+            module: settleScriptWasm
           - package: transcript-order
             module: transcriptWasm
           - package: tree-chat-graph
@@ -96,7 +100,7 @@ jobs:
           run-install: false
 
       - name: Install
-        run: vp install --filter=@t3tools/shared --filter=@t3tools/extension-state... --filter=@t3tools/message-line... --filter=@t3tools/transcript-order... --filter=@t3tools/tree-chat-graph... --filter=@t3tools/voice-delivery...
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/extension-state... --filter=@t3tools/message-line... --filter=@t3tools/settle-script... --filter=@t3tools/transcript-order... --filter=@t3tools/tree-chat-graph... --filter=@t3tools/voice-delivery...
 
       - name: Test
-        run: vp run --filter "@t3tools/extension-state" --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" --filter "@t3tools/tree-chat-graph" --filter "@t3tools/voice-delivery" test
+        run: vp run --filter "@t3tools/extension-state" --filter "@t3tools/message-line" --filter "@t3tools/settle-script" --filter "@t3tools/transcript-order" --filter "@t3tools/tree-chat-graph" --filter "@t3tools/voice-delivery" test
