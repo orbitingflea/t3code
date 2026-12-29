@@ -1,0 +1,203 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.graph.crate.given use
+    all_parents_marked-given,
+    build_surviving_raw_edges-given,
+    build_surviving_vis_edges-given,
+    cascade_step-given,
+    collect_exclusive_subtree-given,
+    compute_deleted-given,
+    exclusive_step-given,
+    has_any_parent-given,
+    has_usize-given,
+    reachable_from-given,
+    relax_once-given,
+    resolve_restored_root-given,
+    surviving_consolidator-given,
+    top_visible_of-given,
+    validate_edit_options-given,
+    vec_false-given
+from Rattle.graph.specs use
+    AllReachable, EdgeClosed, HasEdge, Path, all_parents_marked as spec_all_parents_marked, count_true, has,
+    has_any_parent as spec_has_any_parent, has_edge, surviving_raw, surviving_vis
+from Rattle.graph.types use Edge
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌, ◌||◌
+from native.List use get_elem?
+
+abbrev pub vec_false {𝓁} : vec_false-given {𝓁, _}
+vec_false = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+      × (length now.out ≡ now.i)
+      × (count_true now.out ≡ 0)
+      × ((j : ℕ) → j < now.i → get_elem? now.out j ≡ Some false);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub has_usize {𝓁} : has_usize-given {𝓁, _}
+has_usize = record {
+  loop-other = λ now. has now.x now.other-iterator ≡ has now.x now.items.now;
+}
+
+abbrev pub surviving_consolidator {𝓁} : surviving_consolidator-given {𝓁, _}
+surviving_consolidator = record {
+  loop-step = λ now. now.step ≤ now.n;
+  loop-step-measure = λ now. now.n - now.step;
+}
+
+abbrev pub resolve_restored_root {𝓁} : resolve_restored_root-given {𝓁, _}
+resolve_restored_root = record {
+  loop-step = λ now. now.step ≤ now.n;
+  loop-step-measure = λ now. now.n - now.step;
+}
+
+abbrev pub top_visible_of {𝓁} : top_visible_of-given {𝓁, _}
+top_visible_of = record {
+  loop-step = λ now.
+    (now.step ≤ now.n)
+      × (now.cur < now.n)
+      × (length now.seen ≡ now.n);
+  loop-step-measure = λ now. now.n - now.step;
+}
+
+abbrev pub build_surviving_raw_edges {𝓁} : build_surviving_raw_edges-given {𝓁, _}
+build_surviving_raw_edges = record {
+  loop-e = λ now.
+    now.out ++ surviving_raw now.n now.deleted.now now.e-iterator
+      ≡ surviving_raw now.n now.deleted.now now.edges.now;
+}
+
+abbrev pub build_surviving_vis_edges {𝓁} : build_surviving_vis_edges-given {𝓁, _}
+build_surviving_vis_edges = record {
+  loop-e = λ now.
+    now.out ++ surviving_vis now.n now.deleted.now now.next_cons_by.now now.top_vis.now now.e-iterator
+      ≡ surviving_vis now.n now.deleted.now now.next_cons_by.now now.top_vis.now now.edges.now;
+}
+
+abbrev pub relax_once {𝓁} : relax_once-given {𝓁, _}
+relax_once = record {
+  loop-e = λ now.
+    (length now.reached.old ≡ now.n)
+      × ((u v : ℕ) → HasEdge now.n now.e-iterator u v → HasEdge now.n now.edges.now u v)
+      × ((v : ℕ) → get_elem? now.args.reached.old v ≡ Some true → get_elem? now.reached.old v ≡ Some true)
+      × ((now.changed ≡ true) → count_true now.args.reached.old + 1 ≤ count_true now.reached.old)
+      × ((now.changed ≡ false) → (now.reached.old ≡ now.args.reached.old))
+      × ((now.changed ≡ false) → (u v : ℕ) → get_elem? now.reached.old u ≡ Some true
+          → HasEdge now.n now.edges.now u v
+          → has_edge now.n now.e-iterator u v ≡ false
+          → get_elem? now.reached.old v ≡ Some true)
+      × ((start : ℕ) → AllReachable now.n now.edges.now start now.args.reached.old
+          → AllReachable now.n now.edges.now start now.reached.old);
+}
+
+abbrev pub reachable_from {𝓁} : reachable_from-given {𝓁, _}
+reachable_from = record {
+  loop-step = λ now.
+    (now.step ≤ now.n)
+      × (length now.reached ≡ now.n)
+      × (get_elem? now.reached now.start ≡ Some true)
+      × (now.step + 1 ≤ count_true now.reached)
+      × AllReachable now.n now.edges.now now.start now.reached;
+  loop-step-measure = λ now. now.n - now.step;
+}
+
+abbrev pub has_any_parent {𝓁} : has_any_parent-given {𝓁, _}
+has_any_parent = record {
+  loop-e = λ now. spec_has_any_parent now.n now.e-iterator now.child ≡ spec_has_any_parent now.n now.edges.now now.child;
+}
+
+abbrev pub all_parents_marked {𝓁} : all_parents_marked-given {𝓁, _}
+all_parents_marked = record {
+  loop-e = λ now.
+    spec_all_parents_marked now.n now.e-iterator now.marks.now now.child
+      ≡ spec_all_parents_marked now.n now.edges.now now.marks.now now.child;
+}
+
+abbrev pub cascade_step {𝓁} : cascade_step-given {𝓁, _}
+cascade_step = record {
+  loop-u = λ now.
+    (now.u ≤ now.n)
+      × (length now.deleted.old ≡ now.n)
+      × ((v : ℕ) → get_elem? now.args.deleted.old v ≡ Some true → get_elem? now.deleted.old v ≡ Some true)
+      × ((now.changed ≡ true) → count_true now.args.deleted.old + 1 ≤ count_true now.deleted.old)
+      × ((now.changed ≡ false) → (now.deleted.old ≡ now.args.deleted.old))
+      × ((now.changed ≡ false) → (x c : ℕ) → x < now.u → x < length now.consolidated_by.now → c < now.n
+          → get_elem? now.consolidated_by.now x ≡ Some (Some c)
+          → get_elem? now.deleted.old c ≡ Some true
+          → get_elem? now.deleted.old x ≡ Some true)
+      × ((now.changed ≡ false) → (x : ℕ) → x < now.u
+          → spec_has_any_parent now.n now.edges.now x ≡ true
+          → spec_all_parents_marked now.n now.edges.now now.deleted.old x ≡ true
+          → get_elem? now.deleted.old x ≡ Some true)
+      × ((x : ℕ) → x < now.n
+          → get_elem? now.args.deleted.old x ≡ Some false
+          → ((c : ℕ) → x < length now.consolidated_by.now → get_elem? now.consolidated_by.now x ≡ Some (Some c)
+              → c < now.n → get_elem? now.deleted.old c ≡ Some false)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p x × (get_elem? now.deleted.old p ≡ Some false))
+          → get_elem? now.deleted.old x ≡ Some false);
+  loop-u-measure = λ now. now.n - now.u;
+}
+
+abbrev pub compute_deleted {𝓁} : compute_deleted-given {𝓁, _}
+compute_deleted = record {
+  loop-t = λ now.
+    (length now.deleted ≡ now.n)
+      × ((x : ℕ) → has x now.t-iterator ≡ true → has x now.targets.now ≡ true)
+      × ((u : ℕ) → u < now.n → get_elem? now.deleted u ≡ Some true → has u now.targets.now ≡ true)
+      × ((u : ℕ) → u < now.n → has u now.targets.now ≡ true → has u now.t-iterator ≡ false → get_elem? now.deleted u ≡ Some true)
+      × ((u : ℕ) → u < now.n → has u now.targets.now ≡ false → get_elem? now.deleted u ≡ Some false);
+  loop-step = λ now.
+    (now.step ≤ now.n)
+      × (length now.deleted ≡ now.n)
+      × (now.step + 1 ≤ count_true now.deleted)
+      × ((t : ℕ) → t < now.n → has t now.targets.now ≡ true → get_elem? now.deleted t ≡ Some true)
+      × ((u : ℕ) → u < now.n
+          → has u now.targets.now ≡ false
+          → ((c : ℕ) → u < length now.consolidated_by.now → get_elem? now.consolidated_by.now u ≡ Some (Some c)
+              → c < now.n → get_elem? now.deleted c ≡ Some false)
+          → ((p : ℕ) × HasEdge now.n now.edges.now p u × (get_elem? now.deleted p ≡ Some false))
+          → get_elem? now.deleted u ≡ Some false);
+  loop-step-measure = λ now. now.n - now.step;
+}
+
+abbrev pub exclusive_step {𝓁} : exclusive_step-given {𝓁, _}
+exclusive_step = record {
+  loop-u = λ now.
+    (now.u ≤ now.n)
+      × (length now.included.old ≡ now.n)
+      × ((v : ℕ) → get_elem? now.args.included.old v ≡ Some true → get_elem? now.included.old v ≡ Some true)
+      × ((now.changed ≡ true) → count_true now.args.included.old + 1 ≤ count_true now.included.old)
+      × ((now.changed ≡ false) → (now.included.old ≡ now.args.included.old))
+      × (((v : ℕ) → get_elem? now.args.included.old v ≡ Some true → get_elem? now.visible.now v ≡ Some true)
+          → (v : ℕ) → get_elem? now.included.old v ≡ Some true → get_elem? now.visible.now v ≡ Some true)
+      × ((x : ℕ) → x < now.n
+          → get_elem? now.args.included.old x ≡ Some false
+          → ((p : ℕ) × HasEdge now.n now.vis_edges.now p x × (get_elem? now.included.old p ≡ Some false))
+          → get_elem? now.included.old x ≡ Some false);
+  loop-u-measure = λ now. now.n - now.u;
+}
+
+abbrev pub collect_exclusive_subtree {𝓁} : collect_exclusive_subtree-given {𝓁, _}
+collect_exclusive_subtree = record {
+  loop-step = λ now.
+    (now.step ≤ now.n)
+      × (length now.included ≡ now.n)
+      × ((v : ℕ) → get_elem? now.included v ≡ Some true → get_elem? now.visible.now v ≡ Some true);
+  loop-step-measure = λ now. now.n - now.step;
+  loop-u = λ now.
+    (now.u ≤ now.n)
+      × (get_elem? now.out 0 ≡ Some now.root)
+      × ((v : ℕ) → has v now.out ≡ true → (v < now.n) × (get_elem? now.visible.now v ≡ Some true));
+  loop-u-measure = λ now. now.n - now.u;
+}
+
+abbrev pub validate_edit_options {𝓁} : validate_edit_options-given {𝓁, _}
+validate_edit_options = record {
+  loop-p = λ _. ⊤;
+  loop-p-2 = λ _. ⊤;
+  loop-p-3 = λ _. ⊤;
+}

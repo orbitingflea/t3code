@@ -1,0 +1,75 @@
+-- Monotonicity and visibility proofs for Tree Chat sequence floors.
+from Rattle.seq.specs use MaxU64, can_advance, card_effective_seq, is_after_seq, sequence_floor
+from RattleGenerated.Prelude use Bool, List, [], false, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+
+-- 1. The sequence floor is never below the stored row or the highest card sequence.
+pub floor_covers_both : (stored card_max : ℕ)
+    → (stored ≤ sequence_floor stored card_max) × (card_max ≤ sequence_floor stored card_max)
+floor_covers_both stored card_max = grind
+
+-- 2. Even when an existing sequence row lags behind a card's seq or updated_seq, the next
+-- sequence is strictly above both the stored row and the highest card sequence (issue #2261).
+pub stale_row_cannot_reuse : (stored card_max : ℕ)
+    → stored < card_max → card_max < MaxU64
+    → (can_advance stored card_max ≡ true)
+      × (stored < sequence_floor stored card_max + 1)
+      × (card_max < sequence_floor stored card_max + 1)
+stale_row_cannot_reuse stored card_max behind under_max = grind
+
+-- 3. A newly inserted card written at the advanced sequence is always returned to clients
+-- polling after the prior floor (even when the prior stored row was stale).
+pub insert_visible_after_floor : (stored card_max : ℕ)
+    → sequence_floor stored card_max < MaxU64
+    → is_after_seq (sequence_floor stored card_max + 1) false 0 (sequence_floor stored card_max) ≡ true
+insert_visible_after_floor stored card_max under_max = grind
+
+-- 4. Updating any existing card at `seq ≤ prior_floor` with `updated_seq = prior_floor + 1`
+-- raises its effective sequence to `prior_floor + 1` and makes it visible after `prior_floor`.
+pub update_visible_after_floor : (stored card_max seq : ℕ)
+    → seq ≤ sequence_floor stored card_max
+    → sequence_floor stored card_max < MaxU64
+    → (card_effective_seq seq true (sequence_floor stored card_max + 1) ≡ sequence_floor stored card_max + 1)
+      × (is_after_seq seq true (sequence_floor stored card_max + 1) (sequence_floor stored card_max) ≡ true)
+update_visible_after_floor stored card_max seq existing under_max = grind
+
+-- 5. Advancing and merging the stored sequence before deleting rows (even when deleting every
+-- card leaves `post_card_max = 0`) strictly raises the thread sequence floor.
+pub delete_advances_floor_even_when_empty : (stored card_max post_card_max : ℕ)
+    → post_card_max ≤ card_max
+    → sequence_floor stored card_max < MaxU64
+    → sequence_floor stored card_max + 1
+      ≤ sequence_floor (sequence_floor stored (sequence_floor stored card_max + 1)) post_card_max
+delete_advances_floor_even_when_empty stored card_max post_card_max shrunk under_max = grind
+
+-- 6. Across any history of inserts, updates, and deletions (including deleting the newest or all
+-- cards), the effective sequence floor never decreases and every write moves strictly forward.
+pub record SeqState : Type 0 where
+  pub stored : ℕ
+  pub card_max : ℕ
+
+pub data SeqOp : Type 0 where
+  write_card : SeqOp
+  delete_cards : ℕ → SeqOp
+
+abbrev pub step_seq : SeqState → SeqOp → SeqState
+step_seq s write_card =
+  let next = sequence_floor s.stored s.card_max + 1 in
+  record { stored = sequence_floor s.stored next; card_max = next }
+step_seq s (delete_cards remaining_max) =
+  let next = sequence_floor s.stored s.card_max + 1 in
+  record { stored = sequence_floor s.stored next; card_max = remaining_max }
+
+abbrev pub run_seq : SeqState → List SeqOp → SeqState
+run_seq s [] = s
+run_seq s (op ∷ ops) = run_seq (step_seq s op) ops
+
+pub step_strictly_monotone : (s : SeqState) (op : SeqOp)
+    → sequence_floor s.stored s.card_max < sequence_floor (step_seq s op).stored (step_seq s op).card_max
+step_strictly_monotone s write_card = grind
+step_strictly_monotone s (delete_cards _) = grind
+
+pub trace_monotone : (s : SeqState) (ops : List SeqOp)
+    → sequence_floor s.stored s.card_max ≤ sequence_floor (run_seq s ops).stored (run_seq s ops).card_max
+trace_monotone s [] = omega
+trace_monotone s (op ∷ ops) =
+  omega (step_strictly_monotone s op, trace_monotone (step_seq s op) ops)

@@ -1,0 +1,225 @@
+-- Formal graph, DAG-preservation, and Tree Chat issue #2262 / #2263 / expand proofs.
+from Prim.Native.Nat use suc, zero
+from Rattle.graph.specs use
+    Acyclic, EdgeClosed, HasEdge, NonEmptyPath, Path, all_parents_marked, count_true, expand_edited_from, has, has_edge,
+    here, is_false_at, is_true_at, is_visible_at, more, one, step, surviving_raw, surviving_vis, vis_parent_of
+from Rattle.graph.types use Edge
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌,
+    ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use get_elem?, set
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Count of true entries is bounded by list length.
+pub count_true_le_len : (xs : List Bool) → count_true xs ≤ length xs
+count_true_le_len [] = omega
+count_true_le_len (b ∷ xs) = grind (count_true_le_len xs)
+
+-- Pushing false does not change count_true.
+pub count_true_push_false : (xs : List Bool) → count_true (xs ++ [ false ]) ≡ count_true xs
+count_true_push_false [] = refl
+count_true_push_false (b ∷ xs) = grind (count_true_push_false xs)
+
+-- Setting a false slot to true strictly increases count_true by 1.
+pub count_true_set_true : (xs : List Bool) (i : ℕ) → get_elem? xs i ≡ Some false
+    → count_true (set xs i true) ≡ count_true xs + 1
+count_true_set_true [] _ found = absurd (grind_qf only (found))
+count_true_set_true (false ∷ xs) zero _ = omega
+count_true_set_true (true ∷ xs) zero found = absurd (grind_qf only (found))
+count_true_set_true (b ∷ xs) (suc i) found = grind (count_true_set_true xs i found)
+
+-- Any element in `xs ++ [ y ]` is either in `xs` or equal to `y`.
+pub has_append_one : (x y : ℕ) (xs : List ℕ) → has x (xs ++ [ y ]) ≡ (has x xs || eqb y x)
+has_append_one x y [] = grind
+has_append_one x y (z ∷ xs) = grind (has_append_one x y xs)
+
+-- Path concatenation.
+pub path_trans : {n : ℕ} {edges : List Edge} {a b c : ℕ}
+    → Path n edges a b → Path n edges b c → Path n edges a c
+path_trans p (here _ _ _ _) = p
+path_trans p (step n edges b u c q e) = step n edges _ u c (path_trans p q) e
+
+pub path_source_lt : {n : ℕ} {edges : List Edge} {a b : ℕ} → Path n edges a b → a < n
+path_source_lt (here _ _ _ lt) = lt
+path_source_lt (step _ _ _ _ _ p _) = path_source_lt p
+
+pub has_edge_bounds : (n : ℕ) (edges : List Edge) (u v : ℕ) → HasEdge n edges u v → (u < n) × (v < n)
+has_edge_bounds n [] u v h = absurd (grind_qf only (h))
+has_edge_bounds n (e ∷ rest) u v h =
+  let cases : (ltb e.from n && ltb e.to n && eqb e.from u && eqb e.to v) ≡ true ⊎ (ltb e.from n && ltb e.to n && eqb e.from u && eqb e.to v) ≡ false = grind in
+  elim cases [
+    inl ok ↦ grind only (ok)
+  | inr nope ↦ has_edge_bounds n rest u v (grind only (h, nope))
+  ]
+
+pub path_target_lt : {n : ℕ} {edges : List Edge} {a b : ℕ} → Path n edges a b → b < n
+path_target_lt (here _ _ _ lt) = lt
+path_target_lt (step n edges _ u b _ e) = (has_edge_bounds n edges u b e).1
+
+-- Closed reachability set contains every vertex reachable by any finite path.
+pub closed_complete : (n : ℕ) (edges : List Edge) (start : ℕ) (reached : List Bool)
+    → get_elem? reached start ≡ Some true
+    → EdgeClosed n edges reached
+    → (v : ℕ) → Path n edges start v → get_elem? reached v ≡ Some true
+closed_complete n edges start reached has_start closed _ (here _ _ _ _) = has_start
+closed_complete n edges start reached has_start closed v (step _ _ _ u _ p e) =
+  closed u v (closed_complete n edges start reached has_start closed u p) e
+
+-- Extending edges by one edge preserves has_edge.
+pub has_edge_append_one : (n : ℕ) (edges : List Edge) (e : Edge) (u v : ℕ)
+    → has_edge n (edges ++ [ e ]) u v
+      ≡ (has_edge n edges u v || (ltb e.from n && ltb e.to n && eqb e.from u && eqb e.to v))
+has_edge_append_one n [] e u v = grind
+has_edge_append_one n (x ∷ rest) e u v = grind (has_edge_append_one n rest e u v)
+
+pub non_empty_to_path : {n : ℕ} {edges : List Edge} {a b : ℕ} → NonEmptyPath n edges a b → Path n edges a b
+non_empty_to_path (one n edges a b a_lt edge) = step n edges a a b (here n edges a a_lt) edge
+non_empty_to_path (more n edges a m b r edge) = step n edges a m b (non_empty_to_path r) edge
+
+-- Decompose a non-empty path in `edges ++ [ new_e ]`: either it never uses `new_e` (so it is a
+-- non-empty path in `edges`), or it reaches `new_e.from` in `edges` and continues from `new_e.to`
+-- to `y` in `edges`.
+pub decompose_with_new_edge : (n : ℕ) (edges es : List Edge) (p c : ℕ) → p < n → c < n
+    → (x y : ℕ) → NonEmptyPath n es x y
+    → es ≡ edges ++ [ record { from = p; to = c } ]
+    → NonEmptyPath n edges x y ⊎ (Path n edges x p × Path n edges c y)
+decompose_with_new_edge n edges _ p c p_lt c_lt x y (one _ _ _ _ x_lt e) eq_es =
+  let eq_h : has_edge n (edges ++ [ record { from = p; to = c } ]) x y ≡ true =
+    subst (λ l. has_edge n l x y ≡ true) eq_es e in
+  let split : (has_edge n edges x y ≡ true) ⊎ (has_edge n edges x y ≡ false) = grind in
+  elim split [
+    inl old ↦ inl (one n edges x y x_lt old)
+  | inr not_old ↦
+      let is_new : (x ≡ p) × (y ≡ c) = grind (has_edge_append_one n edges (record { from = p; to = c }) x y, eq_h, not_old) in
+      inr (subst (λ a. Path n edges a p) (sym is_new.0) (here n edges p p_lt),
+           subst (λ b. Path n edges c b) (sym is_new.1) (here n edges c c_lt))
+  ]
+decompose_with_new_edge n edges _ p c p_lt c_lt x y (more _ _ _ u _ prev e) eq_es =
+  let rec = decompose_with_new_edge n edges _ p c p_lt c_lt x u prev eq_es in
+  let eq_h : has_edge n (edges ++ [ record { from = p; to = c } ]) u y ≡ true =
+    subst (λ l. has_edge n l u y ≡ true) eq_es e in
+  let split : (has_edge n edges u y ≡ true) ⊎ (has_edge n edges u y ≡ false) = grind in
+  elim rec [
+    inl old_prev ↦
+      elim split [
+        inl old_e ↦ inl (more n edges x u y old_prev old_e)
+      | inr not_old ↦
+          let is_new : (u ≡ p) × (y ≡ c) = grind (has_edge_append_one n edges (record { from = p; to = c }) u y, eq_h, not_old) in
+          let old_prev_to_p : NonEmptyPath n edges x p = subst (NonEmptyPath n edges x) is_new.0 old_prev in
+          inr (non_empty_to_path old_prev_to_p, subst (λ b. Path n edges c b) (sym is_new.1) (here n edges c c_lt))
+      ]
+  | inr crossed ↦
+      elim split [
+        inl old_e ↦ inr (crossed.0, step n edges c u y crossed.1 old_e)
+      | inr not_old ↦
+          let is_new : (u ≡ p) × (y ≡ c) = grind (has_edge_append_one n edges (record { from = p; to = c }) u y, eq_h, not_old) in
+          inr (crossed.0, subst (λ b. Path n edges c b) (sym is_new.1) (here n edges c c_lt))
+      ]
+  ]
+
+-- CORE DAG PRESERVATION THEOREM:
+-- Adding `Edge { from = p, to = c }` to an acyclic graph keeps it acyclic whenever there is no
+-- directed path from `c` to `p`.
+pub add_edge_preserves_acyclic : (n : ℕ) (edges : List Edge) (p c : ℕ)
+    → Acyclic n edges
+    → p < n → c < n
+    → ¬ (Path n edges c p)
+    → Acyclic n (edges ++ [ record { from = p; to = c } ])
+add_edge_preserves_acyclic n edges p c acyclic p_lt c_lt no_path u cycle =
+  elim (decompose_with_new_edge n edges (edges ++ [ record { from = p; to = c } ]) p c p_lt c_lt u u cycle refl) [
+    inl old_cycle ↦ acyclic u old_cycle
+  | inr split ↦ no_path (path_trans split.1 split.0)
+  ]
+
+-- ISSUE #2262 THEOREM:
+-- `surviving_raw` never retains any edge whose source or target is deleted.
+pub deleted_endpoint_absent_from_surviving_raw : (n : ℕ) (deleted : List Bool) (edges : List Edge) (u v : ℕ)
+    → (is_false_at deleted u ≡ false) ⊎ (is_false_at deleted v ≡ false)
+    → has_edge n (surviving_raw n deleted edges) u v ≡ false
+deleted_endpoint_absent_from_surviving_raw n deleted [] u v _ = refl
+deleted_endpoint_absent_from_surviving_raw n deleted (e ∷ rest) u v dead =
+  let ih = deleted_endpoint_absent_from_surviving_raw n deleted rest u v dead in
+  elim dead [
+    inl dead_u ↦ grind only (ih, dead_u)
+  | inr dead_v ↦ grind only (ih, dead_v)
+  ]
+
+pub keep_vis_tail : (n : ℕ) (opt : Option Edge) (xs : List Edge) (t a : ℕ)
+    → HasEdge n xs t a
+    → HasEdge n (elim opt [ None ↦ xs | Some ve ↦ ve ∷ xs ]) t a
+keep_vis_tail _ None _ _ _ ih = ih
+keep_vis_tail _ (Some ve) _ _ _ ih = grind only (ih)
+
+-- ISSUE #2263 THEOREM:
+-- If surviving visible node `a` has surviving parent `p` whose visible summary is `t` (`t ≢ a`),
+-- then `surviving_vis` contains the visible edge `t → a`.
+pub hidden_parent_projects_to_visible_edge : (n : ℕ) (deleted : List Bool) (next_cons_by : List (Option ℕ))
+    (top_vis : List ℕ) (edges : List Edge) (p a t : ℕ)
+    → HasEdge n edges p a
+    → is_false_at deleted p ≡ true
+    → is_false_at deleted a ≡ true
+    → is_visible_at next_cons_by a ≡ true
+    → get_elem? top_vis p ≡ Some t
+    → t < n → t ≢ a
+    → is_visible_at next_cons_by t ≡ true
+    → HasEdge n (surviving_vis n deleted next_cons_by top_vis edges) t a
+hidden_parent_projects_to_visible_edge n deleted next_cons_by top_vis [] p a t has_pa _ _ _ _ _ _ _ =
+  absurd (grind_qf only (has_pa))
+hidden_parent_projects_to_visible_edge n deleted next_cons_by top_vis (e ∷ rest) p a t has_pa dp da va tv t_lt ne vt =
+  let hit : (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to a) ≡ true
+            ⊎ (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to a) ≡ false = grind in
+  elim hit [
+    inl ok ↦
+      let eq_f : e.from ≡ p = grind only (ok) in
+      let eq_t : e.to ≡ a = grind only (ok) in
+      let p_lt : p < n = grind only (ok) in
+      let a_lt : a < n = grind only (ok) in
+      let proj : vis_parent_of n deleted next_cons_by top_vis e ≡ Some (record { from = t; to = a }) =
+        grind only (eq_f, eq_t, p_lt, a_lt, dp, da, va, tv, t_lt, ne, vt) in
+      grind only (proj, t_lt, a_lt)
+  | inr nope ↦
+      let ih = hidden_parent_projects_to_visible_edge n deleted next_cons_by top_vis rest p a t
+        (grind only (has_pa, nope)) dp da va tv t_lt ne vt in
+      keep_vis_tail n (vis_parent_of n deleted next_cons_by top_vis e)
+        (surviving_vis n deleted next_cons_by top_vis rest) t a ih
+  ]
+
+-- Corollary for #2263: `t → a` in `surviving_vis` establishes a visible path from `t` to `a`,
+-- so `can_add_parent` cannot link `a → t` without creating a visible cycle.
+pub visible_edge_gives_path : (n : ℕ) (vis_edges : List Edge) (t a : ℕ)
+    → t < n → HasEdge n vis_edges t a → Path n vis_edges t a
+visible_edge_gives_path n vis_edges t a t_lt edge = step n vis_edges t t a (here n vis_edges t t_lt) edge
+
+-- Shared-merge helper: if `p` is an unmarked parent of `u`, then `all_parents_marked` is false.
+pub unmarked_parent_blocks_all_marked : (n : ℕ) (edges : List Edge) (marks : List Bool) (p u : ℕ)
+    → HasEdge n edges p u
+    → get_elem? marks p ≡ Some false
+    → all_parents_marked n edges marks u ≡ false
+unmarked_parent_blocks_all_marked n [] marks p u h _ = absurd (grind_qf only (h))
+unmarked_parent_blocks_all_marked n (e ∷ rest) marks p u h unmarked =
+  let hit : (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to u) ≡ true
+            ⊎ (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to u) ≡ false = grind in
+  elim hit [
+    inl ok ↦ grind only (ok, unmarked)
+  | inr nope ↦ grind (unmarked_parent_blocks_all_marked n rest marks p u (grind only (h, nope)) unmarked)
+  ]
+
+-- EXPAND EDITED_FROM THEOREMS:
+-- Expanding `target` never leaves a dangling reference to `target` (when `surviving_root ≢ Some target`)
+-- and never creates a self-reference `Some node`.
+pub expand_clears_target_ref : (edited_from : Option ℕ) (target : ℕ) (surviving_root : Option ℕ) (node : ℕ)
+    → surviving_root ≢ Some target
+    → expand_edited_from edited_from target surviving_root node ≢ Some target
+expand_clears_target_ref None _ _ _ _ = grind
+expand_clears_target_ref (Some e) target None node _ = grind
+expand_clears_target_ref (Some e) target (Some r) node ne = grind
+
+pub expand_no_self_ref : (target : ℕ) (surviving_root : Option ℕ) (node : ℕ)
+    → expand_edited_from (Some target) target surviving_root node ≢ Some node
+expand_no_self_ref target None node = grind
+expand_no_self_ref target (Some r) node = grind
+
+pub expand_remaps_sibling_to_root : (target r node : ℕ) → r ≢ node
+    → expand_edited_from (Some target) target (Some r) node ≡ Some r
+expand_remaps_sibling_to_root target r node ne = grind

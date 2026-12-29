@@ -8,6 +8,7 @@ on:
       - packages/extension-state/**
       - packages/message-line/**
       - packages/transcript-order/**
+      - packages/tree-chat-graph/**
       - packages/voice-delivery/**
   push:
     branches:
@@ -18,6 +19,7 @@ on:
       - packages/extension-state/**
       - packages/message-line/**
       - packages/transcript-order/**
+      - packages/tree-chat-graph/**
       - packages/voice-delivery/**
 
 permissions:
@@ -40,6 +42,8 @@ jobs:
             module: lineWasm
           - package: transcript-order
             module: transcriptWasm
+          - package: tree-chat-graph
+            module: graphWasm
           - package: voice-delivery
             module: voiceWasm
     runs-on: ubuntu-24.04
@@ -65,7 +69,7 @@ jobs:
       - name: Check that the committed module comes from the source
         run: |
           packages/${{ matrix.package }}/scripts/build.sh
-          git diff --exit-code --text -- packages/${{ matrix.package }}/src/${{ matrix.module }}.generated.ts
+          git diff --exit-code --text -- packages/${{ matrix.package }}/src/*.generated.ts
 
   run:
     name: Run on ${{ matrix.os }}
@@ -92,7 +96,7 @@ jobs:
           run-install: false
 
       - name: Install
-        run: vp install --filter=@t3tools/shared --filter=@t3tools/extension-state... --filter=@t3tools/message-line... --filter=@t3tools/transcript-order... --filter=@t3tools/voice-delivery...
+        run: vp install --filter=@t3tools/shared --filter=@t3tools/extension-state... --filter=@t3tools/message-line... --filter=@t3tools/transcript-order... --filter=@t3tools/tree-chat-graph... --filter=@t3tools/voice-delivery...
 
       - name: Test
-        run: vp run --filter "@t3tools/extension-state" --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" --filter "@t3tools/voice-delivery" test
+        run: vp run --filter "@t3tools/extension-state" --filter "@t3tools/message-line" --filter "@t3tools/transcript-order" --filter "@t3tools/tree-chat-graph" --filter "@t3tools/voice-delivery" test

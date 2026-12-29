@@ -360,4 +360,72 @@ describe("planTreeChatDeletion", () => {
       },
     });
   });
+
+  it("drops edges through deleted summaries and prevents visible cycles through hidden parents", () => {
+    // F replies to S1, S1 hides A, A replies to S2, S2 hides B and replies to F.
+    const chain = [
+      node("r", 1),
+      node("b", 2, ["r"], null, "s2"),
+      node("s2", 3, ["f"], null, null, ["b"]),
+      node("a", 4, ["s2"], null, "s1"),
+      node("s1", 5, [], null, null, ["a"]),
+      node("f", 6, ["s1"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s1"), id("s2")],
+        cascade: false,
+        nodes: chain,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s2"), id("s1")],
+        rewiredNodes: [
+          { id: id("a"), parents: [id("b")], editedFromId: null },
+          { id: id("f"), parents: [id("a")], editedFromId: null },
+        ],
+      },
+    });
+
+    // S hides A, A's parent P is hidden by T, and T replies to S.
+    const visibleCycle = [
+      node("root", 1),
+      node("p", 2, ["root"], null, "t"),
+      node("a", 3, ["p"], null, "s"),
+      node("s", 4, ["root"], null, null, ["a"]),
+      node("t", 5, ["s"], null, null, ["p"]),
+    ];
+    expect(
+      planTreeChatDeletion({
+        threadId,
+        targetIds: [id("s")],
+        cascade: false,
+        nodes: visibleCycle,
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        deletedIds: [id("s")],
+        rewiredNodes: [{ id: id("t"), parents: [id("root")], editedFromId: null }],
+      },
+    });
+
+    // Editing parents also blocks cycles created through hidden parents mapped to visible summaries.
+    expect(
+      resolveEditedParents({
+        threadId,
+        nodeId: id("t"),
+        existingParents: [id("root")],
+        nodes: [
+          node("root", 1),
+          node("p", 2, ["root"], null, "t"),
+          node("a", 3, ["p"]),
+          node("t", 4, ["root"], null, null, ["p"]),
+        ],
+        addParentIds: [id("a")],
+      }),
+    ).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  });
 });

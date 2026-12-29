@@ -1,0 +1,547 @@
+//! Answers one line on standard output for each line on standard input. Keeps no state itself.
+//!
+//! Commands:
+//! - `edit N NODE HAS_REPLACE HAS_ADD HAS_REMOVE REPLACE ADD REMOVE EXISTING EDGES CONS_BY`
+//! - `delete N CASCADE TARGETS PARENTS EDITED_FROM CONS_BY CONS_FROM`
+//! - `consolidate N ROOT PARENTS CONS_BY`
+//! - `expand N TARGET PARENTS EDITED_FROM CONS_BY CONS_FROM`
+//!
+//! Lists use `,` (and `-` for empty); lists of lists use `;` (and `-` when N=0); optional indices
+//! use `-` for None.
+#![dialect(Rust)]
+
+use graph::{
+    ConsolidateCheck, Edge, EditOptionCheck, ExpandCheck, build_surviving_raw_edges,
+    build_surviving_vis_edges, can_add_parent, collect_exclusive_subtree, compute_deleted,
+    has_usize, push_unique, resolve_expand_edited_from, resolve_restored_root,
+    surviving_consolidator, top_visible_of, try_add_parent, validate_consolidate,
+    validate_edit_options, validate_expand, vec_false,
+};
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+
+fn parse_usize(text: &str) -> Result<usize, String> {
+    text.parse::<usize>().map_err(|_| format!("not an index: {text}"))
+}
+
+fn parse_bool(text: &str) -> Result<bool, String> {
+    match text {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("not a bool: {text}")),
+    }
+}
+
+fn parse_opt(text: &str) -> Result<Option<usize>, String> {
+    if text == "-" { Ok(None) } else { Ok(Some(parse_usize(text)?)) }
+}
+
+fn parse_list(text: &str) -> Result<Vec<usize>, String> {
+    let mut out = Vec::new();
+    if text != "-" {
+        for part in text.split(',') {
+            out.push(parse_usize(part)?);
+        }
+    }
+    Ok(out)
+}
+
+fn parse_opt_list(text: &str, n: usize) -> Result<Vec<Option<usize>>, String> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for part in text.split(',') {
+        out.push(parse_opt(part)?);
+    }
+    if out.len() != n {
+        return Err(format!("expected {n} optional items, got {}", out.len()));
+    }
+    Ok(out)
+}
+
+fn parse_list_of_lists(text: &str, n: usize) -> Result<Vec<Vec<usize>>, String> {
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in text.split(';') {
+        out.push(parse_list(entry)?);
+    }
+    if out.len() != n {
+        return Err(format!("expected {n} lists, got {}", out.len()));
+    }
+    Ok(out)
+}
+
+fn parse_edges(text: &str) -> Result<Vec<Edge>, String> {
+    let mut out = Vec::new();
+    if text != "-" {
+        for part in text.split(',') {
+            let parts: Vec<&str> = part.split(':').collect();
+            let [from, to] = parts.as_slice() else {
+                return Err(format!("not an edge: {part}"));
+            };
+            out.push(Edge { from: parse_usize(from)?, to: parse_usize(to)? });
+        }
+    }
+    Ok(out)
+}
+
+fn show_list(items: &[usize]) -> String {
+    let mut text = String::new();
+    for &item in items {
+        if !text.is_empty() {
+            text.push(',');
+        }
+        text.push_str(&item.to_string());
+    }
+    if text.is_empty() {
+        text.push('-');
+    }
+    text
+}
+
+fn show_opt(item: Option<usize>) -> String {
+    match item {
+        Some(v) => v.to_string(),
+        None => String::from("-"),
+    }
+}
+
+fn dedup(items: &[usize]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &x in items {
+        push_unique(&mut out, x);
+    }
+    out
+}
+
+fn collect_valid_edges(n: usize, parents_per_node: &[Vec<usize>]) -> (Vec<Vec<usize>>, Vec<Edge>) {
+    let mut valid_parents = Vec::new();
+    let mut all_edges = Vec::new();
+    for (u, parents) in parents_per_node.iter().enumerate() {
+        let mut clean = Vec::new();
+        for &p in parents {
+            if p < n && p != u && push_unique(&mut clean, p) {
+                all_edges.push(Edge { from: p, to: u });
+            }
+        }
+        valid_parents.push(clean);
+    }
+    (valid_parents, all_edges)
+}
+
+fn expand_surviving_sources(
+    n: usize,
+    sources: &[usize],
+    cons_from: &[Vec<usize>],
+    deleted: &[bool],
+) -> Vec<usize> {
+    let mut result = Vec::new();
+    let mut visited_deleted = vec_false(n);
+    let mut stack = Vec::new();
+    let mut idx = sources.len();
+    while idx > 0 {
+        idx -= 1;
+        stack.push(sources[idx]);
+    }
+    while let Some(cur) = stack.pop() {
+        if cur >= n || !deleted[cur] {
+            push_unique(&mut result, cur);
+        } else if !visited_deleted[cur] {
+            visited_deleted[cur] = true;
+            let children = &cons_from[cur];
+            let mut j = children.len();
+            while j > 0 {
+                j -= 1;
+                stack.push(children[j]);
+            }
+        }
+    }
+    result
+}
+
+fn handle_edit(words: &[&str]) -> Result<String, String> {
+    let [
+        n_s,
+        node_s,
+        has_rep_s,
+        has_add_s,
+        has_rem_s,
+        rep_s,
+        add_s,
+        rem_s,
+        existing_s,
+        edges_s,
+        cons_by_s,
+    ] = words
+    else {
+        return Err(String::from("bad edit args"));
+    };
+    let n = parse_usize(n_s)?;
+    let node_id = parse_usize(node_s)?;
+    let has_replace = parse_bool(has_rep_s)?;
+    let has_add = parse_bool(has_add_s)?;
+    let has_remove = parse_bool(has_rem_s)?;
+    let replace_ids = dedup(&parse_list(rep_s)?);
+    let add_ids = dedup(&parse_list(add_s)?);
+    let remove_ids = dedup(&parse_list(rem_s)?);
+    let existing = parse_list(existing_s)?;
+    let edges = parse_edges(edges_s)?;
+    let cons_by = parse_opt_list(cons_by_s, n)?;
+
+    match validate_edit_options(
+        n,
+        node_id,
+        has_replace,
+        has_add,
+        has_remove,
+        &replace_ids,
+        &add_ids,
+        &remove_ids,
+    ) {
+        EditOptionCheck::ConflictReplaceAndDelta => return Ok(String::from("err conflict\n")),
+        EditOptionCheck::OverlapAddAndRemove(p) => return Ok(format!("err overlap {p}\n")),
+        EditOptionCheck::SelfLoop(p) => return Ok(format!("err self {p}\n")),
+        EditOptionCheck::MissingParent(p) => return Ok(format!("err missing {p}\n")),
+        EditOptionCheck::Valid => {}
+    }
+
+    let to_validate = if has_replace { &replace_ids } else { &add_ids };
+    if !to_validate.is_empty() {
+        let deleted = vec_false(n);
+        let mut top_vis = Vec::new();
+        for u in 0..n {
+            top_vis.push(top_visible_of(&cons_by, u));
+        }
+        let raw_edges = build_surviving_raw_edges(n, &deleted, &edges);
+        let vis_edges = build_surviving_vis_edges(n, &deleted, &cons_by, &top_vis, &edges);
+        for &p in to_validate {
+            if !can_add_parent(n, &raw_edges, &vis_edges, &cons_by, &top_vis, &deleted, p, node_id) {
+                return Ok(format!("err cycle {p}\n"));
+            }
+        }
+    }
+
+    if has_replace {
+        return Ok(format!("ok {}\n", show_list(&replace_ids)));
+    }
+    let mut out = Vec::new();
+    for &p in &existing {
+        if !has_usize(&remove_ids, p) {
+            out.push(p);
+        }
+    }
+    for &p in &add_ids {
+        push_unique(&mut out, p);
+    }
+    Ok(format!("ok {}\n", show_list(&out)))
+}
+
+struct DeletePlan {
+    deleted_ids: Vec<usize>,
+    updates: Vec<String>,
+}
+
+fn plan_delete_core(
+    n: usize,
+    cascade: bool,
+    targets: &[usize],
+    parents_per_node: &[Vec<usize>],
+    edited_from: &[Option<usize>],
+    cons_by: &[Option<usize>],
+    cons_from: &[Vec<usize>],
+    expand_target: Option<(usize, Option<usize>)>,
+) -> DeletePlan {
+    let (valid_parents, all_edges) = collect_valid_edges(n, parents_per_node);
+    let deleted = compute_deleted(n, targets, &all_edges, cons_by, cascade);
+
+    let mut next_cons_by = Vec::new();
+    for u in 0..n {
+        if deleted[u] {
+            next_cons_by.push(None);
+        } else {
+            next_cons_by.push(surviving_consolidator(cons_by, &deleted, cons_by[u]));
+        }
+    }
+
+    let mut top_vis = Vec::new();
+    for u in 0..n {
+        if deleted[u] {
+            top_vis.push(u);
+        } else {
+            top_vis.push(top_visible_of(&next_cons_by, u));
+        }
+    }
+
+    let mut summary_root = Vec::new();
+    for u in 0..n {
+        summary_root.push(cons_from[u].first().copied());
+    }
+
+    let mut raw_edges = build_surviving_raw_edges(n, &deleted, &all_edges);
+    let mut vis_edges = build_surviving_vis_edges(n, &deleted, &next_cons_by, &top_vis, &all_edges);
+
+    let mut updates = Vec::new();
+    for u in 0..n {
+        if deleted[u] {
+            continue;
+        }
+        let mut next_parents = Vec::new();
+        for &p in &parents_per_node[u] {
+            if p >= n {
+                continue;
+            }
+            if !deleted[p] {
+                if p != u {
+                    push_unique(&mut next_parents, p);
+                }
+            } else if !cascade {
+                let mut visited_deleted = vec_false(n);
+                let mut stack = Vec::new();
+                stack.push(p);
+                while let Some(cur) = stack.pop() {
+                    if cur >= n {
+                        continue;
+                    }
+                    if !deleted[cur] {
+                        try_add_parent(
+                            n,
+                            &mut raw_edges,
+                            &mut vis_edges,
+                            &next_cons_by,
+                            &top_vis,
+                            &deleted,
+                            cur,
+                            u,
+                            &mut next_parents,
+                        );
+                        continue;
+                    }
+                    if visited_deleted[cur] {
+                        continue;
+                    }
+                    visited_deleted[cur] = true;
+                    if let Some(restored) = resolve_restored_root(&summary_root, &deleted, cur) {
+                        if try_add_parent(
+                            n,
+                            &mut raw_edges,
+                            &mut vis_edges,
+                            &next_cons_by,
+                            &top_vis,
+                            &deleted,
+                            restored,
+                            u,
+                            &mut next_parents,
+                        ) {
+                            continue;
+                        }
+                    }
+                    let cur_parents = &valid_parents[cur];
+                    let mut idx = cur_parents.len();
+                    while idx > 0 {
+                        idx -= 1;
+                        stack.push(cur_parents[idx]);
+                    }
+                }
+            }
+        }
+
+        let next_edited = match expand_target {
+            Some((target, surviving_root)) => {
+                resolve_expand_edited_from(edited_from[u], target, surviving_root, u)
+            }
+            None => match edited_from[u] {
+                Some(e) if e < n && deleted[e] => None,
+                other => other,
+            },
+        };
+        let next_sources = expand_surviving_sources(n, &cons_from[u], cons_from, &deleted);
+        let rewired = next_parents != parents_per_node[u] || next_edited != edited_from[u];
+        let meta_changed = next_cons_by[u] != cons_by[u] || next_sources != cons_from[u];
+        if rewired || meta_changed {
+            updates.push(format!(
+                "{}:{}:{}:{}:{}:{}",
+                u,
+                if rewired { 1 } else { 0 },
+                show_list(&next_parents),
+                show_opt(next_edited),
+                show_opt(next_cons_by[u]),
+                show_list(&next_sources),
+            ));
+        }
+    }
+
+    let mut deleted_ids = Vec::new();
+    for u in 0..n {
+        if deleted[u] {
+            deleted_ids.push(u);
+        }
+    }
+    DeletePlan { deleted_ids, updates }
+}
+
+fn handle_delete(words: &[&str]) -> Result<String, String> {
+    let [n_s, cascade_s, targets_s, parents_s, edited_s, cons_by_s, cons_from_s] = words else {
+        return Err(String::from("bad delete args"));
+    };
+    let n = parse_usize(n_s)?;
+    let cascade = parse_bool(cascade_s)?;
+    let targets = dedup(&parse_list(targets_s)?);
+    if targets.is_empty() {
+        return Ok(String::from("err empty\n"));
+    }
+    for &t in &targets {
+        if t >= n {
+            return Ok(format!("err missing {t}\n"));
+        }
+    }
+    let parents_per_node = parse_list_of_lists(parents_s, n)?;
+    let edited_from = parse_opt_list(edited_s, n)?;
+    let cons_by = parse_opt_list(cons_by_s, n)?;
+    let cons_from = parse_list_of_lists(cons_from_s, n)?;
+    let plan = plan_delete_core(
+        n,
+        cascade,
+        &targets,
+        &parents_per_node,
+        &edited_from,
+        &cons_by,
+        &cons_from,
+        None,
+    );
+    let updates_str = if plan.updates.is_empty() {
+        String::from("-")
+    } else {
+        plan.updates.join(";")
+    };
+    Ok(format!("ok {} {}\n", show_list(&plan.deleted_ids), updates_str))
+}
+
+fn handle_consolidate(words: &[&str]) -> Result<String, String> {
+    let [n_s, root_s, parents_s, cons_by_s] = words else {
+        return Err(String::from("bad consolidate args"));
+    };
+    let n = parse_usize(n_s)?;
+    let root_id = parse_usize(root_s)?;
+    let parents_per_node = parse_list_of_lists(parents_s, n)?;
+    let cons_by = parse_opt_list(cons_by_s, n)?;
+
+    let deleted = vec_false(n);
+    let mut visible = Vec::new();
+    let mut top_vis = Vec::new();
+    for u in 0..n {
+        visible.push(cons_by[u].is_none());
+        top_vis.push(top_visible_of(&cons_by, u));
+    }
+    let (_, all_edges) = collect_valid_edges(n, &parents_per_node);
+    let vis_edges = build_surviving_vis_edges(n, &deleted, &cons_by, &top_vis, &all_edges);
+    let hidden_ids = collect_exclusive_subtree(n, &vis_edges, &visible, root_id);
+
+    match validate_consolidate(n, root_id, &cons_by, hidden_ids.len()) {
+        ConsolidateCheck::NotFound => return Ok(String::from("err not_found\n")),
+        ConsolidateCheck::AlreadyConsolidated => {
+            return Ok(String::from("err already_consolidated\n"));
+        }
+        ConsolidateCheck::NoExclusiveDescendants => {
+            return Ok(String::from("err no_exclusive_descendants\n"));
+        }
+        ConsolidateCheck::Valid => {}
+    }
+
+    let mut summary_parents = Vec::new();
+    for &p in &parents_per_node[root_id] {
+        if p < n {
+            let vp = top_vis[p];
+            if vp < n && vp != root_id && visible[vp] {
+                push_unique(&mut summary_parents, vp);
+            }
+        }
+    }
+    Ok(format!("ok {} {}\n", show_list(&summary_parents), show_list(&hidden_ids)))
+}
+
+fn handle_expand(words: &[&str]) -> Result<String, String> {
+    let [n_s, target_s, parents_s, edited_s, cons_by_s, cons_from_s] = words else {
+        return Err(String::from("bad expand args"));
+    };
+    let n = parse_usize(n_s)?;
+    let target_id = parse_usize(target_s)?;
+    let parents_per_node = parse_list_of_lists(parents_s, n)?;
+    let edited_from = parse_opt_list(edited_s, n)?;
+    let cons_by = parse_opt_list(cons_by_s, n)?;
+    let cons_from = parse_list_of_lists(cons_from_s, n)?;
+
+    let mut summary_root = Vec::new();
+    for u in 0..n {
+        summary_root.push(cons_from[u].first().copied());
+    }
+    match validate_expand(n, target_id, &cons_by, &summary_root) {
+        ExpandCheck::NotFound => return Ok(String::from("err not_found\n")),
+        ExpandCheck::NestedConsolidated(outer) => return Ok(format!("err nested {outer}\n")),
+        ExpandCheck::NotConsolidated => return Ok(String::from("err not_consolidated\n")),
+        ExpandCheck::Valid => {}
+    }
+
+    let mut restored_ids = Vec::new();
+    for u in 0..n {
+        if cons_by[u] == Some(target_id) {
+            restored_ids.push(u);
+        }
+    }
+    let surviving_root = match summary_root[target_id] {
+        Some(r) if r < n && r != target_id => Some(r),
+        _ => None,
+    };
+    let targets = vec![target_id];
+    let plan = plan_delete_core(
+        n,
+        false,
+        &targets,
+        &parents_per_node,
+        &edited_from,
+        &cons_by,
+        &cons_from,
+        Some((target_id, surviving_root)),
+    );
+    let updates_str = if plan.updates.is_empty() {
+        String::from("-")
+    } else {
+        plan.updates.join(";")
+    };
+    Ok(format!("ok {} {}\n", show_list(&restored_ids), updates_str))
+}
+
+fn answer(text: &str) -> Result<String, String> {
+    let words: Vec<&str> = text.split(' ').collect();
+    match words.as_slice() {
+        ["edit", rest @ ..] => handle_edit(rest),
+        ["delete", rest @ ..] => handle_delete(rest),
+        ["consolidate", rest @ ..] => handle_consolidate(rest),
+        ["expand", rest @ ..] => handle_expand(rest),
+        _ => Err(String::from("unknown command")),
+    }
+}
+
+fn run() -> Result<(), String> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for text in stdin.lock().lines() {
+        let text = text.map_err(|err| format!("read failed: {err}"))?;
+        out.write_all(answer(&text)?.as_bytes())
+            .map_err(|err| format!("write failed: {err}"))?;
+    }
+    out.flush().map_err(|err| format!("write failed: {err}"))
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}

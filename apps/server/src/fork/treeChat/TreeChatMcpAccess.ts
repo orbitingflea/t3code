@@ -125,7 +125,9 @@ export const exportOutput = Effect.fn("TreeChatTools.exportOutput")(function* (
           (error._tag === "WorkspaceFileSystemOperationError" &&
             error.operation === "realpath-target" &&
             Predicate.hasProperty(error.cause, "code") &&
-            (error.cause.code === "ENOENT" || error.cause.code === "ELOOP"))
+            (error.cause.code === "ENOENT" ||
+              error.cause.code === "ELOOP" ||
+              error.cause.code === "ENOTDIR"))
             ? outside
             : failed,
         ),
