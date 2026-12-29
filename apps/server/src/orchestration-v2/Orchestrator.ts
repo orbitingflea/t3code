@@ -1036,6 +1036,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.start":
+    case "delegated_task.remote.questions":
     case "delegated_task.remote.stop":
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
@@ -3210,8 +3211,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (task === undefined) return false;
     const childThreadId = task.childThreadId;
     if (["completed", "failed", "cancelled", "interrupted"].includes(task.status)) return true;
-    // The linked task's follower withdraws its wake when the request closes there.
-    if (childThreadId === null) return task.remoteChild === undefined;
+    // The linked task's follower withdraws its wake and records open requests here.
+    if (childThreadId === null) {
+      if (task.remoteChild === undefined) return true;
+      const pending = task.remoteChild.pendingQuestionRequestIds;
+      if (pending === undefined) return false;
+      const prefix = remoteQuestionMessagePrefix(task.id);
+      return !pending.some((requestId) => messageId === `${prefix}${requestId}`);
+    }
     const child = yield* projectionStore
       .getThreadRecords(childThreadId, ["runtimeRequests"], { runtimeRequestStatuses: ["pending"] })
       .pipe(
@@ -14167,6 +14174,123 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  /** Records a remote task's open questions and withdraws closed queued or steered wakes. */
+  const dispatchRemoteDelegatedTaskQuestions = Effect.fn(
+    "orchestrationV2.dispatch.remoteDelegatedTaskQuestions",
+  )(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "delegated_task.remote.questions" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const parentProjection = yield* projectionStore
+      .getThreadRecords(command.parentThreadId, ["subagents", "runs", "turnItems"], {
+        subagentIds: [command.taskId],
+        turnItemTypes: ["notification"],
+        turnItemStatuses: ["pending"],
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+        ),
+      );
+    const task = parentProjection.subagents.find(
+      (candidate) =>
+        candidate.id === command.taskId &&
+        candidate.origin === "app_owned" &&
+        candidate.remoteChild !== undefined,
+    );
+    if (task?.remoteChild === undefined) return;
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    const pendingSet = new Set(command.pendingQuestionRequestIds);
+    const previousPending = task.remoteChild.pendingQuestionRequestIds;
+    const pendingChanged =
+      previousPending === undefined ||
+      previousPending.length !== command.pendingQuestionRequestIds.length ||
+      previousPending.some((id, index) => id !== command.pendingQuestionRequestIds[index]);
+    if (pendingChanged) {
+      yield* emitEvent({
+        type: "subagent.updated",
+        threadId: command.parentThreadId,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        occurredAt: now,
+        payload: {
+          ...task,
+          remoteChild: {
+            ...task.remoteChild,
+            pendingQuestionRequestIds: [...command.pendingQuestionRequestIds],
+          },
+          updatedAt: now,
+        },
+      });
+    }
+    const questionPrefix = remoteQuestionMessagePrefix(task.id);
+    const closedQueuedRuns = parentProjection.runs.filter(
+      (run) =>
+        run.status === "queued" &&
+        run.userMessageId?.startsWith(questionPrefix) === true &&
+        !pendingSet.has(RuntimeRequestId.make(run.userMessageId.slice(questionPrefix.length))),
+    );
+    if (closedQueuedRuns.length > 0) {
+      const questionRecords = yield* projectionStore
+        .getThreadRecords(command.parentThreadId, ["nodes", "attempts"], {
+          nodeIds: closedQueuedRuns.flatMap((run) =>
+            run.rootNodeId === null ? [] : [run.rootNodeId],
+          ),
+          attemptIds: closedQueuedRuns.flatMap((run) =>
+            run.activeAttemptId === null ? [] : [run.activeAttemptId],
+          ),
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
+          ),
+        );
+      for (const run of closedQueuedRuns) {
+        yield* emitQueuedRunCancellation({
+          command,
+          events,
+          projection: questionRecords,
+          run,
+          now,
+        });
+      }
+    }
+    const itemPrefix = idAllocator.derive.userTurnItem({
+      messageId: MessageId.make(questionPrefix),
+    });
+    const pendingItemIds = new Set(
+      command.pendingQuestionRequestIds.map((requestId) =>
+        idAllocator.derive.userTurnItem({
+          messageId: MessageId.make(`${questionPrefix}${requestId}`),
+        }),
+      ),
+    );
+    for (const item of parentProjection.turnItems) {
+      if (
+        item.type !== "notification" ||
+        item.status !== "pending" ||
+        !item.id.startsWith(itemPrefix) ||
+        pendingItemIds.has(item.id)
+      ) {
+        continue;
+      }
+      const { steerDropped: _, ...unread } = item;
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.parentThreadId,
+        ...(item.runId === null ? {} : { runId: item.runId }),
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        occurredAt: now,
+        payload: { ...unread, status: "cancelled", completedAt: now, updatedAt: now },
+      });
+    }
+  });
+
   /**
    * Owes a stop to the thread there of a remote task that already has its
    * result. Only `remoteChild.stoppedThere` changes, so the result and its
@@ -21318,6 +21442,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "delegated_task.remote.start":
         yield* dispatchRemoteDelegatedTaskStart(command, events);
         break;
+      case "delegated_task.remote.questions":
+        yield* dispatchRemoteDelegatedTaskQuestions(command, events);
+        break;
       case "delegated_task.remote.stop":
         yield* dispatchRemoteDelegatedTaskStop(command, events);
         break;
@@ -21579,6 +21706,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.group.set" ||
           command.type === "thread.voice-transcript.apply" ||
           command.type === "thread.voice-transcript.retry" ||
+          command.type === "delegated_task.remote.questions" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({
@@ -21865,9 +21993,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // The command has committed, so a failed delivery must not fail it.
-    if (changesLine(command) && !requeueingThreads.has(command.threadId)) {
+    const lineThreadId = commandThreadId(command);
+    if (changesLine(command) && !requeueingThreads.has(lineThreadId)) {
       yield* advanceLine(
-        command.threadId,
+        lineThreadId,
         command.type === "queue.resume" ||
           command.type === "queued-run.start" ||
           command.type === "queued-message.promote-to-steer" ||
@@ -21888,7 +22017,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
             : Effect.logWarning("Failed to move the message line", {
-                threadId: command.threadId,
+                threadId: lineThreadId,
                 cause,
               }),
         ),

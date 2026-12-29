@@ -1,4 +1,4 @@
-import type { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
@@ -274,9 +274,7 @@ export function queueUpdates(
 }
 
 /** Whether a command can let the thread's next message go. */
-export function changesLine(
-  command: OrchestrationV2ServerCommand,
-): command is Extract<OrchestrationV2ServerCommand, { readonly threadId: ThreadId }> {
+export function changesLine(command: OrchestrationV2ServerCommand): boolean {
   switch (command.type) {
     case "message.dispatch":
     case "queued-message.promote-to-steer":
@@ -291,6 +289,7 @@ export function changesLine(
     case "thread.pull-request.watch":
     case "thread.pull-request.unlink":
     case "thread.pull-request-watch.sync":
+    case "delegated_task.remote.questions":
       return true;
     case "thread.handoff.update":
       return (

@@ -20,10 +20,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSteerInterruptGuard } from "../fork/steerInterruptGuard.ts";
 import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
@@ -414,6 +416,35 @@ export const layer: Layer.Layer<
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
           const context = yield* projections.getProviderControlContext(input.threadId, input);
+          const steerTurnItem = yield* projections.getTurnItem({
+            threadId: input.threadId,
+            itemId: IdAllocator.derive.userTurnItem({ messageId: input.messageId }),
+          });
+          if (steerTurnItem?.status === "cancelled") return;
+          const notification = context.message?.notification;
+          if (
+            notification?.source.kind === "delegated_task" &&
+            notification.outcome === "updated" &&
+            notification.source.taskIds.length > 0
+          ) {
+            const { subagents } = yield* projections.getThreadRecords(
+              input.threadId,
+              ["subagents"],
+              { subagentIds: notification.source.taskIds },
+            );
+            const task = subagents[0];
+            if (
+              task !== undefined &&
+              (["completed", "failed", "cancelled", "interrupted"].includes(task.status) ||
+                (task.remoteChild?.pendingQuestionRequestIds !== undefined &&
+                  !task.remoteChild.pendingQuestionRequestIds.some(
+                    (requestId) =>
+                      input.messageId === `${remoteQuestionMessagePrefix(task.id)}${requestId}`,
+                  )))
+            ) {
+              return;
+            }
+          }
           const ownership = context.message?.delegatedCompletion;
           if (ownership !== undefined) {
             const projection = yield* projections.getThreadRecords(input.threadId, ["runs"], {
