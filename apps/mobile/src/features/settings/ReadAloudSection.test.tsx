@@ -579,6 +579,7 @@ it("keeps the last model list, error alert, and polling across failed reloads du
 });
 
 it("shows the managed-policy error instead of a missing-key prompt when policy blocks OpenAI speech", async () => {
+  const pendingCatalog = Promise.withResolvers<void>();
   Object.assign(mocks, {
     settings: {
       ...DEFAULT_READ_ALOUD_SETTINGS,
@@ -588,6 +589,7 @@ it("shows the managed-policy error instead of a missing-key prompt when policy b
     failures: 0,
     pendingKey: null,
     pendingDownload: null,
+    pendingCatalog: pendingCatalog.promise,
     catalogError: "OpenAI speech credentials are blocked by this environment's managed policy.",
     catalogOverride: {
       apiKeyProvider: "openai",
@@ -598,9 +600,18 @@ it("shows the managed-policy error instead of a missing-key prompt when policy b
     connected: true,
     canOperate: true,
   });
-  await using screen = await mount();
-  const alertText = screen.host.querySelector('[role="alert"]')?.textContent ?? "";
-  expect(alertText).toContain("managed policy");
-  expect(alertText).not.toContain("Add one under Speech API key");
-  expect(screen.host.querySelector('input[aria-label="Read-aloud API key"]')).toBeNull();
+  try {
+    await using screen = await mount();
+    expect(screen.host.querySelector('input[aria-label="Read-aloud API key"]')).toBeNull();
+    await act(async () => {
+      pendingCatalog.resolve();
+      await pendingCatalog.promise;
+    });
+    const alertText = screen.host.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(alertText).toContain("managed policy");
+    expect(alertText).not.toContain("Add one under Speech API key");
+    expect(screen.host.querySelector('input[aria-label="Read-aloud API key"]')).toBeNull();
+  } finally {
+    mocks.pendingCatalog = null;
+  }
 });

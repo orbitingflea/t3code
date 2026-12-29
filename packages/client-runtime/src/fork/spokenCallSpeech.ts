@@ -298,7 +298,12 @@ export function mergeReadAloudSettingsUpdate(
       provider: "off",
       environmentId: null,
       model: "",
-      voice: "",
+      voice:
+        stored.inheritedProvider === undefined &&
+        stored.environmentId === null &&
+        provider !== "system"
+          ? stored.voice
+          : "",
       ...(Object.keys(overrides).length > 0 ? { inheritedOverrides: overrides } : {}),
     };
   }

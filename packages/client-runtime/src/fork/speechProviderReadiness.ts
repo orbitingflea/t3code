@@ -125,18 +125,16 @@ export async function checkSpeechProviderReadiness(
   const keyReady =
     keyProvider !== null && keyRes.status === "fulfilled" && keyRes.value?.[keyProvider] === true;
   if (hostReady || keyReady) return { status: "ready", model: "", ...(catalog ? { catalog } : {}) };
+  if (catalog?.error && catalog.errorReason === "policy-blocked") {
+    return { status: "unavailable", message: catalog.error, policyBlocked: true };
+  }
   if (catRes.status === "rejected" || keyRes.status === "rejected") {
     return {
       status: "error",
       message: `Could not check ${READ_ALOUD_LABELS[provider]} credentials on ${env}.`,
     };
   }
-  if (catalog?.error)
-    return {
-      status: "unavailable",
-      message: catalog.error,
-      ...(catalog.errorReason === "policy-blocked" ? { policyBlocked: true } : {}),
-    };
+  if (catalog?.error) return { status: "unavailable", message: catalog.error };
   const message =
     checkHost && checkKey
       ? `No ${company} credentials or API key are configured on ${env}. Add an API key in Settings → Voice or configure host credentials.`

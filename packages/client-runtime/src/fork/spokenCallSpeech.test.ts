@@ -542,5 +542,55 @@ describe("spokenCallSpeech", () => {
       voice: LOCAL_EN.voiceURI,
       localSystemVoiceOnly: true,
     });
+
+    // Editing an inherited cloud provider preserves an untagged legacy local voice fallback
+    // without promoting it over a server-configured system voice.
+    const legacyLocalStored = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "off" as const,
+      environmentId: null,
+      voice: LOCAL_EN.voiceURI,
+    };
+    const afterCloudEdit = mergeReadAloudSettingsUpdate(
+      legacyLocalStored,
+      resolveSpokenCallSpeechSettings({
+        settings: legacyLocalStored,
+        boundEnvironmentId: envOpenAi,
+        serverDefault: openAiDefault,
+      }),
+      { voice: "coral" },
+    );
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: afterCloudEdit,
+        boundEnvironmentId: envOpenAi,
+        serverDefault: openAiDefault,
+      }),
+    ).toMatchObject({
+      provider: "openai-realtime",
+      voice: "coral",
+    });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: afterCloudEdit,
+        boundEnvironmentId: envLocal,
+        serverDefault: null,
+      }),
+    ).toMatchObject({
+      provider: "system",
+      voice: LOCAL_EN.voiceURI,
+      localSystemVoiceOnly: true,
+    });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: afterCloudEdit,
+        boundEnvironmentId: envLocal,
+        serverDefault: { provider: "system", voice: "com.apple.voice.compact.en-US.Samantha" },
+      }),
+    ).toMatchObject({
+      provider: "system",
+      voice: "com.apple.voice.compact.en-US.Samantha",
+      localSystemVoiceOnly: true,
+    });
   });
 });

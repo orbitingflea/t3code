@@ -31,7 +31,14 @@ type ActiveRequest = {
  * Signs in with OpenRouter, which creates a key for the environment. OpenRouter returns to the
  * environment when it can; otherwise it shows a code to paste here.
  */
-export function OpenRouterSignIn({
+export function OpenRouterSignIn(props: {
+  readonly prepared: PreparedConnection;
+  readonly onSignedIn: () => void;
+}) {
+  return <OpenRouterSignInInner key={props.prepared.environmentId} {...props} />;
+}
+
+function OpenRouterSignInInner({
   prepared,
   onSignedIn,
 }: {

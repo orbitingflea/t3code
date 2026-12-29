@@ -680,12 +680,13 @@ export function ReadAloudSettingsSection() {
       ? (settings.provider as CloudSpeechSynthesisProvider)
       : null;
   const apiKeyProvider = cloudProvider ? cloudSpeechSynthesisApiKeyProvider(cloudProvider) : null;
-  const hostAuthAvailable = catalogState.key === catalogKey && Boolean(catalog.hostAuthAvailable);
-  const keyBlockedByPolicy =
-    catalogState.key === catalogKey && catalog.errorReason === "policy-blocked";
+  const catalogLoaded = catalogState.key === catalogKey;
+  const hostAuthAvailable = catalogLoaded && Boolean(catalog.hostAuthAvailable);
+  const keyBlockedByPolicy = catalogLoaded && catalog.errorReason === "policy-blocked";
   const [keys, refreshKeys] = useCloudRead(apiKeyProvider ? prepared : null, getCloudSpeechKeys);
   const keyMissing =
     apiKeyProvider !== null &&
+    catalogLoaded &&
     !keyBlockedByPolicy &&
     !hostAuthAvailable &&
     AsyncResult.isSuccess(keys) &&
@@ -856,6 +857,7 @@ export function ReadAloudSettingsSection() {
               {cloudProvider &&
                 selectedEnvironment &&
                 apiKeyProvider !== null &&
+                catalogLoaded &&
                 !keyBlockedByPolicy && (
                   <Tooltip>
                     <TooltipTrigger
@@ -892,6 +894,7 @@ export function ReadAloudSettingsSection() {
           const pendingActive =
             settings.provider === pendingCloud.provider &&
             settings.environmentId === pendingCloud.environmentId;
+          if (pendingActive && keyBlockedByPolicy) return null;
           const enablePending = () =>
             change({
               provider: pendingCloud.provider,

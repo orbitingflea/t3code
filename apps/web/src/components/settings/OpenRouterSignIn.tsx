@@ -32,7 +32,15 @@ type ActiveRequest = {
  * Signs in with OpenRouter, which creates a key for the environment. OpenRouter returns to the
  * environment when it can; otherwise it shows a code to paste here.
  */
-export function OpenRouterSignIn({
+export function OpenRouterSignIn(props: {
+  readonly prepared: PreparedConnection;
+  readonly disabled?: boolean;
+  readonly onSignedIn: () => void;
+}) {
+  return <OpenRouterSignInInner key={props.prepared.environmentId} {...props} />;
+}
+
+function OpenRouterSignInInner({
   prepared,
   disabled,
   onSignedIn,
@@ -102,7 +110,13 @@ export function OpenRouterSignIn({
     if (waitingFor === null) return;
     // Asks about this sign-in, not whether a key exists, so replacing a saved key works too.
     const check = () => {
-      if (active.current !== null || document.visibilityState !== "visible") return;
+      if (
+        document.visibilityState !== "visible" ||
+        active.current?.kind === "starting" ||
+        active.current?.kind === "finishing"
+      )
+        return;
+      active.current?.controller.abort();
       const current: ActiveRequest = { kind: "waiting", controller: new AbortController() };
       active.current = current;
       void runEnvironmentSpeech(getOpenRouterSignInStatus(prepared, waitingFor), {
