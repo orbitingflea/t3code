@@ -7,21 +7,27 @@ import {
   selectProviderLimitsQuery,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
+import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import {
   antigravityWindowGroup,
   collectLimitAccounts,
   collectLimitPools,
   filterAntigravityHubAccount,
+  instanceHubs,
+  type LimitAccount,
+  type LimitPool,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
+import type { MouseEvent } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { ThreadDetailsSection } from "../../components/chat/ThreadDetailsSection";
@@ -105,6 +111,49 @@ function resolveMiniForecastTarget(
     : null;
 }
 
+function buildMiniForecastPool(
+  resolved: ThreadDetailsLimits | null,
+  target: ReturnType<typeof resolveMiniForecastTarget>,
+  provider: ServerProvider | undefined,
+  environmentId: EnvironmentId,
+  model: string | null,
+  nowMs: number,
+): LimitPool | undefined {
+  if (!resolved || !target || !provider) return undefined;
+  if (resolved.kind === "pool") {
+    const accountsByKey = new Map<string, LimitAccount>();
+    for (const win of resolved.windows) {
+      for (const column of win.columns) accountsByKey.set(column.account.key, column.account);
+      for (const member of win.members) accountsByKey.set(member.account.key, member.account);
+    }
+    return {
+      driver: target.driver,
+      accounts: [...accountsByKey.values()],
+      windows: resolved.windows,
+    };
+  }
+  const limits =
+    target.providerId === "agy"
+      ? filterAntigravityHubAccount({ driver: "antigravity", usageLimits: resolved.limits }, model)
+          .usageLimits
+      : resolved.limits;
+  const singlePresentations = new Map([
+    [
+      environmentId,
+      {
+        entry: { target: { label: "" } },
+        serverConfig: {
+          providers: [{ ...provider, usageLimits: limits }],
+          usageLimitSources: [],
+        },
+      },
+    ],
+  ]);
+  return collectLimitPools(collectLimitAccounts(singlePresentations), nowMs).find(
+    (item) => item.driver === target.driver,
+  );
+}
+
 export function ThreadDetailsMiniQuota({
   environmentId,
   providerInstanceId,
@@ -128,33 +177,83 @@ export function ThreadDetailsMiniQuota({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
 
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, nowMs);
-  const target = resolveMiniForecastTarget(resolved, provider, model);
   const currentPresentation = presentations.get(environmentId);
-  const scopedPresentations = currentPresentation
-    ? new Map([[environmentId, currentPresentation]])
-    : presentations;
-
-  const pool = target
-    ? collectLimitPools(collectLimitAccounts(scopedPresentations), nowMs).find(
-        (item) => item.driver === target.driver,
-      )
-    : undefined;
-  const query = target
-    ? selectProviderLimitsQuery({
-        presentations: scopedPresentations,
-        pool,
-        providerId: target.providerId,
-        preferences,
-        expanded: false,
-        familyOverride: target.family,
-        nowMs,
-      })
+  const resolved = currentPresentation
+    ? resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, nowMs)
     : null;
+  const target = resolveMiniForecastTarget(resolved, provider, model);
+  const routedHubs = provider && resolved?.kind === "pool" ? instanceHubs(provider, sources) : [];
+  const routedHubIds: ReadonlySet<UsageLimitSourceId> | null =
+    resolved?.kind === "instance"
+      ? new Set()
+      : routedHubs.length > 0
+        ? new Set(routedHubs.map((hub) => hub.id))
+        : null;
+  const pool = buildMiniForecastPool(resolved, target, provider, environmentId, model, nowMs);
+  const routedProviderIds =
+    pool === undefined
+      ? null
+      : new Set(
+          pool.accounts
+            .map((account) => account.namedBy?.instanceId)
+            .filter((id): id is ProviderInstanceId => id !== undefined),
+        );
+  const scopedPresentation =
+    currentPresentation && currentPresentation.serverConfig !== null
+      ? {
+          ...currentPresentation,
+          serverConfig: {
+            ...currentPresentation.serverConfig,
+            ...(routedProviderIds !== null
+              ? {
+                  providers: currentPresentation.serverConfig.providers.filter((entry) =>
+                    routedProviderIds.has(entry.instanceId),
+                  ),
+                }
+              : {}),
+            ...(routedHubIds !== null
+              ? {
+                  usageLimitSources: (
+                    currentPresentation.serverConfig.usageLimitSources ?? []
+                  ).filter((source) => routedHubIds.has(source.id)),
+                }
+              : {}),
+          },
+        }
+      : currentPresentation;
+  const scopedPresentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders> =
+    scopedPresentation ? new Map([[environmentId, scopedPresentation]]) : new Map();
+
+  const query =
+    currentPresentation && target
+      ? selectProviderLimitsQuery({
+          presentations: scopedPresentations,
+          pool,
+          providerId: target.providerId,
+          preferences,
+          expanded: false,
+          familyOverride: target.family,
+          nowMs,
+        })
+      : null;
   const histories = useQuotaForecastHistories(
     query?.environmentIds ?? [],
     query?.historyInput ?? { lookbackSeconds: 172_800, stepSeconds: 1_800 },
   );
+  const scopedHistories =
+    routedHubIds === null
+      ? histories
+      : histories.map((entry) =>
+          entry.data === null
+            ? entry
+            : {
+                ...entry,
+                data: {
+                  ...entry.data,
+                  sources: entry.data.sources.filter((source) => routedHubIds.has(source.sourceId)),
+                },
+              },
+        );
   const resetsEnvIds = connectedServerEnvironments(scopedPresentations);
   const { predictions } = useQuotaGlobalResets(
     resetsEnvIds,
@@ -164,12 +263,12 @@ export function ThreadDetailsMiniQuota({
       (target.providerId === "claude" || target.providerId === "codex"),
   );
 
-  if (!target || !query) return null;
+  if (!currentPresentation || !target || !query) return null;
 
   const panel = buildProviderLimitsPanelView({
     presentations: scopedPresentations,
     query,
-    histories,
+    histories: scopedHistories,
     globalResets: predictions,
     nowMs,
   });
@@ -180,6 +279,12 @@ export function ThreadDetailsMiniQuota({
   const displayedRemaining = usageLimitDisplayPercent(Math.round(panel.remainingPct), showUsed);
   const globalReset = panel.view?.globalReset ?? null;
   const compactTakeaway = panel.takeaway?.replace(/ without reset$/, " (no reset)") ?? null;
+  const ariaLabel = [
+    `${panel.label} quota forecast: ${displayedRemaining}% ${showUsed ? "used" : "left"}`,
+    ...(!panel.waitingForHistory && compactTakeaway ? [compactTakeaway] : []),
+    ...(globalReset ? [`Official reset ${formatForecastTime(globalReset.predictedAtMs)}`] : []),
+    "Open Limits",
+  ].join(". ");
 
   return (
     <ThreadDetailsSection
@@ -189,7 +294,8 @@ export function ThreadDetailsMiniQuota({
     >
       <Link
         to="/usage"
-        onClick={() => {
+        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+          if (event.defaultPrevented || event.button !== 0 || event.altKey) return;
           const current = readUsagePagePreferences();
           const usageProvider = USAGE_PROVIDER_BY_FORECAST[target.providerId];
           const nextHidden = current.hiddenProviders?.filter((item) => item !== usageProvider);
@@ -200,11 +306,12 @@ export function ThreadDetailsMiniQuota({
             ...(nextHidden && nextHidden.length > 0 ? { hiddenProviders: nextHidden } : {}),
           });
           if (panel.family) updateQuotaForecastPreferences({ family: panel.family });
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
           requestUsageLimitProviderFocus(target.providerId, {
             expand: panel.family !== undefined && panel.family !== "gemini",
           });
         }}
-        aria-label={`${panel.label} quota forecast: ${displayedRemaining}% ${showUsed ? "used" : "left"}. Open Limits`}
+        aria-label={ariaLabel}
         className="group flex flex-col gap-1.5 rounded-xl px-2.5 py-2 text-xs outline-none transition-colors hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] dark:hover:bg-white/[0.06] dark:active:bg-white/[0.1]"
       >
         <div className="flex items-center justify-between gap-2">
