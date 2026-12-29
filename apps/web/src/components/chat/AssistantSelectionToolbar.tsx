@@ -120,10 +120,15 @@ export function AssistantSelectionToolbar({
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const measured = toolbar.getBoundingClientRect();
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      release: onCite ? (selection.placement.release ?? null) : null,
-      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
+      release: selection.placement.release ?? null,
+      allowOutsideBounds: true,
+      size: {
+        width: Math.ceil(measured.width) || toolbar.offsetWidth,
+        height: Math.ceil(measured.height) || toolbar.offsetHeight,
+      },
       viewport,
     });
     toolbar.style.left = `${position.x}px`;

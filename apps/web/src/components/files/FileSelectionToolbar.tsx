@@ -17,6 +17,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 
 import { dismissChatOverlaysIn } from "../chat/dismissChatOverlaysIn";
@@ -91,6 +92,8 @@ export function resolveVisibleSelectionPlacement(
   return {
     bounds,
     selection: {
+      left: Math.min(...visible.map((rect) => rect.left)),
+      right: Math.max(...visible.map((rect) => rect.right)),
       top: Math.min(...visible.map((rect) => rect.top)),
       bottom: Math.max(...visible.map((rect) => rect.bottom)),
     },
@@ -117,6 +120,7 @@ interface ActiveFileSelection {
   readonly container: HTMLElement;
   readonly resetKey: string | number | undefined;
   readonly value: ResolvedFileSelection;
+  readonly release: SelectionPoint | null;
 }
 
 export function FileSelectionToolbar({
@@ -165,9 +169,15 @@ export function FileSelectionToolbar({
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     toolbar.style.left = "0px";
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const measured = toolbar.getBoundingClientRect();
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
+      release: activeSelection?.release ?? null,
+      allowOutsideBounds: true,
+      size: {
+        width: Math.ceil(measured.width) || toolbar.offsetWidth,
+        height: Math.ceil(measured.height) || toolbar.offsetHeight,
+      },
       viewport,
     });
     toolbar.style.left = `${position.x}px`;
@@ -178,9 +188,9 @@ export function FileSelectionToolbar({
   useEffect(() => {
     if (!container || disabled) return;
     const clear = () => setActiveSelection(null);
-    const update = () => {
+    const update = (release: SelectionPoint | null) => {
       const next = readSelection();
-      setActiveSelection(next ? { container, resetKey, value: next } : null);
+      setActiveSelection(next ? { container, resetKey, value: next, release } : null);
     };
     const actions = observeSelectionActions({
       element: container,
@@ -252,7 +262,7 @@ export function FileSelectionToolbar({
       role="toolbar"
       aria-label={gt`Selection actions`}
       data-file-selection-toolbar=""
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg [-webkit-app-region:no-drag]"
       onPointerDown={(event) => {
         event.preventDefault();
         event.stopPropagation();
