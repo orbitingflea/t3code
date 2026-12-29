@@ -121,6 +121,25 @@ describe("sequence floor core", () => {
     expect(afterEmpty).toBe(8);
     expect(afterEmpty).toBeGreaterThan(before);
   });
+
+  it("rejects inputs that would exceed safe integers or wrap 64-bit WebAssembly values", () => {
+    expect(advanceSequence(Number.MAX_SAFE_INTEGER - 1, 0)).toBe(Number.MAX_SAFE_INTEGER);
+    expect(() => advanceSequence(Number.MAX_SAFE_INTEGER, 0)).toThrow(
+      "Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.",
+    );
+    expect(() => advanceSequence(0, Number.MAX_SAFE_INTEGER)).toThrow(
+      "Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.",
+    );
+    expect(() => advanceSequence(2 ** 63, 0)).toThrow(
+      "Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.",
+    );
+    expect(() => advanceSequence(2 ** 64, 0)).toThrow(
+      "Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.",
+    );
+    expect(() => advanceSequence(0, 2 ** 64)).toThrow(
+      "Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.",
+    );
+  });
 });
 
 describe("tree chat graph core", () => {

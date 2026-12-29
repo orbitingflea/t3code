@@ -1532,5 +1532,32 @@ it.effect(
       expect((yield* s.getTree(threadId, { afterSeq: 99 })).nodes.map((n) => n.id)).toEqual([
         afterStale.node.id,
       ]);
+
+      const plan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT
+          (SELECT latest_seq FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}) AS stored_seq,
+          MAX(
+            COALESCE(
+              (SELECT MAX(seq) FROM fork_tree_chat_nodes WHERE thread_id = ${threadId}),
+              0
+            ),
+            COALESCE(
+              (SELECT MAX(updated_seq) FROM fork_tree_chat_nodes WHERE thread_id = ${threadId} AND updated_seq IS NOT NULL),
+              0
+            )
+          ) AS max_card_seq
+      `;
+      const details = plan.map((row) => row.detail);
+      expect(
+        details.some((detail) =>
+          detail.includes("USING COVERING INDEX fork_tree_chat_nodes_thread_seq_idx"),
+        ),
+      ).toBe(true);
+      expect(
+        details.some((detail) =>
+          detail.includes("USING COVERING INDEX fork_tree_chat_nodes_thread_updated_seq_idx"),
+        ),
+      ).toBe(true);
     }).pipe(Effect.provide(makeTestLayer({ enabled: true }))),
 );
