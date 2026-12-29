@@ -92,12 +92,11 @@ export function newChatFallbackProject(input: {
 }): EnvironmentProject | null {
   const { environmentId, projects, threads, useLastProject } = input;
   if (environmentId === null) return null;
-  const pickable = projects.filter(isPickableProjectMember);
-  if (!useLastProject) return pickable.length === 1 ? (pickable[0] ?? null) : null;
+  if (!useLastProject) return projects.length === 1 ? (projects[0] ?? null) : null;
   const latest = threads
     .filter((thread) => thread.environmentId === environmentId && thread.archivedAt === null)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  return pickable.find((project) => project.id === latest?.projectId) ?? pickable[0] ?? null;
+  return projects.find((project) => project.id === latest?.projectId) ?? projects[0] ?? null;
 }
 
 interface NewChatSeed {
