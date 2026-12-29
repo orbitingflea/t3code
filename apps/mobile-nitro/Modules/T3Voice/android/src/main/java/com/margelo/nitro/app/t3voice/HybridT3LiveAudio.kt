@@ -99,14 +99,10 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     @Volatile private var running = true
     private val recorder = openRecorder(options)
     private val sessionId = recorder.audioSessionId
-    private val effects = if (options.call) {
-      listOfNotNull(
-        if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sessionId) else null,
-        if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId) else null,
-      ).onEach { runCatching { it.enabled = true } }
-    } else {
-      emptyList()
-    }
+    private val effects = listOfNotNull(
+      if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(sessionId) else null,
+      if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(sessionId) else null,
+    ).onEach { runCatching { it.enabled = true } }
     private val thread = Thread({ read() }, "t3-live-audio")
 
     fun start() {
@@ -182,11 +178,8 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       AudioFormat.CHANNEL_IN_MONO,
       AudioFormat.ENCODING_PCM_16BIT,
     )
-    val recorder = AudioRecord.Builder()
-      .setAudioSource(
-        if (options.call) MediaRecorder.AudioSource.VOICE_COMMUNICATION
-        else MediaRecorder.AudioSource.VOICE_RECOGNITION,
-      )
+    val builder = AudioRecord.Builder()
+      .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
       .setAudioFormat(
         AudioFormat.Builder()
           .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -195,7 +188,11 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
           .build(),
       )
       .setBufferSizeInBytes(maxOf(minimum, SAMPLE_RATE / 4 * Short.SIZE_BYTES))
-      .build()
+    if (!options.call && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      // This source otherwise silences every other app's recording while live voice runs behind it.
+      builder.setPrivacySensitive(false)
+    }
+    val recorder = builder.build()
     if (recorder.state != AudioRecord.STATE_INITIALIZED) {
       recorder.release()
       throw IllegalStateException("Could not initialize the microphone")
@@ -218,7 +215,7 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
   }
 }
 
-/** Holds the phone's audio in call mode, which is what turns on its echo cancellation. */
+/** Holds the phone's audio in call mode while replies play aloud. */
 private class CallAudio(
   private val manager: AudioManager,
   private val allowBluetooth: Boolean,
