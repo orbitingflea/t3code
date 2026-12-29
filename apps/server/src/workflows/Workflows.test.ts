@@ -4497,7 +4497,7 @@ it.effect("a forge call in a workflow body reads the server's tables as plain nu
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("an idle engine parks without polling and wakes when a wait deadline arrives", () =>
+it.effect("an idle engine slows polling and wakes on time for a shorter wait deadline", () =>
   Effect.gen(function* () {
     let sweepReads = 0;
     let cancelReads = 0;
@@ -4531,7 +4531,7 @@ it.effect("an idle engine parks without polling and wakes when a wait deadline a
         Effect.flatMap(
           wait("hold", {
             returns: Schema.Null,
-            ...(timed ? { timeout: "1 hour" } : {}),
+            ...(timed ? { timeout: "5 seconds" } : {}),
           }),
           (answer) => (Option.isNone(answer) ? stop("timed out") : Effect.void),
         ),
@@ -4547,8 +4547,8 @@ it.effect("an idle engine parks without polling and wakes when a wait deadline a
         const sweepsBefore = sweepReads;
         const cancelsBefore = cancelReads;
         yield* TestClock.adjust("1 hour");
-        assert.equal(sweepReads - sweepsBefore, 0);
-        assert.equal(cancelReads - cancelsBefore, 0);
+        assert.isAtMost(sweepReads - sweepsBefore, 12);
+        assert.isAtMost(cancelReads - cancelsBefore, 6);
         yield* clock.open;
 
         const timed = yield* workflows.start(
@@ -4557,9 +4557,12 @@ it.effect("an idle engine parks without polling and wakes when a wait deadline a
           { idempotencyKey: "timed-wait" },
         );
         yield* workflows.waitFor(timed.runId, status("waiting"));
-        yield* TestClock.adjust("1 hour");
+        const timedStart = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* TestClock.adjust("5 seconds");
         const stopped = yield* workflows.waitFor(timed.runId, status("stopped"));
+        const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - timedStart;
         assert.equal(stopped.detail, "timed out");
+        assert.isBelow(elapsed, 10_000);
       }).pipe(Effect.ensuring(clock.open)),
       [parked],
     );

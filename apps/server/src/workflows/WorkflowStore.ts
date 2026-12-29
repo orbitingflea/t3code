@@ -195,7 +195,7 @@ type WorkflowMilestoneNews = WorkflowMilestone extends infer Event
     : never
   : never;
 // A wake is one write away from its claim. A claim this old without its run moving had none.
-export const WAKE_REDONE_AFTER = Duration.seconds(30);
+const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
@@ -247,6 +247,7 @@ export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    readonly waitDeadlines: PubSub.PubSub<number>;
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -423,18 +424,8 @@ export class WorkflowStore extends Context.Service<
     >;
     /** Cancelled runs whose steps, apart from `except`, still need to be stopped or closed. */
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
-    /** Whether any cancelled run still has a running step other than `except`. */
-    readonly hasCancelsCutShort: (except: string) => Effect.Effect<boolean>;
-    /** Minimal next-due timestamps and presence flags for scheduling the background sweep. */
-    readonly sweepHints: Effect.Effect<SweepHints>;
-    /** Minimal fields of unheld paused runs still within `maxPauses` auto-resume tries. */
-    readonly pausedResumes: (maxPauses: number) => Effect.Effect<
-      ReadonlyArray<{
-        readonly engine_tag: string;
-        readonly pauses: number | bigint;
-        readonly updated_at: string;
-      }>
-    >;
+    /** Earliest open wait deadline, or null when no open wait has a timeout. */
+    readonly nextWaitDeadline: Effect.Effect<string | null>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
     readonly stepThread: (
@@ -604,22 +595,6 @@ export interface PlaceRow {
   readonly state: "queued" | "returning";
 }
 
-/** Indexed next-due hints for deciding when the background sweep next needs to run. */
-export interface SweepHints {
-  readonly nextDeadline: string | null;
-  readonly nextClaimed: string | null;
-  readonly nextMailExpiry: string | null;
-  readonly nextSignalExpiry: string | null;
-  readonly nextUnpruned: string | null;
-  readonly hasRunning: boolean;
-  readonly hasUnwokenPlaces: boolean;
-  readonly hasOrphans: boolean;
-  readonly hasUntold: boolean;
-  readonly minUnheldPausedPauses: number | null;
-  readonly hasWatches: boolean;
-  readonly hasSkippedToCheck: boolean;
-}
-
 /**
  * Gives the turn a message started to the step that sent it, and says whether there is one: a
  * running step of a run that has not ended. A step cut off while it launched never recorded its
@@ -645,8 +620,7 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.unbounded<string>();
-  let skippedUnprunedVersion = 0;
-  let skippedPrunedVersion = 0;
+  const waitDeadlines = yield* PubSub.unbounded<number>();
   // A write here is bookkeeping for a run the engine already journaled: failing it would park a
   // healthy run, so a database that cannot take it is a defect of the process instead.
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
@@ -966,6 +940,7 @@ export const make = Effect.gen(function* () {
       FROM workflow_pool_places WHERE state = 'back'
     `.pipe(Effect.orDie),
     changes,
+    waitDeadlines,
     runStarted: Effect.fn("WorkflowStore.runStarted")(function* (run) {
       const at = yield* now;
       // A start under a key that already has its run changes nothing, and tells nobody.
@@ -1132,7 +1107,6 @@ export const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.orDie);
-      if (ended.ended && status === "skipped") skippedUnprunedVersion++;
       yield* PubSub.publish(changes, runId);
       if (!ended.ended) return false;
       for (const wait of ended.closed) {
@@ -1254,6 +1228,12 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       if (opened.length === 0) return;
       yield* PubSub.publish(changes, wait.runId);
+      if (wait.deadline !== null) {
+        yield* PubSub.publish(
+          waitDeadlines,
+          DateTime.toEpochMillis(DateTime.makeUnsafe(wait.deadline)),
+        );
+      }
       if (wait.requestJson === null) return;
       yield* tell(wait.runId, `${wait.runId}:${wait.name}:${at}`, at, {
         type: "workflow.needs_input",
@@ -1281,10 +1261,14 @@ export const make = Effect.gen(function* () {
         const at = yield* now;
         const [taken] = yield* claimWait(runId, name, woke, at);
         if (taken !== undefined && signalId !== undefined) {
+          yield* sql`
+            DELETE FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until <= ${at}
+          `;
           const receipt = yield* sql`
             INSERT INTO workflow_signals (signal_id, kept_until)
             VALUES (${signalId}, MAX(${yield* idsKeptUntil}, COALESCE(
-              (SELECT expires_at FROM workflow_mail WHERE signal_id = ${signalId}), ''
+              (SELECT expires_at FROM workflow_mail
+                WHERE signal_id = ${signalId} AND expires_at > ${at}), ''
             )))
             ON CONFLICT (signal_id) DO NOTHING
             RETURNING signal_id
@@ -1325,7 +1309,7 @@ export const make = Effect.gen(function* () {
         FROM workflow_waits w
         CROSS JOIN workflow_runs r ON r.run_id = w.run_id
         WHERE w.woke_json IS NOT NULL AND w.signalled_at <= ${before}
-          AND r.ended_at IS NULL
+          AND r.ended_at IS NULL AND r.status != 'paused'
       `.pipe(Effect.orDie);
     }),
     waitsClaimed: Effect.fn("WorkflowStore.waitsClaimed")(function* (runId) {
@@ -1340,7 +1324,9 @@ export const make = Effect.gen(function* () {
             const at = yield* now;
             // A kept copy of an id that already woke a wait straight is spent: it is dropped, so
             // it wakes no second wait and is not offered again.
-            const seen = yield* sql`SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId}`;
+            const seen = yield* sql`
+              SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until > ${at}
+            `;
             if (seen.length > 0) {
               yield* sql`DELETE FROM workflow_mail WHERE signal_id = ${signalId}`;
               return "gone" as const;
@@ -1355,6 +1341,9 @@ export const make = Effect.gen(function* () {
             const copy = taken[0];
             if (copy === undefined) return yield* Effect.fail("gone" as const);
             const keep = yield* idsKeptUntil;
+            yield* sql`
+              DELETE FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until <= ${at}
+            `;
             const receipt = yield* sql`
               INSERT INTO workflow_signals (signal_id, kept_until)
               VALUES (${signalId}, ${copy.expires_at > keep ? copy.expires_at : keep})
@@ -1398,7 +1387,6 @@ export const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
     }),
     pruneSkipped: Effect.fn("WorkflowStore.pruneSkipped")(function* (kept, limit) {
-      const skippedVersion = skippedUnprunedVersion;
       // Named, or SQLite picks the status index and reads every skipped run's row.
       const workflows = yield* sql<{ workflow: string }>`
         SELECT DISTINCT workflow FROM workflow_runs INDEXED BY workflow_runs_skipped
@@ -1447,7 +1435,6 @@ export const make = Effect.gen(function* () {
           deleted += ids.length;
           last = ids.at(-1);
         }
-        skippedPrunedVersion = Math.max(skippedPrunedVersion, skippedVersion);
         return deleted;
       }).pipe(
         Effect.ensuring(
@@ -1475,8 +1462,9 @@ export const make = Effect.gen(function* () {
       );
     }),
     signalSeen: Effect.fn("WorkflowStore.signalSeen")(function* (signalId) {
+      const at = yield* now;
       const rows = yield* sql`
-        SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId}
+        SELECT 1 FROM workflow_signals WHERE signal_id = ${signalId} AND kept_until > ${at}
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),
@@ -1585,111 +1573,13 @@ export const make = Effect.gen(function* () {
         WHERE r.status = 'cancelled'
       `.pipe(Effect.orDie);
     }),
-    hasCancelsCutShort: Effect.fn("WorkflowStore.hasCancelsCutShort")(function* (except) {
-      const rows = yield* sql<{ readonly pending: number | bigint }>`
-        SELECT EXISTS (
-          SELECT 1 FROM (
-            SELECT DISTINCT run_id FROM workflow_steps
-            WHERE status = 'running' AND name != ${except}
-          ) s
-          CROSS JOIN workflow_runs r ON r.run_id = s.run_id
-          WHERE r.status = 'cancelled'
-        ) AS pending
-      `.pipe(Effect.orDie);
-      return Number(rows[0]?.pending ?? 0) === 1;
-    }),
-    sweepHints: sql<{
-      readonly next_deadline: string | null;
-      readonly next_claimed: string | null;
-      readonly next_mail_expiry: string | null;
-      readonly next_signal_expiry: string | null;
-      readonly next_unpruned: string | null;
-      readonly has_running: number | bigint;
-      readonly has_unwoken_places: number | bigint;
-      readonly has_orphans: number | bigint;
-      readonly has_untold: number | bigint;
-      readonly min_unheld_paused_pauses: number | bigint | null;
-      readonly has_watches: number | bigint;
-    }>`
-      SELECT
-        (SELECT MIN(deadline) FROM workflow_waits
-          WHERE signalled_at IS NULL AND deadline IS NOT NULL) AS next_deadline,
-        (SELECT MIN(w.signalled_at)
-          FROM workflow_waits w
-          CROSS JOIN workflow_runs r ON r.run_id = w.run_id
-          WHERE w.woke_json IS NOT NULL
-            AND r.ended_at IS NULL
-            AND r.status != 'paused'
-            AND NOT EXISTS (
-              SELECT 1 FROM workflow_pool_places p
-              WHERE p.run_id = w.run_id AND p.state = 'returning'
-            )) AS next_claimed,
-        (SELECT MIN(expires_at) FROM workflow_mail
-          WHERE expires_at < '9999-12-31T23:59:59.999Z') AS next_mail_expiry,
-        (SELECT MIN(kept_until) FROM workflow_signals
-          WHERE kept_until < '9999-12-31T23:59:59.999Z') AS next_signal_expiry,
-        (SELECT r.ended_at FROM workflow_runs r
-          WHERE r.ended_at IS NOT NULL AND r.engine_pruned_at IS NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM workflow_steps s
-              WHERE s.run_id = r.run_id AND s.status = 'running'
-            )
-          ORDER BY r.ended_at LIMIT 1) AS next_unpruned,
-        EXISTS (SELECT 1 FROM workflow_runs WHERE status = 'running') AS has_running,
-        (EXISTS (
-          SELECT 1 FROM workflow_pool_places p
-          JOIN workflow_waits w ON w.run_id = p.run_id AND w.name = p.name
-          WHERE p.state = 'held' AND w.signalled_at IS NULL
-        ) OR EXISTS (
-          SELECT 1 FROM workflow_pool_places WHERE state = 'back'
-        )) AS has_unwoken_places,
-        EXISTS (
-          SELECT 1 FROM workflow_runs c
-          CROSS JOIN workflow_runs p ON p.run_id = c.parent_run_id
-          WHERE c.ended_at IS NULL AND p.status = 'cancelled'
-        ) AS has_orphans,
-        EXISTS (
-          SELECT 1 FROM workflow_waits w
-          CROSS JOIN workflow_runs c ON c.parent_run_id = w.run_id AND c.parent_wait = w.name
-          WHERE w.signalled_at IS NULL AND c.ended_at IS NOT NULL
-        ) AS has_untold,
-        (SELECT MIN(pauses) FROM workflow_runs
-          WHERE status = 'paused' AND held = 0 AND pauses >= 1) AS min_unheld_paused_pauses,
-        EXISTS (
-          SELECT 1 FROM workflow_waits WHERE watch_json IS NOT NULL AND signalled_at IS NULL
-        ) AS has_watches
+    nextWaitDeadline: sql<{ readonly deadline: string | null }>`
+      SELECT MIN(deadline) AS deadline FROM workflow_waits
+      WHERE signalled_at IS NULL AND deadline IS NOT NULL
     `.pipe(
       Effect.orDie,
-      Effect.map((rows) => {
-        const row = rows[0];
-        return {
-          nextDeadline: row?.next_deadline ?? null,
-          nextClaimed: row?.next_claimed ?? null,
-          nextMailExpiry: row?.next_mail_expiry ?? null,
-          nextSignalExpiry: row?.next_signal_expiry ?? null,
-          nextUnpruned: row?.next_unpruned ?? null,
-          hasRunning: Number(row?.has_running ?? 0) === 1,
-          hasUnwokenPlaces: Number(row?.has_unwoken_places ?? 0) === 1,
-          hasOrphans: Number(row?.has_orphans ?? 0) === 1,
-          hasUntold: Number(row?.has_untold ?? 0) === 1,
-          minUnheldPausedPauses:
-            row?.min_unheld_paused_pauses == null ? null : Number(row.min_unheld_paused_pauses),
-          hasWatches: Number(row?.has_watches ?? 0) === 1,
-          hasSkippedToCheck: skippedPrunedVersion < skippedUnprunedVersion,
-        } satisfies SweepHints;
-      }),
+      Effect.map((rows) => rows[0]?.deadline ?? null),
     ),
-    pausedResumes: Effect.fn("WorkflowStore.pausedResumes")(function* (maxPauses) {
-      if (maxPauses <= 0) return [];
-      return yield* sql<{
-        readonly engine_tag: string;
-        readonly pauses: number | bigint;
-        readonly updated_at: string;
-      }>`
-        SELECT engine_tag, pauses, updated_at FROM workflow_runs
-        WHERE status = 'paused' AND held = 0 AND pauses BETWEEN 1 AND ${maxPauses}
-      `.pipe(Effect.orDie);
-    }),
     // CROSS JOIN keeps the few open waits outside: SQLite would otherwise read every run.
     untold: sql<RunRow>`
       SELECT c.* FROM workflow_waits w
@@ -1904,23 +1794,30 @@ export const make = Effect.gen(function* () {
       WHERE watch_json IS NOT NULL AND signalled_at IS NULL ORDER BY opened_at
     `.pipe(Effect.orDie),
     mailPut: Effect.fn("WorkflowStore.mailPut")(function* (mail) {
+      const at = yield* now;
       yield* sql
         .withTransaction(
-          Effect.andThen(
-            sql`
+          Effect.gen(function* () {
+            yield* sql`
+              DELETE FROM workflow_mail
+              WHERE signal_id = ${mail.signalId} AND expires_at <= ${at}
+            `;
+            yield* sql`
               INSERT INTO workflow_mail (signal_id, address, value_json, expires_at, sender_json)
               VALUES (
                 ${mail.signalId}, ${mailAddress(mail.address)}, ${mail.valueJson},
                 ${mail.expiresAt}, ${senderText(mail.sender)}
               )
               ON CONFLICT (signal_id) DO NOTHING
-            `,
+            `;
             // A copy kept by a retry that raced the first delivery outlives no receipt of it.
-            sql`
+            yield* sql`
               UPDATE workflow_signals SET kept_until = ${mail.expiresAt}
-              WHERE signal_id = ${mail.signalId} AND kept_until < ${mail.expiresAt}
-            `,
-          ),
+              WHERE signal_id = ${mail.signalId}
+                AND kept_until > ${at}
+                AND kept_until < ${mail.expiresAt}
+            `;
+          }),
         )
         .pipe(Effect.orDie);
     }),
@@ -1952,8 +1849,10 @@ export const make = Effect.gen(function* () {
       };
     }),
     mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
+      const at = yield* now;
       const rows = yield* sql<{ sender_json: string | null }>`
-        SELECT sender_json FROM workflow_mail WHERE signal_id = ${signalId}
+        SELECT sender_json FROM workflow_mail
+        WHERE signal_id = ${signalId} AND expires_at > ${at}
       `.pipe(Effect.orDie);
       const kept = rows[0]?.sender_json;
       return kept === undefined || kept === null ? undefined : senderOf(kept);

@@ -393,6 +393,7 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
       const address = { workflow: "gate", channel: "ready" };
       yield* store.runStarted({
         runId: "r1",
@@ -442,12 +443,49 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
           }),
           waitOpen: (yield* store.waitAt({ runId: "r1", wait: "go" })) !== undefined,
           receipt: yield* store.signalSeen("first"),
-          rowPresent: (yield* store.mailSender("first")) !== undefined,
+          senderVisible: (yield* store.mailSender("first")) !== undefined,
+          rowPresent:
+            (yield* sql`SELECT 1 FROM workflow_mail WHERE signal_id = 'first'`).length > 0,
         },
         live
-          ? { next: "first", claim: "delivered", waitOpen: false, receipt: true, rowPresent: false }
-          : { next: "second", claim: "gone", waitOpen: true, receipt: false, rowPresent: true },
+          ? {
+              next: "first",
+              claim: "delivered",
+              waitOpen: false,
+              receipt: true,
+              senderVisible: false,
+              rowPresent: false,
+            }
+          : {
+              next: "second",
+              claim: "gone",
+              waitOpen: true,
+              receipt: false,
+              senderVisible: false,
+              rowPresent: true,
+            },
       );
+      if (!live) {
+        // Re-buffering the same id after expiry replaces the stale row before mailExpire runs.
+        const replacementSender = {
+          answeredBy: "other",
+          answeredBySession: "session-2",
+          answeredAt: "1970-01-01T00:00:02.000Z",
+        };
+        yield* store.mailPut({
+          signalId: "first",
+          address,
+          valueJson: "3",
+          expiresAt: "1970-01-01T00:00:05.000Z",
+          sender: replacementSender,
+        });
+        assert.deepStrictEqual(yield* store.mailSender("first"), replacementSender);
+        assert.equal((yield* store.mailNext([address], new Set(["second"])))?.valueJson, "3");
+        assert.equal(
+          yield* store.mailDeliver("first", "r1", "go", { expired: false, value: 3 }),
+          "delivered",
+        );
+      }
     }),
   ),
 );
@@ -675,8 +713,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         watches: store.watches,
         runsToEndOne: store.runsToEnd("onEnd", 5, ["intake@1"]),
         runsToEndMany: store.runsToEnd("onEnd", 5, ["intake@1", "other@1"]),
-        sweepHints: store.sweepHints,
-        hasCancelsCutShort: store.hasCancelsCutShort("onEnd"),
+        nextWaitDeadline: store.nextWaitDeadline,
         pruneSkipped: store.pruneSkipped(1, 100),
       };
       const plans: Record<string, ReadonlyArray<string>> = {};
@@ -738,8 +775,8 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         );
       }
       assert.isTrue(
-        plans.hasCancelsCutShort!.some((detail) => detail.includes("workflow_steps_running")),
-        JSON.stringify(plans.hasCancelsCutShort),
+        plans.nextWaitDeadline!.some((detail) => detail.includes("workflow_waits_open_deadline")),
+        JSON.stringify(plans.nextWaitDeadline),
       );
       // A list of one status comes in index order, with no sort of every run of that status.
       assert.isFalse(
