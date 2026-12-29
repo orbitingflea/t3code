@@ -950,7 +950,7 @@ export function buildBudgetLimitsPanelView(
     takeawayTone: dep === null ? "muted" : "danger",
     nextResetText:
       nextRefill && nextRefill.atMs > nowMs
-        ? `Resets in ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
+        ? `${resetsMonthly ? "Resets" : "Refills"} in ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
         : null,
     staleUpdatedText,
     burnSummary:

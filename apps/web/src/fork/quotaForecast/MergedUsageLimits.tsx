@@ -310,7 +310,6 @@ function ProviderLimitsCard({
 function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) {
   const [expanded, setExpanded] = useState(false);
   const { view } = panel;
-  if (!view && !panel.error) return null;
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border/70 p-4">
@@ -381,7 +380,12 @@ function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) 
                       {account.label}
                       {account.active ? " · Active" : ""}
                     </span>
-                    <span className="ms-auto shrink-0 font-semibold text-foreground tabular-nums">
+                    <span
+                      className={cn(
+                        "ms-auto shrink-0 font-semibold tabular-nums",
+                        TONE_CLASS[account.tone],
+                      )}
+                    >
                       {account.remaining}
                     </span>
                     <span className="shrink-0 text-muted-foreground tabular-nums">
@@ -398,7 +402,8 @@ function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) 
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.max(0, Math.min(100, account.remainingPct))}%`,
-                        backgroundColor: BUDGET_COLOR,
+                        backgroundColor:
+                          account.tone === "warning" ? "var(--warning-foreground)" : BUDGET_COLOR,
                       }}
                     />
                   </div>
@@ -407,8 +412,12 @@ function BudgetLimitsCard({ panel }: { readonly panel: BudgetLimitsPanelView }) 
             </div>
           ) : null}
         </>
-      ) : (
+      ) : panel.error ? (
         <p className="text-xs text-warning-foreground">{panel.error}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          No {panel.label} monthly budget accounts reported yet.
+        </p>
       )}
     </section>
   );
@@ -451,8 +460,7 @@ export function MergedUsageLimits({
   const budgetPanels = budgets.budgets.map((entry) =>
     buildBudgetLimitsPanelView(presentations, entry, duplicateBudgetLabels, nowMs),
   );
-  const visibleBudgetPanels = budgetPanels.filter((panel) => panel.view !== null || panel.error);
-  const showBudgetSkeleton = budgets.loading && visibleBudgetPanels.length === 0;
+  const showBudgetSkeleton = budgets.loading && budgetPanels.length === 0;
 
   useImperativeHandle(refreshRef, () => () => {
     setOpenedAt(Date.now());
@@ -465,14 +473,14 @@ export function MergedUsageLimits({
     <UsageLimitsPooled
       presentations={presentations}
       now={nowMs}
-      hasExtraContent={showBudgetSkeleton || visibleBudgetPanels.length > 0}
+      hasExtraContent={showBudgetSkeleton || budgetPanels.length > 0}
       afterPools={
         showBudgetSkeleton ? (
           <div role="status" aria-label="Loading monthly budget forecast">
             <Skeleton shape="card" className="h-44 w-full sm:h-48" />
           </div>
         ) : (
-          visibleBudgetPanels.map((panel) => <BudgetLimitsCard key={panel.key} panel={panel} />)
+          budgetPanels.map((panel) => <BudgetLimitsCard key={panel.key} panel={panel} />)
         )
       }
       renderPool={(pool, links, defaultSection) => {

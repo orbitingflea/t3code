@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type {
   GetQuotaForecastBudgetsResult,
   GetQuotaForecastHistoryResult,
@@ -70,7 +70,7 @@ function makePresentations(providers: ReadonlyArray<ServerProvider>) {
       ENV_ID,
       {
         entry: { target: { _tag: "PrimaryConnectionTarget", label: "Local" } },
-        connection: { phase: "connected" },
+        connection: { phase: "connected", error: null, traceId: null },
         serverConfig: {
           providers,
           usageLimitSources: [
@@ -112,8 +112,14 @@ function makeRegistry(
       environmentSession.sessionStateAtom(ENV_ID),
       AsyncResult.success({
         authenticated: true,
-        scopes: ["diagnostics:read"],
-      }) as never,
+        auth: {
+          policy: "loopback-browser" as const,
+          bootstrapMethods: [],
+          sessionMethods: [],
+          sessionCookieName: TrimmedNonEmptyString.make("t3_session"),
+        },
+        scopes: ["diagnostics:read" as const],
+      }),
     ),
     ...(options.globalResets !== undefined
       ? [Atom.initialValue(quotaGlobalResetsAtom(ENV_ID), options.globalResets)]
@@ -255,8 +261,9 @@ describe("MergedUsageLimits", () => {
               billingEnabled: true,
               accounts: [
                 { id: "g1", label: "GCP Main", active: true, spent: 24, cap: 130, reserve: 30 },
+                { id: "g2", label: "GCP Low", active: false, spent: 122, cap: 130, reserve: 0 },
               ],
-              points: [{ ts: NOW_MS / 1000, spent: 24 }],
+              points: [{ ts: NOW_MS / 1000, spent: 146 }],
             },
           ],
         }),
@@ -289,7 +296,7 @@ describe("MergedUsageLimits", () => {
     await expect.element(screen.getByRole("heading", { name: "Codex" })).toBeVisible();
     await expect.element(screen.getByRole("heading", { name: "Antigravity" })).toBeVisible();
     await expect.element(screen.getByRole("heading", { name: "GCP" })).toBeVisible();
-    await expect.element(screen.getByText("$76").first()).toBeVisible();
+    await expect.element(screen.getByText("$84").first()).toBeVisible();
     await expect.element(screen.getByText(/Official reset/)).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Source" })).toBeVisible();
 
@@ -297,9 +304,13 @@ describe("MergedUsageLimits", () => {
     await expect.element(screen.getByRole("button", { name: "Claude & GPT" })).toBeVisible();
     await page.getByRole("button", { name: "Claude & GPT" }).click();
     await expect.element(screen.getByText("Additional limits")).toBeVisible();
+
+    await page.getByRole("button", { name: "Details" }).nth(3).click();
+    await expect.element(screen.getByText("GCP Low")).toBeVisible();
+    await expect.element(screen.getByText("$8").first()).toHaveClass("text-warning-foreground");
   });
 
-  it("shows loading skeletons while history is pending and surfaces budget errors without accounts", async () => {
+  it("shows loading skeletons while history is pending and surfaces budget error and empty-account cards", async () => {
     using _guest = visitGuestPage();
     window.localStorage.clear();
     const presentations = makePresentations([
@@ -333,6 +344,18 @@ describe("MergedUsageLimits", () => {
               points: [],
               error: "Billing script timed out",
             },
+            {
+              id: "aws",
+              label: "AWS",
+              currency: "USD",
+              periodLabel: "2030-06 (PT)",
+              periodStartAt: "2030-06-01T07:00:00Z",
+              periodEndAt: "2030-07-01T07:00:00Z",
+              checkedAt: CHECKED_AT,
+              billingEnabled: true,
+              accounts: [],
+              points: [],
+            },
           ],
         }),
       }),
@@ -350,5 +373,8 @@ describe("MergedUsageLimits", () => {
       .element(screen.getByRole("status", { name: "Loading Claude quota forecast" }))
       .toBeInTheDocument();
     await expect.element(screen.getByText("Billing script timed out")).toBeVisible();
+    await expect
+      .element(screen.getByText("No AWS monthly budget accounts reported yet."))
+      .toBeVisible();
   });
 });
