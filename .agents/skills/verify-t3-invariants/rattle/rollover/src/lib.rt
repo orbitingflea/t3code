@@ -94,6 +94,8 @@ pub struct ProxyState {
     pub has_active_turn: bool,
     pub turn_start_completed: bool,
     pub has_inner_turn_id: bool,
+    /// Whether `resolveTerminalProviderTurnId` (lines 486-489) can resolve a provider turn ID.
+    pub has_known_turn_id: bool,
     pub is_compact: bool,
     pub started_via_resume: bool,
     pub rollover_count: u64,
@@ -127,6 +129,8 @@ pub struct ProxyState {
 pub enum Event {
     /// `maybeArmSafepointForNewTurn` sets `turn.turnStartCompleted = true` (lines 1836-1840).
     MarkTurnStartCompleted,
+    /// `runTurnStart` `Effect.onError` when original `startTurn` or `resumeTurn` fails (lines 1842-1865).
+    TurnStartFailed,
     /// `startForwarder` root `provider_turn.updated(running)` sets `currentInnerProviderTurnId` (lines 840-857).
     ObserveInnerTurnRunning(u64),
     /// `startRotation(turn, expectedGeneration, trigger)` (lines 1198-1250).
@@ -157,6 +161,7 @@ pub enum Event {
 pub enum Reply {
     Ignored,
     TurnStartMarked,
+    TurnStartFailed,
     InnerTurnObserved,
     DroppedStale,
     Suppressed,
@@ -195,6 +200,7 @@ pub fn initial_state(is_compact: bool, started_via_resume: bool) -> ProxyState
     ensures { result.has_active_turn ≡ true }
     ensures { result.turn_start_completed ≡ false }
     ensures { result.has_inner_turn_id ≡ false }
+    ensures { result.has_known_turn_id ≡ false }
     ensures { result.user_interrupt_requested ≡ false }
     ensures { result.terminal_emitted ≡ false }
     ensures { result.active_turn_terminals_emitted ≡ 0 }
@@ -208,6 +214,7 @@ pub fn initial_state(is_compact: bool, started_via_resume: bool) -> ProxyState
         has_active_turn: true,
         turn_start_completed: false,
         has_inner_turn_id: false,
+        has_known_turn_id: false,
         is_compact,
         started_via_resume,
         rollover_count: 0,
@@ -272,6 +279,7 @@ fn set_interrupt_settled_once(state: &mut ProxyState, val: InterruptSettledVal)
     ensures { state.new.has_active_turn ≡ state.old.has_active_turn }
     ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
     ensures { state.new.has_inner_turn_id ≡ state.old.has_inner_turn_id }
+    ensures { state.new.has_known_turn_id ≡ state.old.has_known_turn_id }
     ensures { state.new.is_compact ≡ state.old.is_compact }
     ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
     ensures { state.new.rollover_count ≡ state.old.rollover_count }
@@ -311,6 +319,7 @@ fn set_step4_signal_once(state: &mut ProxyState, val: Step4SignalVal)
     ensures { state.new.has_active_turn ≡ state.old.has_active_turn }
     ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
     ensures { state.new.has_inner_turn_id ≡ state.old.has_inner_turn_id }
+    ensures { state.new.has_known_turn_id ≡ state.old.has_known_turn_id }
     ensures { state.new.is_compact ≡ state.old.is_compact }
     ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
     ensures { state.new.rollover_count ≡ state.old.rollover_count }
@@ -346,6 +355,7 @@ fn tear_down_current_inner(state: &mut ProxyState)
     ensures { state.new.has_active_turn ≡ state.old.has_active_turn }
     ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
     ensures { state.new.has_inner_turn_id ≡ state.old.has_inner_turn_id }
+    ensures { state.new.has_known_turn_id ≡ state.old.has_known_turn_id }
     ensures { state.new.is_compact ≡ state.old.is_compact }
     ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
     ensures { state.new.rollover_count ≡ state.old.rollover_count }
@@ -390,6 +400,7 @@ fn reset_rollover_to_idle(state: &mut ProxyState)
     ensures { state.new.has_active_turn ≡ state.old.has_active_turn }
     ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
     ensures { state.new.has_inner_turn_id ≡ state.old.has_inner_turn_id }
+    ensures { state.new.has_known_turn_id ≡ state.old.has_known_turn_id }
     ensures { state.new.is_compact ≡ state.old.is_compact }
     ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
     ensures { state.new.rollover_count ≡ state.old.rollover_count }
@@ -410,11 +421,12 @@ fn reset_rollover_to_idle(state: &mut ProxyState)
     state.exec_trigger = TriggerKind::NoTrigger;
 }
 
-/// `emitSyntheticTerminal` / `emitRootTerminal` + `clearActiveTurn`
-/// (launchHookSessionProxy.ts:491-575, 958-964).
-fn emit_terminal_once(state: &mut ProxyState)
+/// `emitRootTerminal` + `clearActiveTurn` (launchHookSessionProxy.ts:958-964).
+/// Called only from `startForwarder` on an open session with a real root `turn.terminal` event.
+fn emit_root_terminal(state: &mut ProxyState)
     ensures { state.new.terminal_emitted ≡ true }
     ensures { state.new.has_active_turn ≡ false }
+    ensures { state.new.has_known_turn_id ≡ true }
     ensures { state.old.terminal_emitted ≡ false → state.old.active_turn_terminals_emitted ≡ 0 → state.new.active_turn_terminals_emitted ≡ 1 }
     ensures { state.old.terminal_emitted ≡ true → state.new.active_turn_terminals_emitted ≡ state.old.active_turn_terminals_emitted }
     ensures { state.new.closed ≡ state.old.closed }
@@ -439,9 +451,49 @@ fn emit_terminal_once(state: &mut ProxyState)
     ensures { state.new.exec_expected_gen ≡ state.old.exec_expected_gen }
     ensures { state.new.exec_trigger ≡ state.old.exec_trigger }
 {
+    state.has_known_turn_id = true;
     if !state.terminal_emitted {
         state.terminal_emitted = true;
         if state.active_turn_terminals_emitted < MAX_GEN {
+            state.active_turn_terminals_emitted = state.active_turn_terminals_emitted + 1;
+        }
+    }
+    state.has_active_turn = false;
+}
+
+/// `emitSyntheticTerminal` + `clearActiveTurn` (launchHookSessionProxy.ts:491-575).
+/// Sends `turn.terminal` only when `!closed` and `resolveTerminalProviderTurnId` is defined.
+fn emit_synthetic_terminal(state: &mut ProxyState)
+    ensures { state.new.terminal_emitted ≡ true }
+    ensures { state.new.has_active_turn ≡ false }
+    ensures { (state.old.terminal_emitted ≡ false) × (state.old.closed ≡ false) × (state.old.has_known_turn_id ≡ true) → state.old.active_turn_terminals_emitted ≡ 0 → state.new.active_turn_terminals_emitted ≡ 1 }
+    ensures { ((state.old.terminal_emitted ≡ true) ⊎ (state.old.closed ≡ true) ⊎ (state.old.has_known_turn_id ≡ false)) → state.new.active_turn_terminals_emitted ≡ state.old.active_turn_terminals_emitted }
+    ensures { state.new.closed ≡ state.old.closed }
+    ensures { state.new.generation ≡ state.old.generation }
+    ensures { state.new.current_gen ≡ state.old.current_gen }
+    ensures { state.new.proxy_stream_ended ≡ state.old.proxy_stream_ended }
+    ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
+    ensures { state.new.has_inner_turn_id ≡ state.old.has_inner_turn_id }
+    ensures { state.new.has_known_turn_id ≡ state.old.has_known_turn_id }
+    ensures { state.new.is_compact ≡ state.old.is_compact }
+    ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
+    ensures { state.new.rollover_count ≡ state.old.rollover_count }
+    ensures { state.new.user_interrupt_requested ≡ state.old.user_interrupt_requested }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.from_generation ≡ state.old.from_generation }
+    ensures { state.new.rollover_aborted ≡ state.old.rollover_aborted }
+    ensures { state.new.interrupt_settled ≡ state.old.interrupt_settled }
+    ensures { state.new.has_step4 ≡ state.old.has_step4 }
+    ensures { state.new.step4_expected_gen ≡ state.old.step4_expected_gen }
+    ensures { state.new.step4_signal ≡ state.old.step4_signal }
+    ensures { state.new.step4_usage_limit_deferred ≡ state.old.step4_usage_limit_deferred }
+    ensures { state.new.exec_stage ≡ state.old.exec_stage }
+    ensures { state.new.exec_expected_gen ≡ state.old.exec_expected_gen }
+    ensures { state.new.exec_trigger ≡ state.old.exec_trigger }
+{
+    if !state.terminal_emitted {
+        state.terminal_emitted = true;
+        if !state.closed && state.has_known_turn_id && state.active_turn_terminals_emitted < MAX_GEN {
             state.active_turn_terminals_emitted = state.active_turn_terminals_emitted + 1;
         }
     }
@@ -458,8 +510,8 @@ fn finish_with_terminal_and_stop(state: &mut ProxyState)
     ensures { state.new.step4_signal ≡ types.SigPending }
     ensures { state.new.step4_usage_limit_deferred ≡ false }
     ensures { state.new.exec_stage ≡ types.ExecIdle }
-    ensures { state.old.terminal_emitted ≡ false → state.old.active_turn_terminals_emitted ≡ 0 → state.new.active_turn_terminals_emitted ≡ 1 }
-    ensures { state.old.terminal_emitted ≡ true → state.new.active_turn_terminals_emitted ≡ state.old.active_turn_terminals_emitted }
+    ensures { (state.old.terminal_emitted ≡ false) × (state.old.closed ≡ false) × (state.old.has_known_turn_id ≡ true) → state.old.active_turn_terminals_emitted ≡ 0 → state.new.active_turn_terminals_emitted ≡ 1 }
+    ensures { ((state.old.terminal_emitted ≡ true) ⊎ (state.old.closed ≡ true) ⊎ (state.old.has_known_turn_id ≡ false)) → state.new.active_turn_terminals_emitted ≡ state.old.active_turn_terminals_emitted }
     ensures { state.new.closed ≡ state.old.closed }
     ensures { state.new.generation ≡ state.old.generation }
     ensures { state.new.current_gen ≡ state.old.current_gen }
@@ -469,8 +521,9 @@ fn finish_with_terminal_and_stop(state: &mut ProxyState)
     ensures { state.new.started_via_resume ≡ state.old.started_via_resume }
     ensures { state.new.turn_start_completed ≡ state.old.turn_start_completed }
     ensures { state.new.has_inner_turn_id ≡ state.old.has_inner_turn_id }
+    ensures { state.new.has_known_turn_id ≡ state.old.has_known_turn_id }
 {
-    emit_terminal_once(state);
+    emit_synthetic_terminal(state);
     state.proxy_stream_ended = true;
     reset_rollover_to_idle(state);
 }
@@ -486,6 +539,23 @@ fn mark_turn_start_completed(state: &mut ProxyState) -> Reply
     Reply::TurnStartMarked
 }
 
+/// `runTurnStart` `Effect.onError` when original `startTurn` or `resumeTurn` fails (lines 1842-1865).
+fn turn_start_failed(state: &mut ProxyState) -> Reply
+    ensures { specs.Rules state.old types.TurnStartFailed result state.new }
+{
+    if !state.has_active_turn || state.turn_start_completed {
+        return Reply::Ignored;
+    }
+    match state.phase {
+        RolloverTag::Idle => {}
+        RolloverTag::Interrupting | RolloverTag::Swapping => {
+            state.rollover_aborted = true;
+        }
+    }
+    state.has_active_turn = false;
+    Reply::TurnStartFailed
+}
+
 /// `startForwarder` root `provider_turn.updated(running)` (launchHookSessionProxy.ts:840-857).
 fn observe_inner_turn_running(state: &mut ProxyState, g: u64) -> Reply
     ensures { specs.Rules state.old (types.ObserveInnerTurnRunning g) result state.new }
@@ -494,6 +564,7 @@ fn observe_inner_turn_running(state: &mut ProxyState, g: u64) -> Reply
         return Reply::DroppedStale;
     }
     state.has_inner_turn_id = true;
+    state.has_known_turn_id = true;
     Reply::InnerTurnObserved
 }
 
@@ -598,6 +669,8 @@ fn forward_turn_terminal(
     if !state.has_active_turn {
         return Reply::ForwardedAfterTurnCleared;
     }
+    // Faithful to line 954: root `turn.terminal` records `lastObservedRootProviderTurnId`.
+    state.has_known_turn_id = true;
     let interrupting_this_gen = match state.phase {
         RolloverTag::Interrupting => state.from_generation == g,
         RolloverTag::Idle => false,
@@ -606,7 +679,7 @@ fn forward_turn_terminal(
     if interrupting_this_gen {
         match kind {
             TerminalKind::TermCompleted => {
-                emit_terminal_once(state);
+                emit_root_terminal(state);
                 set_interrupt_settled_once(state, InterruptSettledVal::IntCompleted);
                 return Reply::EmittedTerminal;
             }
@@ -615,7 +688,7 @@ fn forward_turn_terminal(
             | TerminalKind::TermFailedUsageLimit
             | TerminalKind::TermFailedNoAvailableAccount => {
                 if state.user_interrupt_requested {
-                    emit_terminal_once(state);
+                    emit_root_terminal(state);
                     set_interrupt_settled_once(state, InterruptSettledVal::IntUserInterrupted);
                     return Reply::EmittedTerminal;
                 }
@@ -667,7 +740,7 @@ fn forward_turn_terminal(
         return Reply::Step4UsageLimitDeferred;
     }
 
-    emit_terminal_once(state);
+    emit_root_terminal(state);
     Reply::EmittedTerminal
 }
 
@@ -984,6 +1057,7 @@ fn transition(state: &mut ProxyState, event: Event) -> Reply
 {
     match event {
         Event::MarkTurnStartCompleted => mark_turn_start_completed(state),
+        Event::TurnStartFailed => turn_start_failed(state),
         Event::ObserveInnerTurnRunning(g) => observe_inner_turn_running(state, g),
         Event::StartRotation(expected_gen, trigger) => start_rotation(state, expected_gen, trigger),
         Event::ForwardSessionStopped(g) => forward_session_stopped(state, g),

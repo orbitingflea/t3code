@@ -5544,4 +5544,96 @@ rl.on("close", () => process.exit(0));
         }
       }),
   );
+
+  it.effect("aborts early usage_limit rotation when the original startTurn call fails", () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const instanceId = ProviderInstanceId.make("codex-default");
+      const threadId = ThreadId.make("thread-start-fail-race");
+      const providerSessionId = ProviderSessionId.make("psess-start-fail-race");
+      const providerThreadId = ProviderThreadId.make("pth-start-fail-race");
+      const attemptId = RunAttemptId.make("attempt-start-fail-race");
+      const turn1Id = ProviderTurnId.make("pturn-start-fail-1");
+      const pThread = makeProviderThread({
+        driver,
+        instanceId,
+        threadId,
+        providerSessionId,
+        providerThreadId,
+        nativeId: "native-start-fail-race",
+      });
+      const rig = makeFakeCoordinatorRig();
+      const emit = makeProxyEvents({ driver, threadId, providerThreadId, attemptId });
+      const step3Entered = yield* Deferred.make<void>();
+      const allowOpenFinish = yield* Deferred.make<void>();
+      let replacementStartTurnCalls = 0;
+
+      const factory = makeFakeInnerFactory({
+        driver,
+        instanceId,
+        providerSessionId,
+        supportsResumeTurn: false,
+        timeline: rig.timeline,
+        onCreated: (handle) => {
+          if (handle.gen === 1) {
+            handle.onStartTurn = () =>
+              Effect.gen(function* () {
+                emit.terminal(handle, turn1Id, "failed", {
+                  failure: makeProviderFailure({
+                    class: "usage_limit",
+                    message: "rate limited",
+                    retryable: true,
+                  }),
+                });
+                yield* Deferred.await(step3Entered);
+                return yield* Effect.die("startTurn rejected after early usage_limit");
+              });
+          } else {
+            handle.onStartTurn = () =>
+              Effect.sync(() => {
+                replacementStartTurnCalls += 1;
+              });
+          }
+        },
+      });
+
+      let openCalls = 0;
+      const wrappedOpenInner: typeof factory.openInnerSession = (args) =>
+        Effect.gen(function* () {
+          openCalls += 1;
+          if (openCalls === 2) {
+            yield* Deferred.succeed(step3Entered, undefined);
+            yield* Deferred.await(allowOpenFinish);
+          }
+          return yield* factory.openInnerSession(args);
+        });
+
+      const sessionScope = yield* Scope.make();
+      const { proxy } = yield* openProxyRig({
+        launchHook: rig.coordinator,
+        sessionScope,
+        providerSessionId,
+        threadId,
+        driver,
+        instanceId,
+        openInnerSession: wrappedOpenInner,
+      });
+
+      const startExit = yield* Effect.exit(
+        proxy.startTurn(
+          makeTurnInput({
+            driver,
+            instanceId,
+            threadId,
+            providerThread: pThread,
+            attemptId,
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(startExit));
+      yield* Deferred.succeed(allowOpenFinish, undefined);
+      yield* Scope.close(sessionScope, Exit.void);
+      assert.strictEqual(replacementStartTurnCalls, 0);
+    }),
+  );
 });

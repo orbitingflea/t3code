@@ -11,7 +11,7 @@ This skill verifies two stateful cores with Rattle (a Rust-like verifier whose c
 
 sync_commit: ff3b8c5535966f875ea3d2b7943f9fc8643baad8
 
-rollover_tree: 68c0942f8c6048a5f78a281b6c14afb42064f506
+rollover_tree: 3aad2513e8d96d8de329ab3de968f15c37ec4a79
 
 | Area                                               | Covered files and functions                                                                                                                                                                             | Verification layer                        | Artifact / command                                                                                                                                            |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,8 +29,8 @@ The rollover model follows these locations in `launchHookSessionProxy.ts`.
 - `MAX_LAUNCH_HOOK_ROLLOVERS_PER_TURN` L45, `step4ForGeneration` L384–392, `isRolloverSuppressingGeneration` L393–396, `emitSyntheticTerminal` L491–575, `canRolloverTurn` L577–587
 - `startForwarder` L795–1073 [`provider_session.updated` L803–813, `turn === null` passthrough L835–838, `turn.terminal` L943–1032, stream exit L1036–1071]
 - `tearDownCurrentInner` L1186–1196, `startRotation` L1198–1250
-- `executeRotation` L1252–1677 [Step 1 L1328–1419, Step 2 L1421–1479, Step 3 L1481–1539, Step 4 L1521–1673]
-- `Scope.addFinalizer` L1698–1713, `beginTurnTracking` / `maybeArmSafepointForNewTurn` L1796–1840, `interruptTurn` L2033–2078
+- `executeRotation` L1252–1687 [Step 1 L1328–1419, Step 2 L1421–1479, Step 3 L1481–1545, Step 4 L1527–1683]
+- `Scope.addFinalizer` L1708–1723, `beginTurnTracking` / `maybeArmSafepointForNewTurn` / `runTurnStart` L1806–1868, `interruptTurn` L2063–2108
 
 ## Properties and user harm
 
