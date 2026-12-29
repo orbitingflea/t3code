@@ -554,10 +554,12 @@ export const make = Effect.gen(function* () {
       ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
     // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
     let supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-    if (!supportsOomPolicy && (yield* syncMemoryLimits(false, true))) {
+    let supportsScopes = supportsOomPolicy || (yield* probe(SCOPE_OPTIONS));
+    if (!supportsScopes && (yield* syncMemoryLimits(false, true))) {
       supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
+      supportsScopes = supportsOomPolicy || (yield* probe(SCOPE_OPTIONS));
     }
-    if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+    if (!supportsScopes) {
       yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
       return undefined;
     }

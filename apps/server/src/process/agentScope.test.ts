@@ -60,7 +60,7 @@ const withFakeSystemd = <A, E>(
     leftovers = false,
     sharedSliceActive = false,
     sharedSliceHasCap = false,
-    failFirstProbe = false,
+    failFirstProbes = 0,
     liveOwner = false,
     slow = false,
   }: {
@@ -68,7 +68,7 @@ const withFakeSystemd = <A, E>(
     readonly leftovers?: boolean;
     readonly sharedSliceActive?: boolean;
     readonly sharedSliceHasCap?: boolean;
-    readonly failFirstProbe?: boolean;
+    readonly failFirstProbes?: number;
     readonly liveOwner?: boolean;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
@@ -87,7 +87,7 @@ const withFakeSystemd = <A, E>(
     const failingVerbs = new Set<string>();
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
-    let remainingProbeFailures = failFirstProbe ? 1 : 0;
+    let remainingProbeFailures = failFirstProbes;
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -597,13 +597,31 @@ describe("AgentScope service", () => {
         yield* withFakeSystemd(
           ({ scope, calls }) =>
             Effect.gen(function* () {
+              const wrapped = yield* scope.wrap({
+                command: "agent",
+                args: [],
+                name: "t",
+                threadId: "a",
+              });
+              expect(wrapped.args).not.toContain("--property=OOMPolicy=stop");
+              const sharedUpdates = calls.filter(
+                (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
+              );
+              expect(sharedUpdates).toEqual([]);
+            }),
+          { oomPolicy: false, sharedSliceActive: true, sharedSliceHasCap: true },
+        );
+
+        yield* withFakeSystemd(
+          ({ scope, calls }) =>
+            Effect.gen(function* () {
               yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
               const sharedUpdates = calls.filter(
                 (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
               );
               expect(sharedUpdates).toHaveLength(1);
             }),
-          { sharedSliceActive: true, sharedSliceHasCap: true, failFirstProbe: true },
+          { sharedSliceActive: true, sharedSliceHasCap: true, failFirstProbes: 2 },
         );
       }),
   );
