@@ -114,8 +114,11 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     return false;
   }
 
-  if (draft.environmentId === null && draft.contentEnvironmentId === undefined) {
-    updateNewChat({ contentEnvironmentId: environmentId });
+  if (draft.environmentId === null) {
+    const existing = draft.contentEnvironmentIds ?? [];
+    if (!existing.includes(environmentId)) {
+      updateNewChat({ contentEnvironmentIds: [...existing, environmentId] });
+    }
   }
   openNewChatWithDraft();
   await applyShareToTarget(share, { environmentId, threadId: draft.threadId });

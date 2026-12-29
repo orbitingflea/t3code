@@ -433,7 +433,7 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
     explicitEnvironmentId: envB,
     environmentId: envB,
     projectId: null,
-    contentEnvironmentId: envA,
+    contentEnvironmentIds: [envA],
   });
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat?.projectId).toBe(projA);
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChatPicks?.attachments).toEqual([
@@ -458,12 +458,12 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
     newChatPicks: {
       modelSelection: lastUsed,
       runtimeMode: "approval-required",
-      attachments: [sharedPhoto, photo],
+      attachments: [photo, sharedPhoto],
     },
   });
   expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat).toBeUndefined();
-  expect(appAtomRegistry.get(newChatDraftAtom)?.contentEnvironmentId).toBeUndefined();
+  expect(appAtomRegistry.get(newChatDraftAtom)?.contentEnvironmentIds).toBeUndefined();
   expect(appAtomRegistry.get(newChatDraftAtom)?.explicitEnvironmentId).toBeUndefined();
 
   // Retargeting to an environment whose config is unavailable drops unverified modelSelection and clears stale explicitEnvironmentId.
@@ -722,7 +722,7 @@ it("selectNewChatProject migrates shared content and empty-draft permission choi
   appAtomRegistry.set(newChatDraftAtom, {
     threadId,
     environmentId: envB,
-    contentEnvironmentId: envA,
+    contentEnvironmentIds: [envA],
     projectId: null,
     workspaceMode: null,
     baseBranch: null,
@@ -745,7 +745,7 @@ it("selectNewChatProject migrates shared content and empty-draft permission choi
   });
   expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
 
-  // Even without contentEnvironmentId, selecting a project on another machine migrates shared content.
+  // Even without contentEnvironmentIds, selecting a project on another machine migrates shared content.
   const threadId2 = ThreadId.make("thread-share-direct");
   appAtomRegistry.set(newChatDraftAtom, {
     threadId: threadId2,
@@ -765,10 +765,11 @@ it("selectNewChatProject migrates shared content and empty-draft permission choi
   expect(drafts.readComposerDraft(`${envB}:${threadId2}`).text).toBe("");
 });
 
-it("switchNewChatEnvironmentWithoutProject carries shares received on an empty machine to the next switch", () => {
+it("switchNewChatEnvironmentWithoutProject defers moving shares until a project is picked and preserves order", () => {
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
   const envC = EnvironmentId.make("env-c");
+  const projA = ProjectId.make("proj-a");
   const projC = ProjectId.make("proj-c");
   const threadId = ThreadId.make("thread-share-migrate");
   drafts.setComposerDraftText(`${envA}:${threadId}`, "Original on A");
@@ -777,7 +778,7 @@ it("switchNewChatEnvironmentWithoutProject carries shares received on an empty m
   const draftOnB = {
     threadId,
     environmentId: envB,
-    contentEnvironmentId: envA,
+    contentEnvironmentIds: [envA],
     projectId: null,
     workspaceMode: null,
     baseBranch: null,
@@ -792,20 +793,50 @@ it("switchNewChatEnvironmentWithoutProject carries shares received on an empty m
     toEnvironmentId: envC,
   });
 
+  // Switching to C without picking a project must not move or upload B's share to C.
   expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
     threadId,
     environmentId: envC,
-    contentEnvironmentId: envA,
+    contentEnvironmentIds: [envA, envB],
     projectId: null,
   });
-  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
-  expect(drafts.readComposerDraft(`${envC}:${threadId}`).text).toBe("Share on B");
-  expect(saved.attachmentsByKey.get(`${envC}:${threadId}`)).toEqual([photo]);
+  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("Share on B");
+  expect(drafts.readComposerDraft(`${envC}:${threadId}`).text).toBe("");
+  expect(saved.attachmentsByKey.get(`${envC}:${threadId}`)).toBeUndefined();
 
   selectNewChatProject(envC, projC);
 
   expect(drafts.readComposerDraft(`${envC}:${threadId}`).text).toBe("Original on A\n\nShare on B");
+  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
   expect(saved.attachmentsByKey.get(`${envC}:${threadId}`)).toEqual([photo]);
+
+  // Returning to A and picking a project there also keeps original text ahead of the later share.
+  const threadIdReturn = ThreadId.make("thread-share-return");
+  drafts.setComposerDraftText(`${envA}:${threadIdReturn}`, "Original on A");
+  drafts.setComposerDraftText(`${envB}:${threadIdReturn}`, "Share on B");
+  saved.attachmentsByKey.set(`${envB}:${threadIdReturn}`, [photo]);
+  const draftReturn = {
+    threadId: threadIdReturn,
+    environmentId: envB,
+    contentEnvironmentIds: [envA],
+    projectId: null,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draftReturn);
+  switchNewChatEnvironmentWithoutProject({
+    draft: draftReturn,
+    fromEnvironmentId: envB,
+    toEnvironmentId: envC,
+  });
+  selectNewChatProject(envA, projA);
+  expect(drafts.readComposerDraft(`${envA}:${threadIdReturn}`).text).toBe(
+    "Original on A\n\nShare on B",
+  );
+  expect(saved.attachmentsByKey.get(`${envC}:${threadIdReturn}`)).toBeUndefined();
+  expect(saved.attachmentsByKey.get(`${envA}:${threadIdReturn}`)).toEqual([photo]);
 });
 
 it("selectNewChatProject allocates a fresh threadId when the target machine already started it", () => {

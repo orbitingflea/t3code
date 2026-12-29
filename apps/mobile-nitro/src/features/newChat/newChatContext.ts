@@ -124,10 +124,9 @@ export function useNewChatContext(draft: NewChatDraft) {
       isPickableProjectMember(project) && !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const hasDeferredContent =
-    draft.contentEnvironmentId !== undefined &&
-    draft.contentEnvironmentId !== environmentId &&
-    hasNewChatContent(draft.contentEnvironmentId, draft.threadId);
+  const hasDeferredContent = (draft.contentEnvironmentIds ?? []).some(
+    (id) => id !== environmentId && hasNewChatContent(id, draft.threadId),
+  );
   const fallbackProject = hasDeferredContent
     ? null
     : newChatFallbackProject({
