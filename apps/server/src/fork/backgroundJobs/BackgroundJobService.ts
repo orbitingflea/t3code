@@ -172,7 +172,6 @@ interface BackgroundJobServiceShape {
     readonly record: BackgroundJobRecord;
     readonly exitCode: number | null;
     readonly deliveredAt: string;
-    readonly reapConfirmed?: boolean | undefined;
   }) => Effect.Effect<void>;
   readonly readLogTail: (id: string) => Effect.Effect<string>;
   readonly wakeVersion: () => Effect.Effect<number>;
@@ -367,9 +366,6 @@ const makeWithPendingWork = Effect.gen(function* () {
         state: { kind: "exited", exitCode: record.exitCode },
       };
     }
-    if (inProcessWaiters.has(record.id)) {
-      return { record, logPath: paths.logPath, state: { kind: "running" } };
-    }
     const exitFileCode = yield* store.readExitCode(record.id);
     if (Option.isSome(exitFileCode)) {
       return {
@@ -431,7 +427,11 @@ const makeWithPendingWork = Effect.gen(function* () {
   let nextHistoryScan = 0;
   let lastPruneAtMs = 0;
 
-  const syncDisk = Effect.fnUntraced(function* (nowMs: number, isInitial: boolean) {
+  const syncDisk = Effect.fnUntraced(function* (
+    nowMs: number,
+    isInitial: boolean,
+    pruneOnDisk: boolean,
+  ) {
     const ids = yield* store.listIds().pipe(Effect.option);
     if (Option.isNone(ids)) return false;
     const unknownIds = ids.value.filter((id) => !index.isKnown(id));
@@ -450,7 +450,7 @@ const makeWithPendingWork = Effect.gen(function* () {
             }
             const record = loaded.value;
             if (record === undefined) return;
-            if (!needsInspection(record) && isExpiredRecord(record, nowMs)) {
+            if (pruneOnDisk && !needsInspection(record) && isExpiredRecord(record, nowMs)) {
               expiredIds.push(id);
               return;
             }
@@ -473,16 +473,17 @@ const makeWithPendingWork = Effect.gen(function* () {
     nextHistoryScan = nowMs + HISTORY_SCAN_INTERVAL_MS;
     if (isInitial) {
       hydrated = true;
-      lastPruneAtMs = nowMs;
+      if (pruneOnDisk) lastPruneAtMs = nowMs;
+      else if (index.nextExpiryAtMs() !== undefined) signalWake();
     }
     return true;
   });
 
-  const ensureHydrated = Effect.fnUntraced(function* (nowMs: number) {
+  const ensureHydrated = Effect.fnUntraced(function* (nowMs: number, pruneOnDisk: boolean) {
     if (hydrated) return;
     yield* hydrationLock.withPermits(1)(
       Effect.gen(function* () {
-        if (!hydrated) yield* syncDisk(nowMs, true);
+        if (!hydrated) yield* syncDisk(nowMs, true, pruneOnDisk);
       }),
     );
   });
@@ -511,7 +512,7 @@ const makeWithPendingWork = Effect.gen(function* () {
 
   const nextSweepDelayMs: BackgroundJobServiceShape["nextSweepDelayMs"] = Effect.fnUntraced(
     function* (hasRetryableWork) {
-      if (hasRetryableWork || hasUnwatchedPending()) return POLL_RETRY_INTERVAL_MS;
+      if (!hydrated || hasRetryableWork || hasUnwatchedPending()) return POLL_RETRY_INTERVAL_MS;
       const nextExpiry = index.nextExpiryAtMs();
       if (nextExpiry === undefined) return null;
       const nowMs = yield* Clock.currentTimeMillis;
@@ -524,11 +525,11 @@ const makeWithPendingWork = Effect.gen(function* () {
   const inspectPending = Effect.fnUntraced(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     if (!hydrated) {
-      yield* ensureHydrated(nowMs);
+      yield* ensureHydrated(nowMs, true);
     } else if (nowMs >= nextHistoryScan) {
       yield* hydrationLock.withPermits(1)(
         Effect.gen(function* () {
-          if (nowMs >= nextHistoryScan) yield* syncDisk(nowMs, false);
+          if (nowMs >= nextHistoryScan) yield* syncDisk(nowMs, false, true);
         }),
       );
     }
@@ -861,7 +862,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   const list: BackgroundJobServiceShape["list"] = Effect.fn("BackgroundJobService.list")(
     function* (threadId) {
       const nowMs = yield* Clock.currentTimeMillis;
-      if (!hydrated) yield* ensureHydrated(nowMs);
+      if (!hydrated) yield* ensureHydrated(nowMs, false);
       const recent = index.listForThread(threadId, nowMs);
       const inspected = yield* Effect.forEach(recent, (record) =>
         inspectRecord(record, nowMs, false),
@@ -898,6 +899,14 @@ const makeWithPendingWork = Effect.gen(function* () {
       return inflight === undefined ? Effect.void : Deferred.await(inflight);
     });
 
+  const releaseStoppingGate = (id: string, gate: Deferred.Deferred<void>) => {
+    if (stoppingJobs.get(id) === gate) {
+      stoppingJobs.delete(id);
+    }
+    Deferred.doneUnsafe(gate, Exit.void);
+    if (index.getPending(id) !== undefined) signalWake();
+  };
+
   const terminateRecord = Effect.fn("BackgroundJobService.terminateRecord")(function* (
     record: BackgroundJobRecord,
     forceReap: boolean,
@@ -918,7 +927,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   const loadRecordById = Effect.fnUntraced(function* (id: string) {
     const cached = index.getRecord(id);
     if (cached !== undefined) return cached;
-    if (!index.hasExpiration(id)) return undefined;
+    if (!index.hasExpiration(id) && index.getPending(id) !== null) return undefined;
     return yield* store.readRecord(id).pipe(Effect.mapError(readMetadataError));
   });
 
@@ -929,7 +938,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       return yield* notFoundError(input.id);
     }
     const startNowMs = yield* Clock.currentTimeMillis;
-    if (!hydrated) yield* ensureHydrated(startNowMs);
+    if (!hydrated) yield* ensureHydrated(startNowMs, false);
 
     while (true) {
       yield* awaitStopping(input.id);
@@ -1013,12 +1022,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       }
 
       const { record: target, gate } = decision;
-      const releaseGate = () => {
-        if (stoppingJobs.get(target.id) === gate) {
-          stoppingJobs.delete(target.id);
-        }
-        Deferred.doneUnsafe(gate, Exit.void);
-      };
+      const releaseGate = () => releaseStoppingGate(target.id, gate);
 
       const terminated = yield* terminateRecord(target, false).pipe(
         Effect.onInterrupt(() => Effect.sync(releaseGate)),
@@ -1093,15 +1097,17 @@ const makeWithPendingWork = Effect.gen(function* () {
               finishedAt: latest.finishedAt ?? nowIso,
               deliveredAt: nowIso,
             };
-            yield* writeRecord(updated).pipe(
+            const saved = yield* writeRecord(updated).pipe(
+              Effect.as(true),
               Effect.catchCause((cause) =>
                 Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
                   jobId: record.id,
                   threadId: record.threadId,
                   cause,
-                }),
+                }).pipe(Effect.as(false)),
               ),
             );
+            if (!saved) return { kind: "none" as const };
             const { earliestExpiryMovedEarlier } = index.upsert(updated);
             if (earliestExpiryMovedEarlier) signalWake();
             return { kind: "exited" as const, record: latest };
@@ -1133,12 +1139,7 @@ const makeWithPendingWork = Effect.gen(function* () {
       }
 
       const { record: target, gate } = decision;
-      const releaseGate = () => {
-        if (stoppingJobs.get(target.id) === gate) {
-          stoppingJobs.delete(target.id);
-        }
-        Deferred.doneUnsafe(gate, Exit.void);
-      };
+      const releaseGate = () => releaseStoppingGate(target.id, gate);
 
       const terminated = yield* terminateRecord(target, true).pipe(
         Effect.onInterrupt(() => Effect.sync(releaseGate)),
@@ -1156,27 +1157,32 @@ const makeWithPendingWork = Effect.gen(function* () {
         return;
       }
 
-      yield* stateLock
+      const persisted = yield* stateLock
         .withPermits(1)(
           Effect.gen(function* () {
             const nowIso = DateTime.formatIso(yield* DateTime.now);
             const updated = markStoppedRecord(target, nowIso);
-            yield* writeRecord(updated).pipe(
+            const saved = yield* writeRecord(updated).pipe(
+              Effect.as(true),
               Effect.catchCause((cause) =>
                 Effect.logWarning("background-jobs.thread-stop-record-write-failed", {
                   jobId: target.id,
                   threadId: target.threadId,
                   cause,
-                }),
+                }).pipe(Effect.as(false)),
               ),
             );
+            if (!saved) return false;
             const { earliestExpiryMovedEarlier } = index.upsert(updated);
             if (earliestExpiryMovedEarlier) signalWake();
+            return true;
           }),
         )
         .pipe(Effect.ensuring(Effect.sync(releaseGate)));
-      yield* cancelWaiter(target.id);
-      yield* forgetLimitedUnit(target);
+      if (persisted) {
+        yield* cancelWaiter(target.id);
+        yield* forgetLimitedUnit(target);
+      }
       return;
     }
   }, Effect.uninterruptible);
@@ -1186,7 +1192,7 @@ const makeWithPendingWork = Effect.gen(function* () {
   )(function* (threadId) {
     for (const token of inFlightSpawns.get(threadId) ?? []) token.cancelled = true;
     const nowMs = yield* Clock.currentTimeMillis;
-    if (!hydrated) yield* ensureHydrated(nowMs);
+    if (!hydrated) yield* ensureHydrated(nowMs, false);
 
     const candidateIds = index.pendingIdsForThread(threadId);
 
@@ -1254,7 +1260,7 @@ const makeWithPendingWork = Effect.gen(function* () {
         if (earliestExpiryMovedEarlier) signalWake();
         return {
           delivered: true,
-          clearUnit: Boolean(updated.limits && updated.unit && input.reapConfirmed !== false),
+          clearUnit: Boolean(updated.limits && updated.unit),
         };
       }),
     );

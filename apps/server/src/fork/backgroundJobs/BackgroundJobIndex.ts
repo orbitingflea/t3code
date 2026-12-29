@@ -59,6 +59,10 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
 
   // Undelivered background jobs blocking their thread. Null marks an unreadable job.json.
   const pending = new Map<string, PendingJobEntry | null>();
+  const pendingEntriesByThread = new Map<
+    ThreadId,
+    Map<string, OrchestrationV2PendingBackgroundTask>
+  >();
   const pendingByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2PendingBackgroundTask>>();
   let activeThreadsSnapshot: ReadonlySet<ThreadId> = EMPTY_THREADS;
 
@@ -110,22 +114,18 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
     }
   };
 
-  const rebuildThreadPending = (threadId: ThreadId) => {
-    const tasks: Array<OrchestrationV2PendingBackgroundTask> = [];
-    for (const entry of pending.values()) {
-      if (entry !== null && entry.record.threadId === threadId) {
-        tasks.push(entry.task);
-      }
-    }
+  const syncThreadPending = (threadId: ThreadId) => {
+    const threadEntries = pendingEntriesByThread.get(threadId);
     const hadThread = pendingByThread.has(threadId);
-    if (tasks.length === 0) {
+    if (threadEntries === undefined || threadEntries.size === 0) {
+      pendingEntriesByThread.delete(threadId);
       if (!hadThread) return;
       pendingByThread.delete(threadId);
       activeThreadsSnapshot =
         pendingByThread.size === 0 ? EMPTY_THREADS : new Set(pendingByThread.keys());
       return;
     }
-    pendingByThread.set(threadId, tasks);
+    pendingByThread.set(threadId, [...threadEntries.values()]);
     if (!hadThread) {
       activeThreadsSnapshot = new Set(pendingByThread.keys());
     }
@@ -136,7 +136,8 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
     if (existing === undefined) return;
     pending.delete(id);
     if (existing !== null) {
-      rebuildThreadPending(existing.record.threadId);
+      pendingEntriesByThread.get(existing.record.threadId)?.delete(id);
+      syncThreadPending(existing.record.threadId);
     }
   };
 
@@ -166,13 +167,23 @@ export function makeBackgroundJobIndex(): BackgroundJobIndex {
 
     if (needsInspection(record)) {
       const prevPending = pending.get(record.id);
-      pending.set(record.id, { record, task: toPendingBackgroundTask(record) });
-      if (prevPending !== null && prevPending !== undefined) {
-        if (prevPending.record.threadId !== record.threadId) {
-          rebuildThreadPending(prevPending.record.threadId);
-        }
+      const task = toPendingBackgroundTask(record);
+      pending.set(record.id, { record, task });
+      if (
+        prevPending !== null &&
+        prevPending !== undefined &&
+        prevPending.record.threadId !== record.threadId
+      ) {
+        pendingEntriesByThread.get(prevPending.record.threadId)?.delete(record.id);
+        syncThreadPending(prevPending.record.threadId);
       }
-      rebuildThreadPending(record.threadId);
+      let threadEntries = pendingEntriesByThread.get(record.threadId);
+      if (threadEntries === undefined) {
+        threadEntries = new Map();
+        pendingEntriesByThread.set(record.threadId, threadEntries);
+      }
+      threadEntries.set(record.id, task);
+      syncThreadPending(record.threadId);
       setExpiration(record.id, undefined);
       return { earliestExpiryMovedEarlier: false };
     }

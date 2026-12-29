@@ -108,6 +108,14 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<boolean> {
     const { record, logPath, reapConfirmed } = item;
     const { exitCode } = item.state;
+    if (!reapConfirmed) {
+      yield* Effect.logWarning("background-jobs.wake-reap-unconfirmed", {
+        jobId: record.id,
+        threadId: record.threadId,
+        unit: record.unit,
+      });
+      return true;
+    }
 
     const shellResult = yield* threads.getThreadShell(record.threadId).pipe(Effect.result);
     if (Result.isFailure(shellResult)) {
@@ -127,9 +135,9 @@ const make = Effect.gen(function* () {
         threadId: record.threadId,
       });
       if (shell === null) {
-        yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
+        yield* jobs.markDelivered({ record, exitCode, deliveredAt: nowIso });
       } else {
-        yield* settle({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
+        yield* settle({ record, exitCode, deliveredAt: nowIso });
       }
       return false;
     }
@@ -192,7 +200,7 @@ const make = Effect.gen(function* () {
           threadId: record.threadId,
           error: dispatched.failure,
         });
-        yield* settle({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
+        yield* settle({ record, exitCode, deliveredAt: nowIso });
         return false;
       }
       yield* Effect.logWarning("background-jobs.wake-dispatch-failed", {
@@ -203,7 +211,7 @@ const make = Effect.gen(function* () {
       return true;
     }
 
-    yield* settle({ record, exitCode, deliveredAt: nowIso, reapConfirmed });
+    yield* settle({ record, exitCode, deliveredAt: nowIso });
     return false;
   });
 
