@@ -26,6 +26,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
 
 import { makeThread } from "../../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../../config.ts";
@@ -193,6 +194,11 @@ it.effect("hides all nine Tree Chat tools via EnabledWhen when T3CODE_TREE_CHAT_
           ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope)),
         ).toBe(false);
       }
+      const exportTool = treeTools.find(({ tool }) => tool.name === TREE_CHAT_EXPORT_TOOL_NAME);
+      expect(exportTool).toBeDefined();
+      expect(Context.get(exportTool!.annotations, Tool.Readonly)).toBe(false);
+      expect(Context.get(exportTool!.annotations, Tool.Destructive)).toBe(true);
+      expect(Context.get(exportTool!.annotations, Tool.Idempotent)).toBe(false);
     }),
   ).pipe(Effect.provide(makeToolkitLayer(false))),
 );
@@ -574,7 +580,44 @@ it.effect("only exports inside the assigned worktree, including through symlinks
         expect(yield* fs.readDirectory(project)).toEqual([]);
         expect((yield* write(worktree)).isError).not.toBe(true);
         expect(yield* fs.exists(path.join(worktree, "tree.md"))).toBe(true);
+
+        const visible = path.join(worktree, "tree.md");
+        const appendix = path.join(worktree, "tree.appendix.md");
+
+        // Replacing an existing UTF-8 BOM file keeps the BOM and reports the on-disk byte size.
+        yield* fs.writeFileString(visible, "\uFEFFold visible");
+        yield* fs.writeFileString(appendix, "\uFEFFold appendix");
+        const bomRes = yield* write(worktree);
+        expect(bomRes.isError, JSON.stringify(bomRes)).not.toBe(true);
+        const bomData = bomRes.structuredContent as {
+          visibleBytes: number;
+          appendixBytes: number;
+        };
+        const [bomVisibleDisk, bomAppendixDisk] = yield* Effect.all([
+          fs.readFile(visible),
+          fs.readFile(appendix),
+        ]);
+        expect(bomData.visibleBytes).toBe(bomVisibleDisk.byteLength);
+        expect(bomData.appendixBytes).toBe(bomAppendixDisk.byteLength);
+
+        // Reject when both export paths hard-link to the same workspace file.
+        yield* fs.writeFileString(visible, "Previous export");
+        yield* fs.remove(appendix);
+        yield* fs.link(visible, appendix);
+        const hardLinkResult = yield* write(worktree);
+        expect(hardLinkResult.isError).toBe(true);
+        expect(JSON.stringify(hardLinkResult.content)).toContain("invalid_request");
+        expect(yield* fs.readFileString(visible)).toBe("Previous export");
+
         if (symlinksSupported) {
+          // Reject when both export paths resolve to the same workspace file via symlink.
+          yield* fs.remove(appendix);
+          yield* fs.symlink(visible, appendix);
+          const sameFileLinkResult = yield* write(worktree);
+          expect(sameFileLinkResult.isError).toBe(true);
+          expect(JSON.stringify(sameFileLinkResult.content)).toContain("invalid_request");
+          expect(yield* fs.readFileString(visible)).toBe("Previous export");
+
           const link = path.join(worktree, "link");
           yield* fs.symlink(project, link);
           expect((yield* write(path.join(link, "new"))).isError).toBe(true);
@@ -584,8 +627,6 @@ it.effect("only exports inside the assigned worktree, including through symlinks
           expect((yield* write(nested)).isError).toBe(true);
           expect(yield* fs.exists(path.join(nested, "tree.appendix.md"))).toBe(false);
 
-          const visible = path.join(worktree, "tree.md");
-          const appendix = path.join(worktree, "tree.appendix.md");
           yield* fs.writeFileString(visible, "Previous export");
           yield* fs.remove(appendix);
           const outside = path.join(project, "outside.md");

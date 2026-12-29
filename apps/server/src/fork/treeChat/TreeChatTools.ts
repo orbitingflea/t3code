@@ -320,8 +320,9 @@ const TreeChatExportTool = makeTreeChatTool(TREE_CHAT_EXPORT_TOOL_NAME, {
     appendixMarkdown: Schema.optionalKey(Schema.String),
   }),
   readonly: false,
+  destructive: true,
   title: "Export Tree Chat to two Markdown files",
-  idempotent: true,
+  idempotent: false,
 });
 
 export const TreeChatToolkit = Toolkit.make(
