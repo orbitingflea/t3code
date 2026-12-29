@@ -99,7 +99,8 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     private val onFailed: () -> Unit,
   ) {
     @Volatile private var running = true
-    private var lastSilenced = false
+    @Volatile private var silenced = false
+    private var stoppedForPause = false
     private var recordingCallbackRegistered = false
     private val recorder = openRecorder(options)
     private val sessionId = recorder.audioSessionId
@@ -120,19 +121,19 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     private val thread = Thread({ read() }, "t3-live-audio")
 
     private fun handleRecordingConfigs(configs: List<AudioRecordingConfiguration>) {
-      if (!running || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-      val own = configs.firstOrNull { it.clientAudioSessionId == sessionId }
-      val silenced =
-        if (own != null) {
-          own.isClientSilenced
-        } else if (lastSilenced) {
-          configs.any { it.clientAudioSessionId != sessionId && !it.isClientSilenced }
-        } else {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+      val own = configs.firstOrNull { it.clientAudioSessionId == sessionId } ?: return
+      val next = own.isClientSilenced
+      val changed = lock.withLock {
+        if (!running || stoppedForPause || next == silenced) {
           false
+        } else {
+          silenced = next
+          true
         }
-      if (silenced != lastSilenced) {
-        lastSilenced = silenced
-        onInterrupted.callAndForget(silenced)
+      }
+      if (changed) {
+        onInterrupted.callAndForget(next)
       }
     }
 
@@ -176,15 +177,26 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
       val floats = FloatArray(FRAME_SAMPLES)
       try {
         while (running) {
-          if (paused && !options.call) {
+          val shouldStop = !options.call && paused && !silenced && lock.withLock {
+            if (paused && !silenced && running) {
+              stoppedForPause = true
+              true
+            } else {
+              false
+            }
+          }
+          if (shouldStop) {
             recorder.stop()
-            lock.withLock { while (paused && running) wake.await() }
+            lock.withLock {
+              while (paused && running) wake.await()
+              stoppedForPause = false
+            }
             if (running && !record()) return fail()
             continue
           }
           val count = recorder.read(pcm16, 0, pcm16.size, AudioRecord.READ_BLOCKING)
           if (count < 0) return fail()
-          if (count == 0 || paused) continue
+          if (count == 0 || paused || silenced) continue
           for (index in 0 until count) {
             floats[index] = pcm16[index] / 32_768f
           }
@@ -202,6 +214,7 @@ class HybridT3LiveAudio : HybridT3LiveAudioSpec() {
     }
 
     private fun close() {
+      cancel()
       if (recordingCallbackRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         recordingCallbackRegistered = false
         recordingCallback?.let { runCatching { manager.unregisterAudioRecordingCallback(it) } }
