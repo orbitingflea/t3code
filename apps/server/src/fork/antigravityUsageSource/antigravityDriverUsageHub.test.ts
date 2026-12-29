@@ -303,14 +303,14 @@ it.layer(layerTest)("AntigravityDriver usage hub gating", (it) => {
         });
         const { snapshot } = harness.instance;
 
-        yield* snapshot.refresh;
         const nextDenied = yield* snapshot.streamChanges.pipe(
           Stream.filter((next) => "email" in next.auth),
           Stream.runHead,
           Effect.forkChild({ startImmediately: true }),
         );
-        yield* snapshot.refreshUsage!({ fresh: true });
+        const refreshed = yield* snapshot.refresh;
         const denied = Option.getOrThrow(yield* Fiber.join(nextDenied));
+        expect(refreshed.usageLimits).toBeUndefined();
         expect(denied.usageLimits).toBeUndefined();
         const saved = {
           ...denied,

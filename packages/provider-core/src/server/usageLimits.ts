@@ -199,6 +199,7 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.needsUsageAccess &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
+    if (published.needsUsageAccess) return published;
     // A tick during a probe only supersedes the windows it updated.
     if (
       previous !== undefined &&
