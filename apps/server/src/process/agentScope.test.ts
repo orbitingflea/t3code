@@ -59,12 +59,16 @@ const withFakeSystemd = <A, E>(
     oomPolicy = true,
     leftovers = false,
     sharedSliceActive = false,
+    sharedSliceHasCap = false,
+    failFirstProbe = false,
     liveOwner = false,
     slow = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly sharedSliceActive?: boolean;
+    readonly sharedSliceHasCap?: boolean;
+    readonly failFirstProbe?: boolean;
     readonly liveOwner?: boolean;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
@@ -83,6 +87,7 @@ const withFakeSystemd = <A, E>(
     const failingVerbs = new Set<string>();
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
+    let remainingProbeFailures = failFirstProbe ? 1 : 0;
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -105,6 +110,10 @@ const withFakeSystemd = <A, E>(
               argumentCount: args.length,
               timeoutMs: 0,
             });
+          }
+          if (args.includes("--scope") && remainingProbeFailures > 0) {
+            remainingProbeFailures -= 1;
+            return output("", 1);
           }
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
@@ -137,6 +146,20 @@ const withFakeSystemd = <A, E>(
     if (sharedSliceActive) {
       units.set("app-t3code-agents.slice", { activeState: "active", result: "success" });
     }
+    if (sharedSliceHasCap) {
+      const dropInDir = NodePath.join(
+        bin,
+        "runtime",
+        "systemd",
+        "user.control",
+        "app-t3code-agents.slice.d",
+      );
+      NodeFS.mkdirSync(dropInDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(dropInDir, "50-MemoryMax.conf"),
+        "[Slice]\nMemoryMax=8G\n",
+      );
+    }
     const acquire = make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
@@ -148,6 +171,14 @@ const withFakeSystemd = <A, E>(
       }),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
+        exists: (path) =>
+          Effect.sync(() =>
+            NodeFS.existsSync(
+              path
+                .replace("/run/user/1", NodePath.join(bin, "runtime"))
+                .replace("/sys/fs/cgroup", cgroupRoot),
+            ),
+          ),
         // Synchronous, so TestClock.adjust runs a stop from its sleep to its next one.
         readFileString: (path) =>
           Effect.sync(() => {
@@ -533,18 +564,48 @@ describe("AgentScope service", () => {
     ),
   );
 
-  it.effect("does not overwrite an already-active shared agents slice when override is unset", () =>
-    withFakeSystemd(
-      ({ scope, calls }) =>
-        Effect.gen(function* () {
-          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
-          const sharedUpdates = calls.filter(
-            (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
-          );
-          expect(sharedUpdates).toEqual([]);
-        }),
-      { sharedSliceActive: true },
-    ),
+  it.effect(
+    "preserves an active shared slice runtime cap when override is unset, but still repairs a failing probe or missing cap",
+    () =>
+      Effect.gen(function* () {
+        yield* withFakeSystemd(
+          ({ scope, calls, memory }) =>
+            Effect.gen(function* () {
+              yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+              memory.total = 22 * GiB;
+              yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "b" });
+              const sharedUpdates = calls.filter(
+                (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
+              );
+              expect(sharedUpdates).toEqual([]);
+            }),
+          { sharedSliceActive: true, sharedSliceHasCap: true },
+        );
+
+        yield* withFakeSystemd(
+          ({ scope, calls }) =>
+            Effect.gen(function* () {
+              yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+              const sharedUpdates = calls.filter(
+                (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
+              );
+              expect(sharedUpdates).toHaveLength(1);
+            }),
+          { sharedSliceActive: true, sharedSliceHasCap: false },
+        );
+
+        yield* withFakeSystemd(
+          ({ scope, calls }) =>
+            Effect.gen(function* () {
+              yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+              const sharedUpdates = calls.filter(
+                (args) => args[1] === "set-property" && args[3] === "app-t3code-agents.slice",
+              );
+              expect(sharedUpdates).toHaveLength(1);
+            }),
+          { sharedSliceActive: true, sharedSliceHasCap: true, failFirstProbe: true },
+        );
+      }),
   );
 
   it.effect("stops agents a killed server left before startup completes", () =>
