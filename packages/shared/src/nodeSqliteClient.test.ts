@@ -1316,7 +1316,8 @@ it.effect(
               const result = yield* Queue.take(checked);
               assert.equal(result.checkpointed, 6);
               assert.isAbove(result.log, 6);
-              assert.equal(spans.at(-1)!.attributes.get("sqlite.checkpoint.pinned"), true);
+              assert.equal(spans.length, 1);
+              assert.equal(spans[0]!.attributes.get("sqlite.checkpoint.pinned"), true);
               assert.deepEqual(backstopEvents, []);
               other.exec("COMMIT");
             } finally {
