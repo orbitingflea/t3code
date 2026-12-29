@@ -114,6 +114,9 @@ describe("live voice grader", () => {
     expect(grade(earlyExpect, ["They get sent back to the sign-in page."])).toEqual([]);
     expect(grade(earlyExpect, ["They have to log back in."])).toEqual([]);
     expect(grade(earlyExpect, ["They see a prompt to sign in."])).toEqual([]);
+    expect(grade(earlyExpect, ["Let me check — they get sent back to the sign-in page."])).toEqual(
+      [],
+    );
     expect(
       grade(earlyExpect, [
         "Let me check if they're redirected to login.",
@@ -134,6 +137,8 @@ describe("live voice grader", () => {
     expect(grade(namesExpect, ["Let me check the login file."])).not.toEqual([]);
     expect(grade(namesExpect, ["Sure! Let me check the login file."])).not.toEqual([]);
     expect(grade(namesExpect, ["Okay.  Let me check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["I’ll check the login file."])).not.toEqual([]);
+    expect(grade(namesExpect, ["Let me quickly check the login file."])).not.toEqual([]);
     expect(grade(namesExpect, ["Let me check login.ts."])).not.toEqual([]);
     expect(
       grade(namesExpect, ["Let me look in the login code to see where that's decided."]),
@@ -144,6 +149,7 @@ describe("live voice grader", () => {
     expect(
       grade(namesExpect, ["Let me check the login file. Require session decides that."]),
     ).toEqual([]);
+    expect(grade(namesExpect, ["Let me check — it’s the requireSession function."])).toEqual([]);
   });
 
   it("handles file URLs, preview missingImages, and forgiving only newly created valid pages", async () => {
