@@ -1225,6 +1225,16 @@ it.effect(
           deliveredAt: isoAt(-600_000),
         });
         idx.upsert({
+          id: "job_fg_mid",
+          threadId,
+          command: "cat big2",
+          cwd: dir,
+          foregroundLog: true,
+          startedAt: isoAt(-300_000),
+          finishedAt: isoAt(-300_000),
+          deliveredAt: isoAt(-300_000),
+        });
+        idx.upsert({
           id: "job_bg_recent",
           threadId,
           command: "echo bg",
@@ -1236,7 +1246,7 @@ it.effect(
         const overflow = idx.upsert({
           id: "job_fg_new",
           threadId,
-          command: "cat big2",
+          command: "cat big3",
           cwd: dir,
           foregroundLog: true,
           startedAt: isoAt(-60_000),
@@ -1244,8 +1254,8 @@ it.effect(
           deliveredAt: isoAt(-60_000),
         });
         expect(overflow.overflowed).toBe(true);
-        // Overflow evicts oldest-settled jobs first so a freshly returned foreground log stays readable.
-        expect(idx.collectExpired(baseMs)).toEqual(["job_bg_recent"]);
+        // Foreground log overflow evicts oldest foreground logs without dropping background jobs.
+        expect(idx.collectExpired(baseMs)).toEqual(["job_fg_old"]);
 
         const fgExpiredIso = isoAt(-25 * 3_600_000);
         const bgKeptIso = isoAt(-25 * 3_600_000);
@@ -1293,14 +1303,14 @@ it.effect(
         yield* Effect.gen(function* () {
           const service = yield* BackgroundJobService;
           expect(yield* fs.exists(store.jobPaths("job_fg_expired")!.dir)).toBe(false);
-          expect(yield* fs.exists(store.jobPaths("job_bg_25h")!.dir)).toBe(false);
+          expect(yield* fs.exists(store.jobPaths("job_bg_25h")!.dir)).toBe(true);
           expect(yield* fs.exists(store.jobPaths("job_cap_0000")!.dir)).toBe(false);
           expect(yield* fs.exists(store.jobPaths("job_cap_0004")!.dir)).toBe(false);
           expect(yield* fs.exists(store.jobPaths("job_cap_0005")!.dir)).toBe(true);
           expect(yield* fs.exists(orphanDir)).toBe(true);
 
           const remaining = yield* store.listIds();
-          expect(remaining.length).toBe(MAX_RETAINED_DELIVERED_JOBS + 1);
+          expect(remaining.length).toBe(MAX_RETAINED_DELIVERED_JOBS + 2);
 
           yield* TestClock.adjust("1 hour");
           yield* service.inspectPending();

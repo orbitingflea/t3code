@@ -15,9 +15,13 @@ const LIST_MAX_JOBS = 100;
 const EMPTY_TASKS: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [];
 const EMPTY_THREADS: ReadonlySet<ThreadId> = new Set();
 
-function settledRetention(
-  record: BackgroundJobRecord,
-): { readonly settledAt: number; readonly expiresAt: number } | undefined {
+type SettledRetention = {
+  readonly settledAt: number;
+  readonly expiresAt: number;
+  readonly foregroundLog: boolean;
+};
+
+function settledRetention(record: BackgroundJobRecord): SettledRetention | undefined {
   const raw =
     record.deliveredAt ??
     record.stoppedAt ??
@@ -25,8 +29,9 @@ function settledRetention(
   if (raw === undefined) return undefined;
   const settledAt = Date.parse(raw);
   if (!Number.isFinite(settledAt)) return undefined;
-  const retentionMs = record.foregroundLog ? FOREGROUND_LOG_RETENTION_MS : DELIVERED_RETENTION_MS;
-  return { settledAt, expiresAt: settledAt + retentionMs };
+  const foregroundLog = record.foregroundLog === true;
+  const retentionMs = foregroundLog ? FOREGROUND_LOG_RETENTION_MS : DELIVERED_RETENTION_MS;
+  return { settledAt, expiresAt: settledAt + retentionMs, foregroundLog };
 }
 
 export function isExpiredRecord(record: BackgroundJobRecord, nowMs: number): boolean {
@@ -74,7 +79,8 @@ export function makeBackgroundJobIndex(options?: {
   const recordsById = new Map<string, BackgroundJobRecord>();
   const historyByThread = new Map<ThreadId, Map<string, BackgroundJobRecord>>();
   // All delivered jobs (including foregroundLog) mapped to their settlement and expiry epoch ms.
-  const expirations = new Map<string, { readonly settledAt: number; readonly expiresAt: number }>();
+  const expirations = new Map<string, SettledRetention>();
+  let foregroundExpirationCount = 0;
   let earliestExpiry: number | undefined;
 
   // Undelivered background jobs blocking their thread. Null marks an unreadable job.json.
@@ -94,24 +100,27 @@ export function makeBackgroundJobIndex(options?: {
     earliestExpiry = min;
   };
 
-  const setExpiration = (
-    id: string,
-    retention: { readonly settledAt: number; readonly expiresAt: number } | undefined,
-  ): boolean => {
-    const previous = expirations.get(id)?.expiresAt;
+  const setExpiration = (id: string, retention: SettledRetention | undefined): boolean => {
+    const previous = expirations.get(id);
+    if (previous?.foregroundLog) foregroundExpirationCount -= 1;
     if (retention === undefined) {
       if (previous !== undefined) {
         expirations.delete(id);
-        if (previous === earliestExpiry) recomputeEarliestExpiry();
+        if (previous.expiresAt === earliestExpiry) recomputeEarliestExpiry();
       }
       return false;
     }
     expirations.set(id, retention);
+    if (retention.foregroundLog) foregroundExpirationCount += 1;
     if (earliestExpiry === undefined || retention.expiresAt < earliestExpiry) {
       earliestExpiry = retention.expiresAt;
       return true;
     }
-    if (previous === earliestExpiry && retention.expiresAt > previous) {
+    if (
+      previous !== undefined &&
+      previous.expiresAt === earliestExpiry &&
+      retention.expiresAt > previous.expiresAt
+    ) {
       recomputeEarliestExpiry();
     }
     return false;
@@ -162,7 +171,7 @@ export function makeBackgroundJobIndex(options?: {
       const earliestExpiryMovedEarlier = setExpiration(record.id, settledRetention(record));
       return {
         earliestExpiryMovedEarlier,
-        overflowed: expirations.size > maxRetainedDelivered,
+        overflowed: foregroundExpirationCount > maxRetainedDelivered,
       };
     }
 
@@ -209,7 +218,7 @@ export function makeBackgroundJobIndex(options?: {
     const earliestExpiryMovedEarlier = setExpiration(record.id, settledRetention(record));
     return {
       earliestExpiryMovedEarlier,
-      overflowed: expirations.size > maxRetainedDelivered,
+      overflowed: expirations.size - foregroundExpirationCount > maxRetainedDelivered,
     };
   };
 
@@ -224,10 +233,11 @@ export function makeBackgroundJobIndex(options?: {
     for (const id of ids) {
       removeHistory(id);
       deletePending(id);
-      const previous = expirations.get(id)?.expiresAt;
+      const previous = expirations.get(id);
       if (previous !== undefined) {
+        if (previous.foregroundLog) foregroundExpirationCount -= 1;
         expirations.delete(id);
-        if (previous === earliestExpiry) needsRecompute = true;
+        if (previous.expiresAt === earliestExpiry) needsRecompute = true;
       }
     }
     if (needsRecompute) recomputeEarliestExpiry();
@@ -235,22 +245,29 @@ export function makeBackgroundJobIndex(options?: {
 
   const collectExpired = (nowMs: number): Array<string> => {
     const hasTimeExpired = earliestExpiry !== undefined && nowMs >= earliestExpiry;
-    const hasCapOverflow = expirations.size > maxRetainedDelivered;
-    if (!hasTimeExpired && !hasCapOverflow) return [];
+    const hasForegroundOverflow = foregroundExpirationCount > maxRetainedDelivered;
+    const hasBackgroundOverflow =
+      expirations.size - foregroundExpirationCount > maxRetainedDelivered;
+    if (!hasTimeExpired && !hasForegroundOverflow && !hasBackgroundOverflow) return [];
     const expiredIds: Array<string> = [];
-    const retained: Array<readonly [string, number]> = [];
+    const retainedForeground: Array<readonly [string, number]> = [];
+    const retainedBackground: Array<readonly [string, number]> = [];
     for (const [id, entry] of expirations) {
       if (entry.expiresAt <= nowMs) {
         expiredIds.push(id);
-      } else if (hasCapOverflow) {
-        retained.push([id, entry.settledAt]);
+      } else if (entry.foregroundLog) {
+        if (hasForegroundOverflow) retainedForeground.push([id, entry.settledAt]);
+      } else if (hasBackgroundOverflow) {
+        retainedBackground.push([id, entry.settledAt]);
       }
     }
-    const overflowCount = retained.length - maxRetainedDelivered;
-    if (overflowCount > 0) {
-      retained.sort((left, right) => left[1] - right[1]);
-      for (let i = 0; i < overflowCount; i += 1) {
-        expiredIds.push(retained[i]![0]);
+    for (const retained of [retainedForeground, retainedBackground]) {
+      const overflowCount = retained.length - maxRetainedDelivered;
+      if (overflowCount > 0) {
+        retained.sort((left, right) => left[1] - right[1]);
+        for (let i = 0; i < overflowCount; i += 1) {
+          expiredIds.push(retained[i]![0]);
+        }
       }
     }
     return expiredIds;
