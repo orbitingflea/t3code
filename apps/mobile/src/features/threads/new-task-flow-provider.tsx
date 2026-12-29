@@ -11,7 +11,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -75,6 +74,8 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { findMatchingEnvironmentProject } from "@t3tools/client-runtime/state/new-thread-project";
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -92,11 +93,7 @@ import {
   resolveNewTaskBranchWorktreePath,
   resolveNewTaskLocalWorkspaceSelection,
 } from "./new-task-context-presentation";
-import {
-  isSameRepository,
-  resolveEnvironmentProjectMatch,
-  workspaceFolderName,
-} from "./new-task-project-selection";
+import { isSameRepository, resolveEnvironmentProjectMatch } from "./new-task-project-selection";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -622,29 +619,26 @@ export function NewTaskFlowProvider(
     });
   };
 
-  const selectEnvironment = (environmentId: EnvironmentId) => {
-    const match = resolveEnvironmentProjectMatch(
-      projects.filter((project) => project.environmentId === environmentId),
-      selectedProject,
-    );
-    const draftKey = match
-      ? carryDraftContentTo(match, {
-          // A name or title match may be another repository, which must not receive the PR checkout.
-          keepPullRequestWorkspace: isSameRepository(match, selectedProject),
-          keepWorktreeBase: true,
-        })
-      : readFlow().draftKey;
+  const selectEnvironment = (environmentId: EnvironmentId): boolean => {
+    const projectsOnTarget = projects.filter((project) => project.environmentId === environmentId);
+    const match =
+      selectedProject !== null
+        ? findMatchingEnvironmentProject(projectsOnTarget, selectedProject)
+        : resolveEnvironmentProjectMatch(projectsOnTarget, null);
+    if (match === null) return false;
+    const draftKey = carryDraftContentTo(match, {
+      // A name or title match may be another repository, which must not receive the PR checkout.
+      keepPullRequestWorkspace: isSameRepository(match, selectedProject),
+      keepWorktreeBase: true,
+    });
     updateFlow({
       draftKey,
       environmentId,
       pickedEnvironmentId: environmentId,
-      projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
+      projectKey: scopedProjectKey(match.environmentId, match.id),
     });
-    const base =
-      match && draftKey !== null
-        ? newWorktreeBase(getComposerDraftSnapshot(draftKey).workspaceSelection)
-        : null;
-    if (!match || draftKey === null || base === null || match.workspaceRoot === "") return;
+    const base = newWorktreeBase(getComposerDraftSnapshot(draftKey).workspaceSelection);
+    if (base === null || match.workspaceRoot === "") return true;
     // A base the destination lacks falls back to its default branch.
     void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
       environmentId: match.environmentId,
@@ -664,6 +658,7 @@ export function NewTaskFlowProvider(
         workspaceSelection: { ...workspaceSelection, branch: null },
       });
     });
+    return true;
   };
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
@@ -685,8 +680,7 @@ export function NewTaskFlowProvider(
       return true;
     }
     if (!isScratchDraft) {
-      selectEnvironment(environmentId);
-      return true;
+      return selectEnvironment(environmentId);
     }
     const request = {};
     latestSwitchRef.current = request;
@@ -912,13 +906,6 @@ export function NewTaskFlowProvider(
       ) !== null,
   );
 
-  const selectedRepositoryKey = selectedProject?.repositoryIdentity
-    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
-    : null;
-  const selectedWorkspaceBasename = selectedProject
-    ? workspaceFolderName(selectedProject.workspaceRoot)
-    : null;
-  const selectedProjectTitle = selectedProject?.title ?? null;
   const environments = (() => {
     if (isScratchDraft) {
       return scratchEnvironments.map((environment) => ({
@@ -930,44 +917,33 @@ export function NewTaskFlowProvider(
     const pinnedById = new Map(
       connectedEnvironments.map((environment) => [environment.environmentId, environment.isPinned]),
     );
-    const seen = new Set<EnvironmentId>();
+    const byEnvironment = new Map<EnvironmentId, EnvironmentProject[]>();
+    for (const project of projects) {
+      if (!isPickableProjectMember(project)) continue;
+      const list = byEnvironment.get(project.environmentId);
+      if (list) list.push(project);
+      else byEnvironment.set(project.environmentId, [project]);
+    }
     const result: Array<{
       readonly environmentId: EnvironmentId;
       readonly environmentLabel: string;
       readonly isPinned: boolean;
     }> = [];
-    const hostsSelectedRepository = (project: EnvironmentProject) => {
-      if (selectedRepositoryKey === null && selectedWorkspaceBasename === null) {
-        return true;
-      }
-      const projectKey = project.repositoryIdentity
-        ? repositoryGroupingKeyOf(project.repositoryIdentity)
-        : null;
-      if (selectedRepositoryKey !== null && projectKey !== null) {
-        return projectKey === selectedRepositoryKey;
-      }
-      return (
-        (selectedWorkspaceBasename !== null &&
-          workspaceFolderName(project.workspaceRoot) === selectedWorkspaceBasename) ||
-        (selectedProjectTitle !== null && project.title === selectedProjectTitle)
-      );
-    };
-    for (const project of projects) {
-      if (!hostsSelectedRepository(project)) {
+    for (const [environmentId, envProjects] of byEnvironment) {
+      if (
+        selectedProject !== null &&
+        findMatchingEnvironmentProject(envProjects, selectedProject) === null
+      ) {
         continue;
       }
-      if (seen.has(project.environmentId)) {
-        continue;
-      }
-      const environment = savedConnectionsById[project.environmentId];
+      const environment = savedConnectionsById[environmentId];
       if (!environment) {
         continue;
       }
-      seen.add(project.environmentId);
       result.push({
-        environmentId: project.environmentId,
+        environmentId,
         environmentLabel: environment.environmentLabel,
-        isPinned: pinnedById.get(project.environmentId) === true,
+        isPinned: pinnedById.get(environmentId) === true,
       });
     }
     return orderPinnedEnvironmentsFirst(result, (environment) => environment.isPinned);

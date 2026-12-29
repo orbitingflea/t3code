@@ -6,6 +6,7 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -37,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   serverConfig: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
+  savedConnections: vi.fn(() => ({})),
   repositoryChoices: vi.fn(),
   refreshRepositoryChoices: vi.fn(),
   appActive: new Set<() => void>(),
@@ -77,7 +79,7 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
-  useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
+  useSavedRemoteConnections: () => ({ savedConnectionsById: mocks.savedConnections() }),
   useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
   setPendingConnectionError: vi.fn(),
 }));
@@ -561,5 +563,57 @@ it("records pickedEnvironmentId only after a scratch machine switch succeeds", a
   expect(screen.current.pickedEnvironmentId).toBe(EnvironmentId.make("two"));
 
   act(() => screen.current.setProject(scratchOne));
+  expect(screen.current.pickedEnvironmentId).toBeNull();
+});
+
+it("excludes machines whose only matching checkout is archived and rejects switching to them", async () => {
+  using screen = setup();
+  const repoA = {
+    canonicalKey: "github.com/t3tools/repo-a",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/t3tools/repo-a.git",
+    },
+    rootPath: "/repo-a",
+    provider: SourceControlProviderKind.make("github"),
+    owner: "t3tools",
+    name: "repo-a",
+    displayName: "t3tools/repo-a",
+  };
+  const repoB = {
+    canonicalKey: "github.com/t3tools/repo-b",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/t3tools/repo-b.git",
+    },
+    rootPath: "/repo-b",
+    provider: SourceControlProviderKind.make("github"),
+    owner: "t3tools",
+    name: "repo-b",
+    displayName: "t3tools/repo-b",
+  };
+  const openOne: EnvironmentProject = { ...project("one", "a"), repositoryIdentity: repoA };
+  const archivedTwo: EnvironmentProject = {
+    ...project("two", "a-old"),
+    repositoryIdentity: repoA,
+    archivedAt: "2026-04-01T00:00:00.000Z",
+  };
+  const unrelatedTwo: EnvironmentProject = { ...project("two", "b"), repositoryIdentity: repoB };
+  mocks.savedConnections.mockReturnValue({
+    one: { environmentLabel: "One" },
+    two: { environmentLabel: "Two" },
+  });
+  mocks.projects.mockReturnValue([openOne, archivedTwo, unrelatedTwo]);
+  await screen.render(true, openOne);
+
+  expect(screen.current.environments.map((env) => env.environmentId)).toEqual(["one"]);
+  let switched = true;
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(EnvironmentId.make("two"));
+  });
+  expect(switched).toBe(false);
+  expect(screen.current.selectedProject).toEqual(openOne);
   expect(screen.current.pickedEnvironmentId).toBeNull();
 });

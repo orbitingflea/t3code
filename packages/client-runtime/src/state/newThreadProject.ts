@@ -165,13 +165,13 @@ export function resolveScratchEnvironmentCandidates(input: {
     for (const fallback of input.fallbackEnvironmentIds ?? []) {
       pushUnique(fallback, requireProvider);
     }
-    const pool = requireProvider
-      ? ready.filter((entry) => providerState(entry.environmentId) !== false)
-      : ready;
     if (policy === "any") {
-      for (const entry of pool) pushUnique(entry.environmentId, requireProvider);
-    } else if (policy === "sole" && pool.length === 1) {
-      pushUnique(pool[0]?.environmentId, requireProvider);
+      for (const entry of ready) pushUnique(entry.environmentId, requireProvider);
+    } else if (policy === "sole") {
+      const pool = requireProvider
+        ? ready.filter((entry) => providerState(entry.environmentId) !== false)
+        : ready;
+      if (pool.length === 1) pushUnique(pool[0]?.environmentId, false);
     }
   };
   addFallbacks(true);

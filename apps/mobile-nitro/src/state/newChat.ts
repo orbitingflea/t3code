@@ -36,6 +36,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -58,6 +59,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import {
   moveReviewComments,
+  readPendingReviewComments,
   takeReviewComments,
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
@@ -290,11 +292,21 @@ function migrateNewChatComposerSettings(
   return findModelOption(config, models, modelSelection) ? { ...rest, modelSelection } : rest;
 }
 
-/** The environment that currently holds `draft`'s composer text, attachments, and review comments. */
-export function newChatContentEnvironmentId(
-  draft: Pick<NewChatDraft, "contentEnvironmentId" | "environmentId">,
-): EnvironmentId | null {
-  return draft.contentEnvironmentId ?? draft.environmentId;
+/** Whether `threadId` holds unsent text, files, imports, or review comments on `environmentId`. */
+export function hasNewChatContent(
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId,
+): boolean {
+  if (environmentId === null) return false;
+  const key = `${environmentId}:${threadId}`;
+  const draft = readComposerDraft(key);
+  return (
+    draft.text.trim() !== "" ||
+    draft.records.length > 0 ||
+    readDraftAttachments(key).length > 0 ||
+    draftImportsPending(key) ||
+    readPendingReviewComments({ environmentId, threadId }).length > 0
+  );
 }
 
 /** Takes an unsent new chat's text, files and review comments along to another machine. */
@@ -347,6 +359,13 @@ export function retargetNewChatDraft(input: {
   };
   Atom.batch(() => {
     const toKey = `${toEnvironmentId}:${draft.threadId}`;
+    if (
+      draft.environmentId !== null &&
+      draft.environmentId !== toEnvironmentId &&
+      draft.environmentId !== sourceEnvironmentId
+    ) {
+      moveNewChatContent(draft.threadId, draft.environmentId, toEnvironmentId);
+    }
     let nextSettings: ComposerSettings;
     if (sourceEnvironmentId !== null && sourceEnvironmentId !== toEnvironmentId) {
       const sourceRef = { environmentId: sourceEnvironmentId, threadId: draft.threadId };
