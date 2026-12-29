@@ -611,16 +611,17 @@ describe("quotaForecastQueries", () => {
     }
 
     const offlineFallbackA = EnvironmentId.make("env-fallback-offline");
+    const offlineFallbackPres = makePoolPres([
+      { id: "pool-codex-a", endpoint: "https://hub-a.example", driver: "codex" },
+    ]);
     const offlinePresentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
       ...presentations,
       [
         offlineFallbackA,
         {
-          ...makePoolPres([
-            { id: "pool-codex-a", endpoint: "https://hub-a.example", driver: "codex" },
-          ]),
-          connection: { phase: "offline" },
-        } as unknown as EnvironmentPresentationWithProviders,
+          ...offlineFallbackPres,
+          connection: { ...offlineFallbackPres.connection, phase: "offline" },
+        },
       ],
     ]);
     const offlineQueries = createQuotaForecastQueries(runtime, Atom.make(offlinePresentations));
@@ -679,6 +680,80 @@ describe("quotaForecastQueries", () => {
       expect(skippedOfflineEntries.map((e) => e.environmentId)).toEqual([primaryA, fallbackA]);
     } finally {
       offlineFallbackRegistry.dispose();
+    }
+
+    const fallbackA2 = EnvironmentId.make("env-fallback-a2");
+    const refreshingPresentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      ...presentations,
+      [
+        fallbackA2,
+        makePoolPres([{ id: "pool-codex-a", endpoint: "https://hub-a.example", driver: "codex" }]),
+      ],
+    ]);
+    const refreshingQueries = createQuotaForecastQueries(
+      runtime,
+      Atom.make(refreshingPresentations),
+    );
+    const refreshingPrimaryAtom = refreshingQueries.historyAtom(
+      refreshingPresentations,
+      primaryA,
+      QUERY_INPUT,
+    );
+    const refreshingFirstFallbackAtom = refreshingQueries.historyAtom(
+      refreshingPresentations,
+      fallbackA,
+      QUERY_INPUT,
+    );
+    const refreshingSecondFallbackAtom = refreshingQueries.historyAtom(
+      refreshingPresentations,
+      fallbackA2,
+      QUERY_INPUT,
+    );
+    const refreshingRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(
+          refreshingPrimaryAtom,
+          AsyncResult.failure(Cause.fail(new Error("Primary failed"))),
+        ),
+        Atom.initialValue(
+          refreshingFirstFallbackAtom,
+          AsyncResult.success(
+            {
+              now: NOW_SECONDS - 60,
+              sources: [
+                {
+                  sourceId: UsageLimitSourceId.make("pool-codex-a"),
+                  label: "pool-codex-a",
+                  error: "upstream 502",
+                  truncated: false,
+                  points: [],
+                },
+              ],
+            },
+            { waiting: true },
+          ),
+        ),
+        Atom.initialValue(
+          refreshingSecondFallbackAtom,
+          AsyncResult.success({ now: NOW_SECONDS, sources: [okSource("pool-codex-a")] }),
+        ),
+      ],
+    });
+    try {
+      refreshingRegistry.mount(refreshingPrimaryAtom);
+      refreshingRegistry.mount(refreshingFirstFallbackAtom);
+      refreshingRegistry.mount(refreshingSecondFallbackAtom);
+      const entries = refreshingRegistry.get(
+        refreshingQueries.historyResultsAtom(
+          [primaryA],
+          QUERY_INPUT,
+          [fallbackA, fallbackA2],
+          "codex",
+        ),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([primaryA, fallbackA, fallbackA2]);
+    } finally {
+      refreshingRegistry.dispose();
     }
   });
 });

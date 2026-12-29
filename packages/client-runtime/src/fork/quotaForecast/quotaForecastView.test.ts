@@ -923,13 +923,7 @@ describe("quotaForecastView", () => {
 
     const offlineFallbackPresentations = new Map([
       [envPrimary, makePresentation("Primary", [], {}, [sharedHub])],
-      [
-        envFallback,
-        {
-          ...makePresentation("Fallback", [], {}, [sharedHub]),
-          connection: { phase: "offline" },
-        } as unknown as EnvironmentPresentationWithProviders,
-      ],
+      [envFallback, makePresentation("Fallback", [], { phase: "offline" }, [sharedHub])],
     ]);
     const offlineFallbackQuery = selectProviderLimitsQuery({
       presentations: offlineFallbackPresentations,
