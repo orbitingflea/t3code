@@ -3,6 +3,9 @@ import type {
   QuotaForecastHistoryPoint,
   QuotaForecastHistorySource,
   QuotaForecastProvider,
+  QuotaGlobalResetKind,
+  QuotaGlobalResetPrediction,
+  QuotaGlobalResetProvider,
 } from "@t3tools/contracts/fork/quotaForecast";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type {
@@ -117,6 +120,18 @@ interface ForecastSeriesResult extends ForecastTimeline {
   readonly accounts: ReadonlyArray<LiveForecastAccount>;
 }
 
+export interface GlobalResetOverlay {
+  readonly provider: QuotaGlobalResetProvider;
+  readonly kind: QuotaGlobalResetKind;
+  readonly predictedAtMs: number;
+  readonly resetType?: string;
+  readonly summary?: string;
+  readonly sourceUrl?: string;
+  readonly trackerName: string;
+  readonly trackerUrl: string;
+  readonly postResetPoints: ReadonlyArray<ForecastTimelinePoint>;
+}
+
 export interface AntigravityFamilyOption {
   readonly key: string;
   readonly label: string;
@@ -199,13 +214,43 @@ export function extractLiveForecastAccounts(
     if (!win) continue;
     const resetsAtMs = parseIsoMs(win.resetsAt);
     const expired = resetsAtMs !== null && resetsAtMs <= nowMs;
+    const weeklyWin =
+      windowKind === "fiveHour" && (provider === "claude" || provider === "codex")
+        ? liveWindowForAccount(account, provider, "sevenDay", family)
+        : undefined;
+    const weeklyResetMs = parseIsoMs(weeklyWin?.resetsAt);
+    const weeklyExpired = weeklyResetMs !== null && weeklyResetMs <= nowMs;
+    const weeklySpent = weeklyWin !== undefined && !weeklyExpired && weeklyWin.usedPercent >= 100;
+
+    let usedFraction = expired ? 0 : clamp01(win.usedPercent / 100);
+    let effectiveResetsAtMs: number | null = expired ? null : resetsAtMs;
+    if (weeklySpent) {
+      usedFraction = 1;
+      const cutoff = Math.max(nowMs, parseIsoMs(account.limits.checkedAt) ?? nowMs);
+      if (
+        weeklyResetMs !== null &&
+        resetsAtMs !== null &&
+        weeklyResetMs > cutoff &&
+        resetsAtMs > cutoff
+      ) {
+        effectiveResetsAtMs =
+          resetsAtMs <= weeklyResetMs
+            ? weeklyResetMs
+            : win.usedPercent >= 100
+              ? resetsAtMs
+              : weeklyResetMs;
+      } else {
+        effectiveResetsAtMs = null;
+      }
+    }
+
     rows.push({
       id: account.key,
       label: account.displayName?.trim() || account.email?.trim() || account.key,
       plan: account.plan,
       weight: positiveWeight(account.quotaWeights?.[windowKind]),
-      usedFraction: expired ? 0 : clamp01(win.usedPercent / 100),
-      resetsAtMs: expired ? null : resetsAtMs,
+      usedFraction,
+      resetsAtMs: effectiveResetsAtMs,
     });
   }
   return rows.sort((left, right) => {
@@ -514,19 +559,62 @@ export function buildForecastSeries(input: {
       ? [...historyTimeline, { tsMs: nowMs, remaining: currentRemainingPct, phase: "history" }]
       : historyTimeline;
 
-  const forecastPoints: ForecastTimelinePoint[] = [
-    { tsMs: nowMs, remaining: currentRemainingPct, phase: "forecast" },
-  ];
-
   const safeWindowMs =
     Number.isFinite(windowDurationMs) && windowDurationMs > 0
       ? windowDurationMs
       : FIVE_HOUR_DURATION_MS;
+  const {
+    points: forecastPoints,
+    firstDepletionAtMs,
+    nextRefill,
+  } = simulateForecast({
+    sim,
+    totalWeight,
+    drainRatePctPerHour,
+    safeWindowMs,
+    startT: nowMs,
+    endMs,
+  });
+
+  return {
+    historyPoints: bridgedHistory,
+    forecastPoints,
+    currentRemainingPct,
+    equivalentAccounts,
+    accountCount: sim.length,
+    drainRatePctPerHour,
+    firstDepletionAtMs,
+    nextRefill,
+    accounts: liveAccounts,
+    startMs,
+    nowMs,
+    endMs,
+  };
+}
+
+function simulateForecast(input: {
+  readonly sim: SimAccount[];
+  readonly totalWeight: number;
+  readonly drainRatePctPerHour: number;
+  readonly safeWindowMs: number;
+  readonly startT: number;
+  readonly endMs: number;
+}): {
+  readonly points: ForecastTimelinePoint[];
+  readonly firstDepletionAtMs: number | null;
+  readonly nextRefill: NextRefillInfo | null;
+} {
+  const { sim, totalWeight, drainRatePctPerHour, safeWindowMs, startT, endMs } = input;
+  const initialRemainingPct = poolRemainingPct(sim);
+  const points: ForecastTimelinePoint[] = [
+    { tsMs: startT, remaining: initialRemainingPct, phase: "forecast" },
+  ];
   const poolDrainPerMs = (drainRatePctPerHour / 100) * (totalWeight / HOUR_MS);
-  let t = nowMs;
-  let firstDepletionAtMs: number | null = currentRemainingPct <= 0.05 ? nowMs : null;
+  let t = startT;
+  let firstDepletionAtMs: number | null = initialRemainingPct <= 0.05 ? startT : null;
   let nextRefill: NextRefillInfo | null = null;
-  const maxResets = sim.length * Math.max(1, Math.ceil(Math.max(0, horizonMs) / safeWindowMs));
+  const spanMs = Math.max(0, endMs - startT);
+  const maxResets = sim.length * Math.max(1, Math.ceil(spanMs / safeWindowMs));
   const maxIterations = 2 * (maxResets + 1);
 
   for (let step = 0; step < maxIterations && t < endMs; step += 1) {
@@ -559,7 +647,7 @@ export function buildForecastSeries(input: {
     if (firstDepletionAtMs === null && pctBeforeReset <= 0.05) {
       firstDepletionAtMs = t;
     }
-    forecastPoints.push({ tsMs: t, remaining: pctBeforeReset, phase: "forecast" });
+    points.push({ tsMs: t, remaining: pctBeforeReset, phase: "forecast" });
 
     const resetting = sim.filter(
       (acct) => acct.nextResetAtMs !== null && Math.abs(acct.nextResetAtMs - t) <= 1_000,
@@ -580,7 +668,7 @@ export function buildForecastSeries(input: {
           gainPct: pctAfterReset - pctBeforeReset,
           accountLabels: events.map((e) => e.accountLabel),
         };
-        forecastPoints.push({
+        points.push({
           tsMs: t,
           remaining: pctAfterReset,
           phase: "forecast",
@@ -590,19 +678,84 @@ export function buildForecastSeries(input: {
     }
   }
 
+  return { points, firstDepletionAtMs, nextRefill };
+}
+
+function interpolateForecastRemaining(
+  points: ReadonlyArray<ForecastTimelinePoint>,
+  targetMs: number,
+): number | null {
+  if (points.length === 0 || !Number.isFinite(targetMs)) return null;
+  const first = points[0]!;
+  if (targetMs <= first.tsMs) return first.remaining;
+  const last = points[points.length - 1]!;
+  if (targetMs >= last.tsMs) return last.remaining;
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    if (curr.tsMs < targetMs) continue;
+    const span = curr.tsMs - prev.tsMs;
+    const ratio = span > 0 ? (targetMs - prev.tsMs) / span : 1;
+    return prev.remaining + (curr.remaining - prev.remaining) * ratio;
+  }
+  return last.remaining;
+}
+
+export function buildGlobalResetOverlay(
+  series: ForecastSeriesResult,
+  drainRatePctPerHour: number,
+  prediction: QuotaGlobalResetPrediction | null | undefined,
+  windowDurationMs: number = SEVEN_DAY_DURATION_MS,
+): GlobalResetOverlay | null {
+  if (!prediction) return null;
+  const predictedAtMs = Date.parse(prediction.predictedAt);
+  if (!Number.isFinite(predictedAtMs) || predictedAtMs <= series.nowMs) return null;
+
+  const postResetPoints: ForecastTimelinePoint[] = [];
+  if (
+    predictedAtMs <= series.endMs &&
+    prediction.kind === "scheduled" &&
+    prediction.resetType !== "banked"
+  ) {
+    const baseRemaining = interpolateForecastRemaining(series.forecastPoints, predictedAtMs);
+    if (baseRemaining !== null && series.accounts.length > 0) {
+      const resetSim: SimAccount[] = series.accounts.map((acct) => ({
+        id: acct.id,
+        label: acct.label,
+        weight: positiveWeight(acct.weight),
+        remaining: 1,
+        nextResetAtMs: null,
+      }));
+      const safeWindowMs =
+        Number.isFinite(windowDurationMs) && windowDurationMs > 0
+          ? windowDurationMs
+          : SEVEN_DAY_DURATION_MS;
+      const simulated = simulateForecast({
+        sim: resetSim,
+        totalWeight: sumWeights(resetSim),
+        drainRatePctPerHour:
+          Number.isFinite(drainRatePctPerHour) && drainRatePctPerHour > 0 ? drainRatePctPerHour : 0,
+        safeWindowMs,
+        startT: predictedAtMs,
+        endMs: series.endMs,
+      });
+      postResetPoints.push(
+        { tsMs: predictedAtMs, remaining: baseRemaining, phase: "forecast" },
+        ...simulated.points,
+      );
+    }
+  }
+
   return {
-    historyPoints: bridgedHistory,
-    forecastPoints,
-    currentRemainingPct,
-    equivalentAccounts,
-    accountCount: sim.length,
-    drainRatePctPerHour,
-    firstDepletionAtMs,
-    nextRefill,
-    accounts: liveAccounts,
-    startMs,
-    nowMs,
-    endMs,
+    provider: prediction.provider,
+    kind: prediction.kind,
+    predictedAtMs,
+    ...(prediction.resetType ? { resetType: prediction.resetType } : {}),
+    ...(prediction.summary ? { summary: prediction.summary } : {}),
+    ...(prediction.sourceUrl ? { sourceUrl: prediction.sourceUrl } : {}),
+    trackerName: prediction.trackerName,
+    trackerUrl: prediction.trackerUrl,
+    postResetPoints,
   };
 }
 

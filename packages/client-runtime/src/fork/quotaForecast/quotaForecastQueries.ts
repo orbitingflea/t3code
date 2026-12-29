@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   GetQuotaForecastBudgetsResult,
   GetQuotaForecastHistoryResult,
+  GetQuotaGlobalResetsResult,
   QUOTA_FORECAST_WS_METHODS,
   type QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
@@ -21,6 +22,8 @@ import { createEnvironmentQueryAtomFamily } from "../../state/runtime.ts";
 
 const HISTORY_STALE_TIME_MS = 60_000;
 const BUDGETS_STALE_TIME_MS = 5 * 60_000;
+const GLOBAL_RESETS_STALE_TIME_MS = 5 * 60_000;
+const GLOBAL_RESETS_REFRESH_INTERVAL_MS = 10 * 60_000;
 const IDLE_TTL_MS = 30 * 60_000;
 const REFRESH_INTERVAL_MS = 5 * 60_000;
 const PERSIST_MAX_AGE_SECONDS = 30 * 60;
@@ -67,6 +70,8 @@ export function createQuotaForecastQueries<R, ER>(
   presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>>,
 ) {
   const forcedBudgetRefreshEnvs = new Set<EnvironmentId>();
+  const forcedGlobalResetsEnvs = new Set<EnvironmentId>();
+  const trackedHistoryInputs = new Map<string, QuotaForecastHistoryQueryKey>();
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:quota-forecast:history",
@@ -79,6 +84,10 @@ export function createQuotaForecastQueries<R, ER>(
     execute: Effect.fn("quotaForecastHistory.execute")(function* (
       input: QuotaForecastHistoryQueryKey & { readonly poolSources: ReadonlyArray<string> },
     ) {
+      trackedHistoryInputs.set(`${input.lookbackSeconds}:${input.stepSeconds}`, {
+        lookbackSeconds: input.lookbackSeconds,
+        stepSeconds: input.stepSeconds,
+      });
       const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000);
       return yield* request(QUOTA_FORECAST_WS_METHODS.getHistory, {
         since: nowSeconds - input.lookbackSeconds,
@@ -94,12 +103,36 @@ export function createQuotaForecastQueries<R, ER>(
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
   ) => {
+    trackedHistoryInputs.set(`${input.lookbackSeconds}:${input.stepSeconds}`, input);
     const sources = Object.entries(
       presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
     )
       .filter(([, s]) => s.enabled && s.kind === "pool")
       .map(([id, s]) => JSON.stringify([id, s.url]));
     return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
+  };
+
+  const refreshHistoryAtom = Atom.fnSync(
+    (
+      target: {
+        readonly presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
+        readonly environmentId: EnvironmentId | null;
+      },
+      get,
+    ) => {
+      if (target.environmentId === null) return;
+      for (const input of trackedHistoryInputs.values()) {
+        get.refresh(historyAtom(target.presentations, target.environmentId, input));
+      }
+    },
+  );
+
+  const refreshHistory = (
+    registry: AtomRegistry.AtomRegistry,
+    presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+    environmentId: EnvironmentId | null,
+  ) => {
+    registry.set(refreshHistoryAtom, { presentations, environmentId });
   };
 
   const environmentBudgetsAtom = createEnvironmentQueryAtomFamily(runtime, {
@@ -172,12 +205,50 @@ export function createQuotaForecastQueries<R, ER>(
     registry.set(refreshBudgetsAtom, null);
   };
 
+  const environmentGlobalResetsAtom = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:quota-forecast:global-resets",
+    persistence: persistRecent(GetQuotaGlobalResetsResult, () => true),
+    staleTimeMs: GLOBAL_RESETS_STALE_TIME_MS,
+    idleTtlMs: IDLE_TTL_MS,
+    refreshIntervalMs: GLOBAL_RESETS_REFRESH_INTERVAL_MS,
+    execute: Effect.fn("quotaForecastGlobalResets.execute")(function* (
+      environmentId: EnvironmentId,
+    ) {
+      const force = forcedGlobalResetsEnvs.delete(environmentId);
+      return yield* request(
+        QUOTA_FORECAST_WS_METHODS.getGlobalResets,
+        force ? { force: true } : {},
+      );
+    }),
+  });
+
+  const globalResetsAtom = (environmentId: EnvironmentId) =>
+    environmentGlobalResetsAtom({ environmentId, input: environmentId });
+
+  const refreshGlobalResetsAtom = Atom.fnSync((environmentId: EnvironmentId | null, get) => {
+    if (environmentId === null) return;
+    forcedGlobalResetsEnvs.add(environmentId);
+    get.refresh(globalResetsAtom(environmentId));
+  });
+
+  const refreshGlobalResets = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId | null,
+  ) => {
+    registry.set(refreshGlobalResetsAtom, environmentId);
+  };
+
   return {
     historyAtom,
+    refreshHistory,
+    refreshHistoryAtom,
     environmentBudgetsAtom,
     budgetsAtom,
     budgetsAtomFor,
     refreshBudgets,
     refreshBudgetsAtom,
+    globalResetsAtom,
+    refreshGlobalResets,
+    refreshGlobalResetsAtom,
   };
 }

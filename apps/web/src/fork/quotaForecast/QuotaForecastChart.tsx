@@ -3,10 +3,13 @@ import {
   layoutForecastChart,
 } from "@t3tools/client-runtime/fork/quota-forecast-chart";
 import type { QuotaForecastView } from "@t3tools/client-runtime/fork/quota-forecast-view";
+import { ExternalLinkIcon } from "lucide-react";
 import { useId, useLayoutEffect, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
+import { ensureLocalApi } from "../../localApi";
 
+const GLOBAL_RESET_COLOR = "light-dark(#7c3aed,#c084fc)";
 const MIN_PAD_LEFT = 42;
 const PAD_RIGHT = 14;
 const PAD_TOP = 24;
@@ -20,7 +23,7 @@ export function QuotaForecastChart({
   readonly view: QuotaForecastView;
   readonly color: string;
 }) {
-  const { series, yTicks, reserve } = view;
+  const { series, yTicks, reserve, globalReset } = view;
   const gradientPrefix = useId().replace(/:/g, "");
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(640);
@@ -55,15 +58,17 @@ export function QuotaForecastChart({
     xTicks,
     resetMarkers,
     depletion,
+    globalResetMarker,
     sampleAt,
   } = layoutForecastChart(
     series,
     { left: plotLeft, right: plotRight, top: plotTop, bottom: plotBottom },
     yTicks.at(-1)!.value,
+    globalReset,
   );
   const hover = activeX === null ? null : sampleAt(activeX);
   const tooltipLeft = hover
-    ? Math.max(8, Math.min(width - 216, hover.x > width * 0.62 ? hover.x - 214 : hover.x + 12))
+    ? Math.max(8, Math.min(width - 232, hover.x > width * 0.62 ? hover.x - 230 : hover.x + 12))
     : 0;
 
   return (
@@ -157,16 +162,6 @@ export function QuotaForecastChart({
             strokeDasharray="3 3"
             strokeWidth={1}
           />
-          <text
-            x={nowX}
-            y={12}
-            textAnchor="middle"
-            fill="var(--muted-foreground)"
-            fontSize="11"
-            fontWeight={500}
-          >
-            Now
-          </text>
 
           {historyArea ? <path d={historyArea} fill={`url(#${gradientPrefix}-hist)`} /> : null}
           {forecastArea ? <path d={forecastArea} fill={`url(#${gradientPrefix}-proj)`} /> : null}
@@ -215,6 +210,51 @@ export function QuotaForecastChart({
             />
           ) : null}
 
+          {globalResetMarker ? (
+            <g>
+              <line
+                x1={globalResetMarker.x}
+                y1={globalResetMarker.yAfterReset}
+                x2={globalResetMarker.x}
+                y2={globalResetMarker.yAtBase}
+                stroke={GLOBAL_RESET_COLOR}
+                strokeOpacity={0.9}
+                strokeDasharray="4 3"
+                strokeWidth={1.75}
+              />
+              {!globalResetMarker.crowdsNow ? (
+                <text
+                  x={globalResetMarker.x}
+                  y={12}
+                  textAnchor="middle"
+                  fill={GLOBAL_RESET_COLOR}
+                  fontSize="12"
+                  fontWeight={500}
+                >
+                  Reset
+                </text>
+              ) : null}
+              {globalResetMarker.postResetLine ? (
+                <path
+                  d={globalResetMarker.postResetLine}
+                  fill="none"
+                  stroke={GLOBAL_RESET_COLOR}
+                  strokeWidth={2}
+                  strokeDasharray="5 3"
+                  strokeLinejoin="miter"
+                />
+              ) : null}
+              <circle
+                cx={globalResetMarker.x}
+                cy={globalResetMarker.yAfterReset}
+                r={3.5}
+                fill="var(--background)"
+                stroke={GLOBAL_RESET_COLOR}
+                strokeWidth={2}
+              />
+            </g>
+          ) : null}
+
           {resetMarkers.map(({ x, y }) => (
             <circle
               key={`${x}-${y}`}
@@ -245,34 +285,71 @@ export function QuotaForecastChart({
                 y1={plotTop}
                 x2={hover.x}
                 y2={plotBottom}
-                stroke="var(--foreground)"
-                strokeOpacity={0.28}
+                stroke={hover.globalReset ? GLOBAL_RESET_COLOR : "var(--foreground)"}
+                strokeOpacity={hover.globalReset ? 0.5 : 0.28}
                 strokeWidth={1}
               />
               <circle
                 cx={hover.x}
                 cy={hover.y}
                 r={4.2}
-                fill={color}
+                fill={hover.globalReset ? GLOBAL_RESET_COLOR : color}
                 stroke="var(--background)"
                 strokeWidth={2}
               />
+              {hover.globalResetRemaining !== null && !hover.globalReset ? (
+                <circle
+                  cx={hover.x}
+                  cy={toY(hover.globalResetRemaining)}
+                  r={3.5}
+                  fill={GLOBAL_RESET_COLOR}
+                  stroke="var(--background)"
+                  strokeWidth={2}
+                />
+              ) : null}
             </g>
           ) : null}
         </svg>
 
         {hover ? (
           <div
-            className="pointer-events-none absolute top-7 z-20 w-52 rounded-md border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-sm"
+            className="pointer-events-none absolute top-7 z-20 w-56 rounded-md border border-border bg-background/95 px-2.5 py-2 text-xs text-foreground shadow-md backdrop-blur-sm"
             style={{ left: `${tooltipLeft}px` }}
           >
             <div className="flex items-center justify-between gap-2 text-muted-foreground">
               <span>{formatForecastTime(hover.tsMs)}</span>
-              <span>{hover.phase === "history" ? "History" : "Forecast"}</span>
+              <span>
+                {hover.globalReset
+                  ? "Official reset"
+                  : hover.phase === "history"
+                    ? "History"
+                    : "Forecast"}
+              </span>
             </div>
             <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
               {view.formatRemaining(hover.remaining)}
             </div>
+            {hover.globalResetRemaining !== null &&
+            !hover.globalReset &&
+            globalReset?.kind === "scheduled" ? (
+              <div
+                className="mt-0.5 text-xs font-medium tabular-nums"
+                style={{ color: GLOBAL_RESET_COLOR }}
+              >
+                With official reset: {view.formatRemaining(hover.globalResetRemaining)}
+              </div>
+            ) : null}
+            {hover.globalReset ? (
+              <div className="mt-1 space-y-0.5 border-t border-border/60 pt-1 text-muted-foreground">
+                <div className="font-medium" style={{ color: GLOBAL_RESET_COLOR }}>
+                  Announced global reset
+                </div>
+                {hover.globalReset.summary ? (
+                  <div className="line-clamp-2 text-foreground/90">{hover.globalReset.summary}</div>
+                ) : null}
+                <div>via {hover.globalReset.trackerName}</div>
+              </div>
+            ) : null}
             {hover.resetEvents.length > 0 ? (
               <div className="mt-1 space-y-0.5 border-t border-border/60 pt-1 text-muted-foreground">
                 {hover.resetEvents.map((event) => (
@@ -311,6 +388,45 @@ export function QuotaForecastChart({
           </svg>
           Forecast
         </span>
+        {globalReset ? (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <svg width="16" height="4" aria-hidden>
+              <line
+                x1="0"
+                y1="2"
+                x2="16"
+                y2="2"
+                stroke={GLOBAL_RESET_COLOR}
+                strokeWidth="2"
+                strokeDasharray="4 2"
+              />
+            </svg>
+            <span style={{ color: GLOBAL_RESET_COLOR }} className="font-medium tabular-nums">
+              Official reset {formatForecastTime(globalReset.predictedAtMs)}
+            </span>
+            {globalReset.sourceUrl ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void ensureLocalApi().shell.openExternal(globalReset.sourceUrl!);
+                }}
+                className="inline-flex items-center gap-0.5 text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground"
+              >
+                Source
+                <ExternalLinkIcon aria-hidden className="size-3" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                void ensureLocalApi().shell.openExternal(globalReset.trackerUrl);
+              }}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              via {globalReset.trackerName}
+            </button>
+          </span>
+        ) : null}
       </div>
     </div>
   );

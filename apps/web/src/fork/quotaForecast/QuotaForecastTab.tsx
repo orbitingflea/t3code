@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  connectedServerEnvironment,
   resolveQuotaForecast,
   selectQuotaForecast,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
@@ -16,7 +17,12 @@ import {
   updateQuotaForecastPreferences,
   useQuotaForecastPreferences,
 } from "./quotaForecastPreferences";
-import { useQuotaForecastBudgets, useQuotaForecastHistory } from "./quotaForecastState";
+import {
+  useQuotaForecastBudgets,
+  useQuotaForecastHistory,
+  useQuotaGlobalResets,
+  useRefreshQuotaForecastHistory,
+} from "./quotaForecastState";
 import { QuotaForecastBudgetSkeleton, QuotaForecastView } from "./QuotaForecastView";
 
 export const FORECAST_TAB = { value: "forecast", label: "Forecast" } as const;
@@ -53,6 +59,12 @@ export function QuotaForecastTab({
   const selection = selectQuotaForecast(presentations, preferences, budgets);
   const { budget, horizon, waitingForBudget } = selection;
   const history = useQuotaForecastHistory(selection.environmentId, selection.historyInput);
+  const refreshHistory = useRefreshQuotaForecastHistory();
+  const resetsEnvId = connectedServerEnvironment(presentations);
+  const { predictions: globalResets, refreshGlobalResets } = useQuotaGlobalResets(
+    resetsEnvId,
+    preferences.globalResetsEnabled,
+  );
   const { families, family, preferencesToSave, waitingForHistory, view, emptyText } =
     resolveQuotaForecast({
       presentations,
@@ -60,13 +72,15 @@ export function QuotaForecastTab({
       selection,
       history: history.data,
       historyError: history.error,
+      globalResets,
       nowMs,
     });
 
   useImperativeHandle(refreshRef, () => () => {
     setOpenedAt(Date.now());
-    history.refresh();
+    refreshHistory(selection.environmentId);
     refreshBudgets();
+    refreshGlobalResets();
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks the first auto-selected provider and Antigravity model family into the preferences store so later arrivals or switches keep the displayed selection.

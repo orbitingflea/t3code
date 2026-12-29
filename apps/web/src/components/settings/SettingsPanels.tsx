@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
+import { GlobalResetsSetting } from "../../fork/quotaForecast/GlobalResetsSetting";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -1254,6 +1255,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <GlobalResetsSetting />
         <SettingsRow
           {...setting("language")}
           description={<T>System default follows your browser or OS language.</T>}

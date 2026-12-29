@@ -1,6 +1,7 @@
 import type {
   ForecastTimeline,
   ForecastTimelinePoint,
+  GlobalResetOverlay,
   ResetStepEvent,
 } from "./quotaForecastMath.ts";
 
@@ -11,6 +12,18 @@ interface ForecastReadout {
   readonly remaining: number;
   readonly phase: "history" | "forecast";
   readonly resetEvents: ReadonlyArray<ResetStepEvent>;
+  readonly globalReset: GlobalResetOverlay | null;
+  readonly globalResetRemaining: number | null;
+}
+
+export interface GlobalResetChartMarker {
+  readonly x: number;
+  readonly yAtBase: number;
+  readonly yAfterReset: number;
+  readonly postResetLine: string;
+  readonly postResetArea: string;
+  readonly crowdsNow: boolean;
+  readonly overlay: GlobalResetOverlay;
 }
 
 interface ForecastPlotArea {
@@ -142,8 +155,37 @@ function sampleSeriesAt(
   targetTsMs: number,
   toX: (ts: number) => number,
   toY: (remaining: number) => number,
+  globalResetMarker: GlobalResetChartMarker | null,
 ): ForecastReadout | null {
   const targetX = toX(targetTsMs);
+  const sampleGlobalResetRemaining = (tsMs: number): number | null => {
+    if (!globalResetMarker || tsMs < globalResetMarker.overlay.predictedAtMs) return null;
+    const pts = globalResetMarker.overlay.postResetPoints;
+    if (pts.length === 0) return null;
+    const interpolated = interpolateTimelineAt(pts, tsMs, (pt) => pt.remaining);
+    return interpolated ? interpolated.value : null;
+  };
+  if (globalResetMarker && Math.abs(globalResetMarker.x - targetX) < 11) {
+    const sample = interpolateTimelineAt(
+      series.forecastPoints,
+      globalResetMarker.overlay.predictedAtMs,
+      (pt) => pt.remaining,
+    );
+    const remaining = sample?.value ?? 0;
+    return {
+      x: globalResetMarker.x,
+      y: toY(remaining),
+      tsMs: globalResetMarker.overlay.predictedAtMs,
+      remaining,
+      phase: "forecast",
+      resetEvents: [],
+      globalReset: globalResetMarker.overlay,
+      globalResetRemaining:
+        globalResetMarker.overlay.postResetPoints[1]?.remaining ??
+        globalResetMarker.overlay.postResetPoints[0]?.remaining ??
+        null,
+    };
+  }
   // Prefer snapping to an explicit refill step when the pointer is within 10px of one.
   let snappedStep: ForecastTimelinePoint | null = null;
   let bestStepDist = 11;
@@ -163,6 +205,8 @@ function sampleSeriesAt(
       remaining: snappedStep.remaining,
       phase: "forecast",
       resetEvents: snappedStep.resetEvents ?? [],
+      globalReset: null,
+      globalResetRemaining: sampleGlobalResetRemaining(snappedStep.tsMs),
     };
   }
 
@@ -181,6 +225,8 @@ function sampleSeriesAt(
     remaining: sample.value,
     phase: sample.point.phase,
     resetEvents: [],
+    globalReset: null,
+    globalResetRemaining: sampleGlobalResetRemaining(sample.tsMs),
   };
 }
 
@@ -188,6 +234,7 @@ export function layoutForecastChart(
   series: ForecastTimeline,
   area: ForecastPlotArea,
   maxRemaining: number,
+  globalReset: GlobalResetOverlay | null = null,
 ) {
   const { left, right, top, bottom } = area;
   const plotWidth = right - left;
@@ -200,6 +247,33 @@ export function layoutForecastChart(
       (bottom - top);
   const { historyPoints, forecastPoints } = series;
   const depletion = forecastPoints.find((point) => point.tsMs === series.firstDepletionAtMs);
+
+  let globalResetMarker: GlobalResetChartMarker | null = null;
+  if (
+    globalReset !== null &&
+    globalReset.predictedAtMs > series.nowMs &&
+    globalReset.predictedAtMs <= series.endMs
+  ) {
+    const x = toX(globalReset.predictedAtMs);
+    const baseSample = interpolateTimelineAt(
+      forecastPoints,
+      globalReset.predictedAtMs,
+      (pt) => pt.remaining,
+    );
+    const yAtBase = toY(baseSample?.value ?? 0);
+    const postPoints = globalReset.postResetPoints;
+    const yAfterReset = postPoints.length >= 2 ? toY(postPoints[1]!.remaining) : yAtBase;
+    globalResetMarker = {
+      x,
+      yAtBase,
+      yAfterReset,
+      postResetLine: buildPolylinePath(postPoints, toX, toY),
+      postResetArea: buildAreaPath(postPoints, toX, toY, bottom),
+      crowdsNow: x < left + 18 || right - x < 24,
+      overlay: globalReset,
+    };
+  }
+
   return {
     nowX: toX(series.nowMs),
     toX,
@@ -217,9 +291,10 @@ export function layoutForecastChart(
       .filter((point) => Boolean(point.resetEvents?.length))
       .map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
     depletion: depletion ? { x: toX(depletion.tsMs), y: toY(depletion.remaining) } : null,
+    globalResetMarker,
     sampleAt: (x: number) => {
       const ratio = plotWidth > 0 ? (Math.max(left, Math.min(right, x)) - left) / plotWidth : 0;
-      return sampleSeriesAt(series, series.startMs + ratio * spanMs, toX, toY);
+      return sampleSeriesAt(series, series.startMs + ratio * spanMs, toX, toY, globalResetMarker);
     },
   };
 }

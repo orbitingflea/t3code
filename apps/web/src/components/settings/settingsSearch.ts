@@ -1018,6 +1018,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Display"), msg("usage limits bars direction used remaining quota percent")],
   },
   {
+    id: "quota-forecast-global-resets",
+    title: FORK_SETTING_TITLES.quotaGlobalResets,
+    to: "/settings/general",
+    searchTerms: [
+      "display usage limits forecast global reset tracker codex claude purple prediction",
+    ],
+  },
+  {
     id: "time-format",
     title: msg("Time format"),
     to: "/settings/general",
