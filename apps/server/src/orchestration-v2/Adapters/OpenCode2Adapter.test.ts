@@ -1299,10 +1299,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const pollSleepCount = TestClock.testClockWith((clock) =>
           Effect.sync(() => {
             const nowMs = clock.currentTimeMillisUnsafe();
-            const entries = (
-              clock as unknown as { readonly sleeps: ReadonlyArray<{ readonly timestamp: number }> }
-            ).sleeps;
-            return entries.filter((entry) => entry.timestamp - nowMs <= 2_000).length;
+            return clock.stateUnsafe().sleeps.filter(([timestamp]) => timestamp - nowMs <= 2_000)
+              .length;
           }),
         );
         const { harness, thread } = yield* openResumed(
