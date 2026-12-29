@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import { makeTranscriptHead } from "../fork/transcriptHead.ts";
 import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
@@ -125,6 +126,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END
     ) IS 'running'`;
 
+    const transcriptHead = makeTranscriptHead(sql, DELETED_THREAD_TITLE);
+
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
         projection_name, schema_version, last_sequence, updated_at
@@ -220,7 +223,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               THEN ${promptSequence}
             END AS prompt_sequence
           FROM heads
-          JOIN orchestration_events AS event ON event.sequence = heads.sequence
+          JOIN orchestration_events AS event ON event.sequence IN (
+            heads.sequence,
+            ${transcriptHead.sequenceOf(sql`heads.aggregate_kind`, sql`heads.stream_id`)}
+          )
           ORDER BY heads.n
         `.pipe(NodeSqliteClient.readOnly);
         for (const row of heads) {
@@ -251,6 +257,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 WHERE newer.aggregate_kind = event.aggregate_kind
                   AND newer.stream_id = event.stream_id
               ) THEN 0
+              WHEN ${transcriptHead.isTranscriptEvent}
+                AND event.sequence = ${transcriptHead.sequenceOf(
+                  sql`event.aggregate_kind`,
+                  sql`event.stream_id`,
+                )} THEN 0
               ELSE 1
             END AS prunable
           FROM orchestration_events AS event
@@ -315,6 +326,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             yield* sql`
               INSERT OR IGNORE INTO _prune_stream_heads (sequence)
               SELECT MAX(sequence) FROM orchestration_events
+              GROUP BY aggregate_kind, stream_id
+            `;
+            yield* sql`
+              INSERT OR IGNORE INTO _prune_stream_heads (sequence)
+              SELECT MAX(sequence) FROM orchestration_events
+              WHERE ${transcriptHead.isTranscriptEvent}
               GROUP BY aggregate_kind, stream_id
             `;
             yield* sql`CREATE TEMP TABLE IF NOT EXISTS _prune_keep_sequences (sequence INTEGER PRIMARY KEY)`;
@@ -588,6 +605,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                       event_type = 'run.updated'
                       AND ${isRunning}
                     )
+                    AND NOT ${transcriptHead.isPurged}
                 )`,
                 // The purge deletes settled requests and clears a failed one's error.
                 sql`EXISTS (
@@ -668,6 +686,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             )
             AND ${stillDeleted}
         `;
+        yield* transcriptHead.purge({
+          threadId,
+          tombstone,
+          when: sql`NOT (event_type = 'run.updated' AND ${isRunning}) AND ${stillDeleted}`,
+        });
         for (const table of contentTables) {
           yield* drain(sql`
             DELETE FROM ${sql(table)}
@@ -691,6 +714,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND NOT (
                 event_type = 'run.updated' AND ${isRunning}
               )
+              AND NOT ${transcriptHead.isPurged}
               AND sequence < (
                 SELECT MAX(sequence) FROM orchestration_events
                 WHERE application_event_version = 2
@@ -785,6 +809,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   event_type = 'run.updated' AND ${isRunning}
                 )
             `;
+            yield* transcriptHead.purge({
+              threadId,
+              tombstone,
+              when: sql`NOT (event_type = 'run.updated' AND ${isRunning})`,
+            });
             for (const table of contentTables) {
               yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${threadId}`;
               purged += yield* readChanges();
@@ -798,6 +827,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND NOT (
                   event_type = 'run.updated' AND ${isRunning}
                 )
+                AND NOT ${transcriptHead.isPurged}
                 AND sequence < (
                   SELECT MAX(sequence) FROM orchestration_events
                   WHERE application_event_version = 2
