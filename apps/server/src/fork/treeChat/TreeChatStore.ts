@@ -405,19 +405,19 @@ const readTreeChatSequenceParts = Effect.fn("TreeChatStore.readSequenceParts")(f
   sql: SqlClient.SqlClient,
   threadId: ThreadId,
 ) {
-  const [seqRows, nodeRows] = yield* Effect.all([
-    sql<{ readonly latest_seq: number }>`
-      SELECT latest_seq FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}
-    `,
-    sql<{ readonly latest_seq: number }>`
-      SELECT COALESCE(MAX(CASE WHEN updated_seq IS NOT NULL AND updated_seq > seq THEN updated_seq ELSE seq END), 0) AS latest_seq
-      FROM fork_tree_chat_nodes
-      WHERE thread_id = ${threadId}
-    `,
-  ]);
+  const rows = yield* sql<{
+    readonly stored_seq: number | null;
+    readonly max_card_seq: number;
+  }>`
+    SELECT
+      (SELECT latest_seq FROM fork_tree_chat_sequences WHERE thread_id = ${threadId}) AS stored_seq,
+      (SELECT COALESCE(MAX(CASE WHEN updated_seq IS NOT NULL AND updated_seq > seq THEN updated_seq ELSE seq END), 0)
+       FROM fork_tree_chat_nodes
+       WHERE thread_id = ${threadId}) AS max_card_seq
+  `;
   return {
-    storedSeq: seqRows[0]?.latest_seq ?? null,
-    maxCardSeq: nodeRows[0]?.latest_seq ?? 0,
+    storedSeq: rows[0]?.stored_seq ?? null,
+    maxCardSeq: rows[0]?.max_card_seq ?? 0,
   };
 });
 

@@ -56,7 +56,9 @@ export function sequenceFloor(storedSeq: number | null | undefined, maxCardSeq: 
 /** Allocates the next strictly greater sequence above both the stored row and all cards. */
 export function advanceSequence(storedSeq: number | null | undefined, maxCardSeq: number): number {
   const [next, ok] = seq().advance_sequence(toNonNegBigInt(storedSeq), toNonNegBigInt(maxCardSeq));
-  if (ok === 0) throw new Error("Tree Chat sequence counter overflowed u64::MAX.");
+  if (ok === 0 || next > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("Tree Chat sequence counter exceeded Number.MAX_SAFE_INTEGER.");
+  }
   return Number(next);
 }
 
