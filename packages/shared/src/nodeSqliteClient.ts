@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Function from "effect/Function";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as LogLevel from "effect/LogLevel";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
@@ -1060,7 +1061,6 @@ let deadline;
 let lastAttempt = 0;
 let pinned = false;
 let backstopPending = false;
-let backstopForce = false;
 const ensureOpen = () => {
   if (db !== undefined) return;
   db = new DatabaseSync(workerData.filename);
@@ -1071,16 +1071,15 @@ const ensureOpen = () => {
   passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
 };
 const runPassive = (before, trigger, backstop) => {
-  lastAttempt = before.log;
   const startedAtMs = Date.now();
   const startedAt = performance.now();
   const result = passive.get();
   const durationMs = Math.max(0, performance.now() - startedAt);
+  lastAttempt = result.log >= 0 ? result.log : before.log;
   const after = frames.get();
   if (after.log >= 0 && after.log < lastAttempt) lastAttempt = 0;
-  const target = result.log >= 0 ? Math.min(before.log, result.log) : before.log;
-  // PASSIVE reports busy=0 even when a reader stops it early; compare checkpointed against target.
-  pinned = result.busy !== 0 || (result.log >= 0 && result.checkpointed < target);
+  // PASSIVE reports busy=0 even when a reader stops it early; compare checkpointed against result.log.
+  pinned = result.busy !== 0 || (result.log >= 0 && result.checkpointed < result.log);
   const checkpointedDelta =
     result.log < 0
       ? 0
@@ -1103,9 +1102,9 @@ const runPassive = (before, trigger, backstop) => {
   });
   return after;
 };
-const finishCheck = (state, force, attempted) => {
+const finishCheck = (state, resetDeadline) => {
   const pending = state.busy || state.log > state.checkpointed;
-  if (force || attempted || !pending) {
+  if (resetDeadline || !pending) {
     clearTimeout(deadline);
     deadline = undefined;
   }
@@ -1134,23 +1133,24 @@ const check = (force) => {
         ? "max_age"
         : undefined;
   if (trigger === undefined) {
-    finishCheck(state, force, false);
+    finishCheck(state, force);
     return;
   }
   state = runPassive(state, trigger, false);
-  // Pause writers only after an unpinned pass still leaves frames behind at or above the backstop
-  // threshold (either continuous writes kept extending the tail or backlog outpaced the pass).
+  // SQLite only resets the WAL when checkpointed === log, so total WAL length bounds file growth
+  // under continuous writes. Run one unpaused tail pass first so a stray commit drains without pausing.
+  if (!pinned && state.log > state.checkpointed && state.log >= workerData.backstopFrames) {
+    state = runPassive(state, trigger, false);
+  }
   if (!pinned && state.log > state.checkpointed && state.log >= workerData.backstopFrames) {
     backstopPending = true;
-    backstopForce = force;
     parentPort.postMessage({ type: "backstop", active: true });
     return;
   }
-  finishCheck(state, force, true);
+  finishCheck(state, true);
 };
 const runBackstop = () => {
   if (!backstopPending) return;
-  const force = backstopForce;
   backstopPending = false;
   let state;
   try {
@@ -1163,7 +1163,7 @@ const runBackstop = () => {
   } finally {
     parentPort.postMessage({ type: "backstop", active: false });
   }
-  finishCheck(state, force, true);
+  finishCheck(state, true);
 };
 const run = (force) => {
   try {
@@ -1237,6 +1237,11 @@ const startCheckpointWorker = Effect.fnUntraced(function* (options: {
   const context = yield* Effect.context<never>();
   const tracer = Context.get(context, Tracer.Tracer);
   const tracerEnabled = Context.get(context, References.TracerEnabled);
+  const tracerTimingEnabled = Context.get(context, References.TracerTimingEnabled);
+  const traceLevel = Context.get(context, Tracer.CurrentTraceLevel);
+  const minimumTraceLevel = Context.get(context, Tracer.MinimumTraceLevel);
+  const tracerSampled =
+    minimumTraceLevel !== "None" && LogLevel.isGreaterThanOrEqualTo(traceLevel, minimumTraceLevel);
   const runFork = Effect.runForkWith(Context.omit(Tracer.ParentSpan)(context));
   const backstop = yield* Latch.make(true);
   let stopped = false;
@@ -1255,9 +1260,11 @@ const startCheckpointWorker = Effect.fnUntraced(function* (options: {
     Metric.withAttributes(sqliteWalCheckpointDuration, {
       trigger: event.trigger,
     }).updateUnsafe(Duration.nanos(durationNanos), context);
-    if (!tracerEnabled) return;
-    const startTime = BigInt(Math.max(0, Math.round(event.startedAtMs))) * 1_000_000n;
-    const endTime = startTime + durationNanos;
+    if (!tracerEnabled || !tracerSampled) return;
+    const startTime = tracerTimingEnabled
+      ? BigInt(Math.max(0, Math.round(event.startedAtMs))) * 1_000_000n
+      : 0n;
+    const endTime = tracerTimingEnabled ? startTime + durationNanos : 0n;
     const span = tracer.span({
       name: "sqlite.checkpoint",
       parent: Option.none(),
@@ -1676,28 +1683,30 @@ const make = Effect.fn("makeWithDatabase")(function* (
           : useConnection;
       return target.lock.withPermits(1)(useOwnedConnection);
     });
-  const claimedUntilScopeCloses = (release: Effect.Effect<void>) =>
-    Effect.withFiber((fiber) =>
-      Scope.addFinalizer(Context.getUnsafe(fiber.context, Scope.Scope), release),
-    );
   // Started before routing, so lock wait includes waiting for reader admission.
   const transactionAcquirer = Effect.uninterruptibleMask((maskRestore) =>
     Effect.withFiber((fiber) => {
       const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
       const pending = fiber.getRef(TransactionAcquire);
       const restore = pending?.restore ?? maskRestore;
-      return Effect.flatMap(route(claimedUntilScopeCloses, restore), (target) => {
-        const scope = Context.getUnsafe(fiber.context, Scope.Scope);
+      const scope = Context.getUnsafe(fiber.context, Scope.Scope);
+      let releaseReader: Effect.Effect<void> = Effect.void;
+      let releaseLock: Effect.Effect<void> = Effect.void;
+      const claimed = (next: Effect.Effect<void>) =>
+        Effect.sync(() => {
+          releaseReader = next;
+        });
+      return Effect.flatMap(route(claimed, restore), (target) => {
         const clock = fiber.getRef(Clock.Clock);
         const ownerAtWaitStart = target.name === "writer" ? activeWriter : undefined;
         const owner = target.name === "writer" ? connectionOwner(fiber) : undefined;
+        const releaseTargetLock = Effect.sync(() => {
+          if (target.name === "writer" && activeWriter === owner) activeWriter = undefined;
+        }).pipe(Effect.andThen(target.lock.release(1)));
         const acquire = Effect.tap(restore(target.lock.take(1)), () =>
-          Scope.addFinalizer(
-            scope,
-            Effect.sync(() => {
-              if (target.name === "writer" && activeWriter === owner) activeWriter = undefined;
-            }).pipe(Effect.andThen(target.lock.release(1))),
-          ),
+          Effect.sync(() => {
+            releaseLock = releaseTargetLock;
+          }),
         ).pipe(
           Effect.andThen(
             target.name === "writer" && checkpointBackstop !== undefined
@@ -1713,13 +1722,16 @@ const make = Effect.fn("makeWithDatabase")(function* (
               }
             }),
           ),
+          Effect.andThen(
+            Scope.addFinalizer(scope, releaseTargetLock.pipe(Effect.andThen(releaseReader))),
+          ),
         );
         return Effect.as(
           // A scheduler yield after taking the permit must not precede its release finalizer.
           Effect.provideService(acquire, Scheduler.PreventSchedulerYield, true),
           target.connection,
         );
-      });
+      }).pipe(Effect.onError(() => releaseLock.pipe(Effect.andThen(releaseReader))));
     }),
   );
 
