@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { interpolateTimelineAt } from "./quotaForecastChart.ts";
 import {
   buildForecastSeries,
+  buildGlobalResetOverlay,
   FIVE_HOUR_DURATION_MS,
   formatRelativeDuration,
   SEVEN_DAY_DURATION_MS,
@@ -382,5 +383,87 @@ describe("quotaForecastMath", () => {
     expect(result.currentRemainingPct).toBe(100);
     expect(result.historyPoints).toEqual([]);
     expect(result.forecastPoints.every((pt) => Number.isFinite(pt.remaining))).toBe(true);
+  });
+
+  it("simulates subsequent normal refills after a scheduled global reset and skips banked refills", () => {
+    const series = buildForecastSeries({
+      nowMs: NOW_MS,
+      lookbackMs: 2 * HOUR_MS,
+      horizonMs: 24 * HOUR_MS,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      provider: "codex",
+      windowKind: "fiveHour",
+      family: undefined,
+      historyPoints: [
+        {
+          ts: (NOW_MS - 2 * HOUR_MS) / 1000,
+          accounts: [
+            {
+              id: "s:a1",
+              provider: "codex",
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.1 } },
+              families: {},
+            },
+          ],
+        },
+        {
+          ts: NOW_MS / 1000,
+          accounts: [
+            {
+              id: "s:a1",
+              provider: "codex",
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 0.9 } },
+              families: {},
+            },
+          ],
+        },
+      ],
+      historyWeights: new Map(),
+      liveAccounts: [
+        {
+          id: "a1",
+          label: "Codex A",
+          plan: undefined,
+          weight: 1,
+          usedFraction: 0.9,
+          resetsAtMs: NOW_MS + 3 * HOUR_MS,
+        },
+      ],
+    });
+
+    const regular = buildGlobalResetOverlay(
+      series,
+      series.drainRatePctPerHour,
+      {
+        provider: "codex",
+        kind: "scheduled",
+        predictedAt: toIso(NOW_MS + 2 * HOUR_MS),
+        resetType: "regular",
+        trackerName: "codex-resets.com",
+        trackerUrl: "https://codex-resets.com/",
+      },
+      FIVE_HOUR_DURATION_MS,
+    );
+    expect(regular?.postResetPoints.some((pt) => (pt.resetEvents?.length ?? 0) > 0)).toBe(true);
+    expect(regular?.postResetPoints.at(-1)?.remaining).toBeGreaterThan(0);
+
+    const banked = buildGlobalResetOverlay(
+      series,
+      series.drainRatePctPerHour,
+      {
+        provider: "codex",
+        kind: "scheduled",
+        predictedAt: toIso(NOW_MS + 2 * HOUR_MS),
+        resetType: "banked",
+        trackerName: "codex-resets.com",
+        trackerUrl: "https://codex-resets.com/",
+      },
+      FIVE_HOUR_DURATION_MS,
+    );
+    expect(banked?.postResetPoints).toEqual([]);
   });
 });

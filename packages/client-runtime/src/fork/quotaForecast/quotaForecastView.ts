@@ -2,8 +2,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   GetQuotaForecastHistoryResult,
   QuotaForecastBudgetSnapshot,
+  QuotaForecastProvider,
+  QuotaGlobalResetPrediction,
 } from "@t3tools/contracts/fork/quotaForecast";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
@@ -16,6 +19,7 @@ import { formatForecastDate } from "./quotaForecastChart.ts";
 import {
   type AntigravityFamilyOption,
   buildForecastSeries,
+  buildGlobalResetOverlay,
   collectHistoryWeights,
   discoverAntigravityFamilies,
   extractLiveForecastAccounts,
@@ -24,6 +28,7 @@ import {
   FORECAST_PROVIDERS,
   type ForecastTimeline,
   formatRelativeDuration,
+  type GlobalResetOverlay,
   HORIZON_BY_LABEL,
   HORIZON_OPTIONS,
   mergeHistoryPoints,
@@ -34,10 +39,13 @@ import type { QuotaForecastBudgetEntry, QuotaForecastBudgets } from "./quotaFore
 
 type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
 
+const HorizonLabelSchema = Schema.Literals(HORIZON_OPTIONS.map((option) => option.label));
+
 export const QuotaForecastPreferences = Schema.Struct({
   provider: Schema.NullOr(Schema.String),
-  horizon: Schema.Literals(HORIZON_OPTIONS.map((option) => option.label)),
+  horizon: HorizonLabelSchema,
   family: Schema.NullOr(Schema.String),
+  globalResetsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type QuotaForecastPreferences = typeof QuotaForecastPreferences.Type;
 
@@ -45,6 +53,7 @@ export const DEFAULT_QUOTA_FORECAST_PREFERENCES: QuotaForecastPreferences = {
   provider: null,
   horizon: SEVEN_DAY_HORIZON.label,
   family: null,
+  globalResetsEnabled: true,
 };
 
 const BUDGET_KEY_PREFIX = "budget:";
@@ -85,11 +94,24 @@ export interface QuotaForecastView {
   readonly series: ForecastTimeline;
   readonly yTicks: ReadonlyArray<ForecastAxisMark>;
   readonly reserve: ForecastAxisMark | null;
+  readonly globalReset: GlobalResetOverlay | null;
   readonly formatRemaining: (remaining: number) => string;
   readonly formatGain: (gain: number) => string;
   readonly note: { readonly text: string; readonly tone: ForecastTone } | null;
   readonly accountsTitle: string;
   readonly accounts: ReadonlyArray<ForecastAccountRow>;
+}
+
+export function connectedServerEnvironments(
+  presentations: Presentations,
+): ReadonlyArray<EnvironmentId> {
+  const ids: EnvironmentId[] = [];
+  for (const [environmentId, presentation] of presentations) {
+    if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
+      ids.push(environmentId);
+    }
+  }
+  return ids;
 }
 
 function poolEnvironmentPriority(presentation: EnvironmentPresentationWithProviders): number {
@@ -228,17 +250,28 @@ function buildPoolForecastView(input: {
   readonly family: string | undefined;
   readonly history: GetQuotaForecastHistoryResult | null;
   readonly historyError: string | null;
+  readonly globalResetPrediction?: QuotaGlobalResetPrediction | null;
   readonly nowMs: number;
 }): QuotaForecastView | null {
-  const { presentations, selection, family, history, historyError, nowMs } = input;
+  const {
+    presentations,
+    selection,
+    family,
+    history,
+    historyError,
+    globalResetPrediction = null,
+    nowMs,
+  } = input;
   const { provider, horizon, environmentId } = selection;
   const { windowKind } = horizon;
   const sources = history?.sources ?? [];
+  const windowDurationMs =
+    windowKind === "sevenDay" ? SEVEN_DAY_DURATION_MS : FIVE_HOUR_DURATION_MS;
   const series = buildForecastSeries({
     nowMs,
     lookbackMs: horizon.lookbackMs,
     horizonMs: horizon.horizonMs,
-    windowDurationMs: windowKind === "sevenDay" ? SEVEN_DAY_DURATION_MS : FIVE_HOUR_DURATION_MS,
+    windowDurationMs,
     liveAccounts: extractLiveForecastAccounts(
       presentations,
       provider.id,
@@ -261,6 +294,15 @@ function buildPoolForecastView(input: {
   const hasHistory = series.historyPoints.length > 0;
   const problem = poolProblem(history, historyError);
   const showPlans = series.accounts.some((account) => account.plan !== series.accounts[0]?.plan);
+  const globalReset =
+    provider.id === "claude" || provider.id === "codex"
+      ? buildGlobalResetOverlay(
+          series,
+          series.drainRatePctPerHour,
+          globalResetPrediction,
+          windowDurationMs,
+        )
+      : null;
   return {
     label: provider.label,
     warning: null,
@@ -298,10 +340,16 @@ function buildPoolForecastView(input: {
       },
       {
         label: "Next refill",
-        value: nextRefill ? `+${Math.round(nextRefill.gainPct)}%` : "Full",
+        value: nextRefill
+          ? `+${Math.round(nextRefill.gainPct)}%`
+          : (series.currentRemainingPct ?? 0) >= 99.5
+            ? "Full"
+            : "None",
         detail: nextRefill
           ? `In ${formatRelativeDuration(nextRefill.atMs - nowMs)}`
-          : "No pending reset",
+          : (series.currentRemainingPct ?? 0) >= 99.5
+            ? "No pending reset"
+            : `Within ${horizon.label}`,
         tone: "default",
         needsHistory: true,
       },
@@ -309,6 +357,7 @@ function buildPoolForecastView(input: {
     series,
     yTicks: POOL_Y_TICKS,
     reserve: null,
+    globalReset,
     formatRemaining: (pct) => `${Math.round(pct)}% left`,
     formatGain: (pct) => `+${Math.round(pct)}%`,
     note: problem
@@ -428,6 +477,7 @@ function buildBudgetForecastView(
     yTicks: ticks.map((value) => ({ value, label: money(value, tickDecimals) })),
     reserve:
       totalReserve > 0 ? { value: totalReserve, label: `${money(totalReserve)} reserve` } : null,
+    globalReset: null,
     formatRemaining: (amount) => `${money(amount)} left`,
     formatGain: (amount) => `+${money(amount)}`,
     note: budget.error ? { text: budget.error, tone: "warning" } : null,
@@ -486,18 +536,41 @@ function forecastEmptyText(input: {
     .join(" ");
 }
 
+function pickGlobalResetPrediction(
+  predictions: ReadonlyArray<QuotaGlobalResetPrediction>,
+  provider: QuotaForecastProvider,
+  enabled: boolean,
+): QuotaGlobalResetPrediction | null {
+  if (!enabled || (provider !== "claude" && provider !== "codex")) return null;
+  return predictions.find((item) => item.provider === provider) ?? null;
+}
+
 export function resolveQuotaForecast(input: {
   readonly presentations: Presentations;
   readonly preferences: QuotaForecastPreferences;
   readonly selection: QuotaForecastSelection;
   readonly history: GetQuotaForecastHistoryResult | null;
   readonly historyError: string | null;
+  readonly globalResets?: ReadonlyArray<QuotaGlobalResetPrediction>;
   readonly nowMs: number;
 }) {
-  const { presentations, preferences, selection, history, historyError, nowMs } = input;
+  const {
+    presentations,
+    preferences,
+    selection,
+    history,
+    historyError,
+    globalResets = [],
+    nowMs,
+  } = input;
   const { budget, environmentId, keyToSave } = selection;
   const { families, family } = selectForecastFamily(presentations, preferences, selection, history);
   const familyToSave = preferences.family ?? family ?? null;
+  const globalResetPrediction = pickGlobalResetPrediction(
+    globalResets,
+    selection.provider.id,
+    preferences.globalResetsEnabled,
+  );
   return {
     families,
     family,
@@ -509,7 +582,15 @@ export function resolveQuotaForecast(input: {
       budget === null && environmentId !== null && history === null && historyError === null,
     view: budget
       ? buildBudgetForecastView(budget, nowMs)
-      : buildPoolForecastView({ presentations, selection, family, history, historyError, nowMs }),
+      : buildPoolForecastView({
+          presentations,
+          selection,
+          family,
+          history,
+          historyError,
+          globalResetPrediction,
+          nowMs,
+        }),
     emptyText: forecastEmptyText({ presentations, selection, history, historyError }),
   };
 }

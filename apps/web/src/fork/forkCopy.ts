@@ -6,6 +6,7 @@ export const FORK_SETTING_TITLES = {
   fileLinkPathDepth: "File link folders",
   voiceTranscriptionModel: "Voice transcription model",
   voiceCallPauseMicrophone: "Pause microphone during replies",
+  quotaGlobalResets: "Official reset predictions",
 };
 
 export const COMPACT_WHEN_IDLE_LABEL = "Compact when idle";

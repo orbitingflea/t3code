@@ -139,6 +139,7 @@ const QuotaGlobalResetProvider = Schema.Literals(["claude", "codex"]);
 export type QuotaGlobalResetProvider = typeof QuotaGlobalResetProvider.Type;
 
 const QuotaGlobalResetKind = Schema.Literals(["scheduled"]);
+export type QuotaGlobalResetKind = typeof QuotaGlobalResetKind.Type;
 
 const QuotaGlobalResetPrediction = Schema.Struct({
   provider: QuotaGlobalResetProvider,
@@ -158,7 +159,7 @@ const GetQuotaGlobalResetsInput = Schema.Struct({
 });
 export type GetQuotaGlobalResetsInput = typeof GetQuotaGlobalResetsInput.Type;
 
-const GetQuotaGlobalResetsResult = Schema.Struct({
+export const GetQuotaGlobalResetsResult = Schema.Struct({
   now: Schema.Number,
   predictions: Schema.Array(QuotaGlobalResetPrediction),
 });

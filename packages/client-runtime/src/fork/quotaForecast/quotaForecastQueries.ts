@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   GetQuotaForecastBudgetsResult,
   GetQuotaForecastHistoryResult,
+  GetQuotaGlobalResetsResult,
   QUOTA_FORECAST_WS_METHODS,
   type QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
@@ -21,6 +22,8 @@ import { createEnvironmentQueryAtomFamily } from "../../state/runtime.ts";
 
 const HISTORY_STALE_TIME_MS = 60_000;
 const BUDGETS_STALE_TIME_MS = 5 * 60_000;
+const GLOBAL_RESETS_STALE_TIME_MS = 5 * 60_000;
+const GLOBAL_RESETS_REFRESH_INTERVAL_MS = 10 * 60_000;
 const IDLE_TTL_MS = 30 * 60_000;
 const REFRESH_INTERVAL_MS = 5 * 60_000;
 const PERSIST_MAX_AGE_SECONDS = 30 * 60;
@@ -67,6 +70,7 @@ export function createQuotaForecastQueries<R, ER>(
   presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>>,
 ) {
   const forcedBudgetRefreshEnvs = new Set<EnvironmentId>();
+  const forcedGlobalResetsEnvs = new Set<EnvironmentId>();
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:quota-forecast:history",
@@ -172,6 +176,39 @@ export function createQuotaForecastQueries<R, ER>(
     registry.set(refreshBudgetsAtom, null);
   };
 
+  const environmentGlobalResetsAtom = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:quota-forecast:global-resets",
+    persistence: persistRecent(GetQuotaGlobalResetsResult, () => true),
+    staleTimeMs: GLOBAL_RESETS_STALE_TIME_MS,
+    idleTtlMs: IDLE_TTL_MS,
+    refreshIntervalMs: GLOBAL_RESETS_REFRESH_INTERVAL_MS,
+    execute: Effect.fn("quotaForecastGlobalResets.execute")(function* (
+      environmentId: EnvironmentId,
+    ) {
+      const force = forcedGlobalResetsEnvs.delete(environmentId);
+      return yield* request(
+        QUOTA_FORECAST_WS_METHODS.getGlobalResets,
+        force ? { force: true } : {},
+      );
+    }),
+  });
+
+  const globalResetsAtom = (environmentId: EnvironmentId) =>
+    environmentGlobalResetsAtom({ environmentId, input: environmentId });
+
+  const refreshGlobalResetsAtom = Atom.fnSync((environmentId: EnvironmentId | null, get) => {
+    if (environmentId === null) return;
+    forcedGlobalResetsEnvs.add(environmentId);
+    get.refresh(globalResetsAtom(environmentId));
+  });
+
+  const refreshGlobalResets = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId | null,
+  ) => {
+    registry.set(refreshGlobalResetsAtom, environmentId);
+  };
+
   return {
     historyAtom,
     environmentBudgetsAtom,
@@ -179,5 +216,8 @@ export function createQuotaForecastQueries<R, ER>(
     budgetsAtomFor,
     refreshBudgets,
     refreshBudgetsAtom,
+    globalResetsAtom,
+    refreshGlobalResets,
+    refreshGlobalResetsAtom,
   };
 }
