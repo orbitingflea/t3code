@@ -18,7 +18,7 @@ import {
   type EnvironmentRpcSubscriptionObservation,
   request,
 } from "./client.ts";
-import { isEnvironmentViewed } from "./screenUse.ts";
+import { isEnvironmentViewed, isUserAway, onScreenUseChange } from "./screenUse.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
 // Capped tightly so a stalled lookup cannot push renewals past the 120s lease.
@@ -28,7 +28,7 @@ const REPORT_TIMEOUT_MS = 15_000;
 // Bounded retry delay keeping worst-case renewal + retry dispatch under the 120s lease.
 const RETRY_DELAY_MS = 2_000;
 // Matches server MAX_LEASE_TTL_MS (120s), leaving 45s headroom over REPORT_INTERVAL_MS.
-const LEASE_TTL_MS = 120_000;
+export const LEASE_TTL_MS = 120_000;
 // Unchanged re-sends within 15s skip. Worst-case renewal + retry dispatch (15s skip + 75s cadence
 // + 2s lookup + 15s RPC timeout + 2s retry delay + 2s retry lookup = 111s < 120s) fits the lease.
 const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
@@ -82,6 +82,28 @@ export interface AppStateSource {
   readonly onChange: (listener: (state: string) => void) => () => void;
 }
 
+export interface PlatformActivitySnapshot {
+  readonly visible: boolean;
+  readonly focused: boolean;
+  readonly recentlyInteracted: boolean;
+  readonly appState: NonNullable<ClientActivityReportInput["appState"]>;
+}
+
+export interface PlatformActivityEvents {
+  readonly report: () => void;
+  readonly resetAndReport: () => void;
+  readonly onVisibilityChange: (visible: boolean) => void;
+}
+
+/** Platform signals driving client activity leases (web DOM or mobile AppState). */
+export interface ActivitySource {
+  readonly isAvailable?: () => boolean;
+  readonly renewWhenHidden?: boolean;
+  readonly immediateWhenHidden?: boolean;
+  readonly read: (observedAtMs: number) => PlatformActivitySnapshot;
+  readonly subscribe: (events: PlatformActivityEvents, clock: Clock.Clock) => () => void;
+}
+
 function normalizeAppState(
   state: string | null | undefined,
 ): NonNullable<ClientActivityReportInput["appState"]> {
@@ -92,6 +114,32 @@ function normalizeAppState(
 // Control Center, alerts, and the app switcher leave the app on screen as `inactive`.
 function isForeground(state: string | null | undefined): boolean {
   return state === "active" || state === "inactive";
+}
+
+function appStateActivitySource(source: AppStateSource): ActivitySource {
+  let current = source.current();
+  return {
+    renewWhenHidden: false,
+    immediateWhenHidden: true,
+    read: () => {
+      const foreground = isForeground(current);
+      return {
+        visible: foreground,
+        focused: foreground,
+        recentlyInteracted: foreground,
+        appState: normalizeAppState(current),
+      };
+    },
+    subscribe: (events) => {
+      current = source.current();
+      return source.onChange((nextState) => {
+        const changed = isForeground(current) !== isForeground(nextState);
+        current = nextState;
+        if (!changed) return;
+        events.onVisibilityChange(isForeground(nextState));
+      });
+    },
+  };
 }
 
 function stableScopeKey(environmentId: EnvironmentId, scope: BackgroundScope): string {
@@ -121,16 +169,26 @@ function scopeForSubscription(
   return typeof input.cwd === "string" ? { type: "vcs-status", cwd: input.cwd } : null;
 }
 
+type ActivitySourceOption =
+  | { readonly appState: AppStateSource }
+  | { readonly activity: ActivitySource };
+
 /**
- * A mobile client's background-work leases: while the app is in the foreground it tells each
- * environment it is watching (provider status, plus the VCS status and diagnostics it subscribes
- * to), so the server keeps that work running for it and stops when the app leaves.
+ * A client's background-work leases: reports presence and subscribed scopes to each connected
+ * environment, marking only the viewed environment as active while the user is present.
  */
-export function makeBackgroundActivity<R>(options: {
-  readonly clientKind: ClientActivityReportInput["clientKind"];
-  readonly clientId: Effect.Effect<string, never, R>;
-  readonly appState: AppStateSource;
-}) {
+export function makeBackgroundActivity<R>(
+  options: {
+    readonly clientKind:
+      | ClientActivityReportInput["clientKind"]
+      | (() => ClientActivityReportInput["clientKind"]);
+    readonly clientId: Effect.Effect<string, never, R>;
+  } & ActivitySourceOption,
+) {
+  const source: ActivitySource =
+    "activity" in options ? options.activity : appStateActivitySource(options.appState);
+  const { clientKind } = options;
+  const resolveClientKind = typeof clientKind === "function" ? clientKind : () => clientKind;
   interface RetainedScope {
     readonly environmentId: EnvironmentId;
     readonly scope: BackgroundScope;
@@ -205,14 +263,18 @@ export function makeBackgroundActivity<R>(options: {
 
   const layerReporter = Layer.effectDiscard(
     Effect.gen(function* () {
+      if (source.isAvailable?.() === false) return;
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const clock = yield* Clock.Clock;
       const layerScope = yield* Effect.scope;
       const getClientId = yield* Effect.cached(options.clientId);
+      const renewWhenHidden = source.renewWhenHidden === true;
+      const immediateWhenHidden = source.immediateWhenHidden === true;
       const reportRequests = yield* Queue.sliding<void>(1);
       const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
       // Android pauses JS timers in the background, so a debounced report would wait for the
       // next foreground, and hosts would keep treating this device as visible until its lease ends.
-      const backgroundReports = yield* Queue.sliding<void>(1);
+      const immediateReports = yield* Queue.sliding<void>(1);
       const lastSentByEnvironment = new Map<EnvironmentId, LastSentReport>();
       const inFlightByEnvironment = new Map<EnvironmentId, ReportAttempt>();
       const latestAttemptByEnvironment = new Map<EnvironmentId, ReportAttempt>();
@@ -221,7 +283,7 @@ export function makeBackgroundActivity<R>(options: {
       const lookupInFlightByEnvironment = new Map<EnvironmentId, PendingStateLookup>();
       const pendingRetryByEnvironment = new Map<EnvironmentId, PendingRetry>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
-      let appState = options.appState.current();
+      let currentVisible = false;
       let lifecycleVersion = 0;
       let nextAttemptSeq = 0;
       let disposed = false;
@@ -276,8 +338,8 @@ export function makeBackgroundActivity<R>(options: {
       };
 
       const scheduleCurrentStateReport = () => {
-        if (!isForeground(appState)) {
-          Queue.offerUnsafe(backgroundReports, undefined);
+        if (!currentVisible && immediateWhenHidden) {
+          Queue.offerUnsafe(immediateReports, undefined);
         } else {
           requestReport();
         }
@@ -358,7 +420,7 @@ export function makeBackgroundActivity<R>(options: {
                 retryRecord.cancelled ||
                 pendingRetryByEnvironment.get(environmentId) !== retryRecord ||
                 latestAttemptByEnvironment.get(environmentId)?.attemptSeq !== attemptSeq ||
-                !isForeground(appState) ||
+                !currentVisible ||
                 lifecycleVersion !== attemptLifecycleVersion
               ) {
                 return;
@@ -447,21 +509,22 @@ export function makeBackgroundActivity<R>(options: {
             const attemptIsRetry = lookupRecord.isRetry;
             const attemptLifecycleVersion = lifecycleVersion;
             const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
-            const currentAppState = appState;
-            const foreground = isForeground(currentAppState);
-            if (attemptIsRetry && !foreground) {
-              return;
-            }
             const observedAtMs = yield* Clock.currentTimeMillis;
             const observedAtNanos = yield* Clock.monotonicTimeNanos;
+            const snapshot = source.read(observedAtMs);
+            if (attemptIsRetry && !snapshot.visible) {
+              return;
+            }
+            const activeForEnv =
+              snapshot.visible && !isUserAway() && isEnvironmentViewed(environmentId);
             const payload: ClientActivityReportInput = {
               environmentId,
               clientId,
-              clientKind: options.clientKind,
-              visible: foreground,
-              focused: foreground,
-              recentlyInteracted: foreground && isEnvironmentViewed(environmentId),
-              appState: normalizeAppState(currentAppState),
+              clientKind: resolveClientKind(),
+              visible: snapshot.visible,
+              focused: activeForEnv && snapshot.focused,
+              recentlyInteracted: activeForEnv && snapshot.recentlyInteracted,
+              appState: snapshot.appState,
               scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
               ttlMs: LEASE_TTL_MS,
               observedAt: DateTime.makeUnsafe(observedAtMs),
@@ -477,7 +540,7 @@ export function makeBackgroundActivity<R>(options: {
               previous.fingerprint === fingerprint;
             if (
               unchanged &&
-              (!foreground ||
+              ((!snapshot.visible && !renewWhenHidden) ||
                 (observedAtNanos >= previous.sentAtNanos &&
                   observedAtNanos - previous.sentAtNanos < UNCHANGED_SKIP_WINDOW_NANOS))
             ) {
@@ -541,9 +604,9 @@ export function makeBackgroundActivity<R>(options: {
                     lastSentByEnvironment.delete(environmentId);
                     if (
                       !attemptIsRetry &&
-                      foreground &&
+                      snapshot.visible &&
                       !disposed &&
-                      isForeground(appState) &&
+                      currentVisible &&
                       lifecycleVersion === attemptLifecycleVersion
                     ) {
                       yield* scheduleRetry(
@@ -597,16 +660,34 @@ export function makeBackgroundActivity<R>(options: {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const removeScopeListener = onRetainedScopesChange(scheduleCurrentStateReport);
-          const removeAppStateListener = options.appState.onChange((nextState) => {
-            const changed = isForeground(appState) !== isForeground(nextState);
-            appState = nextState;
-            if (!changed) return;
-            lifecycleVersion += 1;
-            if (!isForeground(nextState)) {
-              cancelAllPendingRetries();
-            }
-            scheduleCurrentStateReport();
+          const removeScreenUseListener = onScreenUseChange(() => {
+            if (currentVisible) requestReport();
           });
+          const removePlatformListener = source.subscribe(
+            {
+              report: requestReport,
+              resetAndReport: () => {
+                for (const environmentId of lookupInFlightByEnvironment.keys()) {
+                  cancelPendingLookup(environmentId);
+                }
+                cancelAllPendingRetries();
+                lastSentByEnvironment.clear();
+                inFlightByEnvironment.clear();
+                requestReport();
+              },
+              onVisibilityChange: (visible) => {
+                const changed = currentVisible !== visible;
+                currentVisible = visible;
+                if (changed) {
+                  lifecycleVersion += 1;
+                  if (!visible) cancelAllPendingRetries();
+                }
+                scheduleCurrentStateReport();
+              },
+            },
+            clock,
+          );
+          currentVisible = source.read(clock.currentTimeMillisUnsafe()).visible;
           return () => {
             disposed = true;
             cancelAllPendingRetries();
@@ -614,7 +695,8 @@ export function makeBackgroundActivity<R>(options: {
               cancelPendingLookup(environmentId);
             }
             removeScopeListener();
-            removeAppStateListener();
+            removeScreenUseListener();
+            removePlatformListener();
           };
         }),
         (remove) => Effect.sync(remove),
@@ -628,15 +710,15 @@ export function makeBackgroundActivity<R>(options: {
       );
       yield* Stream.fromQueue(reportRequests).pipe(
         Stream.debounce("250 millis"),
-        Stream.runForEach(() => (isForeground(appState) ? report : Effect.void)),
+        Stream.runForEach(() => (currentVisible || renewWhenHidden ? report : Effect.void)),
         Effect.forkScoped,
       );
-      yield* Stream.fromQueue(backgroundReports).pipe(
-        Stream.runForEach(() => (!isForeground(appState) ? report : Effect.void)),
+      yield* Stream.fromQueue(immediateReports).pipe(
+        Stream.runForEach(() => (!currentVisible ? report : Effect.void)),
         Effect.forkScoped,
       );
       yield* Effect.sync(() => {
-        if (isForeground(appState)) requestReport();
+        if (currentVisible || renewWhenHidden) requestReport();
       }).pipe(Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)), Effect.forkScoped);
     }),
   );

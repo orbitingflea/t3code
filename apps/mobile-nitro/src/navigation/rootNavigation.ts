@@ -28,7 +28,7 @@ import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { SettingsRoutes, TabRoutes } from "../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
-import { beginNewChat } from "../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
@@ -61,11 +61,34 @@ export const activeNavigationRouteAtom = Atom.make<ActiveNavigationRoute>({
   threadRef: null,
 }).pipe(Atom.keepAlive, Atom.withLabel("nitro:active-navigation-route"));
 
-registerScreenUse({
-  viewedEnvironmentId: () =>
-    appAtomRegistry.get(activeNavigationRouteAtom).threadRef?.environmentId,
-});
-appAtomRegistry.subscribe(activeNavigationRouteAtom, screenUseChanged);
+const NEW_CHAT_ROUTE_NAMES = new Set([
+  "NewChat",
+  "NewChatBranch",
+  "NewChatRepositories",
+  "NewChatProject",
+  "NewChatEnvironment",
+]);
+
+function readViewedEnvironmentId(): EnvironmentId | undefined {
+  const active = appAtomRegistry.get(activeNavigationRouteAtom);
+  if (active.threadRef !== null) return active.threadRef.environmentId;
+  if (active.name !== null && NEW_CHAT_ROUTE_NAMES.has(active.name)) {
+    return appAtomRegistry.get(newChatDraftAtom)?.environmentId ?? undefined;
+  }
+  return undefined;
+}
+
+let lastViewedEnvironmentId = readViewedEnvironmentId();
+const notifyViewedEnvironmentChange = () => {
+  const next = readViewedEnvironmentId();
+  if (next === lastViewedEnvironmentId) return;
+  lastViewedEnvironmentId = next;
+  screenUseChanged();
+};
+
+registerScreenUse({ viewedEnvironmentId: readViewedEnvironmentId });
+appAtomRegistry.subscribe(activeNavigationRouteAtom, notifyViewedEnvironmentChange);
+appAtomRegistry.subscribe(newChatDraftAtom, notifyViewedEnvironmentChange);
 
 const selectedSplitDetailsAtom = Atom.make<
   Readonly<Partial<Record<keyof TabRoutes, SelectedSplitDetail>>>
@@ -133,11 +156,11 @@ function tabsState(): NavState | undefined {
 }
 
 function hasTab(tab: keyof TabRoutes): boolean {
-  return tabsState()?.routes.some((route) => route.name === tab) === true;
+  return tabsState()?.routes.some((route: NavRoute) => route.name === tab) === true;
 }
 
 function stackOf(tab: keyof TabRoutes): NavState | undefined {
-  const stack = tabsState()?.routes.find((route) => route.name === tab)?.state;
+  const stack = tabsState()?.routes.find((route: NavRoute) => route.name === tab)?.state;
   // A partial state (no key) belongs to a tab that has not mounted yet.
   return typeof stack?.key === "string" ? (stack as NavState) : undefined;
 }
@@ -162,7 +185,7 @@ export function syncComposeTabVisibility(): void {
   const tabs = tabsState();
   const selected = tabs?.routes[tabs.index ?? 0];
   const routes = selected?.state?.routes ?? [];
-  const presented = routes.findIndex((route) => isPresentedRoute(route.name));
+  const presented = routes.findIndex((route: NavRoute) => isPresentedRoute(route.name));
   const visibleBaseRouteCount = presented < 0 ? routes.length : presented;
   const splitLayout =
     selected === undefined ? null : getTabSplitLayout(selected.name as keyof TabRoutes);
@@ -361,7 +384,7 @@ function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
   const chats = stackOf(hasTab("Chats") ? "Chats" : "SettingsTab");
   if (!chats) return false;
   return chats.routes.some(
-    (route) =>
+    (route: NavRoute) =>
       route.name === "Thread" &&
       routeParams(route).environmentId === ref.environmentId &&
       routeParams(route).threadId === ref.threadId,

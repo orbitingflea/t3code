@@ -8,15 +8,26 @@ interface ScreenUse {
 }
 
 let screenUse: ScreenUse = { viewedEnvironmentId: () => undefined };
-const waiting = new Set<() => void>();
+const listeners = new Set<() => void>();
 
 /** Each app registers how to read its screen, and calls {@link screenUseChanged} on changes. */
 export function registerScreenUse(next: ScreenUse): void {
   screenUse = next;
 }
 
+export function onScreenUseChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function screenUseChanged(): void {
-  for (const attempt of Array.from(waiting)) attempt();
+  for (const listener of Array.from(listeners)) listener();
+}
+
+export function isUserAway(): boolean {
+  return screenUse.isUserAway?.() === true;
 }
 
 export function isEnvironmentViewed(environmentId: EnvironmentId): boolean {
@@ -30,13 +41,13 @@ export function isEnvironmentViewed(environmentId: EnvironmentId): boolean {
  */
 export function runWhenInUse(run: () => void, environmentId?: EnvironmentId): () => void {
   const attempt = () => {
-    if (screenUse.isUserAway?.() === true) return;
+    if (isUserAway()) return;
     const viewed = screenUse.viewedEnvironmentId();
     if (environmentId !== undefined && viewed != null && viewed !== environmentId) return;
-    waiting.delete(attempt);
+    listeners.delete(attempt);
     run();
   };
-  waiting.add(attempt);
+  listeners.add(attempt);
   attempt();
-  return () => waiting.delete(attempt);
+  return () => listeners.delete(attempt);
 }

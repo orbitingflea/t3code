@@ -1,11 +1,12 @@
 import {
   AVAILABLE_CONNECTION_STATE,
   EnvironmentRegistry,
+  EnvironmentSupervisor,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import type { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { registerScreenUse } from "@t3tools/client-runtime/rpc";
+import { registerScreenUse, screenUseChanged } from "@t3tools/client-runtime/rpc";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -14,29 +15,60 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
-
-const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
-
-vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
-  const { void: sent } = await import("effect/Effect");
-  return {
-    ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
-    request: (_method: string, input: ClientActivityReportInput) => {
-      reports.push(input);
-      return sent;
-    },
-  };
-});
 
 import {
   layer,
   observeBackgroundActivitySubscription,
   retainedBackgroundScopes,
 } from "./backgroundActivityReporter.ts";
+
+const reports: Array<ClientActivityReportInput> = [];
+
+function makeTestRegistry(options: {
+  readonly entries: SubscriptionRef.SubscriptionRef<Map<EnvironmentId, { enabled: boolean }>>;
+  readonly onReport?: (
+    environmentId: EnvironmentId,
+    payload: ClientActivityReportInput,
+  ) => Effect.Effect<void, string>;
+  readonly state?: (environmentId: EnvironmentId) => Effect.Effect<SupervisorConnectionState>;
+  readonly stateChanges?: (
+    environmentId: EnvironmentId,
+  ) => ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"]["stateChanges"]>;
+}): EnvironmentRegistry.EnvironmentRegistry["Service"] {
+  return EnvironmentRegistry.EnvironmentRegistry.of({
+    entries: options.entries,
+    ...(options.state ? { state: options.state } : {}),
+    ...(options.stateChanges ? { stateChanges: options.stateChanges } : {}),
+    run: <A, E, R>(
+      environmentId: EnvironmentId,
+      effect: Effect.Effect<A, E, R | EnvironmentSupervisor.EnvironmentSupervisor>,
+    ) =>
+      Effect.gen(function* () {
+        const session = yield* SubscriptionRef.make(
+          Option.some({
+            client: {
+              [WS_METHODS.serverReportClientActivity]: (payload: ClientActivityReportInput) => {
+                reports.push(payload);
+                return options.onReport ? options.onReport(environmentId, payload) : Effect.void;
+              },
+            },
+          }),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: { environmentId, label: environmentId },
+          session,
+        } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        return yield* effect.pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+      }),
+  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+}
 
 describe("wasRecentlyInteracted", () => {
   it.effect("retains an observed subscription until its returned finalizer runs", () =>
@@ -105,13 +137,13 @@ describe("layer", () => {
         new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
       );
       let calls = 0;
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+      const registry = makeTestRegistry({
         entries,
-        run: () => {
+        onReport: () => {
           calls += 1;
           return calls === 1 ? Effect.failCause(Cause.interrupt()) : Effect.void;
         },
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      });
 
       yield* Layer.build(
         layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
@@ -138,14 +170,14 @@ describe("layer", () => {
       );
       const reported: Array<EnvironmentId> = [];
       let calls = 0;
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+      const registry = makeTestRegistry({
         entries,
-        run: (environmentId: EnvironmentId) => {
+        onReport: (environmentId) => {
           reported.push(environmentId);
           calls += 1;
           return calls === 1 ? Effect.never : Effect.void;
         },
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      });
 
       yield* Layer.build(
         layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
@@ -174,10 +206,7 @@ describe("layer", () => {
         const entries = yield* SubscriptionRef.make(
           new Map([[EnvironmentId.make("environment-steady-test"), { enabled: true }]]),
         );
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-          entries,
-          run: () => Effect.void,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const registry = makeTestRegistry({ entries });
 
         yield* Layer.build(
           layer.pipe(
@@ -203,13 +232,13 @@ describe("layer", () => {
     "keeps renewing hidden tab leases within the 120s TTL while reporting visibility changes immediately",
     () =>
       Effect.gen(function* () {
-        const entries = yield* SubscriptionRef.make(
-          new Map([[EnvironmentId.make("environment-hidden-test"), { enabled: true }]]),
+        const envId = EnvironmentId.make("environment-hidden-test");
+        const entries = yield* SubscriptionRef.make(new Map([[envId, { enabled: true }]]));
+        const registry = makeTestRegistry({ entries });
+        registerScreenUse({ viewedEnvironmentId: () => envId });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
         );
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-          entries,
-          run: () => Effect.void,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
           layer.pipe(
@@ -281,10 +310,7 @@ describe("layer", () => {
       const entries = yield* SubscriptionRef.make(
         new Map([[EnvironmentId.make("environment-capture-test"), { enabled: true }]]),
       );
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries,
-        run: () => Effect.void,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const registry = makeTestRegistry({ entries });
       visibilityState = "hidden";
       focused = false;
       yield* Layer.build(
@@ -306,44 +332,70 @@ describe("layer", () => {
     }),
   );
 
-  it.effect("reports interaction only to the environment of the thread on screen", () =>
-    Effect.gen(function* () {
-      const viewed = EnvironmentId.make("environment-viewed");
-      const other = EnvironmentId.make("environment-other");
-      const entries = yield* SubscriptionRef.make(
-        new Map([
-          [viewed, { enabled: true }],
-          [other, { enabled: true }],
-        ]),
-      );
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries,
-        run: () => Effect.void,
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-      registerScreenUse({ viewedEnvironmentId: () => viewed });
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
-      );
+  it.effect(
+    "reports focus and interaction only to the viewed environment, drops them when idle, and reports switches immediately",
+    () =>
+      Effect.gen(function* () {
+        const viewed = EnvironmentId.make("environment-viewed");
+        const other = EnvironmentId.make("environment-other");
+        let currentViewed: EnvironmentId | undefined = viewed;
+        let away = false;
+        const entries = yield* SubscriptionRef.make(
+          new Map([
+            [viewed, { enabled: true }],
+            [other, { enabled: true }],
+          ]),
+        );
+        const registry = makeTestRegistry({ entries });
+        registerScreenUse({
+          viewedEnvironmentId: () => currentViewed,
+          isUserAway: () => away,
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+        );
 
-      yield* Layer.build(
-        layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
-      );
-      yield* TestClock.adjust("1 second");
-      const interactions = () =>
-        reports.map((report) => [report.environmentId, report.recentlyInteracted]);
-      expect(interactions()).toEqual([
-        [viewed, true],
-        [other, false],
-      ]);
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        const activitySummary = () =>
+          reports.map((report) => [
+            report.environmentId,
+            report.focused,
+            report.recentlyInteracted,
+          ]);
+        expect(activitySummary()).toEqual([
+          [viewed, true, true],
+          [other, false, false],
+        ]);
 
-      reports.length = 0;
-      registerScreenUse({ viewedEnvironmentId: () => other });
-      yield* TestClock.adjust("75 seconds");
-      expect(interactions()).toEqual([
-        [viewed, false],
-        [other, true],
-      ]);
-    }),
+        reports.length = 0;
+        currentViewed = other;
+        screenUseChanged();
+        yield* TestClock.adjust("1 second");
+        expect(activitySummary()).toEqual([
+          [viewed, false, false],
+          [other, true, true],
+        ]);
+
+        reports.length = 0;
+        away = true;
+        yield* TestClock.adjust("75 seconds");
+        expect(reports.find((report) => report.environmentId === other)).toMatchObject({
+          visible: true,
+          focused: false,
+          recentlyInteracted: false,
+        });
+
+        reports.length = 0;
+        away = false;
+        screenUseChanged();
+        yield* TestClock.adjust("1 second");
+        expect(activitySummary()).toEqual([[other, true, true]]);
+      }),
   );
 
   it.effect(
@@ -358,10 +410,7 @@ describe("layer", () => {
             [envB, { enabled: true }],
           ]),
         );
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-          entries,
-          run: () => Effect.void,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const registry = makeTestRegistry({ entries });
 
         yield* Layer.build(
           layer.pipe(
@@ -396,12 +445,11 @@ describe("layer", () => {
           phase: "connected",
           generation: 1,
         });
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        const registry = makeTestRegistry({
           entries,
           state: () => SubscriptionRef.get(connectionState),
           stateChanges: () => SubscriptionRef.changes(connectionState),
-          run: () => Effect.void,
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        });
 
         yield* Layer.build(
           layer.pipe(
@@ -445,10 +493,9 @@ describe("layer", () => {
           readonly atMs: number;
           readonly visible: boolean;
         }> = [];
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        const registry = makeTestRegistry({
           entries,
-          run: () => {
-            const payload = reports.at(-1)!;
+          onReport: (_environmentId, payload) => {
             const mode = !payload.visible ? hiddenMode : "normal";
             if (!payload.visible && hiddenMode !== "normal") {
               hiddenMode = "normal";
@@ -480,7 +527,7 @@ describe("layer", () => {
               });
             });
           },
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        });
 
         yield* Layer.build(
           layer.pipe(
@@ -569,16 +616,14 @@ describe("layer", () => {
         const environmentId = EnvironmentId.make("environment-slow-link");
         const entries = yield* SubscriptionRef.make(new Map([[environmentId, { enabled: true }]]));
         const sent: Array<readonly [number, boolean]> = [];
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        const registry = makeTestRegistry({
           entries,
-          run: () => {
-            const payload = reports.at(-1)!;
-            return Effect.gen(function* () {
+          onReport: (_environmentId, payload) =>
+            Effect.gen(function* () {
               sent.push([yield* Clock.currentTimeMillis, payload.visible]);
               yield* Effect.sleep("500 millis");
-            });
-          },
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+            }),
+        });
 
         yield* Layer.build(
           layer.pipe(
@@ -622,9 +667,9 @@ describe("layer", () => {
         let envAStateCalls = 0;
         let stallEnvA = true;
         const sent: Array<readonly [number, EnvironmentId, boolean]> = [];
-        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        const registry = makeTestRegistry({
           entries,
-          state: (environmentId: EnvironmentId) => {
+          state: (environmentId) => {
             if (environmentId === envA) {
               envAStateCalls += 1;
               if (stallEnvA) return Effect.never;
@@ -636,13 +681,11 @@ describe("layer", () => {
               generation: 1,
             });
           },
-          run: (environmentId: EnvironmentId) => {
-            const payload = reports.at(-1)!;
-            return Effect.gen(function* () {
+          onReport: (environmentId, payload) =>
+            Effect.gen(function* () {
               sent.push([yield* Clock.currentTimeMillis, environmentId, payload.visible]);
-            });
-          },
-        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+            }),
+        });
 
         const layerScope = yield* Scope.make();
         yield* Layer.buildWithScope(
@@ -710,9 +753,9 @@ describe("layer", () => {
             const startMs = yield* Clock.currentTimeMillis;
             const attempts: Array<number> = [];
             let failMode: "none" | "once" | "always" = "none";
-            const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+            const registry = makeTestRegistry({
               entries,
-              run: () =>
+              onReport: () =>
                 Effect.gen(function* () {
                   attempts.push((yield* Clock.currentTimeMillis) - startMs);
                   if (failMode === "once") {
@@ -723,7 +766,7 @@ describe("layer", () => {
                     return yield* Effect.fail("server-offline");
                   }
                 }),
-            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+            });
 
             yield* Layer.build(
               layer.pipe(
@@ -782,7 +825,7 @@ describe("layer", () => {
             let stallLookup = false;
             let stalledLookupCount = 0;
             let hangNext = false;
-            const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+            const registry = makeTestRegistry({
               entries,
               state: () => {
                 if (stallLookup) {
@@ -796,7 +839,7 @@ describe("layer", () => {
                   generation: 1,
                 });
               },
-              run: () =>
+              onReport: () =>
                 Effect.gen(function* () {
                   attempts.push((yield* Clock.currentTimeMillis) - startMs);
                   if (hangNext) {
@@ -804,7 +847,7 @@ describe("layer", () => {
                     return yield* Effect.never;
                   }
                 }),
-            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+            });
 
             yield* Layer.build(
               layer.pipe(

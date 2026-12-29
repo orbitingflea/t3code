@@ -12,10 +12,17 @@ import { registerScreenUse } from "@t3tools/client-runtime/rpc";
  */
 export const rootNavigationRef = createNavigationContainerRef<ReactNavigation.RootParamList>();
 
+function firstParam(value: unknown): string | undefined {
+  const first = Array.isArray(value) ? value[0] : value;
+  return typeof first === "string" && first.length > 0 ? first : undefined;
+}
+
 registerScreenUse({
   viewedEnvironmentId: () => {
-    const params = rootNavigationRef.getCurrentRoute()?.params;
-    return params !== undefined && "environmentId" in params ? params.environmentId : undefined;
+    const params = rootNavigationRef.getCurrentRoute()?.params as
+      | { readonly environmentId?: unknown; readonly draft?: { readonly environmentId?: unknown } }
+      | undefined;
+    return firstParam(params?.environmentId) ?? firstParam(params?.draft?.environmentId);
   },
 });
 

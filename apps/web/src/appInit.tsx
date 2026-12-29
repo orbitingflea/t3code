@@ -341,18 +341,27 @@ export function startAppServices(): AppRouter {
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
+  const readViewedEnvironmentId = () => {
+    const popout = workingThreadPopout();
+    if (popout !== undefined) return popout.threadRef.environmentId;
+    const params: { readonly viaEnvironmentId?: string } =
+      router.state.matches.at(-1)?.params ?? {};
+    return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
+  };
+  let lastViewedEnvironmentId = readViewedEnvironmentId();
+  const notifyViewedEnvironmentChange = () => {
+    const next = readViewedEnvironmentId();
+    if (next === lastViewedEnvironmentId) return;
+    lastViewedEnvironmentId = next;
+    screenUseChanged();
+  };
   registerScreenUse({
-    viewedEnvironmentId: () => {
-      const popout = workingThreadPopout();
-      if (popout !== undefined) return popout.threadRef.environmentId;
-      const params: { readonly viaEnvironmentId?: string } =
-        router.state.matches.at(-1)?.params ?? {};
-      return params.viaEnvironmentId ?? readThreadOnScreen(router)?.environmentId;
-    },
+    viewedEnvironmentId: readViewedEnvironmentId,
     isUserAway: isUserIdle,
   });
-  router.subscribe("onResolved", screenUseChanged);
-  useThreadPopoutStore.subscribe(screenUseChanged);
+  router.subscribe("onResolved", notifyViewedEnvironmentChange);
+  useThreadPopoutStore.subscribe(notifyViewedEnvironmentChange);
+  useComposerDraftStore.subscribe(notifyViewedEnvironmentChange);
   watchInteraction(screenUseChanged);
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({

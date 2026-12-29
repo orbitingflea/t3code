@@ -84,6 +84,60 @@ describe("Spec: Background Activity Reporting, Cadence, and Reconnect Races", ()
         Activity.releaseVcs("repo-a"),
         Story.advance("1 second"),
 
+        Activity.markReports(hostA),
+        Activity.markReports(hostB),
+        Activity.setViewing(hostA),
+        Story.advance("1 second"),
+        Activity.expectReports(
+          hostA,
+          "viewed hostA marked focused and active immediately",
+          (r, { sinceMark }) => {
+            expect(sinceMark).toHaveLength(1);
+            expect(r.at(-1)).toMatchObject({
+              visible: true,
+              focused: true,
+              recentlyInteracted: true,
+            });
+          },
+        ),
+        Activity.expectReports(hostB, "unviewed hostB stays passive", (r, { sinceMark }) => {
+          expect(sinceMark).toHaveLength(0);
+          expect(r.at(-1)).toMatchObject({
+            visible: true,
+            focused: false,
+            recentlyInteracted: false,
+          });
+        }),
+
+        Activity.markReports(hostA),
+        Activity.markReports(hostB),
+        Activity.setViewing(hostB),
+        Story.advance("1 second"),
+        Activity.expectReports(
+          hostA,
+          "previous hostA immediately drops focus and activity",
+          (r, { sinceMark }) => {
+            expect(sinceMark).toHaveLength(1);
+            expect(r.at(-1)).toMatchObject({
+              visible: true,
+              focused: false,
+              recentlyInteracted: false,
+            });
+          },
+        ),
+        Activity.expectReports(
+          hostB,
+          "newly viewed hostB immediately gains focus and activity",
+          (r, { sinceMark }) => {
+            expect(sinceMark).toHaveLength(1);
+            expect(r.at(-1)).toMatchObject({
+              visible: true,
+              focused: true,
+              recentlyInteracted: true,
+            });
+          },
+        ),
+
         Activity.markReports(hostB),
         Story.advance("300 seconds"),
         Activity.expectReports(
