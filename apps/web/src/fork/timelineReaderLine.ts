@@ -13,8 +13,6 @@ const QUIET_FRAMES = 2;
 const MAX_FRAMES_AFTER_CHANGE = 30;
 // An animated scroll writes one step per frame, so a scroll this recent may still be moving.
 const MOVING_MS = 100;
-// The timeline's own scroll can end with no scrollend, as when the browser cancels it.
-const OWN_SCROLL_QUIET_MS = 250;
 const ROW_SELECTOR = "[data-timeline-row-id]";
 const CONTROL_SELECTOR =
   "button, input, select, textarea, [role='button'], [contenteditable=''], [contenteditable='true']";
@@ -112,15 +110,12 @@ export function holdTimelineReaderLine({
   let knownTop = scrollNode.scrollTop;
   let movedAt = Number.NEGATIVE_INFINITY;
   let movedSinceRefresh = false;
-  // A quiet-spell timer, set while the timeline's own scroll owns the scroll.
-  let ownScrollQuiet: ReturnType<typeof setTimeout> | null = null;
   // The thread whose last hold ended inside the end band.
   let offEndThread: string | null = null;
   const selectionDrag = observeTimelineSelectionDrag(scrollNode);
 
-  // A hold would undo the timeline's own scroll, or the autoscroll of a selection being dragged.
-  const readerHolds = () =>
-    scrollOwner() === "reader" && ownScrollQuiet === null && !selectionDrag.isDragging();
+  // A hold would undo the autoscroll of a selection being dragged.
+  const readerHolds = () => scrollOwner() === "reader" && !selectionDrag.isDragging();
   const isMoving = () => performance.now() - movedAt < MOVING_MS;
   const sampleScrollTop = () => {
     const top = scrollNode.scrollTop;
@@ -194,19 +189,6 @@ export function holdTimelineReaderLine({
   const scheduleRefresh = (force = false) => {
     forceProbe ||= force;
     refreshFrame ??= requestAnimationFrame(runRefresh);
-  };
-  const stopYielding = () => {
-    if (ownScrollQuiet !== null) clearTimeout(ownScrollQuiet);
-    ownScrollQuiet = null;
-  };
-  const endOwnScroll = () => {
-    if (ownScrollQuiet === null) return;
-    stopYielding();
-    scheduleRefresh(true);
-  };
-  const yieldUntilQuiet = () => {
-    stopYielding();
-    ownScrollQuiet = setTimeout(endOwnScroll, OWN_SCROLL_QUIET_MS);
   };
 
   // Where the rows lie in the content, and their heights.
@@ -308,8 +290,9 @@ export function holdTimelineReaderLine({
     }
     const moved = movedSinceRefresh;
     movedSinceRefresh = false;
-    // Skip re-probing while scrolling keeps moving; acquire on scrollend or the first quiet frame before MOVING_MS elapses.
-    if (moved && !force && isMoving() && scrollOwner() === "reader" && state.kind === "none") {
+    // Skip re-probing while scrolling keeps moving; acquire on the first quiet frame before MOVING_MS elapses.
+    if (moved && !force && isMoving() && scrollOwner() === "reader") {
+      if (state.kind !== "none") drop();
       return scheduleRefresh();
     }
     const line = state.kind === "watching" && isValid(state.line) ? state.line : null;
@@ -427,36 +410,23 @@ export function holdTimelineReaderLine({
 
   const handleScroll = () => {
     releaseOwnWrite();
-    if (ownScrollQuiet !== null) yieldUntilQuiet();
     // Reader input during a hold comes as a navigation, which ends it.
     if (state.kind === "holding") {
       knownTop = scrollNode.scrollTop;
       return;
     }
     sampleScrollTop();
-    if (!isMoving() && ownScrollQuiet === null && !selectionDrag.isDragging()) {
+    if (!isMoving() && !selectionDrag.isDragging()) {
       runRefresh();
     } else {
       scheduleRefresh();
     }
   };
-  const handleScrollEnd = () => {
-    if (ownScrollQuiet !== null) {
-      endOwnScroll();
-      return;
-    }
-    if (state.kind === "none" && scrollOwner() === "reader" && !selectionDrag.isDragging()) {
-      movedSinceRefresh = false;
-      runRefresh();
-    }
-  };
   // Registered after the viewport's own listener, so it sees a write's hold before this releases it.
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
-  scrollNode.addEventListener("scrollend", handleScrollEnd, { passive: true });
   const unsubscribe = viewport.subscribe((navigation) => {
     // A press on content moves nothing, and may open a panel that narrows the chat this turn.
     if (navigation.source === "pointer" && !navigation.onScrollbar) return;
-    stopYielding();
     movedAt = performance.now();
     offEndThread = null;
     drop();
@@ -473,13 +443,11 @@ export function holdTimelineReaderLine({
       endHold();
       if (refreshFrame !== null) cancelAnimationFrame(refreshFrame);
       refreshFrame = null;
-      stopYielding();
       selectionDrag.dispose();
       observer?.disconnect();
       observedRow = null;
       unsubscribe();
       scrollNode.removeEventListener("scroll", handleScroll);
-      scrollNode.removeEventListener("scrollend", handleScrollEnd);
       state = { kind: "none" };
     },
   };
