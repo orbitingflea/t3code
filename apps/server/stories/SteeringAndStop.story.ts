@@ -222,10 +222,24 @@ describe("Spec: Steering & Completion Races", () => {
     });
     const suffix = reportsSteerAcceptance ? "with receipts" : "without receipts";
 
-    for (const [ending, emitted, held] of [
-      ["completed", Provider.turnCompleted, false],
-      ["interrupted", Provider.turnInterrupted, true],
-      ["failed", (t: typeof caller) => Provider.turnFailed(t, { message: "disconnected" }), true],
+    const lost = Provider.interruptError("disconnected");
+    for (const [ending, ends, held] of [
+      ["completed", (t: typeof caller) => [Story.emit(Provider.turnCompleted(t))], false],
+      ["interrupted", (t: typeof caller) => [Story.emit(Provider.turnInterrupted(t))], true],
+      [
+        "failed",
+        (t: typeof caller) => [Story.emit(Provider.turnFailed(t, { message: "disconnected" }))],
+        true,
+      ],
+      [
+        "lost",
+        (t: typeof caller) => [
+          Story.emit(Provider.streamFailed(t, { cause: "disconnected" })),
+          Story.call(Provider.interruptTurn, { threadId: t }),
+          Story.fail(Provider.interruptTurn, lost),
+        ],
+        true,
+      ],
     ] as const) {
       it.effect(
         `sends a steer that its ${ending} turn never answered before later ones ${suffix}`,
@@ -235,11 +249,11 @@ describe("Spec: Steering & Completion Races", () => {
             Story.runningTurn(t1, "first"),
             Story.when(Thread.steer(t1, "follow-up")),
             Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up" }),
-            Story.emit(emitted(t1)),
+            ...ends(t1),
 
             Story.when(Thread.send(t1, "next")),
             Story.advance("10 seconds"),
-            Story.turnStarts(t1, "follow-up"),
+            Story.turnStarts(t1, /follow-up$/),
             ...(held
               ? [
                   Story.call(Provider.steerTurn, { threadId: t1, text: "next" }),

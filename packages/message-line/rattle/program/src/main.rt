@@ -9,11 +9,6 @@
 //!      `OWN` has a 1 for a message that needs a turn of its own, and a 0 for any other
 //! Out: `TICKETS`
 //!
-//! Or, for a message that was given to a turn:
-//!
-//! In:  `settle UNREAD ANSWER TURN LATE`, where `UNREAD` and `LATE` are 0 or 1
-//! Out: `NEXT`
-//!
 //! A list is its numbers with commas between them, and `-` stands for none.
 #![dialect(Rust)]
 
@@ -21,7 +16,6 @@ use line::{Event, Line, Reply, step};
 use next::{Part, next_turn};
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
-use steer::{Answer, Next, Turn, settle};
 
 fn number(text: &str) -> Result<u64, String> {
     text.parse::<u64>().map_err(|_| format!("not a ticket: {text}"))
@@ -101,44 +95,10 @@ fn moves(selected: &str, messages: &str, own: &str) -> Result<Vec<u64>, String> 
     Ok(next_turn(&list(selected)?, &waiting, &own))
 }
 
-fn flag(text: &str) -> Result<bool, String> {
-    match text {
-        "0" => Ok(false),
-        "1" => Ok(true),
-        _ => Err(format!("not a flag: {text}")),
-    }
-}
-
-fn settled(unread: &str, answer: &str, turn: &str, late: &str) -> Result<&'static str, String> {
-    let answer = match answer {
-        "took" => Answer::Took,
-        "declined" => Answer::Declined,
-        "failed" => Answer::Failed,
-        "silent" => Answer::Silent,
-        _ => return Err(format!("unknown answer: {answer}")),
-    };
-    let turn = match turn {
-        "running" => Turn::Running,
-        "paused" => Turn::Paused,
-        "over" => Turn::Over,
-        _ => return Err(format!("unknown turn: {turn}")),
-    };
-    Ok(match settle(flag(unread)?, answer, turn, flag(late)?) {
-        Next::Wait => "wait",
-        Next::Retry => "retry",
-        Next::Taken => "taken",
-        Next::WorkerReturns => "worker-returns",
-        Next::RunEndReturns => "run-end-returns",
-    })
-}
-
 fn answer(text: &str) -> Result<String, String> {
     let words: Vec<&str> = text.split(' ').collect();
     if let ["next-turn", selected, messages, own] = words.as_slice() {
         return Ok(format!("{}\n", show(&moves(selected, messages, own)?)));
-    }
-    if let ["settle", unread, answer, turn, late] = words.as_slice() {
-        return Ok(format!("{}\n", settled(unread, answer, turn, late)?));
     }
     let [next, handed, flight, now, later, rest @ ..] = words.as_slice() else {
         return Err(String::from("too few words"));

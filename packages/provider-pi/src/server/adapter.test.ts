@@ -2817,6 +2817,23 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "reports a steer that Pi rejects as unread",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.setStreaming(true);
+      fake.deferNextLifecycle("prompt");
+      const messageId = yield* turn.steer("Rejected steer");
+      const { id } = yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "response", command: "prompt", id, success: false, error: "busy" });
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "cancelled",
+      });
+    }),
+  );
+
+  piTest(
     "shows displayable extension custom messages in-turn and late notifications after settlement",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

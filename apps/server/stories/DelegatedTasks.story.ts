@@ -198,6 +198,35 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect.each(["answers", "never answers"] as const)(
+    "gives a result to its parent once when the turn that has it completes and then %s",
+    (answer) => {
+      const parent = Thread.ref("ended-turn-parent");
+      const child = Thread.ref("ended-turn-child");
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /REVIEW_RESULT/ }),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.advance("1 second"),
+        ...(answer === "answers"
+          ? [
+              Story.succeed(Provider.steerTurn),
+              Story.advance("10 seconds"),
+              Story.runs(parent, ["completed"]),
+            ]
+          : [
+              Story.advance("10 seconds"),
+              Story.turnStarts(parent, /REVIEW_RESULT/),
+              Story.runs(parent, ["completed", "running"]),
+            ]),
+      );
+    },
+  );
+
   it.effect.each(["before", "after"] as const)(
     "wakes the parent for a result that arrives %s a failed steer's result is read",
     (arrives) => {

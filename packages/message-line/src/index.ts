@@ -185,6 +185,7 @@ export function nextTurnMessages(
 }
 
 interface SteerRules {
+  readonly settle: (unread: number, answer: number, turn: number, late: number) => number;
   readonly awaits_receipt: (reports: number) => number;
   readonly run_end_returns: (mailed: number, unread: number) => number;
 }
@@ -212,34 +213,32 @@ export const runEndReturns = (message: {
 }): boolean =>
   steer().run_end_returns(Number(message.delegatedResult), Number(message.unread)) !== 0;
 
-/** What a turn said about a message that it was given. */
-export type SteerAnswer = "took" | "declined" | "failed" | "silent";
-
-/** A paused turn finished, and its run goes on for work in the background. */
-export type SteeredTurn = "running" | "paused" | "over";
-
+// In the order of the enums in `../rattle/steer/src/lib.rt`, which WebAssembly passes as numbers.
+const ANSWERS = ["took", "declined", "failed", "silent"] as const;
+const TURNS = ["running", "paused", "over"] as const;
 const SETTLEMENTS = ["wait", "retry", "taken", "worker-returns", "run-end-returns"] as const;
+
+/** What a turn said about a message that it was given. */
+export type SteerAnswer = (typeof ANSWERS)[number];
+/** A paused turn finished, and its run goes on for work in the background. */
+export type SteeredTurn = (typeof TURNS)[number];
 export type SteerSettlement = (typeof SETTLEMENTS)[number];
 
 /**
  * What becomes of a message that was given to a turn. `late` is whether the turn has been over for
  * longer than an answer takes.
  */
-export function settleSteer(message: {
+export const settleSteer = (message: {
   readonly unread: boolean;
   readonly answer: SteerAnswer;
   readonly turn: SteeredTurn;
   readonly late: boolean;
-}): SteerSettlement {
-  const words = [
-    "settle",
-    Number(message.unread),
-    message.answer,
-    message.turn,
-    Number(message.late),
-  ];
-  const answer = run(`${words.join(" ")}\n`).trimEnd();
-  const settlement = SETTLEMENTS.find((word) => word === answer);
-  if (settlement === undefined) throw new Error(`The message line answered with ${answer}`);
-  return settlement;
-}
+}): SteerSettlement =>
+  SETTLEMENTS[
+    steer().settle(
+      Number(message.unread),
+      ANSWERS.indexOf(message.answer),
+      TURNS.indexOf(message.turn),
+      Number(message.late),
+    )
+  ]!;

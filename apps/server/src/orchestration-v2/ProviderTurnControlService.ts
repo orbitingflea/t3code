@@ -4,6 +4,7 @@ import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   awaitsReceipt,
   type SteerAnswer,
+  type SteeredTurn,
   type SteerSettlement,
   settleSteer,
 } from "@t3tools/message-line";
@@ -33,6 +34,7 @@ import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isActiveRun } from "./CommandPolicy.ts";
 import { prepareVoiceMessageForDelivery } from "../fork/voiceTranscription/VoiceTurnDelivery.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
@@ -243,22 +245,23 @@ export const layer: Layer.Layer<
     const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
+      settled: (context: ProjectionStore.ProjectionProviderControlContext) => boolean = ({
+        providerTurn,
+        attempt,
+      }) => providerTurn?.status !== "running" && attempt?.status !== "running",
     ) {
       const isSettled = projections
         .getProviderControlContext(threadId, target)
-        .pipe(
-          Effect.map(
-            ({ providerTurn, attempt }) =>
-              providerTurn?.status !== "running" && attempt?.status !== "running",
-          ),
-        );
+        .pipe(Effect.map(settled));
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
       yield* quiescence.waiting(
         eventSink.stream({ threadId, afterSequence }).pipe(
           Stream.filter(
             ({ event }) =>
-              event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+              event.type === "provider-turn.updated" ||
+              event.type === "run-attempt.updated" ||
+              event.type === "run.updated",
           ),
           Stream.mapEffect(() => isSettled),
           Stream.takeUntil((settled) => settled),
@@ -292,6 +295,18 @@ export const layer: Layer.Layer<
         ? Effect.succeed(false)
         : projections.hasRunInterruptRequest(run.threadId, run.id);
 
+    /** Its run decides when a turn is over: a lost provider can leave the turn itself open. */
+    const steeredTurn = ({
+      providerTurn,
+      run,
+    }: ProjectionStore.ProjectionProviderControlContext): SteeredTurn => {
+      if (providerTurn === undefined || run === undefined || !isActiveRun(run)) return "over";
+      if (providerTurn.status === "running") return "running";
+      return run.status === "running" && run.activeAttemptId === providerTurn.runAttemptId
+        ? "paused"
+        : "over";
+    };
+
     const steeredItem = (input: SteerInput) =>
       projections.getTurnItem({
         threadId: input.threadId,
@@ -307,19 +322,11 @@ export const layer: Layer.Layer<
       // It was dropped, or offered again, while the turn had it.
       if (item?.status === "cancelled" || item?.status === "interrupted") return "run-end-returns";
       const context = yield* projections.getProviderControlContext(input.threadId, input);
-      const { providerTurn, run } = context;
       const stopped = yield* stopDropsResult(context);
       return settleSteer({
         unread: item === null || item.status === "pending",
         answer: stopped && answer === "took" ? "declined" : answer,
-        turn:
-          stopped || providerTurn === undefined
-            ? "over"
-            : providerTurn.status === "running"
-              ? "running"
-              : run?.status === "running" && run.activeAttemptId === providerTurn.runAttemptId
-                ? "paused"
-                : "over",
+        turn: stopped ? "over" : steeredTurn(context),
         late,
       });
     });
@@ -346,7 +353,7 @@ export const layer: Layer.Layer<
         });
         return committed;
       },
-      Effect.repeat({ until: (done) => done, times: 3 }),
+      Effect.repeat({ until: (done) => done }),
       Effect.asVoid,
     );
 
@@ -677,12 +684,11 @@ export const layer: Layer.Layer<
             return yield* Result.isFailure(answer) ? Effect.fail(answer.failure) : Effect.never;
           });
           // An agent can end its turn and never answer, and every later message waits for this one.
-          const runAttemptId = context.providerTurn?.runAttemptId ?? null;
-          const unanswered = awaitSettled(input.threadId, {
-            providerThreadId: input.providerThreadId,
-            providerTurnId: input.providerTurnId,
-            ...(runAttemptId === null ? {} : { attemptId: runAttemptId }),
-          }).pipe(
+          const unanswered = awaitSettled(
+            input.threadId,
+            input,
+            (context) => steeredTurn(context) === "over",
+          ).pipe(
             Effect.andThen(Effect.sleep(STEER_ANSWER_GRACE)),
             Effect.andThen(settleAnswer(input, "silent", true)),
             Effect.repeat({ until: isSteerOutcome }),
