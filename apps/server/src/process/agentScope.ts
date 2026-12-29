@@ -499,8 +499,8 @@ export const make = Effect.gen(function* () {
               ? run(systemctl, ["--user", "show", AGENT_SLICE, "--property=ActiveState"]).pipe(
                   Effect.map(
                     (result) =>
-                      result._tag === "Some" &&
-                      result.value.code === 0 &&
+                      result._tag === "None" ||
+                      result.value.code !== 0 ||
                       parseKeyValues(result.value.stdout).get("ActiveState") === "active",
                   ),
                 )
@@ -515,7 +515,14 @@ export const make = Effect.gen(function* () {
     const syncMemoryLimits = (warn: boolean, force = false) =>
       memoryLimitsLock.withPermits(1)(
         Effect.gen(function* () {
-          if (preserveSharedCap && !force) return true;
+          if (preserveSharedCap && !force) {
+            const hasSwap = yield* readHasSwap;
+            if (hasSwap || appliedHasSwap === false) return true;
+            const applied = yield* setProperties(AGENT_SLICE, ["MemoryHigh=infinity"], warn);
+            if (!applied) return false;
+            appliedHasSwap = false;
+            return true;
+          }
           const total = totalMemoryBytes();
           const hasSwap = yield* readHasSwap;
           if (!force && total === appliedTotal && hasSwap === appliedHasSwap) return true;
@@ -554,7 +561,11 @@ export const make = Effect.gen(function* () {
       ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
     // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
     let supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-    let supportsScopes = supportsOomPolicy || (yield* probe(SCOPE_OPTIONS));
+    let supportsScopes = supportsOomPolicy;
+    if (!supportsOomPolicy && (yield* probe(SCOPE_OPTIONS))) {
+      supportsScopes = true;
+      supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
+    }
     if (!supportsScopes && (yield* syncMemoryLimits(false, true))) {
       supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
       supportsScopes = supportsOomPolicy || (yield* probe(SCOPE_OPTIONS));
