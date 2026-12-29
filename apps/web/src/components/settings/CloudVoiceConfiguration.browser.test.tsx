@@ -397,6 +397,49 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
   }
 });
 
+it("shows the managed-policy error instead of a missing-key warning when policy blocks OpenAI speech", async () => {
+  const previous = getClientSettings().readAloud;
+  await updateClientSettings({
+    readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "openai-realtime", environmentId: id },
+  });
+  try {
+    await withVoicePanel(
+      (url) => {
+        if (url.pathname === "/api/voice/cloud/keys")
+          return Promise.resolve(
+            Response.json({ openai: false, xai: false, openrouter: false, elevenlabs: false }),
+          );
+        if (url.pathname === "/api/voice/synthesis/openai-realtime/models")
+          return Promise.resolve(
+            Response.json({
+              ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+              apiKeyProvider: "openai",
+              hostAuthAvailable: false,
+              error: "OpenAI speech credentials are blocked by this environment's managed policy.",
+              errorReason: "policy-blocked",
+            }),
+          );
+        return null;
+      },
+      async (screen) => {
+        await expect
+          .element(
+            screen.getByText(
+              "OpenAI speech credentials are blocked by this environment's managed policy.",
+            ),
+          )
+          .toBeVisible();
+        expect(
+          screen.getByText("Laptop has no OpenAI API key. Add one with the key button.").query(),
+        ).toBeNull();
+        expect(screen.getByRole("button", { name: "Manage read-aloud key" }).query()).toBeNull();
+      },
+    );
+  } finally {
+    await updateClientSettings({ readAloud: previous });
+  }
+});
+
 it("hides secret-reference sources in ReadAloudKeyDialog without providers:manage", async () => {
   const previous = getClientSettings().readAloud;
   await updateClientSettings({ readAloud: DEFAULT_READ_ALOUD_SETTINGS });

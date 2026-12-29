@@ -1493,7 +1493,9 @@ describe("Live voice UI", () => {
 
       await screen.getByRole("option", { name: "Samantha" }).click();
       await vi.waitFor(() => {
-        expect(getClientSettings().readAloud.voice).toBe("local-samantha");
+        expect(getClientSettings().readAloud.inheritedOverrides?.system?.voice).toBe(
+          "local-samantha",
+        );
       });
       expect(getClientSettings().readAloud.provider).toBe("off");
 
@@ -1501,12 +1503,16 @@ describe("Live voice UI", () => {
       voiceTriggerEl.focus();
       await userEvent.keyboard("a");
       await vi.waitFor(() => {
-        expect(getClientSettings().readAloud.voice).toBe("local-amelie");
+        expect(getClientSettings().readAloud.inheritedOverrides?.system?.voice).toBe(
+          "local-amelie",
+        );
       });
       await voiceTrigger.click();
       await screen.getByRole("option", { name: "Samantha" }).click();
       await vi.waitFor(() => {
-        expect(getClientSettings().readAloud.voice).toBe("local-samantha");
+        expect(getClientSettings().readAloud.inheritedOverrides?.system?.voice).toBe(
+          "local-samantha",
+        );
       });
 
       // Default Read Aloud Off fallback must explicitly bind a local voice instead of leaving utterance.voice null.
@@ -1707,8 +1713,8 @@ describe("Live voice UI", () => {
           provider: "off",
           environmentId: null,
           model: "",
-          voice: "coral",
-          inheritedProvider: "openai-realtime",
+          voice: "",
+          inheritedOverrides: { "openai-realtime": { voice: "coral" } },
         });
       });
       await engineTrigger.click();
@@ -1717,9 +1723,11 @@ describe("Live voice UI", () => {
         expect(getClientSettings().readAloud).toMatchObject({
           provider: "off",
           environmentId: null,
-          model: "gpt-realtime-2.1",
-          voice: "coral",
-          inheritedProvider: "openai-realtime",
+          model: "",
+          voice: "",
+          inheritedOverrides: {
+            "openai-realtime": { model: "gpt-realtime-2.1", voice: "coral" },
+          },
         });
       });
       await expect.element(engineTrigger).toHaveTextContent("EngineOpenAI Realtime");
@@ -1735,6 +1743,7 @@ describe("Live voice UI", () => {
         provider: "system",
         environmentId: null,
         voice: "",
+        localSystemVoiceOnly: true,
       });
     } finally {
       fetchSpy.mockRestore();

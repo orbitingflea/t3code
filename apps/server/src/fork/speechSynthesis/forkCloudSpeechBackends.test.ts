@@ -122,6 +122,7 @@ const noGcloud = makeFakeSpawner(() => ({ stdout: "", exitCode: 1 }));
 const cloudSpeech = (
   spawner: ChildProcessSpawner.ChildProcessSpawner["Service"] = noGcloud,
   managedPolicy?: ManagedPolicySummary,
+  settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0],
 ) =>
   CloudSpeech.layer.pipe(
     Layer.provide(SecretResolverLayer.layer),
@@ -129,7 +130,7 @@ const cloudSpeech = (
     Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
     Layer.provide(NodeServices.layer),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(ServerSettings.ServerSettingsService.layerTest({}, managedPolicy)),
+    Layer.provide(ServerSettings.ServerSettingsService.layerTest(settings ?? {}, managedPolicy)),
   );
 
 const isMp3 = (part: CloudSpeech.SpeechSynthesisPart): part is Uint8Array =>
@@ -299,18 +300,30 @@ it.effect.each([
 it.effect("leaves host credentials unused when the managed policy locks speech credentials", () =>
   Effect.gen(function* () {
     const service = yield* CloudSpeech.CloudSpeech;
-    expect(yield* service.synthesisModels("openai-realtime")).toMatchObject({
+    const openAiCatalog = yield* service.synthesisModels("openai-realtime");
+    expect(openAiCatalog).toMatchObject({
       hostAuthAvailable: false,
+      models: [],
+      errorReason: "policy-blocked",
     });
-    expect(yield* service.synthesisModels("google-chirp")).toMatchObject({ models: [] });
+    expect(openAiCatalog.error).toContain("managed policy");
+    expect(openAiCatalog.error).not.toContain("missing");
+
+    const chirpCatalog = yield* service.synthesisModels("google-chirp");
+    expect(chirpCatalog).toMatchObject({
+      hostAuthAvailable: false,
+      models: [],
+      errorReason: "policy-blocked",
+    });
+    expect(chirpCatalog.error).toContain("managed policy");
+    expect(chirpCatalog.error).not.toContain("missing");
+
     for (const provider of ["openai-realtime", "google-chirp"] as const) {
       const error = yield* service.stream(provider, request()).pipe(Stream.runDrain, Effect.flip);
-      expect(error).toMatchObject({ provider, reason: "missing-key" });
-      if (provider === "openai-realtime") {
-        expect(error.message).toContain("OpenAI API key is missing");
-      } else {
-        expect(error.message).toContain("Google Cloud credentials are missing");
-      }
+      expect(error).toMatchObject({ provider, reason: "policy-blocked" });
+      expect(error.message).toContain("managed policy");
+      expect(error.message).not.toContain("missing");
+      expect(error.message).not.toContain("Settings → Voice");
     }
   }).pipe(
     Effect.provide(
@@ -324,6 +337,47 @@ it.effect("leaves host credentials unused when the managed policy locks speech c
       GOOGLE_CLOUD_TTS_API_KEY: "host-key",
     }),
   ),
+);
+
+it.effect(
+  "uses a policy-locked OpenAI Settings key without falling back to host credentials",
+  () => {
+    const { opened, layer } = fakeRealtime((socket) => {
+      socket.message(audioDelta);
+      socket.message({ type: "response.done", response: { status: "completed" } });
+    });
+    return Effect.gen(function* () {
+      const service = yield* CloudSpeech.CloudSpeech;
+      const catalog = yield* service.synthesisModels("openai-realtime");
+      expect(catalog.hostAuthAvailable).toBe(false);
+      expect(catalog.error).toBeUndefined();
+      expect(catalog.models.length).toBeGreaterThan(0);
+
+      yield* service.stream("openai-realtime", request()).pipe(Stream.runDrain);
+      expect(opened[0]!.headers).toEqual({ Authorization: "Bearer sk-managed-corp" });
+    }).pipe(
+      Effect.provide(
+        cloudSpeech(
+          noGcloud,
+          {
+            organization: "Example Corp",
+            lockedSettings: ["cloudSpeechCredentials.openai"],
+          },
+          {
+            cloudSpeechCredentials: {
+              openai: "sk-managed-corp",
+              xai: "",
+              openrouter: "",
+              elevenlabs: "",
+            },
+          },
+        ).pipe(Layer.provide(layer)),
+      ),
+      Effect.provideService(HostProcess.Environment, {
+        OPENAI_API_KEY: "sk-host",
+      }),
+    );
+  },
 );
 
 it.effect("keeps using host credentials when the managed policy locks another provider's key", () =>

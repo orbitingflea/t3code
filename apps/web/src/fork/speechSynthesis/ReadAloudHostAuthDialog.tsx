@@ -53,7 +53,12 @@ export function ReadAloudHostAuthDialog({
     environmentLabel: environment.label,
     supportsSettingsKey,
     onResolved: (_provider, result) => {
-      if (supportsSettingsKey && apiKeyProvider !== null && result.status === "unavailable") {
+      if (
+        supportsSettingsKey &&
+        apiKeyProvider !== null &&
+        result.status === "unavailable" &&
+        !result.policyBlocked
+      ) {
         setEnterKey(true);
       }
     },

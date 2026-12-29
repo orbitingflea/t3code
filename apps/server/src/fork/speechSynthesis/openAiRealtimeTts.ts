@@ -98,14 +98,27 @@ export const makeOpenAiRealtimeTts = Effect.fn("OpenAiRealtimeTts.make")(functio
     return isApiKey(fileKey) ? fileKey : undefined;
   });
 
-  const models = Effect.map(hostKey(), (key) => ({
-    hostAuthAvailable: key !== undefined,
-    models: OPENAI_REALTIME_TTS_MODELS.map((model) => ({
-      ...model,
-      voices: [...OPENAI_REALTIME_TTS_VOICES],
-      voiceNames: OPENAI_REALTIME_TTS_VOICE_NAMES,
-    })),
-  }));
+  const models = Effect.gen(function* () {
+    const key = yield* hostKey();
+    if (
+      key === undefined &&
+      !helpers.hostCredentialsAllowed("openai") &&
+      !(yield* helpers.hasConfiguredKey("openai"))
+    ) {
+      return yield* new SpeechSynthesisError({
+        provider: "openai-realtime",
+        reason: "policy-blocked",
+      });
+    }
+    return {
+      hostAuthAvailable: key !== undefined,
+      models: OPENAI_REALTIME_TTS_MODELS.map((model) => ({
+        ...model,
+        voices: [...OPENAI_REALTIME_TTS_VOICES],
+        voiceNames: OPENAI_REALTIME_TTS_VOICE_NAMES,
+      })),
+    };
+  });
 
   const speak = Effect.fn("OpenAiRealtimeTts.speak")(function* (input: SpeechSynthesisRequest) {
     const model = input.model || OPENAI_REALTIME_TTS_DEFAULT_MODEL;
@@ -119,7 +132,7 @@ export const makeOpenAiRealtimeTts = Effect.fn("OpenAiRealtimeTts.make")(functio
     if (!key)
       return yield* new SpeechSynthesisError({
         provider: "openai-realtime",
-        reason: "missing-key",
+        reason: helpers.hostCredentialsAllowed("openai") ? "missing-key" : "policy-blocked",
       });
     const requests = [
       {
@@ -195,6 +208,7 @@ export const makeOpenAiRealtimeTts = Effect.fn("OpenAiRealtimeTts.make")(functio
     catalog: {
       defaultModel: OPENAI_REALTIME_TTS_DEFAULT_MODEL,
       apiKeyProvider: "openai",
+      hostAuthAvailable: false,
       supportsModelSelection: true,
       supportsVoiceSelection: true,
       speedAppliedByProvider: true,

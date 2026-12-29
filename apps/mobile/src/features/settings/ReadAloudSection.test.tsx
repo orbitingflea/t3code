@@ -577,3 +577,30 @@ it("keeps the last model list, error alert, and polling across failed reloads du
     vi.useRealTimers();
   }
 });
+
+it("shows the managed-policy error instead of a missing-key prompt when policy blocks OpenAI speech", async () => {
+  Object.assign(mocks, {
+    settings: {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "openai-realtime",
+      environmentId: EnvironmentId.make("voice-host"),
+    },
+    failures: 0,
+    pendingKey: null,
+    pendingDownload: null,
+    catalogError: "OpenAI speech credentials are blocked by this environment's managed policy.",
+    catalogOverride: {
+      apiKeyProvider: "openai",
+      hostAuthAvailable: false,
+      errorReason: "policy-blocked",
+    },
+    keys: { openai: false, xai: false },
+    connected: true,
+    canOperate: true,
+  });
+  await using screen = await mount();
+  const alertText = screen.host.querySelector('[role="alert"]')?.textContent ?? "";
+  expect(alertText).toContain("managed policy");
+  expect(alertText).not.toContain("Add one under Speech API key");
+  expect(screen.host.querySelector('input[aria-label="Read-aloud API key"]')).toBeNull();
+});

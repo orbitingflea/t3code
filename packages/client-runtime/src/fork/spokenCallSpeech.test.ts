@@ -232,7 +232,10 @@ describe("spokenCallSpeech", () => {
     });
     expect(optedOutVoiceEdit.provider).toBe("off");
     expect(optedOutVoiceEdit.disabledByUser).toBe(true);
-    expect(optedOutVoiceEdit.voice).toBe("coral");
+    expect(optedOutVoiceEdit.voice).toBe("");
+    expect(optedOutVoiceEdit.inheritedOverrides).toEqual({
+      "openai-realtime": { voice: "coral" },
+    });
     expect(
       resolveReadAloudSettings({ settings: optedOutVoiceEdit, serverDefault: picked }).provider,
     ).toBe("off");
@@ -244,7 +247,7 @@ describe("spokenCallSpeech", () => {
       }).voice,
     ).toBe("coral");
 
-    // Server-configured system voice allows selecting another voice or Default without pinning provider.
+    // Server-configured system voice keeps local-only restriction and allows selecting another voice or Default without pinning provider.
     const systemDefault = { provider: "system" as const, voice: LOCAL_EN.voiceURI };
     const systemCall = resolveSpokenCallSpeechSettings({
       settings: DEFAULT_READ_ALOUD_SETTINGS,
@@ -252,23 +255,33 @@ describe("spokenCallSpeech", () => {
       serverDefault: systemDefault,
     });
     expect(systemCall.voice).toBe(LOCAL_EN.voiceURI);
-    expect(systemCall.localSystemVoiceOnly).toBeUndefined();
+    expect(systemCall.localSystemVoiceOnly).toBe(true);
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: DEFAULT_READ_ALOUD_SETTINGS,
+        boundEnvironmentId: env1,
+        serverDefault: { provider: "system" },
+      }).localSystemVoiceOnly,
+    ).toBe(true);
     const systemOverride = mergeReadAloudSettingsUpdate(DEFAULT_READ_ALOUD_SETTINGS, systemCall, {
       voice: LOCAL_FR.voiceURI,
     });
     expect(systemOverride).toMatchObject({
       provider: "off",
       environmentId: null,
-      voice: LOCAL_FR.voiceURI,
-      inheritedProvider: "system",
+      voice: "",
+      inheritedOverrides: { system: { voice: LOCAL_FR.voiceURI } },
     });
     expect(
       resolveSpokenCallSpeechSettings({
         settings: systemOverride,
         boundEnvironmentId: env1,
         serverDefault: systemDefault,
-      }).voice,
-    ).toBe(LOCAL_FR.voiceURI);
+      }),
+    ).toMatchObject({
+      voice: LOCAL_FR.voiceURI,
+      localSystemVoiceOnly: true,
+    });
     const systemResetDefault = mergeReadAloudSettingsUpdate(
       DEFAULT_READ_ALOUD_SETTINGS,
       systemCall,
@@ -278,7 +291,7 @@ describe("spokenCallSpeech", () => {
       provider: "off",
       environmentId: null,
       voice: "",
-      inheritedProvider: "system",
+      inheritedOverrides: { system: { voice: "" } },
     });
     expect(
       resolveSpokenCallSpeechSettings({
@@ -296,8 +309,8 @@ describe("spokenCallSpeech", () => {
       provider: "off",
       environmentId: null,
       model: "",
-      voice: "coral",
-      inheritedProvider: "openai-realtime",
+      voice: "",
+      inheritedOverrides: { "openai-realtime": { voice: "coral" } },
     });
     expect("disabledByUser" in customVoice).toBe(false);
     // Env2 keeps the chosen Coral voice for OpenAI Realtime.
@@ -336,6 +349,7 @@ describe("spokenCallSpeech", () => {
       provider: "system",
       environmentId: null,
       voice: "",
+      localSystemVoiceOnly: true,
     });
     // Another cloud provider on env3 does not inherit openai-realtime's model or voice.
     expect(
@@ -357,5 +371,176 @@ describe("spokenCallSpeech", () => {
     });
     expect(customSpeed.provider).toBe("off");
     expect(customSpeed.speed).toBe(1.5);
+  });
+
+  it("preserves inherited voice and model overrides independently per provider", () => {
+    const envOpenAi = EnvironmentId.make("env-openai");
+    const envChirp = EnvironmentId.make("env-chirp");
+    const envLocal = EnvironmentId.make("env-local");
+    const openAiDefault = {
+      provider: "openai-realtime" as const,
+      model: "gpt-realtime-2.1-mini",
+      voice: "marin",
+    };
+    const chirpDefault = {
+      provider: "google-chirp" as const,
+      voice: "Algenib",
+    };
+
+    // Customize voice and model on envOpenAi.
+    const openAiInitial = resolveSpokenCallSpeechSettings({
+      settings: DEFAULT_READ_ALOUD_SETTINGS,
+      boundEnvironmentId: envOpenAi,
+      serverDefault: openAiDefault,
+    });
+    const afterOpenAiVoice = mergeReadAloudSettingsUpdate(
+      DEFAULT_READ_ALOUD_SETTINGS,
+      openAiInitial,
+      { voice: "coral" },
+    );
+    const afterOpenAiModel = mergeReadAloudSettingsUpdate(
+      afterOpenAiVoice,
+      resolveSpokenCallSpeechSettings({
+        settings: afterOpenAiVoice,
+        boundEnvironmentId: envOpenAi,
+        serverDefault: openAiDefault,
+      }),
+      { model: "gpt-realtime-2.1" },
+    );
+
+    // Customize voice on envChirp and on envLocal (system).
+    const chirpInitial = resolveSpokenCallSpeechSettings({
+      settings: afterOpenAiModel,
+      boundEnvironmentId: envChirp,
+      serverDefault: chirpDefault,
+    });
+    const afterChirpVoice = mergeReadAloudSettingsUpdate(afterOpenAiModel, chirpInitial, {
+      voice: "Aoede",
+    });
+    const localInitial = resolveSpokenCallSpeechSettings({
+      settings: afterChirpVoice,
+      boundEnvironmentId: envLocal,
+      serverDefault: null,
+    });
+    const afterLocalVoice = mergeReadAloudSettingsUpdate(afterChirpVoice, localInitial, {
+      voice: LOCAL_EN.voiceURI,
+    });
+
+    // Returning to each environment preserves its own saved overrides without losing earlier ones.
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: afterLocalVoice,
+        boundEnvironmentId: envOpenAi,
+        serverDefault: openAiDefault,
+      }),
+    ).toMatchObject({
+      provider: "openai-realtime",
+      environmentId: envOpenAi,
+      model: "gpt-realtime-2.1",
+      voice: "coral",
+    });
+    expect(
+      resolveReadAloudSettings({
+        settings: afterLocalVoice,
+        serverDefault: { environmentId: envOpenAi, config: openAiDefault },
+      }),
+    ).toMatchObject({
+      provider: "openai-realtime",
+      environmentId: envOpenAi,
+      model: "gpt-realtime-2.1",
+      voice: "coral",
+    });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: afterLocalVoice,
+        boundEnvironmentId: envChirp,
+        serverDefault: chirpDefault,
+      }),
+    ).toMatchObject({
+      provider: "google-chirp",
+      environmentId: envChirp,
+      model: "",
+      voice: "Aoede",
+    });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: afterLocalVoice,
+        boundEnvironmentId: envLocal,
+        serverDefault: null,
+      }),
+    ).toMatchObject({
+      provider: "system",
+      environmentId: null,
+      model: "",
+      voice: LOCAL_EN.voiceURI,
+      localSystemVoiceOnly: true,
+    });
+
+    // Migrating a legacy single-provider inheritedProvider record keeps the first provider when editing a second.
+    const legacyStored = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "off" as const,
+      environmentId: null,
+      model: "gpt-realtime-2.1",
+      voice: "coral",
+      inheritedProvider: "openai-realtime" as const,
+    };
+    const migrated = mergeReadAloudSettingsUpdate(
+      legacyStored,
+      resolveSpokenCallSpeechSettings({
+        settings: legacyStored,
+        boundEnvironmentId: envChirp,
+        serverDefault: chirpDefault,
+      }),
+      { voice: "Aoede" },
+    );
+    expect("inheritedProvider" in migrated).toBe(false);
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: migrated,
+        boundEnvironmentId: envOpenAi,
+        serverDefault: openAiDefault,
+      }),
+    ).toMatchObject({
+      provider: "openai-realtime",
+      model: "gpt-realtime-2.1",
+      voice: "coral",
+    });
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: migrated,
+        boundEnvironmentId: envChirp,
+        serverDefault: chirpDefault,
+      }),
+    ).toMatchObject({
+      provider: "google-chirp",
+      voice: "Aoede",
+    });
+
+    // Untagged legacy voices decoded from retired cloud providers do not override a server-configured system voice.
+    const retiredCloudStored = {
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "off" as const,
+      environmentId: null,
+      voice: "alloy",
+    };
+    const systemServerDefault = { provider: "system" as const, voice: LOCAL_EN.voiceURI };
+    expect(
+      resolveReadAloudSettings({
+        settings: retiredCloudStored,
+        serverDefault: { environmentId: envLocal, config: systemServerDefault },
+      }).voice,
+    ).toBe(LOCAL_EN.voiceURI);
+    expect(
+      resolveSpokenCallSpeechSettings({
+        settings: retiredCloudStored,
+        boundEnvironmentId: envLocal,
+        serverDefault: systemServerDefault,
+      }),
+    ).toMatchObject({
+      provider: "system",
+      voice: LOCAL_EN.voiceURI,
+      localSystemVoiceOnly: true,
+    });
   });
 });

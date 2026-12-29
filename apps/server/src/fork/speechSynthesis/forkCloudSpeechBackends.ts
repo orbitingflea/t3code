@@ -27,7 +27,7 @@ export interface PcmSynthesisBackend {
   readonly catalog: Omit<SpeechSynthesisCatalog, "models" | "error">;
   readonly models: Effect.Effect<
     Pick<SpeechSynthesisCatalog, "models" | "hostAuthAvailable">,
-    SpeechSynthesisError
+    SpeechSynthesisError | ServerSettingsError
   >;
   /** Mono little-endian 16-bit PCM at the helpers' `sampleRate`, in chunks of any size. */
   readonly speak: (
@@ -67,6 +67,9 @@ export interface SynthesisBackendHelpers extends Pick<
    * no key in Settings, so only a lock on all speech credentials reaches it.
    */
   readonly hostCredentialsAllowed: (credential: "google" | "openai") => boolean;
+  readonly hasConfiguredKey: (
+    provider: CloudSpeechProvider,
+  ) => Effect.Effect<boolean, ServerSettingsError>;
   readonly resolveOptionalKey: (
     provider: CloudSpeechProvider,
     errorProvider: CloudSpeechSynthesisProvider,
@@ -80,7 +83,12 @@ function wrapBackend(provider: ForkCloudSpeechSynthesisProvider, backend: PcmSyn
       Effect.map((models): SpeechSynthesisCatalog => ({ ...backend.catalog, ...models })),
       Effect.catchTags({
         SpeechSynthesisError: (error) =>
-          Effect.succeed({ ...backend.catalog, models: [], error: error.message }),
+          Effect.succeed({
+            ...backend.catalog,
+            models: [],
+            error: error.message,
+            errorReason: error.reason,
+          }),
       }),
     ),
     stream: (input: SpeechSynthesisRequest) =>
@@ -149,6 +157,8 @@ export const makeForkCloudSpeechBackends = Effect.fn("ForkCloudSpeechBackends.ma
     sampleRate: SAMPLE_RATE,
     hostCredentialsAllowed: (credential) =>
       !isManagedSettingPath(hooks.managedPolicy, `cloudSpeechCredentials.${credential}`),
+    hasConfiguredKey: (provider) =>
+      Effect.map(hooks.credentials, (credentials) => Boolean(credentials[provider])),
     resolveOptionalKey,
   };
   return {

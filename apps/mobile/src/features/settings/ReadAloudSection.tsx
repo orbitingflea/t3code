@@ -295,8 +295,10 @@ export function ReadAloudSection() {
   );
   const keyProvider = catalogState.key === catalogKey ? catalog.apiKeyProvider : null;
   const keySaved = keyProvider ? catalogState.keys?.[keyProvider] : undefined;
+  const keyBlockedByPolicy =
+    catalogState.key === catalogKey && catalog.errorReason === "policy-blocked";
   const keyWarning =
-    keyProvider && !catalog.hostAuthAvailable && keySaved === false
+    keyProvider && !keyBlockedByPolicy && !catalog.hostAuthAvailable && keySaved === false
       ? canManage
         ? gt`${{ environment: providerEnvironment?.label ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Add one under Speech API key.`
         : gt`${{ environment: providerEnvironment?.label ?? gt`This environment` }} has no ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} API key. Ask an administrator there to add one.`
@@ -545,7 +547,7 @@ export function ReadAloudSection() {
           )}
         </ListSection>
       )}
-      {cloud && prepared && canManage && (
+      {cloud && !keyBlockedByPolicy && prepared && canManage && (
         <ListSection
           title={gt`Speech API key`}
           footer={

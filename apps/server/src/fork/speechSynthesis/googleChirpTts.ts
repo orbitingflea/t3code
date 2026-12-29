@@ -188,7 +188,7 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
   );
 
   const resolveAuth = Effect.fn("GoogleChirpTts.resolveAuth")(function* () {
-    if (!helpers.hostCredentialsAllowed("google")) return yield* chirpError("missing-key");
+    if (!helpers.hostCredentialsAllowed("google")) return yield* chirpError("policy-blocked");
     const environment = yield* HostProcess.Environment;
     const apiKey = environment.GOOGLE_CLOUD_TTS_API_KEY?.trim();
     if (isApiKey(apiKey))
@@ -289,6 +289,7 @@ export const makeGoogleChirpTts = Effect.fn("GoogleChirpTts.make")(function* (
     catalog: {
       defaultModel: GOOGLE_CHIRP_TTS_MODEL_ID,
       apiKeyProvider: null,
+      hostAuthAvailable: false,
       supportsModelSelection: true,
       supportsVoiceSelection: true,
       speedAppliedByProvider: true,

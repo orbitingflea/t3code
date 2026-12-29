@@ -6,6 +6,7 @@ import type { CloudSpeechKeys } from "@t3tools/contracts/speech";
 import { describe, expect, it } from "vite-plus/test";
 import type { PreparedConnection } from "../connection/model.ts";
 import {
+  canConfigureSpeechProvider,
   checkAnySpeechProviderReadiness,
   checkSpeechProviderReadiness,
   resolveInstalledLocalSpeechModel,
@@ -129,5 +130,27 @@ describe("speechProviderReadiness", () => {
       getKeys: async () => noKeys,
     });
     expect(errored.status).toBe("error");
+  });
+
+  it("marks policy-blocked catalogs so clients do not offer key configuration", async () => {
+    const blocked = await checkSpeechProviderReadiness({
+      prepared,
+      provider: "openai-realtime",
+      environmentLabel: "Mac",
+      supportsSettingsKey: true,
+      getCatalog: async () => ({
+        ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+        apiKeyProvider: "openai",
+        hostAuthAvailable: false,
+        error: "OpenAI speech credentials are blocked by this environment's managed policy.",
+        errorReason: "policy-blocked",
+      }),
+      getKeys: async () => noKeys,
+    });
+    expect(blocked).toMatchObject({
+      status: "unavailable",
+      policyBlocked: true,
+    });
+    expect(canConfigureSpeechProvider(blocked, "openai-realtime", true, true)).toBe(false);
   });
 });

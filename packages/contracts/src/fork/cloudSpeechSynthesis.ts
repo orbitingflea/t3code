@@ -143,3 +143,14 @@ export function missingSpeechSynthesisKeyMessage(provider: string, label: string
       return `${label} API key is missing on this environment. Add your ${label} API key in Settings → Voice.`;
   }
 }
+
+export function policyBlockedSpeechSynthesisMessage(provider: string, label: string): string {
+  switch (provider) {
+    case "openai-realtime":
+      return "OpenAI speech credentials are blocked by this environment's managed policy.";
+    case "google-chirp":
+      return "Google Cloud speech credentials are blocked by this environment's managed policy.";
+    default:
+      return `${label} credentials are blocked by this environment's managed policy.`;
+  }
+}

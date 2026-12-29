@@ -681,9 +681,12 @@ export function ReadAloudSettingsSection() {
       : null;
   const apiKeyProvider = cloudProvider ? cloudSpeechSynthesisApiKeyProvider(cloudProvider) : null;
   const hostAuthAvailable = catalogState.key === catalogKey && Boolean(catalog.hostAuthAvailable);
+  const keyBlockedByPolicy =
+    catalogState.key === catalogKey && catalog.errorReason === "policy-blocked";
   const [keys, refreshKeys] = useCloudRead(apiKeyProvider ? prepared : null, getCloudSpeechKeys);
   const keyMissing =
     apiKeyProvider !== null &&
+    !keyBlockedByPolicy &&
     !hostAuthAvailable &&
     AsyncResult.isSuccess(keys) &&
     !keys.waiting &&
@@ -850,31 +853,34 @@ export function ReadAloudSettingsSection() {
                   </SelectPopup>
                 </Select>
               </DeviceSelectionLock>
-              {cloudProvider && selectedEnvironment && apiKeyProvider !== null && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        type="button"
-                        variant="ghost"
-                        aria-label={gt`Manage read-aloud key`}
-                        onClick={() =>
-                          setPendingCloud({
-                            provider: cloudProvider,
-                            environmentId: selectedEnvironment.environmentId,
-                          })
-                        }
-                      >
-                        <KeyRoundIcon aria-hidden className="size-4" />
-                      </Button>
-                    }
-                  />
-                  <TooltipPopup>
-                    <T>Manage key</T>
-                  </TooltipPopup>
-                </Tooltip>
-              )}
+              {cloudProvider &&
+                selectedEnvironment &&
+                apiKeyProvider !== null &&
+                !keyBlockedByPolicy && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          size="icon-sm"
+                          type="button"
+                          variant="ghost"
+                          aria-label={gt`Manage read-aloud key`}
+                          onClick={() =>
+                            setPendingCloud({
+                              provider: cloudProvider,
+                              environmentId: selectedEnvironment.environmentId,
+                            })
+                          }
+                        >
+                          <KeyRoundIcon aria-hidden className="size-4" />
+                        </Button>
+                      }
+                    />
+                    <TooltipPopup>
+                      <T>Manage key</T>
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
             </div>
           }
         />
