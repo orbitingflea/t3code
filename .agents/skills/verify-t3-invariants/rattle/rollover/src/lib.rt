@@ -131,8 +131,9 @@ pub enum Event {
     MarkTurnStartCompleted,
     /// `runTurnStart` `Effect.onError` when original `startTurn` or `resumeTurn` fails (lines 1842-1865).
     TurnStartFailed,
-    /// `startForwarder` root `provider_turn.updated(running)` sets `currentInnerProviderTurnId` (lines 840-857).
-    ObserveInnerTurnRunning(u64),
+    /// `startForwarder` root `provider_turn.updated` sets `lastObservedRootProviderTurnId`
+    /// and, when `is_running`, `currentInnerProviderTurnId` (lines 840-874).
+    ObserveRootTurnUpdated(u64, bool),
     /// `startRotation(turn, expectedGeneration, trigger)` (lines 1198-1250).
     StartRotation(u64, TriggerKind),
     /// `startForwarder` handling `provider_session.updated` with `status === "stopped"` (lines 803-813).
@@ -162,7 +163,7 @@ pub enum Reply {
     Ignored,
     TurnStartMarked,
     TurnStartFailed,
-    InnerTurnObserved,
+    RootTurnObserved,
     DroppedStale,
     Suppressed,
     ForwardedSessionStopped,
@@ -539,7 +540,7 @@ fn mark_turn_start_completed(state: &mut ProxyState) -> Reply
     Reply::TurnStartMarked
 }
 
-/// `runTurnStart` `Effect.onError` when original `startTurn` or `resumeTurn` fails (lines 1842-1865).
+/// `runTurnStart` `Effect.onError` when original `startTurn` or `resumeTurn` fails (lines 1859-1878).
 fn turn_start_failed(state: &mut ProxyState) -> Reply
     ensures { specs.Rules state.old types.TurnStartFailed result state.new }
 {
@@ -547,25 +548,28 @@ fn turn_start_failed(state: &mut ProxyState) -> Reply
         return Reply::Ignored;
     }
     match state.phase {
-        RolloverTag::Idle => {}
+        RolloverTag::Idle => {
+            state.has_active_turn = false;
+        }
         RolloverTag::Interrupting | RolloverTag::Swapping => {
             state.rollover_aborted = true;
         }
     }
-    state.has_active_turn = false;
     Reply::TurnStartFailed
 }
 
-/// `startForwarder` root `provider_turn.updated(running)` (launchHookSessionProxy.ts:840-857).
-fn observe_inner_turn_running(state: &mut ProxyState, g: u64) -> Reply
-    ensures { specs.Rules state.old (types.ObserveInnerTurnRunning g) result state.new }
+/// `startForwarder` root `provider_turn.updated` (launchHookSessionProxy.ts:840-874).
+fn observe_root_turn_updated(state: &mut ProxyState, g: u64, is_running: bool) -> Reply
+    ensures { specs.Rules state.old (types.ObserveRootTurnUpdated g is_running) result state.new }
 {
     if state.closed || g != state.generation || !state.has_active_turn {
         return Reply::DroppedStale;
     }
-    state.has_inner_turn_id = true;
     state.has_known_turn_id = true;
-    Reply::InnerTurnObserved
+    if is_running {
+        state.has_inner_turn_id = true;
+    }
+    Reply::RootTurnObserved
 }
 
 /// `startRotation(turn, expectedGeneration, trigger)` (launchHookSessionProxy.ts:1198-1250).
@@ -914,7 +918,7 @@ fn exec_step2_teardown(state: &mut ProxyState, can_resume_native_thread: bool) -
         TriggerKind::RestartGraceful => false,
         TriggerKind::RestartDeadline => false,
     };
-    if state.user_interrupt_requested && is_usage_limit {
+    if (state.user_interrupt_requested || state.rollover_aborted) && is_usage_limit {
         tear_down_current_inner(state);
         finish_with_terminal_and_stop(state);
         return Reply::RolloverAbortedInterrupted;
@@ -1058,7 +1062,7 @@ fn transition(state: &mut ProxyState, event: Event) -> Reply
     match event {
         Event::MarkTurnStartCompleted => mark_turn_start_completed(state),
         Event::TurnStartFailed => turn_start_failed(state),
-        Event::ObserveInnerTurnRunning(g) => observe_inner_turn_running(state, g),
+        Event::ObserveRootTurnUpdated(g, is_running) => observe_root_turn_updated(state, g, is_running),
         Event::StartRotation(expected_gen, trigger) => start_rotation(state, expected_gen, trigger),
         Event::ForwardSessionStopped(g) => forward_session_stopped(state, g),
         Event::ForwardTurnTerminal(g, kind, broken, has_native) => {
