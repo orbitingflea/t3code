@@ -40,6 +40,7 @@ import {
   HORIZON_OPTIONS,
   type LiveForecastAccount,
   mergeHistoryPoints,
+  nextPoolWindowRefill,
   SEVEN_DAY_DURATION_MS,
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath.ts";
@@ -176,6 +177,12 @@ function poolEnvironments(
   return { primary, fallbacks };
 }
 
+const RAW_TRANSPORT_ERROR_RE =
+  /\b(?:HttpClientError|Transport error|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|WebSocket)\b|https?:\/\//i;
+
+const displayHistoryError = (message: string) =>
+  RAW_TRANSPORT_ERROR_RE.test(message) ? "Could not reach environment for quota history." : message;
+
 function mergeEnvironmentHistories(input: {
   readonly presentations: Presentations;
   readonly driver?: (typeof FORECAST_PROVIDERS)[number]["driver"] | undefined;
@@ -239,7 +246,7 @@ function mergeEnvironmentHistories(input: {
             (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
           )
         : [];
-      envErrors.push({ identities, message: `${envPrefix}${entry.error}` });
+      envErrors.push({ identities, message: `${envPrefix}${displayHistoryError(entry.error)}` });
       continue;
     }
     if (!entry.data) continue;
@@ -250,9 +257,10 @@ function mergeEnvironmentHistories(input: {
         source.sourceId,
       );
       if (claimed.has(identity) || !poolSourceMatchesDriver(snapshot, driver)) continue;
-      if (source.error && source.points.length === 0) {
+      const sourceError = source.error ? displayHistoryError(source.error) : null;
+      if (sourceError && source.points.length === 0) {
         if (!failedProblems.has(identity)) {
-          failedProblems.set(identity, `${envPrefix}${source.label}: ${source.error}`);
+          failedProblems.set(identity, `${envPrefix}${source.label}: ${sourceError}`);
         }
         continue;
       }
@@ -261,7 +269,7 @@ function mergeEnvironmentHistories(input: {
       const scopeKey = `${environmentId}:${source.sourceId}`;
       sources.push({ ...source, scopeKey });
       if (snapshot) weightSources.push({ ...snapshot, scopeKey, environmentId });
-      if (source.error) problems.push(`${envPrefix}${source.label}: ${source.error}`);
+      if (sourceError) problems.push(`${envPrefix}${source.label}: ${sourceError}`);
     }
   }
   for (const environmentId of orderedEnvIds) {
@@ -445,7 +453,7 @@ function buildBudgetForecastView(
         detail: [
           `${money(account.spent)} / ${money(cap)} cap`,
           ...(reserve > 0 ? [`${money(reserve)} reserve`] : []),
-          ...(account.rotateAt === undefined ? [] : [`rotate ${money(account.rotateAt)}`]),
+          ...(account.rotateAt === undefined ? [] : [`switches at ${money(account.rotateAt)}`]),
           ...(account.credit === undefined ? [] : [`${money(account.credit)} credit`]),
         ].join(" · "),
         remaining: money(account.remaining),
@@ -568,8 +576,7 @@ export function selectProviderLimitsQuery(input: {
         : preferred;
   const needsSecondaryWeeklyLookback =
     providerId === "agy" &&
-    !expanded &&
-    horizon.windowKind === "fiveHour" &&
+    horizon.lookbackMs < SEVEN_DAY_HORIZON.lookbackMs &&
     families.some(
       (other) =>
         other.key !== family &&
@@ -612,7 +619,6 @@ export function buildProviderLimitsPanelView(input: {
   const {
     provider,
     pool,
-    expanded,
     globalResetsEnabled,
     environmentIds,
     families,
@@ -702,8 +708,12 @@ export function buildProviderLimitsPanelView(input: {
     takeaway === null || dep === null ? "muted" : resetBeforeDepletion ? "warning" : "danger";
 
   let secondaryAlert: string | null = null;
-  if (provider.id === "agy" && !expanded && families.length > 1) {
-    let earliest: { readonly label: string; readonly atMs: number } | null = null;
+  if (provider.id === "agy" && families.length > 1) {
+    let earliest: {
+      readonly label: string;
+      readonly windowLabel: string;
+      readonly atMs: number;
+    } | null = null;
     for (const other of families) {
       if (other.key === family) continue;
       for (const checkHorizon of [SEVEN_DAY_HORIZON, FIVE_HOUR_HORIZON]) {
@@ -727,16 +737,30 @@ export function buildProviderLimitsPanelView(input: {
         const otherDep = otherSeries.firstDepletionAtMs;
         if (otherDep !== null && (otherDep <= nowMs || otherSeries.hasMeasuredDrain)) {
           if (earliest === null || otherDep < earliest.atMs) {
-            earliest = { label: other.label, atMs: otherDep };
+            earliest = {
+              label: other.label,
+              windowLabel: checkHorizon.windowKind === "fiveHour" ? "5-hour" : "weekly",
+              atMs: otherDep,
+            };
           }
         }
       }
     }
     if (earliest !== null) {
       const otherWhen = earliest.atMs <= nowMs ? "now" : formatForecastWeekdayTime(earliest.atMs);
-      secondaryAlert = `${earliest.label} empty ${otherWhen}`;
+      secondaryAlert = `${earliest.label} (${earliest.windowLabel}) empty ${otherWhen}`;
     }
   }
+
+  const poolRefill = nextPoolWindowRefill(pool, provider.id, horizon.windowKind, family, nowMs);
+  const nextResetText =
+    poolRefill !== null
+      ? poolRefill.restoresPercent > 0
+        ? `Resets +${poolRefill.restoresPercent}% in ${formatRelativeDuration(poolRefill.at - nowMs)}`
+        : `Resets in ${formatRelativeDuration(poolRefill.at - nowMs)}`
+      : series.nextRefill
+        ? `Resets in ${formatRelativeDuration(series.nextRefill.atMs - nowMs)}`
+        : null;
 
   return {
     providerId: provider.id,
@@ -756,9 +780,7 @@ export function buildProviderLimitsPanelView(input: {
     remainingPct: series.accountCount > 0 ? series.currentRemainingPct : null,
     takeaway,
     takeawayTone,
-    nextResetText: series.nextRefill
-      ? `Resets in ${formatRelativeDuration(series.nextRefill.atMs - nowMs)}`
-      : null,
+    nextResetText,
     drainSummary:
       series.accountCount === 0
         ? null
@@ -819,7 +841,7 @@ export function buildBudgetLimitsPanelView(
   const lastSampleTs = series.historyPoints.at(-1)?.tsMs;
   const staleUpdatedText =
     lastSampleTs !== undefined && nowMs - lastSampleTs > 6 * 3_600_000
-      ? `Updated ${formatForecastDate(lastSampleTs)}`
+      ? `Updated ${formatForecastDate(lastSampleTs).replaceAll(" ", "\u00A0")}`
       : null;
   const nextResetAmount =
     nextRefill !== null && (nextRefill.amount > 0.05 || !resetsMonthly)

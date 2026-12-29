@@ -747,7 +747,7 @@ export function AppearanceScreen() {
             ) : null}
           </GroupedSection>
 
-          <GroupedSection key="usage-limits">
+          <GroupedSection key="usage-limits" title={m(msg("Usage limits"))}>
             <ToggleRow
               title={m(msg("Show usage consumed"))}
               description={m(

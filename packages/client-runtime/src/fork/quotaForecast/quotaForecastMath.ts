@@ -212,6 +212,34 @@ function poolWindowsForForecast(
   return normalizedFamily ? matching : matching.slice(0, 1);
 }
 
+export function nextPoolWindowRefill(
+  pool: LimitPool | undefined,
+  provider: QuotaForecastProvider,
+  windowKind: ForecastWindowKind,
+  family: string | undefined,
+  nowMs: number,
+): { readonly at: number; readonly restoresPercent: number } | null {
+  if (!pool) return null;
+  let earliest: { readonly at: number; readonly restoresPercent: number } | null = null;
+  for (const win of poolWindowsForForecast(pool, provider, windowKind, family)) {
+    const first = win.resets.find((reset) => reset.at > nowMs && reset.member.refillPercent > 0);
+    if (!first || (earliest !== null && first.at >= earliest.at)) continue;
+    const totalWeight = win.members.reduce((sum, member) => sum + member.weight, 0);
+    const weightedRefill = win.resets.reduce(
+      (sum, reset) =>
+        reset.at > nowMs && reset.member.refillPercent > 0 && reset.at - first.at <= 1_000
+          ? sum + reset.member.refillPercent * reset.member.weight
+          : sum,
+      0,
+    );
+    earliest = {
+      at: first.at,
+      restoresPercent: totalWeight > 0 ? Math.round(weightedRefill / totalWeight) : 0,
+    };
+  }
+  return earliest;
+}
+
 export function extractLiveForecastAccounts(
   pool: LimitPool | undefined,
   provider: QuotaForecastProvider,
