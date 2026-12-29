@@ -1,10 +1,23 @@
-from RattleGenerated.Prelude use Bool, not, ◌&&◌
+from RattleGenerated.Prelude use Bool, cond, false, not, true, ◌&&◌
+from Rattle.steer.types use
+    Answer, Declined, Failed, Next, Over, Paused, Retry, RunEndReturns, Running, Silent, Taken, Took, Turn, Wait,
+    WorkerReturns
+
+abbrev pub settle : Bool → Answer → Turn → Bool → Next
+settle false _ _ _ = Taken
+settle true Took _ _ = Taken
+settle true Silent Running _ = Wait
+settle true Silent Paused _ = Wait
+settle true Silent Over late = cond late RunEndReturns Wait
+settle true Declined Running _ = WorkerReturns
+settle true Declined Paused _ = WorkerReturns
+settle true Declined Over _ = RunEndReturns
+settle true Failed Running _ = Retry
+settle true Failed Paused _ = WorkerReturns
+settle true Failed Over _ = RunEndReturns
 
 abbrev pub awaits_receipt : Bool → Bool
 awaits_receipt reports = reports
 
 abbrev pub run_end_returns : Bool → Bool → Bool
 run_end_returns mailed unread = not mailed && unread
-
-abbrev pub worker_returns : Bool → Bool → Bool
-worker_returns mailed reports = not mailed && not reports

@@ -1,61 +1,224 @@
--- What the rules mean for a message that was given to a turn, after any receipts.
+-- What the rules mean for one message that was given to a turn, whatever happens to it there.
 from RattleGenerated.Prelude use
-    Bool, List, ThisTarget, [], cond, false, not, true, ℕ, ◌&&◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+    Bool, List, ThisTarget, [], cond, false, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.steer.specs use awaits_receipt, run_end_returns, worker_returns
+from Rattle.steer.specs use awaits_receipt, run_end_returns, settle
+from Rattle.steer.types use
+    Answer, Declined, Failed, Next, Over, Paused, Retry, RunEndReturns, Running, Silent, Taken, Took, Turn, Wait,
+    WorkerReturns
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
--- What the agent says about the message: it holds the message, read it, or dropped it.
-pub data Receipt : Type 0 where
-  held : Receipt
-  was_read : Receipt
-  dropped : Receipt
+pub data Event : Type 0 where
+  -- The agent says that it read the message.
+  receipt : Event
+  -- The worker looks at the answer, at the turn, and whether it is late.
+  look : Answer → Turn → Bool → Event
 
-abbrev pub read_in : List Receipt → Bool
-read_in [] = false
-read_in (held ∷ rest) = read_in rest
-read_in (was_read ∷ _) = true
-read_in (dropped ∷ rest) = read_in rest
+pub data Place : Type 0 where
+  -- The worker waits for an answer, or tries again.
+  flying : Place
+  -- The message stays with its run, taken or not.
+  with_run : Place
+  -- The worker sent it again.
+  sent_again : Place
 
--- A message stays unread until a receipt says that it was read.
-abbrev pub unread_after : Bool → List Receipt → Bool
-unread_after unread [] = unread
-unread_after unread (held ∷ rest) = unread_after unread rest
-unread_after _ (was_read ∷ rest) = unread_after false rest
-unread_after unread (dropped ∷ rest) = unread_after unread rest
+pub record Message : Type 0 where
+  pub place : Place
+  -- What the server believes.
+  pub unread : Bool
+  -- What is true. Without receipts, an agent reads a message when it takes it.
+  pub read : Bool
 
-only-read : (unread : Bool) (receipts : List Receipt) → unread_after unread receipts ≡ (unread && not (read_in receipts))
-only-read unread [] = grind
-only-read unread (held ∷ rest) = only-read unread rest
-only-read unread (was_read ∷ rest) = grind (only-read false rest)
-only-read unread (dropped ∷ rest) = only-read unread rest
+abbrev pub given : Message
+given = record { place = flying; unread = true; read = false }
+
+abbrev pub took : Bool → Answer → Bool
+took reports Took = not reports
+took _ Declined = false
+took _ Failed = false
+took _ Silent = false
+
+abbrev pub settled : Bool → Message → Bool → Next → Message
+settled _ m _ Wait = m
+settled _ m _ Retry = m
+settled reports m now Taken =
+  record { place = with_run; unread = m.unread && awaits_receipt reports; read = cond m.read true now }
+settled _ m _ WorkerReturns = record { place = sent_again; unread = m.unread; read = m.read }
+settled _ m _ RunEndReturns = record { place = with_run; unread = m.unread; read = m.read }
+
+abbrev pub looked : Bool → Message → Place → Answer → Turn → Bool → Message
+looked reports m flying a t late = settled reports m (took reports a) (settle m.unread a t late)
+looked _ m with_run _ _ _ = m
+looked _ m sent_again _ _ _ = m
+
+abbrev pub received : Message → Place → Message
+received m flying = record { place = m.place; unread = false; read = true }
+received m with_run = record { place = m.place; unread = false; read = true }
+received m sent_again = m
+
+abbrev pub step : Bool → Message → Event → Message
+step _ m receipt = received m m.place
+step reports m (look a t late) = looked reports m m.place a t late
+
+abbrev pub after : Bool → Message → List Event → Message
+after _ m [] = m
+after reports m (e ∷ events) = after reports (step reports m e) events
 
 abbrev pub one_if : Bool → ℕ
 one_if b = cond b 1 0
 
--- How many places send the message again. The mailbox does so for a delegated result,
--- unless a Stop cancels it on purpose, which is outside this count.
-abbrev pub returned : Bool → Bool → List Receipt → ℕ
-returned mailed reports receipts =
-  one_if mailed
-    + one_if (run_end_returns mailed (unread_after (awaits_receipt reports) receipts))
-    + one_if (worker_returns mailed reports)
+-- How many places send the message again once the run is over. The mailbox does so for a delegated
+-- result, unless a Stop cancels it on purpose, which is outside this count.
+abbrev pub returned : Bool → Message → Place → ℕ
+returned mailed m flying = one_if (mailed && m.unread) + one_if (run_end_returns mailed m.unread)
+returned mailed m with_run = one_if (mailed && m.unread) + one_if (run_end_returns mailed m.unread)
+returned _ _ sent_again = 1
 
--- 1. The message never comes back twice, whatever the agent says.
-pub at_most_once : (mailed reports : Bool) (receipts : List Receipt) → returned mailed reports receipts ≤ 1
-at_most_once mailed reports receipts = grind (only-read (awaits_receipt reports) receipts)
+-- What the server believes is true, and the worker sends nothing again that was read.
+abbrev Again : Place → Bool → Type 0
+Again sent_again unread = unread ≡ true
+Again _ _ = ⊤
 
--- 2. A message that the agent did not read is not lost.
-pub not_lost : (mailed reports : Bool) (receipts : List Receipt) → read_in receipts ≡ false
-    → returned mailed reports receipts ≡ 1
-not_lost mailed reports receipts unread = grind (only-read (awaits_receipt reports) receipts, unread)
+abbrev Sound : Message → Type 0
+Sound m = (m.unread ≡ not m.read) × Again m.place m.unread
 
--- 3. A message that the agent read does not come back, if a session that sends receipts says that it
--- does. The mailbox learns of its results in its own way.
-pub read_stays_read : (reports : Bool) (receipts : List Receipt)
-    → (reports ≡ false → read_in receipts ≡ false)
-    → read_in receipts ≡ true
-    → returned false reports receipts ≡ 0
-read_stays_read reports receipts honest read = grind (only-read (awaits_receipt reports) receipts, honest, read)
+sound_settled : (reports : Bool) (m : Message) (unread : Bool) (a : Answer) (t : Turn) (late : Bool)
+    → m.unread ≡ unread
+    → Sound m
+    → Sound (settled reports m (took reports a) (settle unread a t late))
+sound_settled reports m false a t late is (known, _) = (grind, tt)
+sound_settled reports m true Took t late is (known, _) = (grind, tt)
+sound_settled _ _ true Silent Running _ _ sound = sound
+sound_settled _ _ true Silent Paused _ _ sound = sound
+sound_settled _ _ true Silent Over false _ sound = sound
+sound_settled _ _ true Silent Over true _ (known, _) = (known, tt)
+sound_settled _ _ true Declined Running _ is (known, _) = (known, is)
+sound_settled _ _ true Declined Paused _ is (known, _) = (known, is)
+sound_settled _ _ true Declined Over _ _ (known, _) = (known, tt)
+sound_settled _ _ true Failed Running _ _ sound = sound
+sound_settled _ _ true Failed Paused _ is (known, _) = (known, is)
+sound_settled _ _ true Failed Over _ _ (known, _) = (known, tt)
+
+sound_looked : (reports : Bool) (m : Message) (place : Place) (a : Answer) (t : Turn) (late : Bool) → Sound m
+    → Sound (looked reports m place a t late)
+sound_looked reports m flying a t late sound = sound_settled reports m m.unread a t late refl sound
+sound_looked _ _ with_run _ _ _ sound = sound
+sound_looked _ _ sent_again _ _ _ sound = sound
+
+sound_received : (m : Message) (place : Place) → m.place ≡ place → Sound m → Sound (received m place)
+sound_received m flying at _ = (refl, subst (λ p. Again p false) (sym at) tt)
+sound_received m with_run at _ = (refl, subst (λ p. Again p false) (sym at) tt)
+sound_received _ sent_again _ sound = sound
+
+sound_after : (reports : Bool) (m : Message) (events : List Event) → Sound m → Sound (after reports m events)
+sound_after _ _ [] sound = sound
+sound_after reports m (receipt ∷ events) sound =
+  sound_after reports (received m m.place) events (sound_received m m.place refl sound)
+sound_after reports m (look a t late ∷ events) sound =
+  sound_after reports (looked reports m m.place a t late) events (sound_looked reports m m.place a t late sound)
+
+counted : (mailed : Bool) (m : Message) (place : Place) → m.unread ≡ not m.read → Again place m.unread
+    → returned mailed m place ≡ one_if (not m.read)
+counted false m flying known _ = grind
+counted true m flying known _ = grind
+counted false m with_run known _ = grind
+counted true m with_run known _ = grind
+counted _ m sent_again known again = grind
+
+-- 1. A message that the agent did not read comes back exactly once, and one that it read never
+-- does, whatever the turn and the agent say, and when.
+pub returned_once : (mailed reports : Bool) (events : List Event)
+    → let m = after reports given events in returned mailed m m.place ≡ one_if (not m.read)
+returned_once mailed reports events =
+  let m = after reports given events in
+  let (known, again) = sound_after reports given events (refl, tt) in
+  counted mailed m m.place known again
+
+-- 2. No message flies for ever. Once the worker saw that the turn has been over for long enough, the
+-- message has landed, whatever the turn answered, and nothing makes it fly again.
+abbrev pub Landed : Place → Type 0
+Landed flying = ⊥
+Landed with_run = ⊤
+Landed sent_again = ⊤
+
+landed_settled : (reports : Bool) (m : Message) (unread : Bool) (a : Answer)
+    → Landed (settled reports m (took reports a) (settle unread a Over true)).place
+landed_settled _ _ false _ = tt
+landed_settled _ _ true Took = tt
+landed_settled _ _ true Declined = tt
+landed_settled _ _ true Failed = tt
+landed_settled _ _ true Silent = tt
+
+landed_looked : (reports : Bool) (m : Message) (place : Place) (a : Answer) → m.place ≡ place
+    → Landed (looked reports m place a Over true).place
+landed_looked reports m flying a _ = landed_settled reports m m.unread a
+landed_looked _ _ with_run _ at = subst Landed (sym at) tt
+landed_looked _ _ sent_again _ at = subst Landed (sym at) tt
+
+stays_looked : (reports : Bool) (m : Message) (place : Place) (a : Answer) (t : Turn) (late : Bool) → m.place ≡ place → Landed m.place
+    → Landed (looked reports m place a t late).place
+stays_looked _ _ flying _ _ _ at landed = absurd (subst Landed at landed)
+stays_looked _ _ with_run _ _ _ _ landed = landed
+stays_looked _ _ sent_again _ _ _ _ landed = landed
+
+stays_received : (m : Message) (place : Place) → Landed m.place → Landed (received m place).place
+stays_received _ flying landed = landed
+stays_received _ with_run landed = landed
+stays_received _ sent_again landed = landed
+
+stays : (reports : Bool) (m : Message) (events : List Event) → Landed m.place → Landed (after reports m events).place
+stays _ _ [] landed = landed
+stays reports m (receipt ∷ events) landed = stays reports (received m m.place) events (stays_received m m.place landed)
+stays reports m (look a t late ∷ events) landed =
+  stays reports (looked reports m m.place a t late) events (stays_looked reports m m.place a t late refl landed)
+
+pub lands : (reports : Bool) (m : Message) (before after_it : List Event) (a : Answer)
+    → Landed (after reports m (before ++ look a Over true ∷ after_it)).place
+lands reports m [] after_it a =
+  stays reports (looked reports m m.place a Over true) after_it (landed_looked reports m m.place a refl)
+lands reports m (receipt ∷ before) after_it a = lands reports (received m m.place) before after_it a
+lands reports m (look b t late ∷ before) after_it a = lands reports (looked reports m m.place b t late) before after_it a
+
+-- 3. Nor does the end of the turn have to come first: every answer but a failure lands the message,
+-- and so does a failure once the agent finished.
+pub answer_lands : (reports : Bool) (m : Message) (a : Answer) (t : Turn) (late : Bool) → a ≢ Silent
+    → a ≢ Failed ⊎ t ≢ Running
+    → Landed (looked reports m m.place a t late).place
+answer_lands reports m a t late = lands_at m.place a t refl
+  where
+    lands_from : (unread : Bool) (a : Answer) (t : Turn) → a ≢ Silent → a ≢ Failed ⊎ t ≢ Running
+        → Landed (settled reports m (took reports a) (settle unread a t late)).place
+    lands_from false _ _ _ _ = tt
+    lands_from true Took _ _ _ = tt
+    lands_from true Silent _ heard _ = absurd (heard refl)
+    lands_from true Declined Running _ _ = tt
+    lands_from true Declined Paused _ _ = tt
+    lands_from true Declined Over _ _ = tt
+    lands_from true Failed Running _ (inl other) = absurd (other refl)
+    lands_from true Failed Running _ (inr other) = absurd (other refl)
+    lands_from true Failed Paused _ _ = tt
+    lands_from true Failed Over _ _ = tt
+    lands_at : (place : Place) (a : Answer) (t : Turn) → m.place ≡ place → a ≢ Silent → a ≢ Failed ⊎ t ≢ Running
+        → Landed (looked reports m place a t late).place
+    lands_at flying a t _ heard fails = lands_from m.unread a t heard fails
+    lands_at with_run _ _ at _ _ = subst Landed (sym at) tt
+    lands_at sent_again _ _ at _ _ = subst Landed (sym at) tt
+
+-- 4. The worker does not give up early: an unread message stays with a silent turn for as long as
+-- that turn can still answer, so the turn never takes a message that was already sent again.
+pub waits : (reports : Bool) (m : Message) (t : Turn) (late : Bool) → m.unread ≡ true → t ≢ Over ⊎ late ≡ false
+    → looked reports m flying Silent t late ≡ m
+waits reports m t late unread can_answer =
+  subst (λ u. settled reports m false (settle u Silent t late) ≡ m) (sym unread) (stays_silent t late can_answer)
+  where
+    stays_silent : (t : Turn) (late : Bool) → t ≢ Over ⊎ late ≡ false
+        → settled reports m false (settle true Silent t late) ≡ m
+    stays_silent Running _ _ = refl
+    stays_silent Paused _ _ = refl
+    stays_silent Over false _ = refl
+    stays_silent Over true (inl other) = absurd (other refl)
+    stays_silent Over true (inr other) = grind

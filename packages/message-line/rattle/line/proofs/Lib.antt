@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, false, ◌++◌, ◌∷◌, ◌≡�
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Facts
+pub mod Progress
 pub mod Steps
 pub mod Story
 
@@ -24,7 +25,7 @@ from Rattle.line.crate.needs use
     take_out-returns-clause-found-goal
 from Rattle.line.crate.proofs.Facts use absent, back_in_place, cut_at, ends_with, flight_free, moved_to
 from Rattle.line.crate.proofs.Steps use
-    has_ended, moved_now, promoted, removed_now, sent_later, sent_now, started_now, steered, was_accepted, was_refused,
+    has_ended, in_flight, moved_now, none_in_flight, promoted, removed_now, sent_later, sent_now, started_now, steered, was_accepted, was_refused,
     were_read
 from Rattle.line.specs use At, CannotMove, Cut, Moved, Rules, has
 from Rattle.line.types use
@@ -164,6 +165,21 @@ read-returns known =
 pub ended-returns {𝓁} : ended-returns-goal {𝓁}
 ended-returns known =
   let line = known.args.line.old in
-  let free = flight_free line.flight (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
   subst (Rules line Ended Done) (sym known.end-line)
-    (has_ended line free known.put_before.ensures.emptied known.put_before.ensures.all)
+    (elim known.after-match-flight.branch [
+      inl way ↦
+        has_ended line known.put_before.ensures.emptied way.line-flight-is
+          (grind only (
+            known.put_before.ensures.all,
+            way.line-now-is,
+            way.insert.ensures.value,
+            in_flight line way.in-Some.is
+          ))
+    | inr way ↦
+        has_ended line known.put_before.ensures.emptied (way.line-flight-is ∙ way.in-None.is)
+          (grind only (
+            known.put_before.ensures.all,
+            way.line-now-is,
+            none_in_flight line way.in-None.is
+          ))
+    ])

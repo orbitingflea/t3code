@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//line",
         "//next",
+        "//steer",
         "@rattle//library/std",
     ],
 )

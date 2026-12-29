@@ -144,10 +144,17 @@ were_read l t {got} {handed} split last =
       ap (λ h. h ++ flying l.flight ++ l.now) split ∙ ap (λ h. h ++ l.now) (append_assoc got handed (flying l.flight))
       ∙ append_assoc got (handed ++ flying l.flight) l.now
 
-pub has_ended : (l : Line) {handed now : List ℕ} → l.flight ≡ None → handed ≡ [] → now ≡ l.handed ++ l.now
-    → Rules l Ended Done (record l { handed = handed; now = now })
-has_ended l {handed} {now} free none all =
-  (([], refl, with_now l same), (free, λ i. record l { handed = none i; now = all i }))
+pub in_flight : (l : Line) {t : ℕ} → l.flight ≡ Some t → l.handed ++ t ∷ l.now ≡ ahead l ++ l.now
+in_flight l {t} flies =
+  sym (append_assoc l.handed [ t ] l.now) ∙ ap (λ f. (l.handed ++ flying f) ++ l.now) (sym flies)
+
+pub none_in_flight : (l : Line) → l.flight ≡ None → l.handed ++ l.now ≡ ahead l ++ l.now
+none_in_flight l free = ap (λ h. h ++ l.now) (sym (append-nil l.handed) ∙ ap (λ f. l.handed ++ flying f) (sym free))
+
+pub has_ended : (l : Line) {handed now : List ℕ} {flight : Option ℕ} → handed ≡ [] → flight ≡ None → now ≡ ahead l ++ l.now
+    → Rules l Ended Done (record l { handed = handed; flight = flight; now = now })
+has_ended l {handed} {now} {flight} none free all =
+  (([], refl, with_now l same), λ i. record l { handed = none i; flight = free i; now = all i })
   where
-    same : handed ++ flying l.flight ++ now ≡ ahead l ++ l.now
-    same = ap (λ h. h ++ now) (none_ahead l handed free none) ∙ all ∙ sym (all_wait l free)
+    same : handed ++ flying flight ++ now ≡ ahead l ++ l.now
+    same = ap (λ f. handed ++ flying f ++ now) free ∙ ap (λ h. h ++ now) (append-nil handed ∙ none) ∙ all

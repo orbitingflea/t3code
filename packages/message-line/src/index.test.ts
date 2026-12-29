@@ -7,8 +7,10 @@ import {
   type LineReply,
   nextTurnMessages,
   runEndReturns,
+  settleSteer,
+  type SteerAnswer,
+  type SteeredTurn,
   step,
-  workerReturns,
 } from "./index.ts";
 
 type Place = "handed" | "flight" | "now" | "later";
@@ -41,7 +43,7 @@ function expected(line: Line, event: LineEvent): { line: Line; reply: LineReply 
   const put = (from: Row, place: Place) =>
     rows.map((row): Row => (row === from ? [row[0], place] : row));
   const back = (from: ReadonlyArray<Row>) =>
-    from.map(([id, place]): Row => [id, place === "handed" ? "now" : place]);
+    from.map(([id, place]): Row => [id, place === "later" ? place : "now"]);
   const [head] = rows;
   const flying = line.flight !== null;
   switch (event.type) {
@@ -59,7 +61,7 @@ function expected(line: Line, event: LineEvent): { line: Line; reply: LineReply 
       if (flying || head === undefined) return same("wait");
       return change(back(rows.slice(1)), { type: "started", id: head[0] });
     case "ended":
-      return flying ? same("ignored") : change(back(rows));
+      return change(back(rows));
   }
   const index = rows.findIndex((row) => row[0] === event.id);
   const row = rows[index];
@@ -163,21 +165,34 @@ it("moves the selected messages and every other whole message that needs its own
 });
 
 it("lets one place send an unread message again", () => {
+  for (const reports of [false, true]) expect(awaitsReceipt(reports)).toBe(reports);
   for (const delegatedResult of [false, true]) {
-    for (const reports of [false, true]) {
-      const unread = awaitsReceipt(reports);
-      expect({
-        unread,
-        mailbox: delegatedResult,
-        runEnd: runEndReturns({ delegatedResult, unread }),
-        worker: workerReturns({ delegatedResult, reports }),
-      }).toEqual({
-        unread: reports,
-        mailbox: delegatedResult,
-        runEnd: !delegatedResult && reports,
-        worker: !delegatedResult && !reports,
-      });
-      expect(runEndReturns({ delegatedResult, unread: false })).toBe(false);
+    for (const unread of [false, true]) {
+      expect(runEndReturns({ delegatedResult, unread })).toBe(unread && !delegatedResult);
     }
   }
+});
+
+it("settles a message for every answer of a running, paused or ended turn", () => {
+  const settled = (answer: SteerAnswer, turn: SteeredTurn, late = false) =>
+    settleSteer({ unread: true, answer, turn, late });
+  const turns = ["running", "paused", "over"] as const;
+  expect(turns.map((turn) => settled("took", turn))).toEqual(["taken", "taken", "taken"]);
+  expect(turns.map((turn) => settled("declined", turn))).toEqual([
+    "worker-returns",
+    "worker-returns",
+    "run-end-returns",
+  ]);
+  expect(turns.map((turn) => settled("failed", turn))).toEqual([
+    "retry",
+    "worker-returns",
+    "run-end-returns",
+  ]);
+  expect(turns.map((turn) => settled("silent", turn))).toEqual(["wait", "wait", "wait"]);
+  expect(turns.map((turn) => settled("silent", turn, true))).toEqual([
+    "wait",
+    "wait",
+    "run-end-returns",
+  ]);
+  expect(settleSteer({ unread: false, answer: "silent", turn: "over", late: true })).toBe("taken");
 });

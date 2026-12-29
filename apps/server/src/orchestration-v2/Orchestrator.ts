@@ -220,7 +220,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
-import { awaitsReceipt, nextTurnMessages, workerReturns } from "@t3tools/message-line";
+import { nextTurnMessages } from "@t3tools/message-line";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
@@ -3361,10 +3361,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
   ) {
     const { steer, line } = yield* threadLine(projection);
-    const next = nextInLine(line.live, "start");
-    if (steer !== undefined && next.type === "wait") {
+    if (steer !== undefined && line.live.flight === steer.messageId) {
       yield* advanceAfterSteer(projection.thread.id, steer.effectId);
+      return undefined;
     }
+    // No run is active here, and whoever answered for its last steer has settled.
+    const next = nextInLine(applyToLine(line.live, { type: "ended" }), "start");
     return next.type === "started"
       ? projection.runs.find((run) => run.status === "queued" && run.userMessageId === next.id)
       : undefined;
@@ -8750,9 +8752,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           createdAt: now,
           updatedAt: now,
         };
-        const awaitingReceipt =
-          messageInput.providerTurnId !== null &&
-          awaitsReceipt(session.reportsSteerAcceptance === true);
+        // Unread until the provider takes it or reports it read.
+        const unread = messageInput.providerTurnId !== null;
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -8771,10 +8772,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nativeItemRef: null,
           parentItemId: null,
           ordinal: messageInput.ordinal ?? (yield* nextTurnItemOrdinal(input.projection)),
-          status: awaitingReceipt ? "pending" : "completed",
+          status: unread ? "pending" : "completed",
           title: null,
           startedAt: now,
-          completedAt: awaitingReceipt ? null : now,
+          completedAt: unread ? null : now,
           updatedAt: now,
           type: "user_message",
           messageId: input.messageId,
@@ -8913,12 +8914,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
-            ...(workerReturns({
-              delegatedResult: input.delegatedCompletion !== undefined,
-              reports: session.reportsSteerAcceptance === true,
-            })
-              ? { withoutReceipt: true as const }
-              : {}),
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,

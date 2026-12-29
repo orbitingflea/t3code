@@ -2919,7 +2919,11 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
       const turn = yield* beginTurn(thread, fake);
-      yield* turn.steer("/compact keep the tests");
+      const messageId = yield* turn.steer("/compact keep the tests");
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "completed",
+      });
       const compact = yield* fake.takeRequest("compact");
       assert.equal(compact["customInstructions"], "keep the tests");
       assert.isUndefined(compact["streamingBehavior"]);

@@ -4268,6 +4268,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         },
         canResumeAfterRestart: true,
         idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
+        reportsSteerAcceptance: true,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
@@ -4613,6 +4614,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                   });
+                  yield* emitSteerStatus(turn, steerInput.message.messageId, "completed");
                 } else if (payload !== null) {
                   // Only this process holds the prompt until the compaction ends.
                   if (nativeCompacting)

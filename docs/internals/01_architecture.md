@@ -86,9 +86,10 @@ wait and so block everything behind it; they never change what a message is. Del
 message "because it can go in already" is how a split spoken message once arrived without its start.
 
 The rules live in [`packages/message-line`](../../packages/message-line/src/index.ts): written in
-Rattle, proved there against a plain queue (linearizable, in order, nothing lost or sent twice), and
-compiled to WebAssembly. To change a rule, change its contract and proof with it, run
-`scripts/rattle/prove.sh packages/message-line`, then `packages/message-line/scripts/build.sh`.
+Rattle, proved there against a plain queue (linearizable, in order, nothing lost or sent twice, and
+nothing stuck once the turn is over), and compiled to WebAssembly. To change a rule, change its
+contract and proof with it, run `scripts/rattle/prove.sh packages/message-line`, then
+`packages/message-line/scripts/build.sh`.
 Never add a second way to queue, steer, promote, reorder or retry beside it:
 [`MessageLine.ts`](../../apps/server/src/orchestration-v2/MessageLine.ts) reads the line from the
 thread's runs, applies one step, and writes the places back in the same commit.
@@ -102,13 +103,18 @@ The proof assumes these facts from outside our code:
 - The Rattle to WebAssembly translator and the JavaScript engine are right.
 
 These are our own duties, which the proof does not cover: reading and writing the line faithfully,
-handling one command at a time per thread, and committing the new line together with its effects.
+handling one command at a time per thread, committing the new line together with its effects, and
+telling the line that a turn ended. That last duty is what keeps a thread alive: a message that was
+given to a turn blocks everything behind it, and a turn can end without ever answering for it.
 
-A turn can stop before the agent read a message that was given to it. Exactly one place then sends
-the message again, and [`rattle/steer`](../../packages/message-line/rattle/steer/src/lib.rt) proves
-it: the mailbox for a delegated completion, which leaves the line once a turn accepts it; the end of
-the run for a session that sends steer receipts; and the effect worker for every other session, where
-a message counts as read once the agent takes it.
+A message that was given to a turn is unread until the provider takes it, or reports it read if the
+session sends steer receipts.
+[`rattle/steer`](../../packages/message-line/rattle/steer/src/lib.rt) decides what becomes of it for
+every answer, silence included, and proves that the decision always comes once the turn is over and
+that exactly one place then sends an unread message again: the mailbox for a delegated completion,
+the end of the run, or the effect worker. A provider has a few seconds after the end of a turn to
+answer; then its silence counts as "not read". Never wait for a provider's answer without this
+limit, and never mark a message read when it is only on its way.
 
 ## Transcript order
 

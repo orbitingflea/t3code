@@ -187,7 +187,6 @@ export function nextTurnMessages(
 interface SteerRules {
   readonly awaits_receipt: (reports: number) => number;
   readonly run_end_returns: (mailed: number, unread: number) => number;
-  readonly worker_returns: (mailed: number, reports: number) => number;
 }
 
 let steerRules: SteerRules | undefined;
@@ -213,9 +212,34 @@ export const runEndReturns = (message: {
 }): boolean =>
   steer().run_end_returns(Number(message.delegatedResult), Number(message.unread)) !== 0;
 
-/** Whether the worker sends a message again when the turn stopped before the agent answered. */
-export const workerReturns = (message: {
-  readonly delegatedResult: boolean;
-  readonly reports: boolean;
-}): boolean =>
-  steer().worker_returns(Number(message.delegatedResult), Number(message.reports)) !== 0;
+/** What a turn said about a message that it was given. */
+export type SteerAnswer = "took" | "declined" | "failed" | "silent";
+
+/** A paused turn finished, and its run goes on for work in the background. */
+export type SteeredTurn = "running" | "paused" | "over";
+
+const SETTLEMENTS = ["wait", "retry", "taken", "worker-returns", "run-end-returns"] as const;
+export type SteerSettlement = (typeof SETTLEMENTS)[number];
+
+/**
+ * What becomes of a message that was given to a turn. `late` is whether the turn has been over for
+ * longer than an answer takes.
+ */
+export function settleSteer(message: {
+  readonly unread: boolean;
+  readonly answer: SteerAnswer;
+  readonly turn: SteeredTurn;
+  readonly late: boolean;
+}): SteerSettlement {
+  const words = [
+    "settle",
+    Number(message.unread),
+    message.answer,
+    message.turn,
+    Number(message.late),
+  ];
+  const answer = run(`${words.join(" ")}\n`).trimEnd();
+  const settlement = SETTLEMENTS.find((word) => word === answer);
+  if (settlement === undefined) throw new Error(`The message line answered with ${answer}`);
+  return settlement;
+}

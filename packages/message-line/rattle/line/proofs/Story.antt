@@ -155,7 +155,7 @@ abbrev Ahead : ℕ → ℕ → List ℕ → Type 0
 Ahead _ _ [] = ⊥
 Ahead x y (t ∷ rest) = (t ≡ x) ⊎ ((t ≢ y) × Ahead x y rest)
 
-abbrev whole : Queue → List ℕ
+abbrev pub whole : Queue → List ℕ
 whole q = q.now ++ q.later
 
 ahead-append : {x y : ℕ} (a b : List ℕ) → Ahead x y a → Ahead x y (a ++ b)
