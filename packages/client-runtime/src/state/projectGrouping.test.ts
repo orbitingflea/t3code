@@ -507,6 +507,10 @@ describe("buildProjectGroups", () => {
       environmentId: localId,
       isScratch: true,
     });
+    const remoteScratch = makeProject("remote-scratch", "/srv/scratch", {
+      environmentId: remoteId,
+      isScratch: true,
+    });
 
     // Skips read-only or providerless default machines in favor of writable fallbacks.
     expect(
@@ -639,7 +643,8 @@ describe("buildProjectGroups", () => {
       }),
     ).toEqual([]);
 
-    // A rejected default machine that is also in fallbacks does not outrank a ready machine.
+    // A rejected default machine that is also in fallbacks does not outrank a ready machine,
+    // whether it has no providers or disables providers only on its scratch project.
     expect(
       resolveScratchEnvironmentCandidates({
         environments: [
@@ -661,6 +666,41 @@ describe("buildProjectGroups", () => {
         fallbackPolicy: "any",
       }),
     ).toEqual([remoteId]);
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: {
+              scratchWorkspaceRoot: "/srv/scratch",
+              providers: [readyProvider],
+              settings: {
+                providerInstances: {},
+                projectSettingsOverrides: {
+                  [remoteScratch.id]: {
+                    providerInstances: {
+                      [readyProvider.instanceId]: { enabled: false },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: remoteId,
+        fallbackEnvironmentIds: [remoteId],
+        projects: [remoteScratch],
+        fallbackPolicy: "any",
+      }),
+    ).toEqual([localId]);
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

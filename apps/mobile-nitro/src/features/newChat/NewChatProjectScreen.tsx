@@ -193,7 +193,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const scratchCandidates = selectNitroScratchCandidates(scratchSnapshot, {
     explicitEnvironmentId: props.draft.explicitEnvironmentId ?? null,
     fallbackEnvironmentIds: [environmentId],
-    fallbackPolicy: "none",
+    fallbackPolicy: "any",
   });
   const scratchReady = scratchCandidates.length > 0;
   const scratchOffered = scratchReady || context.scratchOffered;
