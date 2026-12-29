@@ -64,20 +64,36 @@ describe("async attachment references", () => {
   });
 
   it("counts existing queued-message attachments toward the attachment limit", () => {
+    const store = useComposerDraftStore.getState();
     const target = DraftId.make("queued-edit-limit");
-    const addition = beginAttachmentAddition();
-    onTestFinished(() => endAttachmentAddition(addition));
+    store.setPrompt(target, "queued edit");
+    const blockedAddition = beginAttachmentAddition();
+    onTestFinished(() => endAttachmentAddition(blockedAddition));
     expect(
       attachStoredVoiceRecording({
         target,
         wav: encodeSpeechWav(Float32Array.of(0.5)),
-        addition,
+        addition: blockedAddition,
         fileStagingLimit: 1024,
         pendingImports: new Map(),
         existingAttachmentCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
       }),
     ).toBe(false);
-    expect(useComposerDraftStore.getState().getComposerDraft(target)?.files ?? []).toEqual([]);
+    expect(store.getComposerDraft(target)?.files ?? []).toEqual([]);
+
+    const allowedAddition = beginAttachmentAddition();
+    onTestFinished(() => endAttachmentAddition(allowedAddition));
+    expect(
+      attachStoredVoiceRecording({
+        target,
+        wav: encodeSpeechWav(Float32Array.of(0.5)),
+        addition: allowedAddition,
+        fileStagingLimit: 1024,
+        pendingImports: new Map(),
+        existingAttachmentCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1,
+      }),
+    ).toBe(true);
+    expect(store.getComposerDraft(target)?.files).toHaveLength(1);
   });
 
   it("keeps a deferred image in its original draft after a thread switch", async () => {
