@@ -313,6 +313,57 @@ export const layer: Layer.Layer<
         itemId: IdAllocator.derive.userTurnItem({ messageId: input.messageId }),
       });
 
+    const awaitSteerRead = Effect.fn("ProviderTurnControlService.awaitSteerRead")(function* (
+      input: SteerInput,
+    ) {
+      const itemId = IdAllocator.derive.userTurnItem({ messageId: input.messageId });
+      const afterSequence = yield* eventSink.latestSequence({ threadId: input.threadId });
+      if ((yield* steeredItem(input))?.status === "completed") return;
+      const found = yield* quiescence.waiting(
+        eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "turn-item.updated" &&
+              event.payload.id === itemId &&
+              event.payload.status === "completed",
+          ),
+          Stream.runHead,
+        ),
+      );
+      if (Option.isNone(found)) return yield* Effect.never;
+    });
+
+    const awaitSteerReadOrOver = Effect.fn("ProviderTurnControlService.awaitSteerReadOrOver")(
+      function* (input: SteerInput) {
+        const itemId = IdAllocator.derive.userTurnItem({ messageId: input.messageId });
+        const check = Effect.gen(function* () {
+          if ((yield* steeredItem(input))?.status === "completed") return "read" as const;
+          const context = yield* projections.getProviderControlContext(input.threadId, input);
+          return steeredTurn(context) === "over" ? ("over" as const) : ("waiting" as const);
+        });
+        const afterSequence = yield* eventSink.latestSequence({ threadId: input.threadId });
+        const initial = yield* check;
+        if (initial !== "waiting") return initial;
+        const reached = yield* quiescence.waiting(
+          eventSink.stream({ threadId: input.threadId, afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" ||
+                event.type === "run-attempt.updated" ||
+                event.type === "run.updated" ||
+                (event.type === "turn-item.updated" &&
+                  event.payload.id === itemId &&
+                  event.payload.status === "completed"),
+            ),
+            Stream.mapEffect(() => check),
+            Stream.filter((state): state is "read" | "over" => state !== "waiting"),
+            Stream.runHead,
+          ),
+        );
+        return Option.getOrElse(reached, () => "over" as const);
+      },
+    );
+
     const settleAnswer = Effect.fn("ProviderTurnControlService.settleAnswer")(function* (
       input: SteerInput,
       answer: SteerAnswer,
@@ -635,8 +686,12 @@ export const layer: Layer.Layer<
       ),
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
+          const item = yield* steeredItem(input);
+          if (item?.status === "cancelled" || item?.status === "interrupted") {
+            return "run-end-returns";
+          }
+          if (item?.status === "completed") return "taken";
           const context = yield* projections.getProviderControlContext(input.threadId, input);
-          if ((yield* steeredItem(input))?.status === "cancelled") return "run-end-returns";
           const notification = context.message?.notification;
           if (
             notification?.source.kind === "delegated_task" &&
@@ -683,22 +738,29 @@ export const layer: Layer.Layer<
             }
             return yield* Result.isFailure(answer) ? Effect.fail(answer.failure) : Effect.never;
           });
-          // An agent can end its turn and never answer, and every later message waits for this one.
-          const unanswered = awaitSettled(
-            input.threadId,
-            input,
-            (context) => steeredTurn(context) === "over",
-          ).pipe(
-            Effect.andThen(Effect.sleep(STEER_ANSWER_GRACE)),
-            Effect.andThen(settleAnswer(input, "silent", true)),
-            Effect.repeat({ until: isSteerOutcome }),
-            Effect.tap(() =>
-              Effect.logWarning("orchestration-v2.steer-unanswered", {
-                threadId: input.threadId,
-                messageId: input.messageId,
-                providerTurnId: input.providerTurnId,
-              }),
+          // An agent can confirm reading before answering, or end its turn and never answer, and
+          // every later message waits for this one.
+          const unanswered = awaitSteerReadOrOver(input).pipe(
+            Effect.flatMap((reached) =>
+              reached === "read"
+                ? settleAnswer(input, "silent")
+                : Effect.raceFirst(
+                    awaitSteerRead(input).pipe(Effect.andThen(settleAnswer(input, "silent"))),
+                    Effect.sleep(STEER_ANSWER_GRACE).pipe(
+                      Effect.andThen(settleAnswer(input, "silent", true)),
+                      Effect.tap((settlement) =>
+                        isSteerOutcome(settlement)
+                          ? Effect.logWarning("orchestration-v2.steer-unanswered", {
+                              threadId: input.threadId,
+                              messageId: input.messageId,
+                              providerTurnId: input.providerTurnId,
+                            })
+                          : Effect.void,
+                      ),
+                    ),
+                  ),
             ),
+            Effect.repeat({ until: isSteerOutcome }),
           );
           return yield* Effect.raceFirst(answered, unanswered);
         },
