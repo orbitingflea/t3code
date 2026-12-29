@@ -67,7 +67,16 @@ type EarlierVoiceItemsResolution =
   | { readonly _tag: "cancelled" };
 
 interface VoiceMessage {
+  readonly runId?: RunId | null | undefined;
   readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly voiceTranscripts?: VoiceMessageTranscripts | undefined;
+}
+
+interface VoiceTranscriptTarget {
+  readonly id: MessageId;
+  readonly runId?: RunId | null | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly voiceTranscripts?: VoiceMessageTranscripts | undefined;
@@ -109,6 +118,63 @@ function precedingVoiceMessageIds(
 ): ReadonlyArray<MessageId> {
   return extractLiveVoiceContext(message.context)?.precedingMessageIds ?? [];
 }
+
+const isSameUtterancePart = (
+  utteranceId: string | undefined,
+  candidate: OrchestrationV2ConversationMessage,
+): boolean => {
+  if (utteranceId === undefined || candidate.role !== "user") return false;
+  const voice = extractLiveVoiceContext(candidate.context);
+  return voice !== null && voice.utteranceId === utteranceId;
+};
+
+const loadValidPrecedingVoiceMessages = Effect.fn(
+  "VoiceTurnDelivery.loadValidPrecedingVoiceMessages",
+)(function* (
+  projectionStore: Pick<ProjectionStore.ProjectionStoreV2["Service"], "getThreadRecords">,
+  threadId: ThreadId,
+  messages: ReadonlyArray<Pick<VoiceTranscriptTarget, "context">>,
+) {
+  const utteranceIdsByPartId = new Map<MessageId, Set<string>>();
+  for (const message of messages) {
+    const utteranceId = extractLiveVoiceContext(message.context)?.utteranceId;
+    if (utteranceId === undefined) continue;
+    for (const partId of precedingVoiceMessageIds(message)) {
+      const ids = utteranceIdsByPartId.get(partId) ?? new Set<string>();
+      ids.add(utteranceId);
+      utteranceIdsByPartId.set(partId, ids);
+    }
+  }
+  if (utteranceIdsByPartId.size === 0) return [];
+  const { messages: parts } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+    messageIds: [...utteranceIdsByPartId.keys()],
+  });
+  return parts.filter((part) => {
+    const expected = utteranceIdsByPartId.get(part.id);
+    if (expected === undefined) return false;
+    for (const utteranceId of expected) {
+      if (isSameUtterancePart(utteranceId, part)) return true;
+    }
+    return false;
+  });
+});
+
+const filterActiveTranscriptTargets = Effect.fn("VoiceTurnDelivery.filterActiveTranscriptTargets")(
+  function* <T extends Pick<VoiceTranscriptTarget, "id" | "runId">>(
+    projectionStore: Pick<ProjectionStore.ProjectionStoreV2["Service"], "getThreadRecords">,
+    threadId: ThreadId,
+    targets: ReadonlyArray<T>,
+  ) {
+    const runIds = [
+      ...new Set(targets.flatMap((target) => (target.runId != null ? [target.runId] : []))),
+    ];
+    if (runIds.length === 0) return targets;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+    const cancelledRunIds = new Set(runs.filter(cancelledBeforeStart).map((run) => run.id));
+    if (cancelledRunIds.size === 0) return targets;
+    return targets.filter((target) => target.runId == null || !cancelledRunIds.has(target.runId));
+  },
+);
 
 const needsVoiceTranscripts = (message: Pick<VoiceMessage, "attachments" | "context">): boolean =>
   hasChatVoiceAttachments(message.attachments) || precedingVoiceMessageIds(message).length > 0;
@@ -180,11 +246,8 @@ export const loadContinuationVoiceMessages = Effect.fn(
   const withEarlierParts = Effect.fnUntraced(function* (
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   ) {
-    const partIds = messages.flatMap(precedingVoiceMessageIds);
-    if (partIds.length === 0) return messages;
-    const { messages: parts } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: partIds,
-    });
+    const parts = yield* loadValidPrecedingVoiceMessages(projectionStore, threadId, messages);
+    if (parts.length === 0) return messages;
     return Array.from(
       new Map([...parts, ...messages].map((message) => [message.id, message])).values(),
     );
@@ -283,11 +346,7 @@ const readUtteranceMessages = Effect.fn("VoiceTurnDelivery.readUtteranceMessages
   if (own === undefined) return null;
   const utteranceId = extractLiveVoiceContext(own.context)?.utteranceId;
   const precedingMessages = precedingMessageIds.map((id) =>
-    messages.find((message) => {
-      if (message.id !== id || message.role !== "user") return false;
-      const voice = extractLiveVoiceContext(message.context);
-      return voice !== null && voice.utteranceId === utteranceId;
-    }),
+    messages.find((message) => message.id === id && isSameUtterancePart(utteranceId, message)),
   );
   return { own, precedingMessages };
 });
@@ -444,6 +503,38 @@ const ensureStoredVoiceTranscripts = (input: VoiceTranscriptWait, messageId: Mes
     }),
   );
 
+const ensureVoiceMessageTranscripts = Effect.fn("VoiceTurnDelivery.ensureVoiceMessageTranscripts")(
+  function* (input: VoiceTranscriptWait, messages: ReadonlyArray<VoiceTranscriptTarget>) {
+    const preceding = yield* loadValidPrecedingVoiceMessages(
+      input.projectionStore,
+      input.threadId,
+      messages,
+    );
+    const candidates = Array.from(
+      new Map([...preceding, ...messages].map((message) => [message.id, message])).values(),
+    ).filter(hasMissingVoiceTranscripts);
+    if (candidates.length === 0) return;
+    const active = yield* filterActiveTranscriptTargets(
+      input.projectionStore,
+      input.threadId,
+      candidates,
+    );
+    if (active.length === 0) return;
+    yield* Effect.forEach(active, (target) => ensureStoredVoiceTranscripts(input, target.id), {
+      discard: true,
+    });
+  },
+  (effect, input) =>
+    effect.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to initialize missing voice transcripts", {
+          threadId: input.threadId,
+          cause,
+        }),
+      ),
+    ),
+);
+
 /** Fails only the attempts that the wait gave up, so a retry in the meantime goes on. */
 const failTimedOutVoiceTranscripts = (
   input: VoiceTranscriptWait,
@@ -555,9 +646,7 @@ const transcribeVoiceMessage = Effect.fn("VoiceTurnDelivery.transcribeVoiceMessa
   Message extends VoiceMessage,
 >(input: VoiceTranscriptWait, messageId: MessageId, message: Message) {
   if (!needsVoiceTranscripts(message)) return { _tag: "ready" as const, message };
-  if (hasMissingVoiceTranscripts(message)) {
-    yield* ensureStoredVoiceTranscripts(input, messageId);
-  }
+  yield* ensureVoiceMessageTranscripts(input, [{ ...message, id: messageId }]);
   const settled = yield* awaitVoiceTranscripts(input, messageId, message);
   if (settled._tag !== "completed") return settled;
   const voiceTranscripts = settled.voiceTranscripts ?? {};
@@ -630,9 +719,7 @@ export const prepareEarlierVoiceItemsForDelivery = Effect.fn(
   }
   const refreshedTextByItemId = new Map<OrchestrationV2TurnItem["id"], string>();
   for (const item of voiceItems) {
-    if (hasMissingVoiceTranscripts(item)) {
-      yield* ensureStoredVoiceTranscripts(input, item.messageId);
-    }
+    yield* ensureVoiceMessageTranscripts(input, [{ ...item, id: item.messageId }]);
     const settled = yield* awaitVoiceTranscripts(input, item.messageId, item);
     if (settled._tag === "cancelled") {
       return { _tag: "cancelled" };
@@ -742,10 +829,22 @@ export const prepareVoiceMessageForStart = Effect.fn(
   ].filter(needsVoiceTranscripts);
   const { resumedAt } = input;
   if (resumedAt !== undefined) {
+    const preceding = yield* loadValidPrecedingVoiceMessages(
+      input.projectionStore,
+      input.threadId,
+      messages,
+    );
+    const targets = yield* filterActiveTranscriptTargets(
+      input.projectionStore,
+      input.threadId,
+      Array.from(
+        new Map([...preceding, ...messages].map((message) => [message.id, message])).values(),
+      ),
+    );
     yield* Effect.forEach(
-      new Set(messages.flatMap((message) => [...precedingVoiceMessageIds(message), message.id])),
-      (messageId) =>
-        updateStoredTranscripts(input, messageId, "resume", (snapshot, now) =>
+      targets,
+      (target) =>
+        updateStoredTranscripts(input, target.id, "resume", (snapshot, now) =>
           resumeVoiceTranscripts({
             attachments: snapshot.attachments,
             voiceTranscripts: snapshot.voiceTranscripts,
@@ -756,16 +855,7 @@ export const prepareVoiceMessageForStart = Effect.fn(
       { discard: true },
     );
   } else {
-    const missingIds = new Set(
-      messages.filter(hasMissingVoiceTranscripts).map((message) => message.id),
-    );
-    if (missingIds.size > 0) {
-      yield* Effect.forEach(
-        missingIds,
-        (messageId) => ensureStoredVoiceTranscripts(input, messageId),
-        { discard: true },
-      );
-    }
+    yield* ensureVoiceMessageTranscripts(input, messages);
   }
   const settlements = yield* Effect.forEach(messages, (message) =>
     settleVoiceTranscripts(input, message.id, message).pipe(
