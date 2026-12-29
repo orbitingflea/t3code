@@ -20,7 +20,9 @@ import { ToggleRow } from "../../features/settings/controls.tsx";
 import { useScreenSize } from "../../features/thread/embedWidth.ts";
 import { useProviderColors } from "../../features/usage/usageColors.ts";
 import {
+  AccountChip,
   CARD_SLOT_LAYOUT,
+  CreditCount,
   PoolWindowRow,
   selectPresentations,
   type UsageLimitBlock,
@@ -154,6 +156,7 @@ function ProviderLimitsCard(props: {
   if (!panel.view && !panel.waitingForHistory) return defaultNode;
 
   const color = providerColors[providerId === "agy" ? "antigravity" : providerId];
+  const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
   const chartWidth = Math.floor(
     width - insets.left - insets.right - 2 * (LIST_PADDING + CARD_PADDING),
   );
@@ -168,15 +171,25 @@ function ProviderLimitsCard(props: {
     <Card>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <ProviderIcon driver={pool.driver} size={20} />
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
-          {panel.label}
-        </Text>
-        {!expanded && panel.families.length > 1 && panel.familyLabel ? (
-          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
-            {panel.familyLabel}
-          </Text>
-        ) : null}
-        <View layout={{ flex: 1 }} />
+        <View layout={{ flex: 1, gap: 2 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+              {panel.label}
+            </Text>
+            {!expanded && panel.families.length > 1 && panel.familyLabel ? (
+              <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+                {panel.familyLabel}
+              </Text>
+            ) : null}
+          </View>
+          {single?.displayName && single.displayName !== panel.label ? (
+            <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+              {single.displayName}
+            </Text>
+          ) : null}
+        </View>
+        {single?.email ? <AccountChip email={single.email} /> : null}
+        {single ? <CreditCount account={single} /> : null}
         <DetailsToggle expanded={expanded} onToggle={() => setExpanded((current) => !current)} />
       </View>
 
@@ -481,7 +494,21 @@ export function useMergedUsageLimitBlocks(props: {
     [now],
   );
   const extraBlocks = useMemo<readonly UsageLimitBlock[]>(() => {
-    if (!enabled || budgets.budgets.length === 0) return [];
+    if (!enabled) return [];
+    if (budgets.loading && budgets.budgets.length === 0) {
+      return [
+        {
+          key: "limits:budget:loading",
+          signature: "budget:loading",
+          node: (
+            <Card>
+              <Placeholder height={236} />
+            </Card>
+          ),
+        },
+      ];
+    }
+    if (budgets.budgets.length === 0) return [];
     const duplicateLabels = new Set(
       budgets.budgets
         .map((entry) => entry.budget.label)
@@ -495,7 +522,7 @@ export function useMergedUsageLimitBlocks(props: {
         node: <BudgetLimitsCard entry={entry} duplicateLabel={duplicateLabel} now={now} />,
       };
     });
-  }, [budgets.budgets, enabled, now]);
+  }, [budgets.budgets, budgets.loading, enabled, now]);
 
   return useUsageLimitBlocks({
     enabled,
@@ -504,7 +531,6 @@ export function useMergedUsageLimitBlocks(props: {
     selectedEnvironmentIds,
     renderPool,
     extraBlocks,
-    hasExtraContent: budgets.budgets.length > 0,
   });
 }
 

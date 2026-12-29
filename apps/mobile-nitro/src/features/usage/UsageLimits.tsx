@@ -120,7 +120,7 @@ export function accountName(account: LimitAccount, resolve: MessageResolver): st
   );
 }
 
-function AccountChip(props: { readonly email: string }) {
+export function AccountChip(props: { readonly email: string }) {
   const hue = accountHue(props.email);
   return (
     <View
@@ -175,7 +175,7 @@ function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: 
   );
 }
 
-function CreditCount(props: { readonly account: LimitAccount }) {
+export function CreditCount(props: { readonly account: LimitAccount }) {
   const theme = useTheme();
   const credits = props.account.limits.resetCredits?.availableCount ?? 0;
   if (!credits) return null;
@@ -627,17 +627,8 @@ export function useUsageLimitBlocks(props: {
     readonly defaultNode: ReactNode;
   }) => ReactNode;
   readonly extraBlocks?: readonly UsageLimitBlock[];
-  readonly hasExtraContent?: boolean;
 }): readonly UsageLimitBlock[] {
-  const {
-    enabled,
-    now,
-    failedLabels,
-    selectedEnvironmentIds,
-    renderPool,
-    extraBlocks,
-    hasExtraContent = false,
-  } = props;
+  const { enabled, now, failedLabels, selectedEnvironmentIds, renderPool, extraBlocks } = props;
   const theme = useTheme();
   const m = useMessages();
   const presentations = useAtomValue(
@@ -662,8 +653,7 @@ export function useUsageLimitBlocks(props: {
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 &&
-      extra.length === 0 &&
-      !hasExtraContent
+      extra.length === 0
     ) {
       const emptyText =
         selected.size === 0
@@ -732,7 +722,6 @@ export function useUsageLimitBlocks(props: {
     environmentIds,
     renderPool,
     extraBlocks,
-    hasExtraContent,
   ]);
 }
 
