@@ -4,6 +4,7 @@ import { msg } from "gt-i18n";
 import { useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "../../state/preferences.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { useLiveVoiceSession } from "../voice/liveVoiceSession.ts";
 import { saveVoiceCallPreferences, useReplySpeechOptions } from "../voice/replySpeechOptions.ts";
 import { ToggleRow } from "./controls.tsx";
 
@@ -12,7 +13,15 @@ export function VoiceCallSection() {
   const m = useMessages();
   const { voiceCallPauseMicWhileSpeaking } = useAtomValue(preferencesAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
-  const options = useReplySpeechOptions();
+  const liveVoice = useLiveVoiceSession();
+  const callEnvironmentId =
+    liveVoice.mode === "spoken" &&
+    liveVoice.phase !== "idle" &&
+    liveVoice.phase !== "error" &&
+    !liveVoice.hangingUp
+      ? liveVoice.target?.environmentId
+      : undefined;
+  const options = useReplySpeechOptions(callEnvironmentId);
 
   return (
     <GroupedSection title={m(msg("Voice call"))}>

@@ -114,7 +114,7 @@ export function useReplySpeechOptions(
   const engine = activeSpokenCallEngine(effective);
   const voicesAtom = replyVoicesAtom({
     provider: engine.provider === "system" ? null : engine.provider,
-    environmentId: callEnvironmentId ?? null,
+    environmentId: callEnvironmentId ?? effective.environmentId ?? null,
   });
   const voiceCatalog = useAtomValue(voicesAtom);
   const catalog = AsyncResult.getOrElse(voiceCatalog, () => null);

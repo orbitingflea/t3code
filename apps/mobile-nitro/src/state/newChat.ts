@@ -767,15 +767,46 @@ export async function startNewChat(input: {
   return { failure: null, queued: outcome.queued };
 }
 
+const NEW_CHAT_PICKER_ROUTE_NAMES = new Set([
+  "NewChatBranch",
+  "NewChatEnvironment",
+  "NewChatProject",
+  "NewChatRepositories",
+]);
+
+/**
+ * When New Chat pickers sit above `routeKey`, returns their count and topmost key so a background
+ * send can pop them before replacing or leaving New Chat.
+ */
+export function newChatPickerPopTarget(
+  routes: ReadonlyArray<{ readonly key: string; readonly name: string }>,
+  routeKey: string,
+): { readonly count: number; readonly topKey: string } | null {
+  const index = routes.findIndex((entry) => entry.key === routeKey);
+  if (index < 0) return null;
+  const above = routes.slice(index + 1);
+  const top = above.at(-1);
+  if (top === undefined || !above.every((entry) => NEW_CHAT_PICKER_ROUTE_NAMES.has(entry.name))) {
+    return null;
+  }
+  return { count: above.length, topKey: top.key };
+}
+
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
-export function resetNewChat(sent: NewChatDraft): void {
+export function resetNewChat(
+  sent: NewChatDraft,
+  options?: { readonly reuseProject?: boolean },
+): void {
   forgetNewChatTarget(`${sent.environmentId}:${sent.threadId}`);
   // The outbox already holds the chat; a kill before the delayed save would bring the draft back.
   void flushComposerDrafts();
-  // A draft opened since is the user's next thread; only the one sent is replaced.
-  if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
+  // A draft opened since or moved to another machine is the user's next thread; only the one sent is replaced.
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current?.threadId !== sent.threadId || current.environmentId !== sent.environmentId) return;
   appAtomRegistry.set(
     newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
+    options?.reuseProject !== false && readPreferences().useLastProjectForNewThreads
+      ? freshDraft(sent)
+      : freshDraft(),
   );
 }
