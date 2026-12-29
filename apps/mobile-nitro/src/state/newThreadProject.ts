@@ -190,13 +190,13 @@ export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
   const environmentId = seed.environmentId ?? appAtomRegistry.get(newChatEnvironmentAtom);
   const scratchRoot =
     environmentId === null ? undefined : configs.get(environmentId)?.scratchWorkspaceRoot;
+  const seededProject = projects.find(
+    (entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId,
+  );
   const project =
-    projects.find(
-      (entry) =>
-        entry.environmentId === seed.environmentId &&
-        entry.id === seed.projectId &&
-        isPickableProjectMember(entry),
-    ) ??
+    (seededProject !== undefined && isPickableProjectMember(seededProject)
+      ? seededProject
+      : undefined) ??
     newChatFallbackProject({
       environmentId,
       projects: projects.filter(
@@ -208,7 +208,11 @@ export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
       threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
       useLastProject: readPreferences().useLastProjectForNewThreads,
     });
-  if (project === null) return { ...seed, pendingScratchProject: null };
+  if (project === null) {
+    return seededProject !== undefined
+      ? { environmentId: seed.environmentId, projectId: null, pendingScratchProject: null }
+      : { ...seed, pendingScratchProject: null };
+  }
   const target = readNewThreadProject(project);
   const pendingScratchProject = needsDefaultScratchProject({
     resolved: target,
@@ -219,7 +223,5 @@ export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
   })
     ? target
     : null;
-  return target === project
-    ? { ...seed, pendingScratchProject }
-    : { environmentId: target.environmentId, projectId: target.id, pendingScratchProject };
+  return { environmentId: target.environmentId, projectId: target.id, pendingScratchProject };
 }

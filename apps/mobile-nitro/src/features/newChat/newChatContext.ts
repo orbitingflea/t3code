@@ -126,6 +126,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const hasDeferredContent =
     draft.contentEnvironmentId !== undefined &&
+    draft.contentEnvironmentId !== environmentId &&
     hasNewChatContent(draft.contentEnvironmentId, draft.threadId);
   const fallbackProject = hasDeferredContent
     ? null
