@@ -319,55 +319,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-        <ComposerBanner.Scroll key={activeQuestion.id}>
-          <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">
-            <div id={questionTextId}>
-              <ChatMarkdown
-                text={activeQuestion.question}
-                cwd={cwd}
-                threadRef={threadRef}
-                // Fork: agent text, so a question's "1~2" keeps its tilde.
-                assistantReply
-                lineBreaks
-                className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
-              />
-            </div>
-            {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
-            <div
-              ref={optionsRef}
-              role="group"
-              aria-labelledby={questionTextId}
-              className="-ms-2 mt-1.5 sm:-ms-1.5"
-            >
-              {activeQuestion.options.map((option, index) => {
-                const optionValue = option.value ?? option.label;
-                const isOptimisticallySelected =
-                  optimisticSingleSelect?.questionId === activeQuestion.id &&
-                  optimisticSingleSelect.optionValue === optionValue;
-                const isSelected =
-                  isOptimisticallySelected || draftSelectedOptions?.[index] === true;
-                const className = cn(
-                  questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                  isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
-                  (disabled || isResponding) && "opacity-50 cursor-not-allowed",
-                  !disabled && !isResponding && "cursor-pointer",
-                );
-                // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
-                const content = (
-                  <>
-                    <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                      {activeQuestion.multiSelect ? (
-                        <CheckboxMark checked={isSelected} />
-                      ) : (
-                        <OptionRadio checked={isSelected} />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
-                        {option.label}
-=======
         <ComposerBanner.ScrollGroup key={activeQuestion.id}>
           {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
           <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
@@ -380,6 +331,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   text={activeQuestion.question}
                   cwd={cwd}
                   threadRef={threadRef}
+                  // Fork: agent text, so a question's "1~2" keeps its tilde.
+                  assistantReply
                   lineBreaks
                   className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
                 />
@@ -418,7 +371,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         ) : (
                           <OptionRadio checked={isSelected} />
                         )}
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
                       </span>
                       <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                         <span className="text-sm font-medium" dir={textDirection(option.label)}>

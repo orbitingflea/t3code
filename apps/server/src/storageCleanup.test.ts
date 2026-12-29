@@ -742,21 +742,6 @@ const withBigFiles = (onWalk: () => Effect.Effect<unknown> = () => Effect.void) 
       }),
     );
   });
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-const cleanupTestLayer = GitVcsDriver.layer.pipe(
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-=======
-const annexWorktree = Effect.fnUntraced(function* (
-  fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
-  worktree: string,
-) {
-  const adminDir = (yield* fixture.command(worktree, ["rev-parse", "--absolute-git-dir"])).stdout;
-  yield* fixture.fs.remove(`${worktree}/.git`);
-  yield* fixture.fs.symlink(adminDir.trim(), `${worktree}/.git`);
-});
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
 
 const runCleanupTest = <A, E>(
   effect: Effect.Effect<

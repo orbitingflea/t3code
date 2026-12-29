@@ -52,7 +52,6 @@ const layerServer = Layer.unwrap(
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
 export const runServer = Effect.gen(function* () {
   const fyiForwardCommand = yield* captureAndStripFyiForwardCommand;
   return yield* Layer.launch(
@@ -61,27 +60,19 @@ export const runServer = Effect.gen(function* () {
       Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
       Layer.provide(Layer.succeed(FyiForwardCommand, fyiForwardCommand)),
     ),
+  ).pipe(
+    // Its own message is empty; the system error under it has the address and the reason.
+    Effect.catchTags({
+      ServeError: (error) => {
+        const { address, code, errno, hostname, port } = error.cause as NodeJS.ErrnoException &
+          Partial<Record<"address" | "hostname" | "port", string | number>>;
+        const at = [address ?? hostname, port].filter((part) => part !== undefined).join(":");
+        const reason = errno ? ` on ${at}: ${NodeUtil.getSystemErrorMessage(errno)} (${code})` : "";
+        return new CliError.UserError({
+          cause: error,
+          userMessage: `Could not start the server${reason}. Choose another address with --port or --host.`,
+        });
+      },
+    }),
   );
 });
-=======
-export const runServer = Layer.launch(
-  layerServer.pipe(
-    // For the application's layers whose spawner requirement is not met by one of them.
-    Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(SpawnWorker.layerServer))),
-  ),
-).pipe(
-  // Its own message is empty; the system error under it has the address and the reason.
-  Effect.catchTags({
-    ServeError: (error) => {
-      const { address, code, errno, hostname, port } = error.cause as NodeJS.ErrnoException &
-        Partial<Record<"address" | "hostname" | "port", string | number>>;
-      const at = [address ?? hostname, port].filter((part) => part !== undefined).join(":");
-      const reason = errno ? ` on ${at}: ${NodeUtil.getSystemErrorMessage(errno)} (${code})` : "";
-      return new CliError.UserError({
-        cause: error,
-        userMessage: `Could not start the server${reason}. Choose another address with --port or --host.`,
-      });
-    },
-  }),
-);
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de

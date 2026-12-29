@@ -12871,7 +12871,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             next.delete(input.context.providerTurnId);
             return next;
           });
-          yield* ClaudeSteer.clearSteeredTurn(steeredTurns, input.context.providerTurnId);
         });
 
         const emitAssistantTextArtifacts = Effect.fnUntraced(function* (input: {
@@ -15801,12 +15800,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // it has not read yet.
             const steerUnread = context.pendingSteers.size > 0;
             absorbHeldResult(context);
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-            const isAbort = isClaudeActiveSteeringAbortResult(message);
-            if (ClaudeSteer.shouldHoldAbortedSteer(context, interrupted, wasSteered, isAbort)) {
-=======
             if (!interrupted && steerUnread && isClaudeActiveSteeringAbortResult(message)) {
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
               const cutOffReply = context.assistant.lastReply;
               context.assistant.lastReply = null;
               if (message.terminal_reason === "aborted_streaming") {
@@ -19272,19 +19266,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* fileSystem
                 .symlink(source.path, linkedSource)
                 .pipe(Effect.catch(() => fileSystem.link(source.path, linkedSource)));
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-              const { sessionId } = yield* queryRunner.forkSession({
-                sessionId: sourceNativeThreadId,
-                options: {
-                  upToMessageId: cutPoint,
-                  title: CLAUDE_COMPACTION_TITLE,
-                  readHead: false,
-                },
-                environment: { ...hostEnvironmentForReads, CLAUDE_CONFIG_DIR: home },
-                threadId,
-                providerSessionId: input.providerSessionId,
-              });
-=======
               const { sessionId } = yield* queryRunner
                 .forkSession({
                   sessionId: sourceNativeThreadId,
@@ -19293,13 +19274,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     title: CLAUDE_COMPACTION_TITLE,
                     readHead: false,
                   },
-                  environment: { ...adapterOptions.environment, CLAUDE_CONFIG_DIR: home },
+                  environment: { ...hostEnvironmentForReads, CLAUDE_CONFIG_DIR: home },
                   timeout: CLAUDE_BACKGROUND_COMPACTION_TIMEOUT,
                   threadId,
                   providerSessionId: input.providerSessionId,
                 })
                 .pipe(Effect.forkScoped, Effect.flatMap(Fiber.join), scopedInSession);
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
               const copyName = `${sessionId}.jsonl`;
               // Unlike a rename, a link never replaces a file that is already there.
               return yield* Effect.acquireRelease(

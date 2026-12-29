@@ -443,14 +443,9 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-      if (restoreFiles) {
-        yield* checkpoints.validateRestoreTargets(restoreTargets);
-=======
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {
         yield* checkpoints.validateRestore({ targets: restoreTargets });
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
       }
 
       // Rolled-back turns remain in audit history but no longer exist in the provider conversation.

@@ -24,11 +24,7 @@ import {
   packWindowsServerAsar,
   pruneOnnxBindings,
   StagePackageMutationOutsideStageError,
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-=======
   stageWindowsServerDist,
-  stageWslRuntimeArchive,
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
@@ -374,130 +370,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-=======
-  it("stages only the externals of both bundles in merged packages", () => {
-    assert.deepStrictEqual(
-      resolveMergedStageDependencies({
-        platform: "mac",
-        serverDependencies: {
-          "@cursor/sdk": "1.0.22",
-          "@anthropic-ai/claude-agent-sdk": "^0.3.170",
-          "@ff-labs/fff-node": "0.9.4",
-          "@opencode-ai/sdk": "^1.3.15",
-          "@pierre/diffs": "1.3.0",
-          "node-pty": "1.1.0",
-        },
-        desktopDependencies: {
-          "@napi-rs/keyring": "1.3.0",
-          "playwright-core": "1.60.0",
-        },
-        arch: "arm64",
-        fffNodeVersion: "0.9.4",
-      }),
-      {
-        "@cursor/sdk": "1.0.22",
-        "@ff-labs/fff-node": "0.9.4",
-        "node-pty": "1.1.0",
-        "@napi-rs/keyring": "1.3.0",
-        "playwright-core": "1.60.0",
-        "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
-      },
-    );
-
-    assert.deepStrictEqual(
-      resolveMergedStageDependencies({
-        platform: "linux",
-        serverDependencies: { "@ff-labs/fff-node": "0.9.4", "node-pty": "1.1.0", effect: "4.0.0" },
-        desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
-        arch: "x64",
-        fffNodeVersion: "0.9.4",
-      }),
-      {
-        "@ff-labs/fff-node": "0.9.4",
-        "node-pty": "1.1.0",
-        "@crowecawcaw/xa11y": "0.13.0",
-        "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
-      },
-    );
-  });
-
-  it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-helpers-" });
-        const nodeModules = path.join(root, "node_modules");
-        const destination = path.join(root, "resources/node_modules/@cursor");
-        const cursorDirectory = symlinksSupported
-          ? path.join(root, "store/@cursor")
-          : path.join(nodeModules, "@cursor");
-        yield* fs.makeDirectory(path.join(cursorDirectory, "sdk"), { recursive: true });
-        if (symlinksSupported) {
-          yield* fs.makeDirectory(path.join(nodeModules, "@cursor"), { recursive: true });
-          yield* fs.symlink(
-            path.join(cursorDirectory, "sdk"),
-            path.join(nodeModules, "@cursor/sdk"),
-          );
-        }
-        const helpers = [
-          "sdk-darwin-arm64/bin/rg",
-          "sdk-darwin-arm64/bin/cursorsandbox",
-          "sdk-darwin-arm64/vendor/tree-sitter/index.js",
-          "sdk-darwin-arm64/vendor/tree-sitter/binding.node",
-          "sdk-darwin-arm64/vendor/tree-sitter-bash/binding.node",
-          "sdk-darwin-arm64/package.json",
-          "sdk-win32-x64/bin/rg.exe",
-        ];
-        for (const helper of helpers) {
-          const source = path.join(cursorDirectory, helper);
-          yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-          yield* fs.writeFileString(source, "fixture helper", { mode: 0o755 });
-        }
-        yield* stageCursorSdkPlatformPackages(nodeModules, destination);
-        for (const helper of helpers) {
-          assert.equal(yield* fs.readFileString(path.join(destination, helper)), "fixture helper");
-          const packagedPath = `node_modules/@cursor/${helper}`;
-          assert.isTrue(
-            DESKTOP_FILE_EXCLUSIONS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob.slice(1)),
-            ),
-          );
-          assert.isTrue(
-            WINDOWS_SERVER_ASAR_IGNORE_GLOBS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob),
-            ),
-          );
-        }
-      }),
-    ),
-  );
-
-  it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
-    const excludes = (arch: "arm64" | "x64" | "universal", file: string) =>
-      resolveMacFileExclusions(arch).some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
-    const x64 = [
-      "node_modules/node-pty/prebuilds/darwin-x64/pty.node",
-      "node_modules/objc-js/prebuilds/darwin-x64/node.napi.node",
-    ];
-    const arm64 = [
-      "node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
-      "node_modules/objc-js/prebuilds/darwin-arm64/node.napi.armv8.node",
-    ];
-
-    for (const file of x64) {
-      assert.isTrue(excludes("arm64", file), file);
-      assert.isFalse(excludes("x64", file), file);
-      assert.isFalse(excludes("universal", file), file);
-    }
-    for (const file of arm64) {
-      assert.isTrue(excludes("x64", file), file);
-      assert.isFalse(excludes("arm64", file), file);
-      assert.isFalse(excludes("universal", file), file);
-    }
-  });
-
   it.effect("bundles the staged Windows dispatcher without changing its hard-linked source", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -547,8 +419,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
     ),
   );
-
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -5,11 +5,8 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-  type OrchestrationV2ThreadProjection,
-=======
   type OrchestrationV2Run,
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";

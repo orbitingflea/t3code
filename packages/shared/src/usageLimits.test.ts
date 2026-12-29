@@ -138,28 +138,6 @@ describe("new thread model fallback", () => {
     );
     expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
   });
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-  it("keeps an overage allowance usable and treats an unknown reset as exhausted", () => {
-    expect(
-      exhaustedUsageWindow(
-        provider({
-          usageLimits: {
-            checkedAt: limited.checkedAt,
-            windows: [{ ...window, usedPercent: 100, overageAllowed: true }],
-          },
-        }),
-        now,
-      ),
-    ).toBeUndefined();
-    expect(
-      exhaustedUsageWindow(
-        provider({
-          usageLimits: {
-            checkedAt: limited.checkedAt,
-            windows: [{ ...window, usedPercent: 100, resetsAt: undefined }],
-          },
-        }),
-=======
   it("keeps a full allowance usable when it can go over", () => {
     const windows = [{ ...window, usedPercent: 100, overageAllowed: true }];
     expect(
@@ -174,7 +152,6 @@ describe("new thread model fallback", () => {
     expect(
       exhaustedUsageWindow(
         provider({ usageLimits: { checkedAt: limited.checkedAt, windows: [exhausted] } }),
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
         now,
       ),
     ).toEqual(exhausted);

@@ -53,7 +53,10 @@ const withoutProfileHooks = ({
   outlivingSubagentsAtWork: _outlivingSubagentsAtWork,
   toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
   readSubagentTranscript: _readSubagentTranscript,
+  makeSubagentTranscriptBatch: _makeSubagentTranscriptBatch,
   hasPendingReply: _hasPendingReply,
+  backgroundTaskToolCallId: _backgroundTaskToolCallId,
+  readPromptBackgroundActivity: _readPromptBackgroundActivity,
   executedModel: _executedModel,
   foregroundIdleEarlyRelease: _foregroundIdleEarlyRelease,
   ...profileless
@@ -283,7 +286,7 @@ describe("AntigravityAdapter bound runtime state and session state", () => {
           runtime: wrappedRuntime,
         });
         assert.equal(transcript.entries.length, 1);
-        assert.isTrue(yield* wrappedFlavor.hasPendingReply!(sessionId, wrappedRuntime));
+        assert.isTrue(yield* wrappedFlavor.hasPendingReply!(sessionId, 0, wrappedRuntime));
         assert.equal(
           yield* wrappedFlavor.executedModel!(sessionId, wrappedRuntime),
           "gemini-bound-model",

@@ -1,10 +1,6 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
 import { findMatchingEnvironmentProject } from "@t3tools/client-runtime/state/new-thread-project";
-=======
-import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -173,7 +169,6 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   );
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
       const match = findMatchingEnvironmentProject(
         allProjects.filter((entry) => entry.environmentId === chosen),
         project,
@@ -216,26 +211,6 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         const contentEnvironmentId = props.draft.contentEnvironmentId ?? environmentId ?? undefined;
         updateNewChat({
           explicitEnvironmentId: chosen,
-=======
-      // An open project at the same folder of the repository on the other machine, else the same title.
-      const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
-      const match =
-        (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
-        onChosen.find((entry) => entry.title === project?.title);
-      // A base picked for a new worktree goes along; one the destination lacks falls back below.
-      const base =
-        match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
-          ? props.draft.baseBranch
-          : null;
-      updateNewChat({
-        environmentId: chosen,
-        projectId: match?.id ?? null,
-        baseBranch: base,
-        repositories: null,
-      });
-      if (match !== undefined && base !== null) {
-        void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
           environmentId: chosen,
           projectId: null,
           baseBranch: null,

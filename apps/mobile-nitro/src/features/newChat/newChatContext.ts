@@ -16,17 +16,12 @@ import { useMessages } from "../../i18n/messages.ts";
 import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
-import { newChatEnvironmentAtom, newChatFallbackProject } from "../../state/newThreadProject.ts";
-=======
 import {
   defaultWorkspaceModeAtom,
   type NewChatDraft,
   projectSettingsOf,
 } from "../../state/newChat.ts";
-import { newChatFallbackProject } from "../../state/newThreadProject.ts";
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
+import { newChatEnvironmentAtom, newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";

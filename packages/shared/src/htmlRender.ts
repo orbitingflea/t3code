@@ -684,11 +684,7 @@ export function readHtmlRenderSelection(data: unknown) {
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
   const { text, left, right, top, bottom, releaseX, releaseY } = params as Record<string, unknown>;
-=======
-  const { text, left, right, top, bottom } = params as Record<string, unknown>;
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   if (
     typeof text !== "string" ||
     text.length > 8001 ||
@@ -700,7 +696,6 @@ export function readHtmlRenderSelection(data: unknown) {
     !Number.isFinite(bottom)
   )
     return undefined;
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
   const parsedRight = typeof right === "number" && Number.isFinite(right) ? right : undefined;
   const release =
     typeof releaseX === "number" &&
@@ -719,17 +714,6 @@ export function readHtmlRenderSelection(data: unknown) {
         ...(release !== undefined ? { release } : {}),
       }
     : null;
-=======
-  if (!text.trim()) return null;
-  return {
-    text,
-    left,
-    // Older servers inject a script that does not report it.
-    right: typeof right === "number" && Number.isFinite(right) ? right : undefined,
-    top,
-    bottom,
-  };
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
 }
 
 /** Whether a selection message was sent because the page scrolled, not because it lost focus. */

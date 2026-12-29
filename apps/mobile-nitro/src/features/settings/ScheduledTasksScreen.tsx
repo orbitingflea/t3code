@@ -865,7 +865,6 @@ function ScheduledTaskEditor(props: {
       { environmentId: currentEnvId, input },
       { reportFailure: false },
     );
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
     if (result._tag === "Failure") {
       setScheduledTaskEditorSaving(sessionKey, false);
       alertFailure(m(msg("Could not save task")), result);
@@ -877,18 +876,6 @@ function ScheduledTaskEditor(props: {
       leavingRef.current = true;
       navigation.goBack();
     }
-=======
-    setSaving(false);
-    submissionPending.current = false;
-    if (result._tag === "Failure") {
-      alertFailure(m(msg("Could not save task")), result);
-      return;
-    }
-    if (navigation.isFocused()) navigation.goBack();
-    // A covered editor now edits the task it created, so saving again does not create another.
-    else if (task === null)
-      navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   };
 
   const scheduleOptions = [

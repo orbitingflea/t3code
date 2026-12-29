@@ -1127,7 +1127,7 @@ const stepToolCallId = safely((payload) =>
 export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
   "readAntigravityBackgroundTaskToolCallId",
 )(function* (input: {
-  readonly profileDirectory: string;
+  readonly profileDirectory: AntigravityProfile;
   readonly sessionId: string;
   readonly taskId: string;
 }) {
@@ -1393,7 +1393,7 @@ async function readManagedChildFile(
 
 type ChildMessage = Option.Option.Value<ReturnType<typeof decodeChildMessage>>;
 
-async function listInbox(profileRoot: string, conversationId: string) {
+async function listInbox(profileRoot: AntigravityStateLocation, conversationId: string) {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
   if (inbox === undefined) return undefined;
@@ -1530,13 +1530,7 @@ function parentInboxSummary(inboxPath: string, names: ReadonlyArray<string>): Pa
  * Latest report per child in the parent's inbox (an undated report counts as the latest), and
  * when agy last told the parent that it stopped all of its subagents.
  */
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
 async function readParentInbox(profileRoot: AntigravityStateLocation, rootSessionId: string) {
-  const reported = new Map<string | undefined, number>();
-  let stoppedAt: number | undefined;
-  await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
-=======
-async function readParentInbox(profileRoot: string, rootSessionId: string) {
   const inbox = await listInbox(profileRoot, rootSessionId);
   if (inbox === undefined) {
     return { reported: new Map<string | undefined, number>(), stoppedAt: undefined };
@@ -1545,7 +1539,6 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
   const { reported } = summary;
   const unread = inbox.names.filter((name) => !summary.names.has(name));
   await forEachMessageFile(inbox.path, unread, (message, name) => {
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
     // A child that ends its turn without send_message is reported by the runtime's
     // "has gone idle" notice, which names the child only in its metadata.
     const childId =
@@ -1960,16 +1953,6 @@ async function readUnreadWakingInboxMessage(
   return unreadable ? undefined : false;
 }
 
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-async function hasUnreadWakingInboxMessage(
-  profileRoot: AntigravityStateLocation,
-  sessionId: string,
-): Promise<boolean> {
-  return (await readUnreadWakingInboxMessage(profileRoot, sessionId)) === true;
-}
-
-=======
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
 async function readLastTranscriptLine(
   profileRoot: AntigravityStateLocation,
   sessionId: string,
@@ -2131,15 +2114,11 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
  * Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-  function* (input: { readonly profileDirectory: AntigravityProfile; readonly sessionId: string }) {
-=======
   function* (input: {
-    readonly profileDirectory: string;
+    readonly profileDirectory: AntigravityProfile;
     readonly sessionId: string;
     readonly promptSentAt?: number | undefined;
   }) {
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);

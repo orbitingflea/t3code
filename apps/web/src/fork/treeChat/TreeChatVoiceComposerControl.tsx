@@ -607,7 +607,7 @@ function TreeChatVoiceComposerFields({
         }
         patchTreeChatViewState(scopeKey, { rootDraft: text });
       },
-      attachStoredAudio: (wav, signal) =>
+      attachStoredAudio: (wav, _addition, signal) =>
         runPendingVoice(
           wav,
           signal,

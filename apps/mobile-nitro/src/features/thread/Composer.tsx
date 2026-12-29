@@ -155,7 +155,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -253,13 +257,8 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-  readonly tone?: "danger" | "neutral";
-  /** A native menu over the button, opened by a long press. */
-=======
-  readonly tone?: "danger" | "secondary";
+  readonly tone?: "danger" | "neutral" | "secondary";
   /** A native menu over the button, opened by a long press. It takes the taps: give it `onPress`. */
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   readonly menu?: React.ReactNode;
 }) {
   const theme = useTheme();
@@ -268,14 +267,12 @@ function RoundButton(props: {
       ? { background: theme.dangerBackground, icon: theme.danger }
       : props.tone === "neutral"
         ? { background: theme.composerActionNeutral, icon: theme.foreground }
-        : { background: theme.primary, icon: theme.primaryForeground };
+        : props.tone === "secondary"
+          ? { background: theme.secondaryFill, icon: theme.secondaryFillForeground }
+          : { background: theme.primary, icon: theme.primaryForeground };
   const busy = props.busy === true;
   const enabled = (props.enabled ?? true) && !busy;
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-=======
-  const danger = props.tone === "danger";
   const secondary = props.tone === "secondary";
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   const sendSize = props.large ? 42 : 30;
   const sendIconSize = props.large ? 19 : 15;
   const iconSize = props.large ? 20 : 18;
@@ -297,19 +294,8 @@ function RoundButton(props: {
             ...(secondary ? { borderWidth: 1 } : {}),
           }}
           style={{
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-            background: !enabled && !busy ? theme.composerActionNeutral : tone.background,
-=======
             ...(secondary ? { borderColor: theme.secondaryFillBorder } : {}),
-            background:
-              !enabled && !busy
-                ? theme.composerSendDisabled
-                : danger
-                  ? theme.dangerBackground
-                  : secondary
-                    ? theme.secondaryFill
-                    : theme.primary,
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
+            background: !enabled && !busy ? theme.composerActionNeutral : tone.background,
             cornerRadius: sendSize / 2,
           }}
         >
@@ -319,19 +305,7 @@ function RoundButton(props: {
             <Icon
               name={props.icon}
               size={sendIconSize}
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
               color={enabled ? tone.icon : theme.tertiary}
-=======
-              color={
-                !enabled
-                  ? theme.tertiary
-                  : danger
-                    ? theme.danger
-                    : secondary
-                      ? theme.secondaryFillForeground
-                      : theme.primaryForeground
-              }
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
             />
           )}
         </View>
@@ -419,6 +393,7 @@ function VoiceButton(props: {
   readonly large: boolean;
   readonly enabled: boolean;
   readonly busy?: boolean;
+  readonly tone?: "danger" | "neutral" | "secondary";
   readonly menu: {
     readonly items: ReadonlyArray<MenuItem>;
     readonly onSelect: (id: string) => void;
@@ -1104,40 +1079,31 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-  const audioModelSelection =
-    queuedEdit && !queuedEdit.followsThreadSelection
-      ? queuedEdit.modelSelection
-      : (picks.current?.selection ?? null);
-  const audioDriver =
-    audioModelSelection === null
-      ? undefined
-      : picks.config?.providers.find(
-          (provider) => provider.instanceId === audioModelSelection.instanceId,
-        )?.driver;
+  const summary = useModelSummary(picks.current, picks.selection);
   const audioSupport = resolveComposerAudioSupport({
     maxAudioBytes,
     providers: picks.config?.providers,
-    selection: audioModelSelection,
+    selection: picks.current?.selection ?? null,
     settings: picks.config?.settings,
     projectId: picks.projectId,
   });
-  const acceptsAudio = maxAudioBytes !== undefined && audioSupport === "supported";
+  const acceptsAudio =
+    dictationEnabled && maxAudioBytes !== undefined && audioSupport === "supported";
+  const threadModelSelection = useAtomValue(composerSettingsAtom(props.threadRef)).modelSelection;
+  const liveModelSelection =
+    queuedEdit !== null
+      ? (threadModelSelection ?? picks.stored ?? picks.current?.selection ?? null)
+      : (picks.current?.selection ?? null);
   const liveAudioSupport =
-    queuedEdit && !queuedEdit.followsThreadSelection
+    queuedEdit !== null
       ? resolveComposerAudioSupport({
           maxAudioBytes,
           providers: picks.config?.providers,
-          selection: picks.current?.selection ?? null,
+          selection: liveModelSelection,
           settings: picks.config?.settings,
           projectId: picks.projectId,
         })
       : audioSupport;
-=======
-  const summary = useModelSummary(picks.current, picks.selection);
-  const acceptsAudio =
-    dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
     disabled: !canEdit,
@@ -1156,11 +1122,7 @@ export const Composer = memo(function Composer(props: {
               key: draftKey,
               environmentId,
               path,
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-              driver: audioDriver,
-=======
               driver: picks.current?.driver,
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
               durationMillis,
               capabilities: picks.config?.environment.capabilities,
               selectableModels: picks.options,
@@ -1336,9 +1298,16 @@ export const Composer = memo(function Composer(props: {
     label: m(msg("Thread")),
     startThread,
   };
+  const liveModelUnavailable =
+    queuedEdit !== null
+      ? connected && isModelSelectionUnavailable(picks.config, liveModelSelection, picks.projectId)
+      : modelUnavailable;
   const liveHere = useLiveVoiceFollow(
     liveVoiceTarget,
-    liveAudioSupport === "supported" && !workspaceBlocked && !operateDenied && !modelUnavailable,
+    liveAudioSupport === "supported" &&
+      !workspaceBlocked &&
+      !operateDenied &&
+      !liveModelUnavailable,
   );
   const voiceButton = useComposerVoiceButton({
     target: liveVoiceTarget,
@@ -1988,13 +1957,8 @@ export const Composer = memo(function Composer(props: {
                 ? m(msg("Stop voice input"))
                 : m(msg("Start dictation"))
           }
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
           onPress={phase === "recording" ? dictation.stop : () => void dictation.start()}
-=======
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
-          filled={false}
           {...(phase === "recording" ? { tone: "secondary" as const } : {})}
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}

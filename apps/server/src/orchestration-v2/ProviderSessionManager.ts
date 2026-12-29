@@ -2265,11 +2265,7 @@ export const layerWithOptions = (
               }),
             ),
           ),
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
-          // Once removed from the live map, finish closing the scope and recording release before interrupting.
-=======
           // The session has left the live map, so nothing else would finish an interrupted release.
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
           Effect.uninterruptible,
         );
 

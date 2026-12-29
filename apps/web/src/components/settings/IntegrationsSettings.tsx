@@ -1709,14 +1709,10 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
       <SettingsSection id="browser-external" title={gt`Your browser`}>
         <ExternalBrowserSettings />
       </SettingsSection>
-      <SettingsSection id="browser" title={gt`Browsing`}>
-=======
       <SettingsSection {...subsection("browser")}>
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />

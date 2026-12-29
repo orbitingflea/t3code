@@ -744,6 +744,7 @@ describe("TaskboardPanel", () => {
 
         disposeObserver = observeAssistantCitationCommentSource({
           anchor: { source: source!, range: range!, viewport: viewport! },
+          anchorName: "--citation-taskboard-test",
           citation,
           onUnavailable,
         });

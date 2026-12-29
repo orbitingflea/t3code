@@ -22,11 +22,8 @@ import {
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
 import { isHiddenSilentUserMessage } from "@t3tools/contracts/fork/threadSendOptions";
-=======
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
->>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";

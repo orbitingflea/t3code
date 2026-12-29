@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { advertisedJsonSchema } from "../../mcp/advertisedJsonSchema.ts";
 import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
@@ -502,6 +503,7 @@ describe("fyiForwarder unit helpers", () => {
             get: () => Effect.succeedNone,
           }),
         ),
+        Layer.provide(Layer.mock(ServerEnvironment.ServerEnvironment)({})),
         Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
         Layer.provide(NodeCrypto.layerDigest),
       );
