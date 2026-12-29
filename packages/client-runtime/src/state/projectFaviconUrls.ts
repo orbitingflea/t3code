@@ -11,7 +11,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { ProjectFaviconTarget } from "../projectFaviconCache.ts";
-import { runWhenInUse } from "../rpc/screenUse.ts";
+import { awaitEnvironmentInUse } from "../rpc/screenUse.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -31,6 +31,8 @@ const IDLE_TIME_TO_LIVE = "60 minutes";
 /**
  * A project's icon URL in its environment: minted on each new session, renewed on an interval and
  * on `refresh`, resolved against the current HTTP origin. A failed mint keeps the URL shown.
+ * Clients download the image of each new URL, so a new session or the interval replaces a URL only
+ * while the environment is in use.
  */
 const makeProjectFaviconUrlChanges = (
   target: ProjectFaviconKey,
@@ -41,23 +43,36 @@ const makeProjectFaviconUrlChanges = (
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const minter = yield* AssetUrlMinter.AssetUrlMinter;
       const resource = projectFaviconResource(target.cwd, target.faviconPath);
-      const inUse = Effect.callback<void>((resume) => {
-        const cancel = runWhenInUse(() => resume(Effect.void), target.environmentId);
-        return Effect.sync(cancel);
-      });
-      const mint = Stream.fromEffect(Effect.option(minter.mint({ resource }))).pipe(
-        Stream.concat(
-          Stream.fromEffectDrain(Effect.andThen(Effect.sleep(REFRESH_INTERVAL), inUse)),
-        ),
-        Stream.forever,
-      );
+      const inUse = awaitEnvironmentInUse(target.environmentId);
+      let mintedRefresh: number | null = null;
+      const mint = (refresh: number) =>
+        Stream.fromEffectDrain(
+          Effect.suspend(() => (mintedRefresh === refresh ? inUse : Effect.void)),
+        ).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              minter.mint({ resource }).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    mintedRefresh = refresh;
+                  }),
+                ),
+                Effect.option,
+              ),
+            ),
+          ),
+          Stream.concat(
+            Stream.fromEffectDrain(Effect.andThen(Effect.sleep(REFRESH_INTERVAL), inUse)),
+          ),
+          Stream.forever,
+        );
       const minted = SubscriptionRef.changes(supervisor.session).pipe(
         Stream.map(Option.getOrNull),
         Stream.changes,
         Stream.switchMap((session) =>
           session === null
             ? Stream.empty
-            : SubscriptionRef.changes(refreshes).pipe(Stream.switchMap(() => mint)),
+            : SubscriptionRef.changes(refreshes).pipe(Stream.switchMap(mint)),
         ),
         Stream.filterMap(Option.match({ onNone: () => Result.failVoid, onSome: Result.succeed })),
       );

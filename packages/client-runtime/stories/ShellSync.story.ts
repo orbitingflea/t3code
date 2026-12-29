@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { registerScreenUse } from "../src/rpc/screenUse.ts";
 import * as EnvironmentShells from "../src/state/environmentShells.ts";
 import {
   v2Project,
@@ -376,6 +377,30 @@ describe("Spec: Environment Shell Synchronization", () => {
       Shell.releaseConfig(relay, { awaitPhase: "connected" }),
       Shell.push(relay, Shell.synced()),
       Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+    );
+  });
+
+  it.effect("loads rows over the socket alone while another environment is on screen", () => {
+    const relay = Shell.familyBox("env-unviewed");
+    return Story.make({
+      name: "shell-unviewed-no-http",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+    })(
+      Story.do("view another environment", () =>
+        Effect.gen(function* () {
+          registerScreenUse({ viewedEnvironmentId: () => "other-host" });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+          );
+        }),
+      ),
+      Shell.setClock(NOW),
+      Shell.open(relay, { transport: "relay", http: "snapshot" }),
+      Shell.acceptSub(relay, { without: ["afterSequence"] }),
+      Shell.push(relay, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(relay, { sequence: 1 }),
+      Shell.expectHttpQueries(relay, []),
     );
   });
 

@@ -42,6 +42,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import { isEnvironmentInUse } from "../rpc/screenUse.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
@@ -963,6 +964,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     prepared !== null &&
     prepared.target._tag !== "RelayConnectionTarget" &&
     descriptorShellIdentity(prepared.descriptor) !== null;
+  // A host that stops when idle counts a request as use, and sockets reconnect without the user.
+  // The socket sends the same rows, so HTTP is only for the environments the user can be waiting for.
+  const loadsOverHttp = (prepared: PreparedConnection | null) =>
+    !canPipelineDirectSocket(prepared) && isEnvironmentInUse(environmentId);
   const earlyLoad = yield* SynchronizedRef.make<EarlyShellLoad | null>(null);
   const useEarlyLoad = (prepared: PreparedConnection | null, claim?: RpcSession) =>
     SynchronizedRef.modifyEffect(
@@ -980,7 +985,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
         if (current !== null) yield* Fiber.interrupt(current.fiber);
         const identity = descriptorShellIdentity(prepared?.descriptor);
-        if (prepared === null || identity === null || canPipelineDirectSocket(prepared)) {
+        if (prepared === null || identity === null || !loadsOverHttp(prepared)) {
           return [null, null] as const;
         }
         // Items a closed session still has in flight must not land on the rows this loads.
@@ -1227,7 +1232,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           loaded?.kind !== "snapshot" &&
           Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
           canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
-        if (!resumingHeldRows && loaded === null && !canPipelineDirectSocket(currentPrepared)) {
+        if (!resumingHeldRows && loaded === null && loadsOverHttp(currentPrepared)) {
           const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
             Effect.flatMap(
               Option.match({

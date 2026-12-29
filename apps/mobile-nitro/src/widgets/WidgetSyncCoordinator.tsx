@@ -1,3 +1,4 @@
+import { isEnvironmentInUse } from "@t3tools/client-runtime/rpc";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -94,7 +95,8 @@ function installSubscriptionUsageRefresh(): () => void {
     stop = installGatedSubscriptionUsageRefresh({
       isAppActive: () => currentAppState() === "active",
       isCatalogReady: () => appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
-      getRefreshableEnvironments: () => appAtomRegistry.get(refreshableEnvironmentsAtom),
+      getRefreshableEnvironments: () =>
+        appAtomRegistry.get(refreshableEnvironmentsAtom).filter(isEnvironmentInUse),
       refreshEnvironment: (environmentId: EnvironmentId) =>
         runAtomCommand(
           appAtomRegistry,

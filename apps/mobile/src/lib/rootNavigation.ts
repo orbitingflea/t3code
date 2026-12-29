@@ -11,6 +11,7 @@ import {
   readNewTaskFlowState,
 } from "../features/threads/new-task-flow-state";
 import { appAtomRegistry } from "../state/atom-registry";
+import { isAppForeground, subscribeAppState } from "./appState";
 import { getComposerDraftSnapshot, newTaskComposerDraftsAtom } from "../state/use-composer-drafts";
 
 /**
@@ -84,7 +85,9 @@ registerScreenUse({
     lastViewedEnvironmentId = environmentId;
     return environmentId;
   },
+  isUserAway: () => !isAppForeground(),
 });
+subscribeAppState(screenUseChanged);
 
 /**
  * Ref callback for the container. Android activity replacement mounts the new

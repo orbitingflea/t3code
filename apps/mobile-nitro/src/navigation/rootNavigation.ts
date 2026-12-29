@@ -24,6 +24,7 @@ import {
   resolvePendingThreadPromptLink,
   takeThreadPromptLink,
 } from "../features/prompt-links/threadPromptLink.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { newChatTargetsAtom } from "../features/newChat/newChatContext.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
@@ -93,8 +94,12 @@ const viewedEnvironmentIdAtom = Atom.make((get): EnvironmentId | undefined => {
   return (defaultTargets.find((entry) => entry.connected) ?? defaultTargets[0])?.environmentId;
 }).pipe(Atom.keepAlive, Atom.withLabel("nitro:viewed-environment-id"));
 
-registerScreenUse({ viewedEnvironmentId: () => appAtomRegistry.get(viewedEnvironmentIdAtom) });
+registerScreenUse({
+  viewedEnvironmentId: () => appAtomRegistry.get(viewedEnvironmentIdAtom),
+  isUserAway: () => currentAppState() === "background",
+});
 appAtomRegistry.subscribe(viewedEnvironmentIdAtom, () => screenUseChanged());
+onAppStateChange(screenUseChanged);
 
 const selectedSplitDetailsAtom = Atom.make<
   Readonly<Partial<Record<keyof TabRoutes, SelectedSplitDetail>>>

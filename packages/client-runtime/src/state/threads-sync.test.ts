@@ -39,6 +39,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -57,8 +59,11 @@ import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
 } from "../platform/orchestrationCache.ts";
+import { registerScreenUse, screenUseChanged } from "../rpc/screenUse.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { startIdleThreadPageSaver } from "./idleThreadPages.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -2235,6 +2240,55 @@ describe("EnvironmentThreads", () => {
       );
       expect(advanced.history.latestLocalTurnOrdinal).toBe(22);
       expect(advanced.history.historyCursor).toBe("wm-cursor");
+    }),
+  );
+
+  it.effect("saves finished threads' pages only for the environment the user is looking at", () =>
+    Effect.gen(function* () {
+      let away = false;
+      let viewed = "other-host";
+      registerScreenUse({ viewedEnvironmentId: () => viewed, isUserAway: () => away });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+      );
+      const row = (id: string, status: "running" | "completed", completedAt: string | null) =>
+        ({
+          environmentId: TARGET.environmentId,
+          id: ThreadId.make(id),
+          settledOverride: null,
+          latestRun: { runId: `run-${id}`, status, completedAt },
+          runtime: { status: status === "running" ? "running" : "ready" },
+        }) as unknown as EnvironmentThreadShell;
+      const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([
+        row("first", "running", null),
+        row("second", "running", null),
+      ]).pipe(Atom.keepAlive);
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const saved: string[] = [];
+      const stop = startIdleThreadPageSaver({
+        registry,
+        threadsAtom,
+        save: (ref) => saved.push(ref.threadId),
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+
+      registry.set(threadsAtom, [
+        row("first", "completed", "2026-06-20T01:00:00.000Z"),
+        row("second", "completed", "2026-06-20T02:00:00.000Z"),
+      ]);
+      expect(saved).toEqual([]);
+
+      away = true;
+      viewed = TARGET.environmentId;
+      screenUseChanged();
+      expect(saved).toEqual([]);
+
+      away = false;
+      screenUseChanged();
+      expect(saved).toEqual(["second", "first"]);
+      screenUseChanged();
+      expect(saved).toHaveLength(2);
     }),
   );
 

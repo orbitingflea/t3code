@@ -322,6 +322,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,
     refreshOnlyInView: true,
+    reconnectOnlyInUse: true,
     refreshTrigger: ({ input }) =>
       input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });

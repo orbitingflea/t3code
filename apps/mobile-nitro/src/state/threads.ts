@@ -529,7 +529,7 @@ export function warmThread(input: {
   return appAtomRegistry.mount(threadStateAtom(input.environmentId, input.threadId));
 }
 
-/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+/** Saves the latest page of listed threads that stopped working, for the environment on screen. */
 export const installIdleThreadPages = () =>
   startIdleThreadPageSaver({
     registry: appAtomRegistry,
