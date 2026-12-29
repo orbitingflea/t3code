@@ -3398,7 +3398,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return undefined;
     }
     // No run is active here, and whoever answered for its last steer has settled.
-    const next = nextInLine(applyToLine(line.live, { type: "ended" }), "start");
+    const next = nextInLine(line.live, "start");
     return next.type === "started"
       ? projection.runs.find((run) => run.status === "queued" && run.userMessageId === next.id)
       : undefined;
@@ -4729,7 +4729,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       );
       // Claude can complete the turn even when the compaction failed.
-      return messages.some(isCompactionCommandMessage) &&
+      return messages.some(isCompactCommand) &&
         turnItems.every((item) => item.status === "completed")
         ? waiting
         : [];

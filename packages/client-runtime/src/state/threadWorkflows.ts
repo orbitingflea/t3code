@@ -2,7 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { isSilentTriggerMessageId } from "@t3tools/contracts/fork/threadSendOptions";
 import {
-  isCompactionCommandMessage,
+  isCompactCommand,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
@@ -240,8 +240,7 @@ export function deriveThreadQueueWorkflowState(
     activeRun === null
       ? undefined
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
-  const promoteSkipsCompaction =
-    activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const promoteSkipsCompaction = activeMessage !== undefined && isCompactCommand(activeMessage);
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
