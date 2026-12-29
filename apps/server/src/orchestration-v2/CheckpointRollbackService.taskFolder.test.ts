@@ -65,7 +65,11 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
   rollbackCalls: number;
+=======
+  onRollbackThread?: () => Effect.Effect<void>;
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
 }
 
 const layerFor = (state: State) => {
@@ -100,10 +104,14 @@ const layerFor = (state: State) => {
       makeRollbackAdapter({
         instanceId: providerInstanceId,
         driver,
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
         onRollbackThread: () =>
           Effect.sync(() => {
             state.rollbackCalls += 1;
           }),
+=======
+        onRollbackThread: () => state.onRollbackThread?.() ?? Effect.void,
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
       }),
     ]),
     {
@@ -446,6 +454,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    onRollbackThread: (hook: () => Effect.Effect<void>) => {
+      state.onRollbackThread = hook;
+    },
     recorded,
     records,
     apply,
@@ -636,10 +647,17 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ]),
       );
       const before = yield* staging;
-      yield* write(lock, "");
+      // Inject the lock after preflight validation passes so checkpoints.restore hits it partway.
+      let rollbackRan = false;
+      thread.onRollbackThread(() =>
+        Effect.sync(() => {
+          rollbackRan = true;
+        }).pipe(Effect.andThen(write(lock, ""))),
+      );
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
+      assert.isTrue(rollbackRan);
       assert.equal(failed.reason, "unexpected-failure");
       assert.deepEqual(
         yield* Effect.all([
@@ -669,10 +687,12 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         ]);
       yield* thread.turn(1, edit("1"));
       yield* thread.turn(2, edit("2"));
+      yield* thread.run(folders.api, "switch", "-c", "feature/api");
       const removal = yield* taskFolders.remove({
         root: taskFolder.root,
         force: true,
         forget: false,
+        resumeBranch: branch,
         projectCommands: "permitted",
       });
       assert.deepEqual(removal.kept, []);
@@ -689,6 +709,14 @@ it.live("restores a task folder storage cleanup removed before rewinding it", ()
         ["rules\n", "1", "1"],
       );
       assert.equal(yield* thread.run(folders.web, "rev-parse", "--abbrev-ref", "HEAD"), branch);
+      assert.equal(
+        yield* thread.run(folders.api, "rev-parse", "--abbrev-ref", "HEAD"),
+        "feature/api",
+      );
+      assert.equal(
+        yield* thread.run(folders.api, "for-each-ref", "refs/t3/removed-worktrees/"),
+        "",
+      );
     }),
   ),
 );

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isStaleProcessSignalMessage } from "@t3tools/client-runtime/process-signal";
 
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
@@ -74,11 +75,15 @@ function shortenTraceId(traceId: string): string {
   return `${traceId.slice(0, 18)}...${traceId.slice(-10)}`;
 }
 
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
 function isStaleProcessSignalMessage(message: string | undefined): boolean {
   return message?.includes("not a live descendant") ?? false;
 }
 
 function StatBlock({
+=======
+export function StatBlock({
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
   label,
   value,
   tooltip,

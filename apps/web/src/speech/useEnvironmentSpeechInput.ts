@@ -31,16 +31,12 @@ import {
   scopeServerModelDictationContext,
 } from "@t3tools/shared/fork/voiceTranscription";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel, encodeSpeechWav } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import {
-  type AttachmentAddition,
-  beginAttachmentAddition,
-  endAttachmentAddition,
-} from "@t3tools/client-runtime/state/attachments";
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { useMessages, msg, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -122,7 +118,11 @@ export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
   readonly attachStoredAudio?:
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
     | ((wav: Uint8Array<ArrayBuffer>, signal: AbortSignal) => Promise<void>)
+=======
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void)
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
     | undefined;
   readonly open: () => void;
 };
@@ -391,6 +391,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       mountedRef.current = false;
       startRequestRef.current += 1;
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new destination runs the cleanup, which drops setup requests for the old one
   }, [destinationSession]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a recording that cannot outlive its editor, even when it belongs to a previous destination
   useEffect(() => () => session?.ownerChanged(latestRef.current.input.ownerKey), [session]);
@@ -526,6 +527,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       attachOnCancel: rawAudio && latestRef.current.input.attachAudioOnCancel === true,
       retryFailedRecording: rawAudio && latestRef.current.input.retryFailedAudio === true,
       attachRecording: rawAudio
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
         ? (uri, { signal }) => {
             // The recording has ended: what joins the draft while it is read goes behind it.
             const addition = beginAttachmentAddition();
@@ -565,6 +567,20 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               });
             };
             return attach().finally(() => endAttachmentAddition(addition));
+=======
+        ? async (wav, addition) => {
+            const current = latestRef.current.input;
+            if (live()) {
+              if (!current.disabled && current.attachAudio)
+                return current.attachAudio(wav, addition);
+            } else if (persistent?.attachStoredAudio && persistent.readStoredText() !== null) {
+              return persistent.attachStoredAudio(wav, addition);
+            }
+            throw new VoiceTranscriptionError({
+              code: "unavailable",
+              ...translatableMessage(msg("This draft is no longer available.")),
+            });
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
           }
         : null,
       label: latestRef.current.input.label ?? null,

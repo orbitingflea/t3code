@@ -13,6 +13,7 @@ import {
   OrchestrationV2CheckpointScope,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -37,6 +38,7 @@ import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -275,6 +277,13 @@ export interface CheckpointServiceV2Shape {
   readonly validateRestoreTargets: (
     targets: ReadonlyArray<CheckpointRestoreTarget>,
   ) => Effect.Effect<void, CheckpointRestoreError>;
+  /**
+   * Checks that every target checkpoint is ready, its ref exists, and its Git index is unlocked,
+   * before a rewind mutates the provider conversation.
+   */
+  readonly validateRestore: (input: {
+    readonly targets: ReadonlyArray<CheckpointRestoreTarget>;
+  }) => Effect.Effect<void, CheckpointServiceV2Error>;
   /**
    * Restores a thread's folders together. Every snapshot is checked before a folder changes and
    * each folder is snapshotted first, so a restore that fails puts back the ones already
@@ -1056,7 +1065,11 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
       );
 
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
     const restoreError = (target: CheckpointRestoreTarget, cause: unknown) =>
+=======
+    const restoreTargetFailed = (target: CheckpointRestoreTarget, cause: unknown) =>
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
       isCheckpointRestoreError(cause)
         ? Effect.succeed(cause)
         : Effect.map(
@@ -1068,6 +1081,7 @@ export const layer: Layer.Layer<
               new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
           );
 
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
     const validateRestoreTargets: CheckpointServiceV2Shape["validateRestoreTargets"] = Effect.fn(
       "CheckpointService.validateRestoreTargets",
     )(function* (targets) {
@@ -1075,6 +1089,15 @@ export const layer: Layer.Layer<
         if (target.checkpoint.status !== "ready") {
           return yield* Effect.flip(
             restoreError(target, `Checkpoint status is ${target.checkpoint.status}.`),
+=======
+    const requireSnapshots = Effect.fnUntraced(function* (
+      targets: ReadonlyArray<CheckpointRestoreTarget>,
+    ) {
+      for (const target of targets) {
+        if (target.checkpoint.status !== "ready") {
+          return yield* Effect.flip(
+            restoreTargetFailed(target, `Checkpoint status is ${target.checkpoint.status}.`),
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
           );
         }
       }
@@ -1082,6 +1105,7 @@ export const layer: Layer.Layer<
         targets,
         (target) =>
           checkpointStore
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
             .hasCheckpointRef({
               cwd: target.scope.cwd,
               checkpointRef: target.checkpoint.ref,
@@ -1093,16 +1117,61 @@ export const layer: Layer.Layer<
                   ? Effect.void
                   : Effect.flip(restoreError(target, "Checkpoint ref is unavailable.")),
               ),
+=======
+            .hasCheckpointRef({ cwd: target.scope.cwd, checkpointRef: target.checkpoint.ref })
+            .pipe(
+              Effect.flatMap((exists) =>
+                exists ? Effect.void : Effect.fail("Checkpoint ref is unavailable."),
+              ),
+              Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause))),
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
             ),
         { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
       );
     });
 
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
+=======
+    const validateRestore: CheckpointServiceV2Shape["validateRestore"] = Effect.fn(
+      "CheckpointService.validateRestore",
+    )(function* (input) {
+      yield* requireSnapshots(input.targets);
+      yield* Effect.forEach(
+        input.targets,
+        (target) =>
+          // Under the workspace lock, so T3's own Git work in the folder is not taken for another's.
+          withWorkspaceLock(target.scope.cwd, checkpointStore.isIndexLocked(target.scope.cwd)).pipe(
+            Effect.flatMap((locked) =>
+              locked
+                ? Effect.flip(
+                    restoreTargetFailed(
+                      target,
+                      new VcsProcessExitError({
+                        operation: "CheckpointService.validateRestore",
+                        command: "git",
+                        cwd: target.scope.cwd,
+                        exitCode: 128,
+                        detail: GIT_INDEX_LOCKED_DETAIL,
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ),
+          ),
+        { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
+      );
+    });
+
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
     const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
       function* (input) {
         const { nested } = yield* Effect.all(
           {
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
             validated: validateRestoreTargets(input.targets),
+=======
+            validated: requireSnapshots(input.targets),
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
             nested: resolveNestedScopePaths(input.scopes),
           },
           { concurrency: "unbounded" },
@@ -1203,7 +1272,11 @@ export const layer: Layer.Layer<
                 });
                 if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
               }),
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
             ).pipe(Effect.catch((cause) => Effect.flip(restoreError(target, cause)))),
+=======
+            ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
           { concurrency: restoreConcurrency, discard: true },
         ).pipe(
           Effect.onError(() =>
@@ -1584,7 +1657,11 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       hitSizeLimit: ({ id, scopeId }) => Effect.sync(() => sizeLimitHits.get(scopeId) === id),
       captureRepository,
+<<<<<<< 23a79087045ee72934570b5ba94b4dac39175eb3
       validateRestoreTargets,
+=======
+      validateRestore,
+>>>>>>> aae64735d03122bc0fe0825beccc5518ce1a87de
       restore,
       deleteStaleRefs,
       discardScopeSnapshots,
