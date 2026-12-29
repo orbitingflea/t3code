@@ -368,14 +368,15 @@ export const nativeRowKey = (
   provider: ServerProvider,
 ) => resolveKey(nativeReport(provider)) ?? `${environmentId}:${provider.instanceId}`;
 
+const hubAccountKey = (hub: string, account: UsageLimitSourceAccount) =>
+  `${hub}:${account.driver}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+
 export const hubRowKey = (
   resolveKey: ReturnType<typeof accountKeyResolver>,
   environmentId: EnvironmentId | undefined,
   source: UsageLimitSourceSnapshot,
   account: UsageLimitSourceAccount,
-) =>
-  resolveKey(account) ??
-  `${hubIdentity(environmentId, source)}:${account.driver}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+) => resolveKey(account) ?? hubAccountKey(hubIdentity(environmentId, source), account);
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 export function hubIdentity(
@@ -555,7 +556,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
-        const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const key = hubAccountKey(hub, account);
         merge(rowKey, {
           key,
           driver: account.driver,

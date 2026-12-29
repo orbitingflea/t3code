@@ -237,6 +237,7 @@ export function ThreadDetailsMiniQuota({
                     scopedSources.some((source) =>
                       source.accounts.some(
                         (account) =>
+                          limitsNotice(account.usageLimits) === null &&
                           account.driver === entry.driver &&
                           account.workspaceId === entry.auth.workspaceId &&
                           account.email !== undefined &&

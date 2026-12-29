@@ -433,7 +433,7 @@ describe("pools", () => {
     expect(accounts.map((account) => account.key)).toEqual([
       "env-a:business",
       "env-a:personal",
-      "env-a:hub:x.json",
+      "env-a:hub:codex:x.json",
     ]);
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(8);
     expect(accounts[1]?.environments.map((environment) => environment.label)).toEqual([
@@ -547,8 +547,8 @@ describe("pools", () => {
     expect(
       session?.resets.map((reset) => [reset.member.account.key, reset.restoresPercent]),
     ).toEqual([
-      ["env-a:hub:a", 40],
-      ["env-a:hub:b", 20],
+      ["env-a:hub:claudeAgent:a", 40],
+      ["env-a:hub:claudeAgent:b", 20],
     ]);
     expect(week).toMatchObject({ id: "seven_day", remainingPercent: 80, members: [{}] });
   });
@@ -819,6 +819,7 @@ describe("anonymous hub keys and simultaneous pool refills", () => {
 
     const accounts = collectLimitAccounts(presentations);
     expect(accounts).toHaveLength(3);
+    expect(new Set(accounts.map((account) => account.key)).size).toBe(3);
     const pools = collectLimitPools(accounts, now);
     expect(pools.map((pool) => pool.driver).sort()).toEqual(["claudeAgent", "codex"]);
     const codexPool = pools.find((pool) => pool.driver === "codex");
