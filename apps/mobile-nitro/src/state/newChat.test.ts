@@ -157,6 +157,7 @@ import {
   beginNewChat,
   beginNewChatFromPullRequest,
   moveUnsentNewChats,
+  newChatContentEnvironmentId,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -405,12 +406,15 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
     projectId: null,
     contentEnvironmentId: envA,
   });
+  expect(newChatContentEnvironmentId(appAtomRegistry.get(newChatDraftAtom)!)).toBe(envA);
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat?.projectId).toBe(projA);
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChatPicks?.attachments).toEqual([
     photo,
   ]);
+  // Even if content already arrived on the destination key, moving original content does not clobber it.
+  drafts.setComposerDraftText(`${envC}:${threadId}`, "Shared note");
 
-  // Choosing a project via selectNewChatProject (e.g. Add project) also migrates deferred content.
+  // Choosing a project via selectNewChatProject (e.g. Add project) migrates deferred content and clears stale explicitEnvironmentId.
   selectNewChatProject(envC, projC);
   expect(appAtomRegistry.get(settingsAtomFor(`${envC}:${threadId}`))).toEqual({
     modelSelection: lastUsed,
@@ -418,7 +422,7 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   });
   expect(appAtomRegistry.get(settingsAtomFor(`${envA}:${threadId}`))).toEqual({});
   expect(drafts.readComposerDraft(`${envC}:${threadId}`)).toMatchObject({
-    text: "Keep approval required",
+    text: "Keep approval required\n\nShared note",
     newChat: { environmentId: envC, projectId: projC },
     newChatPicks: {
       modelSelection: lastUsed,
@@ -428,8 +432,10 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   });
   expect(drafts.readComposerDraft(`${envA}:${threadId}`).newChat).toBeUndefined();
   expect(appAtomRegistry.get(newChatDraftAtom)?.contentEnvironmentId).toBeUndefined();
+  expect(appAtomRegistry.get(newChatDraftAtom)?.explicitEnvironmentId).toBeUndefined();
 
-  // Retargeting to an environment whose config is unavailable drops unverified modelSelection.
+  // Retargeting to an environment whose config is unavailable drops unverified modelSelection and clears stale explicitEnvironmentId.
+  updateNewChat({ explicitEnvironmentId: envC });
   saved.config = null;
   retargetNewChatDraft({
     draft: appAtomRegistry.get(newChatDraftAtom)!,
@@ -439,6 +445,7 @@ it("preserves permission mode, compatible model, and deferred unsent drafts when
   expect(appAtomRegistry.get(settingsAtomFor(`${envB}:${threadId}`))).toEqual({
     runtimeMode: "approval-required",
   });
+  expect(appAtomRegistry.get(newChatDraftAtom)?.explicitEnvironmentId).toBeUndefined();
 });
 
 it("opens a missing default-machine scratch folder when beginNewChat reuses a previous scratch draft", async () => {

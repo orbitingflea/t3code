@@ -10,9 +10,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
+  findMatchingEnvironmentProject,
   openNewThreadProject,
   openScratchOnCandidates,
   projectHasReadyProvider,
+  resolveEnvironmentProjectMatch,
   resolveNewThreadProject,
   resolveScratchEnvironmentCandidates,
   selectNewChatEnvironment,
@@ -483,7 +485,40 @@ describe("buildProjectGroups", () => {
         isEnvironmentAllowed: (id) => id !== remoteId,
       }),
     ).toBe(checkout);
-    expect(opened).toHaveLength(2);
+    // An excluded original never leaks back when no allowed checkout has a ready provider.
+    expect(
+      resolveNewThreadProject({
+        project: remoteCheckout,
+        projects: [checkout, remoteCheckout],
+        settings: settings("repository"),
+        isEnvironmentAllowed: (id) => id !== remoteId,
+        hasReadyProvider: () => null,
+      }),
+    ).toBe(checkout);
+    expect(
+      resolveNewThreadProject({
+        project: remoteCheckout,
+        projects: [remoteCheckout],
+        settings: settings("repository"),
+        isEnvironmentAllowed: (id) => id !== remoteId,
+        hasReadyProvider: () => true,
+      }),
+    ).toBeNull();
+    expect(
+      await start(remoteCheckout, {
+        projects: [remoteCheckout],
+        isEnvironmentAllowed: (id) => id !== remoteId,
+      }),
+    ).toBeNull();
+    // An excluded scratch project still opens the allowed default machine's missing scratch folder.
+    expect(
+      await start(local, {
+        projects: [local],
+        defaultEnvironmentId: remoteId,
+        isEnvironmentAllowed: (id) => id === remoteId,
+      }),
+    ).toBe(created);
+    expect(opened).toHaveLength(3);
   });
 
   it("orders eligible scratch environments and falls back when folder creation fails", async () => {
@@ -701,6 +736,74 @@ describe("buildProjectGroups", () => {
         fallbackPolicy: "any",
       }),
     ).toEqual([localId]);
+
+    // Sole-machine fallback counts machines with usable providers, not providerless primaries.
+    const thirdId = EnvironmentId.make("third");
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [disabledProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: null,
+        fallbackEnvironmentIds: [localId],
+        fallbackPolicy: "sole",
+      }),
+    ).toEqual([remoteId]);
+    expect(
+      resolveScratchEnvironmentCandidates({
+        environments: [
+          {
+            environmentId: localId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/local/scratch", providers: [disabledProvider] },
+          },
+          {
+            environmentId: remoteId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/srv/scratch", providers: [readyProvider] },
+          },
+          {
+            environmentId: thirdId,
+            connected: true,
+            canOperate: true,
+            config: { scratchWorkspaceRoot: "/third/scratch", providers: [readyProvider] },
+          },
+        ],
+        defaultEnvironmentId: null,
+        fallbackEnvironmentIds: [localId],
+        fallbackPolicy: "sole",
+      }),
+    ).toEqual([localId]);
+  });
+
+  it("ignores archived checkouts when matching a project across environments", () => {
+    const remoteId = EnvironmentId.make("remote");
+    const selected = makeProject("local", "/work/t3code", { repositoryIdentity });
+    const archivedMatch = makeProject("archived", "/srv/t3code-old", {
+      environmentId: remoteId,
+      repositoryIdentity,
+      archivedAt: "2026-04-01T00:00:00.000Z",
+    });
+    const openMatch = makeProject("open", "/srv/t3code", {
+      environmentId: remoteId,
+      repositoryIdentity,
+    });
+    expect(findMatchingEnvironmentProject([archivedMatch, openMatch], selected)).toBe(openMatch);
+    expect(findMatchingEnvironmentProject([archivedMatch], selected)).toBeNull();
+    expect(resolveEnvironmentProjectMatch([archivedMatch], selected)).toBeNull();
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {

@@ -76,8 +76,15 @@ export function WorkspaceThreadSidebar() {
           },
         })
       }
-      onNewThreadInProject={async (folderProject: EnvironmentProject) => {
-        const project = await openNewThreadProject(folderProject);
+      onNewThreadInProject={async (
+        folderProject: EnvironmentProject,
+        allowedEnvironmentId: EnvironmentId | null,
+      ) => {
+        const project = await openNewThreadProject(
+          folderProject,
+          allowedEnvironmentId !== null ? { allowedEnvironmentId } : undefined,
+        );
+        if (project === null) return;
         selectThreadRoute({
           draft: {
             requestId: uuidv4(),

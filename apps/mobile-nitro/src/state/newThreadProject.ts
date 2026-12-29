@@ -52,10 +52,15 @@ export function readNewThreadProject(
 }
 
 /** The checkout for a thread started without picking a machine. */
-export const openNewThreadProject = (
+export function openNewThreadProject(project: EnvironmentProject): Promise<EnvironmentProject>;
+export function openNewThreadProject(
+  project: EnvironmentProject,
+  options: { readonly allowedEnvironmentId?: EnvironmentId | null } | undefined,
+): Promise<EnvironmentProject | null>;
+export function openNewThreadProject(
   project: EnvironmentProject,
   options?: { readonly allowedEnvironmentId?: EnvironmentId | null },
-): Promise<EnvironmentProject> => {
+): Promise<EnvironmentProject | null> {
   const preferences = readPreferences();
   const allowed = options?.allowedEnvironmentId ?? null;
   return openSharedNewThreadProject({
@@ -72,7 +77,7 @@ export const openNewThreadProject = (
     registry: appAtomRegistry,
     openScratch: projectEnvironment.openScratch,
   });
-};
+}
 
 /**
  * The project a draft without one opens on, from its environment's `projects`: the one with the

@@ -613,9 +613,11 @@ export function NewTaskFlowProvider(
   };
 
   const setProject = (project: EnvironmentProject, group?: ThreadGroup) => {
+    const picked = readFlow().pickedEnvironmentId;
     updateFlow({
       draftKey: carryDraftContentTo(project, undefined, group),
       environmentId: project.environmentId,
+      ...(picked !== null && picked !== project.environmentId ? { pickedEnvironmentId: null } : {}),
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });
   };

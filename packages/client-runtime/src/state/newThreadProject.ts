@@ -165,10 +165,13 @@ export function resolveScratchEnvironmentCandidates(input: {
     for (const fallback of input.fallbackEnvironmentIds ?? []) {
       pushUnique(fallback, requireProvider);
     }
+    const pool = requireProvider
+      ? ready.filter((entry) => providerState(entry.environmentId) !== false)
+      : ready;
     if (policy === "any") {
-      for (const entry of ready) pushUnique(entry.environmentId, requireProvider);
-    } else if (policy === "sole" && ready.length === 1) {
-      pushUnique(ready[0]?.environmentId, requireProvider);
+      for (const entry of pool) pushUnique(entry.environmentId, requireProvider);
+    } else if (policy === "sole" && pool.length === 1) {
+      pushUnique(pool[0]?.environmentId, requireProvider);
     }
   };
   addFallbacks(true);
@@ -267,8 +270,7 @@ export function selectNewChatEnvironment(
   return connected[0] ?? null;
 }
 
-/** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
-export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
+interface ResolveNewThreadProjectInput<TProject extends EnvironmentProject> {
   readonly explicitEnvironmentId?: EnvironmentId | null;
   readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly isEnvironmentAllowed?: ((environmentId: EnvironmentId) => boolean) | undefined;
@@ -276,7 +278,20 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
   readonly projects: ReadonlyArray<TProject>;
   readonly settings: ProjectGroupingSettings;
   readonly hasReadyProvider: (project: TProject) => boolean | null;
-}): TProject {
+}
+
+/** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
+export function resolveNewThreadProject<TProject extends EnvironmentProject>(
+  input: Omit<ResolveNewThreadProjectInput<TProject>, "isEnvironmentAllowed"> & {
+    readonly isEnvironmentAllowed?: undefined;
+  },
+): TProject;
+export function resolveNewThreadProject<TProject extends EnvironmentProject>(
+  input: ResolveNewThreadProjectInput<TProject>,
+): TProject | null;
+export function resolveNewThreadProject<TProject extends EnvironmentProject>(
+  input: ResolveNewThreadProjectInput<TProject>,
+): TProject | null {
   const { hasReadyProvider, isEnvironmentAllowed, project, projects, settings } = input;
   if (input.explicitEnvironmentId === project.environmentId) return project;
   const defaultEnvironmentId =
@@ -291,17 +306,29 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
   // A scratch project has a counterpart on the default machine, though the two never share a group.
   const grouping = { groupScratchProjects: defaultEnvironmentId != null || !originalAllowed };
   const groupKey = deriveLogicalProjectKeyFromSettings(project, settings, grouping);
-  return selectProjectWithProvider(
-    project,
-    projects.filter(
-      (candidate) =>
-        (isEnvironmentAllowed?.(candidate.environmentId) ?? true) &&
-        deriveLogicalProjectKeyFromSettings(candidate, settings, grouping) === groupKey,
-    ),
+  const allowedMembers = projects.filter(
     (candidate) =>
-      candidate === project && !originalAllowed ? false : hasReadyProvider(candidate),
-    defaultEnvironmentId,
+      (isEnvironmentAllowed?.(candidate.environmentId) ?? true) &&
+      deriveLogicalProjectKeyFromSettings(candidate, settings, grouping) === groupKey,
   );
+  if (!originalAllowed) {
+    const pickable = allowedMembers.filter(isPickableProjectMember);
+    if (pickable.length === 0) return null;
+    const preferred =
+      defaultEnvironmentId != null
+        ? pickable.filter((member) => member.environmentId === defaultEnvironmentId)
+        : [];
+    return (
+      selectGroupDefaultProject(preferred.filter((member) => hasReadyProvider(member) === true)) ??
+      selectGroupDefaultProject(pickable.filter((member) => hasReadyProvider(member) === true)) ??
+      selectGroupDefaultProject(preferred.filter((member) => hasReadyProvider(member) !== false)) ??
+      selectGroupDefaultProject(pickable.filter((member) => hasReadyProvider(member) !== false)) ??
+      selectGroupDefaultProject(preferred) ??
+      selectGroupDefaultProject(pickable) ??
+      null
+    );
+  }
+  return selectProjectWithProvider(project, allowedMembers, hasReadyProvider, defaultEnvironmentId);
 }
 
 /**
@@ -338,11 +365,7 @@ export function needsDefaultScratchProject(input: {
   return projectHasReadyProvider(input.canStartThreads(environmentId), config, null) === true;
 }
 
-/**
- * Resolves the target checkout for an implicit new thread and opens the default machine's missing
- * scratch folder when needed.
- */
-export async function openNewThreadProject<E>(input: {
+interface OpenNewThreadProjectInput<E> {
   readonly project: EnvironmentProject;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly settings: ProjectGroupingSettings;
@@ -357,7 +380,23 @@ export async function openNewThreadProject<E>(input: {
     EnvironmentProject,
     E
   >;
-}): Promise<EnvironmentProject> {
+}
+
+/**
+ * Resolves the target checkout for an implicit new thread and opens the default machine's missing
+ * scratch folder when needed.
+ */
+export function openNewThreadProject<E>(
+  input: Omit<OpenNewThreadProjectInput<E>, "isEnvironmentAllowed"> & {
+    readonly isEnvironmentAllowed?: undefined;
+  },
+): Promise<EnvironmentProject>;
+export function openNewThreadProject<E>(
+  input: OpenNewThreadProjectInput<E>,
+): Promise<EnvironmentProject | null>;
+export async function openNewThreadProject<E>(
+  input: OpenNewThreadProjectInput<E>,
+): Promise<EnvironmentProject | null> {
   const { canStartThreads, configs, defaultEnvironmentId, isEnvironmentAllowed, projects } = input;
   const resolved = resolveNewThreadProject({
     explicitEnvironmentId: input.explicitEnvironmentId ?? null,
@@ -372,7 +411,7 @@ export async function openNewThreadProject<E>(input: {
   if (
     input.explicitEnvironmentId === input.project.environmentId ||
     !needsDefaultScratchProject({
-      resolved,
+      resolved: resolved ?? input.project,
       projects,
       defaultEnvironmentId,
       isEnvironmentAllowed,
@@ -413,6 +452,7 @@ export function findMatchingEnvironmentProject(
   selectedProject: EnvironmentProject | null,
 ): EnvironmentProject | null {
   if (selectedProject === null) return null;
+  const candidates = projectsOnTarget.filter(isPickableProjectMember);
   const repositoryKey = selectedProject.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
@@ -426,7 +466,7 @@ export function findMatchingEnvironmentProject(
   };
   return (
     (repositoryKey !== null
-      ? projectsOnTarget.find(
+      ? candidates.find(
           (project) =>
             (project.repositoryIdentity
               ? repositoryGroupingKeyOf(project.repositoryIdentity)
@@ -434,13 +474,13 @@ export function findMatchingEnvironmentProject(
         )
       : undefined) ??
     (workspaceBasename !== null
-      ? projectsOnTarget.find(
+      ? candidates.find(
           (project) =>
             !isKnownMismatch(project) &&
             workspaceFolderName(project.workspaceRoot) === workspaceBasename,
         )
       : undefined) ??
-    projectsOnTarget.find(
+    candidates.find(
       (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
     ) ??
     null
@@ -451,7 +491,6 @@ export function resolveEnvironmentProjectMatch(
   projectsOnTarget: ReadonlyArray<EnvironmentProject>,
   selectedProject: EnvironmentProject | null,
 ): EnvironmentProject | null {
-  return (
-    findMatchingEnvironmentProject(projectsOnTarget, selectedProject) ?? projectsOnTarget[0] ?? null
-  );
+  const candidates = projectsOnTarget.filter(isPickableProjectMember);
+  return findMatchingEnvironmentProject(candidates, selectedProject) ?? candidates[0] ?? null;
 }

@@ -559,4 +559,7 @@ it("records pickedEnvironmentId only after a scratch machine switch succeeds", a
   });
   expect(switched).toBe(true);
   expect(screen.current.pickedEnvironmentId).toBe(EnvironmentId.make("two"));
+
+  act(() => screen.current.setProject(scratchOne));
+  expect(screen.current.pickedEnvironmentId).toBeNull();
 });

@@ -46,8 +46,8 @@ import {
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
-  moveComposerDraft,
   readComposerDraft,
+  restoreComposerDraft,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -290,6 +290,13 @@ function migrateNewChatComposerSettings(
   return findModelOption(config, models, modelSelection) ? { ...rest, modelSelection } : rest;
 }
 
+/** The environment that currently holds `draft`'s composer text, attachments, and review comments. */
+export function newChatContentEnvironmentId(
+  draft: Pick<NewChatDraft, "contentEnvironmentId" | "environmentId">,
+): EnvironmentId | null {
+  return draft.contentEnvironmentId ?? draft.environmentId;
+}
+
 /** Takes an unsent new chat's text, files and review comments along to another machine. */
 export function moveNewChatContent(
   threadId: ThreadId,
@@ -301,7 +308,11 @@ export function moveNewChatContent(
   const toKey = `${to}:${threadId}`;
   Atom.batch(() => {
     forgetNewChatTarget(fromKey);
-    moveComposerDraft(fromKey, toKey);
+    const source = readComposerDraft(fromKey);
+    if (source.text !== "" || source.records.length > 0) {
+      restoreComposerDraft(toKey, source.text, source.records);
+      clearComposerDraft(fromKey);
+    }
     moveDraftAttachments(fromKey, toKey, to);
     moveReviewComments({ environmentId: from, threadId }, { environmentId: to, threadId });
   });
@@ -324,10 +335,11 @@ export function retargetNewChatDraft(input: {
   const { draft, toEnvironmentId, toProjectId } = input;
   const sourceEnvironmentId =
     draft.contentEnvironmentId ?? input.fromEnvironmentId ?? draft.environmentId;
-  const { pullRequestReference, contentEnvironmentId: _, ...rest } = draft;
+  const { pullRequestReference, contentEnvironmentId: _, explicitEnvironmentId, ...rest } = draft;
   const sameProject = draft.environmentId === toEnvironmentId && draft.projectId === toProjectId;
   const nextDraft: NewChatDraft = {
     ...rest,
+    ...(explicitEnvironmentId === toEnvironmentId ? { explicitEnvironmentId } : {}),
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...input.patch,
     environmentId: toEnvironmentId,
@@ -388,8 +400,10 @@ export async function moveUnsentNewChats(
   const unsent = readUnsent();
   Atom.batch(() => {
     for (const { newChat, picks } of unsent) {
+      const { explicitEnvironmentId, ...restNewChat } = newChat;
       const moved = {
-        ...newChat,
+        ...restNewChat,
+        ...(explicitEnvironmentId === to.environmentId ? { explicitEnvironmentId } : {}),
         ...to,
         // Another machine may lack the branch.
         baseBranch: sameMachine ? newChat.baseBranch : null,
@@ -500,13 +514,17 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   draftMutationGeneration += 1;
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
+  const { pullRequestReference, explicitEnvironmentId, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
+  const keepExplicit =
+    explicitEnvironmentId !== undefined &&
+    (patch.environmentId === undefined || patch.environmentId === explicitEnvironmentId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
+    ...(keepExplicit ? { explicitEnvironmentId } : {}),
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
   });

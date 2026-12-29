@@ -1436,7 +1436,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void openNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id), {
       excludedEnvironmentIds,
-    }).then(handleNewThread);
+    }).then((resolved) => {
+      if (resolved) void handleNewThread(resolved);
+    });
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -3800,7 +3802,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
       void openNewThreadProjectRef(scopedProjectRef, { excludedEnvironmentIds }).then(
-        handleNewThread,
+        (resolved) => {
+          if (resolved) void handleNewThread(resolved);
+          else openCommandPalette({ open: "new-thread-in" });
+        },
       );
       return;
     }
@@ -3811,8 +3816,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeDraftThread: newThreadContext.activeDraftThread,
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
-        handleNewThread: (ref) =>
-          openNewThreadProjectRef(ref, { excludedEnvironmentIds }).then(handleNewThread),
+        handleNewThread: async (ref) => {
+          const resolved = await openNewThreadProjectRef(ref, { excludedEnvironmentIds });
+          if (resolved === null) return false;
+          await handleNewThread(resolved);
+          return true;
+        },
       }).then((started) => {
         if (!started) openCommandPalette({ open: "new-thread-in" });
       });
