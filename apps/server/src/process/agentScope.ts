@@ -929,6 +929,29 @@ export const make = Effect.gen(function* () {
     } satisfies AgentControlGroups;
   });
 
+  const thrashMarkerDir =
+    found === undefined ? undefined : path.join(found.runtimeDir, "t3code-job-thrash");
+  const thrashStore =
+    thrashMarkerDir === undefined
+      ? undefined
+      : {
+          mark: (unit: string) =>
+            fileSystem
+              .makeDirectory(thrashMarkerDir, { recursive: true })
+              .pipe(
+                Effect.andThen(fileSystem.writeFileString(path.join(thrashMarkerDir, unit), "")),
+                Effect.ignore,
+              ),
+          has: (unit: string) =>
+            fileSystem
+              .exists(path.join(thrashMarkerDir, unit))
+              .pipe(Effect.orElseSucceed(() => false)),
+          clear: (unit: string) =>
+            fileSystem
+              .remove(path.join(thrashMarkerDir, unit), { force: true })
+              .pipe(Effect.ignore),
+        };
+
   const jobScopeGuard = makeJobScopeGuard({
     systemd,
     layerScope,
@@ -939,6 +962,7 @@ export const make = Effect.gen(function* () {
     classifyScope,
     forget,
     resolveSliceControlGroup,
+    ...(thrashStore === undefined ? {} : { thrashStore }),
   });
 
   const clear: AgentScopeShape["clear"] = Effect.fn("agentScope.clear")(function* (threadId) {
