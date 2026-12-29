@@ -133,6 +133,21 @@ function clearPendingSubmission(key: string, clientRequestId: string | undefined
     treeChatPendingSubmissions.delete(key);
 }
 
+function resolvePendingSubmission(
+  key: string,
+  snapshot: Omit<TreeChatCapturedSubmission, "clientRequestId">,
+): TreeChatCapturedSubmission {
+  const existing = treeChatPendingSubmissions.get(key);
+  const submission =
+    existing?.draft === snapshot.draft &&
+    existing.quote === snapshot.quote &&
+    existing.projectId === snapshot.projectId
+      ? existing
+      : { ...snapshot, clientRequestId: randomUUID() };
+  treeChatPendingSubmissions.set(key, submission);
+  return submission;
+}
+
 function readMatchingLocalDraft(
   threadRef: ScopedThreadRef,
   expectedProjectId?: ProjectId | null,
@@ -207,16 +222,14 @@ export function useTreeChatNodeSubmit(input: {
 
   return {
     submitting,
-    submitText: (draft: string, quote: string | null) => {
-      const projectId = readThreadProjectId(input.threadRef);
-      const existing = treeChatPendingSubmissions.get(textKey);
-      const submission =
-        existing?.draft === draft && existing.quote === quote && existing.projectId === projectId
-          ? existing
-          : { draft, quote, projectId, clientRequestId: randomUUID() };
-      treeChatPendingSubmissions.set(textKey, submission);
-      return run(submission);
-    },
+    submitText: (draft: string, quote: string | null) =>
+      run(
+        resolvePendingSubmission(textKey, {
+          draft,
+          quote,
+          projectId: readThreadProjectId(input.threadRef),
+        }),
+      ),
     submitVoice: (voice: TreeChatVoiceAttachment, submission: TreeChatCapturedSubmission) =>
       run(submission, voice),
     clearPending: () => {
@@ -653,18 +666,10 @@ function TreeChatVoiceComposerFields({
   });
 
   const startOrRetrySpeech = () => {
-    const existing =
-      speech.state.phase === "error" && speech.state.retainsRecording
-        ? treeChatPendingSubmissions.get(voiceSubmissionKey)
-        : null;
-    const projectId = existing ? readThreadProjectId(threadRef) : null;
-    if (!existing) treeChatPendingSubmissions.delete(voiceSubmissionKey);
-    else if (existing.projectId !== projectId) {
-      treeChatPendingSubmissions.set(voiceSubmissionKey, {
-        ...existing,
-        projectId,
-        clientRequestId: randomUUID(),
-      });
+    if (speech.state.phase === "error" && speech.state.retainsRecording) {
+      resolvePendingSubmission(voiceSubmissionKey, readLiveVoiceSnapshot());
+    } else {
+      treeChatPendingSubmissions.delete(voiceSubmissionKey);
     }
     return speech.start();
   };

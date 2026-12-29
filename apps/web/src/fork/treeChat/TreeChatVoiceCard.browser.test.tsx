@@ -62,6 +62,7 @@ import {
 } from "./TreeChatVoiceComposerControl";
 import { postTreeChatUserNodeCommand } from "./treeChatState";
 import {
+  clearTreeChatComposerQuote,
   openTreeChatComposer,
   patchTreeChatViewState,
   readTreeChatViewState,
@@ -702,12 +703,12 @@ it("keeps Tree Chat recordings alive across unmounts and tab switches, and posts
   });
 });
 
-it("retains failed Tree Chat voice recordings for retry, freezes draft text at Send, and reuses clientRequestId across retries", async () => {
+it("retains failed Tree Chat voice recordings for retry, freezes in-flight sends, and rotates clientRequestId on edited retries", async () => {
   using _env = setupTreeVoiceTestEnvironment("uploaded-tree-retry");
   const scopeKey = scopedThreadKey(threadRef);
   const parentId = TreeNodeId.make("tc-parent-retry");
   const postedInputs: TreeChatPostUserNodeInput[] = [];
-  let shouldFail = true;
+  let shouldFail = false;
   using _postNode = vi
     .spyOn(postTreeChatUserNodeCommand, "run")
     .mockImplementation((_r, { input }) => {
@@ -719,16 +720,21 @@ it("retains failed Tree Chat voice recordings for retry, freezes draft text at S
             latestSeq: postedInputs.length,
           });
     });
+  let holdNextUpload = true;
   let releaseUpload: (() => void) | null = null;
   using _xhrSend = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    if (!releaseUpload && postedInputs.length === 0)
+    if (holdNextUpload) {
+      holdNextUpload = false;
       releaseUpload = () => this.dispatchEvent(new ProgressEvent("load"));
-    else queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    } else {
+      queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    }
   });
 
   const target = { kind: "reply", nodeId: parentId } as const;
+  const onCleared = vi.fn();
   function ReplySubmitHarness() {
     const draft = useTreeChatNodeDraft(scopeKey, parentId);
     const submit = useTreeChatNodeSubmit({
@@ -736,7 +742,7 @@ it("retains failed Tree Chat voice recordings for retry, freezes draft text at S
       target,
       onSubmit: async (in1) =>
         (await submitTreeChatUserNode(in1.threadRef, in1))._tag === "Success",
-      onCleared: noop,
+      onCleared,
     });
     return (
       <VoiceComposerHarness
@@ -745,7 +751,10 @@ it("retains failed Tree Chat voice recordings for retry, freezes draft text at S
         target={target}
         onDraftChange={(text) => updateTreeChatViewDraft(scopeKey, parentId, text)}
         onClose={submit.clearPending}
-        onSubmitText={() => submit.submitText(draft, "quoted")}
+        onSubmitText={() => {
+          const mode = readTreeChatViewState(scopeKey).composerByNodeId[parentId];
+          return submit.submitText(draft, mode?.kind === "reply" ? mode.quote : null);
+        }}
         onSubmitVoice={submit.submitVoice}
       />
     );
@@ -755,39 +764,99 @@ it("retains failed Tree Chat voice recordings for retry, freezes draft text at S
   await using screen = await render(<ReplySubmitHarness />);
   const micCalls = vi.mocked(navigator.mediaDevices.getUserMedia).mock.calls;
   const sendButton = screen.getByRole("button", { name: "Send" });
+  const input = screen.getByPlaceholder("Reply...");
+
   await screen.getByRole("button", { name: "Record audio" }).click();
   await sendButton.click();
   await vi.waitFor(() => expect(releaseUpload).not.toBeNull());
-  await screen.getByPlaceholder("Reply...").fill("initial note plus later typing");
+  await input.fill("initial note plus later typing");
   releaseUpload!();
   await vi.waitFor(() => expect(postedInputs).toHaveLength(1));
-  expect(postedInputs[0]).toMatchObject({ text: "initial note", quote: "quoted" });
-  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-  const micCallsBeforeRetry = micCalls.length;
-  shouldFail = false;
-  await sendButton.click();
-  await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
-  expect(micCalls).toHaveLength(micCallsBeforeRetry);
-  expect(postedInputs[1]).toMatchObject({
+  expect(postedInputs[0]).toMatchObject({
     text: "initial note",
     quote: "quoted",
     voice: { mimeType: "audio/wav" },
-    clientRequestId: postedInputs[0]!.clientRequestId,
   });
   expect(readTreeChatViewState(scopeKey).draftByNodeId[parentId]).toBe(
     "initial note plus later typing",
   );
+  expect(onCleared).not.toHaveBeenCalled();
+
   shouldFail = true;
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await sendButton.click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(2));
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  const micCallsBeforeRetries = micCalls.length;
+
   await sendButton.click();
   await vi.waitFor(() => expect(postedInputs).toHaveLength(3));
+  expect(micCalls).toHaveLength(micCallsBeforeRetries);
+  expect(postedInputs[2]).toMatchObject({
+    text: "initial note plus later typing",
+    quote: "quoted",
+    voice: { mimeType: "audio/wav" },
+    clientRequestId: postedInputs[1]!.clientRequestId,
+  });
+
+  await input.fill("corrected note");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(4));
+  expect(micCalls).toHaveLength(micCallsBeforeRetries);
+  expect(postedInputs[3]).toMatchObject({
+    text: "corrected note",
+    quote: "quoted",
+    voice: { mimeType: "audio/wav" },
+  });
+  expect(postedInputs[3]!.clientRequestId).not.toBe(postedInputs[2]!.clientRequestId);
+
+  shouldFail = false;
+  await screen.getByRole("button", { name: "Retry" }).click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(5));
+  expect(micCalls).toHaveLength(micCallsBeforeRetries);
+  expect(postedInputs[4]).toMatchObject({
+    text: "corrected note",
+    quote: "quoted",
+    voice: { mimeType: "audio/wav" },
+    clientRequestId: postedInputs[3]!.clientRequestId,
+  });
+  expect(readTreeChatViewState(scopeKey).composerByNodeId[parentId]).toBeUndefined();
+  expect(readTreeChatViewState(scopeKey).draftByNodeId[parentId]).toBeUndefined();
+  expect(onCleared).toHaveBeenCalledTimes(1);
+
+  openTreeChatComposer(scopeKey, parentId, { kind: "reply", quote: "quoted" }, "note with quote");
+  shouldFail = true;
+  await screen.getByRole("button", { name: "Record audio" }).click();
+  await sendButton.click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(6));
+  expect(postedInputs[5]).toMatchObject({ text: "note with quote", quote: "quoted" });
+  await expect.element(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  clearTreeChatComposerQuote(scopeKey, parentId);
   shouldFail = false;
   await sendButton.click();
-  await vi.waitFor(() => expect(postedInputs).toHaveLength(4));
-  expect(postedInputs[3]!.clientRequestId).toBe(postedInputs[2]!.clientRequestId);
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(7));
+  expect(postedInputs[6]).toMatchObject({
+    text: "note with quote",
+    voice: { mimeType: "audio/wav" },
+  });
+  expect(postedInputs[6]!.quote).toBeUndefined();
+  expect(postedInputs[6]!.clientRequestId).not.toBe(postedInputs[5]!.clientRequestId);
+  expect(readTreeChatViewState(scopeKey).composerByNodeId[parentId]).toBeUndefined();
+  expect(readTreeChatViewState(scopeKey).draftByNodeId[parentId]).toBeUndefined();
+  expect(onCleared).toHaveBeenCalledTimes(2);
+
+  openTreeChatComposer(scopeKey, parentId, { kind: "reply", quote: "quoted" }, "text retry");
+  shouldFail = true;
+  await sendButton.click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(8));
+  shouldFail = false;
+  await sendButton.click();
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(9));
+  expect(postedInputs[8]!.clientRequestId).toBe(postedInputs[7]!.clientRequestId);
   openTreeChatComposer(scopeKey, parentId, { kind: "reply", quote: "quoted" }, "next");
   await sendButton.click();
-  await vi.waitFor(() => expect(postedInputs).toHaveLength(5));
-  expect(postedInputs[4]!.clientRequestId).not.toBe(postedInputs[3]!.clientRequestId);
+  await vi.waitFor(() => expect(postedInputs).toHaveLength(10));
+  expect(postedInputs[9]!.clientRequestId).not.toBe(postedInputs[8]!.clientRequestId);
 });
 
 it("shows the voice button on the first Tree Chat card of a new local draft thread and passes createThread on submit", async () => {
