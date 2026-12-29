@@ -361,4 +361,169 @@ describe("BashScope memory thrashing guard", () => {
       }),
     ),
   );
+
+  it.effect("rejects malformed or path-traversal unit names in watch and exitReason", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const readPaths: Array<string> = [];
+        const killed: Array<string> = [];
+        const readScopeCalls: Array<string> = [];
+
+        const guard = makeJobScopeGuard({
+          systemd: Effect.succeed({ systemctl: "/bin/systemctl" }),
+          layerScope: scope,
+          resolveSliceControlGroup: Effect.succeed("/slice"),
+          readScope: (_systemctl, unit) =>
+            Effect.sync(() => {
+              readScopeCalls.push(unit);
+              return undefined;
+            }),
+          readCgroupFile: (controlGroup, file) =>
+            Effect.sync(() => {
+              readPaths.push(`${controlGroup}/${file}`);
+              return "";
+            }),
+          writeCgroupKill: (controlGroup) =>
+            Effect.sync(() => {
+              killed.push(controlGroup);
+              return true;
+            }),
+          sendSigkill: () => Effect.succeed(false),
+          classifyScope: () => "gone",
+          forget: () => Effect.void,
+        });
+
+        for (const badUnit of [
+          "t3code-job-../../other.scope",
+          "t3code-job-sub/child.scope",
+          "t3code-job-.scope",
+          "t3code-job-foo bar.scope",
+        ]) {
+          yield* guard.watch(badUnit, 64);
+          expect(yield* guard.exitReason(badUnit, true)).toBeUndefined();
+        }
+        yield* TestClock.adjust("2 seconds");
+        expect(readPaths).toEqual([]);
+        expect(readScopeCalls).toEqual([]);
+        expect(killed).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("keeps monitoring across transient memory.events and memory.stat read failures", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const unit = "t3code-job-transient-read.scope";
+        const cg = makeCgroup();
+        const killed: Array<string> = [];
+        let failEvents = false;
+        let failStat = false;
+
+        const guard = makeJobScopeGuard({
+          systemd: Effect.succeed({ systemctl: "/bin/systemctl" }),
+          layerScope: scope,
+          resolveSliceControlGroup: Effect.succeed("/slice"),
+          readScope: () => Effect.undefined,
+          readCgroupFile: (controlGroup, file) =>
+            Effect.sync(() => {
+              if (controlGroup !== `/slice/${unit}`) return "";
+              if (file === "memory.events" && failEvents) return "";
+              if (file === "memory.stat" && failStat) return "";
+              return renderCgroupFile(cg, file);
+            }),
+          writeCgroupKill: (controlGroup) =>
+            Effect.sync(() => {
+              killed.push(controlGroup);
+              cg.populated = false;
+              return true;
+            }),
+          sendSigkill: () => Effect.succeed(false),
+          classifyScope: () => "gone",
+          forget: () => Effect.void,
+        });
+
+        yield* guard.watch(unit, 64);
+
+        // Initial healthy tick establishes controlGroup.
+        yield* TestClock.adjust("1 second");
+
+        // Transient memory.events failure then transient memory.stat failure must not stop watching.
+        failEvents = true;
+        yield* TestClock.adjust("1 second");
+        failEvents = false;
+
+        cg.maxEvents += 200;
+        cg.refaultFile += 5_000;
+        failStat = true;
+        yield* TestClock.adjust("1 second");
+        failStat = false;
+
+        // Subsequent sustained thrashing is still detected and killed.
+        for (let i = 0; i < 4; i += 1) {
+          cg.maxEvents += 200;
+          cg.refaultFile += 5_000;
+          yield* TestClock.adjust("1 second");
+        }
+
+        expect(killed).toEqual([`/slice/${unit}`]);
+        expect(yield* guard.exitReason(unit, true)).toBe("oom-thrash");
+      }),
+    ),
+  );
+
+  it.effect("recovers persisted oom-thrash reason across a guard restart until cleared", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const unit = "t3code-job-restart01.scope";
+        const cg = makeCgroup();
+        const persisted = new Set<string>();
+        const forgotten: Array<string> = [];
+        const thrashStore = {
+          mark: (target: string) => Effect.sync(() => void persisted.add(target)),
+          has: (target: string) => Effect.sync(() => persisted.has(target)),
+          clear: (target: string) => Effect.sync(() => void persisted.delete(target)),
+        };
+
+        const makeGuard = () =>
+          makeJobScopeGuard({
+            systemd: Effect.succeed({ systemctl: "/bin/systemctl" }),
+            layerScope: scope,
+            resolveSliceControlGroup: Effect.succeed("/slice"),
+            readScope: () => Effect.undefined,
+            readCgroupFile: (controlGroup, file) =>
+              Effect.sync(() =>
+                controlGroup === `/slice/${unit}` ? renderCgroupFile(cg, file) : "",
+              ),
+            writeCgroupKill: () =>
+              Effect.sync(() => {
+                cg.populated = false;
+                return true;
+              }),
+            sendSigkill: () => Effect.succeed(false),
+            classifyScope: () => "gone",
+            forget: (_systemctl, target) => Effect.sync(() => void forgotten.push(target)),
+            thrashStore,
+          });
+
+        const beforeRestart = makeGuard();
+        yield* beforeRestart.watch(unit, 64);
+        for (let i = 0; i < 4; i += 1) {
+          cg.maxEvents += 200;
+          cg.refaultFile += 5_000;
+          yield* TestClock.adjust("1 second");
+        }
+        expect(persisted.has(unit)).toBe(true);
+
+        const afterRestart = makeGuard();
+        expect(yield* afterRestart.exitReason(unit, false)).toBe("oom-thrash");
+        expect(yield* afterRestart.exitReason(unit, true)).toBe("oom-thrash");
+        expect(persisted.has(unit)).toBe(false);
+        expect(forgotten).toEqual([unit]);
+        expect(yield* afterRestart.exitReason(unit, false)).toBeUndefined();
+      }),
+    ),
+  );
 });

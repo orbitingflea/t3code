@@ -36,8 +36,10 @@ interface ThrashSnapshot {
   readonly memoryMaxBytes: number;
 }
 
+const JOB_SCOPE_UNIT_PATTERN = /^t3code-job-[a-zA-Z0-9_-]+\.scope$/;
+
 function isJobScopeUnit(unit: string): boolean {
-  return unit.startsWith("t3code-job-") && unit.endsWith(".scope");
+  return JOB_SCOPE_UNIT_PATTERN.test(unit);
 }
 
 function parseCounter(text: string, key: string): number | undefined {
@@ -125,6 +127,12 @@ export function applyBashLimits(
   };
 }
 
+export interface ThrashKillStore {
+  readonly mark: (unit: string) => Effect.Effect<void>;
+  readonly has: (unit: string) => Effect.Effect<boolean>;
+  readonly clear: (unit: string) => Effect.Effect<void>;
+}
+
 export const makeJobScopeGuard = (deps: {
   readonly systemd: Effect.Effect<{ readonly systemctl: string } | undefined>;
   readonly layerScope: Scope.Scope;
@@ -135,6 +143,7 @@ export const makeJobScopeGuard = (deps: {
   readonly classifyScope: (state: ScopeState) => string;
   readonly forget: (systemctl: string, unit: string) => Effect.Effect<void>;
   readonly resolveSliceControlGroup?: Effect.Effect<string | undefined>;
+  readonly thrashStore?: ThrashKillStore;
 }) => {
   const watchers = new Map<string, Fiber.Fiber<void, never>>();
   const killing = new Map<string, Deferred.Deferred<void>>();
@@ -200,7 +209,15 @@ export const makeJobScopeGuard = (deps: {
         memoryEvents = resolved.memoryEvents;
       } else {
         memoryEvents = yield* deps.readCgroupFile(controlGroup, "memory.events");
-        if (memoryEvents.length === 0) return;
+        if (memoryEvents.length === 0) {
+          const cgroupEvents = yield* deps.readCgroupFile(controlGroup, "cgroup.events");
+          if (parseCounter(cgroupEvents, "populated") === 0) return;
+          missingTicks += 1;
+          if (missingTicks >= MISSING_SCOPE_STARTUP_TICKS) return;
+          baseline = undefined;
+          streak = 0;
+          continue;
+        }
       }
 
       if (
@@ -213,9 +230,13 @@ export const makeJobScopeGuard = (deps: {
       const maxEvents = parseCounter(memoryEvents, "max") ?? 0;
       if (prevMaxEvents === undefined) {
         prevMaxEvents = maxEvents;
-        if (maxEvents === 0) continue;
+        if (maxEvents === 0) {
+          missingTicks = 0;
+          continue;
+        }
       } else if (maxEvents <= prevMaxEvents) {
         prevMaxEvents = maxEvents;
+        missingTicks = 0;
         baseline = undefined;
         streak = 0;
         continue;
@@ -233,7 +254,15 @@ export const makeJobScopeGuard = (deps: {
         { concurrency: 4 },
       );
 
-      if (memoryStat.length === 0 || parseCounter(cgroupEvents, "populated") === 0) return;
+      if (parseCounter(cgroupEvents, "populated") === 0) return;
+      if (memoryStat.length === 0) {
+        missingTicks += 1;
+        if (missingTicks >= MISSING_SCOPE_STARTUP_TICKS) return;
+        baseline = undefined;
+        streak = 0;
+        continue;
+      }
+      missingTicks = 0;
 
       const parsedMax = parseMemoryMaxBytes(memoryMaxText);
       if (parsedMax === "max") {
@@ -292,6 +321,7 @@ export const makeJobScopeGuard = (deps: {
               (yield* deps.sendSigkill(scope.systemctl, unit));
             if (killed) {
               rememberThrashKill(unit);
+              if (deps.thrashStore !== undefined) yield* deps.thrashStore.mark(unit);
               yield* Effect.logWarning("Background job killed: sustained memory thrashing", {
                 unit,
                 memoryMiB,
@@ -320,6 +350,10 @@ export const makeJobScopeGuard = (deps: {
     "AgentScope.watchJobLimits",
   )(function* (unit, memoryMiB) {
     if (!isJobScopeUnit(unit) || watchers.has(unit) || thrashKilled.has(unit)) return;
+    if (deps.thrashStore !== undefined && (yield* deps.thrashStore.has(unit))) {
+      rememberThrashKill(unit);
+      return;
+    }
     let finished = false;
     let fiber: Fiber.Fiber<void, never> | undefined;
     fiber = yield* monitorUnit(unit, memoryMiB).pipe(
@@ -341,9 +375,13 @@ export const makeJobScopeGuard = (deps: {
       const inflightKill = killing.get(unit);
       if (inflightKill !== undefined) yield* Deferred.await(inflightKill);
       const scope = yield* deps.systemd;
-      if (thrashKilled.has(unit)) {
+      const wasThrashKilled =
+        thrashKilled.has(unit) ||
+        (deps.thrashStore !== undefined && (yield* deps.thrashStore.has(unit)));
+      if (wasThrashKilled) {
         if (clear) {
           thrashKilled.delete(unit);
+          if (deps.thrashStore !== undefined) yield* deps.thrashStore.clear(unit);
           if (scope) yield* deps.forget(scope.systemctl, unit);
         }
         return "oom-thrash";
