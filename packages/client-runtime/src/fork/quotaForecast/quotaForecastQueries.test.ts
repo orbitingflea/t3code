@@ -5,7 +5,9 @@ import {
   type GetQuotaForecastBudgetsResult,
   type GetQuotaForecastHistoryResult,
 } from "@t3tools/contracts/fork/quotaForecast";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -401,6 +403,211 @@ describe("quotaForecastQueries", () => {
       expect(registry.get(queries.budgetsAtom).loading).toBe(false);
     } finally {
       registry.dispose();
+    }
+  });
+
+  it("queries fallback environments only when a primary history query fails or returns an empty errored source", () => {
+    const primaryEnvId = EnvironmentId.make("env-primary");
+    const fallbackEnvId = EnvironmentId.make("env-fallback");
+    const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [primaryEnvId, makePresentations({}).get(ENV_ID)!],
+      [fallbackEnvId, makePresentations({}).get(ENV_ID)!],
+    ]);
+    const presentationsAtom = Atom.make(presentations);
+    const runtime = Atom.runtime(
+      Layer.empty as unknown as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const queries = createQuotaForecastQueries(runtime, presentationsAtom);
+    const primaryAtom = queries.historyAtom(presentations, primaryEnvId, QUERY_INPUT);
+    const fallbackAtom = queries.historyAtom(presentations, fallbackEnvId, QUERY_INPUT);
+    const okResult: GetQuotaForecastHistoryResult = {
+      now: NOW_SECONDS,
+      sources: [
+        {
+          sourceId: UsageLimitSourceId.make("pool-1"),
+          label: "Pool 1",
+          truncated: false,
+          points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+        },
+      ],
+    };
+
+    const okRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(primaryAtom, AsyncResult.success(okResult)),
+        Atom.initialValue(fallbackAtom, AsyncResult.success(okResult)),
+      ],
+    });
+    try {
+      okRegistry.mount(primaryAtom);
+      const entries = okRegistry.get(
+        queries.historyResultsAtom([primaryEnvId], QUERY_INPUT, [fallbackEnvId]),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([primaryEnvId]);
+    } finally {
+      okRegistry.dispose();
+    }
+
+    const failedRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(primaryAtom, AsyncResult.failure(Cause.fail(new Error("RPC failed")))),
+        Atom.initialValue(fallbackAtom, AsyncResult.success(okResult)),
+      ],
+    });
+    try {
+      failedRegistry.mount(primaryAtom);
+      failedRegistry.mount(fallbackAtom);
+      const entries = failedRegistry.get(
+        queries.historyResultsAtom([primaryEnvId], QUERY_INPUT, [fallbackEnvId]),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([primaryEnvId, fallbackEnvId]);
+      expect(entries[1]?.result._tag).toBe("Success");
+    } finally {
+      failedRegistry.dispose();
+    }
+  });
+
+  it("ignores unrelated provider errors and queries separate fallbacks for multiple missing hubs", () => {
+    const primaryA = EnvironmentId.make("env-primary-a");
+    const primaryB = EnvironmentId.make("env-primary-b");
+    const fallbackA = EnvironmentId.make("env-fallback-a");
+    const fallbackB = EnvironmentId.make("env-fallback-b");
+    const makePoolPres = (
+      sources: ReadonlyArray<{
+        readonly id: string;
+        readonly endpoint: string;
+        readonly driver: "codex" | "claudeAgent";
+      }>,
+    ): EnvironmentPresentationWithProviders => {
+      const base = makePresentations({}).get(ENV_ID)!;
+      return {
+        ...base,
+        serverConfig: {
+          ...base.serverConfig!,
+          usageLimitSources: sources.map((source) => ({
+            id: UsageLimitSourceId.make(source.id),
+            kind: "pool" as const,
+            label: source.id,
+            endpoint: source.endpoint,
+            checkedAt: "2026-12-20T12:00:00.000Z",
+            accounts: [
+              {
+                id: `${source.id}-acct`,
+                label: `${source.id}-acct`,
+                driver: ProviderDriverKind.make(source.driver),
+                usageLimits: { checkedAt: "2026-12-20T12:00:00.000Z", windows: [] },
+              },
+            ],
+          })),
+        },
+      };
+    };
+    const presentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      [
+        primaryA,
+        makePoolPres([
+          { id: "pool-codex-a", endpoint: "https://hub-a.example", driver: "codex" },
+          { id: "pool-claude-x", endpoint: "https://hub-x.example", driver: "claudeAgent" },
+        ]),
+      ],
+      [
+        primaryB,
+        makePoolPres([{ id: "pool-codex-b", endpoint: "https://hub-b.example", driver: "codex" }]),
+      ],
+      [
+        fallbackA,
+        makePoolPres([{ id: "pool-codex-a", endpoint: "https://hub-a.example", driver: "codex" }]),
+      ],
+      [
+        fallbackB,
+        makePoolPres([{ id: "pool-codex-b", endpoint: "https://hub-b.example", driver: "codex" }]),
+      ],
+    ]);
+    const presentationsAtom = Atom.make(presentations);
+    const runtime = Atom.runtime(
+      Layer.empty as unknown as Layer.Layer<EnvironmentRegistry.EnvironmentRegistry>,
+    );
+    const queries = createQuotaForecastQueries(runtime, presentationsAtom);
+    const atomPrimaryA = queries.historyAtom(presentations, primaryA, QUERY_INPUT);
+    const atomPrimaryB = queries.historyAtom(presentations, primaryB, QUERY_INPUT);
+    const atomFallbackA = queries.historyAtom(presentations, fallbackA, QUERY_INPUT);
+    const atomFallbackB = queries.historyAtom(presentations, fallbackB, QUERY_INPUT);
+    const okSource = (id: string) => ({
+      sourceId: UsageLimitSourceId.make(id),
+      label: id,
+      truncated: false,
+      points: [{ ts: NOW_SECONDS - 60, accounts: [] }],
+    });
+
+    const unrelatedErrorRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(
+          atomPrimaryA,
+          AsyncResult.success({
+            now: NOW_SECONDS,
+            sources: [
+              okSource("pool-codex-a"),
+              {
+                sourceId: UsageLimitSourceId.make("pool-claude-x"),
+                label: "pool-claude-x",
+                error: "upstream 502",
+                truncated: false,
+                points: [],
+              },
+            ],
+          }),
+        ),
+        Atom.initialValue(
+          atomFallbackA,
+          AsyncResult.success({ now: NOW_SECONDS, sources: [okSource("pool-codex-a")] }),
+        ),
+      ],
+    });
+    try {
+      unrelatedErrorRegistry.mount(atomPrimaryA);
+      const entries = unrelatedErrorRegistry.get(
+        queries.historyResultsAtom([primaryA], QUERY_INPUT, [fallbackA], "codex"),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([primaryA]);
+    } finally {
+      unrelatedErrorRegistry.dispose();
+    }
+
+    const multiHubRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(atomPrimaryA, AsyncResult.failure(Cause.fail(new Error("A failed")))),
+        Atom.initialValue(atomPrimaryB, AsyncResult.failure(Cause.fail(new Error("B failed")))),
+        Atom.initialValue(
+          atomFallbackA,
+          AsyncResult.success({ now: NOW_SECONDS, sources: [okSource("pool-codex-a")] }),
+        ),
+        Atom.initialValue(
+          atomFallbackB,
+          AsyncResult.success({ now: NOW_SECONDS, sources: [okSource("pool-codex-b")] }),
+        ),
+      ],
+    });
+    try {
+      multiHubRegistry.mount(atomPrimaryA);
+      multiHubRegistry.mount(atomPrimaryB);
+      multiHubRegistry.mount(atomFallbackA);
+      multiHubRegistry.mount(atomFallbackB);
+      const entries = multiHubRegistry.get(
+        queries.historyResultsAtom(
+          [primaryA, primaryB],
+          QUERY_INPUT,
+          [fallbackA, fallbackB],
+          "codex",
+        ),
+      );
+      expect(entries.map((e) => e.environmentId)).toEqual([
+        primaryA,
+        primaryB,
+        fallbackA,
+        fallbackB,
+      ]);
+    } finally {
+      multiHubRegistry.dispose();
     }
   });
 });

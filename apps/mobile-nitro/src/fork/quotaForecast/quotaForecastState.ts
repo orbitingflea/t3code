@@ -104,8 +104,10 @@ const authorizedBudgetEnvIdsAtom = Atom.family((selectionKey: string | null) => 
 export function useQuotaForecastHistories(
   environmentIds: ReadonlyArray<EnvironmentId>,
   input: QuotaForecastHistoryQueryKey,
+  fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+  driver?: string,
 ) {
-  return useAtomValue(queries.historiesAtom(environmentIds, input));
+  return useAtomValue(queries.historiesAtom(environmentIds, input, fallbackEnvironmentIds, driver));
 }
 
 export function useQuotaForecastBudgets(

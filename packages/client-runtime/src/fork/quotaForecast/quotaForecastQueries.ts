@@ -6,6 +6,8 @@ import {
   QUOTA_FORECAST_WS_METHODS,
   type QuotaForecastBudgetSnapshot,
 } from "@t3tools/contracts/fork/quotaForecast";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import { hubIdentity } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -42,6 +44,11 @@ export interface QuotaForecastHistoryEntry {
   readonly error: string | null;
 }
 
+export interface QuotaForecastHistoryResultEntry {
+  readonly environmentId: EnvironmentId;
+  readonly result: AsyncResult.AsyncResult<GetQuotaForecastHistoryResult, unknown>;
+}
+
 export interface QuotaForecastBudgetEntry {
   readonly environmentId: EnvironmentId;
   readonly budget: QuotaForecastBudgetSnapshot;
@@ -71,6 +78,58 @@ function persistRecent<A extends { readonly now: number }, I>(
     save: (environmentId, key, value) =>
       isComplete(value) ? base.save(environmentId, key, value) : Effect.void,
   };
+}
+
+export function poolSourceMatchesDriver(
+  snapshot: UsageLimitSourceSnapshot | undefined,
+  driver?: string,
+): boolean {
+  return (
+    driver === undefined ||
+    snapshot === undefined ||
+    snapshot.accounts.length === 0 ||
+    snapshot.accounts.some((account) => account.driver === driver)
+  );
+}
+
+export function poolSourceIdentity(
+  environmentId: EnvironmentId,
+  presentation: EnvironmentPresentationWithProviders | undefined,
+  sourceId: UsageLimitSourceSnapshot["id"],
+): {
+  readonly identity: string;
+  readonly snapshot: UsageLimitSourceSnapshot | undefined;
+} {
+  const snapshot = presentation?.serverConfig?.usageLimitSources?.find(
+    (source) => source.kind === "pool" && source.id === sourceId,
+  );
+  return {
+    identity: hubIdentity(environmentId, snapshot ?? { id: sourceId }),
+    snapshot,
+  };
+}
+
+export function environmentPoolSourceIds(
+  presentation: EnvironmentPresentationWithProviders,
+  driver?: string,
+): ReadonlyArray<UsageLimitSourceSnapshot["id"]> {
+  const { serverConfig } = presentation;
+  if (serverConfig === null) return [];
+  const ids = new Set<UsageLimitSourceSnapshot["id"]>();
+  for (const source of serverConfig.usageLimitSources ?? []) {
+    if (source.kind === "pool" && poolSourceMatchesDriver(source, driver)) {
+      ids.add(source.id);
+    }
+  }
+  for (const [id, config] of Object.entries(serverConfig.settings?.usageLimitSources ?? {})) {
+    if (!config.enabled || config.kind !== "pool") continue;
+    const sourceId = id as UsageLimitSourceSnapshot["id"];
+    const snapshot = serverConfig.usageLimitSources?.find((source) => source.id === sourceId);
+    if (poolSourceMatchesDriver(snapshot, driver)) {
+      ids.add(sourceId);
+    }
+  }
+  return [...ids];
 }
 
 export function createQuotaForecastQueries<R, ER>(
@@ -116,32 +175,140 @@ export function createQuotaForecastQueries<R, ER>(
     return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
   };
 
-  const historiesForKeyAtom = Atom.family((key: string) => {
+  const historyResultsForKeyAtom = Atom.family((key: string) => {
     const parsed = JSON.parse(key) as {
       readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      readonly fallbackEnvironmentIds: ReadonlyArray<EnvironmentId>;
       readonly input: QuotaForecastHistoryQueryKey;
+      readonly driver?: string | undefined;
     };
-    return Atom.make((get): ReadonlyArray<QuotaForecastHistoryEntry> => {
+    return Atom.make((get): ReadonlyArray<QuotaForecastHistoryResultEntry> => {
       const presentations = get(presentationsAtom);
-      return parsed.environmentIds.map((environmentId) => {
+      const primary = parsed.environmentIds.map((environmentId) => ({
+        environmentId,
+        result: get(historyAtom(presentations, environmentId, parsed.input)),
+      }));
+      if (parsed.fallbackEnvironmentIds.length === 0) return primary;
+
+      const coveredHubs = new Set<string>();
+      const missingHubs = new Set<string>();
+      let needsOpaqueFallback = false;
+
+      const expectedHubsFor = (environmentId: EnvironmentId): ReadonlyArray<string> => {
+        const presentation = presentations.get(environmentId);
+        return presentation
+          ? environmentPoolSourceIds(presentation, parsed.driver).map(
+              (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
+            )
+          : [];
+      };
+
+      for (const { environmentId, result } of primary) {
+        const presentation = presentations.get(environmentId);
+        const expectedHubs = expectedHubsFor(environmentId);
+        if (result._tag === "Failure") {
+          if (expectedHubs.length === 0) {
+            needsOpaqueFallback = true;
+          } else {
+            for (const hub of expectedHubs) {
+              if (!coveredHubs.has(hub)) missingHubs.add(hub);
+            }
+          }
+          continue;
+        }
+        if (result._tag !== "Success") continue;
+        for (const source of result.value.sources) {
+          const { identity, snapshot } = poolSourceIdentity(
+            environmentId,
+            presentation,
+            source.sourceId,
+          );
+          if (!poolSourceMatchesDriver(snapshot, parsed.driver)) continue;
+          if (source.error !== undefined && source.points.length === 0) {
+            if (!coveredHubs.has(identity)) missingHubs.add(identity);
+          } else {
+            coveredHubs.add(identity);
+            missingHubs.delete(identity);
+          }
+        }
+        if (expectedHubs.length === 0) {
+          if (result.value.sources.length === 0) needsOpaqueFallback = true;
+        } else {
+          for (const hub of expectedHubs) {
+            if (!coveredHubs.has(hub)) missingHubs.add(hub);
+          }
+        }
+      }
+
+      if (missingHubs.size === 0 && !needsOpaqueFallback) return primary;
+
+      const entries = [...primary];
+      for (const environmentId of parsed.fallbackEnvironmentIds) {
+        const fallbackHubs = expectedHubsFor(environmentId);
+        if (
+          !needsOpaqueFallback &&
+          fallbackHubs.length > 0 &&
+          !fallbackHubs.some((hub) => missingHubs.has(hub))
+        ) {
+          continue;
+        }
+        const presentation = presentations.get(environmentId);
         const result = get(historyAtom(presentations, environmentId, parsed.input));
-        return {
-          environmentId,
-          data: AsyncResult.getOrElse(result, () => null),
-          error:
-            result._tag === "Failure"
-              ? (errorDisplayMessage(Cause.squash(result.cause)) ??
-                "The environment request failed.")
-              : null,
-        };
-      });
-    }).pipe(Atom.withLabel(`quota-forecast:histories:${key}`));
+        entries.push({ environmentId, result });
+        if (result._tag === "Initial") {
+          for (const hub of fallbackHubs) missingHubs.delete(hub);
+          if (fallbackHubs.length === 0) needsOpaqueFallback = false;
+        } else if (result._tag === "Success") {
+          for (const source of result.value.sources) {
+            const { identity, snapshot } = poolSourceIdentity(
+              environmentId,
+              presentation,
+              source.sourceId,
+            );
+            if (!poolSourceMatchesDriver(snapshot, parsed.driver)) continue;
+            if (source.error === undefined || source.points.length > 0) {
+              coveredHubs.add(identity);
+              missingHubs.delete(identity);
+              needsOpaqueFallback = false;
+            }
+          }
+        }
+        if (missingHubs.size === 0 && !needsOpaqueFallback) break;
+      }
+      return entries;
+    }).pipe(Atom.withLabel(`quota-forecast:history-results:${key}`));
   });
+
+  const historyResultsAtom = (
+    environmentIds: ReadonlyArray<EnvironmentId>,
+    input: QuotaForecastHistoryQueryKey,
+    fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+    driver?: string,
+  ) =>
+    historyResultsForKeyAtom(
+      JSON.stringify({ environmentIds, fallbackEnvironmentIds, input, driver }),
+    );
+
+  const historiesForKeyAtom = Atom.family((key: string) =>
+    Atom.map(historyResultsForKeyAtom(key), (entries): ReadonlyArray<QuotaForecastHistoryEntry> =>
+      entries.map(({ environmentId, result }) => ({
+        environmentId,
+        data: AsyncResult.getOrElse(result, () => null),
+        error:
+          result._tag === "Failure"
+            ? (errorDisplayMessage(Cause.squash(result.cause)) ?? "The environment request failed.")
+            : null,
+      })),
+    ).pipe(Atom.withLabel(`quota-forecast:histories:${key}`)),
+  );
 
   const historiesAtom = (
     environmentIds: ReadonlyArray<EnvironmentId>,
     input: QuotaForecastHistoryQueryKey,
-  ) => historiesForKeyAtom(JSON.stringify({ environmentIds, input }));
+    fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+    driver?: string,
+  ) =>
+    historiesForKeyAtom(JSON.stringify({ environmentIds, fallbackEnvironmentIds, input, driver }));
 
   const refreshHistoryAtom = Atom.fnSync(
     (
@@ -274,6 +441,7 @@ export function createQuotaForecastQueries<R, ER>(
 
   return {
     historyAtom,
+    historyResultsAtom,
     historiesAtom,
     refreshHistory,
     refreshHistoryAtom,
