@@ -186,17 +186,15 @@ private final class LiveCapture: @unchecked Sendable {
     var category: AVAudioSession.CategoryOptions = [.defaultToSpeaker]
     category.insert(options.allowBluetooth ? .allowBluetoothHFP : .allowBluetoothA2DP)
     if !options.call { category.insert(.mixWithOthers) }
-    try session.setCategory(.playAndRecord, mode: .voiceChat, options: category)
+    try session.setCategory(
+      .playAndRecord, mode: options.call ? .voiceChat : .spokenAudio, options: category)
     try session.setActive(true)
     if let input = session.availableInputs?.first(where: { $0.uid == options.inputUid }) {
       try session.setPreferredInput(input)
     }
-    try engine.inputNode.setVoiceProcessingEnabled(true)
     if options.call {
+      try engine.inputNode.setVoiceProcessingEnabled(true)
       playbackNodes = CallPlaybackNodes(engine: engine)
-    } else {
-      engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(
-        enableAdvancedDucking: false, duckingLevel: .min)
     }
     try listen()
     if let playbackNodes {
@@ -263,6 +261,16 @@ private final class LiveCapture: @unchecked Sendable {
     playbackNodes?.connect()
     let input = engine.inputNode
     input.removeTap(onBus: 0)
+    // Voice processing would drop stereo Bluetooth headphones to call quality, and they make no echo.
+    if !input.isVoiceProcessingEnabled,
+      !AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: {
+        $0.portType == .bluetoothA2DP
+      })
+    {
+      try input.setVoiceProcessingEnabled(true)
+      input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+        enableAdvancedDucking: false, duckingLevel: .min)
+    }
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0,
       let target = AVAudioFormat(
