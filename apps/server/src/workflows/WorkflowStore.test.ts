@@ -675,8 +675,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         watches: store.watches,
         runsToEndOne: store.runsToEnd("onEnd", 5, ["intake@1"]),
         runsToEndMany: store.runsToEnd("onEnd", 5, ["intake@1", "other@1"]),
-        sweepHints: store.sweepHints,
-        hasCancelsCutShort: store.hasCancelsCutShort("onEnd"),
+        nextWaitDeadline: store.nextWaitDeadline,
         pruneSkipped: store.pruneSkipped(1, 100),
       };
       const plans: Record<string, ReadonlyArray<string>> = {};
@@ -738,8 +737,8 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         );
       }
       assert.isTrue(
-        plans.hasCancelsCutShort!.some((detail) => detail.includes("workflow_steps_running")),
-        JSON.stringify(plans.hasCancelsCutShort),
+        plans.nextWaitDeadline!.some((detail) => detail.includes("workflow_waits_open_deadline")),
+        JSON.stringify(plans.nextWaitDeadline),
       );
       // A list of one status comes in index order, with no sort of every run of that status.
       assert.isFalse(
