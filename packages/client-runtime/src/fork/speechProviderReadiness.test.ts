@@ -133,18 +133,19 @@ describe("speechProviderReadiness", () => {
   });
 
   it("marks policy-blocked catalogs so clients do not offer key configuration", async () => {
+    const policyBlockedCatalog = {
+      ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+      apiKeyProvider: "openai" as const,
+      hostAuthAvailable: false,
+      error: "OpenAI speech credentials are blocked by this environment's managed policy.",
+      errorReason: "policy-blocked" as const,
+    };
     const blocked = await checkSpeechProviderReadiness({
       prepared,
       provider: "openai-realtime",
       environmentLabel: "Mac",
       supportsSettingsKey: true,
-      getCatalog: async () => ({
-        ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
-        apiKeyProvider: "openai",
-        hostAuthAvailable: false,
-        error: "OpenAI speech credentials are blocked by this environment's managed policy.",
-        errorReason: "policy-blocked",
-      }),
+      getCatalog: async () => policyBlockedCatalog,
       getKeys: async () => noKeys,
     });
     expect(blocked).toMatchObject({
@@ -152,5 +153,17 @@ describe("speechProviderReadiness", () => {
       policyBlocked: true,
     });
     expect(canConfigureSpeechProvider(blocked, "openai-realtime", true, true)).toBe(false);
+
+    const blockedWithKeyError = await checkSpeechProviderReadiness({
+      prepared,
+      provider: "openai-realtime",
+      environmentLabel: "Mac",
+      supportsSettingsKey: true,
+      getCatalog: async () => policyBlockedCatalog,
+      getKeys: async () => {
+        throw new Error("keys lookup failed");
+      },
+    });
+    expect(blockedWithKeyError).toEqual(blocked);
   });
 });

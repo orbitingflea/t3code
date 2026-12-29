@@ -293,10 +293,10 @@ export function ReadAloudSection() {
   const providerEnvironment = environments.find(
     (environment) => environment.environmentId === settings.environmentId,
   );
-  const keyProvider = catalogState.key === catalogKey ? catalog.apiKeyProvider : null;
+  const catalogLoaded = catalogState.key === catalogKey;
+  const keyProvider = catalogLoaded ? catalog.apiKeyProvider : null;
   const keySaved = keyProvider ? catalogState.keys?.[keyProvider] : undefined;
-  const keyBlockedByPolicy =
-    catalogState.key === catalogKey && catalog.errorReason === "policy-blocked";
+  const keyBlockedByPolicy = catalogLoaded && catalog.errorReason === "policy-blocked";
   const keyWarning =
     keyProvider && !keyBlockedByPolicy && !catalog.hostAuthAvailable && keySaved === false
       ? canManage
@@ -547,90 +547,97 @@ export function ReadAloudSection() {
           )}
         </ListSection>
       )}
-      {cloud && !keyBlockedByPolicy && prepared && canManage && (
-        <ListSection
-          title={gt`Speech API key`}
-          footer={
-            keySaved
-              ? gt`Leave this empty to keep using the key already saved for dictation.`
-              : undefined
-          }
-        >
-          <View className="gap-3 p-4">
-            {apiKeyProvider === "openrouter" && (
-              <OpenRouterSignIn
-                prepared={prepared}
-                onSignedIn={() => {
-                  if (setupTarget && setupTarget.version !== installSourceVersion.current) return;
-                  setCatalogVersion((value) => value + 1);
-                  if (setupTarget)
-                    void chooseEnvironmentProvider(setupTarget.provider, setupTarget.environmentId);
+      {cloud &&
+        (setupTarget !== null || catalogLoaded) &&
+        !keyBlockedByPolicy &&
+        prepared &&
+        canManage && (
+          <ListSection
+            title={gt`Speech API key`}
+            footer={
+              keySaved
+                ? gt`Leave this empty to keep using the key already saved for dictation.`
+                : undefined
+            }
+          >
+            <View className="gap-3 p-4">
+              {apiKeyProvider === "openrouter" && (
+                <OpenRouterSignIn
+                  prepared={prepared}
+                  onSignedIn={() => {
+                    if (setupTarget && setupTarget.version !== installSourceVersion.current) return;
+                    setCatalogVersion((value) => value + 1);
+                    if (setupTarget)
+                      void chooseEnvironmentProvider(
+                        setupTarget.provider,
+                        setupTarget.environmentId,
+                      );
+                  }}
+                />
+              )}
+              <TextInput
+                accessibilityLabel={gt`Read-aloud API key`}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                textContentType="none"
+                importantForAutofill="no"
+                className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
+                value={key}
+                onChangeText={setKey}
+              />
+              <Button
+                label={gt`Save key`}
+                size="compact"
+                disabled={!key.trim()}
+                onPress={() => {
+                  if (!apiKeyProvider) return;
+                  const requestVersion = ++keyRequestVersion.current;
+                  const pendingSetup = setupTarget;
+                  setError("");
+                  void runSpeech(setCloudSpeechKey(prepared, apiKeyProvider, key.trim())).then(
+                    () => {
+                      if (requestVersion !== keyRequestVersion.current) return;
+                      setError("");
+                      setKey("");
+                      setCatalogVersion((value) => value + 1);
+                      if (pendingSetup)
+                        void chooseEnvironmentProvider(
+                          pendingSetup.provider,
+                          pendingSetup.environmentId,
+                        );
+                    },
+                    () => {
+                      if (requestVersion === keyRequestVersion.current)
+                        setError(gt`Could not save the API key.`);
+                    },
+                  );
                 }}
               />
-            )}
-            <TextInput
-              accessibilityLabel={gt`Read-aloud API key`}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="off"
-              textContentType="none"
-              importantForAutofill="no"
-              className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
-              value={key}
-              onChangeText={setKey}
-            />
-            <Button
-              label={gt`Save key`}
-              size="compact"
-              disabled={!key.trim()}
-              onPress={() => {
-                if (!apiKeyProvider) return;
-                const requestVersion = ++keyRequestVersion.current;
-                const pendingSetup = setupTarget;
-                setError("");
-                void runSpeech(setCloudSpeechKey(prepared, apiKeyProvider, key.trim())).then(
-                  () => {
-                    if (requestVersion !== keyRequestVersion.current) return;
-                    setError("");
-                    setKey("");
-                    setCatalogVersion((value) => value + 1);
-                    if (pendingSetup)
-                      void chooseEnvironmentProvider(
-                        pendingSetup.provider,
-                        pendingSetup.environmentId,
-                      );
-                  },
-                  () => {
-                    if (requestVersion === keyRequestVersion.current)
-                      setError(gt`Could not save the API key.`);
-                  },
-                );
-              }}
-            />
-            {keySaved && keyProvider && (
-              <Button
-                label={gt`Remove shared API key`}
-                size="compact"
-                onPress={() =>
-                  Dialog.confirm({
-                    title: gt`Remove the ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} key?`,
-                    message: catalog.hostAuthAvailable
-                      ? cloudSpeechSynthesisRemoveKeyHostAuthDescription(
-                          CLOUD_SPEECH_PROVIDER_NAMES[keyProvider],
-                          providerEnvironment?.label ?? gt`this environment`,
-                        )
-                      : gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
-                    confirmText: gt`Remove key`,
-                    destructive: true,
-                    onConfirm: removeKey,
-                  })
-                }
-              />
-            )}
-          </View>
-        </ListSection>
-      )}
+              {keySaved && keyProvider && (
+                <Button
+                  label={gt`Remove shared API key`}
+                  size="compact"
+                  onPress={() =>
+                    Dialog.confirm({
+                      title: gt`Remove the ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} key?`,
+                      message: catalog.hostAuthAvailable
+                        ? cloudSpeechSynthesisRemoveKeyHostAuthDescription(
+                            CLOUD_SPEECH_PROVIDER_NAMES[keyProvider],
+                            providerEnvironment?.label ?? gt`this environment`,
+                          )
+                        : gt`Everyone using ${{ company: CLOUD_SPEECH_PROVIDER_NAMES[keyProvider] }} for dictation or read aloud on ${{ environment: providerEnvironment?.label ?? gt`this environment` }} will lose access.`,
+                      confirmText: gt`Remove key`,
+                      destructive: true,
+                      onConfirm: removeKey,
+                    })
+                  }
+                />
+              )}
+            </View>
+          </ListSection>
+        )}
       {(error || keyWarning || catalogError || previewError) && (
         <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error || keyWarning || catalogError || previewError}

@@ -399,29 +399,40 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
 
 it("shows the managed-policy error instead of a missing-key warning when policy blocks OpenAI speech", async () => {
   const previous = getClientSettings().readAloud;
+  const catalogResponse = Promise.withResolvers<Response>();
+  let keysResolved = false;
   await updateClientSettings({
     readAloud: { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "openai-realtime", environmentId: id },
   });
   try {
     await withVoicePanel(
       (url) => {
-        if (url.pathname === "/api/voice/cloud/keys")
+        if (url.pathname === "/api/voice/cloud/keys") {
+          keysResolved = true;
           return Promise.resolve(
             Response.json({ openai: false, xai: false, openrouter: false, elevenlabs: false }),
           );
-        if (url.pathname === "/api/voice/synthesis/openai-realtime/models")
-          return Promise.resolve(
-            Response.json({
-              ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
-              apiKeyProvider: "openai",
-              hostAuthAvailable: false,
-              error: "OpenAI speech credentials are blocked by this environment's managed policy.",
-              errorReason: "policy-blocked",
-            }),
-          );
+        }
+        if (url.pathname === "/api/voice/synthesis/openai-realtime/models") {
+          return catalogResponse.promise;
+        }
         return null;
       },
       async (screen) => {
+        await vi.waitFor(() => expect(keysResolved).toBe(true));
+        expect(
+          screen.getByText("Laptop has no OpenAI API key. Add one with the key button.").query(),
+        ).toBeNull();
+        expect(screen.getByRole("button", { name: "Manage read-aloud key" }).query()).toBeNull();
+        catalogResponse.resolve(
+          Response.json({
+            ...EMPTY_SPEECH_SYNTHESIS_CATALOG,
+            apiKeyProvider: "openai",
+            hostAuthAvailable: false,
+            error: "OpenAI speech credentials are blocked by this environment's managed policy.",
+            errorReason: "policy-blocked",
+          }),
+        );
         await expect
           .element(
             screen.getByText(
@@ -569,3 +580,53 @@ it.each(["status", "code"] as const)(
     );
   },
 );
+
+it("re-checks OpenRouter sign-in status when focus returns while an earlier check is still in flight", async () => {
+  chooseAudioDestination({ kind: "environment", environmentId: id });
+  let statusCalls = 0;
+  let firstAborted = false;
+  const firstCheck = Promise.withResolvers<Response>();
+  using _tab = vi
+    .spyOn(window, "open")
+    .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
+  await withVoicePanel(
+    (url, request, init) => {
+      if (url.pathname === "/api/voice/cloud/keys")
+        return Promise.resolve(Response.json({ openai: false, xai: false, openrouter: false }));
+      if (url.pathname === "/api/voice/cloud/openrouter/sign-in")
+        return Promise.resolve(
+          Response.json({ authorizationUrl: "https://openrouter.ai/auth", state: "overlap-state" }),
+        );
+      if (url.pathname === "/api/voice/cloud/openrouter/sign-in/status") {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          const signal = init?.signal ?? (request instanceof Request ? request.signal : undefined);
+          signal?.addEventListener("abort", () => {
+            firstAborted = true;
+          });
+          return firstCheck.promise;
+        }
+        return Promise.resolve(Response.json({ status: "signed-in" }));
+      }
+      return null;
+    },
+    async (screen) => {
+      const destination = screen.getByRole("combobox", { name: "Transcribe with" });
+      await destination.click();
+      await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
+      await expect.element(dialog.getByRole("status")).toBeVisible();
+      await vi.waitFor(() => {
+        if (statusCalls === 0) window.dispatchEvent(new Event("focus"));
+        expect(statusCalls).toBe(1);
+      });
+      window.dispatchEvent(new Event("focus"));
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(firstAborted).toBe(true);
+      expect(statusCalls).toBe(2);
+      await expect.element(destination).toHaveTextContent("OpenRouter via Laptop");
+    },
+    "https://voice.example.test",
+  );
+});
