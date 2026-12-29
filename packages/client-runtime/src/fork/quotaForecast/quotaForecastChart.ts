@@ -39,9 +39,15 @@ const timeFormat = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
+const weekdayTimeFormat = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
 
 export const formatForecastDate = (tsMs: number) => dateFormat.format(tsMs);
 export const formatForecastTime = (tsMs: number) => timeFormat.format(tsMs);
+export const formatForecastWeekdayTime = (tsMs: number) => weekdayTimeFormat.format(tsMs);
 
 function formatAxisTick(tsMs: number, nowMs: number, spanMs: number): string {
   const diffMs = tsMs - nowMs;
@@ -141,6 +147,9 @@ export function interpolateTimelineAt<T extends { readonly tsMs: number }>(
     const prev = points[i - 1]!;
     const curr = points[i]!;
     if (curr.tsMs < targetMs) continue;
+    if (curr.tsMs === targetMs && i + 1 < points.length && points[i + 1]!.tsMs === targetMs) {
+      continue;
+    }
     const span = curr.tsMs - prev.tsMs;
     const ratio = span > 0 ? (targetMs - prev.tsMs) / span : 1;
     const a = valueOf(prev);

@@ -572,6 +572,7 @@ export function UsagePage() {
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
+                refreshRef={forecastRefreshRef}
               />
             ) : shown === null ? (
               <UsageSkeleton />

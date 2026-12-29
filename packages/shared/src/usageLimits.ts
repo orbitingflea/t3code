@@ -615,6 +615,7 @@ export interface LimitPoolMember {
   readonly account: LimitAccount;
   readonly window: ServerProviderUsageWindow;
   readonly refillPercent: number;
+  readonly weight: number;
 }
 
 export interface LimitPoolWindow {
@@ -869,7 +870,7 @@ function compensatedSum(values: readonly number[]): number {
 }
 
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
-  const byKey = new Map<string, LimitPoolMember[]>();
+  const byKey = new Map<string, Array<Omit<LimitPoolMember, "weight">>>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
       const member = poolMember(account, reported, now);
@@ -883,28 +884,40 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       else byKey.set(key, [member]);
     }
   }
-  const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
-    const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
-    const first = members[0]!.window;
-    const id = members[0]!.account.driver === "codex" ? key : first.id;
+  const pools = [...byKey].map(([key, rawMembers]): LimitPoolWindow => {
+    const first = rawMembers[0]!.window;
+    const id = rawMembers[0]!.account.driver === "codex" ? key : first.id;
+    const explicit = rawMembers.map((m) =>
+      first.kind === "session"
+        ? m.account.quotaWeights?.fiveHour
+        : first.kind === "weekly"
+          ? m.account.quotaWeights?.sevenDay
+          : undefined,
+    );
+    const hasExplicit = explicit.some((w) => typeof w === "number" && Number.isFinite(w) && w > 0);
     // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = members.map((m) => planCapacity(m.account, first.kind));
-    const weights = capacities.every((capacity) => capacity !== undefined)
-      ? capacities
-      : members.map(() => 1);
-    const weightOf = new Map(members.map((m, index) => [m, weights[index]!]));
+    const capacities = rawMembers.map((m) => planCapacity(m.account, first.kind));
+    const weights = hasExplicit
+      ? explicit.map((w) => (typeof w === "number" && Number.isFinite(w) && w > 0 ? w : 1))
+      : capacities.every((capacity) => capacity !== undefined)
+        ? capacities
+        : rawMembers.map(() => 1);
+    const members: LimitPoolMember[] = rawMembers.map((m, index) => ({
+      ...m,
+      weight: weights[index]!,
+    }));
+    const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
     // Sum in value order so reset order cannot change the rounded result.
     const usedPercent =
-      compensatedSum(
-        members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
-      ) / totalWeight;
+      compensatedSum(members.map((m) => m.window.usedPercent * m.weight).sort((a, b) => a - b)) /
+      totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
     const timed = members.flatMap((m) => {
       const share = elapsedShare(m.window, now);
       return share === null
         ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
+        : [{ used: m.window.usedPercent, elapsed: share, weight: m.weight }];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
     const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
@@ -921,9 +934,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
               {
                 member,
                 at,
-                restoresPercent: Math.round(
-                  (member.refillPercent * weightOf.get(member)!) / totalWeight,
-                ),
+                restoresPercent: Math.round((member.refillPercent * member.weight) / totalWeight),
               },
             ];
       })

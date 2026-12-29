@@ -40,6 +40,12 @@ export function useQuotaForecastBudgets(
   };
 }
 
+export function useRefreshQuotaForecastHistory() {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const triggerRefresh = useAtomSet(queries.refreshHistoryAtom);
+  return (environmentId: EnvironmentId | null) => triggerRefresh({ presentations, environmentId });
+}
+
 export function useQuotaGlobalResets(
   environmentIds: ReadonlyArray<EnvironmentId>,
   enabled: boolean,

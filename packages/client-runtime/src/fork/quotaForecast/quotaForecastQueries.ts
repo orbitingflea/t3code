@@ -71,6 +71,7 @@ export function createQuotaForecastQueries<R, ER>(
 ) {
   const forcedBudgetRefreshEnvs = new Set<EnvironmentId>();
   const forcedGlobalResetsEnvs = new Set<EnvironmentId>();
+  const trackedHistoryInputs = new Map<string, QuotaForecastHistoryQueryKey>();
 
   const historyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:quota-forecast:history",
@@ -98,12 +99,36 @@ export function createQuotaForecastQueries<R, ER>(
     environmentId: EnvironmentId,
     input: QuotaForecastHistoryQueryKey,
   ) => {
+    trackedHistoryInputs.set(`${input.lookbackSeconds}:${input.stepSeconds}`, input);
     const sources = Object.entries(
       presentations.get(environmentId)?.serverConfig?.settings?.usageLimitSources ?? {},
     )
       .filter(([, s]) => s.enabled && s.kind === "pool")
       .map(([id, s]) => JSON.stringify([id, s.url]));
     return historyQueryAtom({ environmentId, input: { ...input, poolSources: sources.sort() } });
+  };
+
+  const refreshHistoryAtom = Atom.fnSync(
+    (
+      target: {
+        readonly presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
+        readonly environmentId: EnvironmentId | null;
+      },
+      get,
+    ) => {
+      if (target.environmentId === null) return;
+      for (const input of trackedHistoryInputs.values()) {
+        get.refresh(historyAtom(target.presentations, target.environmentId, input));
+      }
+    },
+  );
+
+  const refreshHistory = (
+    registry: AtomRegistry.AtomRegistry,
+    presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+    environmentId: EnvironmentId | null,
+  ) => {
+    registry.set(refreshHistoryAtom, { presentations, environmentId });
   };
 
   const environmentBudgetsAtom = createEnvironmentQueryAtomFamily(runtime, {
@@ -211,6 +236,8 @@ export function createQuotaForecastQueries<R, ER>(
 
   return {
     historyAtom,
+    refreshHistory,
+    refreshHistoryAtom,
     environmentBudgetsAtom,
     budgetsAtom,
     budgetsAtomFor,

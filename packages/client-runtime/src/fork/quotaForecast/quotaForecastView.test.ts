@@ -2,13 +2,17 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastBudgetSnapshot } from "@t3tools/contracts/fork/quotaForecast";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
 import {
+  buildProviderLimitsPanelView,
   DEFAULT_QUOTA_FORECAST_PREFERENCES,
+  partitionProviderLimitWindows,
   resolveQuotaForecast,
   selectQuotaForecast,
 } from "./quotaForecastView.ts";
@@ -307,5 +311,207 @@ describe("selectQuotaForecast", () => {
     );
     expect(Number.isFinite(chart.toY(0))).toBe(true);
     expect(chart.sampleAt(100)?.remaining).toBe(0);
+  });
+
+  it("builds merged provider panel views with session fallback, reset-conditional takeaway, and active family partitioning", () => {
+    const envId = EnvironmentId.make("env-1");
+    const sessionOnly = new Map([
+      [envId, makePresentation("Local", [makeProvider("claudeAgent", [FIVE_HOUR_WINDOW])])],
+    ]);
+    const fallbackPanel = buildProviderLimitsPanelView({
+      presentations: sessionOnly,
+      providerId: "claude",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(fallbackPanel.horizon.label).toBe("5h");
+    expect(fallbackPanel.canSwitchWindow).toBe(false);
+    expect(fallbackPanel.takeaway).toBeNull();
+
+    const codexMonthlyOnly = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("codex", [
+            {
+              id: "primary",
+              kind: "monthly",
+              label: "Monthly",
+              usedPercent: 25,
+              resetsAt: "2027-01-01T00:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    expect(
+      buildProviderLimitsPanelView({
+        presentations: codexMonthlyOnly,
+        providerId: "codex",
+        preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+        expanded: false,
+        history: null,
+        historyError: null,
+        nowMs: NOW_MS,
+      }).view,
+    ).toBeNull();
+
+    const weightedCodex = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          {
+            ...makeProvider("codex", [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 100 }]),
+            instanceId: ProviderInstanceId.make("codex-plus"),
+            auth: {
+              status: "authenticated",
+              type: "subscription",
+              label: "ChatGPT Plus Subscription",
+              email: "plus@example.com",
+            },
+          },
+          {
+            ...makeProvider("codex", [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 0 }]),
+            instanceId: ProviderInstanceId.make("codex-pro"),
+            auth: {
+              status: "authenticated",
+              type: "subscription",
+              label: "ChatGPT Pro 200 Subscription",
+              email: "pro@example.com",
+            },
+          },
+        ]),
+      ],
+    ]);
+    const weightedPanel = buildProviderLimitsPanelView({
+      presentations: weightedCodex,
+      providerId: "codex",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(Math.round(weightedPanel.remainingPct ?? 0)).toBe(95);
+
+    const blockedSession = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("codex", [
+            {
+              ...FIVE_HOUR_WINDOW,
+              id: "primary",
+              usedPercent: 40,
+              resetsAt: "2026-12-20T16:00:00.000Z",
+            },
+            {
+              ...WEEKLY_WINDOW,
+              id: "secondary",
+              usedPercent: 100,
+              resetsAt: "2026-12-20T14:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    const blockedPanel = buildProviderLimitsPanelView({
+      presentations: blockedSession,
+      providerId: "codex",
+      preferences: { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, providerHorizons: { codex: "5h" } },
+      expanded: true,
+      history: null,
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(blockedPanel.remainingPct).toBe(0);
+    expect(blockedPanel.takeaway).toBe("Empty now");
+    expect(
+      blockedPanel.view?.series.forecastPoints.find((pt) => (pt.resetEvents?.length ?? 0) > 0)
+        ?.remaining,
+    ).toBeCloseTo(60, 1);
+
+    const agyLive3pOnly = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("antigravity", [
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude & GPT · Weekly",
+              usedPercent: 80,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    const live3pPanel = buildProviderLimitsPanelView({
+      presentations: agyLive3pOnly,
+      providerId: "agy",
+      preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+      expanded: false,
+      history: {
+        now: NOW_MS / 1000,
+        sources: [
+          {
+            sourceId: UsageLimitSourceId.make("pool-1"),
+            label: "Pool",
+            truncated: false,
+            points: [
+              {
+                ts: NOW_MS / 1000 - 3600,
+                accounts: [
+                  {
+                    id: "a1",
+                    provider: "agy",
+                    health: "healthy",
+                    disabled: false,
+                    windows: {},
+                    families: { gemini: { sevenDay: { usedFraction: 0.1 } } },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      historyError: null,
+      nowMs: NOW_MS,
+    });
+    expect(live3pPanel.family).toBe("3p");
+    expect(live3pPanel.view).not.toBeNull();
+
+    const agyPresentations = new Map([
+      [
+        envId,
+        makePresentation("Local", [
+          makeProvider("antigravity", [
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini · Weekly",
+              usedPercent: 20,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Claude & GPT · Weekly",
+              usedPercent: 80,
+              resetsAt: "2026-12-23T12:00:00.000Z",
+            },
+          ]),
+        ]),
+      ],
+    ]);
+    const pool = collectLimitPools(collectLimitAccounts(agyPresentations), NOW_MS)[0]!;
+    const partitioned = partitionProviderLimitWindows(pool, "3p");
+    expect(partitioned.primary.map((w) => w.id)).toEqual(["3p-weekly"]);
+    expect(partitioned.secondary.map((w) => w.id)).toEqual(["gemini-weekly"]);
   });
 });

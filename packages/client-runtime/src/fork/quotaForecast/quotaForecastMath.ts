@@ -8,14 +8,13 @@ import type {
   QuotaGlobalResetProvider,
 } from "@t3tools/contracts/fork/quotaForecast";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type {
-  ServerProviderUsageWindow,
-  UsageLimitSourceSnapshots,
-} from "@t3tools/contracts/providerUsageLimits";
+import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import {
   antigravityWindowGroup,
   collectLimitAccounts,
-  type LimitAccount,
+  collectLimitPools,
+  type LimitPool,
+  type LimitPoolWindow,
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
 import { interpolateTimelineAt } from "./quotaForecastChart.ts";
@@ -82,6 +81,7 @@ interface LiveForecastAccount {
   readonly weight: number;
   readonly usedFraction: number;
   readonly resetsAtMs: number | null;
+  readonly nextResetRemaining?: number;
 }
 
 export interface ResetStepEvent {
@@ -117,6 +117,7 @@ interface ForecastSeriesResult extends ForecastTimeline {
   readonly equivalentAccounts: number;
   readonly accountCount: number;
   readonly drainRatePctPerHour: number;
+  readonly hasMeasuredDrain: boolean;
   readonly nextRefill: NextRefillInfo | null;
   readonly accounts: ReadonlyArray<LiveForecastAccount>;
 }
@@ -170,33 +171,32 @@ function familySortRank(key: string): number {
   return 3;
 }
 
-function liveWindowForAccount(
-  account: LimitAccount,
+function poolWindowsForForecast(
+  pool: LimitPool,
   provider: QuotaForecastProvider,
   windowKind: ForecastWindowKind,
   family: string | undefined,
-): ServerProviderUsageWindow | undefined {
+): ReadonlyArray<LimitPoolWindow> {
   const targetKind = windowKind === "fiveHour" ? "session" : "weekly";
   if (provider === "claude") {
     const id = windowKind === "fiveHour" ? "five_hour" : "seven_day";
-    return (
-      account.limits.windows.find((w) => w.id === id) ??
-      account.limits.windows.find((w) => w.kind === targetKind && !w.id.startsWith("seven_day_"))
-    );
+    const match =
+      pool.windows.find((w) => w.kind === targetKind && w.id === id) ??
+      pool.windows.find((w) => w.kind === targetKind && !w.id.startsWith("seven_day_"));
+    return match ? [match] : [];
   }
   if (provider === "codex") {
-    const id = windowKind === "fiveHour" ? "primary" : "secondary";
-    return (
-      account.limits.windows.find((w) => w.id === id) ??
-      account.limits.windows.find((w) => w.kind === targetKind)
-    );
+    const match = pool.windows.find((w) => w.kind === targetKind && w.id !== "individual");
+    return match ? [match] : [];
   }
   const normalizedFamily = family?.toLowerCase();
-  return account.limits.windows.find((w) => {
+  const matching = pool.windows.filter((w) => {
     if (w.kind !== targetKind) return false;
     if (!normalizedFamily) return true;
-    return antigravityWindowGroup(w).key.toLowerCase() === normalizedFamily;
+    const sample = w.members[0]?.window;
+    return sample ? antigravityWindowGroup(sample).key.toLowerCase() === normalizedFamily : false;
   });
+  return normalizedFamily ? matching : matching.slice(0, 1);
 }
 
 export function extractLiveForecastAccounts(
@@ -208,21 +208,33 @@ export function extractLiveForecastAccounts(
 ): ReadonlyArray<LiveForecastAccount> {
   const entry = FORECAST_PROVIDERS.find((item) => item.id === provider);
   if (!entry) return [];
+  const pool = collectLimitPools(collectLimitAccounts(presentations), nowMs).find(
+    (item) => item.driver === entry.driver,
+  );
+  if (!pool) return [];
+  const seen = new Set<string>();
   const rows: LiveForecastAccount[] = [];
-  for (const account of collectLimitAccounts(presentations)) {
-    if (account.driver !== entry.driver || account.limits.unavailable) continue;
-    const win = liveWindowForAccount(account, provider, windowKind, family);
-    if (!win) continue;
-    const resetsAtMs = parseIsoMs(win.resetsAt);
-    const expired = resetsAtMs !== null && resetsAtMs <= nowMs;
-    rows.push({
-      id: account.key,
-      label: account.displayName?.trim() || account.email?.trim() || account.key,
-      plan: account.plan,
-      weight: positiveWeight(account.quotaWeights?.[windowKind]),
-      usedFraction: expired ? 0 : clamp01(win.usedPercent / 100),
-      resetsAtMs: expired ? null : resetsAtMs,
-    });
+  for (const poolWin of poolWindowsForForecast(pool, provider, windowKind, family)) {
+    for (const member of poolWin.members) {
+      const { account, window: win } = member;
+      if (account.limits.unavailable || seen.has(account.key)) continue;
+      seen.add(account.key);
+      const resetsAtMs = parseIsoMs(win.resetsAt);
+      const expired = resetsAtMs !== null && resetsAtMs <= nowMs;
+      const nextResetRemaining =
+        !expired && win.usedPercent >= 100 && member.refillPercent > 0 && member.refillPercent < 100
+          ? clamp01(member.refillPercent / 100)
+          : undefined;
+      rows.push({
+        id: account.key,
+        label: account.displayName?.trim() || account.email?.trim() || account.key,
+        plan: account.plan,
+        weight: positiveWeight(member.weight),
+        usedFraction: expired ? 0 : clamp01(win.usedPercent / 100),
+        resetsAtMs: expired ? null : resetsAtMs,
+        ...(nextResetRemaining !== undefined ? { nextResetRemaining } : {}),
+      });
+    }
   }
   return rows.sort((left, right) => {
     const leftReset = left.resetsAtMs ?? Number.POSITIVE_INFINITY;
@@ -335,8 +347,11 @@ interface HistorySample {
   readonly accounts: ReadonlyMap<string, HistoryAccountReading>;
 }
 
-function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): number {
-  if (samples.length < 2) return 0;
+function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): {
+  readonly rate: number;
+  readonly measured: boolean;
+} {
+  if (samples.length < 2) return { rate: 0, measured: false };
   let totalConsumed = 0;
   let totalWeightHours = 0;
 
@@ -369,8 +384,8 @@ function computeDrainRatePctPerHour(samples: ReadonlyArray<HistorySample>): numb
     totalWeightHours += overlapWeight * dtHours;
   }
 
-  if (totalWeightHours <= 0) return 0;
-  return (totalConsumed / totalWeightHours) * 100;
+  if (totalWeightHours <= 0) return { rate: 0, measured: false };
+  return { rate: (totalConsumed / totalWeightHours) * 100, measured: true };
 }
 
 interface SimAccount {
@@ -379,6 +394,7 @@ interface SimAccount {
   readonly weight: number;
   remaining: number;
   nextResetAtMs: number | null;
+  nextResetRemaining?: number | undefined;
 }
 
 function drainSimAccounts(
@@ -485,7 +501,8 @@ export function buildForecastSeries(input: {
     phase: "history",
   }));
 
-  const drainRatePctPerHour = computeDrainRatePctPerHour(samples);
+  const { rate: drainRatePctPerHour, measured: hasMeasuredDrain } =
+    computeDrainRatePctPerHour(samples);
 
   if (liveAccounts.length === 0) {
     return {
@@ -495,6 +512,7 @@ export function buildForecastSeries(input: {
       equivalentAccounts: 0,
       accountCount: 0,
       drainRatePctPerHour,
+      hasMeasuredDrain,
       firstDepletionAtMs: null,
       nextRefill: null,
       accounts: [],
@@ -506,18 +524,20 @@ export function buildForecastSeries(input: {
 
   const sim: SimAccount[] = liveAccounts.map((acct) => {
     const used = clamp01(acct.usedFraction);
+    const hasReset =
+      acct.resetsAtMs !== null &&
+      Number.isFinite(acct.resetsAtMs) &&
+      acct.resetsAtMs > nowMs &&
+      used > 0;
     return {
       id: acct.id,
       label: acct.label,
       weight: positiveWeight(acct.weight),
       remaining: 1 - used,
-      nextResetAtMs:
-        acct.resetsAtMs !== null &&
-        Number.isFinite(acct.resetsAtMs) &&
-        acct.resetsAtMs > nowMs &&
-        used > 0
-          ? acct.resetsAtMs
-          : null,
+      nextResetAtMs: hasReset ? acct.resetsAtMs : null,
+      ...(hasReset && acct.nextResetRemaining !== undefined
+        ? { nextResetRemaining: acct.nextResetRemaining }
+        : {}),
     };
   });
 
@@ -554,6 +574,7 @@ export function buildForecastSeries(input: {
     equivalentAccounts,
     accountCount: sim.length,
     drainRatePctPerHour,
+    hasMeasuredDrain,
     firstDepletionAtMs,
     nextRefill,
     accounts: liveAccounts,
@@ -626,10 +647,14 @@ function simulateForecast(input: {
     if (resetting.length > 0) {
       const events: ResetStepEvent[] = [];
       for (const acct of resetting) {
+        const targetRemaining = acct.nextResetRemaining ?? 1;
         const gain =
-          totalWeight > 0 ? ((acct.weight * (1 - acct.remaining)) / totalWeight) * 100 : 0;
-        acct.remaining = 1;
+          totalWeight > 0
+            ? ((acct.weight * Math.max(0, targetRemaining - acct.remaining)) / totalWeight) * 100
+            : 0;
+        acct.remaining = targetRemaining;
         acct.nextResetAtMs = null;
+        acct.nextResetRemaining = undefined;
         if (gain > 0.05) events.push({ accountId: acct.id, accountLabel: acct.label, gain });
       }
       if (events.length > 0) {
