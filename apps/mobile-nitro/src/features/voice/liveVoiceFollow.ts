@@ -28,7 +28,7 @@ export function useLiveVoiceTargetFocused(ownerKey: string | null): boolean {
  * can take speech. Returns whether a conversation runs here.
  */
 export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boolean): boolean {
-  const { environmentId, threadId, ownerKey, label, startThread } = target;
+  const { environmentId, threadId, ownerKey, label, startThread, persistUnsentTarget } = target;
   const connected = useAtomValue(liveVoiceConnectionAtom(environmentId)) !== null;
   const isFocused = useIsFocused();
   useEffect(() => {
@@ -45,9 +45,16 @@ export function useLiveVoiceFollow(target: ComposerVoiceTarget, available: boole
   const follows = isFocused && available && connected;
   useEffect(() => {
     if (follows) {
-      liveVoiceSession.retarget({ environmentId, threadId, ownerKey, label, startThread });
+      liveVoiceSession.retarget({
+        environmentId,
+        threadId,
+        ownerKey,
+        label,
+        startThread,
+        persistUnsentTarget,
+      });
     }
-  }, [follows, environmentId, threadId, ownerKey, label, startThread]);
+  }, [follows, environmentId, threadId, ownerKey, label, startThread, persistUnsentTarget]);
   const isNewChat = startThread !== undefined;
   useEffect(() => {
     if (isNewChat) return liveVoiceSession.openNewChat({ environmentId, threadId });
