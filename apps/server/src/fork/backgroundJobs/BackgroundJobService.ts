@@ -586,6 +586,14 @@ const makeWithPendingWork = Effect.gen(function* () {
       }
       const item = yield* inspectRecord(record, nowMs);
       if (stoppingJobs.has(id) || index.getPending(id) === undefined) continue;
+      if (
+        item.state.kind === "running" &&
+        record.limits &&
+        record.unit &&
+        agentScope.watchJobLimits
+      ) {
+        yield* agentScope.watchJobLimits(record.unit, record.limits.memoryMiB);
+      }
       inspected.push(item);
     }
     return inspected;
@@ -742,6 +750,9 @@ const makeWithPendingWork = Effect.gen(function* () {
         return yield* new BackgroundJobStartError({
           message: BashOutput.scopeUnavailable(limits.memoryMiB),
         });
+      if (launch.unit && agentScope.watchJobLimits) {
+        yield* agentScope.watchJobLimits(launch.unit, limits.memoryMiB);
+      }
     }
     const trimmedName = input.name?.trim();
     const runId = input.caller.runId ?? input.backgroundRunId;
