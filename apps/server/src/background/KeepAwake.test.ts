@@ -14,9 +14,13 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -25,6 +29,7 @@ import * as FfiRs from "ffi-rs";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as KeepAwake from "./KeepAwake.ts";
 import {
   ES_CONTINUOUS,
@@ -529,4 +534,238 @@ it.effect(
         OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
       ),
     ),
+);
+
+it.effect(
+  "stops retrying without repeated warnings when systemd-inhibit is denied or missing, while retrying transient exits",
+  () =>
+    Effect.gen(function* () {
+      const encoder = new TextEncoder();
+      const runScenario = <E>(
+        spawn: (
+          index: number,
+        ) => Effect.Effect<ChildProcessSpawner.ChildProcessHandle, PlatformError.PlatformError>,
+        afterFirstSpawn: (context: {
+          readonly sql: SqlClient.SqlClient;
+          readonly store: OrchestrationEventStore.OrchestrationEventStore["Service"];
+          readonly spawns: () => number;
+          readonly warnings: ReadonlyArray<string>;
+          readonly infos: ReadonlyArray<string>;
+        }) => Effect.Effect<void, E>,
+      ) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+          const now = yield* DateTime.now;
+          const at = DateTime.formatIso(now);
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+            ) VALUES ('run-1', 'thread-1', 1, 'codex', 'running', ${at}, '{}')
+          `;
+          let spawnCount = 0;
+          const firstSpawned = yield* Deferred.make<void>();
+          const warnings: Array<string> = [];
+          const infos: Array<string> = [];
+          const spawner = ChildProcessSpawner.make(() =>
+            Effect.suspend(() => {
+              const index = spawnCount++;
+              return Deferred.succeed(firstSpawned, undefined).pipe(Effect.andThen(spawn(index)));
+            }),
+          );
+          const loggerLayer = Logger.layer(
+            [
+              Logger.make(({ logLevel, message }) => {
+                const text = Array.isArray(message) ? String(message[0]) : String(message);
+                if (logLevel === "Warn") warnings.push(text);
+                if (logLevel === "Info") infos.push(text);
+              }),
+            ],
+            { mergeWithExisting: false },
+          );
+          const layerEnv = Layer.mergeAll(
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.Environment, {}),
+            FileSystem.layerNoop({
+              readFileString: () => Effect.succeed("6.8.0-generic"),
+            }),
+            ServerSettings.layerTest({ keepAwakeWhileAgentsWork: true }),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            loggerLayer,
+          );
+          yield* Layer.build(KeepAwake.layer.pipe(Layer.provide(layerEnv)));
+          yield* Deferred.await(firstSpawned);
+          yield* afterFirstSpawn({
+            sql,
+            store,
+            spawns: () => spawnCount,
+            warnings,
+            infos,
+          });
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            OrchestrationEventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+          ),
+        );
+
+      const makeHandle = (options: {
+        readonly pid: number;
+        readonly stdout?: string;
+        readonly stderr?: string;
+        readonly exitCode: Effect.Effect<ChildProcessSpawner.ExitCode>;
+        readonly onKill?: Effect.Effect<void>;
+      }) =>
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(options.pid),
+          exitCode: options.exitCode,
+          exitStatus: options.exitCode.pipe(
+            Effect.map((code) => ({ _tag: "Exited" as const, code })),
+          ),
+          isRunning: Effect.succeed(false),
+          kill: () => options.onKill ?? Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout:
+            options.stdout === undefined
+              ? Stream.empty
+              : Stream.succeed(encoder.encode(options.stdout)),
+          stderr:
+            options.stderr === undefined
+              ? Stream.empty
+              : Stream.succeed(encoder.encode(options.stderr)),
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+
+      yield* runScenario(
+        (index) =>
+          Effect.succeed(
+            makeHandle({
+              pid: 100 + index,
+              stderr: "Failed to inhibit: Access denied\n",
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+            }),
+          ),
+        ({ sql, store, spawns, warnings, infos }) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("20 minutes");
+            expect(spawns()).toBe(1);
+            expect(warnings).toEqual([]);
+            expect(infos).toContain("keep-awake sleep inhibitor unavailable");
+
+            const now = yield* DateTime.now;
+            const at = DateTime.formatIso(now);
+            const threadId = ThreadId.make("thread-1");
+            const publishRun = (
+              id: string,
+              type: "run.created" | "run.updated",
+              status: "running" | "completed",
+            ) =>
+              store
+                .appendAgentEvents({
+                  events: [
+                    {
+                      id: EventId.make(`event:${id}`),
+                      type,
+                      threadId,
+                      occurredAt: now,
+                      payload: {
+                        id: RunId.make(id),
+                        threadId,
+                        ordinal: 2,
+                        providerInstanceId: ProviderInstanceId.make("codex"),
+                        modelSelection: {
+                          instanceId: ProviderInstanceId.make("codex"),
+                          model: "gpt-5",
+                        },
+                        providerThreadId: null,
+                        userMessageId: MessageId.make("message-1"),
+                        rootNodeId: NodeId.make("node-1"),
+                        activeAttemptId: RunAttemptId.make("attempt-1"),
+                        status,
+                        requestedAt: now,
+                        startedAt: now,
+                        completedAt: status === "completed" ? now : null,
+                        checkpointId: null,
+                        contextHandoffId: null,
+                      },
+                    },
+                  ],
+                })
+                .pipe(Effect.flatMap(store.publishCommitted));
+
+            yield* sql`DELETE FROM orchestration_v2_projection_runs`;
+            yield* publishRun("run-1", "run.updated", "completed");
+            yield* TestClock.adjust("2 minutes");
+
+            yield* sql`
+              INSERT INTO orchestration_v2_projection_runs (
+                run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+              ) VALUES ('run-2', 'thread-1', 2, 'codex', 'running', ${at}, '{}')
+            `;
+            yield* publishRun("run-2", "run.created", "running");
+            yield* TestClock.adjust("1 minute");
+
+            expect(spawns()).toBe(1);
+            expect(warnings).toEqual([]);
+          }),
+      );
+
+      yield* runScenario(
+        () =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcessSpawner",
+              method: "spawn",
+              pathOrDescriptor: "systemd-inhibit",
+            }),
+          ),
+        ({ spawns, warnings, infos }) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("20 minutes");
+            expect(spawns()).toBe(1);
+            expect(warnings).toEqual([]);
+            expect(infos).toContain("keep-awake sleep inhibitor unavailable");
+          }),
+      );
+
+      const secondSpawned = yield* Deferred.make<void>();
+      const keepAlive = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      yield* runScenario(
+        (index) => {
+          if (index === 0) {
+            return Effect.succeed(
+              makeHandle({
+                pid: 200,
+                stdout: "\n",
+                stderr: "logind restarted\n",
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+              }),
+            );
+          }
+          return Deferred.succeed(secondSpawned, undefined).pipe(
+            Effect.as(
+              makeHandle({
+                pid: 201,
+                stdout: "\n",
+                exitCode: Deferred.await(keepAlive),
+                onKill: Deferred.succeed(keepAlive, ChildProcessSpawner.ExitCode(0)).pipe(
+                  Effect.asVoid,
+                ),
+              }),
+            ),
+          );
+        },
+        ({ spawns, warnings }) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("5 seconds");
+            yield* Deferred.await(secondSpawned);
+            expect(spawns()).toBe(2);
+            expect(warnings).toEqual(["keep-awake sleep inhibitor stopped"]);
+          }),
+      );
+    }),
 );

@@ -134,8 +134,7 @@ export const holdWhileWanted = <E, R>(
     Stream.runDrain,
   );
 
-// Reads, the event subscription and the inhibitor retry until they succeed; the cap keeps a
-// host without an inhibitor (e.g. no logind) from retrying and warning constantly.
+// Reads, the event subscription and transient inhibitor exits retry with capped backoff.
 const backoff = Schedule.exponential("5 seconds").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
@@ -146,9 +145,12 @@ const retryWithBackoff =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and transient inhibitor exits must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
+
+const PERMANENT_INHIBITOR_STDERR =
+  /access denied|permission denied|operation not permitted|interactive authentication required|not been booted with systemd|failed to connect to bus: no such file or directory/i;
 
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
@@ -156,6 +158,15 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
 ) {
   override get message(): string {
     return `sleep inhibitor exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}`;
+  }
+}
+
+class KeepAwakeInhibitorUnavailable extends Schema.TaggedError<KeepAwakeInhibitorUnavailable>()(
+  "KeepAwakeInhibitorUnavailable",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `sleep inhibitor unavailable: ${this.reason}`;
   }
 }
 
@@ -385,16 +396,26 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
+    let unavailable = false;
     const holdSubprocess = Effect.gen(function* () {
-      const child = yield* spawner.spawn(
-        ChildProcess.make(command.command, command.args, {
-          detached: false,
-          shell: false,
-          stdin: command.stdin,
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
-      );
+      const child = yield* spawner
+        .spawn(
+          ChildProcess.make(command.command, command.args, {
+            detached: false,
+            shell: false,
+            stdin: command.stdin,
+            stdout: "pipe",
+            stderr: "pipe",
+          }),
+        )
+        .pipe(
+          Effect.catchReason("PlatformError", "NotFound", (error) =>
+            Effect.fail(new KeepAwakeInhibitorUnavailable({ reason: error.message })),
+          ),
+          Effect.catchReason("PlatformError", "PermissionDenied", (error) =>
+            Effect.fail(new KeepAwakeInhibitorUnavailable({ reason: error.message })),
+          ),
+        );
       const stderr = yield* child.stderr.pipe(
         Stream.decodeText(),
         Stream.mkString,
@@ -404,7 +425,7 @@ export const layer = Layer.effectDiscard(
       yield* Effect.addFinalizer(() =>
         Effect.when(Effect.logInfo("keep-awake released sleep inhibitor"), Ref.get(held)),
       );
-      yield* child.stdout.pipe(
+      const stdout = yield* child.stdout.pipe(
         Stream.take(1),
         Stream.runForEach(() =>
           Ref.set(held, true).pipe(
@@ -416,9 +437,15 @@ export const layer = Layer.effectDiscard(
         Effect.forkScoped,
       );
       const exitCode = yield* child.exitCode;
+      yield* Fiber.await(stdout);
+      const wasHeld = yield* Ref.get(held);
+      const stderrText = (yield* Fiber.join(stderr)).trim();
+      if (!wasHeld && PERMANENT_INHIBITOR_STDERR.test(stderrText)) {
+        return yield* new KeepAwakeInhibitorUnavailable({ reason: stderrText });
+      }
       return yield* new KeepAwakeInhibitorExited({
         exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
+        stderr: stderrText,
       });
     }).pipe(Effect.scoped);
     const holdOnce = Effect.gen(function* () {
@@ -427,10 +454,22 @@ export const layer = Layer.effectDiscard(
         yield* holdWindowsSleepInhibitorNative();
       }
       return yield* holdSubprocess;
-    });
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
+    }).pipe(
+      Effect.catchTags({
+        KeepAwakeInhibitorUnavailable: (error) =>
+          Effect.sync(() => {
+            unavailable = true;
+          }).pipe(
+            Effect.andThen(
+              Effect.logInfo("keep-awake sleep inhibitor unavailable", { reason: error.reason }),
+            ),
+          ),
+      }),
+    );
+    const hold = Effect.suspend(() =>
+      unavailable
+        ? Effect.void
+        : holdOnce.pipe(retryWithBackoff("keep-awake sleep inhibitor stopped"), Effect.ignore),
     );
 
     yield* forkParked(
