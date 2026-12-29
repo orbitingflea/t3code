@@ -169,7 +169,7 @@ function poolEnvironments(
     if (identities.some((identity) => !claimed.has(identity))) {
       primary.push(environmentId);
       for (const identity of identities) claimed.add(identity);
-    } else if (identities.length > 0) {
+    } else if (identities.length > 0 && presentation.connection.phase === "connected") {
       fallbacks.push(environmentId);
     }
   }
@@ -801,7 +801,11 @@ export function buildBudgetLimitsPanelView(
   const built = buildBudgetForecastView(budget, nowMs, result);
   const money = (value: number) => formatBudgetAmount(value, result.currency);
   const { series, nextRefill, totalRemaining, totalReserve, totalUsable } = result;
-  const heldReserveLabel = money(totalRemaining - totalUsable);
+  const heldReserve = Math.min(
+    totalReserve,
+    result.accounts.reduce((sum, acct) => sum + Math.min(acct.remaining, acct.reserve), 0),
+  );
+  const heldReserveLabel = money(heldReserve);
   const configuredReserveLabel = money(totalReserve);
   const dep = series.firstDepletionAtMs;
   const resetsMonthly = budget.refills === undefined;

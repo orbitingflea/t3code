@@ -609,5 +609,76 @@ describe("quotaForecastQueries", () => {
     } finally {
       multiHubRegistry.dispose();
     }
+
+    const offlineFallbackA = EnvironmentId.make("env-fallback-offline");
+    const offlinePresentations = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
+      ...presentations,
+      [
+        offlineFallbackA,
+        {
+          ...makePoolPres([
+            { id: "pool-codex-a", endpoint: "https://hub-a.example", driver: "codex" },
+          ]),
+          connection: { phase: "offline" },
+        } as unknown as EnvironmentPresentationWithProviders,
+      ],
+    ]);
+    const offlineQueries = createQuotaForecastQueries(runtime, Atom.make(offlinePresentations));
+    const offlinePrimaryAtom = offlineQueries.historyAtom(
+      offlinePresentations,
+      primaryA,
+      QUERY_INPUT,
+    );
+    const offlineFallbackAtom = offlineQueries.historyAtom(
+      offlinePresentations,
+      offlineFallbackA,
+      QUERY_INPUT,
+    );
+    const onlineFallbackAtom = offlineQueries.historyAtom(
+      offlinePresentations,
+      fallbackA,
+      QUERY_INPUT,
+    );
+    const offlineFallbackRegistry = AtomRegistry.make({
+      initialValues: [
+        Atom.initialValue(
+          offlinePrimaryAtom,
+          AsyncResult.failure(Cause.fail(new Error("Primary refresh failed")), {
+            previousSuccess: Option.some(
+              AsyncResult.success({ now: NOW_SECONDS - 60, sources: [okSource("pool-codex-a")] }),
+            ),
+          }),
+        ),
+        Atom.initialValue(
+          offlineFallbackAtom,
+          AsyncResult.success({ now: NOW_SECONDS - 1_200, sources: [okSource("pool-codex-a")] }),
+        ),
+        Atom.initialValue(
+          onlineFallbackAtom,
+          AsyncResult.success({ now: NOW_SECONDS, sources: [okSource("pool-codex-a")] }),
+        ),
+      ],
+    });
+    try {
+      offlineFallbackRegistry.mount(offlinePrimaryAtom);
+      offlineFallbackRegistry.mount(offlineFallbackAtom);
+      offlineFallbackRegistry.mount(onlineFallbackAtom);
+      const onlyOfflineEntries = offlineFallbackRegistry.get(
+        offlineQueries.historyResultsAtom([primaryA], QUERY_INPUT, [offlineFallbackA], "codex"),
+      );
+      expect(onlyOfflineEntries.map((e) => e.environmentId)).toEqual([primaryA]);
+
+      const skippedOfflineEntries = offlineFallbackRegistry.get(
+        offlineQueries.historyResultsAtom(
+          [primaryA],
+          QUERY_INPUT,
+          [offlineFallbackA, fallbackA],
+          "codex",
+        ),
+      );
+      expect(skippedOfflineEntries.map((e) => e.environmentId)).toEqual([primaryA, fallbackA]);
+    } finally {
+      offlineFallbackRegistry.dispose();
+    }
   });
 });

@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import { formatForecastWeekdayTime } from "@t3tools/client-runtime/fork/quota-forecast-chart";
 import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -581,6 +582,7 @@ describe("MergedUsageLimits", () => {
           id: "agy-1",
           driver: ProviderDriverKind.make("antigravity"),
           email: "one@example.com",
+          models: ["gemini-2.5-pro"],
           usageLimits: {
             checkedAt: CHECKED_AT,
             windows: [
@@ -589,6 +591,24 @@ describe("MergedUsageLimits", () => {
                 kind: "weekly" as const,
                 label: "Gemini · Weekly",
                 usedPercent: 25,
+                resetsAt: "2030-06-19T12:00:00.000Z",
+              },
+            ],
+          },
+        },
+        {
+          id: "agy-other-model",
+          driver: ProviderDriverKind.make("antigravity"),
+          email: "other@example.com",
+          models: ["gemini-2.5-flash"],
+          usageLimits: {
+            checkedAt: CHECKED_AT,
+            windows: [
+              {
+                id: "gemini-weekly",
+                kind: "weekly" as const,
+                label: "Gemini · Weekly",
+                usedPercent: 95,
                 resetsAt: "2030-06-19T12:00:00.000Z",
               },
             ],
@@ -691,6 +711,14 @@ describe("MergedUsageLimits", () => {
                       windows: {},
                       families: { gemini: { sevenDay: { usedFraction: 0.1 } } },
                     },
+                    {
+                      id: "agy-other-model",
+                      provider: "agy",
+                      health: "healthy",
+                      disabled: false,
+                      windows: {},
+                      families: { gemini: { sevenDay: { usedFraction: 0 } } },
+                    },
                   ],
                 },
                 {
@@ -703,6 +731,14 @@ describe("MergedUsageLimits", () => {
                       disabled: false,
                       windows: {},
                       families: { gemini: { sevenDay: { usedFraction: 0.25 } } },
+                    },
+                    {
+                      id: "agy-other-model",
+                      provider: "agy",
+                      health: "healthy",
+                      disabled: false,
+                      windows: {},
+                      families: { gemini: { sevenDay: { usedFraction: 0.95 } } },
                     },
                   ],
                 },
@@ -735,8 +771,9 @@ describe("MergedUsageLimits", () => {
       </RegistryContext.Provider>,
     );
 
+    const expectedEmpty = formatForecastWeekdayTime(NOW_MS + 5 * 3_600_000);
     const miniLink = screen.getByRole("link", {
-      name: /Antigravity quota forecast: 75% left\. Empty .+\. Open Limits/,
+      name: `Antigravity quota forecast: 75% left. Empty ${expectedEmpty}. Open Limits`,
     });
     await expect.element(miniLink).toBeVisible();
     await expect

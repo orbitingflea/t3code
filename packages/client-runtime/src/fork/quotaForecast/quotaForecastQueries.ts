@@ -244,6 +244,8 @@ export function createQuotaForecastQueries<R, ER>(
 
       const entries = [...primary];
       for (const environmentId of parsed.fallbackEnvironmentIds) {
+        const presentation = presentations.get(environmentId);
+        if (presentation?.connection.phase !== "connected") continue;
         const fallbackHubs = expectedHubsFor(environmentId);
         if (
           !needsOpaqueFallback &&
@@ -252,10 +254,9 @@ export function createQuotaForecastQueries<R, ER>(
         ) {
           continue;
         }
-        const presentation = presentations.get(environmentId);
         const result = get(historyAtom(presentations, environmentId, parsed.input));
         entries.push({ environmentId, result });
-        if (result._tag === "Initial") {
+        if (result._tag === "Initial" || (result._tag === "Success" && result.waiting)) {
           for (const hub of fallbackHubs) missingHubs.delete(hub);
           if (fallbackHubs.length === 0) needsOpaqueFallback = false;
         } else if (result._tag === "Success") {
