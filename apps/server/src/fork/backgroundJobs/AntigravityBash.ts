@@ -35,7 +35,7 @@ export const makeAntigravityBash = Effect.gen(function* () {
   const host = yield* ProviderHost;
   const random = yield* SecureRandom.SecureRandom;
   const sessions = yield* McpProviderSessions;
-  const enabledThreads = new Set<string>();
+  const enabledThreads = new Map<string, number>();
   const runtimeStates = new WeakMap<
     AcpSessionRuntime.AcpSessionRuntime["Service"],
     RuntimeBashState
@@ -173,10 +173,12 @@ export const makeAntigravityBash = Effect.gen(function* () {
     const mcp = yield* sessions.read(input.threadId);
     if (!mcp?.capabilities?.has("bash")) return yield* openInner(input);
 
-    enabledThreads.add(input.threadId);
+    enabledThreads.set(input.threadId, (enabledThreads.get(input.threadId) ?? 0) + 1);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        enabledThreads.delete(input.threadId);
+        const remaining = (enabledThreads.get(input.threadId) ?? 0) - 1;
+        if (remaining > 0) enabledThreads.set(input.threadId, remaining);
+        else enabledThreads.delete(input.threadId);
       }),
     );
 

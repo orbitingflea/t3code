@@ -10,8 +10,11 @@ import {
   type AcpToolCallState,
 } from "@t3tools/provider-acp/server/runtimeModel";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpServer from "effect/ai/McpServer";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpBody from "effect/http/HttpBody";
@@ -353,4 +356,88 @@ it.effect(
         expect(callBody.result?.isError).not.toBe(true);
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, McpProviderSessions.layer))),
+);
+
+it.effect("records a Bash MCP listing only after the tools/list response succeeds", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const scope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId: EnvironmentId.make("env-list-deferred"),
+        requestNamespace: "session-list-deferred",
+        thread: {
+          threadId: ThreadId.make("thread-list-deferred"),
+          providerSessionId: "session-list-deferred",
+          providerInstanceId: ProviderInstanceId.make("antigravity-list-deferred"),
+        },
+        client: undefined,
+        capabilities: new Set(["bash"]),
+        issuedAt: 1,
+        linkedEnvironments: false,
+      };
+      const paused = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      // Registered before layerToolSearch so layerDeferredListing runs outside it and sees tool_call first.
+      const pauseAfterDeferred = McpServer.visibility(
+        ({ method, target }) =>
+          method === "tools/list" && target === "tool_call"
+            ? Deferred.succeed(paused, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as(true),
+              )
+            : Effect.succeed(true),
+        { global: true },
+      );
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(pauseAfterDeferred, McpHttpServer.layerToolSearch),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(AnalyticsService)({}),
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (token) => Effect.succeed(token === "deferredToken" ? scope : undefined),
+            }),
+            Layer.mock(ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
+            ServerSettings.layerTest(),
+          ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const httpClient = yield* HttpClient.HttpClient;
+      const post = (body: unknown, extraHeaders?: Record<string, string>) =>
+        httpClient.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            authorization: "Bearer deferredToken",
+            "t3-tool-exposure": "deferred-proxy",
+            ...extraHeaders,
+          },
+          body: HttpBody.text(JSON.stringify(body), "application/json"),
+        });
+      const init = yield* post({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "antigravity-client", version: "1.0.0" },
+        },
+      });
+      const listFiber = yield* post(
+        { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+        {
+          "mcp-session-id": init.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+        },
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(paused);
+      expect(bashMcpListedEpoch(mcpSessions, "session-list-deferred")).toBe(0);
+      yield* Deferred.succeed(release, undefined);
+      expect((yield* Fiber.join(listFiber)).status).toBe(200);
+      expect(bashMcpListedEpoch(mcpSessions, "session-list-deferred")).toBe(1);
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, McpProviderSessions.layer))),
 );
