@@ -1033,3 +1033,149 @@ it.effect(
       }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
     ),
 );
+
+it.effect(
+  "serves list from the in-memory index without rescanning disk or delivered job files",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const store = makeBackgroundJobStore({ stateDir, fileSystem: fs, path });
+        const threadA = ThreadId.make("thread-index-a");
+        const threadB = ThreadId.make("thread-index-b");
+        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+
+        for (const [id, threadId, foregroundLog] of [
+          ["job_idx_a1", threadA, false],
+          ["job_idx_a2", threadA, true],
+          ["job_idx_b1", threadB, false],
+        ] as const) {
+          const paths = store.jobPaths(id)!;
+          yield* fs.makeDirectory(paths.dir, { recursive: true });
+          yield* store.writeRecord({
+            id,
+            threadId,
+            command: `echo ${id}`,
+            cwd: dir,
+            ...(foregroundLog ? { foregroundLog: true } : {}),
+            startedAt: nowIso,
+            exitCode: 0,
+            finishedAt: nowIso,
+            deliveredAt: nowIso,
+          });
+        }
+
+        const reads: Array<string> = [];
+        const countingLayer = backgroundJobServiceLayer.pipe(
+          Layer.updateService(FileSystem.FileSystem, (fileSystem) => ({
+            ...fileSystem,
+            readDirectory: (p, options) => {
+              reads.push(`dir:${p}`);
+              return fileSystem.readDirectory(p, options);
+            },
+            readFileString: (p, options) => {
+              reads.push(`file:${p}`);
+              return fileSystem.readFileString(p, options);
+            },
+          })),
+          Layer.provide(ServerConfig.layerTest(dir, dir)),
+          Layer.provide(Layer.succeed(AgentScope, AgentScope.defaultValue())),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+          reads.length = 0;
+          const listed = yield* jobs.list(threadA);
+          expect(listed.map((job) => job.id)).toEqual(["job_idx_a1"]);
+          expect(listed[0]!.status).toBe("completed");
+          expect(reads).toEqual([]);
+        }).pipe(Effect.provide(countingLayer));
+      }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+    ),
+);
+
+it.effect(
+  "keeps exited limited jobs pending on unconfirmed reap and avoids premature stoppedAt writes on running jobs",
+  () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const store = makeBackgroundJobStore({ stateDir, fileSystem: fs, path });
+        const threadId = ThreadId.make("thread-reap-unconfirmed-all");
+        const limits = {
+          timeoutSeconds: 60,
+          memoryMiB: 512,
+          maxTimeoutSeconds: 86400,
+          maxMemoryMiB: 4096,
+        };
+
+        for (const [id, unit, pid, hasExit] of [
+          ["job_running_unconfirmed", "t3code-job-run-unc.scope", process.pid, false],
+          ["job_exited_unconfirmed", "t3code-job-exit-unc.scope", 999_999, true],
+        ] as const) {
+          const paths = store.jobPaths(id)!;
+          yield* fs.makeDirectory(paths.dir, { recursive: true });
+          yield* fs.writeFileString(paths.logPath, "");
+          yield* store.writeRecord({
+            id,
+            threadId,
+            command: "sleep 60",
+            cwd: dir,
+            unit,
+            pid,
+            limits,
+            startedAt: "2026-12-20T00:00:00.000Z",
+          });
+          if (hasExit) yield* fs.writeFileString(paths.exitPath, "0\n");
+        }
+
+        let reapConfirmed = false;
+        const clearedUnits: Array<string> = [];
+        const scope: AgentScopeShape = {
+          ...AgentScope.defaultValue(),
+          reapScope: () => Effect.sync(() => ({ reaped: reapConfirmed, hadLiveProcesses: true })),
+          exitReason: (unit, clear) =>
+            Effect.sync(() => {
+              if (clear) clearedUnits.push(unit);
+              return undefined;
+            }),
+        };
+
+        yield* Effect.gen(function* () {
+          const jobs = yield* BackgroundJobService;
+          const pendingWork = yield* BackgroundJobPendingWork;
+
+          // Running job with unconfirmed reap must not write stoppedAt to disk.
+          const stopRunning = yield* Effect.result(
+            jobs.stop({ threadId, id: "job_running_unconfirmed" }),
+          );
+          expect(Result.isFailure(stopRunning)).toBe(true);
+          expect((yield* store.readRecord("job_running_unconfirmed"))?.stoppedAt).toBeUndefined();
+
+          // Exited job with unconfirmed reap must stay pending on both stop() and stopForThread().
+          const stopExited = yield* Effect.result(
+            jobs.stop({ threadId, id: "job_exited_unconfirmed" }),
+          );
+          expect(Result.isFailure(stopExited)).toBe(true);
+          yield* jobs.stopForThread(threadId);
+          expect(pendingWork.forThread(threadId)).toHaveLength(2);
+          expect((yield* store.readRecord("job_exited_unconfirmed"))?.deliveredAt).toBeUndefined();
+          expect(clearedUnits).toEqual([]);
+
+          // Once reap confirms, stopForThread settles both and forgets both units.
+          reapConfirmed = true;
+          yield* jobs.stopForThread(threadId);
+          expect(pendingWork.forThread(threadId)).toEqual([]);
+          expect(clearedUnits.toSorted()).toEqual([
+            "t3code-job-exit-unc.scope",
+            "t3code-job-run-unc.scope",
+          ]);
+        }).pipe(Effect.provide(makeTestLayer(dir, scope)));
+      }).pipe(Effect.provide(ServerConfig.layerTest(dir, dir))),
+    ),
+);

@@ -1,20 +1,20 @@
 import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import { BackgroundJobService, type InspectedBackgroundJob } from "./BackgroundJobService.ts";
 
-const DEFAULT_SWEEP_INTERVAL: Duration.Input = "2 seconds";
 const MAX_RECOVERY_ATTEMPTS = 5;
+const RECOVERY_RETRY_DELAY_MS = 2_000;
 const WAKE_COMMAND_MAX_CHARS = 200;
 
 function isMissingThreadError(error: unknown): boolean {
@@ -70,7 +70,10 @@ const make = Effect.gen(function* () {
   const jobs = yield* BackgroundJobService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sweepLock = yield* Semaphore.make(1);
-  const pendingRecovery = new Map<ThreadId, number>();
+  const pendingRecovery = new Map<
+    ThreadId,
+    { readonly attempts: number; readonly nextRetryAtMs: number }
+  >();
 
   const recoverThread = Effect.fn("BackgroundJobReactor.recoverThread")(function* (
     threadId: ThreadId,
@@ -78,11 +81,15 @@ const make = Effect.gen(function* () {
   ) {
     const recovered = yield* threads.recoverDelegatedTask(threadId).pipe(Effect.result);
     if (Result.isFailure(recovered)) {
-      const attempts = (pendingRecovery.get(threadId) ?? 0) + 1;
+      const attempts = (pendingRecovery.get(threadId)?.attempts ?? 0) + 1;
       if (isMissingThreadError(recovered.failure) || attempts >= MAX_RECOVERY_ATTEMPTS) {
         pendingRecovery.delete(threadId);
       } else {
-        pendingRecovery.set(threadId, attempts);
+        const nowMs = yield* Clock.currentTimeMillis;
+        pendingRecovery.set(threadId, {
+          attempts,
+          nextRetryAtMs: nowMs + RECOVERY_RETRY_DELAY_MS,
+        });
       }
       yield* Effect.logWarning("background-jobs.delegated-task-settle-failed", {
         ...(jobId === undefined ? {} : { jobId }),
@@ -107,9 +114,17 @@ const make = Effect.gen(function* () {
     item: InspectedBackgroundJob & {
       readonly state: { readonly kind: "exited"; readonly exitCode: number | null };
     },
-  ) {
-    const { record, logPath } = item;
+  ): Effect.fn.Return<boolean> {
+    const { record, logPath, reapConfirmed } = item;
     const { exitCode } = item.state;
+    if (!reapConfirmed) {
+      yield* Effect.logWarning("background-jobs.wake-reap-unconfirmed", {
+        jobId: record.id,
+        threadId: record.threadId,
+        unit: record.unit,
+      });
+      return true;
+    }
 
     const shellResult = yield* threads.getThreadShell(record.threadId).pipe(Effect.result);
     if (Result.isFailure(shellResult)) {
@@ -118,7 +133,7 @@ const make = Effect.gen(function* () {
         threadId: record.threadId,
         error: shellResult.failure,
       });
-      return;
+      return true;
     }
 
     const shell = shellResult.success;
@@ -133,7 +148,7 @@ const make = Effect.gen(function* () {
       } else {
         yield* settle({ record, exitCode, deliveredAt: nowIso });
       }
-      return;
+      return false;
     }
 
     const tail = yield* jobs.readLogTail(record.id);
@@ -166,7 +181,7 @@ const make = Effect.gen(function* () {
       detail: record.command,
     };
 
-    if (!(yield* jobs.isPending(record.id))) return;
+    if (!(yield* jobs.isPending(record.id))) return false;
 
     const dispatched = yield* threads
       .dispatch({
@@ -195,22 +210,26 @@ const make = Effect.gen(function* () {
           error: dispatched.failure,
         });
         yield* settle({ record, exitCode, deliveredAt: nowIso });
-        return;
+        return false;
       }
       yield* Effect.logWarning("background-jobs.wake-dispatch-failed", {
         jobId: record.id,
         threadId: record.threadId,
         error: dispatched.failure,
       });
-      return;
+      return true;
     }
 
     yield* settle({ record, exitCode, deliveredAt: nowIso });
+    return false;
   });
 
-  // Periodic 2s reactor sweep; untraced to avoid flooding rotating trace logs when idle.
-  const runSweep = Effect.fnUntraced(function* () {
-    const retryThreads = [...pendingRecovery.keys()];
+  // Untraced to avoid flooding rotating trace logs on reactor wakeups.
+  const runSweep = Effect.fnUntraced(function* (respectRetrySpacing: boolean) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const retryThreads = [...pendingRecovery.entries()]
+      .filter(([, entry]) => !respectRetrySpacing || nowMs >= entry.nextRetryAtMs)
+      .map(([threadId]) => threadId);
     if (retryThreads.length > 0) {
       yield* Effect.forEach(retryThreads, (threadId) => recoverThread(threadId), {
         discard: true,
@@ -224,22 +243,59 @@ const make = Effect.gen(function* () {
         readonly state: { readonly kind: "exited"; readonly exitCode: number | null };
       } => item.state.kind === "exited",
     );
-    yield* Effect.forEach(pending, deliverWake, { discard: true });
+    let hadTransientFailure = false;
+    for (const item of pending) {
+      const retryable = yield* deliverWake(item);
+      if (retryable) hadTransientFailure = true;
+    }
+    return { hasRetryableWork: pendingRecovery.size > 0 || hadTransientFailure };
   });
 
-  const sweep = sweepLock.withPermits(1)(
-    runSweep().pipe(
-      Effect.catchCause((cause) => Effect.logWarning("background-jobs.sweep-failed", { cause })),
-    ),
-  );
+  const sweepWithStatus = (respectRetrySpacing: boolean) =>
+    sweepLock.withPermits(1)(
+      runSweep(respectRetrySpacing).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("background-jobs.sweep-failed", { cause }).pipe(
+            Effect.as({ hasRetryableWork: true }),
+          ),
+        ),
+      ),
+    );
+
+  const sweep = Effect.asVoid(sweepWithStatus(false));
+
+  const loop = Effect.fnUntraced(function* () {
+    while (true) {
+      const seenVersion = yield* jobs.wakeVersion();
+      const { hasRetryableWork } = yield* sweepWithStatus(true);
+      if ((yield* jobs.wakeVersion()) !== seenVersion) continue;
+      let delayMs = yield* jobs.nextSweepDelayMs(hasRetryableWork);
+      if (pendingRecovery.size > 0) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        let earliestRetry = Number.POSITIVE_INFINITY;
+        for (const entry of pendingRecovery.values()) {
+          if (entry.nextRetryAtMs < earliestRetry) earliestRetry = entry.nextRetryAtMs;
+        }
+        const recoveryDelayMs = Math.min(
+          RECOVERY_RETRY_DELAY_MS,
+          Math.max(1, earliestRetry - nowMs),
+        );
+        delayMs = delayMs === null ? recoveryDelayMs : Math.min(delayMs, recoveryDelayMs);
+      }
+      if (delayMs === null) {
+        yield* jobs.awaitWake(seenVersion);
+      } else {
+        yield* Effect.raceFirst(
+          jobs.awaitWake(seenVersion),
+          Effect.sleep(Duration.millis(delayMs)),
+        );
+      }
+    }
+  });
 
   const start: BackgroundJobReactorShape["start"] = Effect.fn("BackgroundJobReactor.start")(
     function* () {
-      yield* sweep.pipe(
-        Effect.repeat(Schedule.spaced(DEFAULT_SWEEP_INTERVAL)),
-        Effect.asVoid,
-        Effect.forkScoped,
-      );
+      yield* loop().pipe(Effect.forkScoped);
     },
   );
 
