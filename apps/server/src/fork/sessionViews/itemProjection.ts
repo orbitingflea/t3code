@@ -57,12 +57,7 @@ function redactSecretsInner(
   const redactString = (
     text: string,
   ): { readonly value: string; readonly secretRedacted: boolean } => {
-    if (
-      jsonDepth < MAX_PROXY_UNWRAP_DEPTH &&
-      text.includes("schedule") &&
-      text.includes("signature") &&
-      text.includes("secret")
-    ) {
+    if (jsonDepth <= MAX_PROXY_UNWRAP_DEPTH) {
       const parsed = parseJsonObjectOrKeep(text);
       if (parsed !== text && typeof parsed === "object" && parsed !== null) {
         const inner = redactSecretsInner(parsed, jsonDepth + 1);
