@@ -31,7 +31,6 @@ import type { EnvironmentPresentationWithProviders } from "../../state/presentat
 import { EnvironmentQueryStore } from "../../state/queryPersistence.ts";
 import { awaitAtomResult } from "../../state/runtime.ts";
 import { createQuotaForecastQueries } from "./quotaForecastQueries.ts";
-import { DEFAULT_QUOTA_FORECAST_PREFERENCES, selectQuotaForecast } from "./quotaForecastView.ts";
 
 const ENV_ID = EnvironmentId.make("env-forecast");
 const QUERY_INPUT = { lookbackSeconds: 172_800, stepSeconds: 1_800 } as const;
@@ -371,13 +370,9 @@ describe("quotaForecastQueries", () => {
     try {
       registry.mount(firstBudgetsAtom);
       registry.mount(secondBudgetsAtom);
-      const legacyPrefs = { ...DEFAULT_QUOTA_FORECAST_PREFERENCES, provider: "budget:gcp" };
 
       const whileConnecting = registry.get(queries.budgetsAtom);
       expect(whileConnecting.loading).toBe(true);
-      const selConnecting = selectQuotaForecast(connectingMap, legacyPrefs, whileConnecting);
-      expect(selConnecting.waitingForBudget).toBe(true);
-      expect(selConnecting.keyToSave).toBe("budget:gcp");
 
       const connectedWithoutConfig = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
         [firstEnvId, makeEnvPresentation("First", "connected", false)],
@@ -393,10 +388,10 @@ describe("quotaForecastQueries", () => {
       registry.set(presentationsAtom, connectedMap);
       const afterConnected = registry.get(queries.budgetsAtom);
       expect(afterConnected.loading).toBe(false);
-      const selConnected = selectQuotaForecast(connectedMap, legacyPrefs, afterConnected);
-      expect(selConnected.waitingForBudget).toBe(false);
-      expect(selConnected.key).toBe("budget:env-first:gcp");
-      expect(selConnected.keyToSave).toBe("budget:env-first:gcp");
+      expect(afterConnected.budgets.map((entry) => entry.environmentId)).toEqual([
+        firstEnvId,
+        secondEnvId,
+      ]);
 
       const offlineMap = new Map<EnvironmentId, EnvironmentPresentationWithProviders>([
         [firstEnvId, makeEnvPresentation("First", "offline", false)],

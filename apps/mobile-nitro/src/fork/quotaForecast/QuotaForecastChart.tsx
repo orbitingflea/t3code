@@ -8,11 +8,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader, type Image as LoadedImage } from "nitro-ui-renderer/hybrids";
 
+import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rasterizeSvg } from "../../ui/uikit.ts";
 import { UsageChartView } from "../../ui/UsageChartView.tsx";
 
-const HEIGHT = 208;
+const GLOBAL_RESET_COLOR = "#a855f7";
+const HEIGHT = 188;
 const PLOT_TOP = 8;
 const PLOT_BOTTOM = HEIGHT - 24;
 const MIN_PLOT_LEFT = 38;
@@ -75,7 +77,7 @@ export function QuotaForecastChart(props: {
   readonly width: number;
 }) {
   const { view, color, width } = props;
-  const { series, yTicks, reserve } = view;
+  const { series, yTicks, reserve, globalReset } = view;
   const theme = useTheme();
   const [scrubStep, setScrubStep] = useState(-1);
   const surface = theme.groupedCard;
@@ -95,16 +97,33 @@ export function QuotaForecastChart(props: {
         series,
         { left: plotLeft, right: plotLeft + plotWidth, top: PLOT_TOP, bottom: PLOT_BOTTOM },
         yTicks.at(-1)!.value,
+        globalReset,
       ),
-    [plotLeft, plotWidth, series, yTicks],
+    [globalReset, plotLeft, plotWidth, series, yTicks],
   );
 
   const svg = useMemo(() => {
-    const { nowX, toX, toY, depletion } = chart;
+    const { nowX, toX, toY, depletion, globalResetMarker } = chart;
     const right = plotLeft + plotWidth;
     const dashes = dashedPath(
       series.forecastPoints.map((point) => ({ x: toX(point.tsMs), y: toY(point.remaining) })),
     );
+    const resetRule =
+      globalResetMarker === null
+        ? ""
+        : dashedPath([
+            { x: globalResetMarker.x, y: PLOT_TOP },
+            { x: globalResetMarker.x, y: PLOT_BOTTOM },
+          ]);
+    const resetDashes =
+      globalResetMarker === null || globalResetMarker.overlay.postResetPoints.length === 0
+        ? ""
+        : dashedPath(
+            globalResetMarker.overlay.postResetPoints.map((point) => ({
+              x: toX(point.tsMs),
+              y: toY(point.remaining),
+            })),
+          );
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}" viewBox="0 0 ${width} ${HEIGHT}">`,
       ...yTicks.map(
@@ -117,12 +136,21 @@ export function QuotaForecastChart(props: {
       reserve === null
         ? ""
         : `<path d="M${plotLeft},${toY(reserve.value)} L${right},${toY(reserve.value)}" stroke="${warning}" stroke-width="1.5" fill="none"/>`,
+      resetRule === ""
+        ? ""
+        : `<path d="${resetRule}" stroke="${GLOBAL_RESET_COLOR}" stroke-opacity="0.5" stroke-width="1.2" fill="none"/>`,
       `<path d="${chart.historyLine}" stroke="${color}" stroke-width="2" stroke-linejoin="round" fill="none"/>`,
       `<path d="${dashes}" stroke="${color}" stroke-width="2" fill="none"/>`,
+      resetDashes === ""
+        ? ""
+        : `<path d="${resetDashes}" stroke="${GLOBAL_RESET_COLOR}" stroke-width="2" fill="none"/>`,
       ...chart.resetMarkers.map(
         ({ x, y }) =>
           `<circle cx="${x}" cy="${y}" r="3.2" fill="${surface}" stroke="${color}" stroke-width="1.8"/>`,
       ),
+      globalResetMarker === null
+        ? ""
+        : `<circle cx="${globalResetMarker.x}" cy="${globalResetMarker.yAfterReset}" r="3.2" fill="${surface}" stroke="${GLOBAL_RESET_COLOR}" stroke-width="1.8"/>`,
       depletion === null
         ? ""
         : `<circle cx="${depletion.x}" cy="${depletion.y}" r="4" fill="${surface}" stroke="${danger}" stroke-width="2"/>`,
@@ -159,31 +187,62 @@ export function QuotaForecastChart(props: {
 
   const scrubbed =
     scrubStep < 0 ? null : chart.sampleAt(plotLeft + ((scrubStep + 0.5) / SCRUB_STEPS) * plotWidth);
+  const scrubbedResetY =
+    scrubbed !== null && scrubbed.globalResetRemaining !== null
+      ? chart.toY(scrubbed.globalResetRemaining)
+      : null;
 
   return (
     <View layout={{ gap: 8 }}>
       <View layout={{ height: 40, justifyContent: "center", gap: 2 }}>
         {scrubbed === null ? (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-            {["History", "Forecast"].map((label) => (
-              <View key={label} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <LegendKey color={color} dashed={label === "Forecast"} />
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <LegendKey color={color} />
+              <Text fontSize={12} color={theme.secondary}>
+                History
+              </Text>
+            </View>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <LegendKey color={color} dashed />
+              <Text fontSize={12} color={theme.secondary}>
+                Forecast
+              </Text>
+            </View>
+            {chart.globalResetMarker === null ? null : (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <LegendKey color={GLOBAL_RESET_COLOR} dashed />
                 <Text fontSize={12} color={theme.secondary}>
-                  {label}
+                  Official reset
                 </Text>
               </View>
-            ))}
+            )}
           </View>
         ) : (
           <>
-            <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
-              {view.formatRemaining(scrubbed.remaining)}
-            </Text>
+            <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+              <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+                {view.formatRemaining(scrubbed.remaining)}
+              </Text>
+              {scrubbed.globalResetRemaining === null ? null : (
+                <Text
+                  fontSize={13}
+                  fontWeight="medium"
+                  color={GLOBAL_RESET_COLOR}
+                  numberOfLines={1}
+                >
+                  {`w/ reset ${view.formatRemaining(scrubbed.globalResetRemaining)}`}
+                </Text>
+              )}
+            </View>
             <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
               {[
                 formatForecastTime(scrubbed.tsMs),
+                ...(scrubbed.globalReset !== null ? ["Official reset"] : []),
                 ...(scrubbed.resetEvents.length === 0
-                  ? [scrubbed.phase === "history" ? "History" : "Forecast"]
+                  ? scrubbed.globalReset === null
+                    ? [scrubbed.phase === "history" ? "History" : "Forecast"]
+                    : []
                   : scrubbed.resetEvents.map(
                       (event) => `${event.accountLabel} ${view.formatGain(event.gain)}`,
                     )),
@@ -265,12 +324,25 @@ export function QuotaForecastChart(props: {
               }}
               style={{ background: color, cornerRadius: DOT_SIZE / 2 }}
             />
+            {scrubbedResetY === null ? null : (
+              <View
+                layout={{
+                  position: "absolute",
+                  left: scrubbed.x - DOT_SIZE / 2,
+                  top: scrubbedResetY - DOT_SIZE / 2,
+                  width: DOT_SIZE,
+                  height: DOT_SIZE,
+                }}
+                style={{ background: GLOBAL_RESET_COLOR, cornerRadius: DOT_SIZE / 2 }}
+              />
+            )}
           </>
         )}
         <UsageChartView
           dataJson={SCRUB_DATA}
           ruleColor="#00000000"
           onSelectIndex={setScrubStep}
+          style={{}}
           layout={{
             position: "absolute",
             left: plotLeft,
@@ -280,6 +352,23 @@ export function QuotaForecastChart(props: {
           }}
         />
       </View>
+      {globalReset === null ? null : (
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
+            {`Official reset ${formatForecastTime(globalReset.predictedAtMs)}`}
+          </Text>
+          {globalReset.sourceUrl || globalReset.trackerUrl ? (
+            <OpenLink url={globalReset.sourceUrl ?? globalReset.trackerUrl} label="Source" />
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }

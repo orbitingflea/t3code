@@ -38,7 +38,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
-import { FORECAST_VIEW, QuotaForecast } from "../../fork/quotaForecast/QuotaForecast.tsx";
+import { useMergedUsageLimitBlocks } from "../../fork/quotaForecast/QuotaForecast.tsx";
 import { refreshQuotaForecast } from "../../fork/quotaForecast/quotaForecastState.ts";
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
@@ -51,12 +51,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import type { UsageRoutes } from "../../routes.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import {
-  ManageUsage,
-  selectPresentations,
-  useRefreshLimits,
-  useUsageLimitBlocks,
-} from "./UsageLimits.tsx";
+import { ManageUsage, selectPresentations, useRefreshLimits } from "./UsageLimits.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
@@ -66,13 +61,12 @@ import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-type UsageView = UsageChartMetric | "limits" | typeof FORECAST_VIEW.value;
+type UsageView = UsageChartMetric | "limits";
 const TOKENS_LABEL = msg({ context: "usage view tab" })`Tokens`;
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: TOKENS_LABEL },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
-  FORECAST_VIEW,
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -121,8 +115,7 @@ export function UsageScreen() {
     readonly days: number;
     readonly window: ReturnType<typeof makeWindow>;
   } | null>(null);
-  const showingForecast = view === FORECAST_VIEW.value;
-  const showingLimits = view === "limits" || showingForecast;
+  const showingLimits = view === "limits";
   const accessPending = useAtomValue(usageAccessPendingAtom);
   const loadsUsage = !showingLimits || accessPending;
   const resolvedWindowSelection =
@@ -150,10 +143,7 @@ export function UsageScreen() {
     })),
   );
   const isFocused = useIsFocused();
-  const limits = useRefreshLimits(
-    showingForecast ? null : selectedEnvironmentIds,
-    isFocused && showingLimits,
-  );
+  const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
   const sourceMessages = showingLimits
     ? []
     : usageSourceMessages(
@@ -179,7 +169,7 @@ export function UsageScreen() {
       );
 
   const selectView = useCallback((next: UsageView) => {
-    if (next !== "limits" && next !== FORECAST_VIEW.value) {
+    if (next !== "limits") {
       setWindowSelection((current) => current ?? { days: 30, window: makeWindow(30) });
     }
     setView(next);
@@ -207,7 +197,7 @@ export function UsageScreen() {
   };
 
   const refreshLimits = () => {
-    if (showingForecast) refreshQuotaForecast();
+    refreshQuotaForecast(selectedEnvironmentIds);
     void limits.refresh();
   };
 
@@ -272,7 +262,7 @@ export function UsageScreen() {
   };
 
   const filters = [
-    ...(showEnvironmentFilter && !showingForecast ? [environmentFilter] : []),
+    ...(showEnvironmentFilter ? [environmentFilter] : []),
     ...(!showingLimits && environments.length > 0 ? [providerFilter] : []),
   ];
 
@@ -352,7 +342,7 @@ export function UsageScreen() {
     () => (failedLabelsKey === "" ? [] : failedLabelsKey.split("\0")),
     [failedLabelsKey],
   );
-  const limitBlocks = useUsageLimitBlocks({
+  const limitBlocks = useMergedUsageLimitBlocks({
     enabled: view === "limits",
     now: limits.now,
     failedLabels: stableFailedLabels,
@@ -363,8 +353,6 @@ export function UsageScreen() {
 
   if (accessPrompts.length > 0) {
     add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
-  } else if (showingForecast) {
-    add("forecast", <QuotaForecast />, "forecast");
   } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {
