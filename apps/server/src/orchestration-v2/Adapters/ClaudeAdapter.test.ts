@@ -4658,6 +4658,10 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(yield* needsOwnTurn(quoting));
         yield* h.steerTurn(turn, quoting);
         assert.lengthOf(h.claude.offers(), 3);
+
+        yield* h.finishTurn();
+        assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
+        assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

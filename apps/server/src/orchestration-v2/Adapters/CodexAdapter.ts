@@ -2682,8 +2682,26 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   );
   const watchAccount = yield* makeCodexAccountWatch(fileSystem);
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
-  // Lets promotion find a loaded thread's skills without I/O.
-  const threadCwds = new Map<ProviderThreadId, string>();
+  // Lets promotion and cross-provider queue checks find a thread's skills without I/O,
+  // keeping active threads uncapped and bounding recently closed entries.
+  const MAX_CACHED_THREAD_CWDS = 512;
+  const threadCwds = new Map<
+    ProviderThreadId,
+    { readonly cwd: string; readonly active: boolean }
+  >();
+  const evictClosedThreadCwds = () => {
+    for (const [id, entry] of threadCwds) {
+      if (threadCwds.size <= MAX_CACHED_THREAD_CWDS) break;
+      if (!entry.active) threadCwds.delete(id);
+    }
+  };
+  const markThreadCwdClosed = (providerThreadId: ProviderThreadId) => {
+    const entry = threadCwds.get(providerThreadId);
+    if (entry === undefined) return;
+    threadCwds.delete(providerThreadId);
+    threadCwds.set(providerThreadId, { cwd: entry.cwd, active: false });
+    evictClosedThreadCwds();
+  };
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2697,7 +2715,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     needsOwnTurn: Effect.fn("CodexAdapter.needsOwnTurn")(function ({ text, providerThreadId }) {
-      const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
+      const skillNames =
+        providerThreadId === null
+          ? undefined
+          : skillNamesByCwd.get(threadCwds.get(providerThreadId)?.cwd ?? "");
       return Effect.succeed(skillNames !== undefined && steerInvokesCodexSkill(text, skillNames));
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
@@ -3259,7 +3280,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* Scope.addFinalizer(
           scope,
           Effect.sync(() => {
-            for (const thread of rootProviderThreads.values()) threadCwds.delete(thread.id);
+            for (const thread of rootProviderThreads.values()) markThreadCwdClosed(thread.id);
             for (const load of mcpStartupLoads.values()) load.ended = true;
           }),
         );
@@ -3734,7 +3755,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
           if (input.turnInput.runtimePolicy.cwd !== null) {
-            threadCwds.set(input.turnInput.providerThread.id, input.turnInput.runtimePolicy.cwd);
+            threadCwds.delete(input.turnInput.providerThread.id);
+            threadCwds.set(input.turnInput.providerThread.id, {
+              cwd: input.turnInput.runtimePolicy.cwd,
+              active: true,
+            });
+            evictClosedThreadCwds();
           }
           if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
           return context;
@@ -7008,7 +7034,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             loadedConfig.delete(payload.threadId);
             endMcpStartupLoad(payload.threadId);
             const closedThread = rootProviderThreads.get(payload.threadId);
-            if (closedThread !== undefined) threadCwds.delete(closedThread.id);
+            if (closedThread !== undefined) markThreadCwdClosed(closedThread.id);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
