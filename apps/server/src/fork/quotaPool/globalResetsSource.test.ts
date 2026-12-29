@@ -1,0 +1,173 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  makeGlobalResetsSource,
+  parseTrackerStatus,
+  pickPreferredPredictions,
+} from "./globalResetsSource.ts";
+
+const NOW_MS = Date.parse("2026-12-29T01:30:00.000Z");
+
+describe("globalResetsSource", () => {
+  it("parses scheduled resets and active watches while filtering expired and non-https URLs", () => {
+    const scheduled = parseTrackerStatus(
+      JSON.stringify({
+        data: {
+          scheduled_reset: {
+            scheduled_for: "2026-12-30T08:00:00.000Z",
+            reset_type: "regular",
+            announced_at: "2026-12-29T00:58:05.000Z",
+            text: "We will reset again tomorrow",
+            source: { url: "https://x.com/thsottiaux/status/2137714741552595054" },
+          },
+        },
+      }),
+      {
+        provider: "codex",
+        trackerName: "codex-resets.com",
+        trackerUrl: "https://codex-resets.com/",
+      },
+      NOW_MS,
+    );
+    expect(scheduled).toEqual({
+      provider: "codex",
+      kind: "scheduled",
+      predictedAt: "2026-12-30T08:00:00.000Z",
+      resetType: "regular",
+      summary: "We will reset again tomorrow",
+      sourceUrl: "https://x.com/thsottiaux/status/2137714741552595054",
+      trackerName: "codex-resets.com",
+      trackerUrl: "https://codex-resets.com/",
+      announcedAt: "2026-12-29T00:58:05.000Z",
+    });
+
+    const watch = parseTrackerStatus(
+      JSON.stringify({
+        data: {
+          scheduled_reset: null,
+          active_watch: {
+            expires_at: "2026-12-30T20:00:00.000Z",
+            reset_type: "full",
+            observed_at: "2026-12-29T00:58:05.000Z",
+            text: "Watch signal",
+            tweet_url: "javascript:alert(1)",
+          },
+        },
+      }),
+      {
+        provider: "claude",
+        trackerName: "Claude Code Resets",
+        trackerUrl: "https://claude-reset.com/",
+      },
+      NOW_MS,
+    );
+    expect(watch?.kind).toBe("watch");
+    expect(watch?.sourceUrl).toBeUndefined();
+
+    const expired = parseTrackerStatus(
+      JSON.stringify({
+        data: {
+          scheduled_reset: {
+            scheduled_for: "2026-12-28T08:00:00.000Z",
+          },
+        },
+      }),
+      {
+        provider: "codex",
+        trackerName: "codex-resets.com",
+        trackerUrl: "https://codex-resets.com/",
+      },
+      NOW_MS,
+    );
+    expect(expired).toBeNull();
+  });
+
+  it("prefers scheduled resets over watches for the same provider", () => {
+    const picked = pickPreferredPredictions([
+      {
+        provider: "codex",
+        kind: "watch",
+        predictedAt: "2026-12-30T20:00:00.000Z",
+        trackerName: "GPT Resets",
+        trackerUrl: "https://gpt-resets.com/",
+      },
+      {
+        provider: "codex",
+        kind: "scheduled",
+        predictedAt: "2026-12-30T08:00:00.000Z",
+        sourceUrl: "https://x.com/thsottiaux/status/2137714741552595054",
+        trackerName: "codex-resets.com",
+        trackerUrl: "https://codex-resets.com/",
+      },
+    ]);
+    expect(picked).toHaveLength(1);
+    expect(picked[0]?.kind).toBe("scheduled");
+    expect(picked[0]?.trackerName).toBe("codex-resets.com");
+  });
+
+  it.effect("fetches trackers anonymously with caching and silent fallback on failure", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const calls: Array<{ url: string; auth: string | undefined }> = [];
+      const mockClient = HttpClient.make((request) => {
+        calls.push({ url: request.url, auth: request.headers.authorization });
+        if (request.url.includes("codex-resets.com")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: {
+                    scheduled_reset: {
+                      scheduled_for: "2026-12-30T08:00:00.000Z",
+                      reset_type: "regular",
+                      text: "Reset tomorrow",
+                      source: { url: "https://x.com/thsottiaux/status/1" },
+                    },
+                  },
+                }),
+                { status: 200 },
+              ),
+            ),
+          );
+        }
+        if (request.url.includes("gpt-resets.com")) {
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error("network down"),
+              }),
+            }),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data: { scheduled_reset: null, active_watch: null } }), {
+              status: 200,
+            }),
+          ),
+        );
+      });
+
+      const source = yield* makeGlobalResetsSource.pipe(
+        Effect.provideService(HttpClient.HttpClient, mockClient),
+      );
+      const first = yield* source.getGlobalResets({});
+      expect(first.predictions).toHaveLength(1);
+      expect(first.predictions[0]?.provider).toBe("codex");
+      expect(calls).toHaveLength(3);
+      expect(calls.every((call) => call.auth === undefined)).toBe(true);
+
+      const second = yield* source.getGlobalResets({});
+      expect(second.predictions).toHaveLength(1);
+      expect(calls).toHaveLength(3);
+    }),
+  );
+});

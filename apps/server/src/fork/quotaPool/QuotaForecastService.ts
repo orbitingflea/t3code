@@ -3,6 +3,8 @@ import type {
   GetQuotaForecastBudgetsResult,
   GetQuotaForecastHistoryInput,
   GetQuotaForecastHistoryResult,
+  GetQuotaGlobalResetsInput,
+  GetQuotaGlobalResetsResult,
   QuotaForecastHistorySource,
 } from "@t3tools/contracts/fork/quotaForecast";
 import { type ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
@@ -19,6 +21,7 @@ import * as ProcessRunner from "../../processRunner.ts";
 import * as SecretResolverLayer from "../../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../../secrets/settingsSecretValue.ts";
 import * as Settings from "../../serverSettings.ts";
+import { makeGlobalResetsSource } from "./globalResetsSource.ts";
 import { makeMonthlyBudgetSource } from "./monthlyBudgetSource.ts";
 import { makeQuotaPoolApi } from "./quotaPoolApi.ts";
 
@@ -29,6 +32,9 @@ export interface QuotaForecastShape {
   readonly getBudgets: (
     input: GetQuotaForecastBudgetsInput,
   ) => Effect.Effect<GetQuotaForecastBudgetsResult>;
+  readonly getGlobalResets: (
+    input: GetQuotaGlobalResetsInput,
+  ) => Effect.Effect<GetQuotaGlobalResetsResult>;
 }
 
 export class QuotaForecastService extends Context.Service<
@@ -51,11 +57,17 @@ const unavailable: QuotaForecastShape = {
     Effect.map(DateTime.now, (now) => ({ now: DateTime.toEpochMillis(now) / 1000, sources: [] })),
   getBudgets: () =>
     Effect.map(DateTime.now, (now) => ({ now: DateTime.toEpochMillis(now) / 1000, budgets: [] })),
+  getGlobalResets: () =>
+    Effect.map(DateTime.now, (now) => ({
+      now: DateTime.toEpochMillis(now) / 1000,
+      predictions: [],
+    })),
 };
 
 export const make = Effect.gen(function* () {
   const poolApi = yield* makeQuotaPoolApi;
   const budgetSource = yield* makeMonthlyBudgetSource;
+  const globalResetsSource = yield* makeGlobalResetsSource;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
 
@@ -103,7 +115,11 @@ export const make = Effect.gen(function* () {
     return { now: nowSeconds, sources };
   });
 
-  return QuotaForecastService.of({ getHistory, getBudgets: budgetSource.getBudgets });
+  return QuotaForecastService.of({
+    getHistory,
+    getBudgets: budgetSource.getBudgets,
+    getGlobalResets: globalResetsSource.getGlobalResets,
+  });
 });
 
 export const layer = Layer.effect(QuotaForecastService, make).pipe(
