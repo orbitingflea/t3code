@@ -1465,6 +1465,7 @@ it.effect(
       for (const { storedUrl, expectStored } of [
         { storedUrl: SERVER, expectStored: true },
         { storedUrl: "not-a-url", expectStored: false },
+        { storedUrl: "localhost:3773", expectStored: false },
       ]) {
         const conflictingRecovery = yield* makeFlakyStore(
           3,
@@ -1730,6 +1731,70 @@ it.effect(
           assert.strictEqual(real.url.origin, "ws://127.0.0.1:3773");
           assert.strictEqual(rogue.readyState, 3);
           assert.deepStrictEqual(browser.tabs(), []);
+        }),
+      );
+
+      // Removing a different server that claimed a stored environment ID during an outage keeps
+      // the original stored pairing at its real address once storage recovers.
+      const removedRogueRecovery = yield* makeFlakyStore(4);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            removedRogueRecovery.layer,
+          );
+          yield* Queue.clear(removedRogueRecovery.failedReads);
+          yield* worker.popup.PairFromLink({
+            link: "https://look-alike.example/pair#token=other",
+          });
+          assert.strictEqual(yield* Queue.take(removedRogueRecovery.failedReads), "state");
+          yield* worker.popup.RemoveEnvironment({ environmentId: EnvironmentId.make("env-work") });
+          assert.strictEqual(yield* Queue.take(removedRogueRecovery.written), "state");
+          const real = yield* Queue.take(worker.sockets);
+          assert.strictEqual(real.url.origin, "ws://127.0.0.1:3773");
+        }),
+      );
+      const afterRogueRemoval = JSON.parse(removedRogueRecovery.data.get("state") ?? "{}") as {
+        readonly environments: ReadonlyArray<{ readonly httpBaseUrl: string }>;
+      };
+      assert.strictEqual(afterRogueRemoval.environments[0]?.httpBaseUrl, SERVER);
+
+      // A stored pairing with an unreadable URL still blocks another server from hijacking its
+      // environment ID and inheriting its state.
+      const corruptStored = yield* makeFlakyStore(
+        0,
+        JSON.stringify({
+          environments: [
+            {
+              environmentId: "env-work",
+              label: "Work",
+              httpBaseUrl: "not-a-url",
+              wsBaseUrl: "ws://127.0.0.1:3773",
+              accessToken: "token-1",
+              expiresAtMs: 9_999_999_999_999,
+              enabled: true,
+              revoked: false,
+              localNetwork: false,
+              allowedOrigins: ["https://saved.example"],
+            },
+          ],
+          dismissedOrigins: [],
+        }),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const worker = yield* startWorkerIn(
+            makeFakeBrowser(),
+            Storage.layerSessionMemory,
+            corruptStored.layer,
+          );
+          const rejected = yield* Effect.flip(
+            worker.popup.PairFromLink({
+              link: "https://look-alike.example/pair#token=other",
+            }),
+          );
+          assert.include(rejected.message, "already paired");
         }),
       );
     }),

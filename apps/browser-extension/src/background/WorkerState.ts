@@ -224,9 +224,12 @@ const retryStorageRead = <A, E extends { readonly _tag: string }>(
     }),
   );
 
-const originOf = (url: string) => {
+export const originOf = (url: string) => {
   try {
-    return new URL(url).origin;
+    const parsed = new URL(url);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin !== "null"
+      ? parsed.origin
+      : null;
   } catch {
     return null;
   }
@@ -258,7 +261,7 @@ export const layer = Layer.effect(
       ),
     );
     let canSavePaired = initialCanSavePaired;
-    const removedEnvs = new Set<EnvironmentId>();
+    const removedOrigins = new Map<EnvironmentId, Set<string>>();
     const dismissedChanges = new Map<string, LocalChange>();
     const permChanges = new Map<EnvironmentId, Map<string, LocalChange>>();
 
@@ -287,19 +290,29 @@ export const layer = Layer.effect(
       }
       const beforeById = new Map(before.environments.map((env) => [env.environmentId, env]));
       const afterById = new Map(after.environments.map((env) => [env.environmentId, env]));
-      for (const envId of beforeById.keys()) {
+      for (const [envId, beforeEnv] of beforeById) {
         if (!afterById.has(envId)) {
-          removedEnvs.add(envId);
+          const origin = originOf(beforeEnv.httpBaseUrl);
+          if (origin !== null) {
+            let origins = removedOrigins.get(envId);
+            if (origins === undefined) {
+              origins = new Set<string>();
+              removedOrigins.set(envId, origins);
+            }
+            origins.add(origin);
+          }
           permChanges.delete(envId);
         }
       }
       for (const [envId, afterEnv] of afterById) {
-        removedEnvs.delete(envId);
+        const afterOrigin = originOf(afterEnv.httpBaseUrl);
+        if (afterOrigin !== null) {
+          removedOrigins.get(envId)?.delete(afterOrigin);
+        }
         const beforeEnv = beforeById.get(envId);
         if (!afterEnv.revoked && (beforeEnv === undefined || beforeEnv.revoked)) {
-          const origin = originOf(afterEnv.httpBaseUrl);
-          if (origin !== null && !afterDismissed.has(origin)) {
-            recordFlagIn(dismissedChanges, origin, "remove");
+          if (afterOrigin !== null && !afterDismissed.has(afterOrigin)) {
+            recordFlagIn(dismissedChanges, afterOrigin, "remove");
           }
         }
         const beforeAllowed = new Set(beforeEnv?.allowedOrigins ?? []);
@@ -315,7 +328,7 @@ export const layer = Layer.effect(
 
     const clearRecoveryJournal = () => {
       canSavePaired = true;
-      removedEnvs.clear();
+      removedOrigins.clear();
       dismissedChanges.clear();
       permChanges.clear();
     };
@@ -437,7 +450,9 @@ export const layer = Layer.effect(
                     inMemoryValidUrl: inMemoryOrigin !== null,
                     inMemoryLocalNetwork: inMemory?.localNetwork ?? false,
                     sameOrigin: storedOrigin !== null && storedOrigin === inMemoryOrigin,
-                    removedLocally: removedEnvs.has(environmentId),
+                    removedLocally:
+                      storedOrigin !== null &&
+                      (removedOrigins.get(environmentId)?.has(storedOrigin) ?? false),
                   });
                   if (decision.action === "connect") {
                     recoveredEnvironments.push({ environmentId, reconnect: false });

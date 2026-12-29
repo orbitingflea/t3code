@@ -76,13 +76,7 @@ async function waitForPairingBridge(): Promise<boolean> {
 /** The page T3 Code opens to pair a browser, whose hash carries the link and then the outcome. */
 const PAIR_BROWSER_PATH = "/pair-browser";
 
-const originOf = (href: string) => {
-  try {
-    return new URL(href).origin;
-  } catch {
-    return null;
-  }
-};
+const { originOf } = WorkerState;
 
 const isPairBrowserPage = (href: string) => {
   try {
@@ -105,14 +99,20 @@ const isOwnPairingLink = (url: URL) => {
 
 const MAX_FAILED_LINKS = 64;
 
-const canonicalPairingLinkKey = (link: string): string | null => {
+const parsePairingLink = (
+  link: string,
+): { readonly key: string; readonly origin: string } | null => {
   try {
     const target = resolveRemotePairingTarget({ pairingUrl: link });
-    return `${target.httpBaseUrl}#${target.credential}`;
+    const origin = originOf(target.httpBaseUrl);
+    return origin === null ? null : { key: `${target.httpBaseUrl}#${target.credential}`, origin };
   } catch {
     return null;
   }
 };
+
+const canonicalPairingLinkKey = (link: string): string | null =>
+  parsePairingLink(link)?.key ?? null;
 
 const offerKindOf = (offer: WorkerState.PairingOffer | undefined): ExtensionState.OfferKind =>
   offer === undefined
@@ -141,12 +141,19 @@ const layerPopup = PopupRpcs.toLayer(
     const attempted = new Set<string>();
 
     const pair = Effect.fn("Background.pair")(function* (link: string) {
-      const linkKey = canonicalPairingLinkKey(link);
+      const parsedLink = parsePairingLink(link);
+      const linkKey = parsedLink?.key ?? null;
+      const unreadableFallbackUrl =
+        parsedLink?.origin === "http://unreadable-address.invalid"
+          ? "https://unreadable-address.invalid"
+          : "http://unreadable-address.invalid";
       const paired = yield* Pairing.pair({
         link,
         clientLabel: browser.label,
         os: browser.os,
-        known: (yield* state.get).environments.filter((env) => originOf(env.httpBaseUrl) !== null),
+        known: (yield* state.get).environments.map((env) =>
+          originOf(env.httpBaseUrl) !== null ? env : { ...env, httpBaseUrl: unreadableFallbackUrl },
+        ),
       }).pipe(
         Effect.provideService(Dpop.Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
