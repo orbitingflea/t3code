@@ -1434,9 +1434,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }),
     });
     const target = entry?.targetProject ?? group;
-    void openNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id)).then(
-      handleNewThread,
-    );
+    void openNewThreadProjectRef(scopeProjectRef(target.environmentId, target.id), {
+      excludedEnvironmentIds,
+    }).then(handleNewThread);
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -3799,7 +3799,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
-      void openNewThreadProjectRef(scopedProjectRef).then(handleNewThread);
+      void openNewThreadProjectRef(scopedProjectRef, { excludedEnvironmentIds }).then(
+        handleNewThread,
+      );
       return;
     }
     if (event?.shiftKey || canReuseCurrentProject) {
@@ -3809,7 +3811,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeDraftThread: newThreadContext.activeDraftThread,
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
-        handleNewThread: (ref) => openNewThreadProjectRef(ref).then(handleNewThread),
+        handleNewThread: (ref) =>
+          openNewThreadProjectRef(ref, { excludedEnvironmentIds }).then(handleNewThread),
       }).then((started) => {
         if (!started) openCommandPalette({ open: "new-thread-in" });
       });

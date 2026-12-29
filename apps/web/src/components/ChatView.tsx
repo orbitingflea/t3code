@@ -1656,7 +1656,9 @@ export default function ChatView(props: ChatViewProps) {
     draftThread?.environmentSelection !== "manual" &&
     !staysOnDefaultEnvironment &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
-    (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
+    (!draftThread?.branch ||
+      draftThread.environmentSelection === "auto" ||
+      draftThread.environmentSelection === "default") &&
     !draftThread?.worktreePath,
   );
   const referencedThreadContexts = useComposerDraftStore(

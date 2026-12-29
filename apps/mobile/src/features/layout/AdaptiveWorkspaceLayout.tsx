@@ -669,7 +669,11 @@ function AdaptiveWorkspaceLayoutContent(
           )
         : undefined,
       lastProject: saved?.lastThreadProject,
-      onReadyMachine: openNewThreadProject,
+      onReadyMachine: (project) =>
+        openNewThreadProject(
+          project,
+          listEnvironmentId !== null ? { allowedEnvironmentId: listEnvironmentId } : undefined,
+        ),
     });
     // Without a project the draft would only push the picker over itself a frame later; open it directly.
     if (destination.draft.projectId === undefined) {

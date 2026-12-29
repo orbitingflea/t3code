@@ -277,7 +277,12 @@ export function HomeRouteScreen() {
           })
         }
         onNewThreadInProject={async (folderProject) => {
-          const project = await openNewThreadProject(folderProject);
+          const project = await openNewThreadProject(
+            folderProject,
+            selectedEnvironmentId !== null
+              ? { allowedEnvironmentId: selectedEnvironmentId }
+              : undefined,
+          );
           selectThreadRoute({
             draft: {
               requestId: uuidv4(),

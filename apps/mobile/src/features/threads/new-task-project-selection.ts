@@ -1,17 +1,24 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
+import {
+  isSameRepository,
+  type NewThreadScratchConfig,
+  resolveEnvironmentProjectMatch,
+  resolveScratchEnvironmentCandidates,
+  workspaceFolderName,
+} from "@t3tools/client-runtime/state/new-thread-project";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
+
+export { isSameRepository, resolveEnvironmentProjectMatch, workspaceFolderName };
 
 type ProjectRef = { readonly environmentId: string; readonly projectId: string };
 
@@ -88,8 +95,10 @@ export function resolveNewTaskScratchOption(input: {
     readonly connectionState: EnvironmentConnectionPhase;
   }>;
   readonly writable: ReadonlySet<EnvironmentId>;
+  readonly explicitEnvironmentId?: EnvironmentId | null;
   readonly defaultEnvironmentId?: EnvironmentId | null;
-  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, NewThreadScratchConfig>;
+  readonly projects?: ReadonlyArray<EnvironmentProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
 }) {
   const offering = input.environments.filter(
@@ -97,80 +106,30 @@ export function resolveNewTaskScratchOption(input: {
       input.writable.has(environment.environmentId) &&
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
-  const ready = offering.filter(
-    (environment) =>
-      availableScratchWorkspaceRoot(
-        environment.connectionState,
-        input.serverConfigs.get(environment.environmentId),
-      ) !== null,
-  );
-  const candidates = ready.length > 0 ? ready : offering;
-  const environment =
-    ready.find((candidate) => candidate.environmentId === input.defaultEnvironmentId) ??
-    candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
-    candidates[0];
-  return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
-}
-
-/** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
-export function workspaceFolderName(workspaceRoot: string): string | null {
-  return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
-}
-
-export function resolveEnvironmentProjectMatch(
-  projectsOnTarget: ReadonlyArray<EnvironmentProject>,
-  selectedProject: EnvironmentProject | null,
-): EnvironmentProject | null {
-  const repositoryKey = selectedProject?.repositoryIdentity
-    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
-    : null;
-  const workspaceBasename = selectedProject
-    ? workspaceFolderName(selectedProject.workspaceRoot)
-    : null;
-  // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
-  const isKnownMismatch = (project: EnvironmentProject) => {
-    const projectKey = project.repositoryIdentity
-      ? repositoryGroupingKeyOf(project.repositoryIdentity)
-      : null;
-    return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
-  };
-  return (
-    (repositoryKey !== null
-      ? projectsOnTarget.find(
-          (project) =>
-            (project.repositoryIdentity
-              ? repositoryGroupingKeyOf(project.repositoryIdentity)
-              : null) === repositoryKey,
-        )
-      : undefined) ??
-    (workspaceBasename !== null
-      ? projectsOnTarget.find(
-          (project) =>
-            !isKnownMismatch(project) &&
-            workspaceFolderName(project.workspaceRoot) === workspaceBasename,
-        )
-      : undefined) ??
-    (selectedProject !== null
-      ? projectsOnTarget.find(
-          (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
-        )
-      : undefined) ??
-    projectsOnTarget[0] ??
-    null
-  );
-}
-
-/** Both projects have a known repository identity, and it is the same one. */
-export function isSameRepository(
-  left: EnvironmentProject | null,
-  right: EnvironmentProject | null,
-): boolean {
-  return (
-    left?.repositoryIdentity != null &&
-    right?.repositoryIdentity != null &&
-    repositoryGroupingKeyOf(left.repositoryIdentity) ===
-      repositoryGroupingKeyOf(right.repositoryIdentity)
-  );
+  if (offering.length === 0) return null;
+  const candidates = resolveScratchEnvironmentCandidates({
+    environments: input.environments.map((environment) => {
+      const config = input.serverConfigs.get(environment.environmentId);
+      return {
+        environmentId: environment.environmentId,
+        connected: canCreateProjectInEnvironment(environment.connectionState),
+        canOperate: input.writable.has(environment.environmentId),
+        config,
+      };
+    }),
+    explicitEnvironmentId: input.explicitEnvironmentId ?? null,
+    defaultEnvironmentId: input.defaultEnvironmentId ?? null,
+    fallbackEnvironmentIds: [input.selectedEnvironmentId],
+    projects: input.projects,
+    fallbackPolicy: "any",
+  });
+  if (candidates.length > 0) {
+    return { environmentId: candidates[0]!, candidates, ready: true };
+  }
+  const preferred = input.explicitEnvironmentId ?? input.selectedEnvironmentId;
+  const fallback =
+    offering.find((candidate) => candidate.environmentId === preferred) ?? offering[0];
+  return fallback ? { environmentId: fallback.environmentId, candidates: [], ready: false } : null;
 }
 
 export function resolveDraftProjectSelection(

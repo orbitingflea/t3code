@@ -506,7 +506,8 @@ function OpenCommandPaletteDialog(props: {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const { scratchEnvironmentCandidates, scratchWorkspaceRootFor, startScratchThread } =
+    useScratchProject();
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
@@ -922,7 +923,7 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
-  const scratchTargetEnvironmentId = scratchEnvironmentId(
+  const scratchTargetCandidates = scratchEnvironmentCandidates(
     currentProjectEnvironmentId,
     manualEnvironmentId,
   );
@@ -1102,12 +1103,12 @@ function OpenCommandPaletteDialog(props: {
         await handleNewThread(scopeProjectRef(project.environmentId, project.id));
       },
       noProject:
-        scratchTargetEnvironmentId === null
+        scratchTargetCandidates.length === 0
           ? null
           : {
               title: gt`No project`,
               shortcutCommand: "chat.newWithoutProject",
-              run: () => startScratchThread(scratchTargetEnvironmentId),
+              run: () => startScratchThread(scratchTargetCandidates),
             },
     }),
     rowOrderKey("new-thread-in"),
@@ -1589,7 +1590,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (scratchTargetEnvironmentId !== null) {
+  if (scratchTargetCandidates.length > 0) {
     actionItems.push({
       kind: "action",
       value: "action:new-thread-without-project",
@@ -1597,7 +1598,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`New thread without a project`,
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
-      run: () => startScratchThread(scratchTargetEnvironmentId),
+      run: () => startScratchThread(scratchTargetCandidates),
     });
   }
 

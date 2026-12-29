@@ -78,17 +78,6 @@ export function linkedThreadDraftAction(
   return currentText === prompt ? ("keep" as const) : ("ask" as const);
 }
 
-export function promptLinkScratchEnvironmentId<Id extends string>(
-  preferredEnvironmentIds: ReadonlyArray<Id>,
-  scratchEnvironmentIds: ReadonlyArray<Id>,
-): Id | null {
-  return (
-    preferredEnvironmentIds.find((id) => scratchEnvironmentIds.includes(id)) ??
-    scratchEnvironmentIds[0] ??
-    null
-  );
-}
-
 export function latestThreadEnvironmentIds<Id extends string>(
   threads: ReadonlyArray<{ readonly environmentId: Id; readonly updatedAt: string }>,
 ): ReadonlyArray<Id> {

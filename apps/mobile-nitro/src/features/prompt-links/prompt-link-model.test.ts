@@ -4,7 +4,6 @@ import {
   latestThreadEnvironmentIds,
   linkedThreadDraftAction,
   promptLinkNotice,
-  promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
   promptLinkSearchFromQuery,
   stepPendingPromptLink,
@@ -52,8 +51,6 @@ describe("prompt-link-model", () => {
       { environmentId: "env-a", updatedAt: "2026-01-02T00:00:00Z" },
     ]);
     expect(order).toEqual(["env-b", "env-a"]);
-    expect(promptLinkScratchEnvironmentId(order, ["env-a", "env-c"])).toBe("env-a");
-    expect(promptLinkScratchEnvironmentId([], ["env-c"])).toBe("env-c");
   });
 
   it("advances pending prompt links only while the target screen stays on stack", () => {

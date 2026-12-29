@@ -39,7 +39,9 @@ import {
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
+  persistedNewChatTarget,
   resetNewChat,
+  retargetNewChatDraft,
   sendNewChat,
   startNewChat,
   updateNewChat,
@@ -197,12 +199,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
-      updateNewChat({
-        environmentId: fallbackProject.environmentId,
-        projectId: fallbackProject.id,
+      retargetNewChatDraft({
+        draft,
+        fromEnvironmentId: environmentId,
+        toEnvironmentId: fallbackProject.environmentId,
+        toProjectId: fallbackProject.id,
       });
     }
-  }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
+  }, [draft, environmentId, fallbackProject, screenFocused, openingScratch]);
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
@@ -219,11 +223,14 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const hasContent = hasText || attachments.length > 0 || importsPending;
   const draftReady = useAtomValue(newChatReadyAtom(draftKey));
   useEffect(() => {
-    if (submitting || !draftReady) return;
+    if (submitting || !draftReady || environmentId === null || projectId === undefined) return;
     // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
     if (!hasContent) forgetNewChatTarget(draftKey);
-    else if (environmentId !== null && projectId !== undefined) {
-      setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+    else {
+      setNewChatTarget(persistedNewChatTarget(draft, environmentId, projectId), {
+        ...settings,
+        attachments,
+      });
     }
   }, [
     draft,
@@ -315,12 +322,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    updateNewChat({
-      environmentId: result.value.environmentId,
-      projectId: result.value.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
+    retargetNewChatDraft({
+      draft,
+      fromEnvironmentId: environmentId,
+      toEnvironmentId: result.value.environmentId,
+      toProjectId: result.value.id,
+      patch: { workspaceMode: "local", baseBranch: null, repositories: null },
     });
   };
   const openPicker = (
@@ -339,7 +346,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   const listAsUnsent = () => {
     if (environmentId === null || projectId === undefined) return;
-    setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+    setNewChatTarget(persistedNewChatTarget(draft, environmentId, projectId), {
+      ...settings,
+      attachments,
+    });
   };
   // Offline, the thread waits in the outbox (listed as Unsent) and its refs stay unread.
   const send = async (

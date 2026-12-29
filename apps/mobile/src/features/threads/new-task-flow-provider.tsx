@@ -635,6 +635,7 @@ export function NewTaskFlowProvider(
     updateFlow({
       draftKey,
       environmentId,
+      pickedEnvironmentId: environmentId,
       projectKey: match ? scopedProjectKey(match.environmentId, match.id) : null,
     });
     const base =
@@ -670,10 +671,15 @@ export function NewTaskFlowProvider(
   );
   const latestSwitchRef = useRef<object | null>(null);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
-    updateFlow({ pickedEnvironmentId: environmentId });
-    if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
+    if (routeDraftAwaitsProject) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
+      return true;
+    }
+    if (environmentId === selectedEnvironmentId) {
+      latestSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+      updateFlow({ pickedEnvironmentId: environmentId });
       return true;
     }
     if (!isScratchDraft) {
@@ -705,6 +711,7 @@ export function NewTaskFlowProvider(
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
       setProject(result.value);
+      updateFlow({ pickedEnvironmentId: environmentId });
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {

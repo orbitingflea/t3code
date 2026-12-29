@@ -110,7 +110,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         selectProjectGroupingSettings(getClientSettings()),
       ),
       handleNewThread: (ref: ScopedProjectRef) =>
-        openNewThreadProjectRef(ref).then(handleNewThread),
+        openNewThreadProjectRef(ref, {
+          excludedEnvironmentIds: new Set(useUiStateStore.getState().sidebarExcludedEnvironmentIds),
+        }).then(handleNewThread),
     };
   };
   // Grouped like the sidebar, so the shortcut and the New thread button agree.
@@ -156,12 +158,12 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();
-        const environmentId = scratch.scratchEnvironmentId(
+        const candidates = scratch.scratchEnvironmentCandidates(
           activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
         );
-        if (environmentId === null) return;
+        if (candidates.length === 0) return;
         claim(event);
-        void scratch.startScratchThread(environmentId);
+        void scratch.startScratchThread(candidates);
       },
       "chat.new": (event) => {
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
@@ -189,7 +191,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         });
         if (scopedProjectRef) {
           claim(event);
-          void openNewThreadProjectRef(scopedProjectRef).then(handleNewThread);
+          void openNewThreadProjectRef(scopedProjectRef, { excludedEnvironmentIds }).then(
+            handleNewThread,
+          );
           return;
         }
         if (

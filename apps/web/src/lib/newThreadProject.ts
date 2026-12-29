@@ -1,6 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
-  ensureNewThreadProject,
+  openNewThreadProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
@@ -43,12 +43,19 @@ export function readNewThreadProject(
 /** The checkout for a thread started without picking a machine. */
 export async function openNewThreadProjectRef(
   projectRef: ScopedProjectRef,
+  options?: { readonly excludedEnvironmentIds?: ReadonlySet<EnvironmentId> },
 ): Promise<ScopedProjectRef> {
   const project = readProject(projectRef);
   if (project === null) return projectRef;
-  const target = await ensureNewThreadProject({
-    resolved: readNewThreadProject(project),
-    defaultEnvironmentId: getClientSettings().defaultEnvironmentId,
+  const preferences = getClientSettings();
+  const excluded = options?.excludedEnvironmentIds;
+  const target = await openNewThreadProject({
+    project,
+    projects: readProjects(),
+    settings: selectProjectGroupingSettings(preferences),
+    defaultEnvironmentId: preferences.defaultEnvironmentId,
+    isEnvironmentAllowed:
+      excluded && excluded.size > 0 ? (environmentId) => !excluded.has(environmentId) : undefined,
     configs: appAtomRegistry.get(environmentServerConfigsAtom),
     canStartThreads,
     registry: appAtomRegistry,

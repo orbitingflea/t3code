@@ -487,12 +487,14 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
+export type DraftEnvironmentSelection = "default" | "auto" | "manual";
+
 const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
   projectId: ProjectId,
   logicalProjectKey: Schema.optionalKey(Schema.String),
-  environmentSelection: Schema.optionalKey(Schema.Literals(["auto", "manual"])),
+  environmentSelection: Schema.optionalKey(Schema.Literals(["default", "auto", "manual"])),
   loadBalancedEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   createdAt: Schema.String,
   runtimeMode: RuntimeMode,
@@ -598,7 +600,7 @@ export interface DraftSessionState {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   logicalProjectKey: string;
-  environmentSelection?: "auto" | "manual";
+  environmentSelection?: DraftEnvironmentSelection;
   loadBalancedEnvironmentId?: EnvironmentId | null;
   createdAt: string;
   runtimeMode: RuntimeMode;
@@ -697,7 +699,7 @@ interface ComposerDraftStoreState {
       workspaceExplicit?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
+      environmentSelection?: DraftEnvironmentSelection;
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       /** Omitted keeps the draft's group. */
@@ -717,7 +719,7 @@ interface ComposerDraftStoreState {
       workspaceExplicit?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
+      environmentSelection?: DraftEnvironmentSelection;
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
     },
@@ -734,7 +736,7 @@ interface ComposerDraftStoreState {
       workspaceExplicit?: boolean;
       runtimeMode?: RuntimeMode;
       interactionMode?: ProviderInteractionMode;
-      environmentSelection?: "auto" | "manual";
+      environmentSelection?: DraftEnvironmentSelection;
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
@@ -1860,7 +1862,7 @@ function createDraftThreadState(
     workspaceExplicit?: boolean;
     runtimeMode?: RuntimeMode;
     interactionMode?: ProviderInteractionMode;
-    environmentSelection?: "auto" | "manual";
+    environmentSelection?: DraftEnvironmentSelection;
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
     group?: ThreadGroup | null;
@@ -1889,7 +1891,9 @@ function createDraftThreadState(
   // Load balancing also writes "auto", which must not outrank the default machine on a new start.
   const environmentSelection =
     options?.environmentSelection ??
-    (existingThread?.environmentSelection === "auto" && nextBranch === null
+    ((existingThread?.environmentSelection === "auto" ||
+      existingThread?.environmentSelection === "default") &&
+    nextBranch === null
       ? undefined
       : existingThread?.environmentSelection);
   const checkoutPullRequest = resolveCheckoutPullRequest(
@@ -2171,7 +2175,8 @@ function normalizePersistedDraftThreads(
         startFromOrigin,
         ...(candidateDraftThread.workspaceExplicit === true ? { workspaceExplicit: true } : {}),
         ...(candidateDraftThread.environmentSelection === "manual" ||
-        candidateDraftThread.environmentSelection === "auto"
+        candidateDraftThread.environmentSelection === "auto" ||
+        candidateDraftThread.environmentSelection === "default"
           ? { environmentSelection: candidateDraftThread.environmentSelection }
           : {}),
         ...(typeof candidateDraftThread.loadBalancedEnvironmentId === "string" &&

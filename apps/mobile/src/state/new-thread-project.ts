@@ -1,5 +1,5 @@
 import {
-  ensureNewThreadProject,
+  openNewThreadProject as openSharedNewThreadProject,
   projectHasReadyProvider,
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
@@ -37,12 +37,20 @@ export function readNewThreadProject(
 }
 
 /** The checkout for a thread started without picking a machine. */
-export const openNewThreadProject = (project: EnvironmentProject): Promise<EnvironmentProject> =>
-  ensureNewThreadProject({
-    resolved: readNewThreadProject(project),
+export const openNewThreadProject = (
+  project: EnvironmentProject,
+  options?: { readonly allowedEnvironmentId?: EnvironmentId | null },
+): Promise<EnvironmentProject> => {
+  const allowed = options?.allowedEnvironmentId ?? null;
+  return openSharedNewThreadProject({
+    project,
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    settings: readMobileProjectGroupingSettings(),
     defaultEnvironmentId: appAtomRegistry.get(defaultEnvironmentIdAtom),
+    isEnvironmentAllowed: allowed !== null ? (id) => id === allowed : undefined,
     configs: appAtomRegistry.get(environmentServerConfigsAtom),
     canStartThreads,
     registry: appAtomRegistry,
     openScratch: projectEnvironment.openScratch,
   });
+};

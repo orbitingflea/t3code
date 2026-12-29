@@ -97,7 +97,8 @@ export function DraftHeroHeadline({
     environments.find((entry) => entry.environmentId === activeProjectRef?.environmentId)
       ?.serverConfig?.settings.threadGroupsEnabled === true;
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentCandidates, scratchWorkspaceRootFor, openScratchProject } =
+    useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
@@ -145,10 +146,11 @@ export function DraftHeroHeadline({
     const draft = draftId ? store.getDraftSession(draftId) : null;
     return draft?.environmentSelection === "manual" ? draft.environmentId : null;
   });
-  const scratchTargetEnvironmentId = scratchEnvironmentId(
+  const scratchTargetCandidates = scratchEnvironmentCandidates(
     activeProjectRef?.environmentId ?? null,
     explicitEnvironmentId,
   );
+  const scratchTargetEnvironmentId = scratchTargetCandidates[0] ?? null;
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
   const isScratchDraft =
     activeProject !== null &&
@@ -182,13 +184,13 @@ export function DraftHeroHeadline({
     }
   };
   const startScratch = async (): Promise<boolean> => {
-    if (scratchTargetEnvironmentId === null || isScratchDraft) {
+    if (scratchTargetCandidates.length === 0 || isScratchDraft) {
       return false;
     }
     const request = Symbol("scratch");
     pendingScratchRef.current = request;
     const requestedTarget = draftTargetKey();
-    const project = await openScratchProject(scratchTargetEnvironmentId);
+    const project = await openScratchProject(scratchTargetCandidates);
     if (!project || pendingScratchRef.current !== request || draftTargetKey() !== requestedTarget) {
       return false;
     }

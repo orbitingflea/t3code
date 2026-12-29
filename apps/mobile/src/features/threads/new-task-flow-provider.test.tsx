@@ -6,6 +6,7 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsResult } from "@t3tools/contracts/git";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -525,4 +526,37 @@ it("saves the effort chosen in the picker over the previously remembered effort"
     ...selection,
     options,
   });
+});
+
+it("records pickedEnvironmentId only after a scratch machine switch succeeds", async () => {
+  using screen = setup();
+  const scratchOne: EnvironmentProject = {
+    ...project("one", "scratch-one"),
+    isScratch: true,
+    workspaceRoot: "/scratch/one",
+  };
+  const scratchTwo: EnvironmentProject = {
+    ...project("two", "scratch-two"),
+    isScratch: true,
+    workspaceRoot: "/scratch/two",
+  };
+  mocks.projects.mockReturnValue([scratchOne, scratchTwo]);
+  await screen.render(true, scratchOne);
+  expect(screen.current.pickedEnvironmentId).toBeNull();
+
+  mocks.openScratch.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
+  let switched = true;
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(EnvironmentId.make("two"));
+  });
+  expect(switched).toBe(false);
+  expect(screen.current.pickedEnvironmentId).toBeNull();
+  expect(screen.current.selectedProject).toEqual(scratchOne);
+
+  mocks.openScratch.mockResolvedValueOnce(AsyncResult.success(scratchTwo));
+  await act(async () => {
+    switched = await screen.current.switchEnvironment(EnvironmentId.make("two"));
+  });
+  expect(switched).toBe(true);
+  expect(screen.current.pickedEnvironmentId).toBe(EnvironmentId.make("two"));
 });
