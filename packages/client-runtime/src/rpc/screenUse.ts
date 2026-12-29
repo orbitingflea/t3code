@@ -31,8 +31,9 @@ export function isUserAway(): boolean {
   return screenUse.isUserAway?.() === true;
 }
 
+/** Whether the user is here with this environment on screen. */
 export function isEnvironmentViewed(environmentId: EnvironmentId): boolean {
-  return screenUse.viewedEnvironmentId() === environmentId;
+  return !isUserAway() && screenUse.viewedEnvironmentId() === environmentId;
 }
 
 /**
@@ -52,8 +53,15 @@ export function isEnvironmentInUse(environmentId: EnvironmentId): boolean {
  * on screen.
  */
 export function runWhenInUse(run: () => void, environmentId?: EnvironmentId): () => void {
+  return runWhen(
+    () => (environmentId === undefined ? !isUserAway() : isEnvironmentInUse(environmentId)),
+    run,
+  );
+}
+
+function runWhen(ready: () => boolean, run: () => void): () => void {
   const attempt = () => {
-    if (environmentId === undefined ? isUserAway() : !isEnvironmentInUse(environmentId)) return;
+    if (!ready()) return;
     listeners.delete(attempt);
     run();
   };
@@ -62,9 +70,16 @@ export function runWhenInUse(run: () => void, environmentId?: EnvironmentId): ()
   return () => listeners.delete(attempt);
 }
 
-/** Waits until {@link isEnvironmentInUse}. */
-export const awaitEnvironmentInUse = (environmentId: EnvironmentId): Effect.Effect<void> =>
+const waitUntil = (ready: () => boolean): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
-    const cancel = runWhenInUse(() => resume(Effect.void), environmentId);
+    const cancel = runWhen(ready, () => resume(Effect.void));
     return Effect.sync(cancel);
   });
+
+/** Waits until {@link isEnvironmentInUse}. */
+export const awaitEnvironmentInUse = (environmentId: EnvironmentId) =>
+  waitUntil(() => isEnvironmentInUse(environmentId));
+
+/** Waits until {@link isEnvironmentViewed}. */
+export const awaitEnvironmentViewed = (environmentId: EnvironmentId) =>
+  waitUntil(() => isEnvironmentViewed(environmentId));

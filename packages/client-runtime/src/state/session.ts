@@ -171,13 +171,26 @@ function makeEnvironmentSessionAtoms<R, E>(
           consecutiveFailures = 0;
         }
         // Sockets reconnect without the user, and a request keeps a host that stops when idle
-        // running. The server checks every command, so the held answer serves until then.
+        // running. The server checks every command, so the held answer, or a failed renewal of
+        // one, stays until then.
         const held = Option.getOrNull(
-          get.self<AsyncResult.AsyncResult<AuthSessionState, unknown>>(),
+          get.self<
+            AsyncResult.AsyncResult<
+              AuthSessionState,
+              Effect.Error<ReturnType<typeof loadEnvironmentSessionState>>
+            >
+          >(),
         );
-        if (held?._tag === "Success" && !isEnvironmentInUse(environmentId)) {
+        if (
+          held !== null &&
+          !AsyncResult.isInitial(held) &&
+          Option.isSome(AsyncResult.value(held)) &&
+          !isEnvironmentInUse(environmentId)
+        ) {
           get.addFinalizer(runWhenInUse(() => get.refreshSelf(), environmentId));
-          return Effect.succeed(held.value);
+          return held._tag === "Failure"
+            ? Effect.failCause(held.cause)
+            : Effect.succeed(held.value);
         }
         return loadEnvironmentSessionState(prepared).pipe(
           Effect.tap(() =>

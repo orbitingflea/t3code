@@ -119,8 +119,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   /** For lists of every environment: no interval refresh while another one is on screen. */
   readonly refreshOnlyInView?: boolean;
   /**
-   * For an answer clients follow with an HTTP request, such as a signed URL: a reconnect keeps the
-   * held answer until the environment is in use. An explicit refresh still asks at once.
+   * For an answer clients follow with an HTTP request, such as a signed URL: a reconnect or
+   * `refreshTrigger` keeps the held answer until the environment is in use. An explicit refresh still asks at once.
    */
   readonly reconnectOnlyInUse?: boolean;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
@@ -617,7 +617,11 @@ function runInEnvironment<A, E, R>(
  * refreshes on its next read.
  */
 const refreshOnSignalWhileRead =
-  <V>(signal: Atom.Atom<unknown>, isFinal: (value: V) => boolean) =>
+  <V>(
+    signal: Atom.Atom<unknown>,
+    isFinal: (value: V) => boolean,
+    environmentId?: EnvironmentIdType,
+  ) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> => {
     // The signal value each registry's data was read under. Held outside the node because the
     // registry can sweep this node while `self` keeps the data, and the rebuilt node must still
@@ -637,8 +641,16 @@ const refreshOnSignalWhileRead =
           held !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
-        readUnder.set(get.registry, current);
-        if (changed && !Option.exists(held, isFinal)) get.refresh(self);
+        const refreshes = changed && !Option.exists(held, isFinal);
+        const read = () => {
+          readUnder.set(get.registry, current);
+          if (refreshes) get.refresh(self);
+        };
+        if (refreshes && environmentId !== undefined) {
+          get.addFinalizer(runWhenInUse(read, environmentId));
+        } else {
+          read();
+        }
         // A dependency, not a subscription: that would keep `self` observed, and polling, for as
         // long as an idle reader above holds this node.
         return get(self);
@@ -1030,7 +1042,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       const active =
         refreshTrigger === undefined
           ? intervalQuery
-          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+          : intervalQuery.pipe(
+              refreshOnSignalWhileRead(
+                refreshTrigger,
+                isFinal,
+                options.reconnectOnlyInUse === true ? target.environmentId : undefined,
+              ),
+            );
       entry = { active, members: new Map() };
       entriesByCache.set(cache, entry);
     }

@@ -2305,6 +2305,11 @@ describe("EnvironmentThreads", () => {
         },
         history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
       };
+      let viewed: string = TARGET.environmentId;
+      registerScreenUse({ viewedEnvironmentId: () => viewed });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
+      );
       const harness = yield* makeHarness({ socketSnapshots: true, httpSnapshot: latestPage });
       yield* awaitSubscriptionCount(harness, 1);
       const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
@@ -2341,7 +2346,13 @@ describe("EnvironmentThreads", () => {
       const early = yield* harness
         .saveLatestThreadPage(() => true)
         .pipe(Effect.forkChild({ startImmediately: true }));
+      // The user leaves the environment during the wait.
+      viewed = "other-host";
       yield* harness.replaceSession;
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(1);
+      viewed = TARGET.environmentId;
+      screenUseChanged();
       yield* Fiber.join(early);
       expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(2);
 

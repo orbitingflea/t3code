@@ -31,8 +31,8 @@ const IDLE_TIME_TO_LIVE = "60 minutes";
 /**
  * A project's icon URL in its environment: minted on each new session, renewed on an interval and
  * on `refresh`, resolved against the current HTTP origin. A failed mint keeps the URL shown.
- * Clients download the image of each new URL, so a new session or the interval replaces a URL only
- * while the environment is in use.
+ * Clients download the image of each new URL, so a URL is replaced only while the environment is in
+ * use.
  */
 const makeProjectFaviconUrlChanges = (
   target: ProjectFaviconKey,
@@ -44,35 +44,32 @@ const makeProjectFaviconUrlChanges = (
       const minter = yield* AssetUrlMinter.AssetUrlMinter;
       const resource = projectFaviconResource(target.cwd, target.faviconPath);
       const inUse = awaitEnvironmentInUse(target.environmentId);
-      let mintedRefresh: number | null = null;
-      const mint = (refresh: number) =>
-        Stream.fromEffectDrain(
-          Effect.suspend(() => (mintedRefresh === refresh ? inUse : Effect.void)),
-        ).pipe(
-          Stream.concat(
-            Stream.fromEffect(
-              minter.mint({ resource }).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    mintedRefresh = refresh;
-                  }),
-                ),
-                Effect.option,
+      let hasUrl = false;
+      const mint = Stream.fromEffectDrain(
+        Effect.suspend(() => (hasUrl ? inUse : Effect.void)),
+      ).pipe(
+        Stream.concat(
+          Stream.fromEffect(
+            minter.mint({ resource }).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  hasUrl = true;
+                }),
               ),
+              Effect.option,
             ),
           ),
-          Stream.concat(
-            Stream.fromEffectDrain(Effect.andThen(Effect.sleep(REFRESH_INTERVAL), inUse)),
-          ),
-          Stream.forever,
-        );
+        ),
+        Stream.concat(Stream.fromEffectDrain(Effect.sleep(REFRESH_INTERVAL))),
+        Stream.forever,
+      );
       const minted = SubscriptionRef.changes(supervisor.session).pipe(
         Stream.map(Option.getOrNull),
         Stream.changes,
         Stream.switchMap((session) =>
           session === null
             ? Stream.empty
-            : SubscriptionRef.changes(refreshes).pipe(Stream.switchMap(mint)),
+            : SubscriptionRef.changes(refreshes).pipe(Stream.switchMap(() => mint)),
         ),
         Stream.filterMap(Option.match({ onNone: () => Result.failVoid, onSome: Result.succeed })),
       );
@@ -112,7 +109,10 @@ export class ProjectFaviconUrls extends Context.Service<
      * "no icon file" placeholder; callers decide how to show that.
      */
     readonly changes: (target: ProjectFaviconTarget) => Stream.Stream<string | null>;
-    /** Mints the icon's URL again if anything is following it; the next reader mints anyway. */
+    /**
+     * Mints the icon's URL again, once the environment is in use, if anything is following it; the
+     * next reader mints anyway.
+     */
     readonly refresh: (target: ProjectFaviconTarget) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/projectFaviconUrls") {}

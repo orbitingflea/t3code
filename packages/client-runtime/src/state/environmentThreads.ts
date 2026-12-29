@@ -58,6 +58,7 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
+import { awaitEnvironmentViewed } from "../rpc/screenUse.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
@@ -345,11 +346,14 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     Effect.timeoutOption(BACKGROUND_SAVE_SESSION_WAIT),
     Effect.map((waited) => Option.flatten(Option.flatten(waited))),
   );
-  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
+  if (Option.isNone(session)) return;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
+  // The user can leave the environment during these waits, or while other saves ran first.
+  yield* awaitEnvironmentViewed(supervisor.target.environmentId);
+  const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+  if (Option.isNone(prepared) || !unheld()) return;
   const result = yield* services.snapshotLoader.load(
     prepared.value,
     threadId,

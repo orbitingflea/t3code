@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { isEnvironmentViewed, isUserAway, onScreenUseChange } from "../rpc/screenUse.ts";
+import { isEnvironmentViewed, onScreenUseChange } from "../rpc/screenUse.ts";
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isThreadRunWorking } from "./threadInbox.ts";
@@ -67,8 +67,8 @@ function threadsThatWentIdle(
 /**
  * Calls `save` for each listed thread that stopped working, so its latest page is on the device
  * before the user opens it. A save sends the environment a request, and a host that stops when idle
- * counts each request as use, so a save waits until the user views a thread of that environment.
- * Returns the stop.
+ * counts each request as use, so a save waits until the user views that environment. The newest
+ * ones are enough: a thread without a saved page loads it when opened. Returns the stop.
  */
 export function startIdleThreadPageSaver(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -80,7 +80,7 @@ export function startIdleThreadPageSaver(input: {
   let listed: ReadonlyArray<EnvironmentThreadShell> = [];
   const waiting = new Set<string>();
   const saveWaiting = () => {
-    if (waiting.size === 0 || isUserAway()) return;
+    if (waiting.size === 0) return;
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const now = new Date().toISOString();
     const due: EnvironmentThreadShell[] = [];

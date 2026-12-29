@@ -130,7 +130,9 @@ describe("environment session state", () => {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => registerScreenUse({ viewedEnvironmentId: () => undefined })),
       );
-      const harness = yield* makeHarness(() => Promise.resolve(Response.json(SESSION)));
+      const harness = yield* makeHarness((requestNumber) =>
+        requestNumber === 2 ? unreachable() : Promise.resolve(Response.json(SESSION)),
+      );
       yield* harness.nextSettled();
 
       viewed = "other-host";
@@ -140,8 +142,19 @@ describe("environment session state", () => {
 
       viewed = TARGET.environmentId;
       screenUseChanged();
-      yield* harness.nextSettled();
+      expect((yield* harness.nextSettled())._tag).toBe("Failure");
       expect(harness.requests()).toBe(2);
+
+      viewed = "other-host";
+      yield* TestClock.adjust("10 minutes");
+      expect((yield* harness.nextSettled())._tag).toBe("Failure");
+      yield* TestClock.adjust("10 minutes");
+      expect(harness.requests()).toBe(2);
+
+      viewed = TARGET.environmentId;
+      screenUseChanged();
+      expect((yield* harness.nextSettled())._tag).toBe("Success");
+      expect(harness.requests()).toBe(3);
     }),
   );
 
