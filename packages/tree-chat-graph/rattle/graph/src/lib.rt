@@ -61,6 +61,176 @@ pub fn vec_false(n: usize) -> Vec<bool>
     out
 }
 
+fn vec_zero(n: usize) -> Vec<usize>
+    ensures len { length result ≡ n }
+    ensures all_zero { (i : ℕ) → i < n → item_at result i ≡ Some 0 }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        out.push(0);
+        i += 1;
+    }
+    out
+}
+
+fn build_out_adj(n: usize, edges: &[Edge]) -> Vec<Vec<usize>>
+    ensures len { length result ≡ n }
+    ensures equiv {
+        (u v : ℕ) → u < n → (xs : List ℕ) → item_at result u ≡ Some xs
+          → specs.has v xs ≡ specs.has_edge n edges.now u v
+    }
+{
+    let mut adj = Vec::new();
+    let mut i = 0;
+    while i < n {
+        adj.push(Vec::new());
+        i += 1;
+    }
+    for &e in edges {
+        if e.from < n && e.to < n {
+            adj[e.from].push(e.to);
+        }
+    }
+    adj
+}
+
+fn build_in_adj(n: usize, edges: &[Edge]) -> Vec<Vec<usize>>
+    ensures len { length result ≡ n }
+    ensures equiv {
+        (p u : ℕ) → u < n → (xs : List ℕ) → item_at result u ≡ Some xs
+          → specs.has p xs ≡ specs.has_edge n edges.now p u
+    }
+{
+    let mut adj = Vec::new();
+    let mut i = 0;
+    while i < n {
+        adj.push(Vec::new());
+        i += 1;
+    }
+    for &e in edges {
+        if e.from < n && e.to < n {
+            adj[e.to].push(e.from);
+        }
+    }
+    adj
+}
+
+fn build_hidden_adj(n: usize, consolidated_by: &[Option<usize>]) -> Vec<Vec<usize>>
+    ensures len { length result ≡ n }
+    ensures has_hidden {
+        (u c : ℕ) → u < n → u < length consolidated_by.now → c < n
+          → item_at consolidated_by.now u ≡ Some (Some c)
+          → (xs : List ℕ) → item_at result c ≡ Some xs
+          → specs.has u xs ≡ true
+    }
+    ensures only_hidden {
+        (u c : ℕ) → c < n → (xs : List ℕ) → item_at result c ≡ Some xs
+          → specs.has u xs ≡ true
+          → (u < n) × (u < length consolidated_by.now) × (item_at consolidated_by.now u ≡ Some (Some c))
+    }
+{
+    let mut adj = Vec::new();
+    let mut i = 0;
+    while i < n {
+        adj.push(Vec::new());
+        i += 1;
+    }
+    let mut u = 0;
+    while u < n && u < consolidated_by.len() {
+        if let Some(c) = consolidated_by[u] {
+            if c < n {
+                adj[c].push(u);
+            }
+        }
+        u += 1;
+    }
+    adj
+}
+
+fn advance_all_in_marked(
+    n: usize,
+    parents: &[usize],
+    marks: &[bool],
+    cursor: &mut usize,
+) -> bool
+    requires {
+        (length marks.now ≡ n)
+          × (cursor.old ≤ length parents.now)
+          × specs.AllInMarked parents.now marks.now cursor.old
+    }
+    ensures bound { cursor.new ≤ length parents.now }
+    ensures prefix_marked { specs.AllInMarked parents.now marks.now cursor.new }
+    ensures yes_all {
+        result ≡ true → (p : ℕ) → specs.has p parents.now ≡ true → item_at marks.now p ≡ Some true
+    }
+    ensures no_blocker {
+        result ≡ false → (p : ℕ) × (specs.has p parents.now ≡ true) × (item_at marks.now p ≢ Some true)
+    }
+{
+    let mut idx = *cursor;
+    while idx < parents.len() {
+        let p = parents[idx];
+        if p >= n || !marks[p] {
+            *cursor = idx;
+            return false;
+        }
+        idx += 1;
+    }
+    *cursor = idx;
+    true
+}
+
+fn check_topo_ranks(n: usize, edges: &[Edge], ranks: &[usize]) -> bool
+    requires { length ranks.now ≡ n }
+    ensures acyclic { result ≡ true → specs.Acyclic n edges.now }
+{
+    for &e in edges {
+        if e.from < n && e.to < n && ranks[e.from] >= ranks[e.to] {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_acyclic(n: usize, edges: &[Edge]) -> bool
+    ensures sound { result ≡ true → specs.Acyclic n edges.now }
+{
+    let out_adj = build_out_adj(n, edges);
+    let mut indeg = vec_zero(n);
+    for &e in edges {
+        if e.from < n && e.to < n && indeg[e.to] < edges.len() {
+            indeg[e.to] += 1;
+        }
+    }
+    let mut queue = Vec::new();
+    let mut u = 0;
+    while u < n {
+        if indeg[u] == 0 {
+            queue.push(u);
+        }
+        u += 1;
+    }
+    let mut ranks = vec_zero(n);
+    let mut qi = 0;
+    while qi < queue.len() && qi < n {
+        let cur = queue[qi];
+        if cur < n {
+            ranks[cur] = qi;
+            for &next in &out_adj[cur] {
+                if next < n && indeg[next] > 0 {
+                    indeg[next] -= 1;
+                    if indeg[next] == 0 {
+                        queue.push(next);
+                    }
+                }
+            }
+        }
+        qi += 1;
+    }
+    check_topo_ranks(n, edges, &ranks)
+}
+
 pub fn has_usize(items: &[usize], x: usize) -> bool
     ensures { result ≡ specs.has x items.now }
 {
@@ -255,24 +425,6 @@ pub fn build_surviving_vis_edges(
     out
 }
 
-fn relax_once(n: usize, edges: &[Edge], reached: &mut Vec<bool>) -> bool
-    requires { length reached.old ≡ n }
-    ensures len { length reached.new ≡ n }
-    ensures monotone { (v : ℕ) → item_at reached.old v ≡ Some true → item_at reached.new v ≡ Some true }
-    ensures grow { result ≡ true → specs.count_true reached.old + 1 ≤ specs.count_true reached.new }
-    ensures fixed { result ≡ false → (reached.new ≡ reached.old) × specs.EdgeClosed n edges.now reached.new }
-    ensures sound { (start : ℕ) → specs.AllReachable n edges.now start reached.old → specs.AllReachable n edges.now start reached.new }
-{
-    let mut changed = false;
-    for &e in edges {
-        if e.from < n && e.to < n && reached[e.from] && !reached[e.to] {
-            reached[e.to] = true;
-            changed = true;
-        }
-    }
-    changed
-}
-
 pub fn reachable_from(n: usize, edges: &[Edge], start: usize) -> Vec<bool>
     ensures len { length result ≡ n }
     ensures sound { (v : ℕ) → item_at result v ≡ Some true → specs.Path n edges.now start v }
@@ -282,13 +434,20 @@ pub fn reachable_from(n: usize, edges: &[Edge], start: usize) -> Vec<bool>
     if start >= n {
         return reached;
     }
+    let out_adj = build_out_adj(n, edges);
+    let mut queue = Vec::new();
     reached[start] = true;
-    let mut step = 0;
-    while step < n {
-        if !relax_once(n, edges, &mut reached) {
-            return reached;
+    queue.push(start);
+    let mut qi = 0;
+    while qi < queue.len() {
+        let u = queue[qi];
+        for &v in &out_adj[u] {
+            if !reached[v] {
+                reached[v] = true;
+                queue.push(v);
+            }
         }
-        step += 1;
+        qi += 1;
     }
     reached
 }
@@ -402,85 +561,6 @@ pub fn try_add_parent(
     true
 }
 
-pub fn has_any_parent(n: usize, edges: &[Edge], child: usize) -> bool
-    ensures { result ≡ specs.has_any_parent n edges.now child }
-{
-    for &e in edges {
-        if e.from < n && e.to < n && e.to == child {
-            return true;
-        }
-    }
-    false
-}
-
-pub fn all_parents_marked(n: usize, edges: &[Edge], marks: &[bool], child: usize) -> bool
-    ensures { result ≡ specs.all_parents_marked n edges.now marks.now child }
-{
-    for &e in edges {
-        if e.from < n && e.to < n && e.to == child {
-            if e.from >= marks.len() || !marks[e.from] {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn cascade_step(
-    n: usize,
-    edges: &[Edge],
-    consolidated_by: &[Option<usize>],
-    deleted: &mut Vec<bool>,
-) -> bool
-    requires { length deleted.old ≡ n }
-    ensures len { length deleted.new ≡ n }
-    ensures monotone { (v : ℕ) → item_at deleted.old v ≡ Some true → item_at deleted.new v ≡ Some true }
-    ensures grow { result ≡ true → specs.count_true deleted.old + 1 ≤ specs.count_true deleted.new }
-    ensures fixed_hidden {
-        result ≡ false → (u c : ℕ) → u < n → u < length consolidated_by.now → c < n
-          → item_at consolidated_by.now u ≡ Some (Some c)
-          → item_at deleted.new c ≡ Some true
-          → item_at deleted.new u ≡ Some true
-    }
-    ensures fixed_exclusive {
-        result ≡ false → (u : ℕ) → u < n
-          → specs.has_any_parent n edges.now u ≡ true
-          → specs.all_parents_marked n edges.now deleted.new u ≡ true
-          → item_at deleted.new u ≡ Some true
-    }
-    ensures preserves_shared {
-        (u : ℕ) → u < n
-          → item_at deleted.old u ≡ Some false
-          → ((c : ℕ) → u < length consolidated_by.now → item_at consolidated_by.now u ≡ Some (Some c) → c < n → item_at deleted.new c ≡ Some false)
-          → ((p : ℕ) × specs.HasEdge n edges.now p u × (item_at deleted.new p ≡ Some false))
-          → item_at deleted.new u ≡ Some false
-    }
-{
-    let mut changed = false;
-    let mut u = 0;
-    while u < n {
-        if !deleted[u] {
-            let mut should_delete = false;
-            if u < consolidated_by.len() {
-                if let Some(c) = consolidated_by[u] {
-                    if c < n && deleted[c] {
-                        should_delete = true;
-                    }
-                }
-            }
-            if !should_delete && has_any_parent(n, edges, u) && all_parents_marked(n, edges, deleted, u) {
-                should_delete = true;
-            }
-            if should_delete {
-                deleted[u] = true;
-                changed = true;
-            }
-        }
-        u += 1;
-    }
-    changed
-}
-
 pub fn compute_deleted(
     n: usize,
     targets: &[usize],
@@ -514,80 +594,43 @@ pub fn compute_deleted(
     }
 {
     let mut deleted = vec_false(n);
+    let mut queue = Vec::new();
     for &t in targets {
-        if t < n {
+        if t < n && !deleted[t] {
             deleted[t] = true;
+            queue.push(t);
         }
     }
     if !cascade {
         return deleted;
     }
-    if !cascade_step(n, edges, consolidated_by, &mut deleted) {
-        return deleted;
-    }
-    let mut step = 0;
-    while step < n {
-        if !cascade_step(n, edges, consolidated_by, &mut deleted) {
-            return deleted;
+    let out_adj = build_out_adj(n, edges);
+    let in_adj = build_in_adj(n, edges);
+    let hidden_adj = build_hidden_adj(n, consolidated_by);
+    let mut next_in = vec_zero(n);
+    let mut qi = 0;
+    while qi < queue.len() {
+        let u = queue[qi];
+        for &h in &hidden_adj[u] {
+            if !deleted[h] {
+                deleted[h] = true;
+                queue.push(h);
+            }
         }
-        step += 1;
+        for &v in &out_adj[u] {
+            if !deleted[v] {
+                let mut cur = next_in[v];
+                let ready = advance_all_in_marked(n, &in_adj[v], &deleted, &mut cur);
+                next_in[v] = cur;
+                if ready {
+                    deleted[v] = true;
+                    queue.push(v);
+                }
+            }
+        }
+        qi += 1;
     }
     deleted
-}
-
-fn exclusive_step(
-    n: usize,
-    vis_edges: &[Edge],
-    visible: &[bool],
-    included: &mut Vec<bool>,
-) -> bool
-    requires { length included.old ≡ n }
-    ensures len { length included.new ≡ n }
-    ensures monotone { (v : ℕ) → item_at included.old v ≡ Some true → item_at included.new v ≡ Some true }
-    ensures grow { result ≡ true → specs.count_true included.old + 1 ≤ specs.count_true included.new }
-    ensures only_visible {
-        ((v : ℕ) → item_at included.old v ≡ Some true → item_at visible.now v ≡ Some true)
-          → (v : ℕ) → item_at included.new v ≡ Some true → item_at visible.now v ≡ Some true
-    }
-    ensures preserves_outside_merge {
-        (u : ℕ) → u < n
-          → item_at included.old u ≡ Some false
-          → ((p : ℕ) × specs.HasEdge n vis_edges.now p u × (item_at included.new p ≡ Some false))
-          → item_at included.new u ≡ Some false
-    }
-    ensures fixed {
-        result ≡ false → (u : ℕ) → u < n → u < length visible.now
-          → item_at visible.now u ≡ Some true
-          → specs.has_any_parent n vis_edges.now u ≡ true
-          → specs.all_parents_marked n vis_edges.now included.new u ≡ true
-          → item_at included.new u ≡ Some true
-    }
-    ensures added_has_parent {
-        (u : ℕ) → u < n
-          → item_at included.old u ≡ Some false
-          → item_at included.new u ≡ Some true
-          → specs.has_any_parent n vis_edges.now u ≡ true
-    }
-    ensures sound_reach {
-        (root : ℕ) → specs.AllReachable n vis_edges.now root included.old
-          → specs.AllReachable n vis_edges.now root included.new
-    }
-{
-    let mut changed = false;
-    let mut u = 0;
-    while u < n {
-        if !included[u]
-            && u < visible.len()
-            && visible[u]
-            && has_any_parent(n, vis_edges, u)
-            && all_parents_marked(n, vis_edges, included, u)
-        {
-            included[u] = true;
-            changed = true;
-        }
-        u += 1;
-    }
-    changed
 }
 
 fn collect_included_nodes(n: usize, root: usize, included: &[bool]) -> Vec<usize>
@@ -647,14 +690,28 @@ pub fn collect_exclusive_subtree(
     if root >= n || root >= visible.len() || !visible[root] {
         return Vec::new();
     }
+    let out_adj = build_out_adj(n, vis_edges);
+    let in_adj = build_in_adj(n, vis_edges);
+    let mut next_in = vec_zero(n);
     let mut included = vec_false(n);
+    let mut queue = Vec::new();
     included[root] = true;
-    let mut step = 0;
-    while step < n {
-        if !exclusive_step(n, vis_edges, visible, &mut included) {
-            return collect_included_nodes(n, root, &included);
+    queue.push(root);
+    let mut qi = 0;
+    while qi < queue.len() {
+        let u = queue[qi];
+        for &v in &out_adj[u] {
+            if !included[v] && v < visible.len() && visible[v] {
+                let mut cur = next_in[v];
+                let ready = advance_all_in_marked(n, &in_adj[v], &included, &mut cur);
+                next_in[v] = cur;
+                if ready {
+                    included[v] = true;
+                    queue.push(v);
+                }
+            }
         }
-        step += 1;
+        qi += 1;
     }
     collect_included_nodes(n, root, &included)
 }

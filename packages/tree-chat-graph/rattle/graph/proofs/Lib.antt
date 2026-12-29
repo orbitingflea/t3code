@@ -6,44 +6,59 @@ pub mod Graph
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_set_other, at_set_same, has_some
 from Rattle.graph.crate.needs use
-    cascade_step-loop-u-preserved-goal,
-    collect_exclusive_subtree-loop-step-init-goal,
+    advance_all_in_marked-returns-clause-yes_all-goal,
+    advance_all_in_marked-returns-then-not-marks-clause-no_blocker-goal,
+    build_in_adj-loop-e-preserved-goal,
+    build_out_adj-loop-e-preserved-goal,
+    check_topo_ranks-returns-clause-acyclic-goal,
+    collect_exclusive_subtree-in_bounds-value-4-goal,
+    collect_exclusive_subtree-loop-qi-init-goal,
+    collect_exclusive_subtree-loop-qi-smaller-goal,
+    collect_exclusive_subtree-loop-v-preserved-goal,
     collect_exclusive_subtree-returns-clause-complete_exclusive-goal,
     collect_exclusive_subtree-returns-clause-excludes_outside_parent-goal,
-    collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive-goal,
-    collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent-goal,
-    compute_deleted-loop-step-preserved-goal,
+    compute_deleted-in_bounds-value-5-goal,
+    compute_deleted-in_bounds-value-8-goal,
+    compute_deleted-loop-h-preserved-goal,
+    compute_deleted-loop-qi-smaller-goal,
     compute_deleted-loop-t-preserved-goal,
+    compute_deleted-loop-v-preserved-goal,
     compute_deleted-returns-clause-cascade_exclusive-goal,
     compute_deleted-returns-clause-cascade_hidden-goal,
-    compute_deleted-returns-then-not-cascade_step-2-clause-shared_merge_kept-goal,
-    exclusive_step-loop-u-preserved-goal,
     is_reachable-returns-then-target-n-clause-miss-goal,
-    reachable_from-loop-step-init-goal,
+    reachable_from-in_bounds-value-4-goal,
+    reachable_from-loop-qi-init-goal,
+    reachable_from-loop-qi-smaller-goal,
+    reachable_from-loop-v-preserved-goal,
     reachable_from-returns-clause-complete-goal,
-    reachable_from-returns-then-not-relax_once-clause-complete-goal,
     reachable_from-returns-then-start-n-clause-complete-goal,
-    relax_once-loop-e-preserved-goal,
     try_add_parent-returns-clause-raw_acyclic-goal,
     try_add_parent-returns-clause-vis_acyclic-goal
 from Rattle.graph.crate.proofs.Graph use
     add_edge_preserves_acyclic,
     all_parents_marked_at,
+    at_append_last,
     closed_complete,
     count_true_le_len,
     count_true_push_false,
     count_true_set_true,
+    get_elem_has,
     has_any_parent_witness,
     has_append_one,
     has_edge_bounds,
-    parents_marked_implies_all,
+    has_edge_has_any_parent,
+    has_index,
+    in_prefix_append,
+    in_prefix_append_rev,
     path_source_lt,
     path_target_lt,
-    unmarked_parent_blocks_all_marked
+    topo_ranks_acyclic
 from Rattle.graph.specs use
-    Acyclic, AllReachable, EdgeClosed, HasEdge, Path, all_parents_marked, count_true, has, has_edge, here, step
+    Acyclic, AllInMarked, AllReachable, EdgeClosed, HasEdge, InPrefix, Path, all_parents_marked, count_true, has,
+    has_any_parent, has_edge, here, step
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌,
+    ◌||◌
 from native.List use elements, get_elem?, lengths, set
 from std.List use append-nil, append_assoc
 from std.Logic use inl, inr
@@ -53,125 +68,269 @@ pub ruleset default_tactic =
   (auto, with_elements, with_lists, append-nil, append_assoc, at_back, at_bound, at_front, at_set_other, at_set_same,
     elements, has_some, lengths, count_true_push_false, has_append_one)
 
-pub relax_once-loop-e-preserved {𝓁} : relax_once-loop-e-preserved-goal {𝓁}
-relax_once-loop-e-preserved known =
+pub build_out_adj-loop-e-preserved {𝓁} : build_out_adj-loop-e-preserved-goal {𝓁}
+build_out_adj-loop-e-preserved known =
   let inv = known.loop-e.invariant in
-  let step_tail : (u v : ℕ) → HasEdge known.args.n known.borrow-next.new u v → HasEdge known.args.n known.args.edges.now u v =
-    λ u v h. inv.1 u v (grind (known.next.ensures.value, known.in-Some.is, h)) in
+  let cur_e = known.in-Some.field-0.now in
   elim known.after-if-from-n.branch [
     inl way ↦
-      let cur_e = known.in-Some.field-0.now in
-      let has_cur : HasEdge known.args.n known.args.edges.now cur_e.from cur_e.to =
-        inv.1 cur_e.from cur_e.to (grind (known.next.ensures.value, known.in-Some.is, way.if-from-n.is, way.if-to-n.is)) in
-      let old_to_false : get_elem? known.loop-e.reached cur_e.to ≡ Some false =
-        grind (way.deref-then-deref.ensures.value, way.element-value-2.is, way.if-not-deref.is) in
-      let old_from_true : get_elem? known.loop-e.reached cur_e.from ≡ Some true =
-        grind (way.deref.ensures.value, way.element-value.is, way.if-deref.is) in
-      let eq_new : known.after-if-from-n.reached ≡ set known.loop-e.reached cur_e.to true =
-        grind (way.reached-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
-      let grow_one : count_true known.after-if-from-n.reached ≡ count_true known.loop-e.reached + 1 =
-        subst (λ xs. count_true xs ≡ count_true known.loop-e.reached + 1) (sym eq_new)
-          (count_true_set_true known.loop-e.reached cur_e.to old_to_false) in
-      let prev_ge : count_true known.args.reached.old ≤ count_true known.loop-e.reached =
-        let c : (known.loop-e.changed ≡ true) ⊎ (known.loop-e.changed ≡ false) = grind in
-        elim c [
-          inl t ↦ omega (inv.3 t)
-        | inr f ↦ grind (inv.4 f)
-        ] in
-      (grind (eq_new, inv.0),
-       step_tail,
-       (λ v hv.
-         let cases : (v ≡ cur_e.to) ⊎ (v ≢ cur_e.to) = omega in
+      let eq_adj : known.after-if-from-n.adj ≡ set known.loop-e.adj cur_e.from way.borrow-push-then-to-n.new =
+        grind (way.adj-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+      (grind (eq_adj, inv.0),
+       (λ u v u_lt xs hxs.
+         let cases : (u ≡ cur_e.from) ⊎ (u ≢ cur_e.from) = omega in
          elim cases [
-           inl eq ↦ grind (eq_new, eq, inv.0, way.if-to-n.is, at_set_same)
-         | inr ne ↦ grind (eq_new, ne, inv.2 v hv, at_set_other)
-         ]),
-       (λ _. omega (grow_one, prev_ge)),
-       (λ ch. absurd (grind_qf only (ch, way.changed-is))),
-       (λ ch _ _ _ _ _. absurd (grind_qf only (ch, way.changed-is))),
-       (λ start init_reach v hv.
-         let cases : (v ≡ cur_e.to) ⊎ (v ≢ cur_e.to) = omega in
-         elim cases [
-           inl eq ↦
-             let p_from : Path known.args.n known.args.edges.now start cur_e.from =
-               inv.6 start init_reach cur_e.from old_from_true in
-             subst (Path known.args.n known.args.edges.now start) (sym eq)
-               (step known.args.n known.args.edges.now start cur_e.from cur_e.to p_from has_cur)
-         | inr ne ↦
-             let old_v : get_elem? known.loop-e.reached v ≡ Some true =
-               grind (eq_new, ne, hv, at_set_other) in
-             inv.6 start init_reach v old_v
+           inl eq_u ↦
+             let eq_xs : xs ≡ way.element-value.value ++ [ cur_e.to ] =
+               grind (eq_adj, eq_u, inv.0, way.if-from-n.is, hxs, way.push-then-to-n.ensures.value, at_set_same) in
+             let old_eq = inv.1 u v u_lt way.element-value.value
+               (grind (eq_u, way.deref_mut.ensures.before, way.element-value.is)) in
+             grind (eq_xs, eq_u, way.if-from-n.is, way.if-to-n.is, known.next.ensures.value, known.in-Some.is,
+               has_append_one v cur_e.to way.element-value.value, old_eq)
+         | inr ne_u ↦
+             let old_xs : get_elem? known.loop-e.adj u ≡ Some xs = grind (eq_adj, ne_u, hxs, at_set_other) in
+             let old_eq = inv.1 u v u_lt xs old_xs in
+             grind (ne_u, known.next.ensures.value, known.in-Some.is, old_eq)
          ]))
   | inr way ↦
-      (grind (way.reached-is, inv.0),
-       step_tail,
-       (λ v hv. grind (way.reached-is, inv.2 v hv)),
-       (λ ch. grind (way.reached-is, way.changed-is, inv.3)),
-       (λ ch. grind (way.reached-is, way.changed-is, inv.4)),
-       (λ ch u v hu he not_tail.
-         let ch_old : known.loop-e.changed ≡ false = grind only (ch, way.changed-is) in
-         let hu_old : get_elem? known.loop-e.reached u ≡ Some true = grind only (hu, way.reached-is) in
-         let cur_e = known.in-Some.field-0.now in
-         let cur_hit : (ltb cur_e.from known.args.n && ltb cur_e.to known.args.n && eqb cur_e.from u && eqb cur_e.to v) ≡ true
-                       ⊎ (ltb cur_e.from known.args.n && ltb cur_e.to known.args.n && eqb cur_e.from u && eqb cur_e.to v) ≡ false = grind in
-         elim cur_hit [
-           inl matched ↦
-             elim way.not-then-from-n.branch [
-               inl w ↦ absurd (grind_qf only (matched, w.if-from-n.is))
-             | inr (inl w) ↦ absurd (grind_qf only (matched, w.if-to-n.is))
-             | inr (inr (inl w)) ↦ absurd (grind (matched, hu_old, w.deref.ensures.value, w.element-value.is, w.if-deref.is))
-             | inr (inr (inr w)) ↦ grind (way.reached-is, matched, w.deref-then-deref.ensures.value, w.element-value-2.is, w.if-not-deref.is)
-             ]
-         | inr not_cur ↦
-             let not_iter : has_edge known.args.n known.loop-e.e-iterator u v ≡ false =
-               grind (known.next.ensures.value, known.in-Some.is, not_cur, not_tail) in
-             grind (way.reached-is, inv.5 ch_old u v hu_old he not_iter)
-         ]),
-       (λ start init_reach v hv. inv.6 start init_reach v (grind only (hv, way.reached-is))))
+      (grind (way.adj-is, inv.0),
+       (λ u v u_lt xs hxs.
+         let old_eq = inv.1 u v u_lt xs (grind only (hxs, way.adj-is)) in
+         elim way.not-then-from-n.branch [
+           inl w1 ↦ grind (w1.if-from-n.is, known.next.ensures.value, known.in-Some.is, old_eq)
+         | inr w2 ↦ grind (w2.if-to-n.is, known.next.ensures.value, known.in-Some.is, old_eq)
+         ]))
   ]
+
+pub build_in_adj-loop-e-preserved {𝓁} : build_in_adj-loop-e-preserved-goal {𝓁}
+build_in_adj-loop-e-preserved known =
+  let inv = known.loop-e.invariant in
+  let cur_e = known.in-Some.field-0.now in
+  elim known.after-if-from-n.branch [
+    inl way ↦
+      let eq_adj : known.after-if-from-n.adj ≡ set known.loop-e.adj cur_e.to way.borrow-push-then-to-n.new =
+        grind (way.adj-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+      (grind (eq_adj, inv.0),
+       (λ p u u_lt xs hxs.
+         let cases : (u ≡ cur_e.to) ⊎ (u ≢ cur_e.to) = omega in
+         elim cases [
+           inl eq_u ↦
+             let eq_xs : xs ≡ way.element-value.value ++ [ cur_e.from ] =
+               grind (eq_adj, eq_u, inv.0, way.if-to-n.is, hxs, way.push-then-to-n.ensures.value, at_set_same) in
+             let old_eq = inv.1 p u u_lt way.element-value.value
+               (grind (eq_u, way.deref_mut.ensures.before, way.element-value.is)) in
+             grind (eq_xs, eq_u, way.if-from-n.is, way.if-to-n.is, known.next.ensures.value, known.in-Some.is,
+               has_append_one p cur_e.from way.element-value.value, old_eq)
+         | inr ne_u ↦
+             let old_xs : get_elem? known.loop-e.adj u ≡ Some xs = grind (eq_adj, ne_u, hxs, at_set_other) in
+             let old_eq = inv.1 p u u_lt xs old_xs in
+             grind (ne_u, known.next.ensures.value, known.in-Some.is, old_eq)
+         ]))
+  | inr way ↦
+      (grind (way.adj-is, inv.0),
+       (λ p u u_lt xs hxs.
+         let old_eq = inv.1 p u u_lt xs (grind only (hxs, way.adj-is)) in
+         elim way.not-then-from-n.branch [
+           inl w1 ↦ grind (w1.if-from-n.is, known.next.ensures.value, known.in-Some.is, old_eq)
+         | inr w2 ↦ grind (w2.if-to-n.is, known.next.ensures.value, known.in-Some.is, old_eq)
+         ]))
+  ]
+
+pub advance_all_in_marked-returns-then-not-marks-clause-no_blocker {𝓁}
+    : advance_all_in_marked-returns-then-not-marks-clause-no_blocker-goal {𝓁}
+advance_all_in_marked-returns-then-not-marks-clause-no_blocker known _ =
+  let p = known.element-parents.value in
+  (p,
+   get_elem_has known.args.parents.now known.loop-idx.idx p known.element-parents.is,
+   λ ht.
+     elim known.after-if-p-n-2.branch [
+       inl way ↦ omega (way.if-p-n.is, at_bound known.args.marks.now p ht, known.requires.0)
+     | inr way ↦ grind (way.element-marks.is, way.if-not-marks.is, ht)
+     ])
+
+pub advance_all_in_marked-returns-clause-yes_all {𝓁} : advance_all_in_marked-returns-clause-yes_all-goal {𝓁}
+advance_all_in_marked-returns-clause-yes_all known _ p hp =
+  let idx = has_index p known.args.parents.now hp in
+  known.loop-idx.invariant.1 idx.0 (omega (idx.1, known.loop-idx-test.is, known.len.ensures.value)) p idx.2
+
+pub check_topo_ranks-returns-clause-acyclic {𝓁} : check_topo_ranks-returns-clause-acyclic-goal {𝓁}
+check_topo_ranks-returns-clause-acyclic known _ =
+  topo_ranks_acyclic known.args.n known.args.edges.now known.args.ranks.now known.requires
+    (λ u v he ru rv hru hrv.
+      known.loop-e.invariant u v he (grind (known.next.ensures.value, known.in-None.is)) ru rv hru hrv)
 
 pub reachable_from-returns-then-start-n-clause-complete {𝓁} : reachable_from-returns-then-start-n-clause-complete-goal {𝓁}
 reachable_from-returns-then-start-n-clause-complete known v p =
   absurd (omega (known.if-start-n.is, path_source_lt p))
 
-pub reachable_from-loop-step-init {𝓁} : reachable_from-loop-step-init-goal {𝓁}
-reachable_from-loop-step-init known =
-  let eq_new : known.borrow-deref_mut.new ≡ set known.vec_false-reached.result known.args.start true =
+pub reachable_from-loop-qi-init {𝓁} : reachable_from-loop-qi-init-goal {𝓁}
+reachable_from-loop-qi-init known =
+  let eq_r : known.borrow-deref_mut.new ≡ set known.vec_false-reached.result known.args.start true =
     grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let eq_q : known.borrow-push.new ≡ [ known.args.start ] =
+    grind (known.push.ensures.value, known.new-queue.ensures.value) in
+  let len_q : length known.borrow-push.new ≡ 1 = grind (eq_q, lengths) in
   let was_false : get_elem? known.vec_false-reached.result known.args.start ≡ Some false =
     known.vec_false-reached.ensures.all_false known.args.start known.if-start-n.is in
   let cnt : count_true known.borrow-deref_mut.new ≡ 1 =
-    subst (λ xs. count_true xs ≡ 1) (sym eq_new)
+    subst (λ xs. count_true xs ≡ 1) (sym eq_r)
       (count_true_set_true known.vec_false-reached.result known.args.start was_false
         ∙ grind (known.vec_false-reached.ensures.zero)) in
-  (omega,
-   grind (eq_new, known.vec_false-reached.ensures.len),
-   grind (eq_new, known.vec_false-reached.ensures.len, known.if-start-n.is, at_set_same),
-   omega cnt,
+  let only_start : (v : ℕ) → get_elem? known.borrow-deref_mut.new v ≡ Some true → v ≡ known.args.start =
+    λ v hv.
+      let cases : (v ≡ known.args.start) ⊎ (v ≢ known.args.start) = omega in
+      elim cases [
+        inl eq ↦ eq
+      | inr ne ↦
+          let old_v : get_elem? known.vec_false-reached.result v ≡ Some true =
+            grind (eq_r, ne, hv, at_set_other) in
+          let v_lt : v < known.args.n =
+            omega (at_bound known.vec_false-reached.result v old_v, known.vec_false-reached.ensures.len) in
+          absurd (grind (old_v, known.vec_false-reached.ensures.all_false v v_lt))
+      ] in
+  (grind (eq_r, known.vec_false-reached.ensures.len),
+   omega (len_q, cnt),
+   omega,
+   grind (eq_r, known.vec_false-reached.ensures.len, known.if-start-n.is, at_set_same),
    (λ v hv.
-     let cases : (v ≡ known.args.start) ⊎ (v ≢ known.args.start) = omega in
-     elim cases [
-       inl eq ↦ subst (Path known.args.n known.args.edges.now known.args.start) (sym eq)
-                  (here known.args.n known.args.edges.now known.args.start known.if-start-n.is)
-     | inr ne ↦
-         let old_v : get_elem? known.vec_false-reached.result v ≡ Some true =
-           grind (eq_new, ne, hv, at_set_other) in
-         let v_lt : v < known.args.n =
-           omega (at_bound known.vec_false-reached.result v old_v, known.vec_false-reached.ensures.len) in
-         absurd (grind (old_v, known.vec_false-reached.ensures.all_false v v_lt))
-     ]))
+     subst (Path known.args.n known.args.edges.now known.args.start) (sym (only_start v hv))
+       (here known.args.n known.args.edges.now known.args.start known.if-start-n.is)),
+   (λ v hv. grind (eq_q, only_start v hv)),
+   (λ i i_lt x hx.
+     let i0 : i ≡ 0 = omega (i_lt, len_q) in
+     let eq_x : x ≡ known.args.start = grind (eq_q, i0, hx) in
+     (grind (eq_x, known.if-start-n.is),
+      grind (eq_r, eq_x, known.vec_false-reached.ensures.len, known.if-start-n.is, at_set_same))),
+   (λ _ _ ip _. absurd (omega ip.1)))
 
-pub reachable_from-returns-then-not-relax_once-clause-complete {𝓁} : reachable_from-returns-then-not-relax_once-clause-complete-goal {𝓁}
-reachable_from-returns-then-not-relax_once-clause-complete known v p =
-  let fixed = known.relax_once.ensures.fixed known.if-not-relax_once.is in
-  let has_start : get_elem? known.borrow-relax_once.new known.args.start ≡ Some true =
-    grind (fixed.0, known.loop-step.invariant.2) in
-  closed_complete known.args.n known.args.edges.now known.args.start known.borrow-relax_once.new has_start fixed.1 v p
+pub reachable_from-in_bounds-value-4 {𝓁} : reachable_from-in_bounds-value-4-goal {𝓁}
+reachable_from-in_bounds-value-4 known =
+  let cur_v = known.in-Some.field-0.now in
+  let has_uv : HasEdge known.args.n known.args.edges.now known.element-value-2.value cur_v =
+    known.loop-v.invariant.9 cur_v (grind (known.next.ensures.value, known.in-Some.is)) in
+  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.edges.now known.element-value-2.value cur_v has_uv).1 in
+  let len_eq : length known.deref-2.result.now ≡ known.args.n =
+    grind (known.loop-v.invariant.0, known.deref-2.ensures.value) in
+  omega (v_lt, len_eq)
+
+pub reachable_from-loop-v-preserved {𝓁} : reachable_from-loop-v-preserved-goal {𝓁}
+reachable_from-loop-v-preserved known =
+  let inv = known.loop-v.invariant in
+  let cur_v = known.in-Some.field-0.now in
+  let has_uv : HasEdge known.args.n known.args.edges.now known.element-value-2.value cur_v =
+    inv.9 cur_v (grind (known.next.ensures.value, known.in-Some.is)) in
+  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.edges.now known.element-value-2.value cur_v has_uv).1 in
+  let tail_sub : (x : ℕ) → has x known.borrow-next.new ≡ true → HasEdge known.args.n known.args.edges.now known.element-value-2.value x =
+    λ x hx. inv.9 x (grind (known.next.ensures.value, known.in-Some.is, hx)) in
+  let u_reached = (inv.7 known.loop-qi.qi inv.2 known.element-value-2.value inv.3).1 in
+  elim known.if-not-deref.branch [
+    inl way ↦
+      let old_f : get_elem? known.loop-v.reached cur_v ≡ Some false =
+        grind (known.deref-2.ensures.value, known.element-value-4.is, way.if-not-deref.is) in
+      let eq_r : known.if-not-deref.reached ≡ set known.loop-v.reached cur_v true =
+        grind (way.reached-is, way.deref_mut-then-not-deref.ensures.before, way.deref_mut-then-not-deref.ensures.after, way.end-value-2) in
+      let eq_q : known.if-not-deref.queue ≡ known.loop-v.queue ++ [ cur_v ] =
+        grind (way.queue-is, way.push-then-not-deref.ensures.value) in
+      let len_q : length known.if-not-deref.queue ≡ length known.loop-v.queue + 1 = grind (eq_q, lengths) in
+      let cnt : count_true known.if-not-deref.reached ≡ count_true known.loop-v.reached + 1 =
+        subst (λ xs. count_true xs ≡ count_true known.loop-v.reached + 1) (sym eq_r)
+          (count_true_set_true known.loop-v.reached cur_v old_f) in
+      let mono : (x : ℕ) → get_elem? known.loop-v.reached x ≡ Some true → get_elem? known.if-not-deref.reached x ≡ Some true =
+        λ x hx.
+          let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+          elim xc [
+            inl eq ↦ grind (eq_r, eq, inv.0, v_lt, at_set_same)
+          | inr ne ↦ grind (eq_r, ne, hx, at_set_other)
+          ] in
+      (grind (eq_r, inv.0),
+       omega (cnt, inv.1, len_q),
+       omega (inv.2, len_q),
+       grind (eq_q, inv.2, inv.3, at_front),
+       mono known.args.start inv.4,
+       (λ v hv.
+         let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+         elim vc [
+           inl eq ↦
+             let pu : Path known.args.n known.args.edges.now known.args.start known.element-value-2.value =
+               inv.5 known.element-value-2.value u_reached in
+             subst (Path known.args.n known.args.edges.now known.args.start) (sym eq)
+               (step known.args.n known.args.edges.now known.args.start known.element-value-2.value cur_v pu has_uv)
+         | inr ne ↦ inv.5 v (grind (eq_r, ne, hv, at_set_other))
+         ]),
+       (λ v hv.
+         let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+         elim vc [
+           inl eq ↦ grind (eq_q, eq, has_append_one v cur_v known.loop-v.queue)
+         | inr ne ↦
+             let old = inv.6 v (grind (eq_r, ne, hv, at_set_other)) in
+             grind (eq_q, old, has_append_one v cur_v known.loop-v.queue)
+         ]),
+       (λ i i_lt x hx.
+         let ic : (i < length known.loop-v.queue) ⊎ (i ≡ length known.loop-v.queue) =
+           omega (i_lt, len_q) in
+         elim ic [
+           inl lt ↦
+             let old = inv.7 i lt x (grind (eq_q, lt, hx, at_front)) in
+             (old.0, mono x old.1)
+         | inr eq_i ↦
+             let eq_x : x ≡ cur_v = grind (eq_q, eq_i, hx, at_append_last known.loop-v.queue cur_v) in
+             (grind (eq_x, v_lt), grind (eq_r, eq_x, inv.0, v_lt, at_set_same))
+         ]),
+       (λ x v ip he.
+         let ip_old : InPrefix known.loop-v.queue known.loop-qi.qi x =
+           in_prefix_append_rev known.loop-v.queue known.loop-qi.qi x cur_v (omega inv.2)
+             (subst (λ q. InPrefix q known.loop-qi.qi x) eq_q ip) in
+         mono v (inv.8 x v ip_old he)),
+       tail_sub,
+       (λ v he not_tail.
+         let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+         elim vc [
+           inl eq ↦ grind (eq_r, eq, inv.0, v_lt, at_set_same)
+         | inr ne ↦
+             let not_iter : has v known.loop-v.v-iterator ≡ false =
+               grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
+             mono v (inv.10 v he not_iter)
+         ]))
+  | inr way ↦
+      let eq_r = way.reached-is in
+      let eq_q = way.queue-is in
+      (grind (eq_r, inv.0),
+       grind (eq_r, eq_q, inv.1),
+       grind (eq_q, inv.2),
+       grind (eq_q, inv.3),
+       grind (eq_r, inv.4),
+       (λ v hv. inv.5 v (grind only (hv, eq_r))),
+       (λ v hv. grind (eq_q, inv.6 v (grind only (hv, eq_r)))),
+       (λ i i_lt x hx. grind (eq_r, inv.7 i (grind only (i_lt, eq_q)) x (grind only (hx, eq_q)))),
+       (λ x v ip he.
+         grind (eq_r, inv.8 x v (subst (λ q. InPrefix q known.loop-qi.qi x) eq_q ip) he)),
+       tail_sub,
+       (λ v he not_tail.
+         let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+         elim vc [
+           inl eq ↦ grind (eq_r, eq, known.deref-2.ensures.value, known.element-value-4.is, way.if-not-deref.is)
+         | inr ne ↦
+             let not_iter : has v known.loop-v.v-iterator ≡ false =
+               grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
+             grind (eq_r, inv.10 v he not_iter)
+         ]))
+  ]
+
+pub reachable_from-loop-qi-smaller {𝓁} : reachable_from-loop-qi-smaller-goal {𝓁}
+reachable_from-loop-qi-smaller known =
+  omega (known.loop-qi-test.is, known.len.ensures.value, known.loop-qi.invariant.1, known.loop-qi.invariant.0,
+    count_true_le_len known.loop-qi.reached, known.qi.is)
 
 pub reachable_from-returns-clause-complete {𝓁} : reachable_from-returns-clause-complete-goal {𝓁}
-reachable_from-returns-clause-complete known _ _ =
-  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.3, known.loop-step.invariant.1,
-    count_true_le_len known.loop-step.reached))
+reachable_from-returns-clause-complete known v p =
+  let inv = known.loop-qi.invariant in
+  closed_complete known.args.n known.args.edges.now known.args.start known.loop-qi.reached inv.3
+    (λ x y hx he.
+      let idx = has_index x known.loop-qi.queue (inv.5 x hx) in
+      let ip : InPrefix known.loop-qi.queue known.loop-qi.qi x =
+        (idx.0, omega (idx.1, known.loop-qi-test.is, known.len.ensures.value), idx.2) in
+      inv.7 x y ip he)
+    v p
 
 pub is_reachable-returns-then-target-n-clause-miss {𝓁} : is_reachable-returns-then-target-n-clause-miss-goal {𝓁}
 is_reachable-returns-then-target-n-clause-miss known _ p =
@@ -224,391 +383,501 @@ try_add_parent-returns-clause-vis_acyclic known acyc =
   | inr way ↦ subst (Acyclic known.args.n) (sym way.end-vis_edges) acyc
   ]
 
-pub cascade_step-loop-u-preserved {𝓁} : cascade_step-loop-u-preserved-goal {𝓁}
-cascade_step-loop-u-preserved known =
-  let inv = known.loop-u.invariant in
-  elim known.if-not-deref.branch [
-    inl way ↦
-      elim way.if-should_delete.branch [
-        inl wdel ↦
-          let old_u_false : get_elem? known.loop-u.deleted known.loop-u.u ≡ Some false =
-            grind (known.deref.ensures.value, known.element-value.is, way.if-not-deref.is) in
-          let eq_new : known.if-not-deref.deleted ≡ set known.loop-u.deleted known.loop-u.u true =
-            grind (way.deleted-is, wdel.deleted-is, wdel.deref_mut.ensures.before, wdel.deref_mut.ensures.after, wdel.end-value) in
-          let grow_one : count_true known.if-not-deref.deleted ≡ count_true known.loop-u.deleted + 1 =
-            subst (λ xs. count_true xs ≡ count_true known.loop-u.deleted + 1) (sym eq_new)
-              (count_true_set_true known.loop-u.deleted known.loop-u.u old_u_false) in
-          let prev_ge : count_true known.args.deleted.old ≤ count_true known.loop-u.deleted =
-            let c : (known.loop-u.changed ≡ true) ⊎ (known.loop-u.changed ≡ false) = grind in
-            elim c [
-              inl t ↦ omega (inv.3 t)
-            | inr f ↦ grind (inv.4 f)
-            ] in
-          let mono_step : (v : ℕ) → get_elem? known.loop-u.deleted v ≡ Some true → get_elem? known.if-not-deref.deleted v ≡ Some true =
-            λ v hv.
-              let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
-              elim cases [
-                inl eq ↦ grind (eq_new, eq, inv.1, known.loop-u-test.is, at_set_same)
-              | inr ne ↦ grind (eq_new, ne, hv, at_set_other)
-              ] in
-          let back_false : (v : ℕ) → get_elem? known.if-not-deref.deleted v ≡ Some false → get_elem? known.loop-u.deleted v ≡ Some false =
-            λ v hf.
-              let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
-              elim cases [
-                inl eq ↦ absurd (grind (eq_new, eq, inv.1, known.loop-u-test.is, at_set_same, hf))
-              | inr ne ↦ grind (eq_new, ne, hf, at_set_other)
-              ] in
-          (omega (known.loop-u-test.is, known.u.is),
-           grind (eq_new, inv.1),
-           (λ v hv. mono_step v (inv.2 v hv)),
-           (λ _. omega (grow_one, prev_ge)),
-           (λ ch. absurd (grind_qf only (ch, way.changed-is, wdel.changed-is))),
-           (λ ch _ _ _ _ _ _ _. absurd (grind_qf only (ch, way.changed-is, wdel.changed-is))),
-           (λ ch _ _ _ _. absurd (grind_qf only (ch, way.changed-is, wdel.changed-is))),
-           (λ x x_lt init_f cons_f live_p.
-             let cases : (x ≡ known.loop-u.u) ⊎ (x ≢ known.loop-u.u) = omega in
-             elim cases [
-               inl eq_x ↦
-                 let p_old_f : get_elem? known.loop-u.deleted live_p.0 ≡ Some false = back_false live_p.0 live_p.2 in
-                 let not_all : all_parents_marked known.args.n known.args.edges.now known.loop-u.deleted known.loop-u.u ≡ false =
-                   unmarked_parent_blocks_all_marked known.args.n known.args.edges.now known.loop-u.deleted live_p.0 known.loop-u.u
-                     (subst (HasEdge known.args.n known.args.edges.now live_p.0) eq_x live_p.1) p_old_f in
-                 elim way.after-if-not-should_delete.branch [
-                   inl wpar ↦ absurd (grind (wpar.all_parents_marked.ensures.value, wpar.deref-then-has_any_parent.ensures.value,
-                     wpar.if-all_parents_marked.is, not_all))
-                 | inr wpar ↦
-                     let hid_true : way.if-u-len.should_delete ≡ true = grind (wdel.if-should_delete.is, wpar.should_delete-is) in
-                     elim way.if-u-len.branch [
-                       inl wlen ↦
-                         elim wlen.after-match-consolidated_by.branch [
-                           inl wsome ↦
-                             elim wsome.after-if-c-n.branch [
-                               inl wc ↦
-                                 let c_new_f : get_elem? known.if-not-deref.deleted wsome.in-Some.field-0 ≡ Some false =
-                                   cons_f wsome.in-Some.field-0
-                                     (subst (λ y. y < length known.args.consolidated_by.now) (sym eq_x) (grind (wlen.if-u-len.is, way.len.ensures.value)))
-                                     (subst (λ y. get_elem? known.args.consolidated_by.now y ≡ Some (Some wsome.in-Some.field-0)) (sym eq_x)
-                                       (grind (wlen.element-consolidated_by.is, wsome.in-Some.is)))
-                                     wc.if-c-n.is in
-                                 let c_old_f : get_elem? known.loop-u.deleted wsome.in-Some.field-0 ≡ Some false = back_false wsome.in-Some.field-0 c_new_f in
-                                 absurd (grind (wc.deref-then-c-n.ensures.value, wc.element-value-2.is, wc.if-deref.is, c_old_f))
-                             | inr wc ↦ absurd (grind_qf only (hid_true, wlen.should_delete-is, wsome.should_delete-is, wc.should_delete-is))
-                             ]
-                         | inr wnone ↦ absurd (grind_qf only (hid_true, wlen.should_delete-is, wnone.should_delete-is))
-                         ]
-                     | inr wlen ↦ absurd (grind_qf only (hid_true, wlen.should_delete-is))
-                     ]
-                 ]
-             | inr ne_x ↦
-                 let prev_f : get_elem? known.loop-u.deleted x ≡ Some false =
-                   inv.7 x x_lt init_f
-                     (λ c cl ce cn. back_false c (cons_f c cl ce cn))
-                     (live_p.0, live_p.1, back_false live_p.0 live_p.2) in
-                 grind (eq_new, ne_x, prev_f, at_set_other)
-             ]))
-      | inr wkeep ↦
-          let eq_same : known.if-not-deref.deleted ≡ known.loop-u.deleted = grind only (way.deleted-is, wkeep.deleted-is) in
-          let ch_same : known.if-not-deref.changed ≡ known.loop-u.changed = grind only (way.changed-is, wkeep.changed-is) in
-          (omega (known.loop-u-test.is, known.u.is),
-           grind (eq_same, inv.1),
-           (λ v hv. grind (eq_same, inv.2 v hv)),
-           (λ ch. grind (eq_same, ch_same, inv.3)),
-           (λ ch. grind (eq_same, ch_same, inv.4)),
-           (λ ch x c x_lt x_cl c_lt ce hc.
-             let cases : (x < known.loop-u.u) ⊎ (x ≡ known.loop-u.u) = omega (x_lt, known.u.is) in
-             elim cases [
-               inl lt ↦ grind (eq_same, ch_same, inv.5 (grind only (ch, ch_same)) x c lt x_cl c_lt ce (grind only (hc, eq_same)))
-             | inr eq_x ↦
-                 elim way.after-if-not-should_delete.branch [
-                   inl wpar ↦ absurd (grind_qf only (wkeep.if-should_delete.is, wpar.should_delete-is))
-                 | inr wpar ↦
-                     let hid_f : way.if-u-len.should_delete ≡ false = grind (wkeep.if-should_delete.is, wpar.should_delete-is) in
-                     elim way.if-u-len.branch [
-                       inl wlen ↦
-                         elim wlen.after-match-consolidated_by.branch [
-                           inl wsome ↦
-                             elim wsome.after-if-c-n.branch [
-                               inl wc ↦ absurd (grind_qf only (hid_f, wlen.should_delete-is, wsome.should_delete-is, wc.should_delete-is))
-                             | inr wc ↦
-                                 elim wc.not-then-c-n.branch [
-                                   inl wcn ↦ absurd (grind (eq_x, ce, wlen.element-consolidated_by.is, wsome.in-Some.is, c_lt, wcn.if-c-n.is))
-                                 | inr wcf ↦ absurd (grind (eq_x, ce, wlen.element-consolidated_by.is, wsome.in-Some.is, hc, eq_same,
-                                     wcf.deref-then-c-n.ensures.value, wcf.element-value-2.is, wcf.if-deref.is))
-                                 ]
-                             ]
-                         | inr wnone ↦ absurd (grind (eq_x, ce, wlen.element-consolidated_by.is, wnone.in-None.is))
-                         ]
-                     | inr wlen ↦ absurd (grind (eq_x, x_cl, way.len.ensures.value, wlen.if-u-len.is))
-                     ]
-                 ]
-             ]),
-           (λ ch x x_lt hp am.
-             let cases : (x < known.loop-u.u) ⊎ (x ≡ known.loop-u.u) = omega (x_lt, known.u.is) in
-             elim cases [
-               inl lt ↦ grind (eq_same, ch_same, inv.6 (grind only (ch, ch_same)) x lt hp (grind only (am, eq_same)))
-             | inr eq_x ↦
-                 elim way.after-if-not-should_delete.branch [
-                   inl wpar ↦ absurd (grind_qf only (wkeep.if-should_delete.is, wpar.should_delete-is))
-                 | inr wpar ↦
-                     elim wpar.not-then-not-should_delete.branch [
-                       inl w1 ↦ absurd (grind_qf only (wkeep.if-should_delete.is, wpar.should_delete-is, w1.if-not-should_delete.is))
-                     | inr (inl w2) ↦ absurd (grind (eq_x, hp, w2.has_any_parent.ensures.value, w2.if-has_any_parent.is))
-                     | inr (inr w3) ↦ absurd (grind (eq_x, am, eq_same, w3.deref-then-has_any_parent.ensures.value,
-                         w3.all_parents_marked.ensures.value, w3.if-all_parents_marked.is))
-                     ]
-                 ]
-             ]),
-           (λ x x_lt init_f cons_f live_p.
-             grind (eq_same, inv.7 x x_lt init_f
-               (λ c cl ce cn. grind (eq_same, cons_f c cl ce cn))
-               (live_p.0, live_p.1, grind (eq_same, live_p.2)))))
-      ]
-  | inr way ↦
-      let eq_same = way.deleted-is in
-      let ch_same = way.changed-is in
-      (omega (known.loop-u-test.is, known.u.is),
-       grind (eq_same, inv.1),
-       (λ v hv. grind (eq_same, inv.2 v hv)),
-       (λ ch. grind (eq_same, ch_same, inv.3)),
-       (λ ch. grind (eq_same, ch_same, inv.4)),
-       (λ ch x c x_lt x_cl c_lt ce hc.
-         let cases : (x < known.loop-u.u) ⊎ (x ≡ known.loop-u.u) = omega (x_lt, known.u.is) in
-         elim cases [
-           inl lt ↦ grind (eq_same, ch_same, inv.5 (grind only (ch, ch_same)) x c lt x_cl c_lt ce (grind only (hc, eq_same)))
-         | inr eq_x ↦ grind (eq_same, eq_x, known.deref.ensures.value, known.element-value.is, way.if-not-deref.is)
-         ]),
-       (λ ch x x_lt hp am.
-         let cases : (x < known.loop-u.u) ⊎ (x ≡ known.loop-u.u) = omega (x_lt, known.u.is) in
-         elim cases [
-           inl lt ↦ grind (eq_same, ch_same, inv.6 (grind only (ch, ch_same)) x lt hp (grind only (am, eq_same)))
-         | inr eq_x ↦ grind (eq_same, eq_x, known.deref.ensures.value, known.element-value.is, way.if-not-deref.is)
-         ]),
-       (λ x x_lt init_f cons_f live_p.
-         grind (eq_same, inv.7 x x_lt init_f
-           (λ c cl ce cn. grind (eq_same, cons_f c cl ce cn))
-           (live_p.0, live_p.1, grind (eq_same, live_p.2)))))
-  ]
-
 pub compute_deleted-loop-t-preserved {𝓁} : compute_deleted-loop-t-preserved-goal {𝓁}
 compute_deleted-loop-t-preserved known =
   let inv = known.loop-t.invariant in
   let cur_t = known.in-Some.field-0.now in
   let tail_sub : (x : ℕ) → has x known.borrow-next.new ≡ true → has x known.args.targets.now ≡ true =
-    λ x hx. inv.1 x (grind (known.next.ensures.value, known.in-Some.is, hx)) in
+    λ x hx. inv.2 x (grind (known.next.ensures.value, known.in-Some.is, hx)) in
   let cur_in_targets : has cur_t known.args.targets.now ≡ true =
-    inv.1 cur_t (grind (known.next.ensures.value, known.in-Some.is)) in
-  elim known.if-t-n.branch [
+    inv.2 cur_t (grind (known.next.ensures.value, known.in-Some.is)) in
+  elim known.after-if-t-n.branch [
     inl way ↦
-      let eq_new : known.if-t-n.deleted ≡ set known.loop-t.deleted cur_t true =
+      let old_f : get_elem? known.loop-t.deleted cur_t ≡ Some false =
+        grind (way.deref.ensures.value, way.element-value.is, way.if-not-deref.is) in
+      let eq_del : known.after-if-t-n.deleted ≡ set known.loop-t.deleted cur_t true =
         grind (way.deleted-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
-      (grind (eq_new, inv.0),
+      let eq_q : known.after-if-t-n.queue ≡ known.loop-t.queue ++ [ cur_t ] =
+        grind (way.queue-is, way.push.ensures.value) in
+      let len_q : length known.after-if-t-n.queue ≡ length known.loop-t.queue + 1 = grind (eq_q, lengths) in
+      let cnt : count_true known.after-if-t-n.deleted ≡ count_true known.loop-t.deleted + 1 =
+        subst (λ xs. count_true xs ≡ count_true known.loop-t.deleted + 1) (sym eq_del)
+          (count_true_set_true known.loop-t.deleted cur_t old_f) in
+      (grind (eq_del, inv.0),
+       omega (cnt, inv.1, len_q),
        tail_sub,
        (λ u u_lt hu.
          let cases : (u ≡ cur_t) ⊎ (u ≢ cur_t) = omega in
          elim cases [
-           inl eq ↦ grind (eq, cur_in_targets)
-         | inr ne ↦ inv.2 u u_lt (grind (eq_new, ne, hu, at_set_other))
+           inl eq ↦ (grind (eq, cur_in_targets), grind (eq_q, eq, has_append_one u cur_t known.loop-t.queue))
+         | inr ne ↦
+             let old = inv.3 u u_lt (grind (eq_del, ne, hu, at_set_other)) in
+             (old.0, grind (eq_q, old.1, has_append_one u cur_t known.loop-t.queue))
          ]),
        (λ u u_lt ht not_tail.
          let cases : (u ≡ cur_t) ⊎ (u ≢ cur_t) = omega in
          elim cases [
-           inl eq ↦ grind (eq_new, eq, inv.0, way.if-t-n.is, at_set_same)
+           inl eq ↦ grind (eq_del, eq, inv.0, way.if-t-n.is, at_set_same)
          | inr ne ↦
              let not_iter : has u known.loop-t.t-iterator ≡ false =
                grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
-             grind (eq_new, ne, inv.3 u u_lt ht not_iter, at_set_other)
+             grind (eq_del, ne, inv.4 u u_lt ht not_iter, at_set_other)
          ]),
        (λ u u_lt hf.
          let cases : (u ≡ cur_t) ⊎ (u ≢ cur_t) = omega in
          elim cases [
            inl eq ↦ absurd (grind (eq, hf, cur_in_targets))
-         | inr ne ↦ grind (eq_new, ne, inv.4 u u_lt hf, at_set_other)
+         | inr ne ↦ grind (eq_del, ne, inv.5 u u_lt hf, at_set_other)
+         ]),
+       (λ i i_lt x hx.
+         let cases : (i < length known.loop-t.queue) ⊎ (i ≡ length known.loop-t.queue) =
+           omega (i_lt, len_q) in
+         elim cases [
+           inl lt ↦
+             let old = inv.6 i lt x (grind (eq_q, lt, hx, at_front)) in
+             let xc : (x ≡ cur_t) ⊎ (x ≢ cur_t) = omega in
+             elim xc [
+               inl eq ↦ (old.0, grind (eq_del, eq, inv.0, way.if-t-n.is, at_set_same))
+             | inr ne ↦ (old.0, grind (eq_del, ne, old.1, at_set_other))
+             ]
+         | inr eq_i ↦
+             let eq_x : x ≡ cur_t = grind (eq_q, eq_i, hx, at_append_last known.loop-t.queue cur_t) in
+             (grind (eq_x, way.if-t-n.is), grind (eq_del, eq_x, inv.0, way.if-t-n.is, at_set_same))
          ]))
   | inr way ↦
-      let eq_same = way.deleted-is in
-      (grind (eq_same, inv.0),
+      (grind (way.deleted-is, inv.0),
+       grind (way.deleted-is, way.queue-is, inv.1),
        tail_sub,
-       (λ u u_lt hu. inv.2 u u_lt (grind only (hu, eq_same))),
+       (λ u u_lt hu. grind (way.queue-is, inv.3 u u_lt (grind only (hu, way.deleted-is)))),
        (λ u u_lt ht not_tail.
-         let ne : u ≢ cur_t = omega (u_lt, way.if-t-n.is) in
-         let not_iter : has u known.loop-t.t-iterator ≡ false =
-           grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
-         grind (eq_same, inv.3 u u_lt ht not_iter)),
-       (λ u u_lt hf. grind (eq_same, inv.4 u u_lt hf)))
-  ]
-
-pub compute_deleted-returns-then-not-cascade_step-2-clause-shared_merge_kept {𝓁}
-    : compute_deleted-returns-then-not-cascade_step-2-clause-shared_merge_kept-goal {𝓁}
-compute_deleted-returns-then-not-cascade_step-2-clause-shared_merge_kept known u u_lt not_t cons_f live_p =
-  let inv = known.loop-step.invariant in
-  let back_f : (v : ℕ) → get_elem? known.borrow-cascade_step-2.new v ≡ Some false → get_elem? known.loop-step.deleted v ≡ Some false =
-    λ v hf.
-      let v_lt : v < known.args.n =
-        omega (at_bound known.borrow-cascade_step-2.new v hf, known.cascade_step-2.ensures.len) in
-      let got = has_some known.loop-step.deleted v (omega (v_lt, inv.1)) in
-      let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
-      elim split [
-        inl ht ↦ absurd (grind (known.cascade_step-2.ensures.monotone v (grind (got.1, ht)), hf))
-      | inr ok ↦ grind (got.1, ok)
-      ] in
-  let prev_f : get_elem? known.loop-step.deleted u ≡ Some false =
-    inv.4 u u_lt not_t
-      (λ c cl ce cn. back_f c (cons_f c cl ce cn))
-      (live_p.0, live_p.1, back_f live_p.0 live_p.2) in
-  known.cascade_step-2.ensures.preserves_shared u u_lt prev_f cons_f live_p
-
-pub compute_deleted-loop-step-preserved {𝓁} : compute_deleted-loop-step-preserved-goal {𝓁}
-compute_deleted-loop-step-preserved known =
-  let inv = known.loop-step.invariant in
-  let back_f : (v : ℕ) → get_elem? known.borrow-cascade_step-2.new v ≡ Some false → get_elem? known.loop-step.deleted v ≡ Some false =
-    λ v hf.
-      let v_lt : v < known.args.n =
-        omega (at_bound known.borrow-cascade_step-2.new v hf, known.cascade_step-2.ensures.len) in
-      let got = has_some known.loop-step.deleted v (omega (v_lt, inv.1)) in
-      let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
-      elim split [
-        inl ht ↦ absurd (grind (known.cascade_step-2.ensures.monotone v (grind (got.1, ht)), hf))
-      | inr ok ↦ grind (got.1, ok)
-      ] in
-  (omega (known.loop-step-test.is, known.step.is),
-   known.cascade_step-2.ensures.len,
-   omega (known.step.is, inv.2, known.cascade_step-2.ensures.grow known.if-not-cascade_step-2.is),
-   (λ t t_lt ht. known.cascade_step-2.ensures.monotone t (inv.3 t t_lt ht)),
-   (λ u u_lt not_t cons_f live_p.
-     let prev_f : get_elem? known.loop-step.deleted u ≡ Some false =
-       inv.4 u u_lt not_t
-         (λ c cl ce cn. back_f c (cons_f c cl ce cn))
-         (live_p.0, live_p.1, back_f live_p.0 live_p.2) in
-     known.cascade_step-2.ensures.preserves_shared u u_lt prev_f cons_f live_p))
-
-pub compute_deleted-returns-clause-cascade_hidden {𝓁} : compute_deleted-returns-clause-cascade_hidden-goal {𝓁}
-compute_deleted-returns-clause-cascade_hidden known _ _ _ _ _ _ _ _ =
-  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.2, known.loop-step.invariant.1,
-    count_true_le_len known.loop-step.deleted))
-
-pub compute_deleted-returns-clause-cascade_exclusive {𝓁} : compute_deleted-returns-clause-cascade_exclusive-goal {𝓁}
-compute_deleted-returns-clause-cascade_exclusive known _ _ _ _ _ =
-  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.2, known.loop-step.invariant.1,
-    count_true_le_len known.loop-step.deleted))
-
-pub exclusive_step-loop-u-preserved {𝓁} : exclusive_step-loop-u-preserved-goal {𝓁}
-exclusive_step-loop-u-preserved known =
-  let inv = known.loop-u.invariant in
-  elim known.after-if-not-deref.branch [
-    inl way ↦
-      let old_u_false : get_elem? known.loop-u.included known.loop-u.u ≡ Some false =
-        grind (known.deref.ensures.value, known.element-value.is, way.if-not-deref.is) in
-      let eq_new : known.after-if-not-deref.included ≡ set known.loop-u.included known.loop-u.u true =
-        grind (way.included-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
-      let grow_one : count_true known.after-if-not-deref.included ≡ count_true known.loop-u.included + 1 =
-        subst (λ xs. count_true xs ≡ count_true known.loop-u.included + 1) (sym eq_new)
-          (count_true_set_true known.loop-u.included known.loop-u.u old_u_false) in
-      let prev_ge : count_true known.args.included.old ≤ count_true known.loop-u.included =
-        let c : (known.loop-u.changed ≡ true) ⊎ (known.loop-u.changed ≡ false) = grind in
-        elim c [
-          inl t ↦ omega (inv.3 t)
-        | inr f ↦ grind (inv.4 f)
-        ] in
-      let mono_step : (v : ℕ) → get_elem? known.loop-u.included v ≡ Some true → get_elem? known.after-if-not-deref.included v ≡ Some true =
-        λ v hv.
-          let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
-          elim cases [
-            inl eq ↦ grind (eq_new, eq, inv.1, known.loop-u-test.is, at_set_same)
-          | inr ne ↦ grind (eq_new, ne, hv, at_set_other)
-          ] in
-      let back_false : (v : ℕ) → get_elem? known.after-if-not-deref.included v ≡ Some false → get_elem? known.loop-u.included v ≡ Some false =
-        λ v hf.
-          let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
-          elim cases [
-            inl eq ↦ absurd (grind (eq_new, eq, inv.1, known.loop-u-test.is, at_set_same, hf))
-          | inr ne ↦ grind (eq_new, ne, hf, at_set_other)
-          ] in
-      (omega (known.loop-u-test.is, known.u.is),
-       grind (eq_new, inv.1),
-       (λ v hv. mono_step v (inv.2 v hv)),
-       (λ _. omega (grow_one, prev_ge)),
-       (λ ch. absurd (grind_qf only (ch, way.changed-is))),
-       (λ init_vis v hv.
-         let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
-         elim cases [
-           inl eq ↦ grind (eq, way.element-visible.is, way.if-visible.is)
-         | inr ne ↦ inv.5 init_vis v (grind (eq_new, ne, hv, at_set_other))
-         ]),
-       (λ x x_lt init_f live_p.
-         let cases : (x ≡ known.loop-u.u) ⊎ (x ≢ known.loop-u.u) = omega in
-         elim cases [
-           inl eq_x ↦
-             let p_old_f : get_elem? known.loop-u.included live_p.0 ≡ Some false = back_false live_p.0 live_p.2 in
-             let not_all : all_parents_marked known.args.n known.args.vis_edges.now known.loop-u.included known.loop-u.u ≡ false =
-               unmarked_parent_blocks_all_marked known.args.n known.args.vis_edges.now known.loop-u.included live_p.0 known.loop-u.u
-                 (subst (HasEdge known.args.n known.args.vis_edges.now live_p.0) eq_x live_p.1) p_old_f in
-             absurd (grind (way.all_parents_marked.ensures.value, way.deref-then-has_any_parent.ensures.value,
-               way.if-all_parents_marked.is, not_all))
-         | inr ne_x ↦
-             let prev_f : get_elem? known.loop-u.included x ≡ Some false =
-               inv.6 x x_lt init_f (live_p.0, live_p.1, back_false live_p.0 live_p.2) in
-             grind (eq_new, ne_x, prev_f, at_set_other)
-         ]),
-       (λ ch _ _ _ _ _ _. absurd (grind_qf only (ch, way.changed-is))),
-       (λ x x_lt init_f now_t.
-         let cases : (x ≡ known.loop-u.u) ⊎ (x ≢ known.loop-u.u) = omega in
-         elim cases [
-           inl eq_x ↦ grind (eq_x, way.has_any_parent.ensures.value, way.if-has_any_parent.is)
-         | inr ne_x ↦ inv.8 x x_lt init_f (grind (eq_new, ne_x, now_t, at_set_other))
-         ]),
-       (λ root init_r v hv.
-         let cases : (v ≡ known.loop-u.u) ⊎ (v ≢ known.loop-u.u) = omega in
+         let cases : (u ≡ cur_t) ⊎ (u ≢ cur_t) = omega in
          elim cases [
            inl eq ↦
-             let wit = has_any_parent_witness known.args.n known.args.vis_edges.now known.loop-u.u
-               (grind (way.has_any_parent.ensures.value, way.if-has_any_parent.is)) in
-             let pm : get_elem? known.loop-u.included wit.0 ≡ Some true =
-               all_parents_marked_at known.args.n known.args.vis_edges.now known.loop-u.included wit.0 known.loop-u.u
-                 (grind (way.all_parents_marked.ensures.value, way.deref-then-has_any_parent.ensures.value,
-                   way.if-all_parents_marked.is)) wit.1 in
-             let pr : Path known.args.n known.args.vis_edges.now root wit.0 = inv.9 root init_r wit.0 pm in
-             subst (Path known.args.n known.args.vis_edges.now root) (sym eq)
-               (step known.args.n known.args.vis_edges.now root wit.0 known.loop-u.u pr wit.1)
-         | inr ne ↦
-             inv.9 root init_r v (grind (eq_new, ne, hv, at_set_other))
-         ]))
-  | inr way ↦
-      let eq_same = way.included-is in
-      let ch_same = way.changed-is in
-      (omega (known.loop-u-test.is, known.u.is),
-       grind (eq_same, inv.1),
-       (λ v hv. grind (eq_same, inv.2 v hv)),
-       (λ ch. grind (eq_same, ch_same, inv.3)),
-       (λ ch. grind (eq_same, ch_same, inv.4)),
-       (λ init_vis v hv. inv.5 init_vis v (grind only (hv, eq_same))),
-       (λ x x_lt init_f live_p.
-         grind (eq_same, inv.6 x x_lt init_f (live_p.0, live_p.1, grind (eq_same, live_p.2)))),
-       (λ ch x x_lt x_vl x_vis hp am.
-         let cases : (x < known.loop-u.u) ⊎ (x ≡ known.loop-u.u) = omega (x_lt, known.u.is) in
-         elim cases [
-           inl lt ↦ grind (eq_same, ch_same, inv.7 (grind only (ch, ch_same)) x lt x_vl x_vis hp (grind only (am, eq_same)))
-         | inr eq_x ↦
-             elim way.not-then-not-deref.branch [
-               inl w1 ↦ grind (eq_same, eq_x, known.deref.ensures.value, known.element-value.is, w1.if-not-deref.is)
-             | inr (inl w2) ↦ absurd (grind (eq_x, x_vl, w2.len.ensures.value, w2.if-u-len.is))
-             | inr (inr (inl w3)) ↦ absurd (grind (eq_x, x_vis, w3.element-visible.is, w3.if-visible.is))
-             | inr (inr (inr (inl w4))) ↦ absurd (grind (eq_x, hp, w4.has_any_parent.ensures.value, w4.if-has_any_parent.is))
-             | inr (inr (inr (inr w5))) ↦ absurd (grind (eq_x, am, eq_same, w5.deref-then-has_any_parent.ensures.value,
-                 w5.all_parents_marked.ensures.value, w5.if-all_parents_marked.is))
+             elim way.not-then-t-n.branch [
+               inl w1 ↦ absurd (omega (eq, u_lt, w1.if-t-n.is))
+             | inr w2 ↦ grind (way.deleted-is, eq, w2.deref.ensures.value, w2.element-value.is, w2.if-not-deref.is)
              ]
+         | inr ne ↦
+             let not_iter : has u known.loop-t.t-iterator ≡ false =
+               grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
+             grind (way.deleted-is, inv.4 u u_lt ht not_iter)
          ]),
-       (λ x x_lt init_f now_t. inv.8 x x_lt init_f (grind only (now_t, eq_same))),
-       (λ root init_r v hv. inv.9 root init_r v (grind only (hv, eq_same))))
+       (λ u u_lt hf. grind (way.deleted-is, inv.5 u u_lt hf)),
+       (λ i i_lt x hx. grind (way.deleted-is, inv.6 i (grind only (i_lt, way.queue-is)) x (grind only (hx, way.queue-is)))))
   ]
 
-pub collect_exclusive_subtree-loop-step-init {𝓁} : collect_exclusive_subtree-loop-step-init-goal {𝓁}
-collect_exclusive_subtree-loop-step-init known =
-  let eq_new : known.borrow-deref_mut.new ≡ set known.vec_false-included.result known.args.root true =
+pub compute_deleted-in_bounds-value-5 {𝓁} : compute_deleted-in_bounds-value-5-goal {𝓁}
+compute_deleted-in_bounds-value-5 known =
+  let cur_h = known.in-Some-next.field-0.now in
+  let h_lt : cur_h < known.args.n =
+    (known.loop-h.invariant.12 cur_h (grind (known.next-2.ensures.value, known.in-Some-next.is))).0 in
+  let len_eq : length known.deref-3.result.now ≡ known.args.n =
+    grind (known.loop-h.invariant.0, known.deref-3.ensures.value) in
+  omega (h_lt, len_eq)
+
+pub compute_deleted-loop-h-preserved {𝓁} : compute_deleted-loop-h-preserved-goal {𝓁}
+compute_deleted-loop-h-preserved known =
+  let inv = known.loop-h.invariant in
+  let cur_h = known.in-Some-next.field-0.now in
+  let cur_info = inv.12 cur_h (grind (known.next-2.ensures.value, known.in-Some-next.is)) in
+  let tail_sub : (h : ℕ) → has h known.borrow-next-2.new ≡ true
+      → (h < known.args.n) × (h < length known.args.consolidated_by.now) × (get_elem? known.args.consolidated_by.now h ≡ Some (Some known.element-value.value)) =
+    λ h hh. inv.12 h (grind (known.next-2.ensures.value, known.in-Some-next.is, hh)) in
+  let u_info = inv.8 known.loop-qi.qi inv.2 known.element-value.value inv.3 in
+  elim known.if-not-deref-2.branch [
+    inl way ↦
+      let old_f : get_elem? known.loop-h.deleted cur_h ≡ Some false =
+        grind (known.deref-3.ensures.value, known.element-value-3.is, way.if-not-deref-2.is) in
+      let eq_del : known.if-not-deref-2.deleted ≡ set known.loop-h.deleted cur_h true =
+        grind (way.deleted-is, way.deref_mut-then-not-deref.ensures.before, way.deref_mut-then-not-deref.ensures.after, way.end-value) in
+      let eq_q : known.if-not-deref-2.queue ≡ known.loop-h.queue ++ [ cur_h ] =
+        grind (way.queue-is, way.push-then-not-deref.ensures.value) in
+      let len_q : length known.if-not-deref-2.queue ≡ length known.loop-h.queue + 1 = grind (eq_q, lengths) in
+      let cnt : count_true known.if-not-deref-2.deleted ≡ count_true known.loop-h.deleted + 1 =
+        subst (λ xs. count_true xs ≡ count_true known.loop-h.deleted + 1) (sym eq_del)
+          (count_true_set_true known.loop-h.deleted cur_h old_f) in
+      let mono : (v : ℕ) → get_elem? known.loop-h.deleted v ≡ Some true → get_elem? known.if-not-deref-2.deleted v ≡ Some true =
+        λ v hv.
+          let vc : (v ≡ cur_h) ⊎ (v ≢ cur_h) = omega in
+          elim vc [
+            inl eq ↦ grind (eq_del, eq, inv.0, cur_info.0, at_set_same)
+          | inr ne ↦ grind (eq_del, ne, hv, at_set_other)
+          ] in
+      let back_f : (v : ℕ) → get_elem? known.if-not-deref-2.deleted v ≡ Some false → get_elem? known.loop-h.deleted v ≡ Some false =
+        λ v hf.
+          let vc : (v ≡ cur_h) ⊎ (v ≢ cur_h) = omega in
+          elim vc [
+            inl eq ↦ absurd (grind (eq_del, eq, inv.0, cur_info.0, at_set_same, hf))
+          | inr ne ↦ grind (eq_del, ne, hf, at_set_other)
+          ] in
+      (grind (eq_del, inv.0),
+       omega (cnt, inv.1, len_q),
+       omega (inv.2, len_q),
+       grind (eq_q, inv.2, inv.3, at_front),
+       inv.4,
+       (λ v v_lt xs hxs c hc.
+         let old = inv.5 v v_lt xs hxs c hc in
+         (old.0, λ j j_lt p hp. mono p (old.1 j j_lt p hp))),
+       (λ t t_lt ht. mono t (inv.6 t t_lt ht)),
+       (λ v hv.
+         let vc : (v ≡ cur_h) ⊎ (v ≢ cur_h) = omega in
+         elim vc [
+           inl eq ↦ (grind (eq, cur_info.0), grind (eq_q, eq, has_append_one v cur_h known.loop-h.queue))
+         | inr ne ↦
+             let old = inv.7 v (grind (eq_del, ne, hv, at_set_other)) in
+             (old.0, grind (eq_q, old.1, has_append_one v cur_h known.loop-h.queue))
+         ]),
+       (λ i i_lt x hx.
+         let ic : (i < length known.loop-h.queue) ⊎ (i ≡ length known.loop-h.queue) =
+           omega (i_lt, len_q) in
+         elim ic [
+           inl lt ↦
+             let old = inv.8 i lt x (grind (eq_q, lt, hx, at_front)) in
+             (old.0, mono x old.1)
+         | inr eq_i ↦
+             let eq_x : x ≡ cur_h = grind (eq_q, eq_i, hx, at_append_last known.loop-h.queue cur_h) in
+             (grind (eq_x, cur_info.0), grind (eq_del, eq_x, inv.0, cur_info.0, at_set_same))
+         ]),
+       (λ x x_lt not_t cons_f live_p.
+         let xc : (x ≡ cur_h) ⊎ (x ≢ cur_h) = omega in
+         elim xc [
+           inl eq_x ↦
+             let u_f = cons_f known.element-value.value
+               (subst (λ y. y < length known.args.consolidated_by.now) (sym eq_x) cur_info.1)
+               (subst (λ y. get_elem? known.args.consolidated_by.now y ≡ Some (Some known.element-value.value)) (sym eq_x) cur_info.2)
+               u_info.0 in
+             absurd (grind (mono known.element-value.value u_info.1, u_f))
+         | inr ne_x ↦
+             let old_f_x = inv.9 x x_lt not_t
+               (λ c cl ce cn. back_f c (cons_f c cl ce cn))
+               (live_p.0, live_p.1, back_f live_p.0 live_p.2) in
+             grind (eq_del, ne_x, old_f_x, at_set_other)
+         ]),
+       (λ h c h_lt h_cl c_lt ce ip.
+         let ip_old : InPrefix known.loop-h.queue known.loop-qi.qi c =
+           in_prefix_append_rev known.loop-h.queue known.loop-qi.qi c cur_h (omega inv.2) (subst (λ q. InPrefix q known.loop-qi.qi c) eq_q ip) in
+         mono h (inv.10 h c h_lt h_cl c_lt ce ip_old)),
+       (λ x x_lt xf has_w.
+         let w_old : InPrefix known.loop-h.queue known.loop-qi.qi has_w.0 =
+           in_prefix_append_rev known.loop-h.queue known.loop-qi.qi has_w.0 cur_h (omega inv.2)
+             (subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+         let res = inv.11 x x_lt (back_f x xf) (has_w.0, has_w.1, w_old) in
+         (res.0, res.1, λ ip. res.2 (in_prefix_append_rev known.loop-h.queue known.loop-qi.qi res.0 cur_h (omega inv.2)
+           (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip)))),
+       tail_sub,
+       (λ h h_lt h_cl ce not_tail.
+         let hc : (h ≡ cur_h) ⊎ (h ≢ cur_h) = omega in
+         elim hc [
+           inl eq ↦ grind (eq_del, eq, inv.0, cur_info.0, at_set_same)
+         | inr ne ↦
+             let not_iter : has h known.loop-h.h-iterator ≡ false =
+               grind (known.next-2.ensures.value, known.in-Some-next.is, ne, not_tail) in
+             mono h (inv.13 h h_lt h_cl ce not_iter)
+         ]))
+  | inr way ↦
+      let eq_del = way.deleted-is in
+      let eq_q = way.queue-is in
+      (grind (eq_del, inv.0),
+       grind (eq_del, eq_q, inv.1),
+       grind (eq_q, inv.2),
+       grind (eq_q, inv.3),
+       inv.4,
+       (λ v v_lt xs hxs c hc. grind (eq_del, inv.5 v v_lt xs hxs c hc)),
+       (λ t t_lt ht. grind (eq_del, inv.6 t t_lt ht)),
+       (λ v hv. grind (eq_q, inv.7 v (grind only (hv, eq_del)))),
+       (λ i i_lt x hx. grind (eq_del, inv.8 i (grind only (i_lt, eq_q)) x (grind only (hx, eq_q)))),
+       (λ x x_lt not_t cons_f live_p.
+         grind (eq_del, inv.9 x x_lt not_t
+           (λ c cl ce cn. grind (eq_del, cons_f c cl ce cn))
+           (live_p.0, live_p.1, grind (eq_del, live_p.2)))),
+       (λ h c h_lt h_cl c_lt ce ip.
+         grind (eq_del, inv.10 h c h_lt h_cl c_lt ce (subst (λ q. InPrefix q known.loop-qi.qi c) eq_q ip))),
+       (λ x x_lt xf has_w.
+         let res = inv.11 x x_lt (grind only (xf, eq_del))
+           (has_w.0, has_w.1, subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+         (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip))),
+       tail_sub,
+       (λ h h_lt h_cl ce not_tail.
+         let hc : (h ≡ cur_h) ⊎ (h ≢ cur_h) = omega in
+         elim hc [
+           inl eq ↦ grind (eq_del, eq, known.deref-3.ensures.value, known.element-value-3.is, way.if-not-deref-2.is)
+         | inr ne ↦
+             let not_iter : has h known.loop-h.h-iterator ≡ false =
+               grind (known.next-2.ensures.value, known.in-Some-next.is, ne, not_tail) in
+             grind (eq_del, inv.13 h h_lt h_cl ce not_iter)
+         ]))
+  ]
+
+pub compute_deleted-in_bounds-value-8 {𝓁} : compute_deleted-in_bounds-value-8-goal {𝓁}
+compute_deleted-in_bounds-value-8 known =
+  let cur_v = known.in-Some-next-2.field-0.now in
+  let has_uv : HasEdge known.args.n known.args.edges.now known.element-value.value cur_v =
+    known.loop-v.invariant.12 cur_v (grind (known.next-3.ensures.value, known.in-Some-next-2.is)) in
+  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.edges.now known.element-value.value cur_v has_uv).1 in
+  let len_eq : length known.deref-5.result.now ≡ known.args.n =
+    grind (known.loop-v.invariant.0, known.deref-5.ensures.value) in
+  omega (v_lt, len_eq)
+
+pub compute_deleted-loop-v-preserved {𝓁} : compute_deleted-loop-v-preserved-goal {𝓁}
+compute_deleted-loop-v-preserved known =
+  let inv = known.loop-v.invariant in
+  let cur_v = known.in-Some-next-2.field-0.now in
+  let has_uv : HasEdge known.args.n known.args.edges.now known.element-value.value cur_v =
+    inv.12 cur_v (grind (known.next-3.ensures.value, known.in-Some-next-2.is)) in
+  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.edges.now known.element-value.value cur_v has_uv).1 in
+  let tail_sub : (x : ℕ) → has x known.borrow-next-3.new ≡ true → HasEdge known.args.n known.args.edges.now known.element-value.value x =
+    λ x hx. inv.12 x (grind (known.next-3.ensures.value, known.in-Some-next-2.is, hx)) in
+  elim known.if-not-deref-3.branch [
+    inl way ↦
+      let eq_ni : known.if-not-deref-3.next_in ≡ set known.loop-v.next_in cur_v way.borrow-advance_all_in_marked.new =
+        grind (way.next_in-is, way.deref_mut-then-not-deref-2.ensures.before, way.deref_mut-then-not-deref-2.ensures.after, way.end-value) in
+      let in_v_eq : get_elem? known.build_in_adj-in_adj.result cur_v ≡ Some way.element-value-6.value =
+        grind (way.deref-then-not-deref.ensures.value, way.element-value-6.is) in
+      elim way.if-ready.branch [
+        inl wr ↦
+          let old_f : get_elem? known.loop-v.deleted cur_v ≡ Some false =
+            grind (known.deref-5.ensures.value, known.element-value-4.is, way.if-not-deref-3.is) in
+          let eq_del : known.if-not-deref-3.deleted ≡ set known.loop-v.deleted cur_v true =
+            grind (way.deleted-is, wr.deleted-is, wr.deref_mut-then-ready.ensures.before, wr.deref_mut-then-ready.ensures.after, wr.end-value-2) in
+          let eq_q : known.if-not-deref-3.queue ≡ known.loop-v.queue ++ [ cur_v ] =
+            grind (way.queue-is, wr.queue-is, wr.push-then-ready.ensures.value) in
+          let len_q : length known.if-not-deref-3.queue ≡ length known.loop-v.queue + 1 = grind (eq_q, lengths) in
+          let cnt : count_true known.if-not-deref-3.deleted ≡ count_true known.loop-v.deleted + 1 =
+            subst (λ xs. count_true xs ≡ count_true known.loop-v.deleted + 1) (sym eq_del)
+              (count_true_set_true known.loop-v.deleted cur_v old_f) in
+          let mono : (x : ℕ) → get_elem? known.loop-v.deleted x ≡ Some true → get_elem? known.if-not-deref-3.deleted x ≡ Some true =
+            λ x hx.
+              let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+              elim xc [
+                inl eq ↦ grind (eq_del, eq, inv.0, v_lt, at_set_same)
+              | inr ne ↦ grind (eq_del, ne, hx, at_set_other)
+              ] in
+          let back_f : (x : ℕ) → get_elem? known.if-not-deref-3.deleted x ≡ Some false → get_elem? known.loop-v.deleted x ≡ Some false =
+            λ x hf.
+              let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+              elim xc [
+                inl eq ↦ absurd (grind (eq_del, eq, inv.0, v_lt, at_set_same, hf))
+              | inr ne ↦ grind (eq_del, ne, hf, at_set_other)
+              ] in
+          (grind (eq_del, inv.0),
+           omega (cnt, inv.1, len_q),
+           omega (inv.2, len_q),
+           grind (eq_q, inv.2, inv.3, at_front),
+           grind (eq_ni, inv.4),
+           (λ v vl xs hxs c hc.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq_v ↦
+                 let eq_xs : xs ≡ way.element-value-6.value = grind (eq_v, hxs, in_v_eq) in
+                 let eq_c : c ≡ way.borrow-advance_all_in_marked.new = grind (eq_ni, eq_v, inv.4, v_lt, hc, at_set_same) in
+                 (grind (eq_xs, eq_c, way.deref-then-not-deref-2.ensures.value, way.advance_all_in_marked-ready.ensures.bound),
+                  λ j j_lt p hp. mono p (grind (eq_xs, eq_c, way.deref-then-not-deref-2.ensures.value,
+                    way.deref-then-not-deref-3.ensures.value, way.advance_all_in_marked-ready.ensures.prefix_marked j
+                    (grind (eq_c, j_lt)) p (grind (eq_xs, way.deref-then-not-deref-2.ensures.value, hp)))))
+             | inr ne_v ↦
+                 let old = inv.5 v vl xs hxs c (grind (eq_ni, ne_v, hc, at_set_other)) in
+                 (old.0, λ j j_lt p hp. mono p (old.1 j j_lt p hp))
+             ]),
+           (λ t t_lt ht. mono t (inv.6 t t_lt ht)),
+           (λ v hv.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq ↦ (grind (eq, v_lt), grind (eq_q, eq, has_append_one v cur_v known.loop-v.queue))
+             | inr ne ↦
+                 let old = inv.7 v (grind (eq_del, ne, hv, at_set_other)) in
+                 (old.0, grind (eq_q, old.1, has_append_one v cur_v known.loop-v.queue))
+             ]),
+           (λ i i_lt x hx.
+             let ic : (i < length known.loop-v.queue) ⊎ (i ≡ length known.loop-v.queue) =
+               omega (i_lt, len_q) in
+             elim ic [
+               inl lt ↦
+                 let old = inv.8 i lt x (grind (eq_q, lt, hx, at_front)) in
+                 (old.0, mono x old.1)
+             | inr eq_i ↦
+                 let eq_x : x ≡ cur_v = grind (eq_q, eq_i, hx, at_append_last known.loop-v.queue cur_v) in
+                 (grind (eq_x, v_lt), grind (eq_del, eq_x, inv.0, v_lt, at_set_same))
+             ]),
+           (λ x x_lt not_t cons_f live_p.
+             let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+             elim xc [
+               inl eq_x ↦
+                 let p_in : has live_p.0 way.element-value-6.value ≡ true =
+                   grind (known.build_in_adj-in_adj.ensures.equiv live_p.0 cur_v v_lt way.element-value-6.value in_v_eq,
+                     subst (HasEdge known.args.n known.args.edges.now live_p.0) eq_x live_p.1) in
+                 let p_old_t : get_elem? known.loop-v.deleted live_p.0 ≡ Some true =
+                   grind (way.deref-then-not-deref-3.ensures.value,
+                     way.advance_all_in_marked-ready.ensures.yes_all wr.if-ready.is live_p.0
+                       (grind (way.deref-then-not-deref-2.ensures.value, p_in))) in
+                 absurd (grind (mono live_p.0 p_old_t, live_p.2))
+             | inr ne_x ↦
+                 let old_f_x = inv.9 x x_lt not_t
+                   (λ c cl ce cn. back_f c (cons_f c cl ce cn))
+                   (live_p.0, live_p.1, back_f live_p.0 live_p.2) in
+                 grind (eq_del, ne_x, old_f_x, at_set_other)
+             ]),
+           (λ h c h_lt h_cl c_lt ce ip.
+             let ip_old : InPrefix known.loop-v.queue (known.loop-qi.qi + 1) c =
+               in_prefix_append_rev known.loop-v.queue (known.loop-qi.qi + 1) c cur_v (omega inv.2)
+                 (subst (λ q. InPrefix q (known.loop-qi.qi + 1) c) eq_q ip) in
+             mono h (inv.10 h c h_lt h_cl c_lt ce ip_old)),
+           (λ x x_lt xf has_w.
+             let w_old : InPrefix known.loop-v.queue known.loop-qi.qi has_w.0 =
+               in_prefix_append_rev known.loop-v.queue known.loop-qi.qi has_w.0 cur_v (omega inv.2)
+                 (subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+             let res = inv.11 x x_lt (back_f x xf) (has_w.0, has_w.1, w_old) in
+             (res.0, res.1, λ ip. res.2 (in_prefix_append_rev known.loop-v.queue known.loop-qi.qi res.0 cur_v (omega inv.2)
+               (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip)))),
+           tail_sub,
+           (λ x x_lt xf he not_tail.
+             let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+             elim xc [
+               inl eq ↦ absurd (grind (eq_del, eq, inv.0, v_lt, at_set_same, xf))
+             | inr ne ↦
+                 let not_iter : has x known.loop-v.v-iterator ≡ false =
+                   grind (known.next-3.ensures.value, known.in-Some-next-2.is, ne, not_tail) in
+                 let res = inv.13 x x_lt (back_f x xf) he not_iter in
+                 (res.0, res.1, λ ip. res.2 (in_prefix_append_rev known.loop-v.queue (known.loop-qi.qi + 1) res.0 cur_v (omega inv.2)
+                   (subst (λ q. InPrefix q (known.loop-qi.qi + 1) res.0) eq_q ip)))
+             ]))
+      | inr wr ↦
+          let eq_del : known.if-not-deref-3.deleted ≡ known.loop-v.deleted = grind only (way.deleted-is, wr.deleted-is) in
+          let eq_q : known.if-not-deref-3.queue ≡ known.loop-v.queue = grind only (way.queue-is, wr.queue-is) in
+          (grind (eq_del, inv.0),
+           grind (eq_del, eq_q, inv.1),
+           grind (eq_q, inv.2),
+           grind (eq_q, inv.3),
+           grind (eq_ni, inv.4),
+           (λ v vl xs hxs c hc.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq_v ↦
+                 let eq_xs : xs ≡ way.element-value-6.value = grind (eq_v, hxs, in_v_eq) in
+                 let eq_c : c ≡ way.borrow-advance_all_in_marked.new = grind (eq_ni, eq_v, inv.4, v_lt, hc, at_set_same) in
+                 (grind (eq_xs, eq_c, way.deref-then-not-deref-2.ensures.value, way.advance_all_in_marked-ready.ensures.bound),
+                  λ j j_lt p hp. grind (eq_del, eq_xs, eq_c, way.deref-then-not-deref-2.ensures.value,
+                    way.deref-then-not-deref-3.ensures.value, way.advance_all_in_marked-ready.ensures.prefix_marked j
+                    (grind (eq_c, j_lt)) p (grind (eq_xs, way.deref-then-not-deref-2.ensures.value, hp))))
+             | inr ne_v ↦
+                 grind (eq_del, inv.5 v vl xs hxs c (grind (eq_ni, ne_v, hc, at_set_other)))
+             ]),
+           (λ t t_lt ht. grind (eq_del, inv.6 t t_lt ht)),
+           (λ v hv. grind (eq_q, inv.7 v (grind only (hv, eq_del)))),
+           (λ i i_lt x hx. grind (eq_del, inv.8 i (grind only (i_lt, eq_q)) x (grind only (hx, eq_q)))),
+           (λ x x_lt not_t cons_f live_p.
+             grind (eq_del, inv.9 x x_lt not_t
+               (λ c cl ce cn. grind (eq_del, cons_f c cl ce cn))
+               (live_p.0, live_p.1, grind (eq_del, live_p.2)))),
+           (λ h c h_lt h_cl c_lt ce ip.
+             grind (eq_del, inv.10 h c h_lt h_cl c_lt ce (subst (λ q. InPrefix q (known.loop-qi.qi + 1) c) eq_q ip))),
+           (λ x x_lt xf has_w.
+             let res = inv.11 x x_lt (grind only (xf, eq_del))
+               (has_w.0, has_w.1, subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+             (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip))),
+           tail_sub,
+           (λ x x_lt xf he not_tail.
+             let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+             elim xc [
+               inl eq_x ↦
+                 let blk = way.advance_all_in_marked-ready.ensures.no_blocker wr.if-ready.is in
+                 let blk_edge : HasEdge known.args.n known.args.edges.now blk.0 x =
+                   subst (HasEdge known.args.n known.args.edges.now blk.0) (sym eq_x)
+                     (grind (known.build_in_adj-in_adj.ensures.equiv blk.0 cur_v v_lt way.element-value-6.value in_v_eq,
+                       way.deref-then-not-deref-2.ensures.value, blk.1)) in
+                 (blk.0, blk_edge, λ ip.
+                   let ip_old : InPrefix known.loop-v.queue (known.loop-qi.qi + 1) blk.0 =
+                     subst (λ q. InPrefix q (known.loop-qi.qi + 1) blk.0) eq_q ip in
+                   let blk_t = (inv.8 ip_old.0 (omega (ip_old.1, inv.2)) blk.0 ip_old.2).1 in
+                   blk.2 (grind (way.deref-then-not-deref-3.ensures.value, blk_t)))
+             | inr ne_x ↦
+                 let not_iter : has x known.loop-v.v-iterator ≡ false =
+                   grind (known.next-3.ensures.value, known.in-Some-next-2.is, ne_x, not_tail) in
+                 let res = inv.13 x x_lt (grind only (xf, eq_del)) he not_iter in
+                 (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q (known.loop-qi.qi + 1) res.0) eq_q ip))
+             ]))
+      ]
+  | inr way ↦
+      let eq_del = way.deleted-is in
+      let eq_q = way.queue-is in
+      let eq_ni = way.next_in-is in
+      (grind (eq_del, inv.0),
+       grind (eq_del, eq_q, inv.1),
+       grind (eq_q, inv.2),
+       grind (eq_q, inv.3),
+       grind (eq_ni, inv.4),
+       (λ v vl xs hxs c hc. grind (eq_del, inv.5 v vl xs hxs c (grind only (hc, eq_ni)))),
+       (λ t t_lt ht. grind (eq_del, inv.6 t t_lt ht)),
+       (λ v hv. grind (eq_q, inv.7 v (grind only (hv, eq_del)))),
+       (λ i i_lt x hx. grind (eq_del, inv.8 i (grind only (i_lt, eq_q)) x (grind only (hx, eq_q)))),
+       (λ x x_lt not_t cons_f live_p.
+         grind (eq_del, inv.9 x x_lt not_t
+           (λ c cl ce cn. grind (eq_del, cons_f c cl ce cn))
+           (live_p.0, live_p.1, grind (eq_del, live_p.2)))),
+       (λ h c h_lt h_cl c_lt ce ip.
+         grind (eq_del, inv.10 h c h_lt h_cl c_lt ce (subst (λ q. InPrefix q (known.loop-qi.qi + 1) c) eq_q ip))),
+       (λ x x_lt xf has_w.
+         let res = inv.11 x x_lt (grind only (xf, eq_del))
+           (has_w.0, has_w.1, subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+         (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip))),
+       tail_sub,
+       (λ x x_lt xf he not_tail.
+         let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+         elim xc [
+           inl eq ↦ absurd (grind (eq_del, eq, known.deref-5.ensures.value, known.element-value-4.is, way.if-not-deref-3.is, xf))
+         | inr ne ↦
+             let not_iter : has x known.loop-v.v-iterator ≡ false =
+               grind (known.next-3.ensures.value, known.in-Some-next-2.is, ne, not_tail) in
+             let res = inv.13 x x_lt (grind only (xf, eq_del)) he not_iter in
+             (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q (known.loop-qi.qi + 1) res.0) eq_q ip))
+         ]))
+  ]
+
+pub compute_deleted-loop-qi-smaller {𝓁} : compute_deleted-loop-qi-smaller-goal {𝓁}
+compute_deleted-loop-qi-smaller known =
+  omega (known.loop-qi-test.is, known.len.ensures.value, known.loop-qi.invariant.1, known.loop-qi.invariant.0,
+    count_true_le_len known.loop-qi.deleted, known.qi.is)
+
+pub compute_deleted-returns-clause-cascade_hidden {𝓁} : compute_deleted-returns-clause-cascade_hidden-goal {𝓁}
+compute_deleted-returns-clause-cascade_hidden known _ u c u_lt u_cl c_lt ce hc =
+  let inv = known.loop-qi.invariant in
+  let c_in_q : has c known.loop-qi.queue ≡ true = (inv.6 c hc).1 in
+  let idx = has_index c known.loop-qi.queue c_in_q in
+  let ip : InPrefix known.loop-qi.queue known.loop-qi.qi c =
+    (idx.0, omega (idx.1, known.loop-qi-test.is, known.len.ensures.value), idx.2) in
+  inv.9 u c u_lt u_cl c_lt ce ip
+
+pub compute_deleted-returns-clause-cascade_exclusive {𝓁} : compute_deleted-returns-clause-cascade_exclusive-goal {𝓁}
+compute_deleted-returns-clause-cascade_exclusive known _ u u_lt hp am =
+  let inv = known.loop-qi.invariant in
+  let got = has_some known.loop-qi.deleted u (omega (u_lt, inv.0)) in
+  let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
+  elim split [
+    inl ht ↦ grind (got.1, ht)
+  | inr hf ↦
+      let wit = has_any_parent_witness known.args.n known.args.edges.now u hp in
+      let wt : get_elem? known.loop-qi.deleted wit.0 ≡ Some true =
+        all_parents_marked_at known.args.n known.args.edges.now known.loop-qi.deleted wit.0 u am wit.1 in
+      let w_idx = has_index wit.0 known.loop-qi.queue (inv.6 wit.0 wt).1 in
+      let w_ip : InPrefix known.loop-qi.queue known.loop-qi.qi wit.0 =
+        (w_idx.0, omega (w_idx.1, known.loop-qi-test.is, known.len.ensures.value), w_idx.2) in
+      let blk = inv.10 u u_lt (grind (got.1, hf)) (wit.0, wit.1, w_ip) in
+      let bt : get_elem? known.loop-qi.deleted blk.0 ≡ Some true =
+        all_parents_marked_at known.args.n known.args.edges.now known.loop-qi.deleted blk.0 u am blk.1 in
+      let b_idx = has_index blk.0 known.loop-qi.queue (inv.6 blk.0 bt).1 in
+      absurd (blk.2 (b_idx.0, omega (b_idx.1, known.loop-qi-test.is, known.len.ensures.value), b_idx.2))
+  ]
+
+pub collect_exclusive_subtree-loop-qi-init {𝓁} : collect_exclusive_subtree-loop-qi-init-goal {𝓁}
+collect_exclusive_subtree-loop-qi-init known =
+  let eq_inc : known.borrow-deref_mut.new ≡ set known.vec_false-included.result known.args.root true =
     grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let eq_q : known.borrow-push.new ≡ [ known.args.root ] =
+    grind (known.push.ensures.value, known.new-queue.ensures.value) in
+  let len_q : length known.borrow-push.new ≡ 1 = grind (eq_q, lengths) in
   let was_false : get_elem? known.vec_false-included.result known.args.root ≡ Some false =
     known.vec_false-included.ensures.all_false known.args.root known.if-root-n.is in
   let cnt : count_true known.borrow-deref_mut.new ≡ 1 =
-    subst (λ xs. count_true xs ≡ 1) (sym eq_new)
+    subst (λ xs. count_true xs ≡ 1) (sym eq_inc)
       (count_true_set_true known.vec_false-included.result known.args.root was_false
         ∙ grind (known.vec_false-included.ensures.zero)) in
   let only_root : (v : ℕ) → get_elem? known.borrow-deref_mut.new v ≡ Some true → v ≡ known.args.root =
@@ -618,77 +887,321 @@ collect_exclusive_subtree-loop-step-init known =
         inl eq ↦ eq
       | inr ne ↦
           let old_v : get_elem? known.vec_false-included.result v ≡ Some true =
-            grind (eq_new, ne, hv, at_set_other) in
+            grind (eq_inc, ne, hv, at_set_other) in
           let v_lt : v < known.args.n =
             omega (at_bound known.vec_false-included.result v old_v, known.vec_false-included.ensures.len) in
           absurd (grind (old_v, known.vec_false-included.ensures.all_false v v_lt))
       ] in
-  (omega,
-   grind (eq_new, known.vec_false-included.ensures.len),
-   grind (eq_new, known.vec_false-included.ensures.len, known.if-root-n.is, at_set_same),
-   omega cnt,
-   (λ v hv. grind (only_root v hv, known.element-visible.is, known.if-not-visible.is)),
+  (grind (eq_inc, known.vec_false-included.ensures.len),
+   grind (eq_q, cnt),
+   omega,
+   known.vec_zero-next_in.ensures.len,
+   (λ v v_lt _ _ c hc.
+     let c0 : c ≡ 0 = grind (hc, known.vec_zero-next_in.ensures.all_zero v v_lt) in
+     (omega c0, λ j j_lt _ _. absurd (omega (c0, j_lt)))),
+   grind (eq_inc, known.vec_false-included.ensures.len, known.if-root-n.is, at_set_same),
+   (λ v hv.
+     let eq = only_root v hv in
+     (grind (eq, known.if-root-n.is),
+      grind (eq, known.element-visible.is, known.if-not-visible.is),
+      grind (eq_q, eq))),
+   (λ i i_lt x hx.
+     let i0 : i ≡ 0 = omega (i_lt, len_q) in
+     let eq_x : x ≡ known.args.root = grind (eq_q, i0, hx) in
+     (grind (eq_x, known.if-root-n.is),
+      grind (eq_inc, eq_x, known.vec_false-included.ensures.len, known.if-root-n.is, at_set_same))),
    (λ v hv.
      subst (Path known.args.n known.args.vis_edges.now known.args.root) (sym (only_root v hv))
        (here known.args.n known.args.vis_edges.now known.args.root known.if-root-n.is)),
    (λ v _ ne hv. absurd (ne (only_root v hv))),
-   (λ u u_lt ne _.
-     grind (eq_new, ne, known.vec_false-included.ensures.all_false u u_lt, at_set_other)))
+   (λ x x_lt ne _. grind (eq_inc, ne, known.vec_false-included.ensures.all_false x x_lt, at_set_other)),
+   (λ _ _ _ _ _ has_w. absurd (omega has_w.2.1)))
 
-pub collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent {𝓁}
-    : collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent-goal {𝓁}
-collect_exclusive_subtree-returns-then-not-exclusive_step-clause-excludes_outside_parent known u p u_lt ne edge p_out =
+pub collect_exclusive_subtree-in_bounds-value-4 {𝓁} : collect_exclusive_subtree-in_bounds-value-4-goal {𝓁}
+collect_exclusive_subtree-in_bounds-value-4 known =
+  let cur_v = known.in-Some.field-0.now in
+  let has_uv : HasEdge known.args.n known.args.vis_edges.now known.element-value-2.value cur_v =
+    known.loop-v.invariant.13 cur_v (grind (known.next.ensures.value, known.in-Some.is)) in
+  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.vis_edges.now known.element-value-2.value cur_v has_uv).1 in
+  let len_eq : length known.deref-2.result.now ≡ known.args.n =
+    grind (known.loop-v.invariant.0, known.deref-2.ensures.value) in
+  omega (v_lt, len_eq)
+
+pub collect_exclusive_subtree-loop-v-preserved {𝓁} : collect_exclusive_subtree-loop-v-preserved-goal {𝓁}
+collect_exclusive_subtree-loop-v-preserved known =
+  let inv = known.loop-v.invariant in
+  let cur_v = known.in-Some.field-0.now in
+  let has_uv : HasEdge known.args.n known.args.vis_edges.now known.element-value-2.value cur_v =
+    inv.13 cur_v (grind (known.next.ensures.value, known.in-Some.is)) in
+  let v_lt : cur_v < known.args.n = (has_edge_bounds known.args.n known.args.vis_edges.now known.element-value-2.value cur_v has_uv).1 in
+  let tail_sub : (x : ℕ) → has x known.borrow-next.new ≡ true → HasEdge known.args.n known.args.vis_edges.now known.element-value-2.value x =
+    λ x hx. inv.13 x (grind (known.next.ensures.value, known.in-Some.is, hx)) in
+  let u_inc = (inv.8 known.loop-qi.qi inv.2 known.element-value-2.value inv.3).1 in
+  elim known.after-if-not-deref.branch [
+    inl way ↦
+      let eq_ni : known.after-if-not-deref.next_in ≡ set known.loop-v.next_in cur_v way.borrow-advance_all_in_marked.new =
+        grind (way.next_in-is, way.deref_mut-then-visible.ensures.before, way.deref_mut-then-visible.ensures.after, way.end-value-2) in
+      let in_v_eq : get_elem? known.build_in_adj-in_adj.result cur_v ≡ Some way.element-value-6.value =
+        grind (way.deref-then-visible.ensures.value, way.element-value-6.is) in
+      elim way.if-ready.branch [
+        inl wr ↦
+          let old_f : get_elem? known.loop-v.included cur_v ≡ Some false =
+            grind (known.deref-2.ensures.value, known.element-value-4.is, way.if-not-deref.is) in
+          let eq_inc : known.after-if-not-deref.included ≡ set known.loop-v.included cur_v true =
+            grind (way.included-is, wr.included-is, wr.deref_mut-then-ready.ensures.before, wr.deref_mut-then-ready.ensures.after, wr.end-value-3) in
+          let eq_q : known.after-if-not-deref.queue ≡ known.loop-v.queue ++ [ cur_v ] =
+            grind (way.queue-is, wr.queue-is, wr.push-then-ready.ensures.value) in
+          let len_q : length known.after-if-not-deref.queue ≡ length known.loop-v.queue + 1 = grind (eq_q, lengths) in
+          let cnt : count_true known.after-if-not-deref.included ≡ count_true known.loop-v.included + 1 =
+            subst (λ xs. count_true xs ≡ count_true known.loop-v.included + 1) (sym eq_inc)
+              (count_true_set_true known.loop-v.included cur_v old_f) in
+          let mono : (x : ℕ) → get_elem? known.loop-v.included x ≡ Some true → get_elem? known.after-if-not-deref.included x ≡ Some true =
+            λ x hx.
+              let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+              elim xc [
+                inl eq ↦ grind (eq_inc, eq, inv.0, v_lt, at_set_same)
+              | inr ne ↦ grind (eq_inc, ne, hx, at_set_other)
+              ] in
+          let back_f : (x : ℕ) → get_elem? known.after-if-not-deref.included x ≡ Some false → get_elem? known.loop-v.included x ≡ Some false =
+            λ x hf.
+              let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+              elim xc [
+                inl eq ↦ absurd (grind (eq_inc, eq, inv.0, v_lt, at_set_same, hf))
+              | inr ne ↦ grind (eq_inc, ne, hf, at_set_other)
+              ] in
+          (grind (eq_inc, inv.0),
+           omega (cnt, inv.1, len_q),
+           omega (inv.2, len_q),
+           grind (eq_q, inv.2, inv.3, at_front),
+           grind (eq_ni, inv.4),
+           (λ v vl xs hxs c hc.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq_v ↦
+                 let eq_xs : xs ≡ way.element-value-6.value = grind (eq_v, hxs, in_v_eq) in
+                 let eq_c : c ≡ way.borrow-advance_all_in_marked.new = grind (eq_ni, eq_v, inv.4, v_lt, hc, at_set_same) in
+                 (grind (eq_xs, eq_c, way.deref-then-visible-2.ensures.value, way.advance_all_in_marked-ready.ensures.bound),
+                  λ j j_lt p hp. mono p (grind (eq_xs, eq_c, way.deref-then-visible-2.ensures.value,
+                    way.deref-then-visible-3.ensures.value, way.advance_all_in_marked-ready.ensures.prefix_marked j
+                    (grind (eq_c, j_lt)) p (grind (eq_xs, way.deref-then-visible-2.ensures.value, hp)))))
+             | inr ne_v ↦
+                 let old = inv.5 v vl xs hxs c (grind (eq_ni, ne_v, hc, at_set_other)) in
+                 (old.0, λ j j_lt p hp. mono p (old.1 j j_lt p hp))
+             ]),
+           mono known.args.root inv.6,
+           (λ v hv.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq ↦
+                 (grind (eq, v_lt),
+                  grind (eq, way.element-visible-2.is, way.if-visible.is),
+                  grind (eq_q, eq, has_append_one v cur_v known.loop-v.queue))
+             | inr ne ↦
+                 let old = inv.7 v (grind (eq_inc, ne, hv, at_set_other)) in
+                 (old.0, old.1, grind (eq_q, old.2, has_append_one v cur_v known.loop-v.queue))
+             ]),
+           (λ i i_lt x hx.
+             let ic : (i < length known.loop-v.queue) ⊎ (i ≡ length known.loop-v.queue) =
+               omega (i_lt, len_q) in
+             elim ic [
+               inl lt ↦
+                 let old = inv.8 i lt x (grind (eq_q, lt, hx, at_front)) in
+                 (old.0, mono x old.1)
+             | inr eq_i ↦
+                 let eq_x : x ≡ cur_v = grind (eq_q, eq_i, hx, at_append_last known.loop-v.queue cur_v) in
+                 (grind (eq_x, v_lt), grind (eq_inc, eq_x, inv.0, v_lt, at_set_same))
+             ]),
+           (λ v hv.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq ↦
+                 let pu : Path known.args.n known.args.vis_edges.now known.args.root known.element-value-2.value =
+                   inv.9 known.element-value-2.value u_inc in
+                 subst (Path known.args.n known.args.vis_edges.now known.args.root) (sym eq)
+                   (step known.args.n known.args.vis_edges.now known.args.root known.element-value-2.value cur_v pu has_uv)
+             | inr ne ↦ inv.9 v (grind (eq_inc, ne, hv, at_set_other))
+             ]),
+           (λ v vl ne hv.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq ↦
+                 subst (λ y. has_any_parent known.args.n known.args.vis_edges.now y ≡ true) (sym eq)
+                   (has_edge_has_any_parent known.args.n known.args.vis_edges.now known.element-value-2.value cur_v has_uv)
+             | inr ne_v ↦ inv.10 v vl ne (grind (eq_inc, ne_v, hv, at_set_other))
+             ]),
+           (λ x x_lt ne live_p.
+             let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+             elim xc [
+               inl eq_x ↦
+                 let p_in : has live_p.0 way.element-value-6.value ≡ true =
+                   grind (known.build_in_adj-in_adj.ensures.equiv live_p.0 cur_v v_lt way.element-value-6.value in_v_eq,
+                     subst (HasEdge known.args.n known.args.vis_edges.now live_p.0) eq_x live_p.1) in
+                 let p_old_t : get_elem? known.loop-v.included live_p.0 ≡ Some true =
+                   grind (way.deref-then-visible-3.ensures.value,
+                     way.advance_all_in_marked-ready.ensures.yes_all wr.if-ready.is live_p.0
+                       (grind (way.deref-then-visible-2.ensures.value, p_in))) in
+                 absurd (grind (mono live_p.0 p_old_t, live_p.2))
+             | inr ne_x ↦
+                 let old_f_x = inv.11 x x_lt ne (live_p.0, live_p.1, back_f live_p.0 live_p.2) in
+                 grind (eq_inc, ne_x, old_f_x, at_set_other)
+             ]),
+           (λ x x_lt x_vl x_vis xf has_w.
+             let w_old : InPrefix known.loop-v.queue known.loop-qi.qi has_w.0 =
+               in_prefix_append_rev known.loop-v.queue known.loop-qi.qi has_w.0 cur_v (omega inv.2)
+                 (subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+             let res = inv.12 x x_lt x_vl x_vis (back_f x xf) (has_w.0, has_w.1, w_old) in
+             (res.0, res.1, λ ip. res.2 (in_prefix_append_rev known.loop-v.queue known.loop-qi.qi res.0 cur_v (omega inv.2)
+               (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip)))),
+           tail_sub,
+           (λ x x_lt x_vl x_vis xf he not_tail.
+             let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+             elim xc [
+               inl eq ↦ absurd (grind (eq_inc, eq, inv.0, v_lt, at_set_same, xf))
+             | inr ne ↦
+                 let not_iter : has x known.loop-v.v-iterator ≡ false =
+                   grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
+                 let res = inv.14 x x_lt x_vl x_vis (back_f x xf) he not_iter in
+                 (res.0, res.1, λ ip. res.2 (in_prefix_append_rev known.loop-v.queue (known.loop-qi.qi + 1) res.0 cur_v (omega inv.2)
+                   (subst (λ q. InPrefix q (known.loop-qi.qi + 1) res.0) eq_q ip)))
+             ]))
+      | inr wr ↦
+          let eq_inc : known.after-if-not-deref.included ≡ known.loop-v.included = grind only (way.included-is, wr.included-is) in
+          let eq_q : known.after-if-not-deref.queue ≡ known.loop-v.queue = grind only (way.queue-is, wr.queue-is) in
+          (grind (eq_inc, inv.0),
+           grind (eq_inc, eq_q, inv.1),
+           grind (eq_q, inv.2),
+           grind (eq_q, inv.3),
+           grind (eq_ni, inv.4),
+           (λ v vl xs hxs c hc.
+             let vc : (v ≡ cur_v) ⊎ (v ≢ cur_v) = omega in
+             elim vc [
+               inl eq_v ↦
+                 let eq_xs : xs ≡ way.element-value-6.value = grind (eq_v, hxs, in_v_eq) in
+                 let eq_c : c ≡ way.borrow-advance_all_in_marked.new = grind (eq_ni, eq_v, inv.4, v_lt, hc, at_set_same) in
+                 (grind (eq_xs, eq_c, way.deref-then-visible-2.ensures.value, way.advance_all_in_marked-ready.ensures.bound),
+                  λ j j_lt p hp. grind (eq_inc, eq_xs, eq_c, way.deref-then-visible-2.ensures.value,
+                    way.deref-then-visible-3.ensures.value, way.advance_all_in_marked-ready.ensures.prefix_marked j
+                    (grind (eq_c, j_lt)) p (grind (eq_xs, way.deref-then-visible-2.ensures.value, hp))))
+             | inr ne_v ↦
+                 grind (eq_inc, inv.5 v vl xs hxs c (grind (eq_ni, ne_v, hc, at_set_other)))
+             ]),
+           grind (eq_inc, inv.6),
+           (λ v hv. grind (eq_q, inv.7 v (grind only (hv, eq_inc)))),
+           (λ i i_lt x hx. grind (eq_inc, inv.8 i (grind only (i_lt, eq_q)) x (grind only (hx, eq_q)))),
+           (λ v hv. inv.9 v (grind only (hv, eq_inc))),
+           (λ v vl ne hv. inv.10 v vl ne (grind only (hv, eq_inc))),
+           (λ x x_lt ne live_p. grind (eq_inc, inv.11 x x_lt ne (live_p.0, live_p.1, grind (eq_inc, live_p.2)))),
+           (λ x x_lt x_vl x_vis xf has_w.
+             let res = inv.12 x x_lt x_vl x_vis (grind only (xf, eq_inc))
+               (has_w.0, has_w.1, subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+             (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip))),
+           tail_sub,
+           (λ x x_lt x_vl x_vis xf he not_tail.
+             let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+             elim xc [
+               inl eq_x ↦
+                 let blk = way.advance_all_in_marked-ready.ensures.no_blocker wr.if-ready.is in
+                 let blk_edge : HasEdge known.args.n known.args.vis_edges.now blk.0 x =
+                   subst (HasEdge known.args.n known.args.vis_edges.now blk.0) (sym eq_x)
+                     (grind (known.build_in_adj-in_adj.ensures.equiv blk.0 cur_v v_lt way.element-value-6.value in_v_eq,
+                       way.deref-then-visible-2.ensures.value, blk.1)) in
+                 (blk.0, blk_edge, λ ip.
+                   let ip_old : InPrefix known.loop-v.queue (known.loop-qi.qi + 1) blk.0 =
+                     subst (λ q. InPrefix q (known.loop-qi.qi + 1) blk.0) eq_q ip in
+                   let blk_t = (inv.8 ip_old.0 (omega (ip_old.1, inv.2)) blk.0 ip_old.2).1 in
+                   blk.2 (grind (way.deref-then-visible-3.ensures.value, blk_t)))
+             | inr ne_x ↦
+                 let not_iter : has x known.loop-v.v-iterator ≡ false =
+                   grind (known.next.ensures.value, known.in-Some.is, ne_x, not_tail) in
+                 let res = inv.14 x x_lt x_vl x_vis (grind only (xf, eq_inc)) he not_iter in
+                 (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q (known.loop-qi.qi + 1) res.0) eq_q ip))
+             ]))
+      ]
+  | inr way ↦
+      let eq_inc = way.included-is in
+      let eq_q = way.queue-is in
+      let eq_ni = way.next_in-is in
+      (grind (eq_inc, inv.0),
+       grind (eq_inc, eq_q, inv.1),
+       grind (eq_q, inv.2),
+       grind (eq_q, inv.3),
+       grind (eq_ni, inv.4),
+       (λ v vl xs hxs c hc. grind (eq_inc, inv.5 v vl xs hxs c (grind only (hc, eq_ni)))),
+       grind (eq_inc, inv.6),
+       (λ v hv. grind (eq_q, inv.7 v (grind only (hv, eq_inc)))),
+       (λ i i_lt x hx. grind (eq_inc, inv.8 i (grind only (i_lt, eq_q)) x (grind only (hx, eq_q)))),
+       (λ v hv. inv.9 v (grind only (hv, eq_inc))),
+       (λ v vl ne hv. inv.10 v vl ne (grind only (hv, eq_inc))),
+       (λ x x_lt ne live_p. grind (eq_inc, inv.11 x x_lt ne (live_p.0, live_p.1, grind (eq_inc, live_p.2)))),
+       (λ x x_lt x_vl x_vis xf has_w.
+         let res = inv.12 x x_lt x_vl x_vis (grind only (xf, eq_inc))
+           (has_w.0, has_w.1, subst (λ q. InPrefix q known.loop-qi.qi has_w.0) eq_q has_w.2) in
+         (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q known.loop-qi.qi res.0) eq_q ip))),
+       tail_sub,
+       (λ x x_lt x_vl x_vis xf he not_tail.
+         let xc : (x ≡ cur_v) ⊎ (x ≢ cur_v) = omega in
+         elim xc [
+           inl eq ↦
+             elim way.not-then-not-deref.branch [
+               inl w1 ↦ absurd (grind (eq_inc, eq, known.deref-2.ensures.value, known.element-value-4.is, w1.if-not-deref.is, xf))
+             | inr (inl w2) ↦ absurd (grind (eq, x_vl, w2.len-then-not-deref.ensures.value, w2.if-v-len.is))
+             | inr (inr w3) ↦ absurd (grind (eq, x_vis, w3.element-visible-2.is, w3.if-visible.is))
+             ]
+         | inr ne ↦
+             let not_iter : has x known.loop-v.v-iterator ≡ false =
+               grind (known.next.ensures.value, known.in-Some.is, ne, not_tail) in
+             let res = inv.14 x x_lt x_vl x_vis (grind only (xf, eq_inc)) he not_iter in
+             (res.0, res.1, λ ip. res.2 (subst (λ q. InPrefix q (known.loop-qi.qi + 1) res.0) eq_q ip))
+         ]))
+  ]
+
+pub collect_exclusive_subtree-loop-qi-smaller {𝓁} : collect_exclusive_subtree-loop-qi-smaller-goal {𝓁}
+collect_exclusive_subtree-loop-qi-smaller known =
+  omega (known.loop-qi-test.is, known.len-2.ensures.value, known.loop-qi.invariant.1, known.loop-qi.invariant.0,
+    count_true_le_len known.loop-qi.included, known.qi.is)
+
+pub collect_exclusive_subtree-returns-clause-excludes_outside_parent {𝓁}
+    : collect_exclusive_subtree-returns-clause-excludes_outside_parent-goal {𝓁}
+collect_exclusive_subtree-returns-clause-excludes_outside_parent known u p u_lt ne edge p_out =
+  let inv = known.loop-qi.invariant in
   let p_lt : p < known.args.n = (has_edge_bounds known.args.n known.args.vis_edges.now p u edge).0 in
-  let got_p = has_some known.borrow-exclusive_step.new p (omega (p_lt, known.exclusive_step.ensures.len)) in
-  let p_false : get_elem? known.borrow-exclusive_step.new p ≡ Some false =
+  let got_p = has_some known.loop-qi.included p (omega (p_lt, inv.0)) in
+  let p_false : get_elem? known.loop-qi.included p ≡ Some false =
     let split : (got_p.0 ≡ true) ⊎ (got_p.0 ≡ false) = grind in
     elim split [
       inl pt ↦
         let p_in = known.collect_included_nodes.ensures.inc_to_mem p p_lt
-          (grind (known.deref.ensures.value, got_p.1, pt)) in
+          (grind (known.deref-3.ensures.value, got_p.1, pt)) in
         absurd (grind_qf only (p_out, p_in))
     | inr pf ↦ grind (got_p.1, pf)
     ] in
-  let back_f : (v : ℕ) → get_elem? known.borrow-exclusive_step.new v ≡ Some false → get_elem? known.loop-step.included v ≡ Some false =
-    λ v hf.
-      let v_lt : v < known.args.n =
-        omega (at_bound known.borrow-exclusive_step.new v hf, known.exclusive_step.ensures.len) in
-      let got = has_some known.loop-step.included v (omega (v_lt, known.loop-step.invariant.1)) in
-      let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
-      elim split [
-        inl ht ↦ absurd (grind (known.exclusive_step.ensures.monotone v (grind (got.1, ht)), hf))
-      | inr ok ↦ grind (got.1, ok)
-      ] in
-  let u_old_f : get_elem? known.loop-step.included u ≡ Some false =
-    known.loop-step.invariant.7 u u_lt ne (p, edge, back_f p p_false) in
-  let u_new_f : get_elem? known.borrow-exclusive_step.new u ≡ Some false =
-    known.exclusive_step.ensures.preserves_outside_merge u u_lt u_old_f (p, edge, p_false) in
+  let u_false : get_elem? known.loop-qi.included u ≡ Some false = inv.10 u u_lt ne (p, edge, p_false) in
   let split_u : (has u known.collect_included_nodes.result ≡ true) ⊎ (has u known.collect_included_nodes.result ≡ false) = grind in
   elim split_u [
     inl ut ↦
       let u_t = (known.collect_included_nodes.ensures.mem_to_inc u ut).1 in
-      absurd (grind (known.deref.ensures.value, u_new_f, u_t))
+      absurd (grind (known.deref-3.ensures.value, u_false, u_t))
   | inr uf ↦ uf
   ]
 
-pub collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive {𝓁}
-    : collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive-goal {𝓁}
-collect_exclusive_subtree-returns-then-not-exclusive_step-clause-complete_exclusive known _ _ u u_lt u_vl u_vis hp all_p =
-  let all_inc : all_parents_marked known.args.n known.args.vis_edges.now known.borrow-exclusive_step.new u ≡ true =
-    parents_marked_implies_all known.args.n known.args.vis_edges.now known.borrow-exclusive_step.new u
-      (λ p pe. grind (known.deref.ensures.value, (known.collect_included_nodes.ensures.mem_to_inc p (all_p p pe)).1)) in
-  let u_inc : get_elem? known.borrow-exclusive_step.new u ≡ Some true =
-    known.exclusive_step.ensures.fixed known.if-not-exclusive_step.is u u_lt u_vl u_vis hp all_inc in
-  known.collect_included_nodes.ensures.inc_to_mem u u_lt (grind (known.deref.ensures.value, u_inc))
-
-pub collect_exclusive_subtree-returns-clause-excludes_outside_parent {𝓁}
-    : collect_exclusive_subtree-returns-clause-excludes_outside_parent-goal {𝓁}
-collect_exclusive_subtree-returns-clause-excludes_outside_parent known _ _ _ _ _ _ =
-  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.3, known.loop-step.invariant.1,
-    count_true_le_len known.loop-step.included))
-
 pub collect_exclusive_subtree-returns-clause-complete_exclusive {𝓁}
     : collect_exclusive_subtree-returns-clause-complete_exclusive-goal {𝓁}
-collect_exclusive_subtree-returns-clause-complete_exclusive known _ _ _ _ _ _ _ _ =
-  absurd (omega (known.loop-step-test.is, known.loop-step.invariant.3, known.loop-step.invariant.1,
-    count_true_le_len known.loop-step.included))
+collect_exclusive_subtree-returns-clause-complete_exclusive known _ _ u u_lt u_vl u_vis hp all_p =
+  let inv = known.loop-qi.invariant in
+  let got = has_some known.loop-qi.included u (omega (u_lt, inv.0)) in
+  let split : (got.0 ≡ true) ⊎ (got.0 ≡ false) = grind in
+  elim split [
+    inl ht ↦ known.collect_included_nodes.ensures.inc_to_mem u u_lt (grind (known.deref-3.ensures.value, got.1, ht))
+  | inr hf ↦
+      let wit = has_any_parent_witness known.args.n known.args.vis_edges.now u hp in
+      let wt : get_elem? known.loop-qi.included wit.0 ≡ Some true =
+        grind (known.deref-3.ensures.value, (known.collect_included_nodes.ensures.mem_to_inc wit.0 (all_p wit.0 wit.1)).1) in
+      let w_idx = has_index wit.0 known.loop-qi.queue (inv.6 wit.0 wt).2 in
+      let w_ip : InPrefix known.loop-qi.queue known.loop-qi.qi wit.0 =
+        (w_idx.0, omega (w_idx.1, known.loop-qi-test.is, known.len-2.ensures.value), w_idx.2) in
+      let blk = inv.11 u u_lt u_vl u_vis (grind (got.1, hf)) (wit.0, wit.1, w_ip) in
+      let bt : get_elem? known.loop-qi.included blk.0 ≡ Some true =
+        grind (known.deref-3.ensures.value, (known.collect_included_nodes.ensures.mem_to_inc blk.0 (all_p blk.0 blk.1)).1) in
+      let b_idx = has_index blk.0 known.loop-qi.queue (inv.6 blk.0 bt).2 in
+      absurd (blk.2 (b_idx.0, omega (b_idx.1, known.loop-qi-test.is, known.len-2.ensures.value), b_idx.2))
+  ]

@@ -1,13 +1,14 @@
 -- Formal graph, DAG-preservation, and Tree Chat issue #2262 / #2263 / expand proofs.
 from Prim.Native.Nat use suc, zero
 from Rattle.graph.specs use
-    Acyclic, EdgeClosed, HasEdge, NonEmptyPath, Path, all_parents_marked, count_true, expand_edited_from, has,
-    has_any_parent, has_edge, here, is_false_at, is_true_at, is_visible_at, more, one, step, surviving_raw,
-    surviving_vis, vis_parent_of
+    Acyclic, EdgeClosed, HasEdge, InPrefix, NonEmptyPath, Path, TopoRanks, all_parents_marked, count_true,
+    expand_edited_from, has, has_any_parent, has_edge, here, is_false_at, is_true_at, is_visible_at, more, one, step,
+    surviving_raw, surviving_vis, vis_parent_of
 from Rattle.graph.types use Edge
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌,
     ◌≤◌, ◌⊎◌, ◌||◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
 from native.List use get_elem?, set
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -281,3 +282,65 @@ expand_no_self_ref target (Some r) node = grind
 pub expand_remaps_sibling_to_root : (target r node : ℕ) → r ≢ node
     → expand_edited_from (Some target) target (Some r) node ≡ Some r
 expand_remaps_sibling_to_root target r node ne = grind
+
+pub has_index : (x : ℕ) (xs : List ℕ) → has x xs ≡ true → (i : ℕ) × (i < length xs) × (get_elem? xs i ≡ Some x)
+has_index _ [] h = absurd (grind_qf only (h))
+has_index x (y ∷ rest) h =
+  let cases : (y ≡ x) ⊎ (y ≢ x) = omega in
+  elim cases [
+    inl eq ↦ (0, omega, grind only (eq))
+  | inr ne ↦
+      let rec = has_index x rest (grind only (h, ne)) in
+      (suc rec.0, omega rec.1, grind only (rec.2))
+  ]
+
+pub get_elem_has : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → has x xs ≡ true
+get_elem_has [] _ _ h = absurd (grind_qf only (h))
+get_elem_has (y ∷ rest) zero x h = grind only (h)
+get_elem_has (y ∷ rest) (suc i) x h =
+  let ih = get_elem_has rest i x h in
+  grind only (ih)
+
+pub has_edge_has_any_parent : (n : ℕ) (edges : List Edge) (p u : ℕ)
+    → HasEdge n edges p u → has_any_parent n edges u ≡ true
+has_edge_has_any_parent _ [] _ _ h = absurd (grind_qf only (h))
+has_edge_has_any_parent n (e ∷ rest) p u h =
+  let hit : (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to u) ≡ true
+            ⊎ (ltb e.from n && ltb e.to n && eqb e.from p && eqb e.to u) ≡ false = grind in
+  elim hit [
+    inl ok ↦ grind only (ok)
+  | inr nope ↦ grind (has_edge_has_any_parent n rest p u (grind only (h, nope)))
+  ]
+
+pub in_prefix_append : (q : List ℕ) (limit x y : ℕ) → limit ≤ length q
+    → InPrefix q limit x → InPrefix (q ++ [ y ]) limit x
+in_prefix_append q limit x y le ip =
+  (ip.0, ip.1, grind (at_front q [ y ] ip.0 (omega (ip.1, le)), ip.2))
+
+pub in_prefix_append_rev : (q : List ℕ) (limit x y : ℕ) → limit ≤ length q
+    → InPrefix (q ++ [ y ]) limit x → InPrefix q limit x
+in_prefix_append_rev q limit x y le ip =
+  (ip.0, ip.1, grind (at_front q [ y ] ip.0 (omega (ip.1, le)), ip.2))
+
+pub at_append_last : (xs : List ℕ) (y : ℕ) → get_elem? (xs ++ [ y ]) (length xs) ≡ Some y
+at_append_last [] _ = refl
+at_append_last (_ ∷ xs) y = at_append_last xs y
+
+pub topo_ranks_path : (n : ℕ) (edges : List Edge) (ranks : List ℕ)
+    → length ranks ≡ n → TopoRanks n edges ranks
+    → (a b : ℕ) → NonEmptyPath n edges a b
+    → (ra rb : ℕ) → get_elem? ranks a ≡ Some ra → get_elem? ranks b ≡ Some rb → ra < rb
+topo_ranks_path n edges ranks _ tr a b (one _ _ _ _ _ e) ra rb ha hb = tr a b e ra rb ha hb
+topo_ranks_path n edges ranks rlen tr a b (more _ _ _ m _ prev e) ra rb ha hb =
+  let m_lt : m < n = (has_edge_bounds n edges m b e).0 in
+  let rm = has_some ranks m (omega (m_lt, rlen)) in
+  let lt1 = topo_ranks_path n edges ranks rlen tr a m prev ra rm.0 ha rm.1 in
+  let lt2 = tr m b e rm.0 rb rm.1 hb in
+  omega (lt1, lt2)
+
+pub topo_ranks_acyclic : (n : ℕ) (edges : List Edge) (ranks : List ℕ)
+    → length ranks ≡ n → TopoRanks n edges ranks → Acyclic n edges
+topo_ranks_acyclic n edges ranks rlen tr u cyc =
+  let u_lt : u < n = path_source_lt (non_empty_to_path cyc) in
+  let ru = has_some ranks u (omega (u_lt, rlen)) in
+  omega (topo_ranks_path n edges ranks rlen tr u u cyc ru.0 ru.0 ru.1 ru.1)
