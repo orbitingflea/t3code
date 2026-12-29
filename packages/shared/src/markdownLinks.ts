@@ -9,6 +9,7 @@ import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
   isNetworkPath,
+  isPosixAbsolutePath,
   isWindowsAbsolutePath,
   isWindowsDrivePath,
   stripSlashPrefixedWindowsDrive,
@@ -501,8 +502,22 @@ export function shouldRenderMarkdownImageAsFileLink(
   return source._tag === "WorkspaceFile" && mediaKind === null;
 }
 
-export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
-  const destination = parseMarkdownFileLink(href);
+export function knownPosixFileRoots(
+  ...roots: ReadonlyArray<string | null | undefined>
+): ReadonlyArray<string> | undefined {
+  const known = roots.filter(
+    (root): root is string =>
+      root !== undefined && root !== null && isPosixAbsolutePath(root) && !/^\/+$/.test(root),
+  );
+  return known.length > 0 ? known : undefined;
+}
+
+export function isMarkdownFileLinkLabel(
+  label: string,
+  href: string,
+  knownPosixRoots?: ReadonlyArray<string>,
+): boolean {
+  const destination = parseMarkdownFileLink(href, knownPosixRoots);
   if (!destination) return false;
   const normalize = (path: string) =>
     path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -574,18 +589,29 @@ export function isRelativeFilePath(path: string): boolean {
   );
 }
 
-function looksLikePosixFilesystemPath(path: string, hasLinePosition = false): boolean {
+function looksLikePosixFilesystemPath(
+  path: string,
+  hasLinePosition = false,
+  knownPosixRoots?: ReadonlyArray<string>,
+): boolean {
   if (!path.startsWith("/")) return false;
   if (POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
+  if (knownPosixRoots?.some((root) => workspaceRelativeFilePath(path, root) !== null)) return true;
   if (POSITION_SUFFIX_PATTERN.test(path)) return true;
   const basename = path.slice(path.lastIndexOf("/") + 1);
   if (hasLinePosition && basename.length > 0) return true;
   return EXTENSIONLESS_FILE_NAMES.has(basename) || hasExtensionOrIsDotfile(basename.trimEnd());
 }
 
-function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition = false): boolean {
+function looksLikeFilePath(
+  path: string,
+  authoredPath: string,
+  hasLinePosition = false,
+  knownPosixRoots?: ReadonlyArray<string>,
+): boolean {
   if (isWindowsAbsolutePath(path) || RELATIVE_PATH_PREFIX_PATTERN.test(path)) return true;
-  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath, hasLinePosition);
+  if (path.startsWith("/"))
+    return looksLikePosixFilesystemPath(authoredPath, hasLinePosition, knownPosixRoots);
   if (EXTENSIONLESS_FILE_NAMES.has(path) || DOTFILE_NAME_PATTERN.test(path)) return true;
   return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
 }
@@ -627,7 +653,10 @@ export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | n
 const STRAY_INVISIBLE_ABSOLUTE_PATH_PREFIX =
   /^[\u200B-\u200D\u2060\uFEFF]+(?=\/(?![\\/])|[A-Za-z]:[\\/])/;
 
-export function parseMarkdownFileLink(href: string): FilePathPosition | null {
+export function parseMarkdownFileLink(
+  href: string,
+  knownPosixRoots?: ReadonlyArray<string>,
+): FilePathPosition | null {
   const normalized = normalizeMarkdownLinkDestination(href);
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
     return null;
@@ -649,18 +678,26 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
   const hash = safeDecodeURIComponent(trimAscii(source.hash));
   if (path.length === 0 || hasExternalScheme(path)) return null;
 
-  const position = parseFilePathLink(path, hash, fileUrl !== null);
+  const position = parseFilePathLink(path, hash, fileUrl !== null, knownPosixRoots);
   // `src\a.ts` is Windows-relative. A link that already parses keeps its spelling, since POSIX
   // names may contain `\`; a rooted `\\host` or `\foo` would change root if rewritten.
   if (position || /^[\\/]/.test(path) || isWindowsAbsolutePath(path)) return position;
   if (ESCAPED_CURRENCY_PATTERN.test(path)) return null;
-  return path.includes("\\") ? parseFilePathLink(path.replaceAll("\\", "/"), hash) : null;
+  return path.includes("\\")
+    ? parseFilePathLink(path.replaceAll("\\", "/"), hash, false, knownPosixRoots)
+    : null;
 }
 
-function parseFilePathLink(path: string, hash: string, isFileUrl = false): FilePathPosition | null {
+function parseFilePathLink(
+  path: string,
+  hash: string,
+  isFileUrl = false,
+  knownPosixRoots?: ReadonlyArray<string>,
+): FilePathPosition | null {
   const position = splitFilePathPosition(path, hash);
   return !ELIDED_PATH_SEGMENT_PATTERN.test(position.path) &&
-    (isFileUrl || looksLikeFilePath(position.path, path, position.line !== undefined))
+    (isFileUrl ||
+      looksLikeFilePath(position.path, path, position.line !== undefined, knownPosixRoots))
     ? position
     : null;
 }
@@ -1321,7 +1358,8 @@ export function resolveMarkdownFileLink(
   baseDir: string | undefined = cwd,
   homeDirectory?: string,
 ): { sourcePath: string; targetPath: string; position: FilePathPosition } | null {
-  const source = href ? parseMarkdownFileLink(href) : null;
+  if (!href) return null;
+  const source = parseMarkdownFileLink(href, knownPosixFileRoots(cwd, baseDir, homeDirectory));
   if (!source) return null;
 
   const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir, homeDirectory);

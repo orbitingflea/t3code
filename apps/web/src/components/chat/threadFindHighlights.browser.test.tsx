@@ -6,6 +6,7 @@ import {
   collectFindRuns,
   collectThreadFindRanges,
   findRunRange,
+  splitHighlightRange,
   useThreadFindHighlights,
 } from "./threadFindHighlights";
 import { readThreadFindPosition } from "./threadFindPosition";
@@ -241,4 +242,17 @@ it("anchors hidden matches to their enclosing rendered box in readThreadFindPosi
   } finally {
     wrapper.remove();
   }
+});
+
+it("excludes skipped file-link prefixes from painted cross-chip highlight ranges", () => {
+  using page = mountTimeline(
+    `<div data-timeline-row-id="row">
+       <div data-thread-find-text>See <a href="/repo/notes/glossary.md"><span data-file-link-prefix>notes/</span><span>glossary.md</span></a> now</div>
+     </div>`,
+  );
+  const matches = collectThreadFindRanges(page.container, "See glossary.md");
+  expect(matches).toHaveLength(1);
+  const parts = splitHighlightRange(matches[0]!.range);
+  expect(parts.text.map((part) => part.toString())).toEqual(["See ", "glossary.md"]);
+  expect(parts.math).toEqual([]);
 });

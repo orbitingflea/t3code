@@ -241,10 +241,10 @@ export function createAssistantTextSelector(
 }
 
 /** Offsets use normalized UTF-16 units. Saved offsets may drift, so they cannot break context ties. */
-export function findAssistantCitationText(
+export function findAssistantCitationTextMatch(
   text: string,
   selector: AssistantTextSelector,
-): { start: number; end: number } | null {
+): { start: number; end: number; matchedContext: boolean } | null {
   const normalized = normalizeWhitespace(text);
   const quote = normalizeWhitespace(selector.text);
   if (quote.trim().length === 0) return null;
@@ -272,5 +272,15 @@ export function findAssistantCitationText(
     match = { start, end };
   }
 
-  return match ?? (quoteCount === 1 ? onlyQuote : null);
+  if (match !== null) return { ...match, matchedContext: true };
+  return quoteCount === 1 && onlyQuote !== null ? { ...onlyQuote, matchedContext: false } : null;
+}
+
+/** Offsets use normalized UTF-16 units. Saved offsets may drift, so they cannot break context ties. */
+export function findAssistantCitationText(
+  text: string,
+  selector: AssistantTextSelector,
+): { start: number; end: number } | null {
+  const found = findAssistantCitationTextMatch(text, selector);
+  return found === null ? null : { start: found.start, end: found.end };
 }

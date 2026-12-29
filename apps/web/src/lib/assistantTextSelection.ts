@@ -10,7 +10,7 @@ export {
 } from "@t3tools/shared/assistantCitations";
 import {
   createAssistantTextSelector,
-  findAssistantCitationText,
+  findAssistantCitationTextMatch,
   splitsSurrogatePair,
   type AssistantTextSelector,
 } from "@t3tools/shared/assistantCitations";
@@ -89,7 +89,10 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement) {
+function readAssistantText(
+  root: HTMLElement,
+  options?: { readonly excludeFileLinkPrefix?: boolean },
+) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
   let length = 0;
@@ -115,6 +118,7 @@ function readAssistantText(root: HTMLElement) {
     if (node.nodeType !== 1) return;
     const element = node as Element;
     if (element.matches(EXCLUDED_SELECTOR)) return;
+    if (options?.excludeFileLinkPrefix && element.matches("[data-file-link-prefix]")) return;
     const block = element.matches(BLOCK_SELECTOR);
     if (block || element.tagName === "BR") separator = true;
     if (element.matches("[data-markdown-math]")) {
@@ -251,8 +255,17 @@ export function resolveAssistantCitationRange(
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
-  const stream = readAssistantText(root);
-  const match = findAssistantCitationText(stream.text, selector);
+  let stream = readAssistantText(root);
+  let match = findAssistantCitationTextMatch(stream.text, selector);
+
+  if ((!match || !match.matchedContext) && root.querySelector("[data-file-link-prefix]") !== null) {
+    const plainStream = readAssistantText(root, { excludeFileLinkPrefix: true });
+    const plainMatch = findAssistantCitationTextMatch(plainStream.text, selector);
+    if (plainMatch && (plainMatch.matchedContext || !match)) {
+      stream = plainStream;
+      match = plainMatch;
+    }
+  }
   if (match === null) return null;
 
   const start = rawTextOffset(stream.text, match.start);
