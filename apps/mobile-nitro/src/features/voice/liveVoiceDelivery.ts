@@ -63,9 +63,10 @@ const threadOpeningAtom = Atom.family((key: string) => {
   });
 });
 
-function threadOpened(target: LiveVoiceTarget): Promise<void> {
+function threadOpened(target: LiveVoiceTarget, signal: AbortSignal): Promise<void> {
   let stop = () => {};
   return new Promise<void>((resolve) => {
+    signal.addEventListener("abort", () => resolve(), { once: true });
     stop = appAtomRegistry.subscribe(
       threadOpeningAtom(scopedThreadKey(target)),
       (opening) => {
@@ -84,10 +85,14 @@ function readThread(target: LiveVoiceTarget) {
   return thread;
 }
 
-async function uploadRecording(target: LiveVoiceTarget, wav: Uint8Array<ArrayBuffer>) {
+async function uploadRecording(
+  target: LiveVoiceTarget,
+  wav: Uint8Array<ArrayBuffer>,
+  signal: AbortSignal,
+) {
   const recording = await saveRecording(wav);
   try {
-    const uploaded = await uploadAttachmentsForSend(target.environmentId, [recording]);
+    const uploaded = await uploadAttachmentsForSend(target.environmentId, [recording], signal);
     if (uploaded._tag === "Failed") throw new Error(uploaded.message);
     return uploaded.references;
   } finally {
@@ -99,23 +104,25 @@ type VoiceTurn = Parameters<LiveVoiceSessionDeps<ComposerVoiceTarget>["dispatchV
 
 /** Sends one spoken message with the composer's picks; the first one in a new chat creates it. */
 export async function sendVoiceTurn(turn: VoiceTurn): Promise<void> {
-  const { target, messageId, wav, ...content } = turn;
+  const { target, messageId, wav, signal, ...content } = turn;
   if (target.startThread && wav !== null && !newChatStarted(target)) {
     const recording = await saveRecording(wav);
     // A typed first message may be creating the thread right now.
     await newChatSent(target.threadId);
     let failure: string | null = null;
-    if (!newChatStarted(target)) {
+    if (!signal.aborted && !newChatStarted(target)) {
       const { context } = liveVoiceTurnContent({ hasAudio: true, ...content });
       failure = await target.startThread(recording, context, messageId);
       if (failure === null) return;
     }
     discardAttachmentFiles([recording]);
     if (failure !== null) throw new Error(failure);
+    signal.throwIfAborted();
   }
   const release = appAtomRegistry.mount(environmentThreadDetails.threadAtom(target));
   try {
-    await threadOpened(target);
+    await threadOpened(target, signal);
+    signal.throwIfAborted();
     await sendToThread(turn);
   } finally {
     release();
@@ -123,31 +130,38 @@ export async function sendVoiceTurn(turn: VoiceTurn): Promise<void> {
 }
 
 /** A running turn hears the message at once. */
-async function sendToThread({ target, messageId, wav, ...content }: VoiceTurn): Promise<void> {
+async function sendToThread(turn: VoiceTurn): Promise<void> {
+  const { target, messageId, wav, signal, ...content } = turn;
   readThread(target);
-  const attachments = wav === null ? [] : await uploadRecording(target, wav);
+  const attachments = wav === null ? [] : await uploadRecording(target, wav, signal);
+  signal.throwIfAborted();
   const { runs, thread } = readThread(target).projection;
   const settings = appAtomRegistry.get(composerSettingsAtom(target));
   const pick = settings.modelSelection;
-  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-    environmentId: target.environmentId,
-    input: {
-      threadId: target.threadId,
-      message: {
-        messageId,
-        role: "user",
-        attachments,
-        ...liveVoiceTurnContent({ hasAudio: wav !== null, ...content }),
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.startTurn,
+    {
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        message: {
+          messageId,
+          role: "user",
+          attachments,
+          ...liveVoiceTurnContent({ hasAudio: wav !== null, ...content }),
+        },
+        ...(pick && !modelSelectionsEqual(pick, thread.modelSelection)
+          ? { modelSelection: pick }
+          : {}),
+        runtimeMode: settings.runtimeMode ?? thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        dispatchMode: runs.some((run) => run.completedAt === null) ? "steer" : "auto",
+        waitForSession: true,
       },
-      ...(pick && !modelSelectionsEqual(pick, thread.modelSelection)
-        ? { modelSelection: pick }
-        : {}),
-      runtimeMode: settings.runtimeMode ?? thread.runtimeMode,
-      interactionMode: thread.interactionMode,
-      dispatchMode: runs.some((run) => run.completedAt === null) ? "steer" : "auto",
-      waitForSession: true,
     },
-  });
+    { signal },
+  );
   if (result._tag === "Failure") throw Cause.squash(result.cause);
   if (pick) releaseSavedModelPick(target, pick);
 }

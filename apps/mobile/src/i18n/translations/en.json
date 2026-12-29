@@ -3826,6 +3826,7 @@
   "d3136d981487784d": "Your DNS or firewall may be blocking T3 Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
   "23b31ad724242aba": "Microphone processing failed.",
+  "3182dbc2c72aced2": "Live voice message was not confirmed in time.",
   "b9c4a61c74fe8aee": "Could not start live voice.",
   "c9ec30b5bfb61340": "Could not save draft voice recording.",
   "c73c0e4912474bf2": "Could not send live voice message.",

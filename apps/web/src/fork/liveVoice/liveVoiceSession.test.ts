@@ -537,13 +537,19 @@ describe("LiveVoiceSessionController", () => {
       await h.controller.retarget(a);
       expect(phase()).toBe("sending");
 
-      // The second recording waits behind the first and must not be sent once its time is up.
+      // A recording that waits behind a stalled one still settles within its own 90 seconds.
+      await vi.advanceTimersByTimeAsync(10_000);
       h.emitSpeech(20, 0.9);
       h.controller.toggleMute();
+      await vi.advanceTimersByTimeAsync(0);
       h.controller.toggleMute();
-      await vi.advanceTimersByTimeAsync(90_000);
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+      expect(h.drafted).toHaveLength(1);
+      expect(phase()).toBe("sending");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(signals[1]!.aborted).toBe(true);
       expect(h.drafted.map(({ target }) => target.threadId)).toEqual([a.threadId, a.threadId]);
-      expect(signals.map((signal) => signal.aborted)).toEqual([true]);
       expect(h.controller.getSnapshot()).toMatchObject({ phase: "listening", pendingSends: 0 });
       expect(h.controller.getSnapshot().error).toContain("draft attachment");
       await h.controller.hangUp();
@@ -1018,9 +1024,14 @@ describe("LiveVoiceSessionController", () => {
       model: "gpt-5.3-codex",
     };
     const store = useComposerDraftStore.getState();
-    store.setLogicalProjectDraftThreadId("logical-creating", { environmentId, projectId }, draftId, {
-      threadId,
-    });
+    store.setLogicalProjectDraftThreadId(
+      "logical-creating",
+      { environmentId, projectId },
+      draftId,
+      {
+        threadId,
+      },
+    );
     const target = createLiveVoiceTarget({
       environmentId,
       threadId,
@@ -1040,9 +1051,7 @@ describe("LiveVoiceSessionController", () => {
       openDraftRoute: () => {},
     })!;
     const shellAtom = Atom.make<EnvironmentThreadShell | null>(null);
-    using _shell = vi
-      .spyOn(environmentThreadShells, "threadShellAtom")
-      .mockReturnValue(shellAtom);
+    using _shell = vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom);
     const createsThread: boolean[] = [];
     using _start = vi.spyOn(startComposerTurn, "run").mockImplementation((_registry, payload) => {
       createsThread.push(payload.input.bootstrap?.createThread !== undefined);

@@ -3829,6 +3829,7 @@
   "d3136d981487784d": "Din DNS eller brandvägg kanske blockerar T3 Connect. Prova ett annat nätverk, till exempel ett annat wifi eller mobildata.",
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
   "23b31ad724242aba": "Mikrofonbearbetningen misslyckades.",
+  "3182dbc2c72aced2": "Liveröstmeddelandet bekräftades inte i tid.",
   "b9c4a61c74fe8aee": "Det gick inte att starta liveröst.",
   "c9ec30b5bfb61340": "Det gick inte att spara röstinspelningen i utkastet.",
   "c73c0e4912474bf2": "Det gick inte att skicka liveröstmeddelandet.",

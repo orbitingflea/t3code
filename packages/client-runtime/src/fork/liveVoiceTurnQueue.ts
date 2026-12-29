@@ -4,11 +4,18 @@ import type {
   LiveVoiceReplyMode,
 } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { type M, msg } from "gt-i18n";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/index.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import type { LiveVoiceTarget } from "./liveVoiceTargetTracker.ts";
+
+/** From the moment a turn is queued. Longer than a message dispatch may take on its own. */
+const SEND_TIMEOUT_MS = 90_000;
+const nowMs = () => Effect.runSync(Clock.currentTimeMillis);
 
 export interface LiveVoiceTurnQueueDeps<Target> {
   readonly randomUUID: () => string;
@@ -21,6 +28,8 @@ export interface LiveVoiceTurnQueueDeps<Target> {
     readonly chunkRole?: LiveVoiceChunkRole | undefined;
     readonly utteranceId?: string | undefined;
     readonly precedingMessageIds?: ReadonlyArray<MessageId> | undefined;
+    /** Aborts once the turn's time is up. Its recording becomes a draft, so it must not be sent. */
+    readonly signal: AbortSignal;
   }) => Promise<void>;
   readonly attachUtteranceToDraft: (
     target: Target,
@@ -32,7 +41,7 @@ export interface LiveVoiceTurnQueueDeps<Target> {
 interface TurnQueueHost<Target> {
   readonly translate: M;
   readonly onReportError: (target: Target, message: string) => void;
-  readonly onPendingChange: (queued: boolean) => void;
+  readonly onPendingChange: () => void;
 }
 
 export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
@@ -65,8 +74,7 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
   ): void {
     const wav = pcm === null ? null : encodeSpeechWav(pcm);
     const selectedText = this.deps.readSelectedText(target.ownerKey, target);
-    this.pendingSends += 1;
-    this.host.onPendingChange(true);
+    const deadline = nowMs() + SEND_TIMEOUT_MS;
 
     const clip =
       chunkRole === "preliminary" && utteranceId && wav ? { id: utteranceId, wav } : null;
@@ -86,16 +94,26 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
         }
         const messageId = MessageId.make(this.deps.randomUUID());
         try {
-          await this.deps.dispatchVoiceTurn({
-            target,
-            messageId,
-            wav,
-            selectedText,
-            replyMode,
-            ...(chunkRole === undefined ? {} : { chunkRole }),
-            ...(utteranceId === undefined ? {} : { utteranceId }),
-            ...(preceding === undefined ? {} : { precedingMessageIds: preceding }),
-          });
+          const sent = await Effect.runPromise(
+            Effect.promise((signal) =>
+              this.deps.dispatchVoiceTurn({
+                target,
+                messageId,
+                wav,
+                selectedText,
+                replyMode,
+                ...(chunkRole === undefined ? {} : { chunkRole }),
+                ...(utteranceId === undefined ? {} : { utteranceId }),
+                ...(preceding === undefined ? {} : { precedingMessageIds: preceding }),
+                signal,
+              }),
+            ).pipe(Effect.timeoutOption(Math.max(0, deadline - nowMs()))),
+          );
+          if (Option.isNone(sent)) {
+            throw new Error(
+              this.host.translate(msg("Live voice message was not confirmed in time.")),
+            );
+          }
           if (utteranceId !== undefined && chunkRole === "preliminary") {
             this.recordSplit(utteranceId, [...(preceding ?? []), messageId]);
           }
@@ -117,9 +135,11 @@ export class LiveVoiceTurnQueue<Target extends LiveVoiceTarget> {
       .finally(() => {
         if (this.sendChains.get(queueKey) === nextChain) this.sendChains.delete(queueKey);
         this.pendingSends = Math.max(0, this.pendingSends - 1);
-        this.host.onPendingChange(false);
+        this.host.onPendingChange();
       });
     this.sendChains.set(queueKey, nextChain);
+    this.pendingSends += 1;
+    this.host.onPendingChange();
   }
 
   cancelUtterance(target: Target, utteranceId: string | null): void {

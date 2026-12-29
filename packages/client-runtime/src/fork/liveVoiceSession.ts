@@ -64,6 +64,7 @@ export interface LiveVoiceSessionSnapshot<Target extends LiveVoiceTarget = LiveV
   /** The user has hung up; what they last said is still being collected and sent. */
   readonly hangingUp: boolean;
   readonly hasBufferedSpeech: boolean;
+  /** Every thread's unfinished sends; `phase` is "sending" only for the target's own. */
   readonly pendingSends: number;
   readonly assistantPlayback: SpokenCallPlaybackStatus;
   readonly error: string | null;
@@ -194,16 +195,9 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
     this.turns = new LiveVoiceTurnQueue(deps, {
       translate: this.translate,
       onReportError: (target, message) => this.reportError(target, message),
-      onPendingChange: (queued) => {
-        if (!queued && this.fsm && this.targets.target) return this.syncActiveSnapshot(this.gen);
-        if (queued) this.spokenCall.setUserSpeaking(true);
-        const { phase } = this.snapshot;
-        this.publish({
-          ...this.snapshot,
-          pendingSends: this.turns.pendingSends,
-          phase:
-            queued && (phase === "listening" || phase === "checking_pause") ? "sending" : phase,
-        });
+      onPendingChange: () => {
+        if (this.fsm && this.targets.target) return this.syncActiveSnapshot(this.gen);
+        this.publish({ ...this.snapshot, pendingSends: this.turns.pendingSends });
       },
     });
   }
@@ -542,15 +536,14 @@ export class LiveVoiceSessionController<Target extends LiveVoiceTarget = LiveVoi
   private syncActiveSnapshot(gen: number): void {
     if (gen !== this.gen || !this.fsm || !this.targets.target) return;
     this.spokenCall.updateMicGate();
-    this.spokenCall.setUserSpeaking(
-      this.isMidUtterance() || this.turns.hasPendingFor(this.targets.target),
-    );
+    const sending = this.turns.hasPendingFor(this.targets.target);
+    this.spokenCall.setUserSpeaking(this.isMidUtterance() || sending);
     const seg = this.fsm.getSnapshot();
     const phase: LiveVoiceSessionPhase = seg.muted
       ? "muted"
       : seg.phase === "speaking" || seg.phase === "checking_pause"
         ? seg.phase
-        : this.turns.pendingSends > 0
+        : sending
           ? "sending"
           : "listening";
     this.publish({

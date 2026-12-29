@@ -4370,6 +4370,7 @@
   "81f473568aa60ee9": ["Mikrofon ", ["number"]],
   "a4f79a86f16abbaf": "Die Sprachtranskription ist nicht vorbereitet.",
   "23b31ad724242aba": "Verarbeitung des Mikrofons fehlgeschlagen.",
+  "3182dbc2c72aced2": "Live-Sprachnachricht wurde nicht rechtzeitig bestätigt.",
   "f6bc8f8c0e17ca35": "Das Mikrofon wurde getrennt.",
   "3e1df3d43cf21feb": "Die Mikrofonaufnahme wurde nicht beendet.",
   "2189dabefce2613a": "Sprachtranskription fehlgeschlagen. Prüfe das Ziel unter Einstellungen → Spracheingabe.",
