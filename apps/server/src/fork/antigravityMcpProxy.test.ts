@@ -292,6 +292,15 @@ it.effect(
           "task_status",
           "tool_call",
           "tool_search",
+          "tree_chat_consolidate",
+          "tree_chat_delete",
+          "tree_chat_edit",
+          "tree_chat_expand",
+          "tree_chat_export",
+          "tree_chat_outline",
+          "tree_chat_react",
+          "tree_chat_read",
+          "tree_chat_reply",
           "voice_speak",
         ]);
         const serializedBytes = tools.reduce(
