@@ -192,7 +192,10 @@ export function resolveNewChatSeed(seed: NewChatSeed): ResolvedNewChatSeed {
     environmentId === null ? undefined : configs.get(environmentId)?.scratchWorkspaceRoot;
   const project =
     projects.find(
-      (entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId,
+      (entry) =>
+        entry.environmentId === seed.environmentId &&
+        entry.id === seed.projectId &&
+        isPickableProjectMember(entry),
     ) ??
     newChatFallbackProject({
       environmentId,

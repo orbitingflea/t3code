@@ -176,6 +176,7 @@ import {
   restoreUnsentNewChats,
   sendNewChat,
   startNewChat,
+  switchNewChatEnvironmentWithoutProject,
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -559,6 +560,7 @@ it("resetNewChat ignores a draft that moved to another machine and respects reus
   expect(replaced?.environmentId).toBeNull();
   expect(replaced?.projectId).toBeNull();
 
+  saved.preferences = { useLastProjectForNewThreads: true, lastThreadProject: null };
   const fallbackDraft = {
     threadId: ThreadId.make("thread-reset-fallback"),
     environmentId: envA,
@@ -761,4 +763,70 @@ it("selectNewChatProject migrates shared content and empty-draft permission choi
 
   expect(drafts.readComposerDraft(`${envC}:${threadId2}`).text).toBe("Direct share");
   expect(drafts.readComposerDraft(`${envB}:${threadId2}`).text).toBe("");
+});
+
+it("switchNewChatEnvironmentWithoutProject carries shares received on an empty machine to the next switch", () => {
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const envC = EnvironmentId.make("env-c");
+  const projC = ProjectId.make("proj-c");
+  const threadId = ThreadId.make("thread-share-migrate");
+  drafts.setComposerDraftText(`${envA}:${threadId}`, "Original on A");
+  drafts.setComposerDraftText(`${envB}:${threadId}`, "Share on B");
+  saved.attachmentsByKey.set(`${envB}:${threadId}`, [photo]);
+  const draftOnB = {
+    threadId,
+    environmentId: envB,
+    contentEnvironmentId: envA,
+    projectId: null,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  appAtomRegistry.set(newChatDraftAtom, draftOnB);
+
+  switchNewChatEnvironmentWithoutProject({
+    draft: draftOnB,
+    fromEnvironmentId: envB,
+    toEnvironmentId: envC,
+  });
+
+  expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+    threadId,
+    environmentId: envC,
+    contentEnvironmentId: envA,
+    projectId: null,
+  });
+  expect(drafts.readComposerDraft(`${envB}:${threadId}`).text).toBe("");
+  expect(drafts.readComposerDraft(`${envC}:${threadId}`).text).toBe("Share on B");
+  expect(saved.attachmentsByKey.get(`${envC}:${threadId}`)).toEqual([photo]);
+
+  selectNewChatProject(envC, projC);
+
+  expect(drafts.readComposerDraft(`${envC}:${threadId}`).text).toBe("Original on A\n\nShare on B");
+  expect(saved.attachmentsByKey.get(`${envC}:${threadId}`)).toEqual([photo]);
+});
+
+it("selectNewChatProject allocates a fresh threadId when the target machine already started it", () => {
+  const envA = EnvironmentId.make("env");
+  const projA = ProjectId.make("proj-a");
+  const threadId = ThreadId.make("queued");
+  appAtomRegistry.set(queued, { text: "already sent on A" });
+  appAtomRegistry.set(newChatDraftAtom, {
+    threadId,
+    environmentId: envA,
+    projectId: null,
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  });
+
+  selectNewChatProject(envA, projA);
+
+  const next = appAtomRegistry.get(newChatDraftAtom);
+  expect(next?.environmentId).toBe(envA);
+  expect(next?.projectId).toBe(projA);
+  expect(next?.threadId).not.toBe(threadId);
 });

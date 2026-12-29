@@ -111,6 +111,9 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     return false;
   }
 
+  if (draft.environmentId === null) {
+    updateNewChat({ environmentId });
+  }
   openNewChatWithDraft();
   await applyShareToTarget(share, { environmentId, threadId: draft.threadId });
   return true;

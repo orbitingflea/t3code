@@ -121,19 +121,46 @@ export function selectNewChatProject(environmentId: EnvironmentId, projectId: Pr
     updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
     return;
   }
+  retargetNewChatDraft({
+    draft: current,
+    toEnvironmentId: environmentId,
+    toProjectId: projectId,
+    patch: { baseBranch: null, repositories: null },
+  });
+}
+
+export function switchNewChatEnvironmentWithoutProject(input: {
+  readonly draft: NewChatDraft;
+  readonly fromEnvironmentId: EnvironmentId | null;
+  readonly toEnvironmentId: EnvironmentId;
+}): void {
+  const { draft, fromEnvironmentId, toEnvironmentId } = input;
+  let contentEnvironmentId = draft.contentEnvironmentId ?? fromEnvironmentId ?? undefined;
   if (
-    current.contentEnvironmentId !== undefined ||
-    (current.environmentId !== null && current.environmentId !== environmentId)
+    fromEnvironmentId !== null &&
+    fromEnvironmentId !== contentEnvironmentId &&
+    !newChatStarted({ environmentId: fromEnvironmentId, threadId: draft.threadId }) &&
+    hasNewChatContent(fromEnvironmentId, draft.threadId)
   ) {
-    retargetNewChatDraft({
-      draft: current,
-      toEnvironmentId: environmentId,
-      toProjectId: projectId,
-      patch: { baseBranch: null, repositories: null },
-    });
-    return;
+    if (!newChatStarted({ environmentId: toEnvironmentId, threadId: draft.threadId })) {
+      moveNewChatContent(draft.threadId, fromEnvironmentId, toEnvironmentId);
+    } else if (
+      contentEnvironmentId !== undefined &&
+      !newChatStarted({ environmentId: contentEnvironmentId, threadId: draft.threadId })
+    ) {
+      moveNewChatContent(draft.threadId, fromEnvironmentId, contentEnvironmentId);
+    } else {
+      contentEnvironmentId = fromEnvironmentId;
+    }
   }
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+  updateNewChat({
+    explicitEnvironmentId: toEnvironmentId,
+    environmentId: toEnvironmentId,
+    projectId: null,
+    baseBranch: null,
+    repositories: null,
+    ...(contentEnvironmentId !== undefined ? { contentEnvironmentId } : {}),
+  });
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */
