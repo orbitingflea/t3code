@@ -11,6 +11,7 @@ import {
   setupProjectScript,
 } from "@t3tools/shared/projectScripts";
 
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -44,6 +45,8 @@ export interface ProjectSetupScriptRunnerResultStarted {
   readonly completion?: Effect.Effect<ProjectSetupScriptCompletion>;
   /** Waits until the command reaches the shell, which can follow a startup prompt; false if it never does. */
   readonly commandWritten?: Effect.Effect<boolean>;
+  /** Cancels an unwritten command wait and closes its shell without touching an already-written script. */
+  readonly cancelBeforeWrite?: Effect.Effect<void>;
 }
 
 export interface ProjectSetupScriptCompletion {
@@ -672,17 +675,30 @@ export const make = Effect.gen(function* () {
       });
     };
 
-    const commandWriter = yield* (
+    const cancelledBeforeWrite = yield* Deferred.make<void>();
+    const waitForReady =
       completionShell === "powershell" || completionShell === null
-        ? Effect.succeed("ready" as const)
-        : readiness.wait.pipe(
-            Effect.tap((shell) =>
-              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
-            ),
+        ? Deferred.isDone(cancelledBeforeWrite).pipe(
+            Effect.map((cancelled) => (cancelled ? ("cancelled" as const) : ("ready" as const))),
           )
-    ).pipe(
+        : Effect.raceFirst(
+            readiness.wait.pipe(
+              Effect.tap((shell) =>
+                shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
+              ),
+            ),
+            Deferred.await(cancelledBeforeWrite).pipe(Effect.as("cancelled" as const)),
+          );
+
+    const commandWriter = yield* waitForReady.pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
+          if (shell === "cancelled") {
+            observed?.unsubscribe();
+            yield* applyShellDisposition(decideShellDisposition(trigger, "rejected-before-write"));
+            yield* observed?.abandon(true) ?? Effect.void;
+            return false;
+          }
           if (shell === "exited" || commandLine === null) return false;
           const writeInput = {
             threadId: input.threadId,
@@ -706,20 +722,23 @@ export const make = Effect.gen(function* () {
           return written;
         }),
       ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("project script command was not written", {
-          ...errorContext,
-          terminalId,
-          cause,
-        }).pipe(
-          Effect.andThen(Effect.sync(() => observed?.unsubscribe())),
-          Effect.andThen(
-            applyShellDisposition(decideShellDisposition(trigger, "failed-before-write")),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("project script command was not written", {
+            ...errorContext,
+            terminalId,
+            cause,
+          }).pipe(
+            Effect.andThen(Effect.sync(() => observed?.unsubscribe())),
+            Effect.andThen(
+              applyShellDisposition(decideShellDisposition(trigger, "failed-before-write")),
+            ),
+            Effect.andThen(observed?.abandon() ?? Effect.void),
+            Effect.as(false),
           ),
-          Effect.andThen(observed?.abandon() ?? Effect.void),
-          Effect.as(false),
-        ),
       ),
+      Effect.onInterrupt(() => Effect.sync(() => observed?.unsubscribe())),
       Effect.ensuring(Effect.sync(() => readiness.unsubscribe())),
       Effect.forkIn(serviceScope),
     );
@@ -758,8 +777,15 @@ export const make = Effect.gen(function* () {
       async: script.async !== false,
       ...(completion ? { completion } : {}),
       commandWritten: Fiber.await(commandWriter).pipe(
-        Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
+        Effect.flatMap((exit) =>
+          Exit.isSuccess(exit)
+            ? Effect.succeed(exit.value)
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? Effect.interrupt
+              : Effect.succeed(false),
+        ),
       ),
+      cancelBeforeWrite: Deferred.succeed(cancelledBeforeWrite, undefined).pipe(Effect.asVoid),
     } as const;
   });
 

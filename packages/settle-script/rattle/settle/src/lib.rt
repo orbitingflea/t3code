@@ -188,7 +188,6 @@ pub struct WriteOutcomeInput {
 #[derive(Clone, Copy, Drop)]
 pub struct WriteOutcomeDecision {
     pub consume_all_claims: bool,
-    pub release_claims_and_retry_waiting: bool,
     pub dequeue_primary: bool,
     pub retry_primary: bool,
 }
@@ -200,7 +199,6 @@ pub fn decide_write_outcome(input: WriteOutcomeInput) -> WriteOutcomeDecision
     if input.written {
         return WriteOutcomeDecision {
             consume_all_claims: true,
-            release_claims_and_retry_waiting: false,
             dequeue_primary: false,
             retry_primary: false,
         };
@@ -210,7 +208,6 @@ pub fn decide_write_outcome(input: WriteOutcomeInput) -> WriteOutcomeDecision
         input.primary_claim_still_active && input.held_for_this_settlement && input.primary_waiting;
     WriteOutcomeDecision {
         consume_all_claims: false,
-        release_claims_and_retry_waiting: true,
         dequeue_primary,
         retry_primary,
     }

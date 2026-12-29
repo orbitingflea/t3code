@@ -9,6 +9,7 @@ import type { TerminalEvent, TerminalSessionSnapshot } from "@t3tools/contracts/
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -598,6 +599,52 @@ describe("ProjectSetupScriptRunner", () => {
       expect(harness.processes).toHaveLength(2);
       expect(yield* run1.completion).toMatchObject({ exitCode: 0 });
       expect(harness.processes[1]?.killed).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "cancelBeforeWrite closes an unwritten settle shell and leaves a written one running",
+    () =>
+      Effect.gen(function* () {
+        const unwritten = yield* setup({
+          trigger: "settle",
+          canWriteCommand: Effect.succeed(true),
+        });
+        if (unwritten.result.status !== "started") return yield* Effect.die("not started");
+        yield* unwritten.result.cancelBeforeWrite!;
+        expect(yield* unwritten.result.commandWritten!).toBe(false);
+        expect(yield* unwritten.completion).toMatchObject({ exitCode: null, skipped: true });
+        yield* unwritten.processes[0]!.awaitKilled;
+        expect(unwritten.processes[0]?.killed).toBe(true);
+        expect(yield* Queue.size(unwritten.writes)).toBe(0);
+
+        const written = yield* setup({
+          trigger: "settle",
+          canWriteCommand: Effect.succeed(true),
+        });
+        if (written.result.status !== "started") return yield* Effect.die("not started");
+        yield* written.emitOutput("% \x1b[?2004h");
+        yield* Queue.take(written.writes);
+        expect(yield* written.result.commandWritten!).toBe(true);
+        yield* written.result.cancelBeforeWrite!;
+        expect(written.processes[0]?.killed).toBe(false);
+      }),
+  );
+
+  it.effect("preserves interruption on commandWritten instead of reporting unwritten", () =>
+    Effect.gen(function* () {
+      const { result, completion } = yield* setup({
+        trigger: "settle",
+        canWriteCommand: Effect.succeed(true),
+      });
+      if (result.status !== "started") return yield* Effect.die("not started");
+      const completionFiber = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
+      const writtenFiber = yield* result.commandWritten!.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Fiber.interrupt(completionFiber);
+      const exit = yield* Fiber.await(writtenFiber);
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
     }),
   );
 });

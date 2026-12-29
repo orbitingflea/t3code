@@ -82,7 +82,6 @@ export interface WriteOutcomeInput {
 
 export interface WriteOutcomeDecision {
   readonly consumeAllClaims: boolean;
-  readonly releaseClaimsAndRetryWaiting: boolean;
   readonly dequeuePrimary: boolean;
   readonly retryPrimary: boolean;
 }
@@ -124,12 +123,7 @@ interface Core {
     primaryClaimStillActive: number,
     primaryWaiting: number,
     heldForThisSettlement: number,
-  ) => readonly [
-    consumeAllClaims: number,
-    releaseClaimsAndRetryWaiting: number,
-    dequeuePrimary: number,
-    retryPrimary: number,
-  ];
+  ) => readonly [consumeAllClaims: number, dequeuePrimary: number, retryPrimary: number];
   readonly decide_shell_disposition: (trigger: number, outcome: number) => number;
 }
 
@@ -201,16 +195,14 @@ export const decideTeardown = (input: TeardownInput): TeardownVerdict =>
 
 /** Decides claim, queue, and retry cleanup once a settle shell's command write settles. */
 export const decideWriteOutcome = (input: WriteOutcomeInput): WriteOutcomeDecision => {
-  const [consumeAllClaims, releaseClaimsAndRetryWaiting, dequeuePrimary, retryPrimary] =
-    core().decide_write_outcome(
-      Number(input.written),
-      Number(input.primaryClaimStillActive),
-      Number(input.primaryWaiting),
-      Number(input.heldForThisSettlement),
-    );
+  const [consumeAllClaims, dequeuePrimary, retryPrimary] = core().decide_write_outcome(
+    Number(input.written),
+    Number(input.primaryClaimStillActive),
+    Number(input.primaryWaiting),
+    Number(input.heldForThisSettlement),
+  );
   return {
     consumeAllClaims: consumeAllClaims !== 0,
-    releaseClaimsAndRetryWaiting: releaseClaimsAndRetryWaiting !== 0,
     dequeuePrimary: dequeuePrimary !== 0,
     retryPrimary: retryPrimary !== 0,
   };

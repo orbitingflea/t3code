@@ -1063,6 +1063,18 @@ export interface ProjectionStoreV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
+  /** Reads pending-settle persistence and the worktree's thread snapshot in one transaction. */
+  readonly getSettleWorktreeSnapshot: (input: {
+    readonly threadId: ThreadId;
+    readonly settledAt: DateTime.Utc;
+    readonly worktreePath: string;
+  }) => Effect.Effect<
+    {
+      readonly persisted: boolean;
+      readonly worktree: OrchestrationV2ThreadShellSnapshot;
+    },
+    ProjectionStoreV2Error
+  >;
   readonly getPendingHandoffSnapshot: () => Effect.Effect<
     { readonly threadIds: ReadonlyArray<ThreadId>; readonly snapshotSequence: number },
     ProjectionStoreV2Error
@@ -15104,6 +15116,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
+    const getSettleWorktreeSnapshot: ProjectionStoreV2Shape["getSettleWorktreeSnapshot"] = (
+      input,
+    ) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const iso = DateTime.formatIso(input.settledAt);
+            const pendingRows = yield* sql`
+              SELECT 1 FROM pending_settle_scripts
+              WHERE thread_id = ${input.threadId} AND settled_at = ${iso}
+            `;
+            const rows = yield* readShellSnapshotRows({ worktreePath: input.worktreePath });
+            return { persisted: pendingRows.length > 0, rows };
+          }),
+        )
+        .pipe(
+          Effect.mapError(shellSnapshotReadError),
+          Effect.flatMap(({ persisted, rows }) =>
+            decodeShellSnapshot(rows).pipe(Effect.map((worktree) => ({ persisted, worktree }))),
+          ),
+        );
+
     const getPendingHandoffSnapshot = Effect.fn("ProjectionStore.getPendingHandoffSnapshot")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -15670,6 +15704,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       applyStoredEvents,
       getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
       getShellSnapshot: readOnReader(getShellSnapshot),
+      getSettleWorktreeSnapshot: readOnReader(getSettleWorktreeSnapshot),
       getLiveSessionCwds: readOnReader(getLiveSessionCwds),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
