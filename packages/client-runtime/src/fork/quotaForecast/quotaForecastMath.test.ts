@@ -1,7 +1,13 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastHistoryPoint } from "@t3tools/contracts/fork/quotaForecast";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import type { LimitPresentations } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -19,6 +25,36 @@ import {
 const HOUR_MS = 3_600_000;
 const NOW_MS = Date.parse("2026-12-14T12:00:00.000Z");
 const toIso = (tsMs: number) => DateTime.formatIso(DateTime.makeUnsafe(tsMs));
+
+function makeCodexPresentations(usageLimits: ServerProviderUsageLimits): LimitPresentations {
+  const provider: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: {
+      status: "authenticated",
+      type: "subscription",
+      email: "codex@example.com",
+    },
+    checkedAt: usageLimits.checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits,
+  };
+  return new Map([
+    [
+      EnvironmentId.make("env-1"),
+      {
+        entry: { target: { label: "Local" } },
+        serverConfig: { providers: [provider], usageLimitSources: [] },
+      },
+    ],
+  ]);
+}
 
 describe("quotaForecastMath", () => {
   it("computes true gross drain rate across mid-history resets and projects sawtooth refills", () => {
@@ -472,50 +508,73 @@ describe("quotaForecastMath", () => {
     expect(banked?.postResetPoints).toEqual([]);
   });
 
-  it("keeps reported usage for expired windows until fresh data arrives", () => {
-    const presentations = new Map([
-      [
-        "env-1" as EnvironmentId,
+  it("keeps reported usage for expired windows in live and history until fresh data arrives", () => {
+    const expiredReset = toIso(NOW_MS - 30 * 60_000);
+    const presentations = makeCodexPresentations({
+      checkedAt: toIso(NOW_MS - 2 * HOUR_MS),
+      windows: [
         {
-          entry: { target: { label: "Local" } },
-          serverConfig: {
-            providers: [
-              {
-                instanceId: "codex",
-                driver: "codex",
-                enabled: true,
-                installed: true,
-                status: "ready",
-                auth: { status: "authenticated", type: "subscription", email: "codex@example.com" },
-                usageLimits: {
-                  checkedAt: toIso(NOW_MS - 2 * HOUR_MS),
-                  windows: [
-                    {
-                      id: "primary",
-                      label: "Session",
-                      kind: "session",
-                      usedPercent: 100,
-                      resetsAt: toIso(NOW_MS - 30 * 60_000),
-                    },
-                  ],
-                },
-              },
-            ],
-            usageLimitSources: [],
-          },
+          id: "primary",
+          label: "Session",
+          kind: "session",
+          usedPercent: 100,
+          resetsAt: expiredReset,
         },
       ],
-    ]) as unknown as Parameters<typeof extractLiveForecastAccounts>[0];
+    });
 
     const live = extractLiveForecastAccounts(presentations, "codex", "fiveHour", undefined, NOW_MS);
     expect(live).toHaveLength(1);
     expect(live[0]).toMatchObject({ usedFraction: 1, resetsAtMs: null });
+
+    const series = buildForecastSeries({
+      provider: "codex",
+      windowKind: "fiveHour",
+      family: undefined,
+      windowDurationMs: FIVE_HOUR_DURATION_MS,
+      nowMs: NOW_MS,
+      lookbackMs: FIVE_HOUR_DURATION_MS,
+      horizonMs: FIVE_HOUR_DURATION_MS,
+      historyPoints: [
+        {
+          ts: (NOW_MS - 10 * 60_000) / 1000,
+          accounts: [
+            {
+              id: "hub:a1",
+              provider: "codex",
+              health: "healthy",
+              disabled: false,
+              windows: { fiveHour: { usedFraction: 1, resetsAt: expiredReset } },
+              families: {},
+            },
+          ],
+        },
+      ],
+      historyWeights: new Map(),
+      liveAccounts: live,
+    });
+    expect(series.historyPoints[0]?.remaining).toBe(0);
+    expect(series.forecastPoints[0]?.remaining).toBe(0);
   });
 
-  it("weights historical readings with plan capacities when explicit weights are absent", () => {
+  it("weights historical readings with plan capacities for accounts in the selected window", () => {
+    const weeklyWindow = {
+      id: "secondary",
+      label: "Weekly",
+      kind: "weekly" as const,
+      usedPercent: 25,
+      resetsAt: toIso(NOW_MS + 24 * HOUR_MS),
+    };
+    const sessionWindow = {
+      id: "primary",
+      label: "Session",
+      kind: "session" as const,
+      usedPercent: 10,
+      resetsAt: toIso(NOW_MS + 2 * HOUR_MS),
+    };
     const sources: UsageLimitSourceSnapshots = [
       {
-        id: "hub" as UsageLimitSourceSnapshots[number]["id"],
+        id: UsageLimitSourceId.make("hub"),
         label: "Hub",
         kind: "pool",
         checkedAt: toIso(NOW_MS),
@@ -524,66 +583,55 @@ describe("quotaForecastMath", () => {
             id: "plus",
             driver: ProviderDriverKind.make("codex"),
             plan: "ChatGPT Plus Subscription",
-            usageLimits: { checkedAt: toIso(NOW_MS), windows: [] },
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [sessionWindow, weeklyWindow] },
           },
           {
             id: "pro200",
             driver: ProviderDriverKind.make("codex"),
             plan: "ChatGPT Pro 200 Subscription",
-            usageLimits: { checkedAt: toIso(NOW_MS), windows: [] },
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [sessionWindow, weeklyWindow] },
+          },
+          {
+            id: "session-only-unknown",
+            driver: ProviderDriverKind.make("codex"),
+            usageLimits: { checkedAt: toIso(NOW_MS), windows: [sessionWindow] },
           },
         ],
       },
     ];
 
-    const weights = collectHistoryWeights(sources, "sevenDay");
-    expect(weights.get("hub:plus")).toBe(1);
-    expect(weights.get("hub:pro200")).toBe(20);
+    const weeklyWeights = collectHistoryWeights(sources, "sevenDay");
+    expect(weeklyWeights.get("hub:plus")).toBe(1);
+    expect(weeklyWeights.get("hub:pro200")).toBe(20);
+    expect(weeklyWeights.has("hub:session-only-unknown")).toBe(false);
+
+    const sessionWeights = collectHistoryWeights(sources, "fiveHour");
+    expect(sessionWeights.get("hub:plus")).toBe(1);
+    expect(sessionWeights.get("hub:pro200")).toBe(1);
   });
 
   it("preserves the original session reset after a partial refill following weekly exhaustion", () => {
     const weeklyResetMs = NOW_MS + 2 * HOUR_MS;
     const sessionResetMs = NOW_MS + 4 * HOUR_MS;
-    const presentations = new Map([
-      [
-        "env-1" as EnvironmentId,
+    const presentations = makeCodexPresentations({
+      checkedAt: toIso(NOW_MS),
+      windows: [
         {
-          entry: { target: { label: "Local" } },
-          serverConfig: {
-            providers: [
-              {
-                instanceId: "codex",
-                driver: "codex",
-                enabled: true,
-                installed: true,
-                status: "ready",
-                auth: { status: "authenticated", type: "subscription", email: "codex@example.com" },
-                usageLimits: {
-                  checkedAt: toIso(NOW_MS),
-                  windows: [
-                    {
-                      id: "primary",
-                      label: "Session",
-                      kind: "session",
-                      usedPercent: 40,
-                      resetsAt: toIso(sessionResetMs),
-                    },
-                    {
-                      id: "secondary",
-                      label: "Weekly",
-                      kind: "weekly",
-                      usedPercent: 100,
-                      resetsAt: toIso(weeklyResetMs),
-                    },
-                  ],
-                },
-              },
-            ],
-            usageLimitSources: [],
-          },
+          id: "primary",
+          label: "Session",
+          kind: "session",
+          usedPercent: 40,
+          resetsAt: toIso(sessionResetMs),
+        },
+        {
+          id: "secondary",
+          label: "Weekly",
+          kind: "weekly",
+          usedPercent: 100,
+          resetsAt: toIso(weeklyResetMs),
         },
       ],
-    ]) as unknown as Parameters<typeof extractLiveForecastAccounts>[0];
+    });
 
     const live = extractLiveForecastAccounts(presentations, "codex", "fiveHour", undefined, NOW_MS);
     expect(live).toHaveLength(1);

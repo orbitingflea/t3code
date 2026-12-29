@@ -323,6 +323,7 @@ export function collectHistoryWeights(
   windowKind: ForecastWindowKind,
 ): ReadonlyMap<string, number> {
   const kind = windowKind === "fiveHour" ? "session" : "weekly";
+  const weights = new Map<string, number>();
   const byDriver = new Map<
     ServerProvider["driver"],
     Array<{
@@ -332,13 +333,26 @@ export function collectHistoryWeights(
   >();
   for (const source of sources) {
     for (const account of source.accounts) {
-      const entry = { key: `${source.id}:${account.id}`, account };
+      const key = `${source.id}:${account.id}`;
+      const hasWindow =
+        !account.usageLimits?.unavailable &&
+        (account.usageLimits?.windows.some(
+          (w) => w.kind === kind && (account.driver !== "codex" || w.id !== "individual"),
+        ) ??
+          false);
+      if (!hasWindow) {
+        const explicit = account.quotaWeights?.[windowKind];
+        if (typeof explicit === "number" && Number.isFinite(explicit) && explicit > 0) {
+          weights.set(key, explicit);
+        }
+        continue;
+      }
+      const entry = { key, account };
       const list = byDriver.get(account.driver);
       if (list) list.push(entry);
       else byDriver.set(account.driver, [entry]);
     }
   }
-  const weights = new Map<string, number>();
   for (const entries of byDriver.values()) {
     const resolved = resolvePoolWindowWeights(
       entries.map((entry) => entry.account),
@@ -516,7 +530,7 @@ export function buildForecastSeries(input: {
       const expired = win.resetsAtMs !== null && win.resetsAtMs <= tsMs;
       map.set(acct.id, {
         weight: positiveWeight(historyWeights.get(acct.id)),
-        usedFraction: expired ? 0 : win.usedFraction,
+        usedFraction: win.usedFraction,
         resetsAtMs: expired ? null : win.resetsAtMs,
       });
     }
