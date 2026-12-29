@@ -3,6 +3,7 @@ import {
   connectedServerEnvironments,
   FORECAST_PROVIDERS,
   partitionProviderLimitWindows,
+  selectProviderLimitsQuery,
   type ForecastTone,
   type QuotaForecastPreferences,
 } from "@t3tools/client-runtime/fork/quota-forecast-view";
@@ -85,17 +86,14 @@ function ProviderLimitsCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
-  const preliminary = buildProviderLimitsPanelView({
+  const query = selectProviderLimitsQuery({
     presentations,
     providerId,
     preferences,
     expanded,
-    history: null,
-    historyError: null,
-    globalResets,
     nowMs,
   });
-  const history = useQuotaForecastHistory(preliminary.environmentId, preliminary.historyInput);
+  const history = useQuotaForecastHistory(query.environmentId, query.historyInput);
   const panel = buildProviderLimitsPanelView({
     presentations,
     providerId,
@@ -162,11 +160,11 @@ function ProviderLimitsCard({
         ) : null}
         {panel.waitingForHistory ? (
           <Skeleton className="h-4 w-28" />
-        ) : (
+        ) : panel.takeaway ? (
           <span className={cn("text-sm font-medium tabular-nums", TONE_CLASS[panel.takeawayTone])}>
             {panel.takeaway}
           </span>
-        )}
+        ) : null}
         {!panel.waitingForHistory && panel.nextResetText ? (
           <span className="text-xs text-muted-foreground tabular-nums">{panel.nextResetText}</span>
         ) : null}

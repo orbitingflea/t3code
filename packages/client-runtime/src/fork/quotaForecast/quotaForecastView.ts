@@ -126,26 +126,35 @@ export function connectedServerEnvironments(
   return ids;
 }
 
-function poolEnvironmentPriority(presentation: EnvironmentPresentationWithProviders): number {
+function poolEnvironmentPriority(
+  presentation: EnvironmentPresentationWithProviders,
+  driver?: (typeof FORECAST_PROVIDERS)[number]["driver"],
+): number {
   const { serverConfig } = presentation;
   if (serverConfig === null) return 0;
-  const hasLivePool =
-    serverConfig.usageLimitSources?.some((source) => source.kind === "pool") ?? false;
+  const pools = serverConfig.usageLimitSources?.filter((source) => source.kind === "pool") ?? [];
+  const hasDriverPool =
+    driver !== undefined &&
+    pools.some((source) => source.accounts.some((account) => account.driver === driver));
+  const hasLivePool = pools.length > 0;
   const hasConfiguredPool =
     hasLivePool ||
     Object.values(serverConfig.settings?.usageLimitSources ?? {}).some(
       (source) => source.enabled && source.kind === "pool",
     );
   if (!hasConfiguredPool) return 0;
-  if (presentation.connection.phase !== "connected") return 1;
-  return hasLivePool ? 3 : 2;
+  if (presentation.connection.phase !== "connected") return hasDriverPool ? 2 : 1;
+  return hasDriverPool ? 5 : hasLivePool ? 4 : 3;
 }
 
-function poolEnvironment(presentations: Presentations): EnvironmentId | null {
+function poolEnvironment(
+  presentations: Presentations,
+  driver?: (typeof FORECAST_PROVIDERS)[number]["driver"],
+): EnvironmentId | null {
   let best: EnvironmentId | null = null;
   let bestPriority = 0;
   for (const [environmentId, presentation] of presentations) {
-    const priority = poolEnvironmentPriority(presentation);
+    const priority = poolEnvironmentPriority(presentation, driver);
     if (priority > bestPriority) {
       best = environmentId;
       bestPriority = priority;
@@ -332,7 +341,7 @@ function buildPoolForecastView(input: {
     });
   if (series.accountCount === 0) return null;
 
-  const { firstDepletionAtMs, nextRefill } = series;
+  const { firstDepletionAtMs, nextRefill, hasMeasuredDrain } = series;
   const hasHistory = series.historyPoints.length > 0;
   const problem = poolProblem(history, historyError);
   const showPlans = series.accounts.some((account) => account.plan !== series.accounts[0]?.plan);
@@ -364,7 +373,7 @@ function buildPoolForecastView(input: {
           series.drainRatePctPerHour >= 0.05
             ? `${series.drainRatePctPerHour.toFixed(1)}%/h`
             : "Idle",
-        detail: hasHistory ? "Measured from history" : "Awaiting history",
+        detail: hasMeasuredDrain ? "Measured from history" : "Awaiting history",
         tone: "default",
         needsHistory: true,
       },
@@ -404,13 +413,15 @@ function buildPoolForecastView(input: {
     formatGain: (pct) => `+${Math.round(pct)}%`,
     note: problem
       ? { text: problem, tone: "warning" }
-      : hasHistory
+      : hasMeasuredDrain
         ? null
         : {
             text:
               environmentId === null
                 ? "Add a quota pool source in Settings to record history for drain rate calculations."
-                : "No recorded history snapshots in this window yet. Showing live projection.",
+                : hasHistory
+                  ? "Not enough recent history snapshots yet to measure drain rate."
+                  : "No recorded history snapshots in this window yet. Showing live projection.",
             tone: "muted",
           },
     accountsTitle: "Accounts in this pool",
@@ -654,7 +665,7 @@ export interface ProviderLimitsPanelView {
   readonly familyLabel: string | null;
   readonly waitingForHistory: boolean;
   readonly remainingPct: number | null;
-  readonly takeaway: string;
+  readonly takeaway: string | null;
   readonly takeawayTone: ForecastTone;
   readonly nextResetText: string | null;
   readonly drainSummary: string | null;
@@ -691,6 +702,51 @@ export function partitionProviderLimitWindows(
   return { primary, secondary: windows.filter((w) => !primarySet.has(w)) };
 }
 
+export function selectProviderLimitsQuery(input: {
+  readonly presentations: Presentations;
+  readonly providerId: QuotaForecastProvider;
+  readonly preferences: QuotaForecastPreferences;
+  readonly expanded: boolean;
+  readonly nowMs: number;
+}) {
+  const { presentations, providerId, preferences, expanded, nowMs } = input;
+  const provider =
+    FORECAST_PROVIDERS.find((item) => item.id === providerId) ?? FORECAST_PROVIDERS[0]!;
+  const environmentId = poolEnvironment(presentations, provider.driver);
+  const families = providerId === "agy" ? discoverAntigravityFamilies(presentations, []) : [];
+  const family =
+    providerId !== "agy"
+      ? undefined
+      : expanded
+        ? (families.find((f) => f.key === preferences.family)?.key ?? families[0]?.key)
+        : (families.find((f) => f.key === "gemini")?.key ?? families[0]?.key);
+  const hasWeekly =
+    extractLiveForecastAccounts(presentations, providerId, "sevenDay", family, nowMs).length > 0;
+  const hasFiveHour =
+    extractLiveForecastAccounts(presentations, providerId, "fiveHour", family, nowMs).length > 0;
+  const savedHorizon = preferences.providerHorizons[providerId];
+  const preferred = expanded && savedHorizon ? HORIZON_BY_LABEL[savedHorizon] : SEVEN_DAY_HORIZON;
+  const horizon =
+    preferred.windowKind === "sevenDay" && !hasWeekly && hasFiveHour
+      ? FIVE_HOUR_HORIZON
+      : preferred.windowKind === "fiveHour" && !hasFiveHour && hasWeekly
+        ? SEVEN_DAY_HORIZON
+        : preferred;
+  return {
+    provider,
+    environmentId,
+    families,
+    family,
+    hasWeekly,
+    hasFiveHour,
+    horizon,
+    historyInput: {
+      lookbackSeconds: Math.round(horizon.lookbackMs / 1000),
+      stepSeconds: horizon.stepSeconds,
+    },
+  };
+}
+
 export function buildProviderLimitsPanelView(input: {
   readonly presentations: Presentations;
   readonly providerId: QuotaForecastProvider;
@@ -711,29 +767,16 @@ export function buildProviderLimitsPanelView(input: {
     globalResets = [],
     nowMs,
   } = input;
-  const provider =
-    FORECAST_PROVIDERS.find((item) => item.id === providerId) ?? FORECAST_PROVIDERS[0]!;
-  const environmentId = poolEnvironment(presentations);
-  const families =
-    providerId === "agy" ? discoverAntigravityFamilies(presentations, history?.sources ?? []) : [];
-  const family =
-    providerId !== "agy"
-      ? undefined
-      : expanded
-        ? (families.find((f) => f.key === preferences.family)?.key ?? families[0]?.key)
-        : (families.find((f) => f.key === "gemini")?.key ?? families[0]?.key);
-  const hasWeekly =
-    extractLiveForecastAccounts(presentations, providerId, "sevenDay", family, nowMs).length > 0;
-  const hasFiveHour =
-    extractLiveForecastAccounts(presentations, providerId, "fiveHour", family, nowMs).length > 0;
-  const savedHorizon = preferences.providerHorizons[providerId];
-  const preferred = expanded && savedHorizon ? HORIZON_BY_LABEL[savedHorizon] : SEVEN_DAY_HORIZON;
-  const horizon =
-    preferred.windowKind === "sevenDay" && !hasWeekly && hasFiveHour
-      ? FIVE_HOUR_HORIZON
-      : preferred.windowKind === "fiveHour" && !hasFiveHour && hasWeekly
-        ? SEVEN_DAY_HORIZON
-        : preferred;
+  const {
+    provider,
+    environmentId,
+    families,
+    family,
+    hasWeekly,
+    hasFiveHour,
+    horizon,
+    historyInput,
+  } = selectProviderLimitsQuery({ presentations, providerId, preferences, expanded, nowMs });
   const prebuilt = buildPoolForecastSeries({
     presentations,
     provider,
@@ -770,29 +813,41 @@ export function buildProviderLimitsPanelView(input: {
     dep !== null &&
     gr.predictedAtMs < dep;
   const when = dep === null ? "" : dep <= nowMs ? "now" : formatForecastWeekdayTime(dep);
-  const takeaway =
-    dep === null
-      ? `Lasts ${horizon.label}`
-      : resetBeforeDepletion
-        ? `Empty ${when} without reset`
-        : `Empty ${when}`;
+  const emptyNow = dep !== null && dep <= nowMs;
+  const takeaway = emptyNow
+    ? "Empty now"
+    : !series.hasMeasuredDrain
+      ? null
+      : dep === null
+        ? `Lasts ${horizon.label}`
+        : resetBeforeDepletion
+          ? `Empty ${when} without reset`
+          : `Empty ${when}`;
   const takeawayTone: ForecastTone =
-    dep === null ? "muted" : resetBeforeDepletion ? "warning" : "danger";
+    takeaway === null || dep === null ? "muted" : resetBeforeDepletion ? "warning" : "danger";
 
   let secondaryAlert: string | null = null;
   if (providerId === "agy" && !expanded && families.length > 1) {
     for (const other of families) {
       if (other.key === family) continue;
-      const otherDep = buildPoolForecastSeries({
+      const otherHorizon =
+        extractLiveForecastAccounts(presentations, providerId, horizon.windowKind, other.key, nowMs)
+          .length > 0
+          ? horizon
+          : horizon.windowKind === "sevenDay"
+            ? FIVE_HOUR_HORIZON
+            : SEVEN_DAY_HORIZON;
+      const otherSeries = buildPoolForecastSeries({
         presentations,
         provider,
-        horizon,
+        horizon: otherHorizon,
         environmentId,
         family: other.key,
         history,
         nowMs,
-      }).series.firstDepletionAtMs;
-      if (otherDep !== null) {
+      }).series;
+      const otherDep = otherSeries.firstDepletionAtMs;
+      if (otherDep !== null && (otherDep <= nowMs || otherSeries.hasMeasuredDrain)) {
         const otherWhen = otherDep <= nowMs ? "now" : formatForecastWeekdayTime(otherDep);
         secondaryAlert = `${other.label} empty ${otherWhen}`;
         break;
@@ -804,10 +859,7 @@ export function buildProviderLimitsPanelView(input: {
     providerId,
     label: provider.label,
     environmentId,
-    historyInput: {
-      lookbackSeconds: Math.round(horizon.lookbackMs / 1000),
-      stepSeconds: horizon.stepSeconds,
-    },
+    historyInput,
     horizon,
     horizons: HORIZON_OPTIONS.filter((item) => item.windowKind === horizon.windowKind),
     windowLabel: horizon.windowKind === "sevenDay" ? "Weekly" : "5-hour",
