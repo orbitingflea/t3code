@@ -30,10 +30,11 @@ export function useQuotaForecastHistories(
   environmentIds: ReadonlyArray<EnvironmentId>,
   input: QuotaForecastHistoryQueryKey,
   fallbackEnvironmentIds: ReadonlyArray<EnvironmentId> = [],
+  driver?: string,
 ): ReadonlyArray<QuotaForecastHistoryEntry> {
   const messages = useMessages();
   const entries = useAtomValue(
-    queries.historyResultsAtom(environmentIds, input, fallbackEnvironmentIds),
+    queries.historyResultsAtom(environmentIds, input, fallbackEnvironmentIds, driver),
   );
   return entries.map(({ environmentId, result }) => ({
     environmentId,

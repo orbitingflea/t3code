@@ -9,7 +9,6 @@ import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageL
 import {
   antigravityWindowGroup,
   displayLimitWindows,
-  hubIdentity,
   type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -44,9 +43,12 @@ import {
   SEVEN_DAY_DURATION_MS,
   SEVEN_DAY_HORIZON,
 } from "./quotaForecastMath.ts";
-import type {
-  QuotaForecastBudgetEntry,
-  QuotaForecastHistoryEntry,
+import {
+  environmentPoolSourceIds,
+  poolSourceIdentity,
+  poolSourceMatchesDriver,
+  type QuotaForecastBudgetEntry,
+  type QuotaForecastHistoryEntry,
 } from "./quotaForecastQueries.ts";
 
 type Presentations = ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>;
@@ -141,58 +143,6 @@ function poolEnvironmentPriority(
   return hasDriverPool ? 5 : hasLivePool ? 4 : 3;
 }
 
-function poolSourceMatchesDriver(
-  snapshot: UsageLimitSourceSnapshot | undefined,
-  driver: (typeof FORECAST_PROVIDERS)[number]["driver"] | undefined,
-): boolean {
-  return (
-    driver === undefined ||
-    snapshot === undefined ||
-    snapshot.accounts.length === 0 ||
-    snapshot.accounts.some((account) => account.driver === driver)
-  );
-}
-
-function poolSourceIdentity(
-  environmentId: EnvironmentId,
-  presentation: EnvironmentPresentationWithProviders | undefined,
-  sourceId: UsageLimitSourceSnapshot["id"],
-): {
-  readonly identity: string;
-  readonly snapshot: UsageLimitSourceSnapshot | undefined;
-} {
-  const snapshot = presentation?.serverConfig?.usageLimitSources?.find(
-    (source) => source.kind === "pool" && source.id === sourceId,
-  );
-  return {
-    identity: hubIdentity(environmentId, snapshot ?? { id: sourceId }),
-    snapshot,
-  };
-}
-
-function environmentPoolSourceIds(
-  presentation: EnvironmentPresentationWithProviders,
-  driver?: (typeof FORECAST_PROVIDERS)[number]["driver"],
-): ReadonlyArray<UsageLimitSourceSnapshot["id"]> {
-  const { serverConfig } = presentation;
-  if (serverConfig === null) return [];
-  const ids = new Set<UsageLimitSourceSnapshot["id"]>();
-  for (const source of serverConfig.usageLimitSources ?? []) {
-    if (source.kind === "pool" && poolSourceMatchesDriver(source, driver)) {
-      ids.add(source.id);
-    }
-  }
-  for (const [id, config] of Object.entries(serverConfig.settings?.usageLimitSources ?? {})) {
-    if (!config.enabled || config.kind !== "pool") continue;
-    const sourceId = id as UsageLimitSourceSnapshot["id"];
-    const snapshot = serverConfig.usageLimitSources?.find((source) => source.id === sourceId);
-    if (poolSourceMatchesDriver(snapshot, driver)) {
-      ids.add(sourceId);
-    }
-  }
-  return [...ids];
-}
-
 function poolEnvironments(
   presentations: Presentations,
   driver?: (typeof FORECAST_PROVIDERS)[number]["driver"],
@@ -248,6 +198,7 @@ function mergeEnvironmentHistories(input: {
     }
   }
   const claimed = new Set<string>();
+  const staleClaimed = new Set<string>();
   const sources: Array<QuotaForecastHistorySource & { readonly scopeKey: string }> = [];
   const weightSources: Array<UsageLimitSourceSnapshot & { readonly scopeKey: string }> = [];
   const problems: string[] = [];
@@ -279,6 +230,7 @@ function mergeEnvironmentHistories(input: {
           )
         : [];
       envErrors.push({ identities, message: `${envPrefix}${entry.error}` });
+      continue;
     }
     if (!entry.data) continue;
     for (const source of entry.data.sources) {
@@ -300,6 +252,30 @@ function mergeEnvironmentHistories(input: {
       sources.push({ ...source, scopeKey });
       if (snapshot) weightSources.push({ ...snapshot, scopeKey });
       if (source.error) problems.push(`${envPrefix}${source.label}: ${source.error}`);
+    }
+  }
+  for (const environmentId of orderedEnvIds) {
+    const entry = byEnv.get(environmentId);
+    if (!entry?.error || !entry.data) continue;
+    const presentation = presentations.get(environmentId);
+    for (const source of entry.data.sources) {
+      const { identity, snapshot } = poolSourceIdentity(
+        environmentId,
+        presentation,
+        source.sourceId,
+      );
+      if (
+        claimed.has(identity) ||
+        staleClaimed.has(identity) ||
+        !poolSourceMatchesDriver(snapshot, driver) ||
+        (source.error && source.points.length === 0)
+      ) {
+        continue;
+      }
+      staleClaimed.add(identity);
+      const scopeKey = `${environmentId}:${source.sourceId}`;
+      sources.push({ ...source, scopeKey });
+      if (snapshot) weightSources.push({ ...snapshot, scopeKey });
     }
   }
   for (const envError of envErrors) {

@@ -969,5 +969,96 @@ describe("quotaForecastView", () => {
     });
     expect(panel.view?.note?.tone).not.toBe("warning");
     expect(panel.secondaryAlert).toMatch(/^Claude & GPT empty /);
+
+    const stalePrimaryData = {
+      now: NOW_MS / 1000 - 3_600,
+      sources: [
+        {
+          sourceId: hubId,
+          label: "Shared Hub",
+          truncated: false,
+          points: [
+            {
+              ts: NOW_MS / 1000 - 30 * 3_600,
+              accounts: [
+                {
+                  id: "agy-1",
+                  provider: "agy" as const,
+                  health: "healthy",
+                  disabled: false,
+                  windows: {},
+                  families: { "3p": { sevenDay: { usedFraction: 0.1 } } },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const staleBlockedFallback = buildProviderLimitsPanelView({
+      presentations,
+      query: collapsedQuery,
+      histories: [
+        { environmentId: envPrimary, data: stalePrimaryData, error: "Primary refresh failed" },
+        {
+          environmentId: envFallback,
+          error: null,
+          data: {
+            now: NOW_MS / 1000,
+            sources: [
+              {
+                sourceId: hubId,
+                label: "Shared Hub",
+                truncated: false,
+                points: [
+                  {
+                    ts: NOW_MS / 1000 - 30 * 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { "3p": { sevenDay: { usedFraction: 0.2 } } },
+                      },
+                    ],
+                  },
+                  {
+                    ts: NOW_MS / 1000 - 26 * 3_600,
+                    accounts: [
+                      {
+                        id: "agy-1",
+                        provider: "agy",
+                        health: "healthy",
+                        disabled: false,
+                        windows: {},
+                        families: { "3p": { sevenDay: { usedFraction: 0.6 } } },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(staleBlockedFallback.view?.note?.tone).not.toBe("warning");
+    expect(staleBlockedFallback.secondaryAlert).toMatch(/^Claude & GPT empty /);
+
+    const staleWithoutFallback = buildProviderLimitsPanelView({
+      presentations,
+      query: collapsedQuery,
+      histories: [
+        { environmentId: envPrimary, data: stalePrimaryData, error: "Primary refresh failed" },
+      ],
+      nowMs: NOW_MS,
+    });
+    expect(staleWithoutFallback.view?.note).toEqual({
+      text: "Primary refresh failed",
+      tone: "warning",
+    });
   });
 });
