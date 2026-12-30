@@ -8825,6 +8825,21 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Vorgelesen", "declined": "Vorlesen abgelehnt", "failed": "Vorlesen fehlgeschlagen", "inProgress": "Liest vor", "other": "Liest vor", "stopped": "Vorlesen abgebrochen" }]],
+  "d23427d111136c5d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprachentwurf übermittelt",
+        "declined": "Übermittlung eines Sprachentwurfs abgelehnt",
+        "failed": "Sprachentwurf konnte nicht übermittelt werden",
+        "inProgress": "Übermittelt einen Sprachentwurf",
+        "other": "Übermittelt einen Sprachentwurf",
+        "stopped": "Übermittlung eines Sprachentwurfs abgebrochen"
+      }
+    ]
+  ],
+  "be400ff4e6664f5b": [["status", "select", { "completed": "Sprachnotizen geteilt", "declined": "Teilen von Sprachnotizen abgelehnt", "failed": "Sprachnotizen konnten nicht geteilt werden", "inProgress": "Teilt Sprachnotizen", "other": "Teilt Sprachnotizen", "stopped": "Teilen von Sprachnotizen abgebrochen" }]],
   "b56819de748cab4f": [["status", "select", { "completed": "Dashboard gelesen", "declined": "Lesen des Dashboards abgelehnt", "failed": "Dashboard konnte nicht gelesen werden", "inProgress": "Dashboard wird gelesen", "other": "Dashboard wird gelesen", "stopped": "Lesen des Dashboards abgebrochen" }]],
   "061e95b96fbb3548": [
     ["status", "select", { "completed": "Dashboard aktualisiert", "declined": "Aktualisieren des Dashboards abgelehnt", "failed": "Dashboard konnte nicht aktualisiert werden", "inProgress": "Dashboard wird aktualisiert", "other": "Dashboard wird aktualisiert", "stopped": "Aktualisieren des Dashboards abgebrochen" }]

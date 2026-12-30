@@ -106,6 +106,7 @@ import { Workflows } from "../workflows/Workflows.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import { formatRootConversationBlock } from "./sessionViews/delegatedRootContext.ts";
+import * as VoiceDuplexTestkit from "./voiceDuplex/voiceDuplex.testkit.ts";
 
 const projectId = ProjectId.make("project:general-role-parity");
 const environmentId = EnvironmentId.make("environment:general-role-parity");
@@ -842,6 +843,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
   Layer.mock(ThreadImportService)({}),
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+  VoiceDuplexTestkit.layerSingleAgent,
   Layer.mock(HandoffImport.HandoffImport)({}),
   ThreadViewers.layer,
   McpToolAccessTestkit.liveThreadsLayer,

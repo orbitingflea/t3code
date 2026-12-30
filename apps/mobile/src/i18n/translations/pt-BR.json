@@ -8581,6 +8581,12 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Falou em voz alta", "declined": "Recusou-se a falar em voz alta", "failed": "Falha ao falar em voz alta", "inProgress": "Falando em voz alta", "other": "Falando em voz alta", "stopped": "Parou de falar em voz alta" }]],
+  "d23427d111136c5d": [
+    ["status", "select", { "completed": "Rascunho de voz entregue", "declined": "Recusou-se a entregar um rascunho de voz", "failed": "Falha ao entregar um rascunho de voz", "inProgress": "Entregando um rascunho de voz", "other": "Entregando um rascunho de voz", "stopped": "Parou de entregar um rascunho de voz" }]
+  ],
+  "be400ff4e6664f5b": [
+    ["status", "select", { "completed": "Notas de voz compartilhadas", "declined": "Recusou-se a compartilhar notas de voz", "failed": "Falha ao compartilhar notas de voz", "inProgress": "Compartilhando notas de voz", "other": "Compartilhando notas de voz", "stopped": "Parou de compartilhar notas de voz" }]
+  ],
   "b56819de748cab4f": [["status", "select", { "completed": "Leu o Painel", "declined": "Recusou-se a ler o Painel", "failed": "Falha ao ler o Painel", "inProgress": "Lendo o Painel", "other": "Lendo o Painel", "stopped": "Parou de ler o Painel" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Atualizou o Painel", "declined": "Recusou-se a atualizar o Painel", "failed": "Falha ao atualizar o Painel", "inProgress": "Atualizando o Painel", "other": "Atualizando o Painel", "stopped": "Parou de atualizar o Painel" }]]
 }

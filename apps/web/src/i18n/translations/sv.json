@@ -13050,6 +13050,8 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Läste upp", "declined": "Avböjde att läsa upp", "failed": "Kunde inte läsa upp", "inProgress": "Läser upp", "other": "Läser upp", "stopped": "Slutade läsa upp" }]],
+  "d23427d111136c5d": [["status", "select", { "completed": "Levererade ett röstutkast", "declined": "Avböjde att leverera ett röstutkast", "failed": "Kunde inte leverera ett röstutkast", "inProgress": "Levererar ett röstutkast", "other": "Levererar ett röstutkast", "stopped": "Slutade leverera ett röstutkast" }]],
+  "be400ff4e6664f5b": [["status", "select", { "completed": "Delade röstanteckningar", "declined": "Avböjde att dela röstanteckningar", "failed": "Kunde inte dela röstanteckningar", "inProgress": "Delar röstanteckningar", "other": "Delar röstanteckningar", "stopped": "Slutade dela röstanteckningar" }]],
   "b56819de748cab4f": [["status", "select", { "completed": "Läste instrumentpanelen", "declined": "Avböjde att läsa instrumentpanelen", "failed": "Kunde inte läsa instrumentpanelen", "inProgress": "Läser instrumentpanelen", "other": "Läser instrumentpanelen", "stopped": "Slutade läsa instrumentpanelen" }]],
   "061e95b96fbb3548": [
     ["status", "select", { "completed": "Uppdaterade instrumentpanelen", "declined": "Avböjde att uppdatera instrumentpanelen", "failed": "Kunde inte uppdatera instrumentpanelen", "inProgress": "Uppdaterar instrumentpanelen", "other": "Uppdaterar instrumentpanelen", "stopped": "Slutade uppdatera instrumentpanelen" }]

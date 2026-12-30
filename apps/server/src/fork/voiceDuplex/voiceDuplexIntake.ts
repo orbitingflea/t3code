@@ -1,6 +1,5 @@
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
 import { type VoiceDuplexMessage, VoiceDuplexService } from "./VoiceDuplexService.ts";
 
@@ -11,9 +10,9 @@ export const withVoiceDuplex = Effect.fn("voiceDuplex.withVoiceDuplex")(function
     readonly context?: OrchestrationMessageContext | undefined;
   }) => Effect.Effect<A, E, R>,
 ) {
-  const service = yield* Effect.serviceOption(VoiceDuplexService);
-  if (message === undefined || Option.isNone(service)) return yield* send({});
-  const { context, accepted } = yield* service.value.prepare(message);
+  const duplex = yield* VoiceDuplexService;
+  if (message === undefined) return yield* send({});
+  const { context, accepted } = yield* duplex.prepare(message);
   const result = yield* send(context === undefined ? {} : { context });
   yield* accepted;
   return result;

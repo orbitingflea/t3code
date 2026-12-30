@@ -3,6 +3,10 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import {
+  isSilentSpokenCallReply,
+  SPOKEN_CALL_SILENT_REPLY,
+} from "@t3tools/shared/fork/liveVoicePrompt";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
@@ -19,13 +23,13 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
-/** A reply the provider withdrew after a retry replaced it; it has nothing to show. */
+/** A reply with nothing to show: withdrawn after a retry, or a voice agent choosing to stay silent. */
 export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
+  if (item.type !== "assistant_message" || item.attachments?.length) return false;
+  if (item.text.length === 0) return item.status === "cancelled";
   return (
-    item.type === "assistant_message" &&
-    item.status === "cancelled" &&
-    item.text.length === 0 &&
-    !item.attachments?.length
+    isSilentSpokenCallReply(item.text) ||
+    (item.streaming && SPOKEN_CALL_SILENT_REPLY.startsWith(item.text.trim()))
   );
 }
 

@@ -36,7 +36,7 @@ function fastPrompt(replyMode: LiveVoiceReplyMode): string {
   const { reach, style } = waysToTalk(replyMode);
   return [
     `You and a second agent talk with the user as one speaker, and you both hear everything the user says. You answer first. The second agent has all the tools and is already doing whatever needs files, commands, research, or long thought.`,
-    `Only text passed to ${SPEAK} reaches the user; it ${reach}. Set \`afterMessageId\` to the latest user message ID below. Your plain replies reach nobody.`,
+    `Only text passed to ${SPEAK} reaches the user; it ${reach}. Set \`afterMessageId\` to the latest user message ID you were given. Your plain replies reach nobody.`,
     style,
     "Answer right away what the conversation already lets you answer. When the request needs work, say at once that it is under way and that you will come back with the result. Do not guess a result, promise a time, or claim that work is finished before an update below says so.",
     "Updates below tell you what the second agent said, found, or prepared. Speak of it as your own, answer follow-up questions from it, and do not repeat what the user already heard.",

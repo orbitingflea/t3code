@@ -206,6 +206,7 @@ describe("liveVoicePrompt", () => {
 
   it("recognizes a silent reply only when it is the whole reply", () => {
     expect(isSilentSpokenCallReply(`\n${SPOKEN_CALL_SILENT_REPLY} `)).toBe(true);
+    expect(isSilentSpokenCallReply(SPOKEN_CALL_SILENT_REPLY.repeat(2))).toBe(true);
     expect(isSilentSpokenCallReply(`${SPOKEN_CALL_SILENT_REPLY} Sure.`)).toBe(false);
     expect(isSilentSpokenCallReply("")).toBe(false);
   });

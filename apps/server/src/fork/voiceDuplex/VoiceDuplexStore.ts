@@ -120,7 +120,7 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
       FROM orchestration_v2_projection_messages
       WHERE thread_id = ${input.threadId} AND updated_at > ${since} AND streaming = 0
         AND role IN ('user', 'assistant')
-        AND trim(json_extract(payload_json, '$.text')) NOT IN ('', ${SPOKEN_CALL_SILENT_REPLY})
+        AND trim(replace(json_extract(payload_json, '$.text'), ${SPOKEN_CALL_SILENT_REPLY}, '')) <> ''
         AND NOT EXISTS (
           SELECT 1 FROM json_each(payload_json, '$.context.records') AS record
           WHERE json_extract(record.value, '$.kind') = ${LIVE_VOICE_CONTEXT_KIND}

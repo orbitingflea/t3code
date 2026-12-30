@@ -12766,6 +12766,8 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Spoke aloud", "declined": "Declined to speak aloud", "failed": "Failed to speak aloud", "inProgress": "Speaking aloud", "other": "Speaking aloud", "stopped": "Stopped speaking aloud" }]],
+  "d23427d111136c5d": [["status", "select", { "completed": "Delivered a voice draft", "declined": "Declined to deliver a voice draft", "failed": "Failed to deliver a voice draft", "inProgress": "Delivering a voice draft", "other": "Delivering a voice draft", "stopped": "Stopped delivering a voice draft" }]],
+  "be400ff4e6664f5b": [["status", "select", { "completed": "Shared voice notes", "declined": "Declined to share voice notes", "failed": "Failed to share voice notes", "inProgress": "Sharing voice notes", "other": "Sharing voice notes", "stopped": "Stopped sharing voice notes" }]],
   "b56819de748cab4f": [["status", "select", { "completed": "Read the Dashboard", "declined": "Declined to read the Dashboard", "failed": "Failed to read the Dashboard", "inProgress": "Reading the Dashboard", "other": "Reading the Dashboard", "stopped": "Stopped reading the Dashboard" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Updated the Dashboard", "declined": "Declined to update the Dashboard", "failed": "Failed to update the Dashboard", "inProgress": "Updating the Dashboard", "other": "Updating the Dashboard", "stopped": "Stopped updating the Dashboard" }]],
   "6127c5f251cf2f79": "Recording cancelled",

@@ -9287,6 +9287,20 @@
     ]
   ],
   "2869d245c9a96df1": [["status", "select", { "completed": "Przeczytano na głos", "declined": "Odrzucono czytanie na głos", "failed": "Nie udało się przeczytać na głos", "inProgress": "Czytanie na głos", "other": "Czytanie na głos", "stopped": "Zatrzymano czytanie na głos" }]],
+  "d23427d111136c5d": [
+    [
+      "status",
+      "select",
+      { "completed": "Przekazano szkic głosowy", "declined": "Odrzucono przekazanie szkicu głosowego", "failed": "Nie udało się przekazać szkicu głosowego", "inProgress": "Przekazywanie szkicu głosowego", "other": "Przekazywanie szkicu głosowego", "stopped": "Zatrzymano przekazywanie szkicu głosowego" }
+    ]
+  ],
+  "be400ff4e6664f5b": [
+    [
+      "status",
+      "select",
+      { "completed": "Udostępniono notatki głosowe", "declined": "Odrzucono udostępnienie notatek głosowych", "failed": "Nie udało się udostępnić notatek głosowych", "inProgress": "Udostępnianie notatek głosowych", "other": "Udostępnianie notatek głosowych", "stopped": "Zatrzymano udostępnianie notatek głosowych" }
+    ]
+  ],
   "b56819de748cab4f": [["status", "select", { "completed": "Odczytano pulpit", "declined": "Odrzucono odczytanie pulpitu", "failed": "Nie udało się odczytać pulpitu", "inProgress": "Odczytywanie pulpitu", "other": "Odczytywanie pulpitu", "stopped": "Zatrzymano odczytywanie pulpitu" }]],
   "061e95b96fbb3548": [["status", "select", { "completed": "Zaktualizowano pulpit", "declined": "Odrzucono aktualizowanie pulpitu", "failed": "Nie udało się zaktualizować pulpitu", "inProgress": "Aktualizowanie pulpitu", "other": "Aktualizowanie pulpitu", "stopped": "Zatrzymano aktualizowanie pulpitu" }]]
 }

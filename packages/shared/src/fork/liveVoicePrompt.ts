@@ -35,7 +35,7 @@ export const LIVE_VOICE_SYSTEM_PROMPT = [
 export { SPOKEN_CALL_SILENT_REPLY };
 
 export const isSilentSpokenCallReply = (reply: string): boolean =>
-  reply.trim() === SPOKEN_CALL_SILENT_REPLY;
+  reply.trim() !== "" && reply.replaceAll(SPOKEN_CALL_SILENT_REPLY, "").trim() === "";
 
 export const SPOKEN_CALL_SYSTEM_PROMPT = [
   `The user is on a live voice call (messages without this note are typed). Plain assistant text is NOT read aloud during a call; call \`${VOICE_SPEAK_TOOL_NAME}\` with \`afterMessageId\` set to the latest user message ID below whenever you speak aloud, and do not repeat spoken text in your plain reply.`,

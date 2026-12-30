@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts/fork/voiceDuplex";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -22,11 +21,10 @@ import { nonSubagentThreadsOnly } from "../subagentSendToUserGuard.ts";
 import { VoiceDuplexService } from "./VoiceDuplexService.ts";
 
 const ReleaseDraftTool = Tool.make(VOICE_RELEASE_DRAFT_TOOL_NAME, {
-  description:
-    "Deliver a draft from <voice_updates> to the user word for word. Rejects without delivering if a newer user message arrived or the user is speaking.",
+  description: "Deliver a draft from <voice_updates> word for word.",
   parameters: Schema.Struct({
-    draftId: TrimmedNonEmptyString.annotate({ description: "Draft ID from <voice_updates>." }),
-    afterMessageId: MessageId.annotate({ description: "Latest user message ID you were given." }),
+    draftId: TrimmedNonEmptyString,
+    afterMessageId: MessageId,
   }),
   success: Schema.Struct({ spokenMessage: SpokenCallMessageResult, message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -45,7 +43,7 @@ const ReleaseDraftTool = Tool.make(VOICE_RELEASE_DRAFT_TOOL_NAME, {
 
 const ShareNotesTool = Tool.make(VOICE_SHARE_NOTES_TOOL_NAME, {
   description:
-    "While a quicker agent shares a voice conversation with you, give it background it needs for follow-up questions. The user does not see it. It arrives with the user's next message.",
+    "Give the quicker agent in a voice conversation background for follow-ups. The user does not see it.",
   parameters: Schema.Struct({
     text: TrimmedNonEmptyString.check(Schema.isMaxLength(VOICE_SHARE_NOTES_MAX_LENGTH)),
   }),
@@ -57,7 +55,7 @@ const ShareNotesTool = Tool.make(VOICE_SHARE_NOTES_TOOL_NAME, {
     ThreadManagementService.ThreadManagementService,
   ],
 })
-  .annotate(Tool.Title, "Share notes with the voice agent")
+  .annotate(Tool.Title, "Share voice notes")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
@@ -66,29 +64,22 @@ const ShareNotesTool = Tool.make(VOICE_SHARE_NOTES_TOOL_NAME, {
 
 export const VoiceDuplexToolkit = Toolkit.make(ReleaseDraftTool, ShareNotesTool);
 
-const callerVoice = Effect.fn("VoiceDuplexTools.callerVoice")(function* (
-  service: Option.Option<VoiceDuplexService["Service"]>,
+const callerThreadIdOf = Effect.fn("VoiceDuplexTools.callerThreadIdOf")(function* (
   toolName: string,
 ) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const { thread } = yield* McpInvocationContext.requireThreadScope(scope, toolName);
-  if (Option.isNone(service)) {
-    return yield* new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: "Voice conversations are unavailable.",
-    });
-  }
-  return { voice: service.value, callerThreadId: thread.threadId };
+  return thread.threadId;
 });
 
 export const layerHandlers = McpToolAccess.toLayer(
   VoiceDuplexToolkit,
   Effect.gen(function* () {
-    const service = yield* Effect.serviceOption(VoiceDuplexService);
+    const voice = yield* VoiceDuplexService;
     return {
       [VOICE_RELEASE_DRAFT_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
-        callerVoice(service, VOICE_RELEASE_DRAFT_TOOL_NAME).pipe(
-          Effect.flatMap(({ voice, callerThreadId }) =>
+        callerThreadIdOf(VOICE_RELEASE_DRAFT_TOOL_NAME).pipe(
+          Effect.flatMap((callerThreadId) =>
             voice
               .releaseDraft({ callerThreadId, ...params })
               .pipe(Effect.mapError(mapSpokenCallError)),
@@ -96,8 +87,8 @@ export const layerHandlers = McpToolAccess.toLayer(
         ),
       ),
       [VOICE_SHARE_NOTES_TOOL_NAME]: McpToolAccess.actsAsCaller((params) =>
-        callerVoice(service, VOICE_SHARE_NOTES_TOOL_NAME).pipe(
-          Effect.flatMap(({ voice, callerThreadId }) =>
+        callerThreadIdOf(VOICE_SHARE_NOTES_TOOL_NAME).pipe(
+          Effect.flatMap((callerThreadId) =>
             voice
               .shareNotes({ callerThreadId, text: params.text })
               .pipe(Effect.mapError(mapSpokenCallError)),

@@ -81,6 +81,7 @@ import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
+import * as VoiceDuplexTestkit from "./voiceDuplex/voiceDuplex.testkit.ts";
 
 const environmentId = EnvironmentId.make("env-proxy-test");
 
@@ -232,6 +233,7 @@ it.effect(
               Layer.mock(ThreadLaunchService)({}),
               Layer.mock(ThreadImportService)({}),
               Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+              VoiceDuplexTestkit.layerSingleAgent,
               Layer.mock(HandoffImport.HandoffImport)({}),
               ThreadViewers.layer,
               McpToolAccessTestkit.liveThreadsLayer,
