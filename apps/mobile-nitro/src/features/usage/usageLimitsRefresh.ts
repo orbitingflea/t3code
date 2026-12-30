@@ -43,7 +43,7 @@ export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): stri
   return [...environmentIds].sort().join(",");
 }
 
-export function splitEnvironmentIds(key: string): EnvironmentId[] {
+function splitEnvironmentIds(key: string): EnvironmentId[] {
   return key === "" ? [] : key.split(",").map((id) => EnvironmentId.make(id));
 }
 

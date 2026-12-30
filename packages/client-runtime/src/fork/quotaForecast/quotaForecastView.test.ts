@@ -15,7 +15,7 @@ import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
-import { limitsRefreshInput, refreshUsageLimits } from "../../state/usage.ts";
+import { limitsRefreshInput, limitsRefreshKey, refreshUsageLimits } from "../../state/usage.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
 import type { QuotaForecastHistoryEntry } from "./quotaForecastQueries.ts";
 import {
@@ -867,6 +867,7 @@ describe("quotaForecastView", () => {
       expect(view(presentations).failures).toContain("failing refused");
       expect(view(presentations).asked).toContain(offline);
       expect(view(presentations).reread).toContain(failing);
+      expect(limitsRefreshKey(presentations)).not.toBe(limitsRefreshKey(environments(full)));
     }
   });
 

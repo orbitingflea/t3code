@@ -96,6 +96,25 @@ export function limitsRefreshInput(
   };
 }
 
+/**
+ * Changes when an automatic refresh is due: another environment connected, or one that left its
+ * limit sources to another environment now has to read them itself.
+ */
+export function limitsRefreshKey(presentations: LimitSourcePresentations): string {
+  const connected = [...presentations]
+    .filter(
+      ([, { connection, serverConfig }]) =>
+        connection?.phase === "connected" && serverConfig !== null,
+    )
+    .map(([id]) => [id, limitsRefreshInput(presentations, id).skipLimitSources] as const)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  return connected.length === 0 ? "" : JSON.stringify(connected);
+}
+
+export function limitsRefreshKeyIds(key: string): EnvironmentId[] {
+  return (JSON.parse(key) as [EnvironmentId, boolean][]).map(([id]) => id);
+}
+
 type LimitsRefreshInput = ReturnType<typeof limitsRefreshInput>;
 
 const limitsRefreshCooldowns = new Map<
