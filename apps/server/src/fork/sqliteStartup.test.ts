@@ -836,4 +836,27 @@ describe("fork/sqliteStartup", () => {
       }
     }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect("answers latest thread activity lookups without reading payload rows", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const [view, column] of [
+        ["turn_items", "updated_at"],
+        ["messages", "updated_at"],
+        ["provider_turns", "started_at"],
+        ["provider_turns", "completed_at"],
+      ] as const) {
+        const table = `orchestration_v2_projection_${view}`;
+        for (const query of [
+          `SELECT MAX(${column}) FROM ${table} WHERE thread_id = 'thread:1'`,
+          `SELECT thread_id, MAX(${column}) FROM ${table} GROUP BY thread_id`,
+        ]) {
+          const plan = yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+          );
+          assert.include(plan.map((row) => row.detail).join("\n"), "USING COVERING INDEX", query);
+        }
+      }
+    }).pipe(Effect.provide(makeLayer())),
+  );
 });

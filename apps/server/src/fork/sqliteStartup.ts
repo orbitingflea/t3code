@@ -408,6 +408,27 @@ const ensureNativeSessionIdIndexes = Effect.fn("ForkSqliteStartup.ensureNativeSe
   },
 );
 
+/**
+ * Covers latest-activity lookups by thread pruning and external archive tools, so they never read
+ * the payload pages between the rows they aggregate.
+ */
+const ensureThreadActivityIndexes = Effect.fn("ForkSqliteStartup.ensureThreadActivityIndexes")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_turn_items_thread_updated_idx
+      ON orchestration_v2_projection_turn_items(thread_id, updated_at)
+    `;
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_messages_thread_updated_idx
+      ON orchestration_v2_projection_messages(thread_id, updated_at)
+    `;
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_provider_turns_thread_times_idx
+      ON orchestration_v2_projection_provider_turns(thread_id, started_at, completed_at)
+    `;
+  },
+);
+
 const RETIRED_FORK_MIGRATIONS: ReadonlyArray<readonly [id: number, name: string]> = [
   [183, "WorkflowWaitIndexes"],
   [184, "RuntimeScanPartialIndexes"],
@@ -452,6 +473,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* ensureWorkflowIndexes(sql);
   yield* ensureRuntimeScanPartialIndexes(sql);
   yield* ensureNativeSessionIdIndexes(sql);
+  yield* ensureThreadActivityIndexes(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
   yield* backfillVoiceMessageSearchText(sql);
   yield* syncMessageSearchTriggers(sql);
