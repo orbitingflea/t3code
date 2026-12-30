@@ -845,6 +845,8 @@ describe("fork/sqliteStartup", () => {
         ["messages", "updated_at"],
         ["provider_turns", "started_at"],
         ["provider_turns", "completed_at"],
+        ["runs", "requested_at"],
+        ["runs", "completed_at"],
       ] as const) {
         const table = `orchestration_v2_projection_${view}`;
         for (const query of [

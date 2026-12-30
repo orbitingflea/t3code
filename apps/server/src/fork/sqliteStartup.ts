@@ -426,6 +426,10 @@ const ensureThreadActivityIndexes = Effect.fn("ForkSqliteStartup.ensureThreadAct
       CREATE INDEX IF NOT EXISTS fork_projection_provider_turns_thread_times_idx
       ON orchestration_v2_projection_provider_turns(thread_id, started_at, completed_at)
     `;
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_runs_thread_times_idx
+      ON orchestration_v2_projection_runs(thread_id, requested_at, completed_at)
+    `;
   },
 );
 
