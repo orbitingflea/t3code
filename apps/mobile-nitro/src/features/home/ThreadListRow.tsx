@@ -4,10 +4,10 @@ import {
   SIDEBAR_HIDDEN_COPY,
 } from "@t3tools/client-runtime/fork/copy";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
@@ -22,6 +22,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -54,6 +55,7 @@ import {
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
@@ -432,6 +434,14 @@ export interface ThreadRowContext {
   readonly sidebarPane: boolean;
   /** The thread's environment is checking in, so the row can be out of date. */
   readonly syncing?: boolean;
+}
+
+/** A row listed for a message match opens its thread at that message, by tap or by shortcut. */
+export function requestSearchMatchJump(match: EnvironmentThreadSearchMatch | undefined): void {
+  if (!match?.messageId) return;
+  // scopedThreadKey(match) would key by the project a match also names.
+  const { environmentId, threadId } = match;
+  requestThreadMessageJump(scopedThreadKey({ environmentId, threadId }), match.messageId);
 }
 
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
@@ -1627,6 +1637,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const taskStatus = useThreadTaskStatus(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const openThread = () => {
+    requestSearchMatchJump(context.searchMatch);
     rememberActiveThreadSearch();
     const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
     selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
@@ -1928,13 +1939,6 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.screenBg;
   const rowContent = (
     <>
-      {outline?.color ? (
-        <ThreadGroupTint
-          color={outline.color}
-          end={item.item.groupEnd === true}
-          inset={sidebarPane ? 0 : 8}
-        />
-      ) : null}
       {grouped ? (
         <ThreadGroupRail
           end={item.item.groupEnd === true}
@@ -2249,10 +2253,24 @@ function threadRowMenu(input: {
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
+  const settle: RowMenuAction = {
+    id: "settle",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+    image: "checkmark",
+  };
   if (input.snoozed) {
     return layout({
       ...shared,
-      direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
+      direct: [
+        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        ...(canSettleSnoozedThread({
+          settledOverride: thread.settledOverride,
+          settlementSupported: context.settlementSupported,
+        })
+          ? [settle]
+          : []),
+        ...quickTail,
+      ],
       organize: organizeBase,
       trailing: trailingWithArchive,
     });
@@ -2295,6 +2313,7 @@ function threadRowMenu(input: {
     : [];
   const entries = layout({
     ...shared,
+<<<<<<< origin/main
     direct: [
       {
         id: "settle",
@@ -2305,6 +2324,9 @@ function threadRowMenu(input: {
       ...pin,
       ...quickTail,
     ],
+=======
+    direct: [settle, ...snooze, ...pin, ...quickTail],
+>>>>>>> upstream/main
     organize: [...organizeBase, ...reorder],
     trailing: trailingWithArchive,
   });

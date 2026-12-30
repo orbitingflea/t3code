@@ -30,7 +30,7 @@ export const loadUndici = (): typeof Undici => {
   return undici;
 };
 
-/** Node 26 bundles h2-capable undici 8; Node 22/24 and Electron stay on HTTP/1.1 with 6/7. */
+/** Node 26 bundles h2-capable undici 8; Electron stays on HTTP/1.1 with 7. */
 export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) =>
   Number.parseInt(bundledUndiciVersion ?? "", 10) >= 8;
 
@@ -40,6 +40,7 @@ let fallbackTls: Pick<NodeTls.ConnectionOptions, "ca"> = {};
 /** Use fetch's proxy and certificate settings. Only direct connections use a custom lookup. */
 export function makeOutboundDispatcher(
   undici: typeof Undici,
+<<<<<<< origin/main
   {
     lookup,
     ...options
@@ -48,6 +49,9 @@ export function makeOutboundDispatcher(
     allowH2?: boolean;
     keepAliveTimeout?: number;
   } = {},
+=======
+  options: Pick<Undici.EnvHttpProxyAgent.Options, "connect"> = {},
+>>>>>>> upstream/main
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
     .name === "EnvHttpProxyAgent"
@@ -63,8 +67,12 @@ export function makeOutboundDispatcher(
         ...proxy,
         ...agent,
         // ProxyAgent's connector forces h2 and ignores allowH2; replace it for HTTPS proxies.
+<<<<<<< origin/main
         clientFactory: (origin) =>
           new undici.Pool(origin, { allowH2: false, connect: proxy.proxyTls ?? fallbackTls }),
+=======
+        clientFactory: (origin) => new undici.Pool(origin, { allowH2: false, connect: {} }),
+>>>>>>> upstream/main
       });
 }
 
@@ -107,7 +115,7 @@ export function ignoreMacosTypeOfServiceEinval(
 
 type CaStore = {
   getCACertificates: typeof NodeTls.getCACertificates;
-  setDefaultCACertificates?: typeof NodeTls.setDefaultCACertificates | undefined;
+  setDefaultCACertificates: typeof NodeTls.setDefaultCACertificates;
 };
 
 /** Add the OS roots that a corporate proxy or private server may rely on. */
@@ -126,6 +134,7 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
         !known.has(cert) && new NodeCrypto.X509Certificate(cert).validToDate.getTime() > now,
     );
   if (added.length === 0) return;
+<<<<<<< origin/main
   const ca = [...current, ...added];
   if (tls.setDefaultCACertificates) {
     tls.setDefaultCACertificates(ca);
@@ -133,6 +142,9 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
   }
   fallbackTls = { ca };
   installHttp1FetchDispatcher();
+=======
+  tls.setDefaultCACertificates([...current, ...added]);
+>>>>>>> upstream/main
 }
 
 /**

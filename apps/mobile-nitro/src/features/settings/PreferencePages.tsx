@@ -16,7 +16,7 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -47,18 +47,19 @@ export function KeyboardScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("Return key"))}>
-        {ENTER_BEHAVIOR_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.composerEnterBehavior === option.behavior}
-            onPress={() => void savePreferences({ composerEnterBehavior: option.behavior })}
-          />
-        ))}
+      <GroupedSection
+        footer={m(msg("Applies to the composer when a hardware keyboard is connected."))}
+      >
+        <ChoiceMenuRow
+          label={m(msg("Return key"))}
+          options={ENTER_BEHAVIOR_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.composerEnterBehavior}
+          onSelect={(composerEnterBehavior) => void savePreferences({ composerEnterBehavior })}
+        />
       </GroupedSection>
-      <Note>{m(msg("Applies to the composer when a hardware keyboard is connected."))}</Note>
       <GroupedSection title={m(msg("Shortcuts"))}>
         <ActionRow
           icon="command"
@@ -74,6 +75,7 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Review changes"))} detail="⇧⌘R" />
         <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
+        <GroupedRow title={m(msg("Arrange threads"))} detail="⌥⌘O" />
       </GroupedSection>
     </SettingsPage>
   );
@@ -123,19 +125,13 @@ export function GeneralScreen() {
           onPress={() => navigation.navigate("Language")}
         />
       </GroupedSection>
-      <GroupedSection
-        title={m(msg("Project grouping"))}
-        footer={m(msg("Used by Settings → Projects."))}
-      >
-        {GROUPING_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.mode}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.projectGroupingMode === option.mode}
-            onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
-          />
-        ))}
+      <GroupedSection footer={m(msg("Used by Settings → Projects."))}>
+        <ChoiceMenuRow
+          label={m(msg("Project grouping"))}
+          options={GROUPING_OPTIONS.map(({ mode, ...option }) => ({ id: mode, ...option }))}
+          selected={preferences.projectGroupingMode}
+          onSelect={(projectGroupingMode) => void savePreferences({ projectGroupingMode })}
+        />
       </GroupedSection>
       <GroupedSection
         title={m(msg("Sidebar"))}
@@ -151,6 +147,7 @@ export function GeneralScreen() {
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
       </GroupedSection>
+<<<<<<< origin/main
       {(targets.length > 1 || preferences.defaultEnvironmentId !== null) && (
         <GroupedSection title={m(msg("Default environment"))}>
           <ChoiceRow
@@ -170,6 +167,21 @@ export function GeneralScreen() {
           ))}
         </GroupedSection>
       )}
+=======
+      <GroupedSection
+        footer={m(
+          msg(
+            "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Boring sidebar (group by project)"))}
+          value={preferences.boringSidebarEnabled}
+          onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
+        />
+      </GroupedSection>
+>>>>>>> upstream/main
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
           title={m(msg("Use last project"))}
@@ -232,15 +244,15 @@ export function ChatScreen() {
   return (
     <SettingsPage>
       <GroupedSection title={m(msg("While the agent is running"))}>
-        {FOLLOW_UP_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.followUpBehavior === option.behavior}
-            onPress={() => void savePreferences({ followUpBehavior: option.behavior })}
-          />
-        ))}
+        <ChoiceMenuRow
+          label={m(msg("Your messages"))}
+          options={FOLLOW_UP_OPTIONS.map(({ behavior, ...option }) => ({
+            id: behavior,
+            ...option,
+          }))}
+          selected={preferences.followUpBehavior}
+          onSelect={(followUpBehavior) => void savePreferences({ followUpBehavior })}
+        />
       </GroupedSection>
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}

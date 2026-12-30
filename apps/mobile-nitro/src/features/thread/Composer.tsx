@@ -13,9 +13,18 @@ import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
+  skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
+<<<<<<< origin/main
 import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { resolveComposerAudioSupport } from "@t3tools/client-runtime/fork/composer-voice-mode";
+=======
+import {
+  atomCommandFailureMessage,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
+>>>>>>> upstream/main
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -1516,6 +1525,22 @@ export const Composer = memo(function Composer(props: {
       setError(failure);
       restoreDraft(text, records, sending, restoreReviewComments);
     };
+    const refreshReloadedSkills = (sentText: string) => {
+      const refresh = skillReloadRefresh({
+        prompt: sentText,
+        environmentId,
+        // A loaded thread can have no shell row, and then no pick; it sends with its stored model.
+        instanceId:
+          picks.selection?.instanceId ??
+          appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))?.projection
+            .thread.modelSelection.instanceId,
+        cwd,
+      });
+      if (!refresh) return;
+      void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, refresh, {
+        reportFailure: false,
+      });
+    };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
     if (props.onSend) {
@@ -1533,9 +1558,18 @@ export const Composer = memo(function Composer(props: {
       if (failure === undefined) return;
       if (failure === null) {
         release();
+<<<<<<< origin/main
         if (latestDraftKey.current !== null && latestDraftKey.current !== draftKey) {
           setHandingOff(false);
           return false;
+=======
+        if (
+          sendingReviewCommentIds.size === 0 &&
+          appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+            .phase === "connected"
+        ) {
+          refreshReloadedSkills(text);
+>>>>>>> upstream/main
         }
         return true;
       }
@@ -1646,6 +1680,7 @@ export const Composer = memo(function Composer(props: {
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
+      refreshReloadedSkills(reviewComments.text);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",

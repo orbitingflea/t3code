@@ -171,10 +171,7 @@ describe("trustSystemCertificates", () => {
     }
   });
 
-  it.effect.each([
-    { path: "Node TLS", fallback: false },
-    { path: "the HTTP/1.1 proxy dispatcher", fallback: true },
-  ])("trusts a system-only CA via $path", ({ fallback }) =>
+  it.effect("trusts a system-only CA", () =>
     Effect.gen(function* () {
       const previous = NodeTls.getCACertificates("default");
       yield* Effect.addFinalizer(() =>
@@ -192,10 +189,11 @@ describe("trustSystemCertificates", () => {
       trustSystemCertificates({
         getCACertificates: (type) =>
           type === "system" ? [TEST_CERT] : NodeTls.getCACertificates(type),
-        setDefaultCACertificates: fallback ? undefined : NodeTls.setDefaultCACertificates,
+        setDefaultCACertificates: NodeTls.setDefaultCACertificates,
       });
-      const version = yield* versionViaBuiltinFetch();
+      yield* versionViaBuiltinFetch();
       expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+<<<<<<< origin/main
       if (fallback) expect(version).toBe("1.1");
 
       const dispatcher = makeGrpcDispatcher();
@@ -204,6 +202,8 @@ describe("trustSystemCertificates", () => {
         (await Undici.request(origin, { dispatcher })).body.text(),
       );
       expect(grpcVersion).toBe("2.0");
+=======
+>>>>>>> upstream/main
     }).pipe(Effect.scoped),
   );
 });

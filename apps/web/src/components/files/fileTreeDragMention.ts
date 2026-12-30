@@ -20,9 +20,14 @@ export interface FileTreeDragMentionHost {
 export interface FileTreeDragMentionController {
   isDragInProgress(): boolean;
   handleSelectionChange(selectedPaths: ReadonlyArray<string>): void;
+<<<<<<< origin/main
   /** Returns the tree path of the row under the pointer, or null when the drag is not a row's. */
   handleDragStart(event: FileTreeDragStartEvent): string | null;
   handleDragEnd(deselect: (treePath: string) => void): void;
+=======
+  handleDragStart(event: FileTreeDragStartEvent): void;
+  handleDragEnd(deselect: (treePath: string) => void, select: (treePath: string) => void): void;
+>>>>>>> upstream/main
 }
 
 const itemPathOf = (node: unknown): string | null => {
@@ -38,6 +43,7 @@ export function createFileTreeDragMentionController(
 ): FileTreeDragMentionController {
   let selection: ReadonlyArray<string> = [];
   let draggedPaths: ReadonlyArray<string> = [];
+  let selectionBeforeDrag: ReadonlyArray<string> = [];
   return {
     isDragInProgress: () => draggedPaths.length > 0,
     handleSelectionChange(selectedPaths) {
@@ -70,18 +76,19 @@ export function createFileTreeDragMentionController(
       if (mentions.length === 0) {
         return null;
       }
+      selectionBeforeDrag = selection;
       draggedPaths = dragged;
       event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, mentions.join(" "));
       return itemPath;
     },
-    handleDragEnd(deselect) {
-      if (draggedPaths.length === 0) {
-        return;
-      }
-      for (const path of draggedPaths) {
-        deselect(path);
+    handleDragEnd(deselect, select) {
+      // Dragging an unselected row makes the tree select only that row.
+      if (draggedPaths !== selectionBeforeDrag) {
+        for (const path of draggedPaths) deselect(path);
+        for (const path of selectionBeforeDrag) select(path);
       }
       draggedPaths = [];
+      selectionBeforeDrag = [];
     },
   };
 }

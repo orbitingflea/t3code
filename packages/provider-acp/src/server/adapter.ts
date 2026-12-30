@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as NodeCrypto from "node:crypto";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -113,6 +114,7 @@ import {
   decodeAcpAgentTerminalChunk,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
+  acpContentBlockFullText,
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
@@ -563,6 +565,15 @@ export interface AcpAdapterFlavor {
     turnStart?: AcpPromptOutcomeCheck,
     runtime?: AcpSessionRuntime.AcpSessionRuntime["Service"],
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /**
+   * Whether the model answered with this steer in its context, by the agent's own record since
+   * `check` was made. ACP output cannot tell: a reply after a steer can predate reading it.
+   * `undefined` when there is no record to read.
+   */
+  readonly steerWasRead?: (
+    check: AcpPromptOutcomeCheck,
+    text: string,
+  ) => Effect.Effect<boolean> | undefined;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -2267,9 +2278,19 @@ interface ActiveAcpTurn {
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers waiting for the model step that reads them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
+<<<<<<< origin/main
   /** A steer that got its place before this time may have something below it. */
   transcriptGrewAt: number;
   readonly steerReceipts: Array<AcpSteerReceipt>;
+=======
+  /**
+   * Step completed by `steerBoundary` while deferred steers are pending, with its assistant reply
+   * when it wrote one; a tool-only step has none.
+   */
+  completedPreSteerStep: { readonly reply: ActiveTextSegment | null } | null;
+  /** Steers the server resends if unread, each with its read check until the read is reported. */
+  readonly launchNotices: Map<MessageId, Effect.Effect<boolean> | "read">;
+>>>>>>> upstream/main
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -3087,6 +3108,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : yield* makeAcpClientTerminals({
                 defaultCwd: input.runtimePolicy.cwd ?? process.cwd(),
+                providerSessionId: input.providerSessionId,
                 // On the base, so a native child session's terminals get them too.
                 environment:
                   Object.keys(workspaceEnvironment).length === 0
@@ -3991,15 +4013,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             providerThread: refreshed,
           });
         });
-        // Drops specific finished detached awaited commands from a settled thread's roster when
-        // no wake turn will run to clear them, preserving still-running or separately-waking work.
-        const reconcileSettledDetachedAwaitedTasks = Effect.fnUntraced(function* (
+        // Drops specific finished detached awaited commands from the thread's roster when no wake
+        // turn will run to clear them, preserving still-running or separately-waking work.
+        const reconcileDetachedAwaitedTasks = Effect.fnUntraced(function* (
           sessionId: string,
           endedToolCallIds: ReadonlySet<string>,
         ) {
           if (endedToolCallIds.size === 0) return;
           const active = yield* Ref.get(activeTurn);
-          if (active !== null && !active.finalized && active.nativeThreadId === sessionId) return;
+          const turnRunning =
+            active !== null && !active.finalized && active.nativeThreadId === sessionId;
           if (sessionId !== (yield* Ref.get(activeSessionId))) return;
           const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId);
           if (previous === undefined) return;
@@ -4019,8 +4042,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (pendingBackgroundTasks.length === listed.length) return;
           const refreshed: OrchestrationV2ProviderThread = {
             ...previous,
-            // The settled turn's snapshot is still cached as active; no turn runs now.
-            ...(previous.status === "active" ? { status: "idle" as const } : {}),
+            // A settled turn's snapshot is still cached as active.
+            ...(!turnRunning && previous.status === "active" ? { status: "idle" as const } : {}),
             pendingBackgroundTasks,
             updatedAt: yield* DateTime.now,
           };
@@ -4254,7 +4277,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           for (const owner of new Set(owners.values())) yield* reportKeptCommandEnded(owner);
         });
-        const clearStoppedBackgroundThreads = Effect.fnUntraced(function* (setIdle = false) {
+        const clearStoppedBackgroundThreads = Effect.fnUntraced(function* (
+          openTurnSessionId?: string,
+        ) {
           const terminatedAt = yield* DateTime.now;
           const threadsWithPending = [...(yield* Ref.get(providerThreadByNativeSessionId))].filter(
             ([, thread]) => (thread.pendingBackgroundTasks?.length ?? 0) > 0 || thread.goal != null,
@@ -4262,7 +4287,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           for (const [nativeSessionId, thread] of threadsWithPending) {
             const cleared: OrchestrationV2ProviderThread = {
               ...thread,
-              ...(setIdle && thread.status === "active" ? { status: "idle" as const } : {}),
+              ...(thread.status === "active" && nativeSessionId !== openTurnSessionId
+                ? { status: "idle" as const }
+                : {}),
               pendingBackgroundTasks: [],
               ...(thread.goal != null ? { goal: null } : {}),
               updatedAt: terminatedAt,
@@ -4306,6 +4333,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }),
           );
           yield* terminalizeCarryoverSubagents(previousCarryover, "failed");
+<<<<<<< origin/main
           yield* clearStoppedBackgroundThreads(setIdle);
         });
         const clearTerminatedRuntimeWork = Effect.fnUntraced(function* (setIdle = false) {
@@ -4329,6 +4357,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* clearTerminatedBackgroundWork(setIdle);
+=======
+          for (const thread of (yield* Ref.get(providerThreadByNativeSessionId)).values()) {
+            const lostTasks = thread.pendingBackgroundTasks ?? [];
+            if (
+              thread.ownerNodeId !== null ||
+              thread.appThreadId === null ||
+              lostTasks.length === 0
+            )
+              continue;
+            yield* emitProviderEvent({
+              type: "background_work.lost",
+              driver,
+              threadId: thread.appThreadId,
+              providerThreadId: thread.id,
+              tasks: lostTasks,
+            });
+          }
+          // A settled turn's snapshot is still cached as active; only an open turn still runs.
+          const active = yield* Ref.get(activeTurn);
+          yield* clearStoppedBackgroundThreads(
+            active === null || active.finalized ? undefined : active.nativeThreadId,
+          );
+>>>>>>> upstream/main
         });
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
@@ -4416,7 +4467,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             httpMcpServers: mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+              : {
+                  processEnvironment: {
+                    ...mcpContext.processEnvironment,
+                    [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
+                  },
+                }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
@@ -4832,15 +4888,43 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           status: "pending" | "completed" | "cancelled",
           atPromptStart = false,
         ) =>
-          emitProviderEvent({
-            type: "steer.updated",
-            driver,
-            threadId: context.input.threadId,
-            runId: context.input.runId,
-            messageId,
-            status,
-            ...(atPromptStart ? { atPromptStart: true } : {}),
-          });
+          context.launchNotices.has(messageId)
+            ? Effect.void
+            : emitProviderEvent({
+                type: "steer.updated",
+                driver,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                messageId,
+                status,
+                ...(atPromptStart ? { atPromptStart: true } : {}),
+              });
+
+        const readLaunchNotices = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          const read: Array<MessageId> = [];
+          for (const [messageId, wasRead] of context.launchNotices) {
+            if (wasRead !== "read" && (yield* wasRead)) read.push(messageId);
+          }
+          return read;
+        });
+
+        const reportReadLaunchNotices = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          messageIds: ReadonlyArray<MessageId>,
+        ) {
+          for (const messageId of messageIds) {
+            if (context.launchNotices.get(messageId) === "read") continue;
+            context.launchNotices.set(messageId, "read");
+            yield* emitProviderEvent({
+              type: "steer.updated",
+              driver,
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              messageId,
+              status: "completed",
+            });
+          }
+        });
 
         const settlePendingPromptSteers = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -4957,9 +5041,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           notification: EffectAcpSchema.SessionNotification,
         ) {
+          const update = notification.update;
+          if (update.sessionUpdate === "usage_update" && context.launchNotices.size > 0) {
+            const generation = yield* Ref.get(runtimeCallbackGeneration);
+            yield* readLaunchNotices(context).pipe(
+              Effect.flatMap((read) =>
+                read.length === 0
+                  ? Effect.void
+                  : runRuntimeCallbackAtGeneration(
+                      generation,
+                      Effect.suspend(() =>
+                        context.finalized ? Effect.void : reportReadLaunchNotices(context, read),
+                      ),
+                    ),
+              ),
+              Effect.forkIn(sessionScope),
+            );
+          }
           const boundary = context.steerBoundary;
           if (boundary === undefined) return;
-          const update = notification.update;
           const isKnownToolCall =
             (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
             context.tools.has(update.toolCallId);
@@ -5196,7 +5296,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
-            const text = acpContentBlockDisplayText(update.content);
+            const text = acpContentBlockFullText(update.content);
             if (text !== undefined) {
               yield* emitSubagentAssistant(subagent, text, "append", update.messageId);
             }
@@ -5206,7 +5306,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (update.content === undefined) return;
             const text = (update.content ?? [])
               .flatMap((content) => {
-                const display = acpContentBlockDisplayText(content);
+                const display = acpContentBlockFullText(content);
                 return display === undefined ? [] : [display];
               })
               .join("\n");
@@ -7783,7 +7883,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             replace = false,
           ) {
             const blocks = content.flatMap((block) => {
-              const display = acpContentBlockDisplayText(block);
+              const display =
+                role === "user"
+                  ? acpContentBlockDisplayText(block)
+                  : acpContentBlockFullText(block);
               return display === undefined
                 ? []
                 : [
@@ -7946,7 +8049,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               new Set(),
             );
             if (!(yield* Ref.get(stoppedRunQuarantine))) {
-              yield* reconcileSettledDetachedAwaitedTasks(sessionId, ownedEndedIds);
+              yield* reconcileDetachedAwaitedTasks(sessionId, ownedEndedIds);
               yield* refreshSettledGoal(sessionId, { allowBufferedWake: true });
             }
           });
@@ -8031,7 +8134,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // When continuations are enabled, the wake turn's finalize clears the roster once
               // the agent reacts; clearing early can finalize a delegated child before its reply.
               if (active === null && !postSettleContinuationEnabled) {
-                yield* reconcileSettledDetachedAwaitedTasks(
+                yield* reconcileDetachedAwaitedTasks(
                   owner.nativeThreadId,
                   new Set([update.toolCallId]),
                 );
@@ -8042,6 +8145,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             } else {
               yield* reportKeptCommandEnded(owner);
+            }
+            // A command released from awaiting during this turn is still listed too.
+            if (active?.finalized === false) {
+              yield* reconcileDetachedAwaitedTasks(
+                owner.nativeThreadId,
+                new Set([update.toolCallId]),
+              );
             }
           }
           return { projected: true, detachedAwaitedEnded } as const;
@@ -8651,7 +8761,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       unassignedEndedDetachedAwaitedIds,
                       new Set(),
                     );
-                    yield* reconcileSettledDetachedAwaitedTasks(notification.sessionId, unassigned);
+                    yield* reconcileDetachedAwaitedTasks(notification.sessionId, unassigned);
                   }
                 }),
               );
@@ -8764,14 +8874,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               break;
             }
             case "agent_message_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "assistant", text, update.messageId);
               }
               break;
             }
             case "agent_thought_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
@@ -8783,9 +8893,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (update.content === undefined) break;
               const text = (update.content ?? [])
                 .flatMap((content) => {
+                  if (update.sessionUpdate !== "user_message") {
+                    return acpContentBlockFullText(content) ?? [];
+                  }
                   const display = acpContentBlockDisplayText(content);
                   if (display === undefined) return [];
-                  if (update.sessionUpdate !== "user_message") return [display];
                   // Unwrap before the display cut: the cut can drop the envelope's closing tag.
                   const shown =
                     content.type === "text"
@@ -11461,6 +11573,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
+          yield* reportReadLaunchNotices(context, yield* readLaunchNotices(context));
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
@@ -13476,8 +13589,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
+<<<<<<< origin/main
               transcriptGrewAt: 0,
               steerReceipts: [],
+=======
+              completedPreSteerStep: null,
+              launchNotices: new Map(),
+>>>>>>> upstream/main
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
@@ -13824,9 +13942,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
+                  const noticeWasRead =
+                    turnInput.requeuedIfUnread === true && checkPromptOutcome !== undefined
+                      ? flavor.steerWasRead?.(checkPromptOutcome, text)
+                      : undefined;
                   if (
                     trackSteer &&
-                    ((yield* Ref.get(pendingRuntimeRequests)).size > 0 || agentRequests.size > 0)
+                    ((yield* Ref.get(pendingRuntimeRequests)).size > 0 ||
+                      agentRequests.size > 0 ||
+                      (turnInput.requeuedIfUnread === true && noticeWasRead === undefined))
                   ) {
                     return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                       driver,
@@ -13905,6 +14029,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* cancelUnsettledReplyVerification(context);
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
+                  if (noticeWasRead !== undefined) {
+                    context.launchNotices.set(turnInput.message.messageId, noticeWasRead);
+                  }
                   if (trackSteer && context.steerBoundary !== undefined) {
                     const existingReply = lastAssistantReply(context);
                     const decision = context.steerBoundary.onSteerQueued({
@@ -14450,9 +14577,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               }
             : {}),
+<<<<<<< origin/main
           ...(steersWithPrompt && flavor.promptSteerBoundary !== undefined
             ? { reportsSteerAcceptance: true }
             : {}),
+=======
+          reportsLaunchNoticeReads: steersWithPrompt && flavor.steerWasRead !== undefined,
+>>>>>>> upstream/main
           steerTurn: Effect.fn("AcpAdapter.steerTurn")(
             function* (turnInput) {
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
@@ -14757,7 +14888,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             if (context !== null) {
                               yield* finalizeTurn(context, "interrupted");
                             } else {
-                              yield* clearStoppedBackgroundThreads(true);
+                              yield* clearStoppedBackgroundThreads();
                             }
                           }),
                         );
@@ -14846,7 +14977,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           yield* quarantineStoppedRun();
                           yield* cancelPendingRuntimeRequests();
                           yield* terminalizeCarryoverSubagents(orphanCarryover, "interrupted");
-                          yield* clearStoppedBackgroundThreads(true);
+                          yield* clearStoppedBackgroundThreads();
                         }
                         return undefined;
                       }

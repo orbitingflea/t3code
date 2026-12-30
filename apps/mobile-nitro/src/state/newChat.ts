@@ -595,11 +595,15 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   draftMutationGeneration += 1;
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
+<<<<<<< origin/main
   const { pullRequestReference, explicitEnvironmentId, ...rest } = current;
+=======
+>>>>>>> upstream/main
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
+<<<<<<< origin/main
   const keepExplicit =
     explicitEnvironmentId !== undefined &&
     (patch.environmentId === undefined || patch.environmentId === explicitEnvironmentId);
@@ -607,7 +611,17 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
     ...rest,
     ...(keepExplicit ? { explicitEnvironmentId } : {}),
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+=======
+  const { pullRequestReference, ...next } = {
+    ...current,
+    ...(sameProject ? {} : { pullRequestReference: undefined }),
+>>>>>>> upstream/main
     ...patch,
+  };
+  // The saved draft's schema takes a missing key, not an undefined one.
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...next,
+    ...(pullRequestReference !== undefined ? { pullRequestReference } : {}),
   });
 }
 

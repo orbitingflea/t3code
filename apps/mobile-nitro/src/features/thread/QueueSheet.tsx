@@ -496,6 +496,7 @@ function openQueueSheet(target: QueueSheetTarget): void {
     sheet,
     mNow(msg({ context: "title of the queued messages sheet" })`Queued`),
     "",
+    true,
     () => {},
     () => appAtomRegistry.set(targetAtom, null),
   );

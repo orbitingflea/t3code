@@ -1,3 +1,4 @@
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -24,8 +25,11 @@ import {
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
+<<<<<<< origin/main
   scopedIdleCompaction,
   scopedSettingsAreMixed,
+=======
+>>>>>>> upstream/main
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";

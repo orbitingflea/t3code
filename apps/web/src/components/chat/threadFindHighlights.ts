@@ -557,6 +557,7 @@ const excludedByRange = new WeakMap<
   readonly { readonly element: HTMLElement; readonly isMath: boolean }[]
 >();
 
+<<<<<<< origin/main
 // Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs;
 // skipped file-link prefixes are excluded so cross-chip highlights do not paint them.
 export function splitHighlightRange(range: Range) {
@@ -569,6 +570,13 @@ export function splitHighlightRange(range: Range) {
     range.startContainer === range.endContainer &&
     range.endOffset - range.startOffset === 1
   ) {
+=======
+// Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs.
+export function splitMathRange(range: Range) {
+  const math = mathByRange.get(range);
+  if (!math) return { text: [range], math: [] as readonly HTMLElement[] };
+  if (range.startContainer === range.endContainer && range.endOffset - range.startOffset === 1) {
+>>>>>>> upstream/main
     return { text: [] as Range[], math };
   }
   const text: Range[] = [];

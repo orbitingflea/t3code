@@ -43,7 +43,12 @@ interface ZipArchive {
 }
 
 type ArchiveState =
-  | { readonly status: "loading"; readonly receivedBytes: number; readonly timeLeft: string | null }
+  | {
+      readonly status: "loading";
+      readonly receivedBytes: number;
+      readonly totalBytes?: number;
+      readonly timeLeft: string | null;
+    }
   | { readonly status: "locked"; readonly bytes: ArrayBuffer; readonly incorrect: boolean }
   | { readonly status: "ready"; readonly archive: ZipArchive }
   | {
@@ -201,6 +206,7 @@ function ZipArchiveSession(props: {
           response,
           new Error(`The ZIP download failed with ${response.status}.`),
         );
+      const totalBytes = knownSize ?? 0;
       let buffer: ArrayBuffer;
       if (response.body && typeof response.body.getReader === "function") {
         const reader = response.body.getReader();
@@ -216,10 +222,11 @@ function ZipArchiveSession(props: {
             setState({
               status: "loading",
               receivedBytes: received,
+              totalBytes,
               timeLeft: zipDownloadTimeLeft(
                 {
                   receivedBytes: received,
-                  totalBytes: sizeBytes,
+                  totalBytes,
                   elapsedMs: Date.now() - startedAt,
                 },
                 mNow,
@@ -269,7 +276,8 @@ function ZipArchiveSession(props: {
   }, [props.url, sizeBytes, props.limit]);
 
   if (state.status === "loading") {
-    const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
+    const totalBytes = state.totalBytes ?? sizeBytes;
+    const fraction = totalBytes > 0 ? Math.min(1, state.receivedBytes / totalBytes) : 0;
     return (
       <View
         layout={{
@@ -284,12 +292,12 @@ function ZipArchiveSession(props: {
         <ActivityIndicator />
         <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
           {state.receivedBytes > 0
-            ? sizeBytes > 0
-              ? `${formatAttachmentSize(state.receivedBytes, m, locale)} / ${formatAttachmentSize(sizeBytes, m, locale)}`
+            ? totalBytes > 0
+              ? `${formatAttachmentSize(state.receivedBytes, m, locale)} / ${formatAttachmentSize(totalBytes, m, locale)}`
               : formatAttachmentSize(state.receivedBytes, m, locale)
             : m(msg("Opening ZIP..."))}
         </Text>
-        {sizeBytes > 0 && state.receivedBytes > 0 ? (
+        {totalBytes > 0 && state.receivedBytes > 0 ? (
           <View
             layout={{
               width: "100%",

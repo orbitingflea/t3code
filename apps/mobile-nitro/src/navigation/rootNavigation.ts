@@ -287,6 +287,11 @@ export function openNewChatWithDraft(): void {
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
+/** Opens Arrange threads in Chats, or in Settings when Chats is in the overflow. */
+export function openThreadArrangement(): void {
+  openTabDetail(hasTab("Chats") ? "Chats" : "SettingsTab", "ThreadArrangement");
+}
+
 /** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
 export function openScheduledTask(environmentId: EnvironmentId, taskId: ScheduledTaskId): void {
   if (container === null || !container.isReady()) return;
@@ -463,7 +468,16 @@ export function openAppLink(link: AppLink): void {
   }
   switch (link.kind) {
     case "chats":
-      container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
+      if (hasTab("Chats")) {
+        container.navigate("Tabs", { screen: "Chats" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "OverflowChats" },
+          [],
+          (route) => route.name === "OverflowChats",
+        );
+      }
       return;
     case "wrapped":
       if (hasTab("UsageTab")) {
@@ -485,8 +499,22 @@ export function openAppLink(link: AppLink): void {
       openTabOrOverflow("SystemTab", "OverflowSystem");
       return;
     case "workflows":
+<<<<<<< origin/main
       selectForgeList("workflows");
       openTabOrOverflow("PullRequests", "OverflowPullRequests");
+=======
+      if (hasTab("PullRequests")) {
+        selectForgeList("workflows");
+        container.navigate("Tabs", { screen: "PullRequests" });
+      } else {
+        showDetailInTab(
+          "SettingsTab",
+          { name: "Workflows" },
+          [],
+          (route) => route.name === "Workflows",
+        );
+      }
+>>>>>>> upstream/main
       return;
     case "workflow-run": {
       const params = {
@@ -685,7 +713,8 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         container.dispatch({
           type: "SET_PARAMS",
-          payload: { params },
+          // A link names its own machine, so it is no longer about the one a route was added to.
+          payload: { params: { ...params, routeFor: undefined } },
           source: top.key,
           target: stack.key,
         });
