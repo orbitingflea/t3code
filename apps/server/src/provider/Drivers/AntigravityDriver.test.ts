@@ -595,6 +595,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             elicitation: { form: {} },
           },
         ]);
+        expect(
+          h.launches
+            .filter((launch) => launch.agent)
+            .map((launch) => launch.environment.AGENTKIT_AUTOMATED),
+        ).toEqual(["1", "1", "1", undefined]);
       }),
   );
 
