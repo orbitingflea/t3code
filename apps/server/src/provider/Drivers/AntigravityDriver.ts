@@ -864,7 +864,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
-      options?: { readonly trackAccount?: boolean; readonly shareProcess?: boolean },
+      options?: { readonly threadSession?: boolean; readonly shareProcess?: boolean },
     ): Effect.fn.Return<
       Effect.Success<ReturnType<AntigravityAdapterOptions["makeRuntime"]>>,
       AcpErrors.AcpError | ProviderSetupError,
@@ -888,7 +888,7 @@ export const AntigravityDriver: ProviderDriver<
         spawn,
         baseEnv: spawnBaseEnv,
         cwd: runtimeInput.cwd,
-        trackAccount: options?.trackAccount === true,
+        threadSession: options?.threadSession === true,
       });
       const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
       let sharedLogFile: string | undefined;
@@ -1414,7 +1414,7 @@ export const AntigravityDriver: ProviderDriver<
           instanceId,
           selfInvocation,
           environment: processEnvironment,
-          makeRuntime: (input) => makeRuntime(input, { trackAccount: true, shareProcess: true }),
+          makeRuntime: (input) => makeRuntime(input, { threadSession: true, shareProcess: true }),
           withProcess: authFlow.withProcess,
           defaultModel,
           models,
