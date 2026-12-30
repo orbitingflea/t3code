@@ -779,4 +779,61 @@ describe("fork/sqliteStartup", () => {
         assert.deepEqual(rows, [{ thread_id: "thread:voice-idx" }]);
       }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect("serves normalized native session ID lookups from an index", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ts = "2026-12-30T00:00:00.000Z";
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads (
+          provider_thread_id, thread_id, provider, status, updated_at, payload_json
+        ) VALUES
+          ('pt:match', 'thread:match', 'codex', 'idle', ${ts},
+            '{"nativeThreadRef":{"nativeId":" Native-A "}}'),
+          ('pt:other', 'thread:other', 'codex', 'idle', ${ts},
+            '{"nativeThreadRef":{"nativeId":"native-b"}}'),
+          ('pt:malformed', 'thread:malformed', 'codex', 'idle', ${ts}, '{broken')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_run_attempts (
+          attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+          provider_thread_id, status, payload_json
+        ) VALUES
+          ('attempt:match', 'thread:match', 'run:1', 1, 'node:1', 'codex', 'pt:match', 'completed',
+            '{"nativeThreadId":" Native-A "}'),
+          ('attempt:other', 'thread:other', 'run:2', 1, 'node:2', 'codex', 'pt:other', 'completed',
+            '{"nativeThreadId":"native-b"}'),
+          ('attempt:malformed', 'thread:malformed', 'run:3', 1, 'node:3', 'codex', 'pt:malformed',
+            'completed', '{broken')
+      `;
+      yield* runForkSqliteStartup();
+
+      for (const [table, path, index] of [
+        [
+          "orchestration_v2_projection_provider_threads",
+          "$.nativeThreadRef.nativeId",
+          "fork_projection_provider_threads_normalized_native_id_idx",
+        ],
+        [
+          "orchestration_v2_projection_run_attempts",
+          "$.nativeThreadId",
+          "fork_projection_run_attempts_normalized_native_id_idx",
+        ],
+      ] as const) {
+        const query = `
+          SELECT source.thread_id FROM ${table} source
+          WHERE lower(trim(CASE WHEN json_valid(source.payload_json)
+            THEN json_extract(source.payload_json, '${path}') END))
+            IN (SELECT value FROM json_each(?))
+        `;
+        const params = ['["native-a"]'];
+        const plan = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${query}`,
+          params,
+        );
+        assert.include(plan.map((row) => row.detail).join("\n"), `USING INDEX ${index}`);
+        assert.deepEqual(yield* sql.unsafe(query, params), [{ thread_id: "thread:match" }]);
+      }
+    }).pipe(Effect.provide(makeLayer())),
+  );
 });

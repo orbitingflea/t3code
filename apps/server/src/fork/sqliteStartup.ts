@@ -379,6 +379,35 @@ const ensureRuntimeScanPartialIndexes = Effect.fn(
   }
 });
 
+/**
+ * Serves external read-only lookups by native session ID; SQLite uses these indexes only when a
+ * query repeats the indexed expression.
+ */
+const ensureNativeSessionIdIndexes = Effect.fn("ForkSqliteStartup.ensureNativeSessionIdIndexes")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_provider_threads_normalized_native_id_idx
+      ON orchestration_v2_projection_provider_threads(
+        lower(trim(
+          CASE
+            WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+          END
+        ))
+      )
+    `;
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_projection_run_attempts_normalized_native_id_idx
+      ON orchestration_v2_projection_run_attempts(
+        lower(trim(
+          CASE
+            WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadId')
+          END
+        ))
+      )
+    `;
+  },
+);
+
 const RETIRED_FORK_MIGRATIONS: ReadonlyArray<readonly [id: number, name: string]> = [
   [183, "WorkflowWaitIndexes"],
   [184, "RuntimeScanPartialIndexes"],
@@ -422,6 +451,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* ensureVoiceTranscriptIndex(sql);
   yield* ensureWorkflowIndexes(sql);
   yield* ensureRuntimeScanPartialIndexes(sql);
+  yield* ensureNativeSessionIdIndexes(sql);
   yield* backfillSpokenInlineWorkOutput(sql);
   yield* backfillVoiceMessageSearchText(sql);
   yield* syncMessageSearchTriggers(sql);
