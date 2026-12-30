@@ -257,6 +257,7 @@ export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
     readonly entry: { readonly target: { readonly label: string } };
+    readonly connection?: { readonly phase: string } | undefined;
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
@@ -378,11 +379,33 @@ export const hubRowKey = (
   account: UsageLimitSourceAccount,
 ) => resolveKey(account) ?? hubAccountKey(hubIdentity(environmentId, source), account);
 
-// Source ids are environment-local, so only a remote endpoint names the same hub across environments.
+const isDisconnected = (presentation: {
+  readonly connection?: { readonly phase: string } | undefined;
+}) => presentation.connection !== undefined && presentation.connection.phase !== "connected";
+
+/**
+ * Selects the sources to read and report on. A connected source that reads a whole pool answers
+ * for it, so partial and failing sources of that pool are left out.
+ */
+export function limitSourceFilter(presentations: LimitPresentations) {
+  const answeredPools = new Set<string>();
+  for (const presentation of presentations.values()) {
+    if (isDisconnected(presentation)) continue;
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.poolId && source.coversWholePool) answeredPools.add(source.poolId);
+    }
+  }
+  return (source: UsageLimitSourceSnapshot | undefined): boolean =>
+    !source?.poolId || source.coversWholePool === true || !answeredPools.has(source.poolId);
+}
+
+// Source ids are environment-local, so only a wholly read pool or a remote endpoint names the same
+// hub across environments. Partial readings of one pool can list different accounts.
 export function hubIdentity(
   environmentId: EnvironmentId | undefined,
-  source: Pick<UsageLimitSourceSnapshot, "id" | "endpoint">,
+  source: Pick<UsageLimitSourceSnapshot, "id" | "endpoint" | "poolId" | "coversWholePool">,
 ): string {
+  if (source.poolId && source.coversWholePool) return `pool:${source.poolId}`;
   // The server supplies canonical endpoints; native URL polyfills can misparse IPv6 hosts.
   const endpoint = source.endpoint;
   const host = endpoint?.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:\/|$)/)?.[1];
@@ -544,8 +567,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   }
   const labelEnvironment = presentations.size > 1;
   const hubOverlay = createHubAccountOverlay();
+  const isSelected = limitSourceFilter(presentations);
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
@@ -589,6 +614,7 @@ function unshownFailedHubAccounts(
   presentations: LimitPresentations,
 ): ReadonlyMap<UsageLimitSourceAccount, string> {
   const resolveKey = limitAccountKeyResolver(presentations);
+  const isSelected = limitSourceFilter(presentations);
   const shownRows = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
@@ -597,6 +623,7 @@ function unshownFailedHubAccounts(
       }
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) === null) {
           shownRows.add(hubRowKey(resolveKey, environmentId, source, account));
@@ -607,6 +634,7 @@ function unshownFailedHubAccounts(
   const failed = new Map<UsageLimitSourceAccount, string>();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       for (const account of source.accounts) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
         const row = hubRowKey(resolveKey, environmentId, source, account);
@@ -1050,6 +1078,7 @@ export function collectLimitNotices(
   const notices = new Set<string>();
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
+  const isSelected = limitSourceFilter(presentations);
   for (const presentation of presentations.values()) {
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
@@ -1068,6 +1097,7 @@ export function collectLimitNotices(
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
@@ -1078,8 +1108,9 @@ export function collectLimitNotices(
           ),
         );
       } else if (
+        !isDisconnected(presentation) &&
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
-        0
+          0
       ) {
         notices.add(copy.noAccountsReported(label(environmentLabel, source.label)));
       }

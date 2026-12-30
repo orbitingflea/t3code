@@ -21,6 +21,7 @@ import {
   hubRowKey,
   type LimitAccount,
   limitAccountKeyResolver,
+  limitSourceFilter,
   type LimitPool,
   type LimitPoolWindow,
   type LimitPresentations,
@@ -688,8 +689,10 @@ export function collectHistoryWeights(
       });
     }
   }
+  const isSelected = limitSourceFilter(options?.presentations ?? new Map());
   for (const [environmentId, presentation] of options?.presentations ?? []) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (!isSelected(source)) continue;
       recordSource({ ...source, environmentId, scopeKey: `${environmentId}:${source.id}` });
     }
   }

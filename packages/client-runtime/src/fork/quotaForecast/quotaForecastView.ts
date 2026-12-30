@@ -9,6 +9,7 @@ import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageL
 import {
   antigravityWindowGroup,
   displayLimitWindows,
+  limitSourceFilter,
   type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -164,7 +165,7 @@ function poolEnvironments(
   const primary: EnvironmentId[] = [];
   const fallbacks: EnvironmentId[] = [];
   for (const { environmentId, presentation } of candidates) {
-    const identities = environmentPoolSourceIds(presentation, driver).map(
+    const identities = environmentPoolSourceIds(presentations, environmentId, driver).map(
       (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
     );
     if (identities.some((identity) => !claimed.has(identity))) {
@@ -209,6 +210,7 @@ function mergeEnvironmentHistories(input: {
       orderedEnvIds.push(entry.environmentId);
     }
   }
+  const isSelected = limitSourceFilter(presentations);
   const claimed = new Set<string>();
   const staleClaimed = new Set<string>();
   const sources: Array<QuotaForecastHistorySource & { readonly scopeKey: string }> = [];
@@ -242,7 +244,7 @@ function mergeEnvironmentHistories(input: {
         : "";
     if (entry.error) {
       const identities = presentation
-        ? environmentPoolSourceIds(presentation, driver).map(
+        ? environmentPoolSourceIds(presentations, environmentId, driver).map(
             (sourceId) => poolSourceIdentity(environmentId, presentation, sourceId).identity,
           )
         : [];
@@ -259,7 +261,13 @@ function mergeEnvironmentHistories(input: {
         presentation,
         source.sourceId,
       );
-      if (claimed.has(identity) || !poolSourceMatchesDriver(snapshot, driver)) continue;
+      if (
+        claimed.has(identity) ||
+        !isSelected(snapshot) ||
+        !poolSourceMatchesDriver(snapshot, driver)
+      ) {
+        continue;
+      }
       const sourceError = source.error
         ? displayHistoryError(source.error, "Could not reach quota pool.")
         : null;
@@ -290,6 +298,7 @@ function mergeEnvironmentHistories(input: {
       if (
         claimed.has(identity) ||
         staleClaimed.has(identity) ||
+        !isSelected(snapshot) ||
         !poolSourceMatchesDriver(snapshot, driver) ||
         (source.error && source.points.length === 0)
       ) {

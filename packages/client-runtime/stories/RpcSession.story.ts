@@ -902,6 +902,55 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
     },
   );
 
+  it.effect("keeps only the pool of each quota source in the offline config cache", () => {
+    const host = Rpc.box("rpc-quota-pool-host");
+    const pool = {
+      id: UsageLimitSourceId.make("pool"),
+      kind: "pool" as const,
+      label: "Pool",
+      endpoint: "http://127.0.0.1:8080",
+      poolId: "pool-a",
+      checkedAt: T0,
+      accounts: [],
+    };
+
+    return Story.make({
+      name: "rpc-quota-pool-cache",
+      hosts: [host],
+      connection: COMPACT_CONFIG_OPTS,
+    })(
+      Story.Client.registerBearer(host, { bearerToken: "pool-token" }),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Rpc.openDurableConfig(host, COMPACT_CONFIG_OPTS),
+      Story.Host.pushConfig(host, {
+        version: 1,
+        type: "usageLimitSourcesUpdated",
+        payload: {
+          sources: [
+            { ...pool, coversWholePool: true },
+            { ...pool, id: UsageLimitSourceId.make("unnamed"), poolId: undefined },
+          ],
+        },
+      }),
+      Rpc.expectDurableConfig(
+        host,
+        "receives the live sources",
+        (c) => c.usageLimitSources?.length === 2,
+        (c) => expect(c.usageLimitSources?.[0]?.coversWholePool).toBe(true),
+      ),
+      Story.advance("1 second"),
+      Story.Host.dropSockets(host, { code: 1006 }),
+      Story.Client.awaitPhase(host, "backoff"),
+      Rpc.openDurableConfig(host, COMPACT_CONFIG_OPTS),
+      Rpc.expectDurableConfig(
+        host,
+        "restores which pool the source reached",
+        () => true,
+        (c) => expect(c.usageLimitSources).toEqual([pool]),
+      ),
+    );
+  });
+
   it.effect(
     "reuses cached ServerConfig via knownConfigDigest on reconnect, keeps live settingsPatched working, and tolerates old servers",
     () => {

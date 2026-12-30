@@ -46,6 +46,20 @@ import {
   withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
 
+/** Drops live machine state. A pool source keeps only which pool it reaches, to stay known offline. */
+function cacheableServerConfig(config: ServerConfig): ServerConfig {
+  const {
+    lastEventLoopStall: _stall,
+    serverTime: _serverTime,
+    ...rest
+  } = withoutEnvironmentThemes(config);
+  const pools = config.usageLimitSources?.flatMap(
+    ({ id, kind, label, endpoint, poolId, checkedAt }) =>
+      poolId ? [{ id, kind, label, endpoint, poolId, checkedAt, accounts: [] }] : [],
+  );
+  return pools?.length ? { ...rest, usageLimitSources: pools } : rest;
+}
+
 const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
   version: 1,
   type: "snapshot",
@@ -169,8 +183,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     );
     const state = yield* SubscriptionRef.make<Option.Option<ServerConfigProjection>>(
       Option.map(cachedConfig, (cached) => ({
-        config: withoutEnvironmentThemes(cached),
-        latestEvent: cachedConfigSnapshotEvent(withoutEnvironmentThemes(cached)),
+        config: cacheableServerConfig(cached),
+        latestEvent: cachedConfigSnapshotEvent(cacheableServerConfig(cached)),
         source: "cache" as const,
       })),
     );
@@ -185,14 +199,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       // A cached stall would read as a fresh freeze on the next launch, and
       // serverTime changes every connect, which would rewrite the cache each time.
       // Pressure is live-only.
-      const {
-        environmentThemes: _themes,
-        usageLimitSources: _sources,
-        lastEventLoopStall: _stall,
-        hostPressure: _pressure,
-        serverTime: _serverTime,
-        ...cacheable
-      } = config;
+      const cacheable = cacheableServerConfig(config);
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
         return true;
       }

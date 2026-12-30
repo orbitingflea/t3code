@@ -4,6 +4,7 @@ import {
   type QuotaForecastHistoryEntry,
   type QuotaForecastHistoryQueryKey,
 } from "@t3tools/client-runtime/fork/quota-forecast-queries";
+import type { EnvironmentPresentationWithProviders } from "@t3tools/client-runtime/state/presentation";
 import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { QuotaForecastProvider } from "@t3tools/contracts/fork/quotaForecast";
@@ -64,8 +65,9 @@ export function useQuotaForecastBudgets(
   };
 }
 
-export function useRefreshQuotaForecastHistory() {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+export function useRefreshQuotaForecastHistory(
+  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+) {
   const triggerRefresh = useAtomSet(queries.refreshHistoryAtom);
   return (environmentId: EnvironmentId | null) => triggerRefresh({ presentations, environmentId });
 }

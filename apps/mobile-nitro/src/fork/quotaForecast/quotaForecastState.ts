@@ -148,13 +148,8 @@ export function refreshQuotaForecast(
   const selected = selectPresentations(presentations, selectedEnvironmentIds);
   const authorizedBudgetEnvIds = new Set<EnvironmentId>();
   for (const [environmentId, presentation] of selected) {
-    const hasPool =
-      (presentation.serverConfig?.usageLimitSources?.some((s) => s.kind === "pool") ?? false) ||
-      Object.values(presentation.serverConfig?.settings?.usageLimitSources ?? {}).some(
-        (s) => s.enabled && s.kind === "pool",
-      );
-    if (hasPool && presentation.connection.phase === "connected") {
-      appAtomRegistry.set(queries.refreshHistoryAtom, { presentations, environmentId });
+    if (presentation.connection.phase === "connected") {
+      appAtomRegistry.set(queries.refreshHistoryAtom, { presentations: selected, environmentId });
     }
     if (readEnvironmentScope(environmentId, AuthDiagnosticsReadScope)) {
       authorizedBudgetEnvIds.add(environmentId);

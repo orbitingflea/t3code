@@ -468,7 +468,7 @@ export function MergedUsageLimits({
   const [openedAt, setOpenedAt] = useState(() => Date.now());
   const nowMs = Math.max(refreshedAt, openedAt, Date.parse(`${useNowMinute()}:00Z`));
   const preferences = useQuotaForecastPreferences();
-  const refreshHistory = useRefreshQuotaForecastHistory();
+  const refreshHistory = useRefreshQuotaForecastHistory(presentations);
   const { budgets, refreshBudgets } = useQuotaForecastBudgets(selectedEnvironmentIds);
 
   const accounts = collectLimitAccounts(presentations);

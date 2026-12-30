@@ -11,6 +11,7 @@ import type {
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { collectLimitAccounts, collectLimitPools } from "@t3tools/shared/usageLimits";
+import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
@@ -752,6 +753,91 @@ describe("quotaForecastView", () => {
     });
     expect(fallbackPanel.drainSummary).toBe("Using 10.0% per hour · 1 account");
     expect(fallbackPanel.view?.note).toBeNull();
+  });
+
+  it("reads a shared quota pool only from a connected environment that sees all of it", () => {
+    const hub = EnvironmentId.make("env-hub");
+    const failing = EnvironmentId.make("env-failing");
+    const offline = EnvironmentId.make("env-offline");
+    const otherPool = EnvironmentId.make("env-other-pool");
+    const sourceId = UsageLimitSourceId.make("pool");
+    const url = "http://127.0.0.1:8080";
+    const source = (
+      poolId: string,
+      reading: Partial<UsageLimitSourceSnapshots[number]>,
+    ): UsageLimitSourceSnapshots[number] => ({
+      id: sourceId,
+      kind: "pool",
+      label: "Pool",
+      endpoint: url,
+      checkedAt: CHECKED_AT,
+      poolId,
+      accounts: [],
+      ...reading,
+    });
+    const account = {
+      id: "acct",
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: {
+        checkedAt: CHECKED_AT,
+        windows: [{ ...WEEKLY_WINDOW, id: "secondary", usedPercent: 50 }],
+      },
+    };
+    const environments = (
+      hubReading: Partial<UsageLimitSourceSnapshots[number]>,
+      hubConnection: Partial<EnvironmentPresentationWithProviders["connection"]> = {},
+    ) => {
+      return new Map([
+        [
+          failing,
+          makePresentation("Failing", [], {}, [source("shared", { error: "failing refused" })]),
+        ],
+        [hub, makePresentation("Hub", [], hubConnection, [source("shared", hubReading)])],
+        [offline, makePresentation("Offline", [], { phase: "offline" }, [source("shared", {})])],
+        [
+          otherPool,
+          makePresentation("Other", [], {}, [source("other", { error: "other refused" })]),
+        ],
+      ]);
+    };
+    const view = (
+      presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentationWithProviders>,
+      selectedIds: ReadonlySet<EnvironmentId> | null = null,
+    ) => {
+      const selected = new Map(
+        [...presentations].filter(([id]) => selectedIds === null || selectedIds.has(id)),
+      );
+      const query = selectProviderLimitsQuery({
+        presentations: selected,
+        pool: collectLimitPools(collectLimitAccounts(selected), NOW_MS)[0],
+        providerId: "codex",
+        preferences: DEFAULT_QUOTA_FORECAST_PREFERENCES,
+        expanded: false,
+        nowMs: NOW_MS,
+      });
+      return {
+        failures: collectLimitNotices(selected).flatMap(
+          (notice) => notice.match(/\w+ refused/) ?? [],
+        ),
+        asked: [...query.environmentIds, ...query.fallbackEnvironmentIds],
+      };
+    };
+
+    const full = { accounts: [account], coversWholePool: true };
+    expect(view(environments(full))).toEqual({
+      failures: ["other refused"],
+      asked: [hub, otherPool],
+    });
+    expect(view(environments(full), new Set([failing])).failures).toEqual(["failing refused"]);
+
+    for (const presentations of [
+      environments({ accounts: [account], coversWholePool: false }),
+      environments({ error: "hub refused" }),
+      environments(full, { phase: "offline" }),
+    ]) {
+      expect(view(presentations).failures).toContain("failing refused");
+      expect(view(presentations).asked).toContain(offline);
+    }
   });
 
   it("reports exhausted secondary Antigravity session windows even when weekly quota remains", () => {

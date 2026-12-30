@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -9,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as ServerConfig from "../../config.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as UsageLimitSources from "../../usage/UsageLimitSources.ts";
@@ -16,6 +18,10 @@ import { makeQuotaPoolApi, quotaPoolEndpoint } from "./quotaPoolApi.ts";
 import * as QuotaForecastService from "./QuotaForecastService.ts";
 
 const NOW_S = 1_765_728_000;
+
+const serverConfigLayer = ServerConfig.layerTest(process.cwd(), { prefix: "t3-quota-pool-" }).pipe(
+  Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
 
 const SAMPLE_USAGE_PAYLOAD = {
   now: NOW_S,
@@ -442,7 +448,7 @@ describe("quotaPoolApi", () => {
         settingsLayer,
         emptySecretResolver,
         alwaysAllowBackground,
-        NodeCrypto.layer,
+        serverConfigLayer,
         Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
       );
 
@@ -482,6 +488,76 @@ describe("quotaPoolApi", () => {
       expect(okSource?.retentionDays).toBe(14);
       expect(errSource?.error).toContain("HTTP 503");
     }),
+  );
+
+  it.effect("remembers across restarts which pool an address reached", () =>
+    Effect.gen(function* () {
+      const sourceId = UsageLimitSourceId.make("pool");
+      let usage: object | null = {
+        ...SAMPLE_USAGE_PAYLOAD,
+        pool_id: "pool-a",
+        visibility_scope: "full",
+      };
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const read = UsageLimitSources.make.pipe(
+        Effect.flatMap((sources) => Effect.andThen(sources.refresh, sources.current)),
+        Effect.map(([source]) => source),
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() =>
+                  HttpClientResponse.fromWeb(
+                    request,
+                    usage ? Response.json(usage) : new Response("down", { status: 502 }),
+                  ),
+                ),
+              ),
+            ),
+            emptySecretResolver,
+            alwaysAllowBackground,
+            Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
+          ),
+        ),
+        Effect.scoped,
+      );
+
+      expect(yield* read).toMatchObject({ poolId: "pool-a", coversWholePool: true });
+
+      usage = { ...SAMPLE_USAGE_PAYLOAD, pool_id: "pool-a", visibility_scope: "scoped" };
+      expect(yield* read).toMatchObject({ poolId: "pool-a", coversWholePool: false });
+
+      usage = null;
+      const failed = yield* read;
+      expect(failed).toMatchObject({ poolId: "pool-a", error: expect.any(String) });
+      expect(failed).not.toHaveProperty("coversWholePool");
+
+      const { usageLimitSources } = yield* settings.getSettings;
+      yield* settings.updateSettings({
+        usageLimitSources: {
+          [sourceId]: { ...usageLimitSources[sourceId]!, url: "http://127.0.0.1:9000" },
+        },
+      });
+      expect(yield* read).not.toHaveProperty("poolId");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          serverConfigLayer,
+          ServerSettings.layerTest({
+            usageLimitSources: {
+              [UsageLimitSourceId.make("pool")]: {
+                kind: "pool",
+                label: "Pool",
+                url: "http://127.0.0.1:8731",
+                managementKey: "secret-key",
+                enabled: true,
+              },
+            },
+          }),
+        ),
+      ),
+    ),
   );
 
   it.effect(
@@ -556,7 +632,7 @@ describe("quotaPoolApi", () => {
           }),
           emptySecretResolver,
           alwaysAllowBackground,
-          NodeCrypto.layer,
+          serverConfigLayer,
           Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.die("unused") }),
         );
 
