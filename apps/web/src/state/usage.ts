@@ -4,6 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
+  mayAskForUsageAccess,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -84,6 +85,32 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
   }).pipe(Atom.withLabel(`web-usage:window:${windowKey}`)),
 );
 
+const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStatus[] =>
+  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) => ({
+    environmentId,
+    label: presentation.entry.target.label,
+    pinned: presentation.entry.pinned === true,
+    isPending: false,
+    isConnected: presentation.connection.phase === "connected",
+    canReadDiagnostics: false,
+    accessRequests: [],
+    error: null,
+    summary: null,
+  })),
+).pipe(Atom.withLabel("web-usage:environments-only"));
+
+export const usageAccessPendingAtom = Atom.make((get): boolean =>
+  [...get(environmentPresentations.presentationsAtom)].some(([environmentId, { connection }]) => {
+    if (connection.phase !== "connected") return false;
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      sessionHasScope(session, AuthDiagnosticsReadScope) &&
+      sessionHasScope(session, AuthProvidersManageScope) &&
+      mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
+    );
+  }),
+).pipe(Atom.withLabel("web-usage:access-pending"));
+
 export interface UsageView {
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
@@ -113,6 +140,7 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  load = true,
 ): UsageView {
   const windowKey = JSON.stringify({
     sinceDay: input.sinceDay,
@@ -122,7 +150,7 @@ export function useUsage(
     sinceTime: input.sinceTime,
     untilTime: input.untilTime,
   });
-  const atom = usageByWindowAtom(windowKey);
+  const atom = load ? usageByWindowAtom(windowKey) : usageEnvironmentsOnlyAtom;
   const marked = useAtomValue(atom);
   const m = useMessages();
   const locale = useLocale();
