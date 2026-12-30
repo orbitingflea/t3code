@@ -91,6 +91,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
+import { liveVoiceSession, type WebLiveVoiceSnapshot } from "~/fork/liveVoice/liveVoiceSession";
 import { openApp } from "../../test/openApp";
 import { anytaskBoardAtom } from "~/fork/taskboard/anytaskState";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "~/lib/selectionActions";
@@ -2151,4 +2152,79 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
   // regression: #67468
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
+});
+
+it("keeps the timeline bottom inset aligned when live voice follows across a thread switch", async () => {
+  const first = threadWithHistory("voice-follow-first", 2);
+  const second = threadWithHistory("voice-follow-second", 2);
+  const audioCodex = {
+    ...CODEX_PROVIDER,
+    models: CODEX_PROVIDER.models.map((model) => ({ ...model, supportsAudioInput: true })),
+  };
+  using _environment = installFakeEnvironment([first, second], { providers: [audioCodex] });
+
+  let snapshot: WebLiveVoiceSnapshot = {
+    phase: "muted",
+    mode: "text",
+    target: {
+      environmentId: ENVIRONMENT_ID,
+      threadId: first.id,
+      ownerKey: `${ENVIRONMENT_ID}:${first.id}`,
+      label: first.title,
+      draftTarget: { environmentId: ENVIRONMENT_ID, threadId: first.id },
+      open: () => {},
+      readSendOptions: () => null,
+    },
+    hangingUp: false,
+    hasBufferedSpeech: false,
+    pendingSends: 0,
+    assistantPlayback: "idle",
+    error: null,
+  };
+  const listeners = new Set<() => void>();
+  using _sub = vi.spyOn(liveVoiceSession, "subscribe").mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
+  using _snap = vi.spyOn(liveVoiceSession, "getSnapshot").mockImplementation(() => snapshot);
+  const retargetCalls: Array<ThreadId> = [];
+  using _retarget = vi.spyOn(liveVoiceSession, "retarget").mockImplementation(async (target) => {
+    retargetCalls.push(target.threadId);
+    snapshot = { ...snapshot, target };
+    for (const listener of listeners) listener();
+  });
+
+  const readInsetAndOverlay = () => {
+    const overlay = document.querySelector<HTMLElement>('[data-chat-composer-overlay="true"]');
+    const bar = document.querySelector<HTMLElement>('[data-live-voice-bar="docked"]');
+    const scroller = document.querySelector<HTMLElement>(".messages-timeline-scroll");
+    const footer = scroller?.firstElementChild?.lastElementChild as HTMLElement | null;
+    const spacer = footer?.querySelector<HTMLElement>('div[aria-hidden][style*="height"]');
+    return {
+      overlayHeight: overlay ? Math.ceil(overlay.getBoundingClientRect().height) : 0,
+      barHeight: bar ? Math.ceil(bar.getBoundingClientRect().height) : 0,
+      spacerHeight: spacer ? Number.parseFloat(spacer.style.height) : 0,
+    };
+  };
+
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${second.id}`);
+  await expect.element(page.getByText(`${second.id}: question 1`)).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` });
+  await expect.element(page.getByText(`${first.id}: question 1`)).toBeVisible();
+  await vi.waitFor(() => {
+    const { overlayHeight, barHeight, spacerHeight } = readInsetAndOverlay();
+    expect(barHeight).toBeGreaterThan(0);
+    expect(overlayHeight).toBeGreaterThan(barHeight);
+    expect(spacerHeight).toBe(overlayHeight);
+  });
+
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` });
+  await expect.element(page.getByText(`${second.id}: question 1`)).toBeVisible();
+  await vi.waitFor(() => {
+    expect(retargetCalls).toContain(second.id);
+    const { overlayHeight, barHeight, spacerHeight } = readInsetAndOverlay();
+    expect(barHeight).toBeGreaterThan(0);
+    expect(overlayHeight).toBeGreaterThan(barHeight);
+    expect(spacerHeight).toBe(overlayHeight);
+  });
 });
