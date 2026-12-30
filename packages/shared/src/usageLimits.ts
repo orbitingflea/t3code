@@ -383,11 +383,21 @@ const isDisconnected = (presentation: {
   readonly connection?: { readonly phase: string } | undefined;
 }) => presentation.connection !== undefined && presentation.connection.phase !== "connected";
 
+export type LimitSourcePresentations = ReadonlyMap<
+  EnvironmentId,
+  {
+    readonly connection?: { readonly phase: string } | undefined;
+    readonly serverConfig: {
+      readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+    } | null;
+  }
+>;
+
 /**
  * Selects the sources to read and report on. One connected source that reads a whole pool answers
  * for it, so every other source of that pool is left out.
  */
-export function limitSourceFilter(presentations: LimitPresentations) {
+export function limitSourceFilter(presentations: LimitSourcePresentations) {
   const speakers = new Map<string, UsageLimitSourceSnapshot>();
   for (const presentation of presentations.values()) {
     if (isDisconnected(presentation)) continue;

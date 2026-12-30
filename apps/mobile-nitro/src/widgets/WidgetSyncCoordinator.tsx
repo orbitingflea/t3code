@@ -1,6 +1,7 @@
 import { isEnvironmentInUse } from "@t3tools/client-runtime/rpc";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { limitsRefreshInput } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -101,7 +102,14 @@ function installSubscriptionUsageRefresh(): () => void {
         runAtomCommand(
           appAtomRegistry,
           serverEnvironment.refreshProviders,
-          { environmentId, input: { limitsOnly: true } },
+          {
+            environmentId,
+            input: limitsRefreshInput(
+              appAtomRegistry.get(environmentPresentations.presentationsAtom),
+              environmentId,
+              true,
+            ),
+          },
           { label: serverEnvironment.refreshProviders.label, reportFailure: false },
         ),
       subscribeCatalog: (onChange) =>

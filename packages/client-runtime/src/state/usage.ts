@@ -5,6 +5,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { limitSourceFilter, type LimitSourcePresentations } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -79,6 +80,20 @@ export function resetCreditFailureText(
 export function environmentIdsKey(environmentIds: Iterable<EnvironmentId>): string {
   const sorted = [...environmentIds].sort();
   return sorted.length === 0 ? "" : JSON.stringify(sorted);
+}
+
+/** Refreshes one shown environment's limits, without the sources another shown one answers for. */
+export function limitsRefreshInput(
+  presentations: LimitSourcePresentations,
+  environmentId: EnvironmentId,
+  automatic = false,
+) {
+  const sources = presentations.get(environmentId)?.serverConfig?.usageLimitSources ?? [];
+  return {
+    limitsOnly: true,
+    fresh: !automatic,
+    skipLimitSources: sources.length > 0 && !sources.some(limitSourceFilter(presentations)),
+  };
 }
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();

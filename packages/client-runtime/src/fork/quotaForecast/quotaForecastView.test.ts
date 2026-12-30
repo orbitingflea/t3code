@@ -15,6 +15,7 @@ import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentPresentationWithProviders } from "../../state/presentation.ts";
+import { limitsRefreshInput } from "../../state/usage.ts";
 import { layoutForecastChart } from "./quotaForecastChart.ts";
 import type { QuotaForecastHistoryEntry } from "./quotaForecastQueries.ts";
 import {
@@ -822,6 +823,9 @@ describe("quotaForecastView", () => {
           (notice) => notice.match(/\w+ refused/) ?? [],
         ),
         asked: [...query.environmentIds, ...query.fallbackEnvironmentIds],
+        reread: [...selected.keys()].filter(
+          (id) => !limitsRefreshInput(selected, id).skipLimitSources,
+        ),
       };
     };
 
@@ -829,8 +833,12 @@ describe("quotaForecastView", () => {
     expect(view(environments(full))).toEqual({
       failures: ["other refused"],
       asked: [hub, otherPool],
+      reread: [hub, otherPool],
     });
-    expect(view(environments(full), new Set([failing])).failures).toEqual(["failing refused"]);
+    expect(view(environments(full), new Set([failing]))).toMatchObject({
+      failures: ["failing refused"],
+      reread: [failing],
+    });
 
     for (const presentations of [
       environments({ accounts: [account], coversWholePool: false }),
@@ -839,6 +847,7 @@ describe("quotaForecastView", () => {
     ]) {
       expect(view(presentations).failures).toContain("failing refused");
       expect(view(presentations).asked).toContain(offline);
+      expect(view(presentations).reread).toContain(failing);
     }
   });
 

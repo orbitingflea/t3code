@@ -38,9 +38,9 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
-  limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
+  splitEnvironmentIds,
 } from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
@@ -339,6 +339,19 @@ export function ResetCredits(props: {
 
 const IDLE_ATOM = Atom.make(undefined);
 
+/** Keyed by a sorted, JSON-encoded id list so equal selections share one atom. */
+const limitsAutoRefreshAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) => {
+    const all = get.once(environmentPresentations.presentationsAtom);
+    const ids = new Set(splitEnvironmentIds(environmentIds));
+    const presentations = new Map([...all].filter(([id]) => ids.has(id)));
+    // refreshUsageLimits throttles automatic refreshes to one every few minutes per environment.
+    for (const id of ids) {
+      void refreshEnvironmentLimits(get.registry, presentations, id, { automatic: true });
+    }
+  }).pipe(Atom.withLabel(`mobile:limits-auto-refresh:${environmentIds}`)),
+);
+
 export function useRefreshLimits(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   active = false,
@@ -362,7 +375,7 @@ export function useRefreshLimits(
     .map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
   useAtomMount(
-    active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
+    active && tabActive && connectedKey !== "" ? limitsAutoRefreshAtom(connectedKey) : IDLE_ATOM,
   );
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
@@ -373,7 +386,9 @@ export function useRefreshLimits(
 
   const refresh = () =>
     Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
+      connectedIds.map((environmentId) =>
+        refreshEnvironmentLimits(registry, new Map(selected), environmentId),
+      ),
     );
   // Android RefreshControl needs a true-to-false cycle to stop, even with nothing to probe.
   const refreshManually = async () => {

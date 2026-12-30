@@ -16,7 +16,11 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  limitsRefreshInput,
+  refreshUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -277,19 +281,24 @@ export function UsagePage() {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
+  const selectedPresentations = new Map(
+    [...presentations].filter(
+      ([environmentId]) =>
+        selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
+    ),
+  );
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
       Promise.all(
-        Array.from(presentations, ([environmentId, presentation]) => {
-          if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(environmentId)) return;
+        Array.from(selectedPresentations, ([environmentId, presentation]) => {
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
               environmentId,
               () =>
                 refreshProviders({
                   environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
+                  input: limitsRefreshInput(selectedPresentations, environmentId, automatic),
                 }),
               automatic,
             );
@@ -363,12 +372,10 @@ export function UsagePage() {
     });
   };
   const connectedLimitsEnvironments = environmentIdsKey(
-    [...presentations]
+    [...selectedPresentations]
       .filter(
-        ([environmentId, presentation]) =>
-          presentation.connection.phase === "connected" &&
-          presentation.serverConfig !== null &&
-          (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)),
+        ([, presentation]) =>
+          presentation.connection.phase === "connected" && presentation.serverConfig !== null,
       )
       .map(([environmentId]) => environmentId),
   );
