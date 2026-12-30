@@ -18,9 +18,18 @@ export class EnvironmentQueryStore extends Context.Reference<{
   defaultValue: () => null,
 }) {}
 
-export interface QueryPersistence<A> {
-  readonly load: (environmentId: EnvironmentId, key: string) => Effect.Effect<Option.Option<A>>;
-  readonly save: (environmentId: EnvironmentId, key: string, value: A) => Effect.Effect<void>;
+export interface QueryPersistence<A, Input = unknown> {
+  readonly load: (
+    environmentId: EnvironmentId,
+    key: string,
+    input?: Input,
+  ) => Effect.Effect<Option.Option<A>>;
+  readonly save: (
+    environmentId: EnvironmentId,
+    key: string,
+    value: A,
+    input?: Input,
+  ) => Effect.Effect<void>;
 }
 
 export function persistQuery<A, I>(schema: Schema.Codec<A, I>): QueryPersistence<A> {

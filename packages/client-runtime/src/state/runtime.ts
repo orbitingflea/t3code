@@ -112,7 +112,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
     emit: (value: A) => Effect.Effect<void>,
     previous: Option.Option<A>,
   ) => Effect.Effect<A, E, R>;
-  readonly persistence?: QueryPersistence<A>;
+  readonly persistence?: QueryPersistence<A, Input>;
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
@@ -994,7 +994,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         return Effect.gen(function* () {
           const cached = Option.isSome(previous)
             ? previous
-            : yield* persistence.load(target.environmentId, cacheKey);
+            : yield* persistence.load(target.environmentId, cacheKey, target.input);
           if (
             Option.isSome(cached) &&
             (connection === null || connection[0].phase !== "connected")
@@ -1006,7 +1006,9 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           // The save ends with the query, so a removed environment's cache stays cleared.
           return yield* answer().pipe(
             Effect.tap((value) =>
-              persistence.save(target.environmentId, cacheKey, value).pipe(Effect.forkScoped),
+              persistence
+                .save(target.environmentId, cacheKey, value, target.input)
+                .pipe(Effect.forkScoped),
             ),
           );
         });

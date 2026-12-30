@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -267,5 +268,62 @@ describe("globalResetsSource", () => {
       expect(afterResetPassed.predictions).toHaveLength(0);
       expect(afterResetPassed.now).toBe((NOW_MS + 150_000) / 1000);
     }),
+  );
+
+  it.effect("serves stale predictions while revalidating and warms only after first use", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const gate = yield* Deferred.make<void>();
+      let round = 0;
+      let calls = 0;
+      const mockClient = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          calls += 1;
+          if (round > 0) yield* Deferred.await(gate);
+          if (request.url.includes("codex-resets.com")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  data: {
+                    scheduled_reset: {
+                      scheduled_for: "2026-12-30T08:00:00.000Z",
+                      text: round === 0 ? "Initial reset" : "Updated reset",
+                    },
+                  },
+                }),
+                { status: 200 },
+              ),
+            );
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
+          );
+        }),
+      );
+
+      const source = yield* makeGlobalResetsSource.pipe(
+        Effect.provideService(HttpClient.HttpClient, mockClient),
+      );
+      yield* source.warmIfActive;
+      expect(calls).toBe(0);
+
+      const first = yield* source.getGlobalResets({});
+      expect(first.predictions[0]?.summary).toBe("Initial reset");
+      expect(calls).toBe(3);
+
+      round = 1;
+      yield* TestClock.adjust("6 minutes");
+      const stale = yield* source.getGlobalResets({});
+      expect(stale.predictions[0]?.summary).toBe("Initial reset");
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      const updated = yield* source.getGlobalResets({});
+      expect(updated.predictions[0]?.summary).toBe("Updated reset");
+      expect(calls).toBe(6);
+    }).pipe(Effect.scoped),
   );
 });

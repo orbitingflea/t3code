@@ -7,15 +7,18 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../../processRunner.ts";
+import { makeSwrCache } from "./swrCache.ts";
 
 const QUOTA_FORECAST_BUDGET_COMMAND_ENV = "T3CODE_QUOTA_FORECAST_BUDGET_COMMAND";
 
+const CACHE_KEY = "budgets";
 const CACHE_TTL_MS = 5 * 60_000;
+const WARM_TTL_MS = 4 * 60_000;
+const RETRY_COOLDOWN_MS = 60_000;
+const STALE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 type Budgets = ReadonlyArray<QuotaForecastBudgetSnapshot>;
 
@@ -88,19 +91,20 @@ function unreadBudget(now: DateTime.Utc, error: string): QuotaForecastBudgetSnap
 export const makeMonthlyBudgetSource = Effect.gen(function* () {
   const command = (yield* HostProcess.Environment)[QUOTA_FORECAST_BUDGET_COMMAND_ENV]?.trim();
   const runner = yield* ProcessRunner.ProcessRunner;
-  const lastRead = yield* Ref.make<{ readonly atMs: number; readonly budgets: Budgets }>({
-    atMs: Number.NEGATIVE_INFINITY,
-    budgets: [],
+  const cache = yield* makeSwrCache<Budgets, string>({
+    ttlMs: CACHE_TTL_MS,
+    staleMaxAgeMs: STALE_MAX_AGE_MS,
+    retryCooldownMs: RETRY_COOLDOWN_MS,
+    isStaleUsable: (budgets) => budgets.length > 0,
   });
-  const lock = yield* Semaphore.make(1);
 
   /** Fails with a message for the user; command output can hold secrets, so it never appears. */
   const runCommand = Effect.fn("MonthlyBudgetSource.runCommand")(function* (
-    command: string,
+    budgetCommand: string,
   ): Effect.fn.Return<Budgets, string> {
     const result = yield* runner
       .run({
-        command,
+        command: budgetCommand,
         args: [],
         timeout: "20 seconds",
         maxOutputBytes: 2 * 1024 * 1024,
@@ -127,25 +131,29 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
   const getBudgets = Effect.fn("MonthlyBudgetSource.getBudgets")(function* (
     input: GetQuotaForecastBudgetsInput,
   ): Effect.fn.Return<GetQuotaForecastBudgetsResult> {
+    if (!command) {
+      const now = yield* DateTime.now;
+      return { now: DateTime.toEpochMillis(now) / 1000, budgets: [] };
+    }
+    const budgets = yield* cache.get(CACHE_KEY, runCommand(command), { force: input.force }).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          const previous = cache.peek(CACHE_KEY) ?? [];
+          if (previous.length > 0) {
+            return previous.map((budget) => ({ ...budget, error }));
+          }
+          return [unreadBudget(yield* DateTime.now, error)];
+        }),
+      ),
+    );
     const now = yield* DateTime.now;
-    const nowMs = DateTime.toEpochMillis(now);
-    if (!command) return { now: nowMs / 1000, budgets: [] };
-    const read = Effect.gen(function* () {
-      const last = yield* Ref.get(lastRead);
-      if (!input.force && nowMs - last.atMs < CACHE_TTL_MS) return last.budgets;
-      return yield* runCommand(command).pipe(
-        Effect.tap((budgets) => Ref.set(lastRead, { atMs: nowMs, budgets })),
-        Effect.catch((error) =>
-          Effect.succeed(
-            last.budgets.length === 0
-              ? [unreadBudget(now, error)]
-              : last.budgets.map((budget) => ({ ...budget, error })),
-          ),
-        ),
-      );
-    });
-    return { now: nowMs / 1000, budgets: yield* lock.withPermit(read) };
+    return { now: DateTime.toEpochMillis(now) / 1000, budgets };
   });
 
-  return { getBudgets };
+  const warm = command ? cache.warm(CACHE_KEY, runCommand(command), WARM_TTL_MS) : Effect.void;
+
+  return {
+    getBudgets,
+    warm,
+  };
 });
