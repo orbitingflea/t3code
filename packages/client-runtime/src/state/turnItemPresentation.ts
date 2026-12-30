@@ -1,3 +1,4 @@
+import { VOICE_SHARE_NOTES_TOOL_NAME } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2Run,
@@ -7,6 +8,7 @@ import {
   isSilentSpokenCallReply,
   SPOKEN_CALL_SILENT_REPLY,
 } from "@t3tools/shared/fork/liveVoicePrompt";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
@@ -23,8 +25,11 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
-/** A reply with nothing to show: withdrawn after a retry, or a voice agent choosing to stay silent. */
+/** Nothing for the user: a reply withdrawn after a retry, a voice agent's silence, or its notes to the other one. */
 export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
+  if (item.type === "dynamic_tool") {
+    return resolveT3McpToolId(item.toolName) === VOICE_SHARE_NOTES_TOOL_NAME;
+  }
   if (item.type !== "assistant_message" || item.attachments?.length) return false;
   if (item.text.length === 0) return item.status === "cancelled";
   return (

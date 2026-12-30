@@ -1,10 +1,10 @@
 import type { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  VoiceDuplexTrack,
-  VoiceDuplexUpdate,
-  VoiceDuplexUpdateKind,
+import {
+  VOICE_FAST_ID_PREFIX,
+  type VoiceDuplexTrack,
+  type VoiceDuplexUpdate,
+  type VoiceDuplexUpdateKind,
 } from "@t3tools/contracts/fork/voiceDuplex";
-import { LIVE_VOICE_CONTEXT_KIND } from "@t3tools/contracts/fork/voiceTurnEndpoint";
 import { SPOKEN_CALL_SILENT_REPLY } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -44,9 +44,9 @@ const excerpt = (text: string) =>
     ? text
     : `${text.slice(0, MAX_ACTIVITY_MESSAGE_CHARS - 1)}…`;
 
-/** What each of the two voice agents still has to be told about the other, kept across restarts. */
-export const makeVoiceDuplexStore = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
+export const ensureVoiceDuplexSchema = Effect.fn("VoiceDuplexStore.ensureSchema")(function* (
+  sql: SqlClient.SqlClient,
+) {
   yield* sql`
     CREATE TABLE IF NOT EXISTS fork_voice_duplex_updates (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,6 +62,11 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS fork_voice_duplex_updates_recipient_idx
       ON fork_voice_duplex_updates (thread_id, recipient, delivered, seq)
   `;
+});
+
+/** What each of the two voice agents still has to be told about the other, kept across restarts. */
+export const makeVoiceDuplexStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
 
   const add = Effect.fn("VoiceDuplexStore.add")(function* (input: {
     readonly threadId: ThreadId;
@@ -105,10 +110,11 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
       SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ${messageId}
     `.pipe(Effect.map((rows) => rows[0]?.run_id ?? undefined));
 
-  /** What the chat showed after the fast agent's last message: typed turns, answers, edited files. */
+  /** What the chat showed after the fast agent's last message: what it did not hear itself, answers, edited files. */
   const activitySince = Effect.fn("VoiceDuplexStore.activitySince")(function* (input: {
     readonly threadId: ThreadId;
     readonly fastThreadId: ThreadId;
+    readonly messageId: MessageId;
   }) {
     const since = (yield* sql<{ readonly created_at: string | null }>`
       SELECT MAX(created_at) AS created_at FROM orchestration_v2_projection_messages
@@ -117,13 +123,17 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     if (since == null) return undefined;
     const messages = yield* sql<{ readonly role: string; readonly text: string }>`
       SELECT role, json_extract(payload_json, '$.text') AS text
-      FROM orchestration_v2_projection_messages
+      FROM orchestration_v2_projection_messages AS message
       WHERE thread_id = ${input.threadId} AND updated_at > ${since} AND streaming = 0
-        AND role IN ('user', 'assistant')
+        AND message_id <> ${input.messageId}
+        AND (
+          role = 'assistant'
+          OR (role = 'user' AND json_extract(payload_json, '$.createdBy') = 'user')
+        )
         AND trim(replace(json_extract(payload_json, '$.text'), ${SPOKEN_CALL_SILENT_REPLY}, '')) <> ''
         AND NOT EXISTS (
-          SELECT 1 FROM json_each(payload_json, '$.context.records') AS record
-          WHERE json_extract(record.value, '$.kind') = ${LIVE_VOICE_CONTEXT_KIND}
+          SELECT 1 FROM orchestration_v2_projection_messages AS heard
+          WHERE heard.message_id = ${VOICE_FAST_ID_PREFIX} || message.message_id
         )
       ORDER BY created_at DESC, message_id DESC
       LIMIT ${MAX_ACTIVITY_MESSAGES}
@@ -138,7 +148,7 @@ export const makeVoiceDuplexStore = Effect.gen(function* () {
     const lines: Array<string> = [];
     let length = 0;
     for (const { role, text } of messages) {
-      const line = `${role === "user" ? "User typed" : "Written answer"}: ${excerpt(text)}`;
+      const line = `${role === "user" ? "User" : "Written answer"}: ${excerpt(text)}`;
       length += line.length;
       if (length > MAX_ACTIVITY_CHARS) break;
       lines.unshift(line);

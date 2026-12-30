@@ -54,8 +54,9 @@ import {
 import { makeVoiceDuplexStore } from "./VoiceDuplexStore.ts";
 import { makeVoiceSpeechItems } from "./voiceSpeechItem.ts";
 
-/** A new thread cannot be forked until its worktree is ready. */
-const FORK_RETRY = { times: 60, schedule: Schedule.spaced("1 second") };
+/** A thread cannot be forked until its worktree is ready, nor a turn cut off until it has started. */
+const FAST_RETRY = { times: 240, schedule: Schedule.spaced("250 millis") };
+const FAST_REPLY_TIMEOUT_MS = 600_000;
 
 export interface VoiceDuplexMessage {
   readonly threadId: ThreadId;
@@ -130,6 +131,13 @@ const heardOf = ({
       ? "interrupted; the user heard none of it"
       : `interrupted; the user heard only up to: ${JSON.stringify(text.slice(0, cutoffCharIndex).trim().slice(-120))}`;
 
+const logFailure = <E>(threadId: ThreadId, effect: Effect.Effect<void, E>) =>
+  effect.pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not reach a voice agent", { threadId, cause }),
+    ),
+  );
+
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -156,7 +164,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
   ) {
     const targetThreadId = voiceFastThreadIdOf(threadId);
-    if ((yield* threads.getThreadShell(targetThreadId)) !== null) return;
+    const existing = yield* threads.getThreadShell(targetThreadId);
+    if (existing?.lineage.sideChat === true && existing.lineage.parentThreadId === threadId) return;
     yield* threads.dispatch({
       type: "thread.fork",
       commandId: CommandId.make(`voice-fast-fork:${yield* random.uuidV4()}`),
@@ -169,23 +178,59 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** The slow agent leaves the first answer to the fast one, so it must hear when none will come. */
+  const tellSlow = Effect.fn("VoiceDuplexService.tellSlow")(function* ({
+    threadId,
+    messageId,
+  }: VoiceDuplexMessage) {
+    if ((yield* spokenCall.latestUserMessageId(threadId)) !== messageId) return;
+    const id = `voice-fallback:${yield* random.uuidV4()}`;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(id),
+      threadId,
+      messageId: MessageId.make(id),
+      text: "The quicker voice agent failed and will not answer the user's last message. Unless you already have, answer it yourself.",
+      attachments: [],
+      deliveryIntent: "auto",
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "system",
+      creationSource: "server",
+    });
+  });
+
+  const watchFast = Effect.fn("VoiceDuplexService.watchFast")(function* (
+    message: VoiceDuplexMessage,
+    projectId: ProjectId,
+  ) {
+    const runId = yield* store.messageRun(voiceFastMessageIdOf(message.messageId));
+    const { run } = yield* threads.waitForThread({
+      projectId,
+      threadId: voiceFastThreadIdOf(message.threadId),
+      ...(runId === undefined ? {} : { runId }),
+      timeoutMs: FAST_REPLY_TIMEOUT_MS,
+    });
+    if (run?.status === "failed") yield* tellSlow(message);
+  });
+
   const relayToFast = Effect.fn("VoiceDuplexService.relayToFast")(function* (input: {
     readonly message: VoiceDuplexMessage;
+    readonly projectId: ProjectId;
     readonly context: OrchestrationMessageContext;
     readonly voice: LiveVoiceContextPayload;
     readonly modelSelection: ModelSelection;
   }) {
-    const { message, context, voice, modelSelection } = input;
+    const { message, projectId, context, voice, modelSelection } = input;
     const threadId = voiceFastThreadIdOf(message.threadId);
-    yield* ensureFastThread(message.threadId).pipe(Effect.retry(FORK_RETRY));
+    yield* ensureFastThread(message.threadId).pipe(Effect.retry(FAST_RETRY));
     const unread = updatesThatFit(yield* store.undelivered(message.threadId, "fast"));
     const activity = yield* store.activitySince({
       threadId: message.threadId,
       fastThreadId: threadId,
+      messageId: message.messageId,
     });
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`voice-fast:${message.commandId}`),
+    const command = {
+      type: "message.dispatch" as const,
       threadId,
       messageId: voiceFastMessageIdOf(message.messageId),
       text: message.text,
@@ -198,23 +243,24 @@ const make = Effect.gen(function* () {
         ],
       }),
       modelSelection,
-      deliveryIntent: "restart",
-      dispatchMode: { type: "start_immediately" },
+      deliveryIntent: "restart" as const,
+      dispatchMode: { type: "start_immediately" as const },
       createdBy: message.createdBy,
       creationSource: message.creationSource,
-    });
+    };
+    // A refused command ID stays refused.
+    yield* random.uuidV4().pipe(
+      Effect.flatMap((id) =>
+        threads.dispatch({ ...command, commandId: CommandId.make(`voice-fast:${id}`) }),
+      ),
+      Effect.retry(FAST_RETRY),
+    );
     yield* store.markDelivered(unread);
+    yield* logFailure(message.threadId, watchFast(message, projectId)).pipe(Effect.forkIn(scope));
   });
 
   const inOrder = <E>(threadId: ThreadId, relay: Effect.Effect<void, E>) =>
-    relays.run(
-      threadId,
-      relay.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not reach the fast voice agent", { threadId, cause }),
-        ),
-      ),
-    );
+    relays.run(threadId, logFailure(threadId, relay));
 
   const prepareOrFail = Effect.fn("VoiceDuplexService.prepare")(function* (
     message: VoiceDuplexMessage,
@@ -223,6 +269,8 @@ const make = Effect.gen(function* () {
     const context = withoutVoiceDuplex(message.context);
     const single: PreparedMessage = { context, accepted: Effect.void };
     if (isVoiceFastThreadId(threadId)) return single;
+    // A replayed command has both agents' copies already.
+    if ((yield* threads.getMessagesById(threadId, [message.messageId])).size > 0) return single;
 
     const voice = extractLiveVoiceContext(context);
     const unread = updatesThatFit(yield* store.undelivered(threadId, "slow"));
@@ -246,7 +294,12 @@ const make = Effect.gen(function* () {
       context: slowVoiceContext(context, voice, updates),
       accepted: Effect.andThen(
         markRead,
-        inOrder(threadId, relayToFast({ message, context, voice, modelSelection })),
+        inOrder(
+          threadId,
+          relayToFast({ message, projectId, context, voice, modelSelection }).pipe(
+            Effect.tapCause(() => tellSlow(message)),
+          ),
+        ),
       ),
     };
   });
@@ -380,7 +433,7 @@ const make = Effect.gen(function* () {
     const said = { threadId, kind: "speech" as const, text, heard: heardOf(result) };
     if (result.spokenMessage.heardCount > 0) {
       yield* store.add({ ...said, recipient: track === "fast" ? "slow" : "fast" });
-    } else if (track === "slow") {
+    } else if (track === "slow" && result.spokenMessage.interruptReason === "barge_in") {
       yield* handToFast(threadId, text, replyMode);
     }
     // A call that ended with its agent's turn returned nothing, so the next message tells the agent.

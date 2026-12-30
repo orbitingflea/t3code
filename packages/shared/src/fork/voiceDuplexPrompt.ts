@@ -79,7 +79,7 @@ const updateHeading = (update: VoiceDuplexUpdate): string => {
   }
 };
 
-export const formatVoiceDuplexUpdate = (update: VoiceDuplexUpdate): string =>
+const formatVoiceDuplexUpdate = (update: VoiceDuplexUpdate): string =>
   `[${updateHeading(update)}]\n${escapeUpdateText(update.text)}`;
 
 export function formatVoiceDuplexUpdates(updates: ReadonlyArray<VoiceDuplexUpdate>): string | null {

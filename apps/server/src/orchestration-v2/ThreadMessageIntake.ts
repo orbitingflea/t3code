@@ -22,6 +22,7 @@ import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { withoutVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexContext.ts";
 import { withVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexIntake.ts";
 import { checkSealedBeforeAttachments } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 
@@ -397,7 +398,11 @@ const launchWithVoice = Effect.fn("ThreadMessageIntake.launchWithVoice")(functio
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const { threadId, initialMessage } = input;
+  const { threadId } = input;
+  const initialMessage = input.initialMessage && {
+    ...input.initialMessage,
+    context: withoutVoiceDuplex(input.initialMessage.context),
+  };
   return yield* withVoiceDuplex(
     threadId === undefined || initialMessage?.messageId === undefined
       ? undefined

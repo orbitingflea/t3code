@@ -3,10 +3,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
-import { SpokenCallClientId, type SpokenCallStreamEvent } from "@t3tools/contracts/fork/spokenCall";
+import {
+  SpokenCallClientId,
+  type SpokenCallInterruptReason,
+  type SpokenCallStreamEvent,
+} from "@t3tools/contracts/fork/spokenCall";
 import { voiceFastMessageIdOf, voiceFastThreadIdOf } from "@t3tools/contracts/fork/voiceDuplex";
 import type { LiveVoiceContextPayload } from "@t3tools/contracts/fork/voiceTurnEndpoint";
-import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   createLiveVoiceContextRecord,
@@ -18,6 +25,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
@@ -68,13 +77,16 @@ const conversation = Effect.gen(function* () {
       createdBy: "user",
       creationSource: "web",
     });
-    world.messages.set(messageId, prepared.context);
+    if (!world.messages.has(messageId)) world.messages.set(messageId, prepared.context);
     world.latest = messageId;
     yield* prepared.accepted;
     return extractLiveVoiceContext(prepared.context);
   });
 
-  const play = Effect.fn("test.play")(function* (heard: "all" | number) {
+  const play = Effect.fn("test.play")(function* (
+    heard: "all" | number,
+    interruptReason: SpokenCallInterruptReason = "barge_in",
+  ) {
     const event = yield* Queue.take(playback);
     if (event.type !== "play") return yield* Effect.die(`Expected speech, got ${event.type}`);
     yield* call.reportPlayback({
@@ -82,6 +94,7 @@ const conversation = Effect.gen(function* () {
       clientId: CLIENT,
       utteranceId: event.utteranceId,
       outcome: heard === "all" ? "completed" : "interrupted",
+      ...(heard === "all" ? {} : { interruptReason }),
       spokenSentenceCount: heard === "all" ? event.sentences.length : heard,
     });
     return event.text;
@@ -96,7 +109,16 @@ const conversation = Effect.gen(function* () {
       return yield* Fiber.join(speech);
     });
 
-  return { service, call, send, play, say, toFast: world.toFast, fast: Queue.take(world.toFast) };
+  return {
+    world,
+    service,
+    call,
+    send,
+    play,
+    say,
+    toFast: world.toFast,
+    fast: Queue.take(world.toFast),
+  };
 });
 
 class World extends Context.Service<
@@ -105,16 +127,27 @@ class World extends Context.Service<
     latest: MessageId | undefined;
     readonly messages: Map<MessageId, OrchestrationMessageContext | undefined>;
     readonly toFast: Queue.Queue<Dispatched>;
+    readonly toSlow: Queue.Queue<Dispatched>;
+    /** Commands to the fast agent still to refuse, as while its turn starts. */
+    refusals: number;
+    readonly refused: Set<CommandId>;
+    fastRun: OrchestrationV2Run["status"];
   }
 >()("t3/fork/voiceDuplex/VoiceDuplexService.test/World") {}
 
 const layerWorld = Layer.effect(
   World,
-  Effect.map(Queue.unbounded<Dispatched>(), (toFast) => ({
-    latest: undefined,
-    messages: new Map(),
-    toFast,
-  })),
+  Effect.gen(function* () {
+    return {
+      latest: undefined,
+      messages: new Map(),
+      toFast: yield* Queue.unbounded<Dispatched>(),
+      toSlow: yield* Queue.unbounded<Dispatched>(),
+      refusals: 0,
+      refused: new Set(),
+      fastRun: "completed",
+    };
+  }),
 );
 
 const layerThreads = Layer.effect(
@@ -124,13 +157,32 @@ const layerThreads = Layer.effect(
     (world) =>
       ({
         getThreadShell: (id: ThreadId) =>
-          Effect.succeed({ id, projectId: ProjectId.make("project-1"), lineage: {} }),
+          Effect.succeed({
+            id,
+            projectId: ProjectId.make("project-1"),
+            lineage: id === FAST ? { sideChat: true, parentThreadId: THREAD } : {},
+          }),
         getMessagesById: (_: ThreadId, ids: ReadonlyArray<MessageId>) =>
-          Effect.succeed(new Map(ids.map((id) => [id, { id, context: world.messages.get(id) }]))),
+          Effect.sync(
+            () =>
+              new Map(
+                ids
+                  .filter((id) => world.messages.has(id))
+                  .map((id) => [id, { id, context: world.messages.get(id) }]),
+              ),
+          ),
+        waitForThread: () => Effect.sync(() => ({ run: { status: world.fastRun } })),
         dispatch: (command: OrchestrationV2Command) =>
-          command.type === "message.dispatch"
-            ? Queue.offer(world.toFast, command)
-            : Effect.die(command.type),
+          Effect.suspend((): Effect.Effect<unknown, string> => {
+            if (command.type !== "message.dispatch") return Effect.die(command.type);
+            if (command.threadId === THREAD) return Queue.offer(world.toSlow, command);
+            if (world.refusals === 0 && !world.refused.has(command.commandId)) {
+              return Queue.offer(world.toFast, command);
+            }
+            world.refusals -= 1;
+            world.refused.add(command.commandId);
+            return Effect.fail("The turn is starting.");
+          }),
       }) as unknown as ThreadManagementService.ThreadManagementService["Service"],
   ),
 );
@@ -188,10 +240,13 @@ describe("VoiceDuplexService", () => {
       const claimed = { track: "fast" as const, latestUserMessageId: QUESTION };
       const text = yield* send(QUESTION, voiceContext({ replyMode: "text", duplex: claimed }));
       expect(text).toEqual({ replyMode: "text" });
-      const call = yield* send(QUESTION, voiceContext({ replyMode: "spoken", duplex: claimed }));
+      const call = yield* send(
+        MessageId.make("call"),
+        voiceContext({ replyMode: "spoken", duplex: claimed }),
+      );
       expect(call).toEqual({ replyMode: "spoken" });
       expect(yield* Queue.size(toFast)).toBe(0);
-      const meeting = yield* send(QUESTION, voiceContext({ surface: "meeting" }));
+      const meeting = yield* send(MessageId.make("meeting"), voiceContext({ surface: "meeting" }));
       expect(meeting?.duplex).toEqual({ track: "slow" });
     }).pipe(Effect.scoped, Effect.provide(layer({ voiceDuplexCalls: false }))),
   );
@@ -270,6 +325,88 @@ describe("VoiceDuplexService", () => {
       yield* send(MessageId.make("next"), spoken);
       expect(duplexOf(yield* fast)?.updates).toEqual([
         { kind: "notes", text: "The log shows a timeout." },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("does not count a repeated command as the user speaking again", () =>
+    Effect.gen(function* () {
+      const { service, send, say, toFast } = yield* conversation;
+      yield* send(QUESTION, spoken);
+      yield* say(FAST, "I am on it.");
+      yield* send(QUESTION, spoken);
+      expect(yield* Queue.size(toFast)).toBe(1);
+      const refused = yield* Effect.flip(
+        service.speak({ callerThreadId: THREAD, text: "The answer.", afterMessageId: QUESTION }),
+      );
+      expect(refused.code).toBe("unread_agent_speech");
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("lets speech the user stopped or hung up on rest", () =>
+    Effect.gen(function* () {
+      const { service, send, play, fast, toFast } = yield* conversation;
+      yield* send(QUESTION, spoken);
+      yield* fast;
+      const speech = yield* service
+        .speak({ callerThreadId: THREAD, text: "The answer.", afterMessageId: QUESTION })
+        .pipe(Effect.forkChild);
+      yield* play(0, "manual_stop");
+      yield* Fiber.join(speech);
+      expect(yield* Queue.size(toFast)).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("cuts off a fast turn as soon as it has started", () =>
+    Effect.gen(function* () {
+      const { world, send, fast } = yield* conversation;
+      world.refusals = 3;
+      yield* send(QUESTION, spoken);
+      yield* TestClock.adjust("1 second");
+      expect((yield* fast).messageId).toBe(voiceFastMessageIdOf(QUESTION));
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("asks the slow agent to answer when the fast one fails", () =>
+    Effect.gen(function* () {
+      const { world, send } = yield* conversation;
+      world.fastRun = "failed";
+      yield* send(QUESTION, spoken);
+      expect(yield* Queue.take(world.toSlow)).toMatchObject({
+        threadId: THREAD,
+        createdBy: "system",
+        deliveryIntent: "auto",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer())),
+  );
+
+  it.effect("tells the fast agent what the user typed and the chat answered meanwhile", () =>
+    Effect.gen(function* () {
+      const { send, fast } = yield* conversation;
+      const sql = yield* SqlClient.SqlClient;
+      const store = (id: string, threadId: ThreadId, role: "user" | "assistant", at: string) =>
+        sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          )
+          VALUES (${id}, ${threadId}, ${role}, 0, ${at}, ${at}, ${JSON.stringify({
+            text: `Text of ${id}`,
+            createdBy: role === "user" ? "user" : "agent",
+            context: spoken,
+          })})
+        `;
+      yield* store("heard", THREAD, "user", "2026-01-01T00:00:03.000Z");
+      yield* store(
+        voiceFastMessageIdOf(MessageId.make("heard")),
+        FAST,
+        "user",
+        "2026-01-01T00:00:01.000Z",
+      );
+      yield* store("typed", THREAD, "user", "2026-01-01T00:00:04.000Z");
+      yield* store("answer", THREAD, "assistant", "2026-01-01T00:00:05.000Z");
+      yield* send(QUESTION, spoken);
+      expect(duplexOf(yield* fast)?.updates).toEqual([
+        { kind: "activity", text: "User: Text of typed\nWritten answer: Text of answer" },
       ]);
     }).pipe(Effect.scoped, Effect.provide(layer())),
   );

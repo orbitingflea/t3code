@@ -6,7 +6,7 @@ export const VOICE_RELEASE_DRAFT_TOOL_NAME = "voice_release_draft" as const;
 export const VOICE_SHARE_NOTES_TOOL_NAME = "voice_share_notes" as const;
 export const VOICE_SHARE_NOTES_MAX_LENGTH = 20_000 as const;
 
-const VOICE_FAST_ID_PREFIX = "voice-fast:" as const;
+export const VOICE_FAST_ID_PREFIX = "voice-fast:" as const;
 
 /** The hidden thread whose agent answers first while `threadId`'s own agent does the work. */
 export const voiceFastThreadIdOf = (threadId: ThreadId): ThreadId =>
