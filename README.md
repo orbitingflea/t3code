@@ -2,7 +2,7 @@
 
 This fork adds three ways to interact with coding agents in T3 Code:
 
-- **[Voice mode](docs/user/voice-input.md#talk-hands-free).** Talk to an agent hands-free instead of typing. T3 Code keeps the microphone open and sends what you say whenever you stop speaking. The agent answers in text so you can skim through each reply and keep talking. A voice-call mode with spoken replies is also available, though it is slower than dedicated voice modes in agent apps.
+- **[Voice mode](docs/user/voice-input.md#talk-hands-free).** Talk to an agent hands-free instead of typing. T3 Code keeps the microphone open and sends what you say whenever you stop speaking. The agent answers in text so you can skim through each reply and keep talking. A voice-call mode with spoken replies is also available, though it is slower than dedicated voice modes in agent apps. In calls, a fast agent can answer at once while the thread's own agent does the longer work.
 - **Whiteboard.** Share a whiteboard with an agent alongside chat, where both of you can draw and edit.
 - **Tree Chat.** Use a tree of cards on a canvas instead of one linear chat to work on multiple branches side by side with an agent. All branches share the same conversation context, and both of you can reply to any card.
 

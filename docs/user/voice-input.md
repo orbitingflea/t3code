@@ -42,6 +42,16 @@ A few things to know:
 - On mobile, closing a new chat before you say anything ends live voice or the call.
 - On web and desktop, in a draft that will create a new worktree, send a first message before you start a call.
 
+### Two agents, one voice
+
+While the thread's agent works, a second, faster agent can answer you. Both hear everything you say. The fast one replies at once and tells you when longer work has started; the thread's agent does that work and gives you the result. They share what each has said, so they speak as one.
+
+- **Settings → Voice → Fast voice agent** turns this on or off for meetings, voice calls, and live voice. Meetings and voice calls start with it on, live voice with it off. Typed messages always go to the thread's agent alone.
+- Speaking stops the fast agent at once. The thread's agent keeps working and reads what you said.
+- If you speak just as the thread's agent is about to answer, the fast agent gets that answer and gives it to you word for word if it still fits.
+- The fast agent cannot change files. **Fast agent model** lists models that accept audio, and defaults to Gemini Helium, Medium. If that model is unavailable, the thread's agent answers alone.
+- Voice inside a side chat uses one agent.
+
 ## Choose where audio goes
 
 These destinations apply to dictation. With **Raw audio**, the recording can upload to the thread’s environment as soon as it’s attached. The agent receives it when you send the message.

@@ -53,6 +53,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
+import { VoiceDuplexSection } from "../../fork/voiceDuplex/VoiceDuplexSection";
 import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection";
 import {
   chooseServerModelOrCloud,
@@ -420,6 +421,7 @@ export function SettingsVoiceRouteScreen() {
           </SettingsSection>
         ) : null}
         <VoiceTranscriptionModelSection />
+        <VoiceDuplexSection />
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"

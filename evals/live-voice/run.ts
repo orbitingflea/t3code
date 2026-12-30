@@ -62,17 +62,22 @@ const snapshot = (workspace: string) =>
       ]),
   );
 
-const promptText = (turn: Turn, messageId: MessageId) =>
-  turn.typed
-    ? turn.say
-    : appendLiveVoicePromptContext(
-        turn.say,
-        {
-          version: 1,
-          records: [createLiveVoiceContextRecord({ replyMode: "spoken", ...turn.context })],
-        },
-        messageId,
-      );
+const promptText = (turn: Turn, messageId: MessageId) => {
+  if (turn.typed) return turn.say;
+  const { duplex, ...context } = turn.context ?? {};
+  const record = createLiveVoiceContextRecord({ replyMode: "spoken", ...context });
+  // The server adds `duplex` to a client's record.
+  const payload = {
+    replyMode: "spoken",
+    ...context,
+    ...(duplex && { duplex: { ...duplex, latestUserMessageId: messageId } }),
+  };
+  return appendLiveVoicePromptContext(
+    turn.say,
+    { version: 1, records: [{ ...record, payload }] },
+    messageId,
+  );
+};
 
 const converse = async (entry: Case, model: string, sample: number): Promise<Row> => {
   const root = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "acme-")));
@@ -84,7 +89,7 @@ const converse = async (entry: Case, model: string, sample: number): Promise<Row
   const id = `${model}_${entry.id}_${sample + 1}`;
   const messageId = (index: number) =>
     MessageId.make(`eval_${entry.id}_${sample + 1}_${index + 1}`);
-  tools.turns.set(id, new TurnTools(messageId(0)));
+  tools.turns.set(id, new TurnTools(messageId(0), entry.turns[0]?.context?.duplex));
   const turns: Array<Row["turns"][number]> = [];
   const problems: Array<string> = [];
   const conversation = new AbortController();
@@ -98,7 +103,7 @@ const converse = async (entry: Case, model: string, sample: number): Promise<Row
     });
     for (const [index, turn] of entry.turns.entries()) {
       const before = snapshot(workspace);
-      const used = new TurnTools(messageId(index));
+      const used = new TurnTools(messageId(index), turn.context?.duplex);
       tools.turns.set(id, used);
       const started = performance.now();
       const seconds = (at: number) => Math.round((at - started) / 1000);
@@ -110,6 +115,7 @@ const converse = async (entry: Case, model: string, sample: number): Promise<Row
         spoken: used.spoken.map(({ text }) => text),
         refusedSpeech: used.refusedSpeech,
         pages: used.pages,
+        notes: used.notes,
         changed: projectChanges(before, snapshot(workspace), workspace, used.pageFiles),
         ...(used.spoken[0] ? { firstSeconds: seconds(used.spoken[0].at) } : {}),
         seconds: seconds(ended),

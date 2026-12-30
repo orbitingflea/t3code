@@ -6,6 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { type MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VOICE_SPEAK_TOOL_NAME } from "@t3tools/contracts/fork/spokenCall";
+import {
+  VOICE_RELEASE_DRAFT_TOOL_NAME,
+  VOICE_SHARE_NOTES_TOOL_NAME,
+  type VoiceDuplexContext,
+  voiceFastThreadIdOf,
+} from "@t3tools/contracts/fork/voiceDuplex";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { HTML_RENDER_COLUMN_WIDTH } from "@t3tools/shared/htmlRender";
 import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
@@ -17,6 +23,10 @@ import * as Tool from "effect/ai/Tool";
 
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import { SpokenCallToolkit } from "../../apps/server/src/fork/spokenCall/SpokenCallTools.ts";
+import {
+  VoiceDuplexToolkit,
+  voiceToolVisible,
+} from "../../apps/server/src/fork/voiceDuplex/VoiceDuplexTools.ts";
 import * as HtmlRender from "../../apps/server/src/htmlRender/HtmlRender.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import {
@@ -36,13 +46,21 @@ export class TurnTools {
   /** Real paths of the files the agent handed to the page tools. */
   readonly pageFiles = new Set<string>();
   readonly messageId: MessageId;
+  readonly duplex: VoiceDuplexContext | undefined;
+  /** Texts handed to the quicker agent, which the user does not hear. */
+  readonly notes: Array<string> = [];
 
-  constructor(messageId: MessageId) {
+  constructor(messageId: MessageId, duplex?: VoiceDuplexContext) {
     this.messageId = messageId;
+    this.duplex = duplex;
   }
 }
 
-const definitions = { ...HtmlToolkit.tools, ...SpokenCallToolkit.tools };
+const definitions = {
+  ...HtmlToolkit.tools,
+  ...SpokenCallToolkit.tools,
+  ...VoiceDuplexToolkit.tools,
+};
 
 const tools = Object.values(definitions).map((tool: Tool.Any) => ({
   name: tool.name,
@@ -51,6 +69,17 @@ const tools = Object.values(definitions).map((tool: Tool.Any) => ({
   annotations: { readOnlyHint: true, destructiveHint: false },
 }));
 
+const EVAL_THREAD_ID = ThreadId.make("live-voice-eval");
+const toolsFor = ({ duplex }: TurnTools) =>
+  tools.filter(({ name }) =>
+    voiceToolVisible(
+      name,
+      duplex?.track === "fast" ? voiceFastThreadIdOf(EVAL_THREAD_ID) : EVAL_THREAD_ID,
+    ),
+  );
+
+const decodeRelease = Schema.decodeUnknownSync(definitions.voice_release_draft.parametersSchema);
+const decodeNotes = Schema.decodeUnknownSync(definitions.voice_share_notes.parametersSchema);
 const decodeSpeech = Schema.decodeUnknownSync(definitions.voice_speak.parametersSchema);
 const decodePreview = Schema.decodeUnknownSync(definitions.html_preview.parametersSchema);
 const decodeRender = Schema.decodeUnknownSync(definitions.html_render.parametersSchema);
@@ -149,13 +178,23 @@ export const serveTools = async () => {
 
   const callTool = async (turn: TurnTools, name: string, input: unknown) => {
     if (name === VOICE_SPEAK_TOOL_NAME) return speak(turn, input);
+    if (name === VOICE_RELEASE_DRAFT_TOOL_NAME) {
+      const { draftId, afterMessageId } = decodeRelease(input);
+      const draft = turn.duplex?.updates?.find((update) => update.draftId === draftId);
+      if (draft === undefined) throw new Error("That draft is no longer available.");
+      return speak(turn, { text: draft.text, afterMessageId });
+    }
+    if (name === VOICE_SHARE_NOTES_TOOL_NAME) {
+      turn.notes.push(decodeNotes(input).text);
+      return { message: "Shared. The user does not see it." };
+    }
     if (name === "html_preview") {
       const { width = HTML_RENDER_COLUMN_WIDTH, ...rawSource } = decodePreview(input);
       const { html, path, resolvedPath } = validateSource(rawSource);
       const missingImages = await runtime.runPromise(
         publish({
           ...(path === undefined ? { html: html! } : { path }),
-          threadId: ThreadId.make("live-voice-eval"),
+          threadId: EVAL_THREAD_ID,
           title: "Preview",
           height: 480,
           localImages: true,
@@ -181,7 +220,7 @@ export const serveTools = async () => {
     const htmlRender = await runtime.runPromise(
       publish({
         ...(path === undefined ? { html: html! } : { path }),
-        threadId: ThreadId.make("live-voice-eval"),
+        threadId: EVAL_THREAD_ID,
         title,
         height,
         localImages: true,
@@ -217,7 +256,7 @@ export const serveTools = async () => {
           capabilities: { tools: {} },
           serverInfo: { name: "t3-code", version: "1.0.0" },
         });
-      } else if (message.method === "tools/list") reply({ tools });
+      } else if (message.method === "tools/list") reply({ tools: toolsFor(turn) });
       else if (message.method === "tools/call") {
         const { name, arguments: input = {} } = message.params;
         await callTool(turn, name, input).then(

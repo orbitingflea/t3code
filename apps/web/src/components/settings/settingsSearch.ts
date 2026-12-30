@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { CONTROL_DEFAULTS_SEARCH_ITEMS } from "../../fork/controlDefaultsSearch";
+import { VOICE_DUPLEX_SEARCH_ITEMS } from "../../fork/voiceDuplex/voiceDuplexSearch";
 import { REMOTE_OPEN_SSH_SEARCH_ITEMS } from "../../fork/remoteOpenSsh/remoteOpenSshOverride";
 import {
   AUTO_HIDE_COPY,
@@ -1355,6 +1356,7 @@ const SETTINGS_ROWS = [
   ...KEYBINDING_SEARCH_ITEMS,
   ...CONTROL_DEFAULTS_SEARCH_ITEMS,
   ...REMOTE_OPEN_SSH_SEARCH_ITEMS,
+  ...VOICE_DUPLEX_SEARCH_ITEMS,
   {
     id: "snap-shot-enabled",
     title: msg("SnapShots"),

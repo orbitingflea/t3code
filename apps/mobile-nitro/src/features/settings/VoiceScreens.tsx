@@ -58,6 +58,7 @@ import {
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import { VoiceDuplexSection } from "../../fork/voiceDuplex/VoiceDuplexSection.tsx";
 import { VoiceTranscriptionModelSection } from "../../fork/voiceTranscription/VoiceTranscriptionModelSection.tsx";
 import {
   chooseServerModelOrCloud,
@@ -916,6 +917,8 @@ export function VoiceScreen() {
       <VoiceTranscriptionModelSection />
 
       <VoiceCallSection />
+
+      <VoiceDuplexSection />
 
       <GroupedSection>
         <GroupedRow

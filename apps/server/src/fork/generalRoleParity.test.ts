@@ -935,7 +935,14 @@ it.effect.each([claude, codex].map((fixture) => ({ fixture, driver: fixture.prov
           ),
         ).toEqual([]);
         expect([...sidebarTools.keys()].filter((name) => !childTools.has(name)).toSorted()).toEqual(
-          ["send_to_user", "unwatch_pull_request", "voice_speak", "watch_pull_request"],
+          [
+            "send_to_user",
+            "unwatch_pull_request",
+            "voice_release_draft",
+            "voice_share_notes",
+            "voice_speak",
+            "watch_pull_request",
+          ],
         );
         expect([...childTools.values()]).toEqual(
           [...sidebarTools.values()].filter((tool) => childTools.has(tool.name)),

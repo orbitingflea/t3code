@@ -11,6 +11,20 @@ type VoiceDuplexSwitches = Pick<
   "voiceDuplexMeetings" | "voiceDuplexCalls" | "voiceDuplexLiveVoice"
 >;
 
+export const VOICE_DUPLEX_TITLE = "Fast voice agent";
+export const VOICE_DUPLEX_MODEL_TITLE = "Fast agent model";
+export const VOICE_DUPLEX_DESCRIPTION =
+  "A second, read-only agent answers right away and the thread's own agent does the longer work. Both hear your recordings. Default uses an available audio-capable Antigravity account.";
+export const VOICE_DUPLEX_SWITCHES = [
+  { key: "voiceDuplexMeetings", id: "voice-duplex-meetings", title: "Fast agent in meetings" },
+  { key: "voiceDuplexCalls", id: "voice-duplex-calls", title: "Fast agent in voice calls" },
+  { key: "voiceDuplexLiveVoice", id: "voice-duplex-live-voice", title: "Fast agent in live voice" },
+] as const satisfies ReadonlyArray<{
+  readonly key: keyof VoiceDuplexSwitches;
+  readonly id: string;
+  readonly title: string;
+}>;
+
 /** Whether two agents answer a voice message that came from this surface. */
 export function voiceDuplexEnabled(
   settings: VoiceDuplexSwitches,
