@@ -136,6 +136,13 @@ export const makeMonthlyBudgetSource = Effect.gen(function* () {
       return { now: DateTime.toEpochMillis(now) / 1000, budgets: [] };
     }
     const budgets = yield* cache.get(CACHE_KEY, runCommand(command), { force: input.force }).pipe(
+      Effect.flatMap((value) =>
+        Effect.map(cache.staleError(CACHE_KEY), (refreshError) =>
+          refreshError !== undefined && value.length > 0
+            ? value.map((budget) => ({ ...budget, error: refreshError }))
+            : value,
+        ),
+      ),
       Effect.catch((error) =>
         Effect.gen(function* () {
           const previous = cache.peek(CACHE_KEY) ?? [];

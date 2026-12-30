@@ -141,4 +141,34 @@ describe("monthlyBudgetSource", () => {
       expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("Refreshed");
     }).pipe(Effect.scoped),
   );
+
+  it.effect("surfaces background refresh errors on subsequent stale reads until recovery", () =>
+    Effect.gen(function* () {
+      const { source } = yield* makeSource([
+        ok(payload({ label: "Initial" })),
+        fail(2),
+        ok(payload({ label: "Recovered" })),
+      ]);
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:00:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.error).toBeUndefined();
+
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:06:00.000Z"));
+      expect((yield* source.getBudgets({})).budgets[0]?.label).toBe("Initial");
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const afterBgFail = (yield* source.getBudgets({})).budgets[0]!;
+      expect(afterBgFail.label).toBe("Initial");
+      expect(afterBgFail.error).toContain("code 2");
+
+      yield* TestClock.setTime(Date.parse("2026-12-15T12:08:00.000Z"));
+      yield* source.getBudgets({});
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const recovered = (yield* source.getBudgets({})).budgets[0]!;
+      expect(recovered.label).toBe("Recovered");
+      expect(recovered.error).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
 });

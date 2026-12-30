@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -324,6 +325,35 @@ describe("globalResetsSource", () => {
       const updated = yield* source.getGlobalResets({});
       expect(updated.predictions[0]?.summary).toBe("Updated reset");
       expect(calls).toBe(6);
+
+      const forceGate = yield* Deferred.make<void>();
+      round = 2;
+      yield* TestClock.adjust("30 seconds");
+      const forcedClient = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          calls += 1;
+          yield* Deferred.await(forceGate);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ data: { scheduled_reset: null } }), { status: 200 }),
+          );
+        }),
+      );
+      const forceSource = yield* makeGlobalResetsSource.pipe(
+        Effect.provideService(HttpClient.HttpClient, forcedClient),
+      );
+      const callsBeforeForce = calls;
+      const pending = yield* Effect.all(
+        [
+          forceSource.getGlobalResets({ force: true }),
+          forceSource.getGlobalResets({ force: true }),
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(forceGate, undefined);
+      yield* Fiber.join(pending);
+      expect(calls - callsBeforeForce).toBe(3);
     }).pipe(Effect.scoped),
   );
 });

@@ -821,4 +821,116 @@ describe("quotaPoolApi", () => {
       expect((yield* raceAt(260)).sources[0]?.retentionDays).toBe(6);
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "invalidates history cache on credential change, skips tiny ranges, and honors background policy",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_S * 1000);
+        let calls = 0;
+        let allowHostWork = false;
+        let currentKey = "key-a";
+
+        const settingsService = {
+          getSettings: Effect.sync(() => ({
+            usageLimitSources: {
+              [UsageLimitSourceId.make("pool-main")]: {
+                kind: "pool" as const,
+                label: "Primary Pool",
+                url: "http://127.0.0.1:8731",
+                managementKey: currentKey,
+                enabled: true,
+              },
+            },
+          })),
+        } as unknown as ServerSettings.ServerSettingsService["Service"];
+
+        const policyLayer = Layer.succeed(BackgroundPolicy.BackgroundPolicy, {
+          shouldRunHostWork: Effect.sync(() => allowHostWork),
+          shouldRunScopeWork: () => Effect.sync(() => allowHostWork),
+          shouldRunOpportunisticWork: Effect.sync(() => allowHostWork),
+        } as unknown as BackgroundPolicy.BackgroundPolicy["Service"]);
+
+        const testEnv = Layer.mergeAll(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() => {
+                calls += 1;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    ...SAMPLE_HISTORY_PAYLOAD,
+                    retention_days: calls,
+                  }),
+                );
+              }),
+            ),
+          ),
+          Layer.succeed(ServerSettings.ServerSettingsService, settingsService),
+          emptySecretResolver,
+          policyLayer,
+          serverConfigLayer,
+        );
+
+        const layer = QuotaForecastService.layer.pipe(Layer.provide(testEnv));
+        yield* Effect.gen(function* () {
+          const forecast = yield* QuotaForecastService.QuotaForecastService;
+
+          const first = yield* forecast.getHistory({
+            since: NOW_S - 172_800,
+            until: NOW_S + 60,
+            stepSeconds: 1_800,
+            limit: 2_000,
+          });
+          expect(first.sources[0]?.retentionDays).toBe(1);
+          expect(calls).toBe(1);
+
+          currentKey = "";
+          const removedKey = yield* forecast.getHistory({
+            since: NOW_S - 172_800,
+            until: NOW_S + 60,
+            stepSeconds: 1_800,
+            limit: 2_000,
+          });
+          expect(removedKey.sources[0]?.error).toContain("No bearer key");
+          expect(calls).toBe(1);
+
+          currentKey = "key-b";
+          const rotated = yield* forecast.getHistory({
+            since: NOW_S - 172_800,
+            until: NOW_S + 60,
+            stepSeconds: 1_800,
+            limit: 2_000,
+          });
+          expect(rotated.sources[0]?.retentionDays).toBe(2);
+          expect(calls).toBe(2);
+
+          const tiny1 = yield* forecast.getHistory({
+            since: NOW_S - 60,
+            until: NOW_S,
+            stepSeconds: 60,
+          });
+          const tiny2 = yield* forecast.getHistory({
+            since: NOW_S - 120,
+            until: NOW_S - 60,
+            stepSeconds: 60,
+          });
+          expect(tiny1.sources[0]?.retentionDays).toBe(3);
+          expect(tiny2.sources[0]?.retentionDays).toBe(4);
+          expect(calls).toBe(4);
+
+          yield* TestClock.adjust("2 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(calls).toBe(4);
+
+          allowHostWork = true;
+          yield* TestClock.adjust("2 minutes");
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(calls).toBe(5);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped),
+  );
 });
