@@ -52,6 +52,7 @@
     "./fork/threadSendOptions": "./src/fork/threadSendOptions.ts",
     "./fork/treeChat": "./src/fork/treeChat.ts",
     "./fork/treeChatTopology": "./src/fork/treeChatTopology.ts",
+    "./fork/voiceDuplex": "./src/fork/voiceDuplex.ts",
     "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",
     "./fork/voiceTurnEndpoint": "./src/fork/voiceTurnEndpoint.ts",
     "./git": "./src/git.ts",

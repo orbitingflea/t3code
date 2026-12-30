@@ -1,0 +1,453 @@
+import {
+  CommandId,
+  MessageId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { SpokenCallError } from "@t3tools/contracts/fork/spokenCall";
+import {
+  isVoiceFastThreadId,
+  voiceFastMessageIdOf,
+  voiceFastThreadIdOf,
+  voiceParentThreadIdOf,
+  type VoiceDuplexTrack,
+} from "@t3tools/contracts/fork/voiceDuplex";
+import type {
+  LiveVoiceContextPayload,
+  LiveVoiceReplyMode,
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+} from "@t3tools/contracts/orchestrationV2";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
+import { splitSpokenCallSentences } from "@t3tools/shared/fork/spokenCallSentences";
+import { formatVoiceDuplexUpdates } from "@t3tools/shared/fork/voiceDuplexPrompt";
+import {
+  resolveVoiceDuplexFastModel,
+  voiceDuplexEnabled,
+} from "@t3tools/shared/fork/voiceDuplexSettings";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as SpokenCallService from "../spokenCall/SpokenCallService.ts";
+import {
+  draftVoiceContext,
+  fastVoiceContext,
+  slowVoiceContext,
+  typedContextWithUpdates,
+  updatesThatFit,
+  withoutVoiceDuplex,
+} from "./voiceDuplexContext.ts";
+import { makeVoiceDuplexStore } from "./VoiceDuplexStore.ts";
+import { makeVoiceSpeechItems } from "./voiceSpeechItem.ts";
+
+/** A new thread cannot be forked until its worktree is ready. */
+const FORK_RETRY = { times: 60, schedule: Schedule.spaced("1 second") };
+
+export interface VoiceDuplexMessage {
+  readonly threadId: ThreadId;
+  /** Known only when the message creates the thread. */
+  readonly projectId?: ProjectId | undefined;
+  readonly messageId: MessageId;
+  readonly commandId: CommandId;
+  readonly text: string;
+  readonly context: OrchestrationMessageContext | undefined;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+}
+
+interface PreparedMessage {
+  readonly context: OrchestrationMessageContext | undefined;
+  /** Run once the thread's own agent has the message. */
+  readonly accepted: Effect.Effect<void>;
+}
+
+interface SpeechInput {
+  /** The thread whose agent speaks: the user's own, or its hidden fast one. */
+  readonly callerThreadId: ThreadId;
+  readonly text: string;
+  readonly afterMessageId: MessageId;
+}
+
+type SpeechResult = Effect.Effect<SpokenCallService.SpokenCallSpeakResult, SpokenCallError>;
+
+export class VoiceDuplexService extends Context.Service<
+  VoiceDuplexService,
+  {
+    readonly prepare: (message: VoiceDuplexMessage) => Effect.Effect<PreparedMessage>;
+    readonly speak: (input: SpeechInput) => SpeechResult;
+    readonly releaseDraft: (
+      input: Omit<SpeechInput, "text"> & { readonly draftId: string },
+    ) => SpeechResult;
+    readonly shareNotes: (input: {
+      readonly callerThreadId: ThreadId;
+      readonly text: string;
+    }) => Effect.Effect<void, SpokenCallError>;
+  }
+>()("t3/fork/voiceDuplex/VoiceDuplexService") {}
+
+const unavailable = (cause: unknown) =>
+  new SpokenCallError({
+    code: "unavailable",
+    message: "Could not check what was already said. Nothing reached the user.",
+    cause,
+  });
+
+const shownInFull = (text: string): SpokenCallService.SpokenCallSpeakResult => {
+  const totalSentences = Math.max(1, splitSpokenCallSentences(text).length);
+  return {
+    spokenMessage: {
+      status: "completed",
+      text,
+      heardCount: totalSentences,
+      totalSentences,
+      cutoffCharIndex: text.length,
+    },
+    message: "Shown to the user. Do not repeat this text in your plain reply.",
+  };
+};
+
+const heardOf = ({
+  spokenMessage: { status, text, heardCount, totalSentences, cutoffCharIndex },
+}: SpokenCallService.SpokenCallSpeakResult): string | undefined =>
+  status === "completed" || heardCount >= totalSentences
+    ? undefined
+    : heardCount === 0
+      ? "interrupted; the user heard none of it"
+      : `interrupted; the user heard only up to: ${JSON.stringify(text.slice(0, cutoffCharIndex).trim().slice(-120))}`;
+
+const make = Effect.gen(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const spokenCall = yield* SpokenCallService.SpokenCallService;
+  const random = yield* SecureRandom.SecureRandom;
+  const store = yield* makeVoiceDuplexStore;
+  const speechItem = yield* makeVoiceSpeechItems;
+  const scope = yield* Effect.scope;
+  /** Everything said to the user in one thread passes here one at a time. */
+  const gate = yield* KeyedLock.make<ThreadId>();
+  const relays = yield* KeyedLock.makeRunner<ThreadId>();
+
+  const fastModelFor = Effect.fn("VoiceDuplexService.fastModelFor")(function* (
+    voice: LiveVoiceContextPayload,
+    projectId: ProjectId,
+  ) {
+    const settings = yield* serverSettings.getSettings;
+    if (!voiceDuplexEnabled(settings, voice)) return null;
+    return resolveVoiceDuplexFastModel(settings, yield* providerRegistry.getProviders, projectId);
+  });
+
+  const ensureFastThread = Effect.fn("VoiceDuplexService.ensureFastThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const targetThreadId = voiceFastThreadIdOf(threadId);
+    if ((yield* threads.getThreadShell(targetThreadId)) !== null) return;
+    yield* threads.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make(`voice-fast-fork:${yield* random.uuidV4()}`),
+      sourceThreadId: threadId,
+      targetThreadId,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      createdBy: "system",
+      creationSource: "server",
+    });
+  });
+
+  const relayToFast = Effect.fn("VoiceDuplexService.relayToFast")(function* (input: {
+    readonly message: VoiceDuplexMessage;
+    readonly context: OrchestrationMessageContext;
+    readonly voice: LiveVoiceContextPayload;
+    readonly modelSelection: ModelSelection;
+  }) {
+    const { message, context, voice, modelSelection } = input;
+    const threadId = voiceFastThreadIdOf(message.threadId);
+    yield* ensureFastThread(message.threadId).pipe(Effect.retry(FORK_RETRY));
+    const unread = updatesThatFit(yield* store.undelivered(message.threadId, "fast"));
+    const activity = yield* store.activitySince({
+      threadId: message.threadId,
+      fastThreadId: threadId,
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`voice-fast:${message.commandId}`),
+      threadId,
+      messageId: voiceFastMessageIdOf(message.messageId),
+      text: message.text,
+      attachments: message.attachments,
+      context: fastVoiceContext(context, voice, {
+        latestUserMessageId: message.messageId,
+        updates: [
+          ...unread.map(({ update }) => update),
+          ...(activity === undefined ? [] : [{ kind: "activity" as const, text: activity }]),
+        ],
+      }),
+      modelSelection,
+      deliveryIntent: "restart",
+      dispatchMode: { type: "start_immediately" },
+      createdBy: message.createdBy,
+      creationSource: message.creationSource,
+    });
+    yield* store.markDelivered(unread);
+  });
+
+  const inOrder = <E>(threadId: ThreadId, relay: Effect.Effect<void, E>) =>
+    relays.run(
+      threadId,
+      relay.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not reach the fast voice agent", { threadId, cause }),
+        ),
+      ),
+    );
+
+  const prepareOrFail = Effect.fn("VoiceDuplexService.prepare")(function* (
+    message: VoiceDuplexMessage,
+  ) {
+    const { threadId } = message;
+    const context = withoutVoiceDuplex(message.context);
+    const single: PreparedMessage = { context, accepted: Effect.void };
+    if (isVoiceFastThreadId(threadId)) return single;
+
+    const voice = extractLiveVoiceContext(context);
+    const unread = updatesThatFit(yield* store.undelivered(threadId, "slow"));
+    const markRead = store.markDelivered(unread).pipe(Effect.ignore({ log: "Warn" }));
+    const updates = unread.map(({ update }) => update);
+    if (context === undefined || voice === null) {
+      return unread.length === 0
+        ? single
+        : { context: typedContextWithUpdates(context, updates), accepted: markRead };
+    }
+
+    let projectId = message.projectId;
+    if (projectId === undefined) {
+      const thread = yield* threads.getThreadShell(threadId);
+      if (thread === null || thread.lineage.sideChat === true) return single;
+      projectId = thread.projectId;
+    }
+    const modelSelection = yield* fastModelFor(voice, projectId);
+    if (modelSelection === null) return single;
+    return {
+      context: slowVoiceContext(context, voice, updates),
+      accepted: Effect.andThen(
+        markRead,
+        inOrder(threadId, relayToFast({ message, context, voice, modelSelection })),
+      ),
+    };
+  });
+
+  const prepare: VoiceDuplexService["Service"]["prepare"] = (message) =>
+    prepareOrFail(message).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("One voice agent answers, because the fast one could not start", {
+          threadId: message.threadId,
+          cause,
+        }).pipe(Effect.as({ context: withoutVoiceDuplex(message.context), accepted: Effect.void })),
+      ),
+    );
+
+  /** Gives the fast agent text that the user's speech kept from being said. */
+  const handToFast = Effect.fn("VoiceDuplexService.handToFast")(function* (
+    threadId: ThreadId,
+    text: string,
+    replyMode: LiveVoiceReplyMode | undefined,
+  ) {
+    const draft = yield* store.add({ threadId, recipient: "fast", kind: "draft", text });
+    const id = `voice-draft:${yield* random.uuidV4()}`;
+    yield* inOrder(
+      threadId,
+      Effect.gen(function* () {
+        const fastThreadId = voiceFastThreadIdOf(threadId);
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId: fastThreadId,
+          messageId: MessageId.make(id),
+          text: "The other agent has a draft for the user.",
+          attachments: [],
+          context: draftVoiceContext(replyMode, draft.update),
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "system",
+          creationSource: "server",
+        });
+        yield* store.markDelivered([draft]);
+      }),
+    );
+  });
+
+  const deliver = Effect.fn("VoiceDuplexService.deliver")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly track: VoiceDuplexTrack;
+    readonly text: string;
+    readonly afterMessageId: MessageId;
+    readonly replyMode: LiveVoiceReplyMode | undefined;
+    readonly cancelled: Deferred.Deferred<void>;
+  }) {
+    const { threadId, track, afterMessageId, replyMode, cancelled } = input;
+    const text = input.text.trim();
+    if (yield* Deferred.isDone(cancelled)) return yield* Effect.interrupt;
+
+    const blockedByUser = (error: SpokenCallError) =>
+      track === "fast"
+        ? Effect.fail(error)
+        : handToFast(threadId, text, replyMode).pipe(
+            Effect.mapError(unavailable),
+            Effect.andThen(
+              new SpokenCallError({
+                code: error.code,
+                message:
+                  "Speech blocked: the user spoke. Nothing reached them. The other agent now has your text and decides whether to deliver it, so do not send it again. Read the user's message, or end your turn and wait for it.",
+              }),
+            ),
+          );
+
+    const latest = yield* spokenCall.latestUserMessageId(threadId);
+    if (latest === undefined || latest !== afterMessageId) {
+      return yield* blockedByUser(
+        new SpokenCallError({
+          code: "unread_user_message",
+          message:
+            "Speech blocked: a newer user message arrived. Nothing reached the user. Read it, or end your turn and wait for it.",
+        }),
+      );
+    }
+
+    const unread = (yield* store
+      .undelivered(threadId, track)
+      .pipe(Effect.mapError(unavailable))).filter(({ update }) => update.kind === "speech");
+    if (unread.length > 0) {
+      yield* store.markDelivered(unread).pipe(Effect.mapError(unavailable));
+      return yield* new SpokenCallError({
+        code: "unread_agent_speech",
+        message: [
+          "Speech blocked: something was said that you had not read. Nothing reached the user.",
+          formatVoiceDuplexUpdates(unread.map(({ update }) => update)),
+          "Call the tool again only if you still have something to add.",
+        ].join("\n"),
+      });
+    }
+
+    const runId = track === "fast" ? yield* store.messageRun(afterMessageId) : undefined;
+    const item =
+      runId === undefined
+        ? undefined
+        : yield* speechItem({
+            threadId,
+            runId,
+            answers: afterMessageId,
+            speechId: yield* random.uuidV4(),
+            text,
+          });
+    const result =
+      replyMode === "spoken"
+        ? yield* spokenCall
+            .speak({
+              threadId,
+              text,
+              afterMessageId,
+              started: item?.write({ status: "running" }),
+              cancelled: Deferred.await(cancelled),
+            })
+            .pipe(
+              Effect.tapError((error) =>
+                error.code === "playback_error" && item !== undefined
+                  ? item.write({ status: "failed" })
+                  : Effect.void,
+              ),
+              Effect.catchIf(
+                ({ code }) => code === "user_speaking" || code === "unread_user_message",
+                blockedByUser,
+              ),
+            )
+        : shownInFull(text);
+    yield* item?.write({ status: "completed", output: result }) ?? Effect.void;
+
+    const said = { threadId, kind: "speech" as const, text, heard: heardOf(result) };
+    if (result.spokenMessage.heardCount > 0) {
+      yield* store.add({ ...said, recipient: track === "fast" ? "slow" : "fast" });
+    } else if (track === "slow") {
+      yield* handToFast(threadId, text, replyMode);
+    }
+    // A call that ended with its agent's turn returned nothing, so the next message tells the agent.
+    if (yield* Deferred.isDone(cancelled)) yield* store.add({ ...said, recipient: track });
+    return result;
+  });
+
+  const speak: VoiceDuplexService["Service"]["speak"] = Effect.fn("VoiceDuplexService.speak")(
+    function* ({ callerThreadId, text, afterMessageId }) {
+      const parentThreadId = voiceParentThreadIdOf(callerThreadId);
+      const threadId = parentThreadId ?? callerThreadId;
+      const message = yield* threads.getMessagesById(threadId, [afterMessageId]).pipe(
+        Effect.map((messages) => messages.get(afterMessageId)),
+        Effect.mapError(unavailable),
+      );
+      const voice = extractLiveVoiceContext(message?.context);
+      if (parentThreadId === undefined && voice?.duplex === undefined) {
+        return yield* spokenCall.speak({ threadId, text, afterMessageId });
+      }
+      const cancelled = yield* Deferred.make<void>();
+      const playback = yield* gate
+        .withLock(
+          threadId,
+          deliver({
+            threadId,
+            track: parentThreadId === undefined ? "slow" : "fast",
+            text,
+            afterMessageId,
+            replyMode: voice?.replyMode,
+            cancelled,
+          }),
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "SpokenCallError" ? error : unavailable(error),
+          ),
+          Effect.forkIn(scope),
+        );
+      return yield* Fiber.join(playback).pipe(
+        Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+      );
+    },
+  );
+
+  const releaseDraft: VoiceDuplexService["Service"]["releaseDraft"] = Effect.fn(
+    "VoiceDuplexService.releaseDraft",
+  )(function* ({ callerThreadId, draftId, afterMessageId }) {
+    const threadId = voiceParentThreadIdOf(callerThreadId);
+    const text =
+      threadId === undefined
+        ? undefined
+        : yield* store.draftText(threadId, draftId).pipe(Effect.mapError(unavailable));
+    if (text === undefined) {
+      return yield* new SpokenCallError({
+        code: "empty_text",
+        message: "There is no draft with this ID. Nothing reached the user.",
+      });
+    }
+    return yield* speak({ callerThreadId, text, afterMessageId });
+  });
+
+  const shareNotes: VoiceDuplexService["Service"]["shareNotes"] = ({ callerThreadId, text }) =>
+    store
+      .add({ threadId: callerThreadId, recipient: "fast", kind: "notes", text })
+      .pipe(Effect.mapError(unavailable), Effect.asVoid);
+
+  return VoiceDuplexService.of({ prepare, speak, releaseDraft, shareNotes });
+});
+
+export const layer = Layer.effect(VoiceDuplexService, make);

@@ -1,0 +1,109 @@
+import type {
+  ComposerContextRecord,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
+import {
+  type VoiceDuplexContext,
+  type VoiceDuplexUpdate,
+  voiceFastMessageIdOf,
+} from "@t3tools/contracts/fork/voiceDuplex";
+import {
+  LIVE_VOICE_CONTEXT_KIND,
+  type LiveVoiceContextPayload,
+  type LiveVoiceReplyMode,
+} from "@t3tools/contracts/fork/voiceTurnEndpoint";
+import {
+  createLiveVoiceContextRecord,
+  extractLiveVoiceContext,
+} from "@t3tools/shared/fork/liveVoicePrompt";
+
+// A context record holds 64,000 characters. The rest of what is unread goes with the next message.
+const MAX_UPDATES_ENCODED_CHARS = 40_000;
+
+export function updatesThatFit<Update extends { readonly update: VoiceDuplexUpdate }>(
+  unread: ReadonlyArray<Update>,
+): ReadonlyArray<Update> {
+  let length = 0;
+  const end = unread.findIndex(({ update }) => {
+    length += JSON.stringify(update).length;
+    return length > MAX_UPDATES_ENCODED_CHARS;
+  });
+  return end === -1 ? unread : unread.slice(0, Math.max(end, 1));
+}
+
+const withPayload = (
+  context: OrchestrationMessageContext,
+  payload: LiveVoiceContextPayload,
+): OrchestrationMessageContext => ({
+  ...context,
+  records: context.records.map((record): ComposerContextRecord =>
+    record.kind === LIVE_VOICE_CONTEXT_KIND ? { ...record, payload } : record,
+  ),
+});
+
+const withUpdates = (updates: ReadonlyArray<VoiceDuplexUpdate>) =>
+  updates.length === 0 ? {} : { updates };
+
+/** Only the server may say that two agents answer, so what a client claims is dropped. */
+export function withoutVoiceDuplex<C extends OrchestrationMessageContext | undefined>(
+  context: C,
+): C | OrchestrationMessageContext {
+  const voice = extractLiveVoiceContext(context);
+  if (context === undefined || voice?.duplex === undefined) return context;
+  const { duplex: _duplex, ...payload } = voice;
+  return withPayload(context, payload);
+}
+
+export function slowVoiceContext(
+  context: OrchestrationMessageContext,
+  voice: LiveVoiceContextPayload,
+  updates: ReadonlyArray<VoiceDuplexUpdate>,
+): OrchestrationMessageContext {
+  return withPayload(context, {
+    ...voice,
+    duplex: { track: "slow", ...withUpdates(updates) },
+  });
+}
+
+export function fastVoiceContext(
+  context: OrchestrationMessageContext,
+  voice: LiveVoiceContextPayload,
+  duplex: Pick<VoiceDuplexContext, "latestUserMessageId"> & {
+    readonly updates: ReadonlyArray<VoiceDuplexUpdate>;
+  },
+): OrchestrationMessageContext {
+  const { updates, ...latest } = duplex;
+  return withPayload(context, {
+    ...voice,
+    ...(voice.precedingMessageIds === undefined
+      ? {}
+      : { precedingMessageIds: voice.precedingMessageIds.map(voiceFastMessageIdOf) }),
+    duplex: { track: "fast", ...latest, ...withUpdates(updates) },
+  });
+}
+
+const newVoiceContext = (payload: LiveVoiceContextPayload): OrchestrationMessageContext => ({
+  version: 1,
+  records: [{ ...createLiveVoiceContextRecord(), payload }],
+});
+
+/** Tells the slow agent what was said aloud before a message the user typed. */
+export function typedContextWithUpdates(
+  context: OrchestrationMessageContext | undefined,
+  updates: ReadonlyArray<VoiceDuplexUpdate>,
+): OrchestrationMessageContext {
+  const { records } = newVoiceContext({
+    surface: "typed",
+    duplex: { track: "slow", ...withUpdates(updates) },
+  });
+  return { version: 1, records: [...(context?.records ?? []), ...records] };
+}
+
+export const draftVoiceContext = (
+  replyMode: LiveVoiceReplyMode | undefined,
+  draft: VoiceDuplexUpdate,
+): OrchestrationMessageContext =>
+  newVoiceContext({
+    ...(replyMode === undefined ? {} : { replyMode }),
+    duplex: { track: "fast", updates: [draft] },
+  });

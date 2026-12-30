@@ -1,3 +1,4 @@
+import { isVoiceFastThreadId } from "@t3tools/contracts/fork/voiceDuplex";
 import {
   isLiveSubagentShell,
   isProviderNativeSubagentThread,
@@ -109,6 +110,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           otherThread: OrchestrationV2ThreadShell,
           ancestors: ReadonlyArray<OrchestrationV2AppThread["id"]> | undefined,
         ) {
+          if (isVoiceFastThreadId(otherThread.id)) return true;
           // An idle side chat that only answered questions never touched the shared worktree.
           if (otherThread.lineage.sideChat === true && otherThread.activeRunId === null) {
             const { turnItems } = yield* projections.getThreadRecords(

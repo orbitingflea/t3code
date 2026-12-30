@@ -73,6 +73,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as AntigravityAccountSwitchRecoveryWorker from "../fork/antigravityAccountSwitchRecovery/AntigravityAccountSwitchRecoveryWorker.ts";
+import * as VoiceFastRuntimePolicy from "../fork/voiceDuplex/voiceFastRuntimePolicy.ts";
 import * as TransientFailureRecoveryWorker from "../fork/transientFailureRecovery/TransientFailureRecoveryWorker.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -88,7 +89,8 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
-const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
+const layerRuntimePolicyProvided = VoiceFastRuntimePolicy.layer.pipe(
+  Layer.provide(RuntimePolicy.layerFromProjectStore),
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(AgentSourceControlEnvironment.layer),
   Layer.provide(ProjectStore.layer),

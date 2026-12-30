@@ -22,6 +22,7 @@ import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { withVoiceDuplex } from "../fork/voiceDuplex/voiceDuplexIntake.ts";
 import { checkSealedBeforeAttachments } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
@@ -301,35 +302,39 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     return yield* claim.failure;
   }
   const claimed = claim.success;
-  return yield* threads
-    .dispatch({
-      ...command,
-      attachments: claimed.attachments,
-      ...(command.context
-        ? {
-            context: remapComposerContextAttachments(
-              command.context,
-              command.attachments ?? [],
-              claimed.attachments,
-            ),
-          }
-        : {}),
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.storedEvents.flatMap(({ event }) =>
-            event.type === "message.updated" ? event.payload.attachments : [],
-          ),
+  const context = command.context
+    ? remapComposerContextAttachments(
+        command.context,
+        command.attachments ?? [],
+        claimed.attachments,
+      )
+    : undefined;
+  return yield* withVoiceDuplex(
+    command.type === "message.dispatch"
+      ? { ...command, context, attachments: claimed.attachments }
+      : undefined,
+    (prepared) =>
+      threads.dispatch({
+        ...command,
+        attachments: claimed.attachments,
+        ...(context ? { context } : {}),
+        ...prepared,
+      }),
+  ).pipe(
+    Effect.tap((result) =>
+      releaseUnusedClaims(
+        claimed.claimedPaths,
+        result.storedEvents.flatMap(({ event }) =>
+          event.type === "message.updated" ? event.payload.attachments : [],
         ),
       ),
-      Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void,
-      ),
-    );
+    ),
+    Effect.tapError((error) =>
+      dispatchWasNotAccepted(error)
+        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+        : Effect.void,
+    ),
+  );
 }, Effect.scoped);
 
 class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
@@ -388,13 +393,39 @@ export const makeAttachmentSender = Effect.gen(function* () {
   });
 });
 
-export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
+const launchWithVoice = Effect.fn("ThreadMessageIntake.launchWithVoice")(function* (
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const { threadId, initialMessage } = input;
+  return yield* withVoiceDuplex(
+    threadId === undefined || initialMessage?.messageId === undefined
+      ? undefined
+      : {
+          ...initialMessage,
+          threadId,
+          projectId: input.projectId,
+          messageId: initialMessage.messageId,
+          commandId: input.commandId,
+          context: initialMessage.context,
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+        },
+    (prepared) =>
+      launches.launch(
+        initialMessage === undefined
+          ? input
+          : { ...input, initialMessage: { ...initialMessage, ...prepared } },
+      ),
+  );
+});
+
+export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
+  input: ThreadLaunch.ThreadLaunchInput,
+) {
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
-    return yield* launches.launch(input);
+    return yield* launchWithVoice(input);
   }
   if (input.threadId === undefined) {
     return yield* new AttachmentClaims.AttachmentClaimError({
@@ -430,52 +461,50 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
           .pipe(Stream.runHead, Effect.orElseSucceed(Option.none)),
       );
     if (hasMessageReceipt || hasCombinedReceipt) {
-      return yield* launches.launch(input);
+      return yield* launchWithVoice(input);
     }
     return yield* claim.failure;
   }
   const claimed = claim.success;
-  return yield* launches
-    .launch({
-      ...input,
-      initialMessage: {
-        ...input.initialMessage,
-        attachments: claimed.attachments,
-        ...(input.initialMessage.context
-          ? {
-              context: remapComposerContextAttachments(
-                input.initialMessage.context,
-                input.initialMessage.attachments,
-                claimed.attachments,
-              ),
-            }
-          : {}),
-      },
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.projection.messages.flatMap((message) => message.attachments),
-        ),
+  return yield* launchWithVoice({
+    ...input,
+    initialMessage: {
+      ...input.initialMessage,
+      attachments: claimed.attachments,
+      ...(input.initialMessage.context
+        ? {
+            context: remapComposerContextAttachments(
+              input.initialMessage.context,
+              input.initialMessage.attachments,
+              claimed.attachments,
+            ),
+          }
+        : {}),
+    },
+  }).pipe(
+    Effect.tap((result) =>
+      releaseUnusedClaims(
+        claimed.claimedPaths,
+        result.projection.messages.flatMap((message) => message.attachments),
       ),
-      Effect.tapError((error) => {
-        if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-          return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
-        }
-        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
-        const notAccepted =
-          error.operation === "resolve-project" ||
-          error.operation === "read-receipt" ||
-          ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
-            (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
-            // Projection errors under create-thread can occur after the message commit.
-            (error.operation !== "create-thread" ||
-              error.cause._tag !== "OrchestratorProjectionError") &&
-            dispatchWasNotAccepted(error.cause));
-        return notAccepted
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void;
-      }),
-    );
+    ),
+    Effect.tapError((error) => {
+      if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+        return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
+      }
+      // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
+      const notAccepted =
+        error.operation === "resolve-project" ||
+        error.operation === "read-receipt" ||
+        ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
+          (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
+          // Projection errors under create-thread can occur after the message commit.
+          (error.operation !== "create-thread" ||
+            error.cause._tag !== "OrchestratorProjectionError") &&
+          dispatchWasNotAccepted(error.cause));
+      return notAccepted
+        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+        : Effect.void;
+    }),
+  );
 });

@@ -297,6 +297,13 @@ export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
+  // The fast voice agent: T3 Code's tools and nothing else, not even reads.
+  if (
+    policy.approvalPolicy === "never" &&
+    unknownRecord(policy.sandboxPolicy)?.type === "readOnly"
+  ) {
+    return isAntigravityT3McpRequest(request) ? "allow" : "deny";
+  }
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.

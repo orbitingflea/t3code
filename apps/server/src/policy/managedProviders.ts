@@ -436,6 +436,12 @@ export function makeManagedProviders(
       )
         ? settings.voiceTranscriptionModelSelection
         : null,
+      voiceDuplexFastModelSelection: allowedSelection(
+        settings,
+        settings.voiceDuplexFastModelSelection,
+      )
+        ? settings.voiceDuplexFastModelSelection
+        : null,
     };
     cache.set(settings, result);
     return result;

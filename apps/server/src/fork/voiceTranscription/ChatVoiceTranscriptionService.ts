@@ -6,12 +6,19 @@ import {
   VOICE_TRANSCRIPTION_FAILED_ERROR_CODE,
   VOICE_TRANSCRIPTION_WS_METHODS,
   type VoiceMessageTranscriptApplyOutcome,
+  type VoiceMessageTranscriptEntry,
   VoiceTranscriptionRpcError,
 } from "@t3tools/contracts/fork/voiceTranscription";
+import {
+  voiceFastThreadIdOf,
+  voiceParentMessageIdOf,
+  voiceParentThreadIdOf,
+} from "@t3tools/contracts/fork/voiceDuplex";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
+import { extractLiveVoiceContext } from "@t3tools/shared/fork/liveVoicePrompt";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   hasPendingVoiceTranscripts,
@@ -68,6 +75,15 @@ function compareChronological(
   return delta !== 0 ? delta : left.id.localeCompare(right.id);
 }
 
+const sharedOutcome = (
+  entry: VoiceMessageTranscriptEntry | undefined,
+): VoiceMessageTranscriptApplyOutcome | undefined => {
+  if (entry?.status === "completed" && entry.transcript !== undefined) {
+    return { status: "completed", transcript: entry.transcript };
+  }
+  return entry?.status === "failed" ? { status: "failed", error: entry.error ?? "" } : undefined;
+};
+
 const MAX_CONCURRENT_RECORDINGS = 4;
 const STORE_RETRY = { times: 3, schedule: Schedule.spaced("1 second") };
 
@@ -89,6 +105,21 @@ const make = Effect.gen(function* () {
           Effect.map((run) => run === undefined || !cancelledBeforeStart(run)),
           Effect.orElseSucceed(() => true),
         );
+
+  /** The fast voice agent's messages carry the same recordings, which are transcribed only once. */
+  const parentVoiceTranscript = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    messageId: MessageId,
+    attachmentId: string,
+  ) {
+    const parentThreadId = voiceParentThreadIdOf(threadId);
+    const parentMessageId = voiceParentMessageIdOf(messageId);
+    if (parentThreadId === undefined || parentMessageId === undefined) return undefined;
+    const messages = yield* threads
+      .getMessagesById(parentThreadId, [parentMessageId])
+      .pipe(Effect.retry(STORE_RETRY), Effect.option);
+    return Option.getOrUndefined(messages)?.get(parentMessageId)?.voiceTranscripts?.[attachmentId];
+  });
 
   const transcribeNextPending = Effect.fn("ChatVoiceTranscriptionService.transcribeNextPending")(
     function* (threadId: ThreadId) {
@@ -131,6 +162,8 @@ const make = Effect.gen(function* () {
       if (nextJob === undefined) return false;
 
       const { message, attachmentId, attempt } = nextJob;
+      const parentEntry = yield* parentVoiceTranscript(threadId, message.id, attachmentId);
+      if (parentEntry?.status === "pending") return false;
       const attachment = message.attachments.find(
         (candidate) => candidate.type === "file" && candidate.id === attachmentId,
       );
@@ -153,13 +186,15 @@ const make = Effect.gen(function* () {
               edge: "before",
             }).pipe(Effect.catch(withoutContext));
 
-      const outcome: VoiceMessageTranscriptApplyOutcome = yield* transcriber.transcribeAttachment({
-        attachment,
-        prompt: buildVoiceTranscriptionPrompt(context),
-        logContext: { threadId, messageId: message.id, attachmentId },
-        projectId: projection.value.thread.projectId,
-        isWanted: isWanted(threadId, message),
-      });
+      const outcome: VoiceMessageTranscriptApplyOutcome =
+        sharedOutcome(parentEntry) ??
+        (yield* transcriber.transcribeAttachment({
+          attachment,
+          prompt: buildVoiceTranscriptionPrompt(context),
+          logContext: { threadId, messageId: message.id, attachmentId },
+          projectId: projection.value.thread.projectId,
+          isWanted: isWanted(threadId, message),
+        }));
 
       const applied = yield* random.uuidV4().pipe(
         // The orchestrator answers a failed command's id with the same failure, so every attempt
@@ -338,12 +373,15 @@ const make = Effect.gen(function* () {
     return { retried: result.storedEvents.length > 0 };
   });
 
-  const onDomainEvent = (event: OrchestrationV2DomainEvent) =>
-    event.type === "message.updated" &&
-    event.payload.role === "user" &&
-    hasPendingVoiceTranscripts(event.payload.voiceTranscripts)
-      ? transcribePending(event.threadId)
+  const onDomainEvent = (event: OrchestrationV2DomainEvent) => {
+    if (event.type !== "message.updated" || event.payload.role !== "user") return Effect.void;
+    const { context, voiceTranscripts } = event.payload;
+    if (hasPendingVoiceTranscripts(voiceTranscripts)) return transcribePending(event.threadId);
+    return voiceTranscripts !== undefined &&
+      extractLiveVoiceContext(context)?.duplex?.track === "slow"
+      ? transcribePending(voiceFastThreadIdOf(event.threadId))
       : Effect.void;
+  };
 
   const transcribeDictation: ChatVoiceTranscriptionService["Service"]["transcribeDictation"] = (
     payload,

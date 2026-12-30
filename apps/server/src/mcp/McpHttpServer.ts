@@ -144,6 +144,7 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as BackgroundJobTools from "../fork/backgroundJobs/BackgroundJobTools.ts";
+import * as VoiceDuplexTools from "../fork/voiceDuplex/VoiceDuplexTools.ts";
 import * as SpokenCallTools from "../fork/spokenCall/SpokenCallTools.ts";
 import * as TreeChatTools from "../fork/treeChat/TreeChatTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
@@ -1857,6 +1858,10 @@ const layerSpokenCallToolkit = toolkitRegistration(
   SpokenCallTools.SpokenCallToolkit,
   SpokenCallTools.layerHandlers,
 );
+const layerVoiceDuplexToolkit = toolkitRegistration(
+  VoiceDuplexTools.VoiceDuplexToolkit,
+  VoiceDuplexTools.layerHandlers,
+);
 export const layerTreeChatToolkit = toolkitRegistration(
   TreeChatTools.TreeChatToolkit,
   TreeChatTools.layerHandlers,
@@ -1986,6 +1991,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   layerBackgroundJobToolkit,
   layerSpokenCallToolkit,
+  layerVoiceDuplexToolkit,
 );
 
 const enabledWhenFallbackClient = {
@@ -2186,6 +2192,15 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
   });
 });
 
+const layerVoiceToolLimit = McpServer.visibility(
+  Effect.succeed(({ target }: McpServer.MiddlewareOptions) =>
+    Effect.map(Effect.serviceOption(McpInvocationContext.McpInvocationContext), (scope) =>
+      VoiceDuplexTools.voiceToolVisible(target, Option.getOrUndefined(scope)?.thread?.threadId),
+    ),
+  ),
+  { global: true },
+);
+
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
@@ -2234,6 +2249,7 @@ export const layerToolSearch = Layer.mergeAll(
   servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
   layerDeferredListing,
+  layerVoiceToolLimit,
 ).pipe(Layer.provide(layerToolExposure));
 
 /**

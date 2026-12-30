@@ -229,7 +229,9 @@
     "./fork/cjkLinkEnd": "./src/fork/cjkLinkEnd.ts",
     "./fork/voiceTranscription": "./src/fork/voiceTranscription.ts",
     "./fork/liveVoicePrompt": "./src/fork/liveVoicePrompt.ts",
-    "./fork/spokenCallSentences": "./src/fork/spokenCallSentences.ts"
+    "./fork/spokenCallSentences": "./src/fork/spokenCallSentences.ts",
+    "./fork/voiceDuplexPrompt": "./src/fork/voiceDuplexPrompt.ts",
+    "./fork/voiceDuplexSettings": "./src/fork/voiceDuplexSettings.ts"
   },
   "dependencies": {
     "@lezer/markdown": "1.8.3",

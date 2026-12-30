@@ -18,6 +18,7 @@ import * as SshIdentitiesHttp from "./sshIdentities/http.ts";
 import * as TopLevelThreadPruneHttp from "./topLevelThreadPrune/topLevelThreadPruneHttp.ts";
 import * as TreeChatService from "./treeChat/TreeChatService.ts";
 import * as ChatVoiceTranscriptionService from "./voiceTranscription/ChatVoiceTranscriptionService.ts";
+import * as VoiceDuplexService from "./voiceDuplex/VoiceDuplexService.ts";
 import * as VoiceTurnEndpointHttp from "./voiceTurnEndpoint/http.ts";
 
 export const layerServices = Layer.mergeAll(
@@ -50,6 +51,11 @@ export const layerRoutes = Layer.mergeAll(
 
 /** Services that only the routes use, so they are built on top of the orchestration layers. */
 export const layerRouteServices = Layer.mergeAll(
-  SpokenCallService.layer,
+  VoiceDuplexService.layer.pipe(
+    Layer.provideMerge(SpokenCallService.layer),
+    Layer.provide(
+      Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+    ),
+  ),
   ChatVoiceTranscriptionService.layer.pipe(Layer.provideMerge(TreeChatService.layer)),
 );
