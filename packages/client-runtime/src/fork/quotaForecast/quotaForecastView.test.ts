@@ -757,6 +757,7 @@ describe("quotaForecastView", () => {
 
   it("reads a shared quota pool only from a connected environment that sees all of it", () => {
     const hub = EnvironmentId.make("env-hub");
+    const secondHub = EnvironmentId.make("env-second-hub");
     const failing = EnvironmentId.make("env-failing");
     const offline = EnvironmentId.make("env-offline");
     const otherPool = EnvironmentId.make("env-other-pool");
@@ -793,6 +794,7 @@ describe("quotaForecastView", () => {
           makePresentation("Failing", [], {}, [source("shared", { error: "failing refused" })]),
         ],
         [hub, makePresentation("Hub", [], hubConnection, [source("shared", hubReading)])],
+        [secondHub, makePresentation("Hub 2", [], hubConnection, [source("shared", hubReading)])],
         [offline, makePresentation("Offline", [], { phase: "offline" }, [source("shared", {})])],
         [
           otherPool,

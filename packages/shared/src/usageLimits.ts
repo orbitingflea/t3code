@@ -384,28 +384,28 @@ const isDisconnected = (presentation: {
 }) => presentation.connection !== undefined && presentation.connection.phase !== "connected";
 
 /**
- * Selects the sources to read and report on. A connected source that reads a whole pool answers
- * for it, so partial and failing sources of that pool are left out.
+ * Selects the sources to read and report on. One connected source that reads a whole pool answers
+ * for it, so every other source of that pool is left out.
  */
 export function limitSourceFilter(presentations: LimitPresentations) {
-  const answeredPools = new Set<string>();
+  const speakers = new Map<string, UsageLimitSourceSnapshot>();
   for (const presentation of presentations.values()) {
     if (isDisconnected(presentation)) continue;
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      if (source.poolId && source.coversWholePool) answeredPools.add(source.poolId);
+      if (source.poolId && source.coversWholePool && !speakers.has(source.poolId)) {
+        speakers.set(source.poolId, source);
+      }
     }
   }
   return (source: UsageLimitSourceSnapshot | undefined): boolean =>
-    !source?.poolId || source.coversWholePool === true || !answeredPools.has(source.poolId);
+    !source?.poolId || (speakers.get(source.poolId) ?? source) === source;
 }
 
-// Source ids are environment-local, so only a wholly read pool or a remote endpoint names the same
-// hub across environments. Partial readings of one pool can list different accounts.
+// Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 export function hubIdentity(
   environmentId: EnvironmentId | undefined,
-  source: Pick<UsageLimitSourceSnapshot, "id" | "endpoint" | "poolId" | "coversWholePool">,
+  source: Pick<UsageLimitSourceSnapshot, "id" | "endpoint">,
 ): string {
-  if (source.poolId && source.coversWholePool) return `pool:${source.poolId}`;
   // The server supplies canonical endpoints; native URL polyfills can misparse IPv6 hosts.
   const endpoint = source.endpoint;
   const host = endpoint?.match(/^https?:\/\/(\[[\da-f:.]+\]|[^:/?#@]+)(?::\d+)?(?:\/|$)/)?.[1];
