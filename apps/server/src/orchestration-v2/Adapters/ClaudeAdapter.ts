@@ -7822,8 +7822,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     );
 
   const recordedSteers = Effect.fnUntraced(
-    function* (cwd: string | null, nativeThreadId: string) {
-      const transcriptPath = yield* locateClaudeTranscriptFor(cwd, nativeThreadId);
+    function* (cwd: string | null, nativeThreadId: string, environment?: NodeJS.ProcessEnv) {
+      const transcriptPath = yield* locateClaudeTranscriptFor(
+        cwd,
+        nativeThreadId,
+        environment === undefined ? undefined : { environment },
+      );
       if (transcriptPath === undefined) return [];
       const { lines } = yield* readTail(transcriptPath, CLAUDE_TRANSCRIPT_TAIL_BYTES);
       const recorded: string[] = [];
@@ -7874,7 +7878,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     readSteers: Effect.fn("ClaudeAdapter.readSteers")(function* ({ cwd, providerThread, steers }) {
       const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
       if (nativeThreadId == null) return [];
-      const recorded = new Set(yield* recordedSteers(cwd, nativeThreadId));
+      const launchHookSession = yield* LaunchHookSessionContext;
+      const recorded = new Set(
+        yield* recordedSteers(
+          cwd,
+          nativeThreadId,
+          claudeHostEnvironment(adapterOptions.environment, launchHookSession),
+        ),
+      );
       return steers.flatMap((steer) =>
         recorded.has(claudeSteerUuid(steer)) ? [steer.messageId] : [],
       );
@@ -12591,7 +12602,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Stop can close the SDK stream after Claude absorbed the steer into the
           // conversation but before its result echoes the uuid. Resume keeps that input.
           if (requested.status === "interrupted" && input.context.pendingSteers.size > 0) {
-            const recorded = yield* recordedSteers(session.cwd, input.context.nativeThreadId);
+            const recorded = yield* recordedSteers(
+              session.cwd,
+              input.context.nativeThreadId,
+              hostEnvironmentForReads,
+            );
             for (const uuid of recorded) {
               const steer = input.context.pendingSteers.get(uuid);
               if (steer === undefined) continue;

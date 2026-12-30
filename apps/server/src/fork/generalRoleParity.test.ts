@@ -377,6 +377,7 @@ const codexAuthorizationPath = ["config", "mcp_servers.t3-code", "http_headers",
 const codexNoisePaths: Readonly<Record<string, ReadonlyArray<ReadonlyArray<string>>>> = {
   "thread/start": [
     ["config", "shell_environment_policy.set.T3CODE_THREAD_ID"],
+    ["config", "shell_environment_policy.set.T3CODE_LISTENER_OWNER"],
     codexAuthorizationPath,
     ["config", "mcp_servers.t3-code-direct", "http_headers", "Authorization"],
   ],

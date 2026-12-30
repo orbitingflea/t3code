@@ -2241,7 +2241,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
     const folderMove = contextDrag ? null : hiddenDrag.move(point, resolveFolderMove(point));
-    const overFolder = folderMove !== null;
+    const overFolder = folderMove?.row != null;
     const scroll = dragScrollRef.current;
     const updateDragState = () =>
       setDragState((current) =>

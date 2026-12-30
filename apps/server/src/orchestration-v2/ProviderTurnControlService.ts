@@ -43,7 +43,7 @@ import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { isProviderCommand } from "./runOutput.ts";
@@ -499,6 +499,7 @@ export const layer: Layer.Layer<
         });
       }
       const message = withMessageReferences(deliveryMessage, loaded.session.value, false);
+      const requeuedIfUnread = isLaunchCompletion(deliveryMessage);
       const appContext = yield* McpAppModelContext.forProvider(mcpAppModelContext, input.threadId);
       const steerInput = {
         threadId: input.threadId,
@@ -507,6 +508,7 @@ export const layer: Layer.Layer<
         providerTurnId: loaded.providerTurn.id,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(appContext.length === 0 ? {} : { appContext }),
+        ...(requeuedIfUnread ? { requeuedIfUnread: true } : {}),
         placedAt: message.createdAt,
         message: {
           messageId: message.id,
@@ -558,7 +560,10 @@ export const layer: Layer.Layer<
       );
       return {
         _tag: "delivered",
-        awaitsReceipt: awaitsReceipt(loaded.session.value.reportsSteerAcceptance === true),
+        awaitsReceipt: awaitsReceipt(
+          loaded.session.value.reportsSteerAcceptance === true ||
+            (requeuedIfUnread && loaded.session.value.reportsLaunchNoticeReads === true),
+        ),
       } as const;
     });
 

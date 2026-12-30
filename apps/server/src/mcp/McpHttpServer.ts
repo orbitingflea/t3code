@@ -637,38 +637,36 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       mcpSessions !== undefined && admitted.thread !== undefined && request.method === "POST"
         ? { sawBashOrProxy: false }
         : undefined;
-    if (pendingListing !== undefined) {
-      pendingBashListings.set(admitted, pendingListing);
-    }
     const requestScope = yield* Effect.scope;
     const pending = new Set<McpSchema.RequestId>();
-    return yield* httpEffect.pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, {
-        ...admitted,
-        afterResponseSent: (work) =>
-          Effect.withFiber((fiber) => {
-            const id = Context.getOrUndefined(
-              fiber.context,
-              McpSchema.McpRequestContext,
-            )?.requestId;
-            if (id === undefined) return Effect.void;
-            pending.add(id);
-            return Scope.addFinalizerExit(requestScope, (exit) => {
-              if (exit._tag === "Failure" || pending.has(id)) return Effect.void;
-              const response = NodeHttpServerRequest.toServerResponse(request);
-              if (response.statusCode !== 200 || !response.writableEnded) {
-                return Effect.void;
-              }
-              // Node can still be flushing a small response when the HTTP request scope closes.
-              if (response.writableFinished) return work;
-              if (response.destroyed) return Effect.void;
-              return Effect.callback<void>((resume) => {
-                response.once("finish", () => resume(work));
-                response.once("close", () => resume(Effect.void));
-              });
+    const invocationContext = {
+      ...admitted,
+      afterResponseSent: (work: Effect.Effect<void>) =>
+        Effect.withFiber((fiber) => {
+          const id = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext)?.requestId;
+          if (id === undefined) return Effect.void;
+          pending.add(id);
+          return Scope.addFinalizerExit(requestScope, (exit) => {
+            if (exit._tag === "Failure" || pending.has(id)) return Effect.void;
+            const response = NodeHttpServerRequest.toServerResponse(request);
+            if (response.statusCode !== 200 || !response.writableEnded) {
+              return Effect.void;
+            }
+            // Node can still be flushing a small response when the HTTP request scope closes.
+            if (response.writableFinished) return work;
+            if (response.destroyed) return Effect.void;
+            return Effect.callback<void>((resume) => {
+              response.once("finish", () => resume(work));
+              response.once("close", () => resume(Effect.void));
             });
-          }),
-      }),
+          });
+        }),
+    };
+    if (pendingListing !== undefined) {
+      pendingBashListings.set(invocationContext, pendingListing);
+    }
+    return yield* httpEffect.pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, invocationContext),
       Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),

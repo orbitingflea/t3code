@@ -454,6 +454,7 @@ type PromptOutcomeCheck = (
 
 interface PromptBaseline {
   readonly root: string;
+  readonly segments: ReadonlyArray<string>;
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
@@ -465,11 +466,11 @@ const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 /** The same file as before the prompt, or one this prompt created, still unlinked. */
 const sameSessionLog = Effect.fnUntraced(function* ({
   root,
-  sessionId,
+  segments,
   identity,
-}: Pick<PromptBaseline, "root" | "sessionId" | "identity">) {
+}: Pick<PromptBaseline, "root" | "segments" | "identity">) {
   const after = yield* Effect.tryPromise({
-    try: () => antigravityManagedPath(root, [...conversationSegments, `${sessionId}.db`], "file"),
+    try: () => antigravityManagedPath(root, segments, "file"),
     catch: sessionLogError,
   }).pipe(Effect.orElseSucceed(() => undefined));
   return after !== undefined &&
@@ -580,7 +581,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
-    const file = yield* sameSessionLog({ ...before, sessionId });
+    const file = yield* sameSessionLog({ ...before, segments });
     const step =
       file !== undefined
         ? yield* readSteps(
@@ -604,6 +605,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   });
   promptBaselines.set(check, {
     root: before.root,
+    segments,
     sessionId,
     identity: before.identity,
     startIndex,

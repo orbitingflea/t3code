@@ -53,10 +53,13 @@ export function makeOutboundDispatcher(
     ? {}
     : undefined,
 ): Undici.Dispatcher {
-  const mergedConnect = {
-    ...(typeof connect === "object" && connect !== null ? connect : {}),
-    ...(lookup !== undefined ? { lookup } : {}),
-  };
+  const mergedConnect =
+    typeof connect === "function"
+      ? connect
+      : {
+          ...(typeof connect === "object" && connect !== null ? connect : {}),
+          ...(lookup !== undefined ? { lookup } : {}),
+        };
   const agent = { allowH2: false, ...options, connect: mergedConnect };
   return proxy === undefined
     ? new undici.Agent(agent)

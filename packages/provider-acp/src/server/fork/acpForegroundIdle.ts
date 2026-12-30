@@ -1778,6 +1778,8 @@ function createAcpForegroundIdleController<Turn extends AcpForegroundIdleTurnVie
           pendingPromptSteers: [],
           transcriptGrewAt: 0,
           steerReceipts: [],
+          completedPreSteerStep: null,
+          launchNotices: new Map(),
         } as unknown as Turn;
         publishStartedTurn(created, {
           ...turnInput.providerThread,
